@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ENGINE_STEPS, ENGINE_WAIT_TEXT } from "@app/meetings/lib/engine-jobs/job";
+import { CUT_OFF_TEXT, EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { withTimeout } from "@genesiscz/utils/async";
@@ -4388,6 +4390,86 @@ async function captureExamples(): Promise<Example[]> {
         direction: "service→client",
         notification: window.lines.find((line) => line.method === "voices.job"),
     });
+    // One job per state a window draws; nothing here starts the engine.
+    let engineJobId = "g0fixture";
+    const engineJobs = new EngineJobStore({ now: () => NOW, id: () => engineJobId });
+    const { job: engineJob } = await engineJobs.request({ meeting: REVIEW.id, trigger: "recording-end" });
+    await engineJobs.change(engineJob.id, { set: { state: "running", startedAt: NOW.toISOString() } });
+    await ask(
+        window,
+        "meeting.finish",
+        { ref: REVIEW.id, intent: "finish-while-the-engine-works" },
+        "The engine writes the same items now: data.job is the running job."
+    );
+    await ask(window, "jobs.start", { meeting: REVIEW.id }, "The meeting has an active job, so this joins it.");
+    engineJobId = "g1waiting";
+    await engineJobs.request({ meeting: "m-fixture-waiting", trigger: "recording-end" });
+    await engineJobs.change("g1waiting", {
+        set: { waitsFor: { code: "transcript", text: ENGINE_WAIT_TEXT.transcript } },
+        line: ENGINE_WAIT_TEXT.transcript,
+    });
+    engineJobId = "g2running";
+    await engineJobs.request({ meeting: "m-fixture-running", trigger: "person" });
+    await engineJobs.change("g2running", {
+        set: {
+            state: "running",
+            startedAt: NOW.toISOString(),
+            progress: { done: 3, total: 5, step: ENGINE_STEPS.match },
+        },
+        line: `Step 4 of 5: ${ENGINE_STEPS.match}.`,
+    });
+    engineJobId = "g3failed";
+    await engineJobs.request({ meeting: "m-fixture-failed", trigger: "agent" });
+    await engineJobs.change("g3failed", {
+        set: { state: "failed", endedAt: NOW.toISOString(), error: CUT_OFF_TEXT },
+        line: CUT_OFF_TEXT,
+    });
+    const doneJob = await engineJobs.change(engineJob.id, {
+        set: {
+            state: "done",
+            startedAt: NOW.toISOString(),
+            endedAt: NOW.toISOString(),
+            progress: { done: 5, total: 5, step: "Finished" },
+            result: {
+                guesses: 3,
+                questions: 1,
+                mode: "automatic",
+                words: "off",
+                notes: ["No people are seated, so voices got no names."],
+            },
+        },
+        line: "Done. New guesses: 3. New questions: 1. Mode: automatic.",
+    });
+    await window.request(SUBSCRIBE, { events: ["job.changed"], meeting: REVIEW.id });
+    service.emit("job.changed", {
+        ...doneJob!,
+        state: "waiting",
+        waitsFor: { code: "battery", text: "It waits until the Mac is on power." },
+        progress: { done: 0, total: 5, step: "Not started yet" },
+        startedAt: undefined,
+        endedAt: undefined,
+        result: undefined,
+    });
+    await ask(window, "jobs.list", {}, "One job that waits, one that runs, one that failed and one that is done.");
+    await ask(window, "jobs.list", { meeting: REVIEW.id });
+    await ask(window, "jobs.show", { id: engineJob.id });
+    await ask(window, "jobs.log", { id: engineJob.id, after: 2 }, "after: only the lines behind that number.");
+    await ask(window, "jobs.start", { meeting: "nope" });
+    await ask(window, "jobs.cancel", { id: "g1waiting" });
+    await ask(
+        window,
+        "jobs.cancel",
+        { id: "missing" },
+        "An unknown id answers null; a finished job answers unchanged."
+    );
+    await ask(window, "jobs.settings", {}, "The two settings of the run after a recording, with every word to show.");
+    await ask(window, "jobs.set", { key: "engine.onBattery", value: "run" });
+    await ask(window, "jobs.set", { key: "engine.onBattery", clear: true });
+    examples.push({
+        method: "job.changed",
+        direction: "service→client",
+        notification: window.lines.find((line) => line.method === "job.changed"),
+    });
     await ask(window, "people.devices.decide", { action: "map", account: "Boardroom PC", group: "table" });
     await ask(window, "people.devices.list", {});
     await ask(window, "meeting.finish", { ref: "nope", intent: "finish-fixture" });
@@ -4436,6 +4518,8 @@ function normalized(examples: Example[]): unknown {
             .replaceAll(realpathSync(temp), "/<tmp>")
             .replaceAll(temp, "/<tmp>")
             .replace(/"meetingsRoot":"[^"]*"/g, '"meetingsRoot":"<meetings>"')
+            // The service ends a cancelled job by its own clock.
+            .replace(/"endedAt":"[^"]*"/g, `"endedAt":"${now}"`)
             .replace(/ in \/[^ "]*?\. List them/g, " in <meetings>. List them")
             .replace(
                 /"(show|transcript|speakers|timeline)":"([0-9a-z]+)"/g,
@@ -4601,6 +4685,7 @@ describe("the protocol fixture (__fixtures__/meetings-protocol.json)", () => {
                 "dictionary-exists",
                 "project-in-use",
                 "failed",
+                "job-running",
                 "unplayable",
                 "unknown-comment",
                 "already-sent",

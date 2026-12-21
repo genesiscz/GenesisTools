@@ -28,6 +28,13 @@ import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
+    jobsCancel,
+    jobsList,
+    jobsLog,
+    jobsSet,
+    jobsSettings,
+    jobsShow,
+    jobsStart,
     listenPrepare,
     meetingFinish,
     meetingPeopleEdit,
@@ -1205,6 +1212,40 @@ export const voiceLibraryMethods = {
     }),
 };
 
+export const jobsMethods = {
+    list: defineMethod({
+        ...jobsList,
+        doc: `Return the engine's own jobs after recordings, newest first: state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
+    }),
+    show: defineMethod({
+        ...jobsShow,
+        positional: ["id"],
+        doc: `Return one engine job by id, or null. CLI: ${toolCommand("meetings jobs show")} <job> --json.`,
+    }),
+    log: defineMethod({
+        ...jobsLog,
+        positional: ["id"],
+        doc: `Return what an engine job said as [{ n, at, text }]. CLI: ${toolCommand("meetings jobs log")} <job> [--after <n>] --json.`,
+    }),
+    start: defineMethod({
+        ...jobsStart,
+        doc: `Let the engine guess for { meeting } and return its job; a meeting with an active job returns that one. Guesses stay suggested. CLI: ${toolCommand("meetings jobs start")} <meeting> --json.`,
+    }),
+    cancel: defineMethod({
+        ...jobsCancel,
+        positional: ["id"],
+        doc: `End an engine job that waits or runs and return it, or null for an unknown id. CLI: ${toolCommand("meetings jobs cancel")} <job> --json.`,
+    }),
+    settings: defineMethod({
+        ...jobsSettings,
+        doc: `Return what the engine does after a recording and on battery as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
+    }),
+    set: defineMethod({
+        ...jobsSet,
+        doc: `Save { key: "engine.afterRecording" | "engine.onBattery", value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
+    }),
+};
+
 export const meetingsToolsetApi = defineApi({
     id: "meetings",
     global: "meetings",
@@ -1229,6 +1270,7 @@ export const meetingsToolsetApi = defineApi({
         joinRepair,
         confirmRelayed,
         ...Object.values(voiceLibraryMethods),
+        ...Object.values(jobsMethods),
         list,
         levels,
         schemaMethod,

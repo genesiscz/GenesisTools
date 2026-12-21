@@ -37,6 +37,7 @@ import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
+import type { EngineStep } from "./engine-jobs/job";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
 import { OpenedMeeting } from "./opened-meeting";
@@ -148,6 +149,8 @@ export interface RunSuggestOptions {
     attendanceId?: string;
     wordCheck?: WordCheckChoice;
     onProgress?: VoiceProgress;
+    /** Hears each part of the work as it starts. A plan that lost to a newer write starts again at `read`. */
+    onStep?: (step: EngineStep) => void;
     /** Stops the run before it saves anything; the voice pass kills its workers (`$/cancel`, a closed connection). */
     signal?: AbortSignal;
     /** Who runs it. Without an actor nobody is asked (voice enrolment, tests). */
@@ -191,6 +194,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
 
     for (let attempt = 1; ; attempt++) {
         options.signal?.throwIfAborted();
+        options.onStep?.("read");
         const snapshot = store.read(record.id) ?? collected;
         // If another writer changed seats or decisions during collection, derive every input from the new snapshot.
         // Collection may itself refresh the source copy, or race with a settings edit.
@@ -294,6 +298,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             command: "suggest",
             change: ranVoicePass ? VOICE_PASS_HISTORY : "suggest findings and questions",
         };
+        options.onStep?.("write");
         const changes = configuredPlan(inputs, config, features, engine);
         await options.store.update(options.record.id, history, (current) => {
             options.signal?.throwIfAborted();
@@ -372,6 +377,7 @@ async function readSuggestInputs(
         measurements?: ComparisonInputs["measurements"];
         meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
+        onStep?: (step: EngineStep) => void;
     },
     warnings: string[],
     preview: boolean
@@ -407,6 +413,7 @@ async function readSuggestInputs(
     );
     // Labels use stored stays even when this run requested a different attendance source.
     const storedPresence = !options.attendance && opened.record === presenceRecord ? presence : undefined;
+    options.onStep?.("sound");
     const energy = needsSpeakerInputs ? await prof.measureAsync("energy", () => opened.energy()) : undefined;
     const audioPath = evidence?.audioPath;
     const layout = energy?.calibration?.layout;
@@ -441,6 +448,7 @@ async function readSuggestInputs(
         );
     }
     const share = previewShare(energy, echo);
+    options.onStep?.("voices");
     // The automatic reader already has measured turns. Only the legacy planner and
     // explicit projection trials use the older pitch pass.
     let features: LineVoice[] | undefined;
@@ -508,6 +516,10 @@ async function readSuggestInputs(
                 `Room voice clustering unavailable (${errorText(error)}); shared-device lines keep their candidates`
             );
         }
+    }
+
+    if (!options.localRecording) {
+        options.onStep?.("match");
     }
 
     const inputs: SuggestInputs = {
@@ -599,6 +611,7 @@ async function readSuggestInputs(
                 status: observed.screen.kind === "unavailable" ? observed.screen.reason : observed.screen.kind,
             };
         }
+        options.onStep?.("match");
         const enabled = config.global.speakerLabels.voice.enabled;
         const read =
             !options.learning && enabled

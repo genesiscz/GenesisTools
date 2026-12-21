@@ -7,6 +7,7 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
 import { describeMode } from "../lib/engine/modes/resolve";
+import { withJob } from "../lib/engine-jobs/gate";
 import { type FinishParams, type FinishResult, finishMode, finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
@@ -125,7 +126,7 @@ export function registerPolishCommands(program: Command): void {
                     client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
                 );
                 if (opts.json) {
-                    out.result(SafeJSON.stringify(result, { strict: true }, 2));
+                    out.result(SafeJSON.stringify(withJob(result), { strict: true }, 2));
                     return;
                 }
 
@@ -167,7 +168,7 @@ export function registerPolishCommands(program: Command): void {
                 });
 
                 if (opts.json) {
-                    out.result(SafeJSON.stringify(result, null, 2));
+                    out.result(SafeJSON.stringify(withJob(result), null, 2));
                 } else {
                     report(result);
                 }

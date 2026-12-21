@@ -11,6 +11,7 @@ import { type LiveRecording, MEETING_SOURCE_IDS, type MeetingSourceId } from "@g
 import { releaseLock, tryAcquireLock } from "@genesiscz/utils/storage/file-lock";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import { assignSweep, hasOpenAssignSteps } from "./assign";
+import { requestAfterRecording } from "./engine-jobs/request";
 import { startDueFrameCompression } from "./frame-compress";
 import { linkSource } from "./link";
 import { ensureOcrWorkers } from "./ocr-worker";
@@ -142,6 +143,7 @@ function defaultDeps(store: MeetingStore): WatchDeps {
                     current.recording = interruptedRecording(current.recording, at);
                 }
             });
+            await requestAfterRecording(store, meetingId);
         },
         inbox: startFailureDelivery.inbox,
         grants: readLivePermissions,

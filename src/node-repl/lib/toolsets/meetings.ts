@@ -199,6 +199,21 @@ export class MeetingsToolset extends ReplToolset {
                 // The CLI's own call: tools meetings voices dedupe [--dry-run].
                 dedupeVoices: async (params: MeetingsParams<"voices.dedupe"> = {}) =>
                     withMeetingsClient((client) => client.call("voices.dedupe", params)),
+                jobs: {
+                    list: (params: MeetingsParams<"jobs.list"> = {}) =>
+                        withMeetingsClient((client) => client.call("jobs.list", params)),
+                    show: (id: string) => withMeetingsClient((client) => client.call("jobs.show", { id })),
+                    log: (id: string, after = 0) =>
+                        withMeetingsClient((client) => client.call("jobs.log", { id, after })),
+                    start: async (params: MeetingsParams<"jobs.start">) =>
+                        withMeetingsClient((client) => client.call("jobs.start", params), { role: "agent" }),
+                    cancel: async (id: string) =>
+                        withMeetingsClient((client) => client.call("jobs.cancel", { id }), { role: "agent" }),
+                    settings: (params: MeetingsParams<"jobs.settings"> = {}) =>
+                        withMeetingsClient((client) => client.call("jobs.settings", params)),
+                    set: async (params: MeetingsParams<"jobs.set">) =>
+                        withMeetingsClient((client) => client.call("jobs.set", params), { role: "agent" }),
+                },
                 voiceJobs: serviceCall("voices.jobs"),
                 cancelVoiceJob: (id: string) =>
                     withMeetingsClient((client) => client.call("voices.jobs.cancel", { id })),

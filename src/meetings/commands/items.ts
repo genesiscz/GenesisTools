@@ -42,6 +42,7 @@ import { decideResult, decisionOf, filteredNothing, reopenResult } from "../lib/
 import { decisionActionSchema } from "../lib/decision-actions";
 import { callerActor, planAgentReverts } from "../lib/decision-journal";
 import { describeMode } from "../lib/engine/modes/resolve";
+import { withJob } from "../lib/engine-jobs/gate";
 import { FINDING_KINDS, findingProblems, findingSchema, findingsFileSchema } from "../lib/findings";
 import { joinGaps } from "../lib/join-clock";
 import { setMeetingFields } from "../lib/meeting-fields";
@@ -208,7 +209,7 @@ async function rows(ref: string, opts: { all?: boolean; json?: boolean; applyAbo
     }
 
     if (opts.json) {
-        out.result(windowJson(answer));
+        out.result(windowJson(withJob(answer)));
         return;
     }
 
@@ -937,7 +938,7 @@ async function speakersStats(ref: string, opts: { gap?: string; attendance?: str
         const stats = await speakerStatsRead({ store, record, gapSec, attendance: opts.attendance });
 
         if (opts.json) {
-            out.result(windowJson(stats));
+            out.result(windowJson(withJob(stats)));
             return;
         }
 
@@ -1078,7 +1079,8 @@ async function transcript(
             const { meetingWordTimingCache } = await import("../lib/word-timings");
             const { timedTranscriptView } = await import("../lib/window-reads");
             const view = timedTranscriptView(record, applied);
-            out.result(windowJson({ meeting: view.meeting, ...meetingWordTimingCache(record.id).read(view.entries) }));
+            const timed = { meeting: view.meeting, ...meetingWordTimingCache(record.id).read(view.entries) };
+            out.result(windowJson(withJob(timed)));
             return;
         }
 

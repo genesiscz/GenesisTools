@@ -1,11 +1,10 @@
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { logger, out } from "@genesiscz/utils/logger";
 import { passStartGate, releaseStartGate } from "@genesiscz/utils/process/start-gate";
-import { launchService, readLiveServiceEntry, stopService } from "@genesiscz/utils/rpc/service-host";
-import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { readLiveServiceEntry, stopService } from "@genesiscz/utils/rpc/service-host";
 import { type Command, Option } from "commander";
 import { meetingsSourceRoot } from "../lib/service/api";
-import { meetingsServiceDir } from "../lib/service/client";
+import { launchMeetingsService, meetingsServiceDir } from "../lib/service/launch";
 
 const { log } = logger.scoped("meetings-service");
 
@@ -19,14 +18,7 @@ interface ServeFlags {
 
 /** `--detach`: starts the service in its own process and prints its service.json once it listens. */
 async function detach(flags: ServeFlags): Promise<void> {
-    const launch = await launchService({
-        dir: meetingsServiceDir(),
-        command: ["meetings", "serve", ...(flags.idle === false ? ["--no-idle"] : [])],
-        gates: toolDataDir("meetings", "start-gates"),
-        label: "meetings service",
-        // Its launch lines join the service's own (`[meetings-service]`), as its start and stop lines do.
-        logScope: "meetings-service",
-    });
+    const launch = await launchMeetingsService({ idle: flags.idle });
 
     if (launch.status === "failed") {
         out.printlnErr(launch.reason);

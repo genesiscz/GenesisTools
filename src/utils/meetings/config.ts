@@ -103,8 +103,25 @@ const modelsSchema = z.object({
     log: savedChoice,
 });
 
+/** What the engine does by itself once a recording ended: `guess` writes suggested items, `off` does nothing. */
+export const ENGINE_AFTER_RECORDING = ["guess", "off"] as const;
+/** Whether that run waits for the power adapter (`wait`) or also runs on battery (`run`). */
+export const ENGINE_ON_BATTERY = ["wait", "run"] as const;
+
+/**
+ * The engine's own run after a recording. `global.engine` and `projects.<name>.engine` hold the same keys, every one
+ * optional: `resolveEngineRun` (src/meetings/lib/engine-jobs/setting.ts) holds the defaults and the order. Saved as
+ * text, because an enum here would refuse the whole config over a value a newer build wrote.
+ */
+const engineRunSchema = z.object({
+    afterRecording: z.string().trim().min(1).optional(),
+    onBattery: z.string().trim().min(1).optional(),
+});
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
+    /** This project's own answer to `global.engine`; a key left out follows the global one. */
+    engine: engineRunSchema.optional(),
     /** The engine mode of this project's meetings. A meeting's own `mode` wins; unset, each command keeps its default. */
     mode: meetingsModeSchema.optional(),
     words: wordsSchema.optional(),
@@ -961,6 +978,7 @@ const storedConfigSchema = z
                             .prefault({}),
                     })
                     .prefault({}),
+                engine: engineRunSchema.prefault({}),
                 speakerLabels: speakerLabelsSchema.prefault({}),
                 words: wordsSchema.optional(),
                 models: modelsSchema.optional(),

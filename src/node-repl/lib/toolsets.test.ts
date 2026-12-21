@@ -11,6 +11,7 @@ import { registerEvidenceCommand } from "@app/meetings/commands/evidence";
 import * as channelOperation from "@app/meetings/lib/channel-operation";
 import { DecisionJournal } from "@app/meetings/lib/decision-journal";
 import type { MeetingModeReport, ProjectModeReport } from "@app/meetings/lib/engine/modes/resolve";
+import { EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
 import type { ModelSettingsReport } from "@app/meetings/lib/models/report-schema";
 import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
@@ -316,6 +317,10 @@ interface MeetingsHandle {
     backfillVoices(input: unknown): Promise<unknown>;
     voiceJobs(): Promise<unknown>;
     cancelVoiceJob(id: string): Promise<unknown>;
+    jobs: Record<
+        "list" | "show" | "log" | "start" | "cancel" | "settings" | "set",
+        (input?: unknown) => Promise<unknown>
+    >;
     seats(input: unknown): Promise<unknown>;
     thresholds(input?: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
@@ -839,6 +844,36 @@ describe("toolset method names", () => {
             ["cancelVoiceJob", "jobs cancel"],
         ]) {
             expect(describeMethod([new MeetingsToolset().api], `meetings.${name}`)).toContain(`meetings voices ${cli}`);
+        }
+    });
+
+    test("the engine's jobs are read, logged and cancelled by id, as the CLI does", async () => {
+        const meetings = await loadMeetings();
+        const queue = new EngineJobStore();
+        const { job } = await queue.request({ meeting: "m-jobs", trigger: "recording-end" });
+        expect(await meetings.jobs.list({ active: true })).toMatchObject([{ id: job.id, state: "waiting" }]);
+        expect(await meetings.jobs.show(job.id)).toMatchObject({ meeting: "m-jobs" });
+        expect(await meetings.jobs.log(job.id)).toMatchObject([{ n: 1 }]);
+        expect(await meetings.jobs.cancel(job.id)).toMatchObject({
+            state: "cancelled",
+            error: "Cancelled by an agent.",
+        });
+        expect(await meetings.jobs.cancel("missing")).toBeNull();
+        await expect(meetings.jobs.start({ meeting: "no-such-meeting" })).rejects.toThrow("no-such-meeting");
+
+        await meetings.jobs.set({ key: "engine.onBattery", value: "run" });
+        expect(await meetings.jobs.settings()).toMatchObject({
+            settings: [
+                { value: "guess", from: "default" },
+                { value: "run", from: "global" },
+            ],
+        });
+        await meetings.jobs.set({ key: "engine.onBattery", clear: true });
+
+        for (const name of ["list", "show", "log", "start", "cancel", "settings", "set"]) {
+            expect(describeMethod([new MeetingsToolset().api], `meetings.jobs.${name}`)).toContain(
+                `meetings jobs ${name}`
+            );
         }
     });
 

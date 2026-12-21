@@ -1,8 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { EMPTY_HOLDER_GRACE_MS, readPidRecord, writePidFile } from "@genesiscz/utils/process/pidfile";
 import {
     attemptStaleTakeover,
@@ -63,11 +73,31 @@ async function waitForStderrMarker(
     }
 }
 
+/**
+ * A real daemon in its own home that preserves no source audio: with the default config it starts a detached
+ * `meetings watch`, which outlives the test and copies the meetings of this Mac's own transcript source into the
+ * test's temp folder (676 MB seen on 2026-12-21).
+ */
+function daemonEnv(dir: string): Record<string, string | undefined> {
+    const meetings = join(dir, ".genesis-tools", "meetings");
+    mkdirSync(meetings, { recursive: true });
+    writeFileSync(
+        join(meetings, "config.json"),
+        SafeJSON.stringify({ sources: { wisprflow: { preserveAudio: false } } }, { strict: true })
+    );
+    return {
+        ...process.env,
+        GENESIS_TOOLS_HOME: dir,
+        GENESIS_TOOLS_DAEMON_DIR: dir,
+        GENESIS_TOOLS_DAEMON_WAKEFUL_TICK_MS: "25",
+    };
+}
+
 describe("daemon SIGTERM shutdown ordering", () => {
     test("PID file is created on start and removed once the scheduler has fully shut down", async () => {
         const tmpDir = mkdtempSync(join(tmpdir(), "daemon-test-"));
         const proc = Bun.spawn(["bun", "run", "src/daemon/daemon.ts"], {
-            env: { ...process.env, GENESIS_TOOLS_DAEMON_DIR: tmpDir, GENESIS_TOOLS_DAEMON_WAKEFUL_TICK_MS: "25" },
+            env: daemonEnv(tmpDir),
             stderr: "pipe",
         });
 
@@ -159,7 +189,7 @@ describe("daemon pidfile atomic takeover", () => {
         // The negative control: the staleness check must not hand the pidfile
         // to a second daemon while the first one is still running.
         const proc = Bun.spawn(["bun", "run", "src/daemon/daemon.ts"], {
-            env: { ...process.env, GENESIS_TOOLS_DAEMON_DIR: dir, GENESIS_TOOLS_DAEMON_WAKEFUL_TICK_MS: "25" },
+            env: daemonEnv(dir),
             stderr: "pipe",
         });
 

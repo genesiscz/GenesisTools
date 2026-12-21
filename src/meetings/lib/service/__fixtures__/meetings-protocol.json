@@ -120,6 +120,13 @@
             "voices.dedupe",
             "voices.jobs",
             "voices.jobs.cancel",
+            "jobs.list",
+            "jobs.show",
+            "jobs.log",
+            "jobs.start",
+            "jobs.cancel",
+            "jobs.settings",
+            "jobs.set",
             "subscribe",
             "unsubscribe"
           ],
@@ -131,9 +138,10 @@
             "comment.sent",
             "comment.changed",
             "people.changed",
-            "voices.job"
+            "voices.job",
+            "job.changed"
           ],
-          "version": "9d82dadb1eaa"
+          "version": "298d4883dad4"
         }
       }
     },
@@ -1524,6 +1532,13 @@
             "voices.dedupe",
             "voices.jobs",
             "voices.jobs.cancel",
+            "jobs.list",
+            "jobs.show",
+            "jobs.log",
+            "jobs.start",
+            "jobs.cancel",
+            "jobs.settings",
+            "jobs.set",
             "subscribe",
             "unsubscribe"
           ],
@@ -1535,9 +1550,10 @@
             "comment.sent",
             "comment.changed",
             "people.changed",
-            "voices.job"
+            "voices.job",
+            "job.changed"
           ],
-          "version": "9d82dadb1eaa"
+          "version": "298d4883dad4"
         }
       }
     },
@@ -7080,6 +7096,13 @@
             "voices.dedupe",
             "voices.jobs",
             "voices.jobs.cancel",
+            "jobs.list",
+            "jobs.show",
+            "jobs.log",
+            "jobs.start",
+            "jobs.cancel",
+            "jobs.settings",
+            "jobs.set",
             "subscribe",
             "unsubscribe"
           ],
@@ -7091,9 +7114,10 @@
             "comment.sent",
             "comment.changed",
             "people.changed",
-            "voices.job"
+            "voices.job",
+            "job.changed"
           ],
-          "version": "9d82dadb1eaa"
+          "version": "298d4883dad4"
         }
       }
     },
@@ -8256,11 +8280,569 @@
       }
     },
     {
+      "method": "meeting.finish",
+      "direction": "client→service",
+      "note": "The engine writes the same items now: data.job is the running job.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 142,
+        "method": "meeting.finish",
+        "params": {
+          "ref": "2026-11-03-1000-design-review",
+          "intent": "finish-while-the-engine-works"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 142,
+        "error": {
+          "code": 1100,
+          "message": "The engine still works on this meeting. Step 1 of 5: Not started yet. Follow it: tools meetings jobs follow g0fixture Nothing was changed.",
+          "data": {
+            "job": {
+              "id": "g0fixture",
+              "kind": "guess",
+              "meeting": "2026-11-03-1000-design-review",
+              "trigger": "recording-end",
+              "state": "running",
+              "progress": {
+                "done": 0,
+                "total": 5,
+                "step": "Not started yet"
+              },
+              "queuedAt": "2026-11-03T10:00:00.000Z",
+              "startedAt": "2026-11-03T10:00:00.000Z"
+            },
+            "code": "job-running"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
+      "method": "jobs.start",
+      "direction": "client→service",
+      "note": "The meeting has an active job, so this joins it.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 143,
+        "method": "jobs.start",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 143,
+        "result": {
+          "id": "g0fixture",
+          "kind": "guess",
+          "meeting": "2026-11-03-1000-design-review",
+          "trigger": "person",
+          "state": "running",
+          "progress": {
+            "done": 0,
+            "total": 5,
+            "step": "Not started yet"
+          },
+          "queuedAt": "2026-11-03T10:00:00.000Z",
+          "startedAt": "2026-11-03T10:00:00.000Z"
+        }
+      }
+    },
+    {
+      "method": "jobs.list",
+      "direction": "client→service",
+      "note": "One job that waits, one that runs, one that failed and one that is done.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 145,
+        "method": "jobs.list",
+        "params": {}
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 145,
+        "result": [
+          {
+            "id": "g3failed",
+            "kind": "guess",
+            "meeting": "m-fixture-failed",
+            "trigger": "agent",
+            "state": "failed",
+            "progress": {
+              "done": 0,
+              "total": 5,
+              "step": "Not started yet"
+            },
+            "queuedAt": "2026-11-03T10:00:00.000Z",
+            "endedAt": "2026-11-03T10:00:00.000Z",
+            "error": "The engine stopped before it finished, because its service ended. You can start it again."
+          },
+          {
+            "id": "g2running",
+            "kind": "guess",
+            "meeting": "m-fixture-running",
+            "trigger": "person",
+            "state": "running",
+            "progress": {
+              "done": 3,
+              "total": 5,
+              "step": "Matching the voices to the people"
+            },
+            "queuedAt": "2026-11-03T10:00:00.000Z",
+            "startedAt": "2026-11-03T10:00:00.000Z"
+          },
+          {
+            "id": "g1waiting",
+            "kind": "guess",
+            "meeting": "m-fixture-waiting",
+            "trigger": "recording-end",
+            "state": "waiting",
+            "waitsFor": {
+              "code": "transcript",
+              "text": "It waits for the transcript of the meeting."
+            },
+            "progress": {
+              "done": 0,
+              "total": 5,
+              "step": "Not started yet"
+            },
+            "queuedAt": "2026-11-03T10:00:00.000Z"
+          },
+          {
+            "id": "g0fixture",
+            "kind": "guess",
+            "meeting": "2026-11-03-1000-design-review",
+            "trigger": "person",
+            "state": "done",
+            "progress": {
+              "done": 5,
+              "total": 5,
+              "step": "Finished"
+            },
+            "queuedAt": "2026-11-03T10:00:00.000Z",
+            "startedAt": "2026-11-03T10:00:00.000Z",
+            "endedAt": "2026-11-03T10:00:00.000Z",
+            "result": {
+              "guesses": 3,
+              "questions": 1,
+              "mode": "automatic",
+              "words": "off",
+              "notes": [
+                "No people are seated, so voices got no names."
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "jobs.list",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 146,
+        "method": "jobs.list",
+        "params": {
+          "meeting": "2026-11-03-1000-design-review"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 146,
+        "result": [
+          {
+            "id": "g0fixture",
+            "kind": "guess",
+            "meeting": "2026-11-03-1000-design-review",
+            "trigger": "person",
+            "state": "done",
+            "progress": {
+              "done": 5,
+              "total": 5,
+              "step": "Finished"
+            },
+            "queuedAt": "2026-11-03T10:00:00.000Z",
+            "startedAt": "2026-11-03T10:00:00.000Z",
+            "endedAt": "2026-11-03T10:00:00.000Z",
+            "result": {
+              "guesses": 3,
+              "questions": 1,
+              "mode": "automatic",
+              "words": "off",
+              "notes": [
+                "No people are seated, so voices got no names."
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "jobs.show",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "method": "jobs.show",
+        "params": {
+          "id": "g0fixture"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "result": {
+          "id": "g0fixture",
+          "kind": "guess",
+          "meeting": "2026-11-03-1000-design-review",
+          "trigger": "person",
+          "state": "done",
+          "progress": {
+            "done": 5,
+            "total": 5,
+            "step": "Finished"
+          },
+          "queuedAt": "2026-11-03T10:00:00.000Z",
+          "startedAt": "2026-11-03T10:00:00.000Z",
+          "endedAt": "2026-11-03T10:00:00.000Z",
+          "result": {
+            "guesses": 3,
+            "questions": 1,
+            "mode": "automatic",
+            "words": "off",
+            "notes": [
+              "No people are seated, so voices got no names."
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "jobs.log",
+      "direction": "client→service",
+      "note": "after: only the lines behind that number.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "method": "jobs.log",
+        "params": {
+          "id": "g0fixture",
+          "after": 2
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "result": [
+          {
+            "n": 3,
+            "at": "2026-11-03T10:00:00.000Z",
+            "text": "Done. New guesses: 3. New questions: 1. Mode: automatic."
+          }
+        ]
+      }
+    },
+    {
+      "method": "jobs.start",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 149,
+        "method": "jobs.start",
+        "params": {
+          "meeting": "nope"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 149,
+        "error": {
+          "code": 1100,
+          "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
+          "data": {
+            "code": "meeting-not-found"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
+      "method": "jobs.cancel",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 150,
+        "method": "jobs.cancel",
+        "params": {
+          "id": "g1waiting"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 150,
+        "result": {
+          "id": "g1waiting",
+          "kind": "guess",
+          "meeting": "m-fixture-waiting",
+          "trigger": "recording-end",
+          "state": "cancelled",
+          "progress": {
+            "done": 0,
+            "total": 5,
+            "step": "Not started yet"
+          },
+          "queuedAt": "2026-11-03T10:00:00.000Z",
+          "endedAt": "2026-11-03T10:00:00.000Z",
+          "error": "Cancelled by a person."
+        }
+      }
+    },
+    {
+      "method": "jobs.cancel",
+      "direction": "client→service",
+      "note": "An unknown id answers null; a finished job answers unchanged.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 151,
+        "method": "jobs.cancel",
+        "params": {
+          "id": "missing"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 151,
+        "result": null
+      }
+    },
+    {
+      "method": "jobs.settings",
+      "direction": "client→service",
+      "note": "The two settings of the run after a recording, with every word to show.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 152,
+        "method": "jobs.settings",
+        "params": {}
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 152,
+        "result": {
+          "settings": [
+            {
+              "key": "engine.afterRecording",
+              "title": "After a recording",
+              "description": "What the engine does by itself when a recording ends.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Make guesses",
+                  "description": "It writes suggestions for speakers and misheard terms. It applies none of them."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "engine.onBattery",
+              "title": "On battery",
+              "description": "Whether that work waits for the power adapter. Work you start yourself never waits.",
+              "value": "wait",
+              "from": "default",
+              "saved": {},
+              "fallback": "wait",
+              "choices": [
+                {
+                  "id": "wait",
+                  "title": "Wait for power",
+                  "description": "The work starts when the Mac is on the power adapter."
+                },
+                {
+                  "id": "run",
+                  "title": "Work on battery too",
+                  "description": "The work starts at once and uses the battery."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "jobs.set",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 153,
+        "method": "jobs.set",
+        "params": {
+          "key": "engine.onBattery",
+          "value": "run"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 153,
+        "result": {
+          "settings": [
+            {
+              "key": "engine.afterRecording",
+              "title": "After a recording",
+              "description": "What the engine does by itself when a recording ends.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Make guesses",
+                  "description": "It writes suggestions for speakers and misheard terms. It applies none of them."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "engine.onBattery",
+              "title": "On battery",
+              "description": "Whether that work waits for the power adapter. Work you start yourself never waits.",
+              "value": "run",
+              "from": "global",
+              "saved": {
+                "global": "run"
+              },
+              "fallback": "wait",
+              "choices": [
+                {
+                  "id": "wait",
+                  "title": "Wait for power",
+                  "description": "The work starts when the Mac is on the power adapter."
+                },
+                {
+                  "id": "run",
+                  "title": "Work on battery too",
+                  "description": "The work starts at once and uses the battery."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "jobs.set",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 154,
+        "method": "jobs.set",
+        "params": {
+          "key": "engine.onBattery",
+          "clear": true
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 154,
+        "result": {
+          "settings": [
+            {
+              "key": "engine.afterRecording",
+              "title": "After a recording",
+              "description": "What the engine does by itself when a recording ends.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Make guesses",
+                  "description": "It writes suggestions for speakers and misheard terms. It applies none of them."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "engine.onBattery",
+              "title": "On battery",
+              "description": "Whether that work waits for the power adapter. Work you start yourself never waits.",
+              "value": "wait",
+              "from": "default",
+              "saved": {},
+              "fallback": "wait",
+              "choices": [
+                {
+                  "id": "wait",
+                  "title": "Wait for power",
+                  "description": "The work starts when the Mac is on the power adapter."
+                },
+                {
+                  "id": "run",
+                  "title": "Work on battery too",
+                  "description": "The work starts at once and uses the battery."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "job.changed",
+      "direction": "service→client",
+      "notification": {
+        "jsonrpc": "2.0",
+        "method": "job.changed",
+        "params": {
+          "id": "g0fixture",
+          "kind": "guess",
+          "meeting": "2026-11-03-1000-design-review",
+          "trigger": "person",
+          "state": "waiting",
+          "progress": {
+            "done": 0,
+            "total": 5,
+            "step": "Not started yet"
+          },
+          "queuedAt": "2026-11-03T10:00:00.000Z",
+          "waitsFor": {
+            "code": "battery",
+            "text": "It waits until the Mac is on power."
+          }
+        }
+      }
+    },
+    {
       "method": "people.devices.decide",
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 155,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -8270,7 +8852,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 155,
         "result": {
           "changed": true,
           "device": {
@@ -8286,13 +8868,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 156,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 156,
         "result": {
           "devices": [
             {
@@ -8309,7 +8891,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 144,
+        "id": 157,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -8318,7 +8900,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 144,
+        "id": 157,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -8337,7 +8919,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 158,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8345,7 +8927,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 158,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -8361,7 +8943,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 159,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -8371,7 +8953,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 159,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",

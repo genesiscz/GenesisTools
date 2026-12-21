@@ -35,6 +35,8 @@ import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
 import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
+import { engineJobLineSchema, engineJobSchema } from "../engine-jobs/job";
+import { ENGINE_SETTING_KEYS, engineSettingsReportSchema } from "../engine-jobs/settings-schema";
 import { finishParamsSchema, finishResultSchema } from "../finish";
 import {
     configEditSchema,
@@ -2112,6 +2114,68 @@ type VoiceMethodNamed<M extends VoicesMethod> = Extract<(typeof VOICES_METHODS)[
 export type VoicesParams<M extends VoicesMethod> = z.output<VoiceMethodNamed<M>["params"]>;
 export type VoicesResult<M extends VoicesMethod> = z.output<VoiceMethodNamed<M>["result"]>;
 
+/** The engine's own runs after a recording (ADR 0087); the queue and each log are on disk, so a read needs no service. */
+export const jobsList = defineMethod({
+    name: "jobs.list",
+    params: z.object({ meeting: meetingRef.optional(), active: z.boolean().optional() }).strict(),
+    result: z.array(engineJobSchema),
+    doc: "List the engine's jobs, newest first: what each one waits for as a sentence, how far a running one is, and what a finished one left. active: true lists only the ones that wait or run.",
+    effect: "read",
+});
+export const jobsShow = defineMethod({
+    name: "jobs.show",
+    params: z.object({ id: z.string().min(1) }).strict(),
+    result: engineJobSchema.nullable(),
+    doc: "One engine job by its id; an unknown id returns null.",
+    effect: "read",
+});
+export const jobsLog = defineMethod({
+    name: "jobs.log",
+    params: z.object({ id: z.string().min(1), after: z.number().int().nonnegative().default(0) }).strict(),
+    result: z.array(engineJobLineSchema),
+    doc: "What an engine job said, one numbered line each. after: only the lines behind that number.",
+    effect: "read",
+});
+export const jobsStart = defineMethod({
+    name: "jobs.start",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: engineJobSchema,
+    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording, never for power.",
+    effect: "reversible",
+});
+export const jobsCancel = defineMethod({
+    name: "jobs.cancel",
+    params: z.object({ id: z.string().min(1) }).strict(),
+    result: engineJobSchema.nullable(),
+    doc: "End an engine job that waits or runs and return it. A finished one returns unchanged, an unknown id null.",
+    effect: "reversible",
+});
+export const jobsSettings = defineMethod({
+    name: "jobs.settings",
+    params: z.object({ meeting: meetingRef.optional(), project: projectName.optional() }).strict(),
+    result: engineSettingsReportSchema,
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    effect: "read",
+});
+export const jobsSet = defineMethod({
+    name: "jobs.set",
+    params: z
+        .object({
+            key: z.enum(ENGINE_SETTING_KEYS),
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: projectName.optional(),
+        })
+        .strict(),
+    result: engineSettingsReportSchema,
+    resultName: "{ project?, settings }",
+    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
+    effect: "reversible",
+});
+export const JOBS_METHODS = [jobsList, jobsShow, jobsLog, jobsStart, jobsCancel, jobsSettings, jobsSet] as const;
+
 export const meetingsApi = defineApi({
     id: "meetings-service",
     global: "meetings",
@@ -2198,6 +2262,7 @@ export const meetingsApi = defineApi({
         dictionaryTest,
         ...MODELS_METHODS,
         ...VOICES_METHODS,
+        ...JOBS_METHODS,
     ],
     notes: [
         "`subscribe { meeting?, events? }` (answered by the transport) starts the notifications; no events: all of them, no meeting: every meeting's.",
@@ -2248,6 +2313,7 @@ export const MEETINGS_EVENTS = [
     "comment.changed",
     "people.changed",
     "voices.job",
+    "job.changed",
 ] as const;
 export type MeetingsEvent = (typeof MEETINGS_EVENTS)[number];
 
@@ -2263,6 +2329,8 @@ export const subscribeResultSchema = z.object({ events: z.array(z.string()) });
 
 export const NOTIFICATION_SCHEMAS = {
     "voices.job": voiceJobSchema,
+    /** An engine job was added or changed, by whoever: the whole row. */
+    "job.changed": engineJobSchema,
     "meeting.wordTimings.changed": z.object({ meeting: z.string(), revision: z.string() }),
     "people.changed": z.object({}),
     "comment.changed": z.object({ meeting: z.string(), comment: meetingCommentSchema.optional() }),
@@ -2299,6 +2367,8 @@ export const MEETINGS_ERROR_CODES = [
     "meeting-ref",
     /** Suggestions need a project so they can use its dictionary. */
     "project-required",
+    /** The engine writes the same items now: data `{ code, job }`, the running job. */
+    "job-running",
     /** `hello` named another protocol number. */
     "protocol-mismatch",
     /** `hello` named another checkout's code, or the service's code changed since it started. */

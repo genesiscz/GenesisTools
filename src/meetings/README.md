@@ -36,6 +36,8 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `reject <meeting> <ids…> [--reason <text>] [--json]`, `--min-confidence 0.9` | Reject items; they are never suggested again. `--json` prints `{ decided, token, skipped, entry }`, as `confirm --json` does; the token is what `reopen --token` takes |
 | `decide <meeting> --action '<json>' [--reason <text>] [--plan] [--json]` | Plan or apply any typed journal action, including respell, assign and scoped/replacement answers, through the service or the same in-process adapter. `--plan` writes nothing. Applying refuses a decision already made by another caller. |
 | `journal <meeting> [--item i42\|Q12] [--limit <n>] [--json]` | Who decided what in the meeting, when and why, newest first: one entry per decision (a person in the window, a person in `listen`, a person at the command line, an agent with its harness and session, a rule), with its reason and the items it changed. An Undo names the entry it undid. Comments sent to the listening agent are entries too (kind `comment`). `--json` prints `{ meeting, entries }` |
+| `jobs [list] [--meeting <m>] [--active] [--json]`, `jobs show\|log\|follow\|cancel <job>`, `jobs start <meeting> [--follow]` | What the engine does by itself after a recording (see "After a recording"): each job, why it waits, its step and what it said. `follow` prints the lines live and exits 0 when the job is done, 1 when it failed or was cancelled. `<job>` is an id, a unique start of it, or a meeting id. REPL: `meetings.jobs.list/show/log/start/cancel` |
+| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`) and `engine.onBattery` (`wait`, `run`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
 | `serve [--detach] [--status] [--stop] [--no-idle]` | The Meetings service: the one owner of the meetings store while it runs, which the window, the CLI and agents reach over `<genesis-tools>/meetings-service/service.sock` (`service.json` beside it names its pid and checkout). A command finds it by itself and answers in its own process when none runs, with the same output. It exits after 10 minutes with no connection and when its code changes. `--stop` stops it (none running is no failure). The settings page's library is on it too: `projects.add`, `projects.rename`, `projects.remove`, `projects.labels`, `projects.unpair`, `projects.preview`, `dictionary.show`, `dictionary.add`, `dictionary.remove`, `dictionary.test` and `config.edit`, which `projects`, `dictionary` and `config edit` call with the same output |
 | `reopen <meeting> --actor agent --since <time> [--plan] [--json]` | Preview with `--plan` first. The command undoes active agent journal decisions since an inclusive date, timestamp or local time, newest first. It skips copied history, prior Undo entries, comments and library corrections. It cannot rewind unjournaled model runs. Each token commits separately. A concurrent change can stop the sequence. |
 | `reopen <meeting> <ids…> [--token <token>] [--reason <text>] [--json]` | Put confirmed or rejected items back to suggested (the Undo of confirm and reject). `--token` undoes one decision, by the token that `confirm --json` or `reject --json` printed; when another decision changed one of its items since, it is refused with `[item-changed]`. A question is reopened only by `listen`, and a confirm's line in the corrections ledger stays |
@@ -128,6 +130,21 @@ The two modes share the same speaker and term proposals. A three-pass response i
 evidence. It does not enroll a voice or silently confirm a proposed owner. Both modes use local
 extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
 person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
+
+### After a recording
+
+When a recording ends, the engine makes guesses by itself: `suggest` with the rules speakers, evidence and terms, in the
+saved mode, else `automatic`. It adds suggested items and applies none. The job waits while any recording runs, while the
+Mac is on battery, and until the transcript is there. A recording that starts during a run stops the run, and the job
+starts again after it. `tools meetings jobs` lists the jobs, `jobs follow <job>` prints one live.
+
+`show`, `items`, `rows`, `transcript`, `speakers stats`, `export`, `overview` and `polish build` print one line on
+stderr while a job of the meeting waits or runs, and put `job` into their `--json` (a list keeps its shape, and the job
+goes to stderr as JSON). `suggest`, `finish`, `voices apply` and `items by-channel` write the same items, so they refuse
+with `job-running` while it runs. `--wait` on any of them waits for the job first, up to an hour.
+
+Turn it off with `tools meetings jobs set engine.afterRecording off` (`--project <name>` for one project), or let it run on
+battery with `jobs set engine.onBattery run`. The jobs and their logs are in `meetings-cache/jobs/`. The design is ADR 0087.
 
 ### What the automatic speaker labels mean
 

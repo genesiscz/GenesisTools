@@ -21,6 +21,8 @@ import { RpcError, type RpcErrorOptions } from "@genesiscz/utils/rpc/errors";
 import { shellWord } from "@genesiscz/utils/shell/quote";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { cutClip, cutTone, probeAudio } from "../audio";
+import { JobRunningError, refuseWhileJobRuns } from "../engine-jobs/gate";
+import { requestAfterRecording } from "../engine-jobs/request";
 import { meetingListRow, selectMeetings } from "../list-rows";
 import { listModelCalls, readModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
@@ -101,6 +103,8 @@ export function voicePassProgress(
 export interface MeetingsHandlerDeps {
     /** Owned by the service process. A standalone CLI only commits the durable human decision. */
     voiceJobs?: import("./voice-jobs").MeetingVoiceJobs;
+    /** Owned by the service process. A standalone CLI adds a job on disk and launches the service. */
+    engineJobs?: import("./engine-jobs").MeetingEngineJobs;
     /** The CPU sample `voices.workers` reads (`freeCores` of the voice labeler); tests pass a fixed one. */
     freeCores?: () => Promise<VoiceFreeCores>;
     /** Local audio adapters with their live lookup; tests supply isolated ones and never read this Mac's provider. */
@@ -166,6 +170,10 @@ export function refusal(
 export function asRefusal(error: unknown, fallback: MeetingsErrorCode = "failed"): RpcError {
     if (error instanceof RpcError) {
         return error;
+    }
+
+    if (error instanceof JobRunningError) {
+        return refusal(error.code, error.message, { job: error.job }, { cause: error });
     }
 
     if (error instanceof MeetingsConflictError || error instanceof MeetingsStateError) {
@@ -254,6 +262,7 @@ const comments = () => import("./comment-handlers");
 const people = () => import("./people-handlers");
 const library = () => import("./library-handlers");
 const models = () => import("../models/settings");
+const engineJobs = () => import("./jobs-handlers");
 
 function changedPeople<T>(value: T, context: MeetingsCallContext): T {
     context.emit?.("people.changed", {});
@@ -352,6 +361,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 throw refusal("project-required", required);
             }
 
+            refuseWhileJobRuns(store, record.id);
             const { runSuggest } = await import("../suggest-run");
             const { actorOfCall } = await decisions();
             const result = await runSuggest({
@@ -378,8 +388,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         },
         "meeting.finish": async (params, context) => {
             const { finishMeeting } = await import("../finish");
+            const store = storeOf();
+            refuseWhileJobRuns(store, params.ref);
             return finishMeeting(params, {
-                store: storeOf(),
+                store,
                 config: () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read(),
                 signal: context.signal,
                 onCommit: (meeting) =>
@@ -521,6 +533,11 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(deps.sources ? { source: await deps.sources(ref.source) } : {}),
             });
             context.emit?.("meeting.changed", { meeting: linked.id, parts: ["show", "speakers", "transcript"] });
+
+            if (linked.end) {
+                await requestAfterRecording(store, linked.id);
+            }
+
             return linked;
         },
         "meeting.voice": async (params) => {
@@ -751,6 +768,13 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             }
             return result;
         },
+        "jobs.list": async (params) => (await engineJobs()).listJobs(params, storeOf()),
+        "jobs.show": async (params) => (await engineJobs()).showJob(params),
+        "jobs.log": async (params) => (await engineJobs()).jobLog(params),
+        "jobs.start": async (params, context) => (await engineJobs()).startJob(params, context, storeOf(), deps),
+        "jobs.cancel": async (params, context) => (await engineJobs()).cancelJob(params, context, deps),
+        "jobs.settings": async (params) => (await engineJobs()).readSettings(params, storeOf(), deps),
+        "jobs.set": async (params) => (await engineJobs()).saveSetting(params, deps),
         // The voices methods (P6): the same functions as `tools meetings voices`, loaded with the people module.
         "voices.jobs": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.jobs"](params, context),

@@ -1,11 +1,12 @@
 import type { LazyRegistrar } from "@genesiscz/utils/cli/lazy-registrars";
+import { gatedPaths } from "./lib/engine-jobs/gate-table";
 
 /**
  * One entry per `tools meetings` command file, in the order `--help` lists them. Registering all of them eagerly cost every
  * call about 320 ms of CPU, as much as `--help` (2026-11-06): `config show --json` loaded the recorder, the screen
  * boxes and the watcher too. A name missing here only falls back to loading every tree, never to a missing command.
  */
-export const MEETINGS_REGISTRARS: LazyRegistrar[] = [
+const TREES: LazyRegistrar[] = [
     { names: ["diff"], load: async () => (await import("./commands/compare")).registerComparisonCommands },
     { names: ["audio"], load: async () => (await import("./commands/audio")).registerAudioCommands },
     { names: ["acoustic"], load: async () => (await import("./commands/acoustic")).registerAcousticCommands },
@@ -60,5 +61,25 @@ export const MEETINGS_REGISTRARS: LazyRegistrar[] = [
     },
     { names: ["config"], load: async () => (await import("./commands/config")).registerConfigCommand },
     { names: ["word-timings"], load: async () => (await import("./commands/word-timings")).registerWordTimingCommands },
+    { names: ["jobs"], load: async () => (await import("./commands/jobs")).registerJobsCommand },
     { names: ["serve"], load: async () => (await import("./commands/serve")).registerServeCommand },
 ];
+
+/** Every tree with the engine's gate in front of its commands (`JOB_GATES`): the one place that wires it. */
+export const MEETINGS_REGISTRARS: LazyRegistrar[] = TREES.map((tree) =>
+    gatedPaths(tree.names).length === 0
+        ? tree
+        : {
+              names: tree.names,
+              load: async () => {
+                  const [register, { gateCommands }] = await Promise.all([
+                      tree.load(),
+                      import("./lib/engine-jobs/gate"),
+                  ]);
+                  return (program) => {
+                      register(program);
+                      gateCommands(program, tree.names);
+                  };
+              },
+          }
+);
