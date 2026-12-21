@@ -594,7 +594,7 @@ tools ai tokens compare a.json a.toon --slice 4000     # rank inputs by density 
 
 - `--method estimate|gpt3-bpe|claude-local|claude-api` (default `claude-local`). Every method except `claude-api`
   runs locally.
-- `--method claude-api` calls the Anthropic `count_tokens` endpoint with `--model` (default `claude-opus-5-5`, the
+- `--method claude-api` calls the Anthropic `count_tokens` endpoint with `--model` (default `claude-opus-5-6`, the
   current Opus). It needs `ANTHROPIC_API_KEY`. Subscription accounts are deliberately not used, because binding one
   can rotate a single-use refresh token.
 - `--json` prints `{ method, model, slice, counts }`.

@@ -401,7 +401,7 @@ backend's `status --json` show the same line:
   ledger. A session whose transcript is gone falls back to the price its turns booked.
 - **BILLED** is $0 on a subscription login and the API-equivalent on an API key. `+?` means some amounts are unknown
   (no list price, or a login nobody recorded), not zero.
-- **AS OPUS / AS SONNET** prices the same token profile at `claude-opus-5-5` and `claude-sonnet-5-5` from the same
+- **AS OPUS / AS SONNET** prices the same token profile at `claude-opus-5-6` and `claude-sonnet-5-6` from the same
   table. It is an estimate: Claude's tokenizer counts the same text differently, and a Claude agent would not take the
   same steps.
 - **TURNS and TIME** come from the ledger, so a session from before it shows 0 until `--backfill`.

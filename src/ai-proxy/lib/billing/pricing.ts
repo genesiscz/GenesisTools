@@ -68,15 +68,18 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
     // price, copied in when the table was first written (cf69a6b0c) and never Fable's.
     { ids: ["claude-fable-5-2"], rate: { inputUsdPerMTok: 8, outputUsdPerMTok: 40 } },
     { ids: ["claude-fable-5-1", "claude-fable-5"], rate: { inputUsdPerMTok: 10, outputUsdPerMTok: 50 } },
-    { ids: ["claude-opus-5-5"], rate: { inputUsdPerMTok: 4, outputUsdPerMTok: 20 } },
+    { ids: ["claude-opus-5-6", "claude-opus-5-5"], rate: { inputUsdPerMTok: 4, outputUsdPerMTok: 20 } },
     {
         ids: ["claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5"],
         rate: OPUS_45_PLUS,
     },
     { ids: ["claude-opus-4-1", "claude-opus-4-20250514"], rate: OPUS_PRE_45 },
-    // Sonnet 5's launch $2/$10 became permanent on 2026-08-10 and Sonnet 5.5 kept it. Until 2026-09-30 this
+    // Sonnet 5's launch $2/$10 became permanent on 2026-08-10; Sonnet 5.5 and 5.6 kept it. Until 2026-09-30 this
     // row billed Sonnet 5 at $3/$15 from 2026-09-01, a rise Anthropic had already cancelled.
-    { ids: ["claude-sonnet-5-5", "claude-sonnet-5"], rate: { inputUsdPerMTok: 2, outputUsdPerMTok: 10 } },
+    {
+        ids: ["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"],
+        rate: { inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
+    },
     { ids: ["claude-sonnet-4-6"], rate: SONNET_4_FLAT },
     { ids: ["claude-sonnet-4-5"], rate: SONNET_4_LONG_CTX },
     {
