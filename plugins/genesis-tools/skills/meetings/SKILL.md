@@ -29,6 +29,26 @@ For `--mode three-pass`, a `review` receipt provides a blind packet. Collect obs
 `{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
 fresh intent for the submission. Request a fresh packet if its source changed.
 
+## The engine's own guesses after a recording
+
+After each recording the engine runs `suggest` by itself and leaves suggested items; it applies none. Before you work on a
+recent meeting, check whether that run is over: `tools meetings jobs --meeting <meeting>` or
+`await meetings.jobs.list({ meeting })`. A job row says its `state`, why it waits (`waitsFor.text`), its step
+(`progress`) and what it left (`result`, with `notes` on what the meeting lacked).
+
+| CLI | REPL |
+|---|---|
+| `jobs follow <job>` (live, exit 0 done, 1 failed or cancelled) | `meetings.jobs.log(id, after)` and `meetings.jobs.show(id)` |
+| `jobs start <meeting>` | `meetings.jobs.start({ meeting })` |
+| `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
+| `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
+| `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
+
+While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
+command. Never cancel a job the user did not ask you to cancel. A read (`show`, `items`, `transcript`, `export`) works, but
+its answer lacks the new guesses; the line on stderr and `job` in `--json` say so. Change the two settings only when the
+user asks for it.
+
 ## Engine mode per project and meeting
 
 Every step that plans a meeting (`suggest`, `finish`, the voice refresh, enrolment) runs one engine mode, decided the

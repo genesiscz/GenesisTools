@@ -159,6 +159,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0081 | [The Meetings window picks a mode from the service's own list, on the project summary and in the Context tab](0081-meetings-window-mode-picker.md) | Accepted | 2026-12-20 | The window had no way to see or change the mode of a project or a meeting (w_ruiyaea3) |
 | 0085 | [A line takes a guess from its main voice, ear truth is the gate, and a contradicted line teaches no voice](0085-meetings-main-voice-guess-and-ear-truth.md) | Accepted | 2026-12-21 | 31 of 141 lines named by ear had no name in a blind replay, and wrong record truth refused good changes |
 | 0086 | [The meetings engine asks a language model through one door, on subscription accounts unless the owner allows more](0086-meetings-model-door.md) | Accepted | 2026-12-21 | The words of a meeting name its voices, and the engine had no way to ask a model with an account policy and a log |
+| 0087 | [After a recording the engine guesses by itself, in one queue on disk that every door can read](0087-meetings-engine-jobs.md) | Accepted | 2026-12-21 | 11 of the 13 newest meetings held no result, because nothing started the engine |
 
 ## Live computer use
 
