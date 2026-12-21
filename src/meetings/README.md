@@ -49,7 +49,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --at 1:23:50 [--window 30s]` | The OCR text of each recorded screen around a transcript time |
 | `screen <meeting> [--at <time>] --boxes [--match <text>] [--level block\|line] --out <dir>` | The OCR boxes of those frames in frame pixels: the ones holding `--match`, or without it the ones that changed since the display's frame before, drawn numbered on each frame (`<frame>.boxes.png`) with a PNG crop of each (`<frame>.<n>.png`). `--match` without `--at` searches every frame (`--limit 5`). REPL: `meetings.open(id).screen({ at, match, boxes: { outDir } })`, and `editorProject()` makes the recording an editor project (`tools recorder proxy <meeting>` does the same) |
 | `ocr <meeting> [--follow] [--retry-failed] [--reread-empty-since <time>] [--json]` | Read the screen text of the meeting's kept frames that have no `ocr.jsonl` row yet (the recorder starts it with `--follow`, and the watcher starts it again for a recent meeting with frames left). `--retry-failed` reads the rows marked `failed` again, `--reread-empty-since 15:56` (local time of the meeting's day, or a full date) the rows with no text from then on; both rewrite `ocr.jsonl` in place, in its order |
-| `frames compress [meetings...] [--due] [--all] [--dry-run] [--jobs <n>] [--background] [--json]` | Encode the JPEG frames of meetings as WebP of at most `capture.frameCompression.maxKb` (400), each at its own size in pixels, point the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; `--due` also waits `capture.frameCompression.afterMinutes` (60), `--all` does not. `--dry-run` lists each meeting's frames and why one waits. The watcher starts this by itself with `--due --background`. REPL: `meetings.frames.compress({ meetings, due, dryRun })` |
+| `frames compress [meetings...] [--due] [--all] [--dry-run] [--jobs <n>] [--background] [--json]` | Encode the JPEG frames of meetings as WebP with `capture.frameCompression.maxKb` (400) as the size target (a frame over it even at the lowest quality is installed anyway and counted), each at its own size in pixels, point the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; `--due` also waits `capture.frameCompression.afterMinutes` (60), `--all` does not. `--dry-run` lists each meeting's frames and why one waits. The watcher starts this by itself with `--due --background`. REPL: `meetings.frames.compress({ meetings, due, dryRun })` |
 | `screen-note <meeting> [--out <note.md>]` | Write the screen OCR as a note: one section per frame whose text changed on its display, with its picture and its text (default `<meeting folder>/<id>.ScreenOCR.md`). Each picture is an APFS clone in `<note name>.frames/` beside the note (no extra disk space; a plain copy where the volume cannot clone, and the log says so), linked by a relative path, so Genesis Markdown shows it in a vault note. A second run adds nothing, and an `--out` that is another note is refused |
 | `autostart on\|off\|status` | Record the screen whenever Wispr Flow records a meeting (default off) |
 | `watch [--once]` | The watcher behind autostart and "ask each time"; the daemon starts it at login when autostart is on or a project question waits |
@@ -481,7 +481,8 @@ display stands in and the warning says since when.
 Kept frames are JPEG while a meeting records. Every 10 minutes the watcher looks for meetings whose recorder stopped,
 whose every kept frame has its OCR row and whose capture is `capture.frameCompression.afterMinutes` (60) old, and starts
 one background pass (`frames compress --due --background`, on wall power only) that encodes their frames as WebP of at
-most `capture.frameCompression.maxKb` (400 KB) with `cwebp` (`brew install webp`), starting at quality
+most `capture.frameCompression.maxKb` (400 KB; a target: a frame that is larger even at the lowest quality is kept
+as that larger WebP) with `cwebp` (`brew install webp`), starting at quality
 `capture.frameCompression.quality` (80). A frame keeps its size in pixels, because the OCR boxes are counted in them;
 only the quality drops. The pass writes each WebP whole beside its JPEG, then points the rows of `frames.jsonl`,
 `ocr.jsonl` and `recording.json` at the WebPs, then removes the JPEGs, so a pass that dies is finished by the next
@@ -499,7 +500,9 @@ cwebp text preset and method 6 changed that by 1 point at most. That is why the 
 `tools meetings config set global.capture.frameCompression.enabled false`.
 
 Frames stay on this Mac and never go into an export. Once a day the watcher moves the pictures (`frames/`) of each
-meeting whose newest capture file (a frame, the frame list or an OCR line) is older than `capture.retentionDays` (365)
+meeting whose newest capture file (a frame, the frame list or an OCR line) is older than `capture.retentionDays` (365;
+a frame whose OCR is missing, failed or found no text keeps its picture for ever, because the picture is all there is
+of it)
 into the GenesisTools trash (`tools rm` rules, restorable with `tools rm restore <batch>`). The screen text
 (`ocr.jsonl`) and the frame list (`frames.jsonl`) stay, as the meeting record, its items and the recording block do. The
 recorded sound (`audio/`, `audio.jsonl`) goes only when `capture.audioRetentionDays` is set, that many days after its
