@@ -160,6 +160,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0085 | [A line takes a guess from its main voice, ear truth is the gate, and a contradicted line teaches no voice](0085-meetings-main-voice-guess-and-ear-truth.md) | Accepted | 2026-12-21 | 31 of 141 lines named by ear had no name in a blind replay, and wrong record truth refused good changes |
 | 0086 | [The meetings engine asks a language model through one door, on subscription accounts unless the owner allows more](0086-meetings-model-door.md) | Accepted | 2026-12-21 | The words of a meeting name its voices, and the engine had no way to ask a model with an account policy and a log |
 | 0087 | [After a recording the engine guesses by itself, in one queue on disk that every door can read](0087-meetings-engine-jobs.md) | Accepted | 2026-12-21 | 11 of the 13 newest meetings held no result, because nothing started the engine |
+| 0089 | [A sample that sounds like another person counts for nobody, and migrated, moved and joined samples support guesses](0089-meetings-doubtful-and-older-samples.md) | Accepted | 2026-12-22 | A new meeting used 2 or 3 of the owner's 30 samples, and one saved sample in four sounds like somebody else |
 
 ## Live computer use
 

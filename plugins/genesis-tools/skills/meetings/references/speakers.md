@@ -149,6 +149,10 @@ least two other independent clips for its similarity score. Overlapping copies o
 an independent comparison. The JSON result can also name the most similar compatible clip from another owner.
 Play both IDs if that helps the listener distinguish the speakers. A missing score supplies no basis for rejection.
 
+A row of the voice list with `soundsLike` ("Sounds like Lark Fen" in the table) is nearer to that person's samples than
+to its own person's. It is saved, but no meeting uses it for a name or a guess. Play it with the user and correct it
+when they hear the other person. The mark is computed on each read, so it goes away with the correction.
+
 For example, suppose a sample under Mica Vale sounds unlike the other clips. If the owner hears Lark Fen speaking
 alone, move the sample to Lark. If the owner can rule out Mica but cannot name the speaker, reject it as
 `wrong-person`. If both voices overlap, choose `several-voices`. For an unusable recording choose `bad-audio`.

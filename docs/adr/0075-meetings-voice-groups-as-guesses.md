@@ -82,6 +82,8 @@ before arm ran at `e60014180f`, the final arm at `c0b1b74e63`.
   voice naming at all. That rule is older than this decision.
 - Most samples of the second tier still fail the strict validator for a missing receipt (21 to 81 per meeting), so the
   tier holds 3 to 42 samples per meeting.
+  Since 2026-12-22 ([0089](0089-meetings-doubtful-and-older-samples.md)) a migrated or moved sample needs no learn receipt
+  in this tier.
 - A group question spans the first to the last line of the group, so `listen` plays its passages across the meeting.
   In `automatic` the material review splits it into clip questions, so the questions per meeting did not fall (74
   before and after on the gate ledger, and every question decided one item).
