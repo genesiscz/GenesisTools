@@ -517,7 +517,7 @@ enum SidePanelCatalog {
                          value: .text(text(["tone", "onMissing"]) ?? "beep"), defaultValue: .text("beep"))
                 .requiring(toneOn, [.flag(true)], "Off while Tone is off."),
             numberRow(key: "longestClipSec", title: "Longest clip",
-                      detail: "A longer item or speaker turn plays only its first part, this long.",
+                      detail: "A longer speaker question plays the line it asks about, with the same voice around it. Other long items play their first part.",
                       choices: [15, 30, 60, 120], value: number(["longestClipSec"]) ?? 30, defaultValue: 30,
                       store: .engine(path: "\(listenPath).longestClipSec")),
         ] + thresholdRows, footnote: thresholdRows.isEmpty ? "Applies from the next clip. The clip that plays keeps its sound."
