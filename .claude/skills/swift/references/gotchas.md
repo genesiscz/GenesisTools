@@ -553,7 +553,8 @@ Keep measured findings separate from hypotheses; faster CPU numbers alone do not
   The recording picker set `hosting.rootView`, called `layoutSubtreeIfNeeded()` and sized its panel from
   `fittingSize`: right the first time, 0x1 on every later opening, and `onGeometryChange` never fired to repair it
   because the content's size had not changed. Make a fresh hosting view per presentation, or size from the view.
-- **`tools control click` (an accessibility press) on a SwiftUI control sometimes does nothing on the first try.** In the
+- **`tools control click` (a real pointer click that brings the app to the front, not an accessibility press; that is
+  `tools control press`) on a SwiftUI control sometimes does nothing on the first try.** In the
   live widget, the video button, Decisions tab and Stop and discard each needed a second press now and then. Check the
   effect after each press (a window appears, a value changes) and press again; never read one silent press as a broken
   control, and never as a working one.
