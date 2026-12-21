@@ -229,6 +229,17 @@ describe("profiler config gate", () => {
         expect(p.entries().some((e) => e.label === "fast" && e.count === 1)).toBe(true);
     });
 
+    it("keeps a run shorter than the timer's own floor out of the log, and still counts it", async () => {
+        await setProfilingConfig({ enabled: true });
+        reloadProfiler();
+
+        const p = profiler.scope("t");
+        p.start("quick-step", undefined, 60_000)();
+
+        expect(profilingLogBodies()).not.toContain("[profile:t] quick-step");
+        expect(p.entries().some((e) => e.label === "quick-step" && e.count === 1)).toBe(true);
+    });
+
     it("restricts scopes when PROFILE lists names", () => {
         env.testing.set("PROFILE", "claude-history");
         reloadProfiler();

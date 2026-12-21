@@ -380,9 +380,10 @@ export interface ProfilerScope {
     /**
      * Start a timer; call the returned fn to stop it (records + logs the duration). `outcome` (an exit
      * code, an HTTP status) is known only at the end: it goes on the logged line, never into the stats
-     * label, so the summary still groups every call of `label`.
+     * label, so the summary still groups every call of `label`. `minMs` keeps a shorter run out of the log (it
+     * still counts in the stats): a resident process that times every step of every pass writes millions of lines.
      */
-    start(label: string, meta?: ProfileMetaInput): (outcome?: string) => number;
+    start(label: string, meta?: ProfileMetaInput, minMs?: number): (outcome?: string) => number;
     /** Time a synchronous fn, record under `label`, return its value. */
     measure<T>(label: string, fn: () => T, meta?: ProfileMetaInput): T;
     /** Time an async fn, record under `label`, return its value. */
@@ -442,9 +443,9 @@ function makeScope(name: string): ProfilerScope {
         };
     }
 
-    const recordLine = (label: string, dur: number, outcome?: string, meta?: ProfileMetaInput): void => {
+    const recordLine = (label: string, dur: number, outcome?: string, meta?: ProfileMetaInput, minMs = 0): void => {
         record(label, dur);
-        if (meta && dur < getGate().minDurationMs) {
+        if (dur < minMs || (meta && dur < getGate().minDurationMs)) {
             // Below the line threshold `write` drops the line; do not build metadata for it.
             return;
         }
@@ -452,11 +453,11 @@ function makeScope(name: string): ProfilerScope {
         write(`[profile:${name}] ${label}${outcome ? ` ${outcome}` : ""}${formatMeta(meta)} ${fmtMs(dur)}`, dur);
     };
 
-    const start = (label: string, meta?: ProfileMetaInput): ((outcome?: string) => number) => {
+    const start = (label: string, meta?: ProfileMetaInput, minMs?: number): ((outcome?: string) => number) => {
         const s = performance.now();
         return (outcome) => {
             const dur = performance.now() - s;
-            recordLine(label, dur, outcome, meta);
+            recordLine(label, dur, outcome, meta, minMs);
             return dur;
         };
     };
@@ -557,7 +558,7 @@ export const profiler: Profiler = {
     get detail() {
         return getGate().detail;
     },
-    start: (label, meta) => globalScope().start(label, meta),
+    start: (label, meta, minMs) => globalScope().start(label, meta, minMs),
     measure: (label, fn, meta) => globalScope().measure(label, fn, meta),
     measureAsync: (label, fn, meta) => globalScope().measureAsync(label, fn, meta),
     record: (label, ms, outcome) => globalScope().record(label, ms, outcome),

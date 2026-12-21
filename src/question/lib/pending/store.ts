@@ -63,7 +63,7 @@ PENDING_MIGRATIONS.push({
         const columns = db.query("PRAGMA table_info(qa_pending)").all() as { name: string }[];
         for (const name of ["poster_json", "transcript_anchor_json"]) {
             if (!columns.some((column) => column.name === name)) {
-                db.exec("ALTER TABLE qa_pending ADD COLUMN " + name + " TEXT");
+                db.exec(`ALTER TABLE qa_pending ADD COLUMN ${name} TEXT`);
             }
         }
     },
@@ -73,13 +73,19 @@ export function defaultPendingDbPath(): string {
     return genesisToolsDir("question", "qa.db");
 }
 
+const announced = new Set<string>();
+
 export function openPendingStore(dbPath: string = defaultPendingDbPath()): Database {
     mkdirSync(dirname(dbPath), { recursive: true });
     const db = new Database(dbPath);
     // The same qa.db as the read model, so it waits for another writer the same way.
     applyPragmas(db);
     runMigrations(db, PENDING_MIGRATIONS, { tableName: "qa_pending" });
-    log.debug({ dbPath }, "opened the pending ask store");
+    // A resident process opens the store on every read: one line per store, not one per open.
+    if (!announced.has(dbPath)) {
+        announced.add(dbPath);
+        log.debug({ dbPath }, "opened the pending ask store");
+    }
 
     return db;
 }

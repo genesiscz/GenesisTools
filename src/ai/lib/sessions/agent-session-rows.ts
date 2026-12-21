@@ -317,7 +317,11 @@ function canonicalPath(path: string): string {
     try {
         return realpathSync(path);
     } catch (error) {
-        logger.debug({ error, path }, "[ai] exact-path ownership uses the unresolved path");
+        // A root that does not exist is the normal answer for an account without one; anything else is logged.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            logger.debug({ error, path }, "[ai] exact-path ownership uses the unresolved path");
+        }
+
         return resolve(path);
     }
 }
