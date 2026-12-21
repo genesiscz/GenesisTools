@@ -1,5 +1,7 @@
+import { aliasedMutation } from "@app/github/lib/graphql-alias";
 import { getOctokitForWrite } from "@genesiscz/utils/github/octokit";
 import { logger } from "@genesiscz/utils/logger";
+import { isObject } from "@genesiscz/utils/object";
 
 /**
  * Writing to a PR's review: a reply in an existing thread, or a new comment on a line; either as a
@@ -112,7 +114,9 @@ mutation($threadId: ID!, $body: String!, $reviewId: ID) {
   }
 }`;
 
-async function pullRequestFacts(client: ReviewCommentClient, input: ReviewCommentInput) {
+type GraphqlOnly = Pick<ReviewCommentClient, "graphql">;
+
+async function pullRequestFacts(client: GraphqlOnly, input: ReviewCommentInput) {
     const facts = await client.graphql<PullRequestFacts>(FACTS_QUERY, {
         owner: input.owner,
         repo: input.repo,
@@ -127,7 +131,7 @@ async function pullRequestFacts(client: ReviewCommentClient, input: ReviewCommen
     return { pr, viewer: facts.viewer.login };
 }
 
-async function viewersPendingReview(client: ReviewCommentClient, input: ReviewCommentInput) {
+async function viewersPendingReview(client: GraphqlOnly, input: ReviewCommentInput) {
     const { pr, viewer } = await pullRequestFacts(client, input);
     return { pr, mine: pr.reviews.nodes.find((review) => review.author?.login === viewer) };
 }
@@ -208,6 +212,46 @@ async function assertThreadOnPullRequest(client: ReviewCommentClient, input: Rev
         throw new Error(
             `thread ${input.threadId} belongs to ${owner.repository.nameWithOwner}#${owner.number}, not ${wanted}#${input.number}`
         );
+    }
+}
+
+const THREADS_PULL_REQUESTS = `
+query threadPullRequests($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequestReviewThread { id pullRequest { number repository { nameWithOwner } } }
+  }
+}`;
+
+/** The same check for a whole batch, 100 threads per request. */
+async function assertThreadsOnPullRequest(
+    client: GraphqlOnly,
+    input: { owner: string; repo: string; number: number },
+    threadIds: string[]
+): Promise<void> {
+    const wanted = `${input.owner}/${input.repo}`;
+
+    for (let start = 0; start < threadIds.length; start += 100) {
+        const ids = threadIds.slice(start, start + 100);
+        const found = await client.graphql<{
+            nodes: Array<{ pullRequest?: { number: number; repository: { nameWithOwner: string } } } | null>;
+        }>(THREADS_PULL_REQUESTS, { ids });
+
+        for (const [i, threadId] of ids.entries()) {
+            const owner = found.nodes[i]?.pullRequest;
+
+            if (!owner) {
+                throw new Error(`${threadId} is not a review thread`);
+            }
+
+            if (
+                owner.number !== input.number ||
+                owner.repository.nameWithOwner.toLowerCase() !== wanted.toLowerCase()
+            ) {
+                throw new Error(
+                    `thread ${threadId} belongs to ${owner.repository.nameWithOwner}#${owner.number}, not ${wanted}#${input.number}`
+                );
+            }
+        }
     }
 }
 
@@ -327,7 +371,7 @@ query reviewComments($reviewId: ID!) {
  * between our start and our submit lands in our review, and submitting would publish it.
  */
 async function foreignComments(
-    client: ReviewCommentClient,
+    client: GraphqlOnly,
     reviewId: string,
     posted: ReadonlyArray<{ commentId: string }>
 ): Promise<number> {
@@ -343,6 +387,15 @@ async function foreignComments(
     const listed = comments.nodes.filter((node) => !ours.has(node.id)).length;
     // Past the first 100 the count is what is left to tell.
     return Math.max(listed, comments.totalCount - posted.length);
+}
+
+function replyCommentOf(data: unknown): { id: string; url: string } | undefined {
+    if (!isObject(data) || !isObject(data.comment)) {
+        return undefined;
+    }
+
+    const { id, url } = data.comment;
+    return typeof id === "string" && typeof url === "string" ? { id, url } : undefined;
 }
 
 export interface ThreadReply {
@@ -424,8 +477,15 @@ export function batchOutcome(
  * submit can still slip through.
  */
 export async function postRepliesAsOneReview(
-    input: { owner: string; repo: string; number: number; replies: ThreadReply[] },
-    client: ReviewCommentClient = defaultReviewCommentClient()
+    input: {
+        owner: string;
+        repo: string;
+        number: number;
+        replies: ThreadReply[];
+        /** The caller has just read these threads from this PR, so they are not asked about again. */
+        threadsVerified?: boolean;
+    },
+    client: Pick<ReviewCommentClient, "graphql"> = defaultReviewCommentClient()
 ): Promise<OneReviewRepliesResult> {
     const replies = input.replies.map((reply) => ({ threadId: reply.threadId, body: reply.body.trim() }));
     const empty = replies.find((reply) => !reply.body);
@@ -451,8 +511,12 @@ export async function postRepliesAsOneReview(
         );
     }
 
-    for (const reply of replies) {
-        await assertThreadOnPullRequest(client, { ...target, threadId: reply.threadId });
+    if (!input.threadsVerified) {
+        await assertThreadsOnPullRequest(
+            client,
+            input,
+            replies.map((reply) => reply.threadId)
+        );
     }
 
     const started = await client.graphql<{ addPullRequestReview: { pullRequestReview: { id: string } } }>(
@@ -465,19 +529,26 @@ export async function postRepliesAsOneReview(
     const reviewId = started.addPullRequestReview.pullRequestReview.id;
     const result: OneReviewRepliesResult = { posted: [], failed: [] };
 
-    for (const reply of replies) {
-        try {
-            const sent = await client.graphql<{
-                addPullRequestReviewThreadReply: { comment: { id: string; url: string } };
-            }>(REPLY, { threadId: reply.threadId, body: reply.body, reviewId });
-            const comment = sent.addPullRequestReviewThreadReply.comment;
+    const outcomes = await aliasedMutation({
+        client,
+        name: "replyToThreads",
+        types: { threadId: "ID!", body: "String!" },
+        shared: { reviewId: { type: "ID!", value: reviewId } },
+        field: (v) =>
+            `addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: ${v("threadId")}, body: ${v("body")}, pullRequestReviewId: ${v("reviewId")}}) { comment { id url } }`,
+        subjects: replies.map((reply) => ({ threadId: reply.threadId, body: reply.body })),
+    });
+
+    for (const [i, reply] of replies.entries()) {
+        const { data, error } = outcomes[i];
+        const comment = replyCommentOf(data);
+
+        if (comment) {
             result.posted.push({ threadId: reply.threadId, commentId: comment.id, url: comment.url });
-        } catch (error) {
-            logger.warn({ error, pr: input.number, thread: reply.threadId }, "github: a batched reply failed");
-            result.failed.push({
-                threadId: reply.threadId,
-                error: error instanceof Error ? error.message : String(error),
-            });
+        } else {
+            const why = error ?? "GitHub returned no comment";
+            logger.warn({ error: why, pr: input.number, thread: reply.threadId }, "github: a batched reply failed");
+            result.failed.push({ threadId: reply.threadId, error: why });
         }
     }
 

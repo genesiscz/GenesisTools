@@ -21,16 +21,33 @@ const writeClient = {
             throw writeFailure;
         }
 
+        if (query.startsWith("mutation resolveThreads")) {
+            const data: Record<string, unknown> = {};
+            const errors: Array<{ path: string[]; message: string }> = [];
+
+            for (let i = 0; variables[`threadId${i}`] !== undefined; i++) {
+                const failure = writeRule?.({ query, variables: { threadId: variables[`threadId${i}`] } });
+
+                if (failure) {
+                    errors.push({ path: [`a${i}`], message: failure.message });
+                } else {
+                    data[`a${i}`] = { thread: { isResolved: true } };
+                }
+            }
+
+            if (errors.length > 0) {
+                throw Object.assign(new Error("some resolves failed"), { data, errors });
+            }
+
+            return data;
+        }
+
         const ruleError = writeRule?.(call);
         if (ruleError) {
             throw ruleError;
         }
 
-        if (query.includes("addPullRequestReviewThreadReply")) {
-            return { addPullRequestReviewThreadReply: { comment: { id: "comment-1" } } };
-        }
-
-        return { resolveReviewThread: { thread: { isResolved: true } } };
+        return { addPullRequestReviewThreadReply: { comment: { id: "comment-1" } } };
     },
 };
 
@@ -141,7 +158,8 @@ describe("review thread writes", () => {
         const result = await batchReplyAndResolve(["PRRT_one", "PRRT_two"], "Fixed in abc1234");
 
         expect(result).toEqual({ replied: 2, resolved: 2, failed: [], errors: [] });
-        expect(writeCalls).toHaveLength(4);
+        // a reply each, then one request that resolves both
+        expect(writeCalls).toHaveLength(3);
     });
 });
 
@@ -213,7 +231,7 @@ describe("batch review thread writes", () => {
             errors: ["PRRT_a reply: locked conversation"],
         });
         const resolved = writeCalls.filter((call) => call.query.includes("resolveReviewThread"));
-        expect(resolved.map((call) => call.variables.threadId)).toEqual(["PRRT_b"]);
+        expect(resolved.map((call) => call.variables)).toEqual([{ threadId0: "PRRT_b" }]);
         expect(progress).toEqual([
             [1, 2],
             [2, 2],

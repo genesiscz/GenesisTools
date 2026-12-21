@@ -1970,18 +1970,45 @@ describe("postReviewComment (the review window's GitHub writes)", () => {
         const replied: string[] = [];
         const client: ReviewCommentClient = {
             async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+                if (query.startsWith("mutation replyToThreads")) {
+                    calls.push(`replyToThreads@${variables.reviewId}`);
+                    const answers: Record<string, unknown> = {};
+                    const errors: Array<{ path: string[]; message: string }> = [];
+
+                    for (let i = 0; variables[`threadId${i}`] !== undefined; i++) {
+                        const threadId = String(variables[`threadId${i}`]);
+
+                        if (options.replyFailsFor?.includes(threadId)) {
+                            errors.push({ path: [`a${i}`], message: `thread ${threadId} is locked` });
+                            continue;
+                        }
+
+                        replied.push(`C_reply${replied.length + 1}`);
+                        answers[`a${i}`] = { comment: { id: replied.at(-1), url: "u2" } };
+                    }
+
+                    if (errors.length > 0) {
+                        throw Object.assign(new Error("some replies failed"), { data: answers, errors });
+                    }
+
+                    return answers as T;
+                }
+
+                if (query.includes("query threadPullRequests")) {
+                    calls.push("nodes");
+                    const owner = {
+                        number: options.threadOn?.number ?? 7,
+                        repository: { nameWithOwner: options.threadOn?.nameWithOwner ?? "acme/web" },
+                    };
+                    const ids = Array.isArray(variables.ids) ? variables.ids : [];
+                    return { nodes: ids.map(() => ({ pullRequest: owner })) } as T;
+                }
+
                 const op =
                     /(viewer|reviewComments|node|addPullRequestReviewThreadReply|addPullRequestReviewThread|addPullRequestReview|submitPullRequestReview|deletePullRequestReview)\b/.exec(
                         query
                     )?.[1] ?? "?";
                 calls.push(`${op}${variables.reviewId ? `@${variables.reviewId}` : ""}`);
-
-                if (
-                    op === "addPullRequestReviewThreadReply" &&
-                    !options.replyFailsFor?.includes(String(variables.threadId))
-                ) {
-                    replied.push(`C_reply${replied.length + 1}`);
-                }
 
                 if (op === "reviewComments") {
                     const foreign = Array.from({ length: options.foreignDrafts ?? 0 }, (_, i) => ({
@@ -1989,13 +2016,6 @@ describe("postReviewComment (the review window's GitHub writes)", () => {
                     }));
                     const nodes = [...replied.map((id) => ({ id })), ...foreign];
                     return { node: { comments: { totalCount: nodes.length, nodes } } } as T;
-                }
-
-                if (
-                    op === "addPullRequestReviewThreadReply" &&
-                    options.replyFailsFor?.includes(String(variables.threadId))
-                ) {
-                    throw new Error(`thread ${variables.threadId} is locked`);
                 }
 
                 if (op === "submitPullRequestReview" && options.submitError) {
@@ -2072,11 +2092,9 @@ describe("postReviewComment (the review window's GitHub writes)", () => {
         expect(result.reviewUrl).toBe("rev-url");
         expect(calls).toEqual([
             "viewer",
-            "node",
-            "node",
+            "nodes",
             "addPullRequestReview",
-            "addPullRequestReviewThreadReply@REV_new",
-            "addPullRequestReviewThreadReply@REV_new",
+            "replyToThreads@REV_new",
             "reviewComments@REV_new",
             "submitPullRequestReview@REV_new",
         ]);

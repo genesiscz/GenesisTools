@@ -1,6 +1,7 @@
 // Shared review thread library - GraphQL queries, fetching, parsing, mutations
 // Extracted from src/github-pr/index.ts, adapted to use shared octokit
 
+import { aliasedMutation } from "@app/github/lib/graphql-alias";
 import { getOctokit, getOctokitForWrite } from "@genesiscz/utils/github/octokit";
 import type {
     ParsedReviewThread,
@@ -613,22 +614,38 @@ export async function replyToThread(pullRequestReviewThreadId: string, body: str
     return data.addPullRequestReviewThreadReply.comment.id;
 }
 
-const RESOLVE_THREAD_MUTATION = `
-  mutation($threadId: ID!) {
-    resolveReviewThread(input: {threadId: $threadId}) {
-      thread {
-        isResolved
-      }
-    }
-  }
-`;
-
 /**
- * Mark a review thread as resolved. Goes through the gh login first, like every write here:
+ * Mark threads as resolved, up to 20 per request. Goes through the gh login first, like every write here:
  * fine-grained PATs don't support the resolveReviewThread GraphQL mutation.
  */
+export async function resolveThreads(
+    threadIds: string[],
+    client: { graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> } = getOctokitForWrite()
+): Promise<{ resolved: string[]; failed: Array<{ threadId: string; error: string }> }> {
+    const outcomes = await aliasedMutation({
+        client,
+        name: "resolveThreads",
+        types: { threadId: "ID!" },
+        field: (v) => `resolveReviewThread(input: {threadId: ${v("threadId")}}) { thread { isResolved } }`,
+        subjects: threadIds.map((threadId) => ({ threadId })),
+    });
+
+    return {
+        resolved: threadIds.filter((_, i) => outcomes[i].error === undefined),
+        failed: threadIds.flatMap((threadId, i) => {
+            const { error } = outcomes[i];
+            return error === undefined ? [] : [{ threadId, error }];
+        }),
+    };
+}
+
 export async function markThreadResolved(threadId: string): Promise<boolean> {
-    await getOctokitForWrite().graphql(RESOLVE_THREAD_MUTATION, { threadId });
+    const [failure] = (await resolveThreads([threadId])).failed;
+
+    if (failure) {
+        throw new Error(failure.error);
+    }
+
     return true;
 }
 
@@ -646,53 +663,38 @@ export async function batchResolveThreads(
     threadIds: string[],
     options?: { onProgress?: (done: number, total: number) => void }
 ): Promise<{ resolved: number; failed: string[]; errors: string[] }> {
-    let resolved = 0;
-    let processed = 0;
-    const failed: string[] = [];
-    const errors: string[] = [];
+    const result = await resolveThreads(threadIds);
 
-    for (const threadId of threadIds) {
-        try {
-            await markThreadResolved(threadId);
-            resolved++;
-        } catch (error) {
-            failed.push(threadId);
-            errors.push(failureLine(threadId, "resolve", error));
-        }
-        processed++;
-        options?.onProgress?.(processed, threadIds.length);
+    for (let done = 1; done <= threadIds.length; done++) {
+        options?.onProgress?.(done, threadIds.length);
     }
 
-    return { resolved, failed, errors };
+    return {
+        resolved: result.resolved.length,
+        failed: result.failed.map((failure) => failure.threadId),
+        errors: result.failed.map((failure) => failureLine(failure.threadId, "resolve", failure.error)),
+    };
 }
 
 /**
- * Reply to and resolve multiple threads with the same message.
- * If reply succeeds but resolve fails, the reply is kept and the thread
- * is added to the failed list. Progress reports processed count.
+ * Reply to and resolve multiple threads with the same message. Every reply goes first, then the replied threads are
+ * resolved together. If a reply succeeds but its resolve fails, the reply is kept and the thread is added to the
+ * failed list. Progress reports processed replies.
  */
 export async function batchReplyAndResolve(
     threadIds: string[],
     message: string,
     options?: { onProgress?: (done: number, total: number) => void }
 ): Promise<{ replied: number; resolved: number; failed: string[]; errors: string[] }> {
-    let replied = 0;
-    let resolved = 0;
-    let processed = 0;
+    const replied: string[] = [];
     const failed: string[] = [];
     const errors: string[] = [];
+    let processed = 0;
 
     for (const threadId of threadIds) {
         try {
             await replyToThread(threadId, message);
-            replied++;
-            try {
-                await markThreadResolved(threadId);
-                resolved++;
-            } catch (error) {
-                failed.push(threadId);
-                errors.push(failureLine(threadId, "resolve", error));
-            }
+            replied.push(threadId);
         } catch (error) {
             failed.push(threadId);
             errors.push(failureLine(threadId, "reply", error));
@@ -701,7 +703,14 @@ export async function batchReplyAndResolve(
         options?.onProgress?.(processed, threadIds.length);
     }
 
-    return { replied, resolved, failed, errors };
+    const result = await resolveThreads(replied);
+
+    for (const failure of result.failed) {
+        failed.push(failure.threadId);
+        errors.push(failureLine(failure.threadId, "resolve", failure.error));
+    }
+
+    return { replied: replied.length, resolved: result.resolved.length, failed, errors };
 }
 
 /**
