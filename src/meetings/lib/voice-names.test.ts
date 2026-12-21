@@ -1792,6 +1792,56 @@ test("a person's confirm of a name the voice model gave keeps that line as a sam
     expect(readVoiceStore(record.project!).people[alice.person]).toBeUndefined();
 });
 
+test("a voice that its own side's samples guess stays that guess when samples of any side name the same person", () => {
+    const at = (cosine: number) => [cosine, Math.sqrt(1 - cosine * cosine)];
+    const sample = (seat: "mic" | "call", embedding: number[]) => ({
+        meeting: "earlier",
+        sourceSha: "a".repeat(64),
+        seat,
+        track: `source-${seat}`,
+        fromSec: 0,
+        toSec: 9,
+        embedding,
+        confirmedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const run = (people: VoiceStore["people"]) =>
+        nameByVoice({
+            naming: "group",
+            attended: ["Alice Example", "Bob Example"].map((person) => ({
+                person,
+                seat: "mic",
+                fromSec: 0,
+                toSec: 999,
+            })),
+            gate: { score: 0.99, margin: 0.5 },
+            minSeconds: 1,
+            store: { version: 1, model: "test-model", people },
+            groups: new Map([
+                [
+                    "g",
+                    {
+                        group: "g",
+                        vector: at(0.85),
+                        seconds: 600,
+                        seat: "mic",
+                        track: "source-mic",
+                        model: "test-model",
+                    },
+                ],
+            ]),
+            lines: [{ index: 0, seat: "mic", track: "source-mic", group: "g", fromSec: 10, toSec: 20, channels: [] }],
+        })[0]!;
+    const same = run({ "Alice Example": { samples: [sample("mic", [1, 0])] } });
+    expect(same).toMatchObject({ person: "Alice Example", band: "sure", reviewOnly: true });
+    expect(same.score).toBeGreaterThan(0.9);
+    // Another person from any side: the wider pass decides as before, and its name is never sure.
+    const other = run({
+        "Alice Example": { samples: [sample("mic", [1, 0])] },
+        "Bob Example": { samples: [sample("call", at(0.85))] },
+    });
+    expect(other.band).toBe("check");
+});
+
 test("group naming adds the group's name as a guess to a line that names nobody, and never overrides a line's own name", () => {
     const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
     const lines = [

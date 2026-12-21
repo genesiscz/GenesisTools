@@ -678,6 +678,13 @@ describe("callers read line eligibility when it is given", () => {
             );
         expect(decides("sure")).toEqual([["i2"]]);
         expect(decides("check")).toEqual([["i1", "i3"], ["i2"]]);
+        // Samples of the same side that name the group for sure ask nothing either.
+        const known = items.map((item) =>
+            item.evidence?.voiceGroup === "g1" ? { ...item, evidence: { ...item.evidence, band: "sure" } } : item
+        );
+        expect(
+            groupSpeakerQuestions(known, new Set(), { listenBelow: 0.6, transcript, points: [] }).map((q) => q.decides)
+        ).toEqual([["i2"]]);
         // The guess of a line's main voice is shown and asks nothing: not by itself, and not in the group's question.
         const shared = (id: string, voiceGroup: string) => ({
             ...items[0]!,

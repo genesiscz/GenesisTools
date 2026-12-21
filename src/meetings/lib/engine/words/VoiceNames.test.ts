@@ -467,6 +467,14 @@ describe("suggestions from whole voices", () => {
         expect(left.map((question) => question.evidence?.voiceGroup)).toEqual(["C3"]);
     });
 
+    test("a voice its own side's samples name for sure asks nothing, unless the words name somebody else", async () => {
+        const known = await planned({
+            sound: HEARD.map((one) => (one.group === "C3" ? sound("C3", ALICE, { confidence: 0.95 }) : one)),
+        });
+        expect(states(known.names).C3).toEqual(["voice-only", ALICE]);
+        expect(known.questions.map((question) => question.evidence?.voiceGroup)).toEqual(["C2"]);
+    });
+
     test("a voice with little speech shows its guess and asks nothing", async () => {
         const short = await planned({ groups: PLANNING.groups });
         expect(short.questions.map((question) => question.evidence?.voiceGroup)).toEqual(["C3"]);

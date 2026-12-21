@@ -518,6 +518,12 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
             if (name.outcome === "named" || wide.outcome === "unknown" || !wide.person) {
                 return name.outcome === "named" ? name : wide;
             }
+
+            // Samples of the voice's own side say the same person: that match is the stronger one, and it may be sure.
+            if (name.outcome === "guess" && name.person && !name.basis && sameName(name.person, wide.person)) {
+                return name;
+            }
+
             return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
         });
         options.onGroupNames?.(

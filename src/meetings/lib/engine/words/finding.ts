@@ -1,6 +1,6 @@
 import { WORDS_WITNESSES, type WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import { z } from "zod";
-import type { GroupName } from "../identity/GroupNaming";
+import { GROUP_BASES, type GroupName } from "../identity/GroupNaming";
 import { AGREEMENTS, type JoinedName, soundName } from "./agreement";
 import type { WordsName } from "./types";
 
@@ -14,7 +14,7 @@ const REASON_LINES = 3;
 /** What both witnesses say about one voice, as the evidence of each of its guesses keeps it. */
 export const voiceFindingSchema = z.object({
     state: z.enum(AGREEMENTS),
-    sound: z.object({ person: z.string(), confidence: z.number(), basis: z.string().optional() }).optional(),
+    sound: z.object({ person: z.string(), confidence: z.number(), basis: z.enum(GROUP_BASES).optional() }).optional(),
     words: z
         .object({
             person: z.string(),

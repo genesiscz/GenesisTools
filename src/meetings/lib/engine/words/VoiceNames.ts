@@ -2,7 +2,7 @@ import type { WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import type { ModelScope } from "../../models/types";
 import type { LineLabel } from "../../speaker-labels/types";
 import type { VoiceGroups } from "../../voice-names";
-import { type GroupName, SURE_CONFIDENCE } from "../identity/GroupNaming";
+import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
 import { type JoinedName, joinWitnesses } from "./agreement";
 import { type VoiceFinding, voiceFinding } from "./finding";
@@ -118,6 +118,11 @@ export async function nameVoices(input: NameVoicesInput): Promise<{ names: Voice
     return { names: { voices, lines, people: people.people.map((person) => person.name) }, notes };
 }
 
+/** Samples of the same side or answers in this meeting name the voice for sure, and the words do not contradict them. */
+export function soundIsSure({ name, finding }: Pick<NamedVoice, "name" | "finding">): boolean {
+    return name.agreement === "voice-only" && finding.sound !== undefined && groupBand(finding.sound) === "sure";
+}
+
 /** A label that names its line by itself, or cuts it at its voice turns, says more about that line than its voice. */
 function standsAlone(label: LineLabel): boolean {
     return label.turns !== undefined || (label.person !== undefined && !label.reviewOnly);
@@ -141,12 +146,13 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
         const { person, agreement } = named.name;
         const score = share === undefined ? named.name.confidence : mainVoiceConfidence(named.name.confidence, share);
         const answered = named.finding.sound?.basis === "answered";
+        const sure = agreement === "agreed" || soundIsSure(named);
         byLine.set(index, {
             labeler: "voice",
             index,
             seat,
             ...(person === undefined ? {} : { person, score }),
-            band: agreement === "agreed" || answered ? (score >= SURE_CONFIDENCE ? "sure" : "check") : "check",
+            band: sure && score >= SURE_CONFIDENCE ? "sure" : "check",
             voiceGroup: voice,
             ...(share === undefined ? {} : { mainVoice: share }),
             ...(answered ? { groupBasis: "answered" as const } : {}),

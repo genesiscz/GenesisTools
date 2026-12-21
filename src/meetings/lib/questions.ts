@@ -391,9 +391,9 @@ export function groupSpeakerQuestions(
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];
         const lineKeys = [...new Set(indices.map((i) => context.speakers?.key(i)))];
         if (typeof ev?.voiceGroup === "string") {
-            // The owner's own answers in this meeting name the group, and the name is sure: it is shown as a guess
-            // with its percentage and asks nothing more.
-            if (ev.groupBasis === "answered" && ev.band === "sure") {
+            // The answers in this meeting or samples of the same side name the group, and the name is sure: it is shown
+            // as a guess with its percentage and asks nothing more.
+            if (ev.band === "sure") {
                 continue;
             }
 

@@ -31,8 +31,11 @@ export interface GroupName {
      * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
      * its lines (`CallGroupNames`). Absent: that match.
      */
-    readonly basis?: "elimination" | "any-seat" | "answered" | "call";
+    readonly basis?: GroupBasis;
 }
+
+export const GROUP_BASES = ["elimination", "any-seat", "answered", "call"] as const;
+export type GroupBasis = (typeof GROUP_BASES)[number];
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */
 export type GroupBand = "sure" | "check";

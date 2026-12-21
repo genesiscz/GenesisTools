@@ -2,7 +2,7 @@ import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewQuestion, QuestionContext, QuestionItem, RangeItem } from "../../questions";
 import { voiceFindingOf } from "../words/finding";
-import type { NamedVoice } from "../words/VoiceNames";
+import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
 
 /**
  * A voice with less speech than this asks nothing: it shows its guess or its number. Its answer would name a few
@@ -23,13 +23,8 @@ export function ownedByVoice(item: MeetingItem, context: QuestionContext): boole
     return lines.length > 0 && lines.every((line) => voices.lines.has(line.index));
 }
 
-/** A person already answered for this voice, and their lines name it clearly. */
-function answered({ finding, name }: NamedVoice): boolean {
-    return finding.sound?.basis === "answered" && name.person !== undefined && name.agreement !== "conflict";
-}
-
 const needsAnswer = (voice: NamedVoice) =>
-    voice.name.agreement !== "agreed" && !answered(voice) && voice.seconds >= ASK_MIN_SECONDS;
+    voice.name.agreement !== "agreed" && !soundIsSure(voice) && voice.seconds >= ASK_MIN_SECONDS;
 
 /** What each witness says, in words a person reads once. */
 function textOf(voice: NamedVoice, lines: number): string {
@@ -118,7 +113,7 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
 }
 
 /**
- * One question for each voice the sound and the words do not agree on, the voice with the most speech first. Its
+ * One question for each voice that the sound and the words do not agree on and the sound does not name for sure, the voice with the most speech first. Its
  * answer decides every line of the voice. An agreed voice and a voice with little speech ask nothing.
  */
 export function wholeVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {
