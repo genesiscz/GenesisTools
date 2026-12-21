@@ -6,6 +6,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
     rmdirSync,
     statSync,
     writeFileSync,
@@ -47,6 +48,7 @@ import {
     type VoicePrint,
 } from "@genesiscz/utils/meetings/voice-store";
 import * as atomicFile from "@genesiscz/utils/storage/atomic-file";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
@@ -609,6 +611,225 @@ describe("speaker answers and their project voice prints", () => {
             });
             expect(read()?.guess).toBeUndefined();
             expect(read()?.exclusions).toEqual({ contradicted: 2 });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    /** A print of the fixture's microphone at `fromSec`, on another sound than the answered lines. */
+    const spokenAt = (meeting: string, fromSec: number, embedding: number[]): VoicePrint => ({
+        meeting,
+        fromSec,
+        toSec: fromSec + 4,
+        seat: "mic",
+        track: "source-mic",
+        sourceSha: "a".repeat(64),
+        embedding,
+        confirmedAt: now,
+    });
+
+    test("a sample that sounds like another person is saved and listed with that name, and neither tier takes it", async () => {
+        const { doubtfulSamples } = await import("./engine/learning/doubtful-samples");
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            const enrol = (name: string, fromSec: number, embedding: number[]) => {
+                const print = spokenAt(fx.meeting.id, fromSec, embedding);
+                insertVoiceSample({
+                    project: fx.project,
+                    owner: { name },
+                    print,
+                    model: "fixture-model",
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                    source: sourceForVoicePrint(print),
+                });
+            };
+            // Alice's voice is [0, 1]. The fixture hears [1, 0], Bob's voice, on both lines that name her.
+            for (const at of [100, 110, 120, 130]) {
+                enrol("Alice Example", at, [0, 1]);
+                enrol("Bob Example", at + 100, [1, 0.1]);
+            }
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified", "enrolments");
+            const marked = async () =>
+                (await listProjectVoices({ store: fx.store, project: fx.project })).people.flatMap((row) =>
+                    row.samples.flatMap((one) => (one.soundsLike ? [[row.person, one.fromSec, one.soundsLike]] : []))
+                );
+            // Four samples are too few to doubt somebody else's.
+            expect(await marked()).toEqual([]);
+            expect(read()?.guess?.eligible).toBe(10);
+            enrol("Bob Example", 240, [1, 0.1]);
+            expect(await marked()).toEqual([
+                ["Alice Example", 0, "Bob Example"],
+                ["Alice Example", 5, "Bob Example"],
+            ]);
+            expect(readVoiceLibrary().library.samples).toHaveLength(11);
+            expect(read()?.exclusions).toEqual({ "sounds-like-another": 2, "hand-enrolled": 9 });
+            expect(read()?.guess).toMatchObject({ eligible: 9, exclusions: { "sounds-like-another": 2 } });
+            // The only sample of a person is never doubted: nothing says what that person sounds like.
+            const { samples } = readVoiceLibrary().library;
+            const bobs = samples.filter((one) => one.owner.name === "Bob Example");
+            const [one, other] = samples.filter((sample) => sample.origin === "answer");
+            const byName = (a: { name: string }, b: { name: string }) => a.name === b.name;
+            expect(doubtfulSamples([...bobs, one!], byName).size).toBe(0);
+            // A second cut of the same sound is no second voice.
+            const copy = { ...one!, id: other!.id };
+            expect(doubtfulSamples([...bobs, one!, copy], byName).size).toBe(0);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a migrated sample supports guesses while a person's answer names its owner, and never the strict tier", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            const print = (fromSec: number) => ({ ...spokenAt(fx.meeting.id, fromSec, [1, 0]), question: "i2" });
+            mkdirSync(toolDataDir("meetings", "voices"), { recursive: true });
+            writeFileSync(
+                toolDataDir("meetings", "voices", `${fx.project}.json`),
+                SafeJSON.stringify({
+                    version: 1,
+                    model: "fixture-model",
+                    people: { "Alice Example": { samples: [print(0)] }, "Bob Example": { samples: [print(5)] } },
+                })
+            );
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = (record: MeetingRecord = next) => RecordingProfiles.read(fx.store, record, "verified");
+            const agent = { kind: "agent", harness: "fixture", session: null } as const;
+            const action = { kind: "answer", question: "i2", answer: "Alice Example" } as const;
+            expect(read()?.exclusions).toEqual({ "item-not-confirmed": 2 });
+            const byAgent = await fx.journal.apply({ meeting: fx.meeting.id, action, actor: agent });
+            expect(read()?.guess).toMatchObject({ eligible: 0, exclusions: { "inactive-authority": 1 } });
+            await fx.journal.revert({ meeting: fx.meeting.id, token: byAgent.entry!.token, actor: person });
+            await fx.answer();
+            // The sample saved under Bob names a line that the person gave to Alice.
+            expect(read()?.exclusions).toEqual({ migrated: 1, contradicted: 1 });
+            expect(read()?.view.library.samples).toHaveLength(0);
+            expect(read()?.guess?.voiceLibrary().library.samples).toMatchObject([
+                { origin: "legacy", owner: { name: "Alice Example" } },
+            ]);
+            expect(read({ ...next, id: fx.meeting.id })?.guess).toBeUndefined();
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a moved sample supports guesses under the owner its correction gave it, and never the strict tier", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            const [first] = readVoiceLibrary().library.samples;
+            const move = correctVoiceSample({ kind: "move", id: first!.id, to: { name: "Bob Example" } });
+            expect(read()?.exclusions).toEqual({ moved: 1, "clean-window-absent": 1 });
+            expect(read()?.view.library.samples).toHaveLength(0);
+            const owners = () =>
+                read()
+                    ?.guess?.voiceLibrary()
+                    .library.samples.map((one) => one.owner.name);
+            expect(owners()?.sort()).toEqual(["Alice Example", "Bob Example"]);
+            correctVoiceSample({ kind: "revert", correction: move.token });
+            expect(owners()).toEqual(["Alice Example", "Alice Example"]);
+            // Without the correction's receipt nothing says who gave the sample to its owner.
+            correctVoiceSample({ kind: "move", id: first!.id, to: { name: "Bob Example" } });
+            const file = toolDataDir("meetings", "voice-library", "library.json");
+            const saved = SafeJSON.parse(readFileSync(file, "utf8"));
+            saved.receipts = saved.receipts.filter((row: { kind: string }) => row.kind !== "correct");
+            writeFileSync(file, SafeJSON.stringify(saved));
+            expect(read()?.guess).toMatchObject({ eligible: 1, exclusions: { "missing-receipt": 1 } });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a sample of a recording joined into another one supports other meetings, never the joined one", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            const part = fx.meeting.id;
+            const whole = `${part}-whole`;
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = (record: MeetingRecord = next) => RecordingProfiles.read(fx.store, record, "verified");
+            expect(read()?.guess?.eligible).toBe(2);
+            const record = fx.store.read(part)!;
+            const journal = readFileSync(join(fx.store.folder(part), "decisions.ndjson"), "utf8");
+            // What a join leaves: one record with the items and the journal of both, and no record under the old id.
+            mkdirSync(fx.store.folder(whole), { recursive: true });
+            const piece = { title: "", sourceId: "fixture", sourceMeetingId: "planning", zeroAt: now, endSec: 30 };
+            const parts = [
+                { ...piece, record: whole, offsetMs: 0 },
+                { ...piece, record: part, offsetMs: 60_000 },
+            ];
+            const joinRecord = { version: 2, at: now, backup: "backup", parts };
+            writeFileSync(
+                fx.store.path(whole),
+                SafeJSON.stringify({ ...record, version: 2, id: whole, join: joinRecord })
+            );
+            writeFileSync(join(fx.store.folder(whole), "decisions.ndjson"), journal.replaceAll(part, whole));
+            renameSync(fx.store.path(part), join(fx.store.folder(part), "before-the-join.json"));
+            expect(read()?.exclusions).toEqual({ "joined-away": 2 });
+            expect(read()?.view.library.samples).toHaveLength(0);
+            expect(read()?.guess?.eligible).toBe(2);
+            const joined = read(fx.store.read(whole)!);
+            expect(joined?.guess).toBeUndefined();
+            expect(joined?.exclusions).toEqual({ "same-recording": 2 });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a sample saved under another spelling supports a guess for the one seated person it fits", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const fx = await voiceAnswerFixture();
+        try {
+            const save = (owner: { name: string; email?: string }, fromSec: number) => {
+                const print = spokenAt(fx.meeting.id, fromSec, [1, 0]);
+                insertVoiceSample({
+                    project: fx.project,
+                    owner,
+                    print,
+                    model: "fixture-model",
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                    source: sourceForVoicePrint(print),
+                });
+            };
+            // The library holds both spellings, so a lookup by name alone finds two owners and takes neither.
+            save({ name: "carol.example" }, 100);
+            save({ name: "Example Carol (QT)" }, 105);
+            const read = (...names: string[]) => {
+                const seats = { room: names.map((name) => ({ name })), remote: [] };
+                const record = { ...fx.meeting, id: "later", participants: [], items: [], seats };
+                return RecordingProfiles.read(fx.store, record, "verified", "enrolments")!;
+            };
+            const heard = (...names: string[]) => {
+                const { guess } = read(...names);
+                return guess
+                    ? voiceLabeler.meetingPredictionVoices({
+                          record: fx.meeting,
+                          project: fx.project,
+                          scope: "all",
+                          people: names,
+                          view: guess.voiceLibrary(),
+                      }).store.people["Example Carol (QT)"]?.samples.length
+                    : undefined;
+            };
+            expect(heard("Example Carol (QT)", "Bob Example")).toBe(2);
+            expect(read("Example Carol (QT)").view.merges).toEqual([]);
+            // The sample fits two seated people, or nobody.
+            expect(read("Carol Example Smith", "Carol Example Novak").guess?.eligible).toBe(0);
+            expect(heard("Bob Example")).toBeUndefined();
+            // Two addresses are two people, whatever the names say.
+            save({ name: "Carol Example", email: "carol@example.com" }, 110);
+            save({ name: "Carol Example Novak", email: "novak@example.com" }, 120);
+            expect(heard("Example Carol (QT)")).toBeUndefined();
         } finally {
             fx.restore();
         }

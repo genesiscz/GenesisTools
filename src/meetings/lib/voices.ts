@@ -48,6 +48,8 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
+import { doubtfulSamples } from "./engine/learning/doubtful-samples";
+import { samePersonOwner } from "./engine/learning/voice-owners";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -81,6 +83,8 @@ export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceS
     words: string;
     title?: string;
     transferred: boolean;
+    /** The other person this sample sounds like (`doubtfulSamples`): it supports no name until a person corrects it. */
+    soundsLike?: string;
     available: boolean;
 }
 export interface VoicePersonRow {
@@ -256,6 +260,12 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
     const spokenIn = new Map<string, Promise<SpokenIndex>>();
     const people: VoicePersonRow[] = [];
     const directory = groupedOwners(view);
+    const { library } = view;
+    // Read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
+    const doubtful = doubtfulSamples(
+        library.samples.filter((sample) => !refused(library, sample.source, sample.owner)),
+        samePersonOwner(view)
+    );
     const decisions = new Map(
         view.library.receipts.flatMap((row) =>
             row.kind === "learn" && row.active !== false
@@ -294,9 +304,11 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 }
             }
             const decision = decisions.get(sample.id);
+            const soundsLike = doubtful.get(sample.id)?.name;
             samples.push({
                 ...sample,
                 ...(decision ? { decision } : {}),
+                ...(soundsLike ? { soundsLike } : {}),
                 sample: index + 1,
                 words,
                 available,

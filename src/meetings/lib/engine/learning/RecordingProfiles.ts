@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
+    joinedAway,
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
@@ -11,14 +12,17 @@ import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import {
     meetingVoiceOwner,
     readVoiceLibrary,
+    refused,
     type SampleId,
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { recordPeople } from "../../listen-answers";
+import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
-import { contradictingPerson } from "./heard-voice";
+import { contradictingPerson, samePerson } from "./heard-voice";
 import { learningMaterialDigest, windowKey } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot } from "./profile-view";
+import { samePersonOwner, seatSpellings } from "./voice-owners";
 
 function safeId(id: string) {
     return /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(id);
@@ -75,6 +79,8 @@ export class RecordingProfiles {
         const checkedAt = new Date().toISOString();
         const refusal = proofRefusal({ store, record, guessFrom });
         const refusals = new Map<SampleId, ProofRefusal>();
+        /** The refusals that hold in both tiers. */
+        const withheld = new Map<SampleId, ProofRefusal>();
         for (const sample of view.library.samples) {
             const why = refusal(sample);
             if (why) {
@@ -82,9 +88,25 @@ export class RecordingProfiles {
             }
 
             if (why && !GUESS_ONLY.has(why)) {
+                withheld.set(sample.id, why);
+            }
+        }
+
+        // Only samples that may count can doubt another one: no sample of this recording, and none a person withdrew.
+        const usable = view.library.samples.filter(
+            (sample) => !withheld.has(sample.id) && !refused(view.library, sample.source, sample.owner)
+        );
+        for (const id of doubtfulSamples(usable, samePersonOwner(view)).keys()) {
+            refusals.set(id, "sounds-like-another");
+            withheld.set(id, "sounds-like-another");
+        }
+
+        for (const sample of view.library.samples) {
+            if (withheld.has(sample.id)) {
                 continue;
             }
 
+            const why = refusals.get(sample.id);
             (why ? guessProofs : proofs).push({
                 id: sample.id,
                 checkedAt,
@@ -97,9 +119,18 @@ export class RecordingProfiles {
         const selection = { store, project, meeting: record.id, model: view.library.model, owners, policy };
         const strict = readLearningSnapshot({ ...selection, proofs, refusals, scope: "project", tier: "strict" });
         // The second tier, for guesses only: the same checks with the guess-only refusals waived, in every project.
-        const guess = guessProofs.length
-            ? readLearningSnapshot({ ...selection, proofs: [...proofs, ...guessProofs], scope: "all", tier: "guess" })
-            : undefined;
+        const spellings = seatSpellings(view, owners);
+        const guess =
+            guessProofs.length || spellings.length
+                ? readLearningSnapshot({
+                      ...selection,
+                      proofs: [...proofs, ...guessProofs],
+                      refusals: withheld,
+                      spellings,
+                      scope: "all",
+                      tier: "guess",
+                  })
+                : undefined;
         return {
             ...strict,
             guess: guess && {
@@ -124,6 +155,14 @@ export type ProofRefusal =
     | "clean-window-other"
     /** The ear-named lines or most answers about the sample's voice name another person. */
     | "contradicted"
+    /** The sample's voice is nearer to another person's samples than to its own person's (`doubtfulSamples`). */
+    | "sounds-like-another"
+    /** From the old store: no learn receipt, but its item is confirmed now and names the sample's person. */
+    | "migrated"
+    /** A correction gave the sample another owner than its item names. */
+    | "moved"
+    /** The sample's recording was joined into the meeting that holds its item now. */
+    | "joined-away"
     | "later"
     | "other-project"
     | "later-and-other-project"
@@ -134,15 +173,19 @@ export type ProofRefusal =
 
 /**
  * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
- * was confirmed after the scored meeting started, it belongs to another project, or its item was confirmed before the
- * clean-window key existed. A sample of the scored recording, an unconfirmed or contradicted item, and a sample the
- * strict validator refuses (mixed, disputed, unproven, without its receipt) stay out.
+ * was confirmed after the scored meeting started, it belongs to another project, its item was confirmed before the
+ * clean-window key existed, or its proof changed form (migrated, moved, joined away). A sample of the scored
+ * recording, an unconfirmed or contradicted item, a sample that sounds like another person, and a sample the strict
+ * validator refuses (mixed, disputed, unproven, without its receipt) stay out.
  */
 const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "later",
     "other-project",
     "later-and-other-project",
     "clean-window-absent",
+    "migrated",
+    "moved",
+    "joined-away",
     "hand-enrolled",
     "ear-named",
 ]);
@@ -152,6 +195,10 @@ const PERSON_REFUSAL = { enrol: "hand-enrolled", assign: "ear-named" } as const 
     Parameters<typeof admitsGuess>[1],
     ProofRefusal
 >;
+
+function confirmedName(item: MeetingItem): string | undefined {
+    return item.kind === "question" ? item.answer : item.kind === "speaker-range" ? item.speaker : undefined;
+}
 
 /** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
  * earlier meeting of the same project. A second copy of this recording is never its own reference. */
@@ -169,16 +216,27 @@ function proofRefusal(options: {
             ...(source.pieces ?? []).map((piece) => piece.sha256),
         ])
     );
-    const priors = new Map<string, { record?: MeetingRecord; root?: string; items: Map<string, MeetingItem> }>();
+    interface Prior {
+        record?: MeetingRecord;
+        root?: string;
+        /** The record is the joined one that absorbed the recording. */
+        joined?: boolean;
+        items: Map<string, MeetingItem>;
+    }
+    const priors = new Map<string, Prior>();
+    let listed: MeetingRecord[] | undefined;
     const prior = (id: string) => {
         let row = priors.get(id);
         if (!row) {
-            const found = safeId(id) ? store.read(id) : undefined;
+            const own = safeId(id) ? store.read(id) : undefined;
+            const found =
+                own ?? (safeId(id) ? joinedAway(store, id, () => (listed ??= store.list()))?.record : undefined);
             row =
-                found?.id === id
+                found && (!own || found.id === id)
                     ? {
                           record: found,
                           root: voiceRootMeeting(store, found),
+                          joined: !own,
                           items: new Map(found.items.map((item) => [item.id, item])),
                       }
                     : { items: new Map() };
@@ -188,6 +246,7 @@ function proofRefusal(options: {
         return row;
     };
     const { merges } = new PeopleBook({ storage: store.storage }).read();
+    const same = samePerson(merges);
     return (sample) => {
         if (sample.meeting === record.id || sample.source.rootMeeting === root || sources.has(sample.sourceSha)) {
             return "same-recording";
@@ -214,17 +273,30 @@ function proofRefusal(options: {
         }
 
         // Before the window's own checks: a sample older than the window key supports guesses, a contradicted one nothing.
-        if (contradictingPerson({ items: source.record.items, item: target.id, merges })) {
+        // A correction speaks for the owner it gave the sample, not for the person the item names.
+        const answer = sample.transferred ? { person: sample.owner.name, act: `move:${sample.id}` } : undefined;
+        if (contradictingPerson({ items: source.record.items, item: target.id, answer, merges })) {
+            return "contradicted";
+        }
+
+        const migrated = sample.origin === "legacy" && !sample.transferred;
+        // No receipt says which decision gave a migrated sample, so its item must still name the same person.
+        if (migrated && !same(confirmedName(target) ?? "", sample.owner.name)) {
             return "contradicted";
         }
 
         const clean = target.evidence?.cleanWindow;
-        if (!([0, 1] as const).some((channel) => clean === windowKey(sample, sample.source.lineKey, channel))) {
-            return clean === undefined
-                ? "clean-window-absent"
-                : clean === false
-                  ? "clean-window-false"
-                  : "clean-window-other";
+        const proven = ([0, 1] as const).some((channel) => clean === windowKey(sample, sample.source.lineKey, channel));
+        if (!proven && clean !== undefined) {
+            return clean === false ? "clean-window-false" : "clean-window-other";
+        }
+
+        if (sample.transferred || migrated || source.joined) {
+            return sample.transferred ? "moved" : migrated ? "migrated" : "joined-away";
+        }
+
+        if (!proven) {
+            return "clean-window-absent";
         }
 
         const later = !(Date.parse(sample.confirmedAt) < start) || !(Date.parse(source.record.start) < start);

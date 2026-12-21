@@ -233,6 +233,7 @@ async function listPeople(opts: VoiceOptions) {
                 [
                     opts.project ? `#${sample.sample}  ${sample.id}` : sample.id,
                     `${sample.origin} / ${sample.acquiredBy}${sample.transferred ? " (moved)" : ""}`,
+                    sample.soundsLike ? `Sounds like ${sample.soundsLike}: not used for names` : "",
                     sample.decision ? `From ${sample.decision.item} of decision ${sample.decision.token}` : "",
                     sample.meeting,
                     sample.title,

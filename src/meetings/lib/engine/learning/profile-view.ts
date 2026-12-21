@@ -1,6 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingItem, MeetingStore, SpeakerAssignment } from "@genesiscz/utils/meetings/record";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
+import {
+    joinedAway,
+    type MeetingItem,
+    type MeetingStore,
+    type SpeakerAssignment,
+} from "@genesiscz/utils/meetings/record";
 import {
     copyVoiceView,
     groupedOwners,
@@ -111,6 +117,8 @@ interface Selection {
      * question. Absent: the strict tier, the only one whose samples may apply a name or teach.
      */
     tier?: "strict" | "guess";
+    /** Merges for this read alone: the other spellings of the seated people (`seatSpellings`). Nothing saves them. */
+    spellings?: readonly PeopleMerge[];
 }
 
 export interface FrozenLearning extends Selection {
@@ -121,6 +129,8 @@ export interface FrozenLearning extends Selection {
     liveItems?: AuthorityInput["liveItems"];
     /** The speaker assignments of each source meeting now, by id. A sample of an assignment lives only while it does. */
     liveAssignments?: ReadonlyMap<string, readonly SpeakerAssignment[]>;
+    /** The joined record that holds the journal and the items of an absorbed recording, by the recording's old id. */
+    joinedInto?: ReadonlyMap<string, string>;
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -396,10 +406,12 @@ function exclusionCounts(
 
 /** Capture once. A retrospective caller must use an archived snapshot, never give today's directory an old date. */
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
-    const view = readVoiceLibrary();
+    const saved = readVoiceLibrary();
+    const view = { ...saved, merges: [...saved.merges, ...(input.spellings ?? [])] };
     const journals: JournalEntry[] = [];
     const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
     const liveAssignments = new Map<string, readonly SpeakerAssignment[]>();
+    const joinedInto = new Map<string, string>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -407,15 +419,25 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             selected({ ...input, view }).filter((s) => requested.has(s.id)),
             (s) => s.meeting
         )) {
-            const record = input.store.read(meeting);
+            const own = input.store.read(meeting);
+            const record = own ?? joinedAway(input.store, meeting)?.record;
             if (!record || !samples.every((sample) => sample.project === record.project)) {
                 continue;
             }
-            const entries = journal.read(meeting);
+
+            if (!own) {
+                joinedInto.set(meeting, record.id);
+            }
+
+            if (liveItems.has(record.id)) {
+                continue;
+            }
+
+            const entries = journal.read(record.id);
             const current = new Map(record.items.map((item) => [item.id, item]));
-            liveItems.set(meeting, current);
+            liveItems.set(record.id, current);
             const assignments = record.speakers.assignments ?? [];
-            liveAssignments.set(meeting, assignments);
+            liveAssignments.set(record.id, assignments);
             for (const entry of entries) {
                 // A missing / hand-edited current item cannot be resurrected by an old journal line.
                 journals.push({
@@ -442,5 +464,13 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             throw new Error("Voice library changed during capture");
         }
     }
-    return learningSnapshot({ ...input, view, journals, liveItems, liveAssignments, asOf: new Date().toISOString() });
+    return learningSnapshot({
+        ...input,
+        view,
+        journals,
+        liveItems,
+        liveAssignments,
+        joinedInto,
+        asOf: new Date().toISOString(),
+    });
 }

@@ -4,7 +4,7 @@ import { type Origin, ownerKey, type VoiceSample, voicePrintSchema } from "@gene
 import type { JournalEntry } from "../../decision-actions";
 import { overriddenSince } from "../../speaker-assign";
 import { journalVoices } from "../../voice-samples";
-import { authorityAt } from "./authority";
+import { authorityAt, type DecisionClaim } from "./authority";
 import { CurrentLibrary } from "./CurrentLibrary";
 import { isPersonOrigin } from "./guess-sources";
 import { learningMaterialDigest } from "./material";
@@ -53,8 +53,18 @@ export class VerifiedLibrary extends CurrentLibrary {
                     isDeepStrictEqual(row.after, print)
             );
         };
+        /** The meeting whose journal holds the sample's decision now. */
+        const homeOf = (sample: VoiceSample) => input.joinedInto?.get(sample.meeting) ?? sample.meeting;
         const entryOf = (sample: VoiceSample, receipt: LearnReceipt) =>
-            journals.find((row) => row.meeting === sample.meeting && row.token === receipt.token);
+            journals.find((row) => row.meeting === homeOf(sample) && row.token === receipt.token);
+        /** Why a claim gives no human authority. */
+        const unauthorized = (claim: DecisionClaim | undefined) => {
+            if (claim?.disposition === "confirmed" && (claim.origin === "direct" || claim.origin === "ratified")) {
+                return undefined;
+            }
+
+            return claim?.disposition === "disputed" ? "disputed" : "inactive-authority";
+        };
 
         /** A person's answer or confirm: a confirmed authority claim and the journal entry with the sample's print. */
         const decided = (sample: VoiceSample) => {
@@ -64,23 +74,49 @@ export class VerifiedLibrary extends CurrentLibrary {
             }
 
             const claim = claims.find(
-                (row) => row.meeting === sample.meeting && row.item === receipt.item && row.token === receipt.token
+                (row) => row.meeting === homeOf(sample) && row.item === receipt.item && row.token === receipt.token
             );
-            if (claim?.disposition !== "confirmed" || (claim.origin !== "direct" && claim.origin !== "ratified")) {
-                return claim?.disposition === "disputed" ? "disputed" : "inactive-authority";
+            const why = unauthorized(claim);
+            if (why) {
+                return why;
             }
 
+            // A join moves the decision into the joined journal and leaves the print under the recording's old id, so
+            // there the receipt alone ties the two (guess tier only: `joined-away`).
             const entry = entryOf(sample, receipt);
             if (
                 !entry ||
                 entry.at !== sample.confirmedAt ||
                 entry.action.kind !== sample.origin ||
-                !journaled(entry, sample, receipt.item)
+                (homeOf(sample) === sample.meeting && !journaled(entry, sample, receipt.item))
             ) {
                 return "unproven-source";
             }
 
             return undefined;
+        };
+        /**
+         * A sample whose first proof is gone: the old store kept no receipt, and a correction took the sample from the
+         * decision that made it. The item must still be a person's confirmed decision, and a moved sample must stand
+         * under its owner in the newest correction about it.
+         */
+        const stands = (sample: VoiceSample) => {
+            if (sample.transferred) {
+                const correction = view.library.receipts.findLast(
+                    (row) => row.kind === "correct" && [...row.before, ...row.after].some((one) => one.id === sample.id)
+                );
+                const after =
+                    correction?.kind === "correct" ? correction.after.find((one) => one.id === sample.id) : undefined;
+                if (
+                    !after ||
+                    ownerKey(after.owner) !== ownerKey(sample.owner) ||
+                    !isDeepStrictEqual(after.source, sample.source)
+                ) {
+                    return "missing-receipt";
+                }
+            }
+
+            return unauthorized(claims.find((row) => row.meeting === homeOf(sample) && row.item === sample.question));
         };
         /** A line a person named by ear: a person's assign entry whose assignment still stands as it gave it. */
         const assigned = (sample: VoiceSample) => {
@@ -135,6 +171,10 @@ export class VerifiedLibrary extends CurrentLibrary {
             // A sample a person saved without an answered question supports a guess and nothing else.
             if (isPersonOrigin(sample.origin) && !guessTier) {
                 return "guess-only";
+            }
+
+            if (guessTier && !isPersonOrigin(sample.origin) && (sample.transferred || sample.origin === "legacy")) {
+                return stands(sample);
             }
 
             return byOrigin[sample.origin](sample);

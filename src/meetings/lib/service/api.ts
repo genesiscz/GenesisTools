@@ -1723,6 +1723,8 @@ const voiceSampleRowSchema = z.object({
     source: sourceSchema,
     /** The journal entry and the item or assignment that taught the sample, from its learn receipt. */
     decision: z.object({ token: z.string(), item: z.string() }).optional(),
+    /** The other person this sample sounds like: it supports no name until a person corrects it. */
+    soundsLike: z.string().optional(),
     sample: z.number().int().positive(),
     meeting: z.string(),
     seat: z.enum(["mic", "call"]),
