@@ -11,8 +11,8 @@
  * every commit it holds is in that head by patch (a restack).
  * Unpublished, divergent or unverifiable history stops for an explicit recovery decision; no worker commit is discarded.
  */
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { linkNativeFiles } from "./link-native";
 import { flag, launch, loadRun, worktreeFor } from "./run";
@@ -59,13 +59,20 @@ if (!pr || !branch) {
 step(["git", "fetch", "-q", "origin", branch], run.main, "fetch");
 // The repo's hooks would lock or index the throwaway worktree; it gets none.
 if (existsSync(wt)) {
+    const top = launch(["git", "rev-parse", "--show-toplevel"], { cwd: wt, timeoutMs: QUICK_DEADLINE_MS });
+
+    if (top.code !== 0 || realpathSync(top.stdout.trim()) !== realpathSync(wt)) {
+        console.error(`✖ ${wt} exists but is no worktree: move it aside, then run again`);
+        process.exit(1);
+    }
+
     const dirty = launch(["git", "status", "--porcelain", "--untracked-files=no"], {
         cwd: wt,
         timeoutMs: QUICK_DEADLINE_MS,
     });
 
     if (dirty.code !== 0 || dirty.stdout.trim() !== "") {
-        console.error(`✖ ${wt} has tracked changes (or is no worktree): commit or move them, then run again`);
+        console.error(`✖ ${wt} has tracked changes: commit or move them, then run again`);
         process.exit(1);
     }
 
@@ -120,10 +127,13 @@ if (existsSync(testDeps)) {
 
 const native = linkNativeFiles({ worktree: wt, main: run.main });
 
-for (const nested of ["apps/eve"]) {
+// Every workspace folder of the repository whose dependencies the main checkout installed.
+const manifests = launch(["git", "ls-files", "-z", "*/package.json"], { cwd: wt, timeoutMs: QUICK_DEADLINE_MS });
+
+for (const nested of manifests.stdout.split("\0").filter(Boolean).map(dirname)) {
     const target = join(run.main, nested, "node_modules");
 
-    if (existsSync(join(wt, nested)) && !existsSync(join(wt, nested, "node_modules")) && existsSync(target)) {
+    if (!existsSync(join(wt, nested, "node_modules")) && existsSync(target)) {
         symlinkSync(target, join(wt, nested, "node_modules"));
     }
 }

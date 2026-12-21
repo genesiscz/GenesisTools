@@ -183,7 +183,6 @@ async function main(): Promise<void> {
 
     must(git(["fetch", "-q", "origin", base, branch]), "fetch");
     const prepared = flag("--head");
-    must(git(["checkout", "-q", "--detach", prepared ?? `origin/${branch}`]), "checkout");
     const oldHead = must(git(["rev-parse", `origin/${branch}`]), "rev-parse");
     const tree = must(git(["rev-parse", `origin/${branch}^{tree}`]), "tree");
 
@@ -193,6 +192,9 @@ async function main(): Promise<void> {
         );
         process.exit(1);
     }
+
+    // After the gate's check: a refusal leaves the worktree where it was.
+    must(git(["checkout", "-q", "--detach", prepared ?? `origin/${branch}`]), "checkout");
 
     if (prepared && must(git(["rev-parse", "HEAD^{tree}"]), "tree") !== tree) {
         console.error(`✖ --head ${prepared} has another tree than origin/${branch}; a regroup must keep the tree`);
@@ -256,8 +258,17 @@ async function main(): Promise<void> {
     if (genesisTools) {
         must(spawnIn(wt, ["bun", "scripts/git/check-commits.ts", `origin/${base}..HEAD`]), "check-commits");
     } else {
-        for (const command of run.verify ?? []) {
-            must(spawnIn(wt, ["/bin/sh", "-c", command]), "run-card verify");
+        const commands = (run.verify ?? []).filter((entry) => Array.isArray(entry));
+
+        if (commands.length === 0 && (run.verify ?? []).length > 0) {
+            console.error(
+                '✖ run.json `verify` holds only text, which is for the worker brief: give each check land.ts must run as an argument list, e.g. ["bun", "test"]'
+            );
+            process.exit(1);
+        }
+
+        for (const command of commands) {
+            must(spawnIn(wt, command), `run-card verify ${command.join(" ")}`);
         }
     }
 

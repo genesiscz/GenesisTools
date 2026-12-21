@@ -1,6 +1,5 @@
 /**
- * One policy for generated worker briefs, judging and reply disposition (review-loop "Round policy", Martin,
- * 2026-10-18): rounds 1 and 2 fix every valid finding whatever the PR's size; later rounds fix Critical, Major, High
+ * One policy for generated worker briefs, judging and reply disposition (2026-10-18): rounds 1 and 2 fix every valid finding whatever the PR's size; later rounds fix Critical, Major, High
  * and security, plus a Medium or Low that is cheap or of an earlier fix's class. Dedicated user reviews are fixed in full.
  */
 export function roundPolicy(options: { round: number; changedFiles: number; dedicatedReview?: boolean }) {
@@ -18,7 +17,7 @@ export function roundPolicy(options: { round: number; changedFiles: number; dedi
         "A valid security finding is always fixed, at any severity and in any round; use the reviewer's Security category. No round cap (stopAfter, a campaign limit) applies to it: fix it before the stop, and never answer it with a deferral.",
         fixAll
             ? "Fix every valid finding in this PR, including every file it needs; no deferral is accepted."
-            : 'Other valid Medium/Low findings get an explained reply and stay OPEN. Use verdict "belongs-elsewhere" for the reply transport and explain the policy deferral; integrate posts them with --no-resolve.',
+            : 'Other valid Medium/Low findings get an explained reply and stay OPEN. Use verdict "deferred" with a "reason" and explain the policy deferral; integrate posts them with --no-resolve.',
         "A rejection or no-change needs a cited file:line proving the finding wrong.",
     ].join(" ");
     return { fixAll, throughRound, text };

@@ -3,6 +3,8 @@
 You are a worker in a review loop. You fix the findings; the lead (a Claude session) judges your commit afterwards,
 reruns your checks, and pushes. Quality is judged, not speed.
 
+{{WORKER_RULES}}
+
 ## Where you are
 
 - Worktree: `{{CWD}}`, detached at the head of PR #{{PR}}'s branch `{{BRANCH}}` (base `{{BASE}}`). Stay on this
@@ -25,13 +27,13 @@ Files changed by this PR:
 
 ## 1. Read the open threads (read-only)
 
-- The lead fetched them for you, because a sandboxed worker has no network: `.claude/work/babysit/{{PR}}-r{{ROUND}}-threads.md`
-  (every unresolved thread, listed with its Thread ID and then expanded), `{{PR}}-r{{ROUND}}-review-bodies.md` and
-  `{{PR}}-r{{ROUND}}-pr-comments.md` in the same folder. Work from those files and do not call GitHub. Only when the
+- The lead fetched them for you, because a sandboxed worker has no network: `.claude/work/babysit/{{NAME}}-threads.md`
+  (every unresolved thread, listed with its Thread ID and then expanded), `{{NAME}}-review-bodies.md` and
+  `{{NAME}}-pr-comments.md` in the same folder. Work from those files and do not call GitHub. Only when the
   files are missing and your shell has network, fetch them yourself as below.
-- `tools github review {{PR}} --llm -u -s bs-{{PR}}-r{{ROUND}}` lists every unresolved thread from every reviewer
+- `tools github review {{PR}} --llm -u -s bs-{{NAME}}` lists every unresolved thread from every reviewer
   (eve-bot-lovinka, coderabbitai, humans). Never filter by reviewer.
-- Expand EVERY listed thread: `tools github review expand t1,t2,… -s bs-{{PR}}-r{{ROUND}}` (no PR number in this
+- Expand EVERY listed thread: `tools github review expand t1,t2,… -s bs-{{NAME}}` (no PR number in this
   form; the L1 table can name the wrong file, the expanded text is the truth). Keep each thread's Thread ID.
 - Also read review bodies and PR comments that the command prints under "PR comments" / review summaries: CodeRabbit
   hides "outside diff range" and nitpick findings there. Treat each as a finding without a thread (no threadId).
@@ -42,8 +44,8 @@ Files changed by this PR:
 1. For each finding, read the current source at the cited lines BEFORE you judge it. A finding is a claim with a
    timestamp. One verdict per finding: `fixed`, `rejected` (cite the file:line that disproves it), `already-done`
    (name the commit), or `no-change` (only when a cited file:line proves the finding wrong). For valid findings deferred
-   by the derived policy, use `belongs-elsewhere` (the reply schema's deferral verdict), explain the policy, and keep
-   the thread OPEN. Do not add fields the installed reply schema does not support.
+   by the derived policy, use `deferred` with `reason` (why not now), explain the policy, and keep the thread OPEN.
+   Do not add other fields.
    Give every item its `severity`, the reviewer's label lower-cased: `critical`, `major`, `high`, `security`,
    `medium`, `minor` or `low` (a security finding is `security` at any level; CodeRabbit's Trivial or Nitpick is
    `low`). The file is refused without it, and critical, major, high and security threads get a reply on the
@@ -62,7 +64,7 @@ Files changed by this PR:
 
 ## 3. Reply file (no posting)
 
-Write `{{CWD}}/.claude/work/babysit/{{PR}}-r{{ROUND}}-replies.json` (create the folder; git ignores it), one item per
+Write `{{CWD}}/.claude/work/babysit/{{NAME}}-replies.json` (create the folder; git ignores it), one item per
 finding, including rejected ones:
 
 ```json
@@ -93,8 +95,8 @@ finding, including rejected ones:
 ```
 
 `fixed`/`partly-fixed` need `commits` and `howFixed`; `codeBefore`/`codeAfter` go together, only when code changed.
-Then check it renders: `bun ~/.claude/skills/review-loop/scripts/round-summary.ts <reply file> --repo {{REPO}} --out {{CWD}}/.claude/work/babysit/{{PR}}-r{{ROUND}}-summary.md`
-(exit 2 = invalid JSON: fix and render again).
+Then check it: `{{TOOLS}} github round check {{CWD}}/.claude/work/babysit/{{NAME}}-replies.json` (exit 2 lists every problem
+with its JSON path: fix and check again).
 
 Post NOTHING to GitHub: no `gh pr comment`, no `gh api` writes, no `tools github review ... respond|resolve|reply`.
 

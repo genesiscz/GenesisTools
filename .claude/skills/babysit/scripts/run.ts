@@ -6,7 +6,7 @@
  *     "worktrees": "<dir>", "reviewLoopScripts": "<dir>", "prs": [...], ... }
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -29,10 +29,11 @@ export interface RunCard {
     /** Publication requires true or an explicit --post; absent permission means ask. */
     post?: boolean | "ask";
     /**
-     * The brief's verify bullets for a repository whose checks are not GenesisTools' (run.json `verify`, one string
-     * per bullet). Unset: fill-brief writes GenesisTools' test, tsgo, Biome and lint-rules commands.
+     * The checks of a repository whose checks are not GenesisTools' (run.json `verify`). A string is a bullet of the
+     * worker brief; an array is a command (argument list) that the brief names and land.ts runs. Unset: fill-brief
+     * writes GenesisTools' test, typecheck, Biome and lint-rules commands.
      */
-    verify?: string[];
+    verify?: Array<string | string[]>;
 }
 
 export function flag(name: string): string | undefined {
@@ -208,15 +209,84 @@ export function loadRun(dir = flag("--run") ?? env.get("BABYSIT_RUN")): RunCard 
         post: typeof card.post === "boolean" ? card.post : "ask",
         worktrees: text("worktrees") ?? join(runDir, "worktrees"),
         reviewLoopScripts: text("reviewLoopScripts") ?? join(homedir(), ".claude/skills/review-loop/scripts"),
-        verify:
-            Array.isArray(card.verify) && card.verify.every((line) => typeof line === "string")
-                ? (card.verify as string[])
-                : undefined,
+        verify: Array.isArray(card.verify) && card.verify.every(isVerifyEntry) ? card.verify : undefined,
     };
 }
 
-export function worktreeFor(run: RunCard, pr: string | number): string {
-    return join(run.worktrees, `bs-${pr}`);
+function isVerifyEntry(entry: unknown): entry is string | string[] {
+    return (
+        typeof entry === "string" ||
+        (Array.isArray(entry) && entry.length > 0 && entry.every((word) => typeof word === "string"))
+    );
+}
+
+/** `target` is the PR number, with its part when two workers share the PR (`508a`). */
+export function worktreeFor(run: RunCard, target: string | number): string {
+    return join(run.worktrees, `bs-${target}`);
+}
+
+/** What a round has done so far. Every step of integrate.ts reads it first, so a rerun continues and repeats nothing. */
+export interface RoundRecord {
+    /** The `tools github review` session whose refs the reply file uses. */
+    session: string;
+    /** The remote head that the push replaces. */
+    oldHead?: string;
+    /** The commit before the round's own commits: `oldHead`, or the PR's base after a restack. */
+    from?: string;
+    /** The judged head, the only commit this round pushes. */
+    head?: string;
+    pushed?: boolean;
+    /** The URL of the round summary comment. */
+    summary?: string;
+    /** The thread ids (or refs) whose reply is posted. */
+    posted: string[];
+}
+
+export interface Round {
+    pr: string;
+    round: number;
+    /** `508-r1`, or `508a-r1` for a part: the stem of every file of the round. */
+    name: string;
+    wt: string;
+    record: RoundRecord;
+    save: () => void;
+}
+
+/** The round that `--pr <N> [--part <a>] [--round <R>] [--wt <dir>] [--session <name>]` names, with its record. */
+export function roundOf(run: RunCard): Round {
+    const pr = (flag("--pr") ?? "").replace("#", "");
+    const part = flag("--part") ?? "";
+    const round = Number(flag("--round") ?? "1");
+
+    if (!/^\d+$/.test(pr) || !/^[a-z]?$/.test(part) || !Number.isSafeInteger(round) || round < 1) {
+        console.error("needs --pr <N> [--round <R>], and --part <letter> when two workers share the PR");
+        process.exit(2);
+    }
+
+    const name = `${pr}${part}-r${round}`;
+    const path = join(run.dir, "rounds", `${name}.json`);
+    const stored = existsSync(path)
+        ? (SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) as RoundRecord)
+        : undefined;
+    // A run folder from before the record has only this marker for a posted summary.
+    const marker = join(run.vault, `${name}-summary.posted`);
+    const record: RoundRecord = {
+        posted: [],
+        ...(existsSync(marker) ? { summary: marker } : {}),
+        ...stored,
+        session: flag("--session") ?? stored?.session ?? `bs-${name}`,
+    };
+    return {
+        pr,
+        round,
+        name,
+        wt: resolve(flag("--wt") ?? worktreeFor(run, `${pr}${part}`)),
+        record,
+        save: () => {
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, `${SafeJSON.stringify(record, { strict: true, space: 2 })}\n`);
+        },
+    };
 }
 
 /** A reviewer's probe folder, beside the run folder: its brief names it and the approval driver accepts writes there. */

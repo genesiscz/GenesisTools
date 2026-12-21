@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 /**
  * Worktree or unified? Prints free disk, the estimated cost of the worker worktrees, and a recommendation.
- * Read-only. Measured 2026-10-14: a GenesisTools worktree plus `bun install --ignore-scripts` costs about 0.12 GB
+ * Read-only. Measured 2026-12-21: a GenesisTools worktree plus `bun install --ignore-scripts` costs about 0.2 GB
  * (APFS clones), and a GenesisKit Swift test build adds about 1 GB.
  *
  * Unified mode still needs one scratch worktree per PR for the cherry-picks, so it is counted too.
  * `--free-gb <n>` replaces the measured free space, to rehearse a low-disk run.
  *
- * Usage: bun .claude/skills/babysit/scripts/mode.ts --workers 3 [--swift 1] [--reserve-gb 10] [--free-gb 4] [--json]
+ * Usage: bun .claude/skills/babysit/scripts/mode.ts --workers 3 [--swift 1] [--reserve-gb 5] [--free-gb 4] [--json]
  */
 import { statfsSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 
-const PER_WORKTREE_GB = 0.12;
+const PER_WORKTREE_GB = 0.2;
 const SWIFT_BUILD_GB = 1.0;
 
 const args = process.argv.slice(2);
@@ -25,7 +25,7 @@ const value = (flag: string, fallback: number) => {
 
 const workers = value("--workers", 1);
 const swift = value("--swift", 0);
-const reserveGb = value("--reserve-gb", 10);
+const reserveGb = value("--reserve-gb", 5);
 const overrideGb = value("--free-gb", Number.NaN);
 const freeGb = Number.isFinite(overrideGb)
     ? overrideGb
