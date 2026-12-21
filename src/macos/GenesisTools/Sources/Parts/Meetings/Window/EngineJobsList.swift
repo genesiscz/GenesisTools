@@ -123,6 +123,7 @@ private struct EngineJobRow: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .contentShape(Rectangle())
+            // lint-rules-ignore: short list (the active runs and at most 12 ended ones, in a popover; Tab reaches each)
             .rowButton(cornerRadius: 7, open)
             .instantTooltip("Open \(title)")
             .accessibilityHint("Opens the meeting")

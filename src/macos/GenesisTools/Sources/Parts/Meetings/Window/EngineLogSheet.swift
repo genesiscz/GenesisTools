@@ -187,6 +187,7 @@ private struct ModelCallRow: View {
             .accessibilityIdentifier("meetings.engine.call.\(call.id)")
             if isOpen { opened.padding(.leading, 26) }
         }
+        .liveRow(selected: isOpen)
     }
 
     private var phase: EngineJob.Phase {

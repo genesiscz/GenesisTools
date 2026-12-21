@@ -122,6 +122,7 @@ private struct EngineSettingControl: View {
         }
         .disabled(model.isSaving(row))
         .alert(EngineSettingsModel.costTitle, isPresented: $asksCost) {
+            // lint-rules-ignore: short list (one row per engine setting, eight today, in a settings card)
             Button("Use API Accounts") { save("all") }
             Button("Cancel", role: .cancel) {}
         } message: {
