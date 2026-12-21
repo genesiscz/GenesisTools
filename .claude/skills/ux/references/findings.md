@@ -1,11 +1,12 @@
 # Wrong on the first try (ledger)
 
-Newest first. Each entry: date, symptom as the user saw it, cause, fix, commit. Generic lessons go to
-checklist.md or motion.md as well.
+Newest first. **Do not read this file whole** (90 KB): search it by the words of your surface, gesture and component
+(`rg -n -i 'sidebar|drag' findings.md`), or print its index (`rg -n '^- 20' findings.md | cut -c1-150`), and read the
+entries that match. Each entry: date, symptom as the user saw it, cause, fix, commit. A new entry goes to the top;
+its general lesson goes to checklist.md or motion.md as well.
 
-An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed and
-what the owner said, and gives the code line that drew it. An entry that could describe another app stops nobody
-from making the mistake again.
+An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed, and
+gives the code line that drew it. An entry that could describe another app stops nobody from making the mistake again.
 
 - 2026-12-16 03:04 — **Native Work screen: the first check of the installed app found 8 defects (one major) that 145 kit
   tests and 40 hub tests had passed, and 23 of its 52 checks could not run.** The app was built from `a46804336e`;
@@ -46,7 +47,6 @@ from making the mistake again.
     these checks before the build, and either has the owner's consent for a live window with his focus or lists them
     as not run. Also: no app-target file compiled until the join, because no package ran the app's tests, and three
     compile errors in `HubWork.swift` waited there.
-
 - 2026-12-15 22:23 — **Work web: the verifier, the second walk and the third check of the same round found 19, 18 and 17
   defects, and the last check found 6 (none major).** Each check ran after a fix round, on the fixes of the round
   before. For three checks the count did not fall, because each fix round added surface; only the severity fell (major
@@ -91,7 +91,6 @@ from making the mistake again.
     the implementers' "For the browser pass" lists and a counted limit of tool calls (the third check used 743 calls
     against a limit of 200; the fourth, told to count, used 235). A walker never gives an item to a live session,
     and takes pictures of findings only.
-
 - 2026-12-15 20:18 — **Work web: the first walk of the built round in a browser found 20 defects that every code check had
   passed (five major). A second walk saw all 20 fixed on `b5589a0783`.** No one of them was hard. Each was a path
   nobody had walked: close the panel with words in it, open a link from another page, stop the server, make the
@@ -127,7 +126,6 @@ from making the mistake again.
     (`34051db5da`). Look for: the fields of one dialog side by side, and one date written on three screens.
   - Rule for the process: an implementer with no browser reports what a person should look at, and a walker with a
     browser does exactly those steps ([web.md](web.md)). "Typecheck and tests pass" said nothing about any of the 20.
-
 - 2026-12-15 17:35 — **Work web: one browser process per open tab sat at 100% CPU, after a column was shown and resized
   in one tab (the owner: "THERE WAS One browser helper … per the item/... tab i had open").**
   - *A listener per render.* `workSettingsStore()` (`src/work/ui/lib/settings.ts`) added a `storage` listener to the
@@ -146,7 +144,6 @@ from making the mistake again.
     value, so the hidden tab does one paced read of only the query its title shows (`6710fff1ab`).
   - Rule: [genesiscz.md](genesiscz.md) 28. Nothing global is registered in a path a render runs; a received change
     is never announced again; test with five copies and a hidden one ([web.md](web.md)), never with one tab.
-
 - 2026-12-15 17:35 — **Work web, the owner's review by screenshot: thirteen things the first build got wrong on the item
   detail, the calendar, the workload, the search and the Workers page.** The fixes are on the branch
   `feat/2026-12-15-tools-work-ux4`. Each one is a kind that repeats, so each names its principle in
@@ -238,7 +235,6 @@ from making the mistake again.
     [checklist.md](checklist.md#any-surface-native-or-web-2026-12-15): a second host, a list past its cap, an id
     where a name belongs, a hint against every door, five tabs. And a new shared piece that only some faces adopt is
     the next review's first screenshot: `scripts/web-scan.ts` counts the faces that still draw the old way.
-
 - 2026-12-07 22:57 — **A row click left the arrow keys with no target.** In the hub's Work list, Up, Down, Left and Right
   did nothing after a click on a row, while Cmd F reached the window. The list is `.focusable()` and `select` sets
   its `@FocusState`, but on macOS the default focus interaction counts as `.activate`, and an activate focus exists
@@ -249,12 +245,21 @@ from making the mistake again.
   the Mac). Rule: test a keyboard path with real key events on a real window, with the system keyboard
   navigation setting as a new Mac has it. Send the key to the process (`tools control hotkey --to-pid`) and send
   one control key (Cmd F) first, so "the key never arrived" and "the view has no focus" are told apart.
-
+- 2026-11-19 01:36 — **Test what fits in the first window.** The Work drawing test found the Spotted heading below one
+  handoff. A long list of handoffs hid every spotted item in a 1300 × 820 pt window. Opening the same window with
+  that group folded showed the spotted items immediately (**40ec20ac50**). Test a crowded first group in
+  a fixed-height window. Check which rows are visible before scrolling and which section a count opens.
 - 2026-11-19 — **Hiding a form emptied its answers and deleted its staged picture.** The client used absence from
   a filtered, capped inbox response as its signal to discard the draft. Keep the draft and pending imports by form
   ID until submission succeeds. To test it, hide a form while a picture is loading, restore it, and read the saved
   picture bytes before sending. Commit: `1ee3412ff4`.
-
+- 2026-11-11 01:20 — **A sandbox home that half the app ignores puts real data into a picture.** A worker took pictures of the
+  hub under `GENESIS_TOOLS_HOME=<scratch>`, and the Agents mode and the Activity page drew real session titles and
+  account names. The app asked the hub server on the real home's socket: `ToolsServerClient.defaultSocketPath` joined
+  `.genesis-tools` to the real home by hand, as about 40 other Swift paths did, while three copies of the override
+  lived in other files. Now every Swift path goes through `GenesisToolsHome` (GenesisKitBase/Paths), and lint-rules
+  `swift-hand-joined-genesis-tools` fails a hand join. Rule: before you keep a picture made under a sandbox home,
+  look for one real title or name in it; one hit means some path still reads the real home.
 - 2026-11-10 19:56 — **A transcript that did not load showed a red triangle and "tools call exceeded 30s", with nothing to
   click (the owner: "this definitely deserves 1. details 2. a button to bug report").**
   - *The pane drew the error's own words.* `TranscriptLoadState.failed(String)` carried `localizedDescription`, and the
@@ -273,7 +278,15 @@ from making the mistake again.
     settings page, the Meetings notices, and a session list refresh that only wrote a perf mark while the sidebar kept
     a stale list. Rule: a failure has one shape everywhere (`.claude/rules/macos-app.md`, "A load or an action that
     failed"), and `rg 'Text\((verbatim: )?[^)]*(error|failure|localizedDescription)'` over `src/macos` is the check.
-
+- 2026-11-10 18:45 — **A unit in a sentence is a unit nobody sees, and a dropped write is a dead click.** The Meetings
+  "Ask each time" card was seven rows of two-line sentences, each beside the system's text field and a stepper 13 pt
+  wide; the field said "48" and the sentence had to say "hours". Two more things were wrong under it: the system
+  stepper wrote the setting at every repeat of a held button, and the settings model dropped a write that arrived
+  while the write before it of the same key still ran, so the second of two quick presses did nothing. Now the
+  number, its unit and its steps are one control (`KitNumberField`: one write for each gesture), every row has a
+  glyph, the rows stand in two groups, the two calendar numbers have one picture, and the model keeps the newest
+  value and writes it next. Rule: put the unit in the control; when a control can fire faster than its host saves,
+  test two quick changes and read the saved value, not the screen.
 - 2026-11-10 17:23 — **Meetings window, the first hour on a real meeting: a whole-meeting play that always started at
   00:00, and a timeline the reader could zoom into but not out of.**
   - *Every seek in the recording played its start.* The recording is Ogg Opus. The system player (`AVAudioPlayer`)
@@ -302,7 +315,29 @@ from making the mistake again.
     dock's waveform read stood behind the rows read the tab had sent; the picture was taken 900 ms after the window
     showed. Rule: a picture waits for the data it is about, not for a fixed time.
   Commits bb79a4d6d5 (the player) and a9d792e509 (the timeline).
-
+- 2026-11-10 07:20 — **A list picks one shape for all its rows, and drops in a stated order what the reader needs least.**
+  The Meetings review rows at the window's smallest size (900 x 600 pt): a decided row was "Q4 2 → Alex Example …"
+  (one character of text, the status an ellipsis), and a playing row's small bar drew its flag over its times while
+  the row's time wrapped. Each was one line squeezed, with every part still present. Now a narrow column drops who
+  decided it (the mark says it is decided), then the words of the button (its glyph stays), then a question's text
+  (its answer stays); the bar drops its times, then itself. Rule: for every one-line row, write down what goes first
+  at half the width, and look at the smallest window before the largest.
+- 2026-11-10 07:20 — **Weigh what you warn about.** The Speakers tab drew every sign as an orange warning that ended in
+  "(weak sign)" or "(strong sign)": eight lines of one colour, so the one strong sign was lost. Now a strong sign is
+  a filled warning and stands first, a weak one is a grey note, and the weight follows the sentence in small text.
+  Rule: a level that exists in the data is a level in the drawing; words in brackets are not a level.
+- 2026-11-10 07:20 — **Say a thing once per view.** Found in one pass over pictures of real meetings: "No project" as a badge
+  and as the picker under it; "Follows playback" alone on a line under the filter; "430 rows wait for you" as a title
+  under a bar that counted the same rows; "From ▶ 23:51" under a header with "▶ 23:51" on most of 430 rows; a
+  speaker range that said its two names on two lines; a "Meetings" chip on every person beside "5 meetings"; four
+  rule lines that each said "none"; a question as the card's title and again under "Asks" (my own change: I made
+  the title the question and did not read what else the card printed). Rule: after a pass over a view, read it for
+  the same fact twice, and when a title changes, read every part under it again.
+- 2026-11-10 07:20 — **A picture mode needs the states a click makes.** The off-screen snapshot showed only the resting
+  window, so the selected row, the open editor, the pin's card and the history sheet had never been looked at as
+  pictures. Each got a flag (`--select`, `--edit`, `--card`, `--sheet`); a popover or a sheet is drawn alone in
+  a window of its own size. The first card picture showed three defects at once. Rule: a state without a picture
+  is a state nobody reviewed.
 - 2026-11-10 04:58 — **Meetings window, a second look at a finished wave: defects that every test and a scored live
   check had passed.** Each one is a shape that will come back on another surface.
   - *Marks drew over each other*: the pin counts on the timeline strip, and "? Q7 ? Q9" banners over the speaker
@@ -353,8 +388,7 @@ from making the mistake again.
     scored requests, and nobody opened the densest real meeting to look for overlap, truncation and dead text. Rule:
     after "all green", open the densest real data at the smallest and at the default window size, and read every
     string and every mark.
-
-- 2026-11-09 21:12 — **A PR commit link showed an empty hub for 20 s, then the whole PR, then the commit (Martin: "it
+- 2026-11-09 21:12 — **A PR commit link showed an empty hub for 20 s, then the whole PR, then the commit (the owner: "it
   shouldnt load the entire PR first ... focus on the commits alone THEN in smaller priority the rest").**
   - *The part a link names waited for the slowest source of the whole.* The pick needed the forge's commit list, which
     predated the commit, so it waited for `hub pr show` (18.9 s) while the review painted 450 files nobody asked for.
@@ -364,9 +398,8 @@ from making the mistake again.
   - *A push threw the reader's page away.* A new head built a new review: the file list went empty and 687 files were
     parsed again. Now the review follows the head in place and the page re-parses only what changed. Rule: a newer
     answer to the same question updates what is on screen; it never rebuilds the view. Bench: HubBench `headmove`.
-
 - 2026-11-09 13:13 — **The recorder's failure note: a title cut at "{", and the whole log as a 340 pt column of raw text
-  (Martin: "it should probably somehow nicely show me the error log ... the size should be also whole different").**
+  (the owner: "it should probably somehow nicely show me the error log ... the size should be also whole different").**
   - *The title was "The recording stopped at once (exit 1): {."* `ToolsRunner.problem` trimmed every line before it
     looked for `error:`, so the indented field `error: {` (four spaces in) of a WARN entry won over the real
     `error: …` line below it. Reproduced with the old function on the real start log (it returns `{`). Fix: only
@@ -386,12 +419,22 @@ from making the mistake again.
     details start at the warnings; one identifier per element. Commits **90d29a7267**, **397df157ff**, draft window
     **a6aec2e5bd**, form-shaped body **e042908699**. Rule: an `.accessibilityIdentifier` on a container names every
     child that has none; put it on the element a test presses.
+- 2026-11-05 00:32 — **An `.offset` before a gesture leaves the click where the view was, not where it is drawn.**
+  The recorder timeline placed each zoom, clip and hidden part with `.offset(x:)` and then added `.contentShape` and
+  the tap or drag after it. `.offset` moves the drawing only; the modifiers after it see the unshifted frame, so a
+  zoom's hit area sat at the lane's start (a click on the zoom added another one), every clip's hit area was the
+  first clip's, and the zoom lane read the pointer one inset (28 pt) to the left, so a new zoom started right of
+  the pointer (fixed in bd94636630 and cf8df6da07). How to see it: send real mouse events to an off-screen window and
+  check what changed (`RecorderTimelineTests`). Rule: `.offset` is the last modifier of anything that takes a
+  click, or place it with a layout (`.padding(.leading:)`, `.position`). A stationary real pointer can also miss
+  the hover event when a row opens, scrolls or refreshes, so its first click must work without a mouse move. The
+  resting label now handles the same tap (dafe8e779f). Test a click with no preceding move.
 - 2026-11-01 21:52 — **Markdown viewer: task boxes, the reading position after a change on disk, file names as links.**
   - *The first task box drew at the small macOS control size (about 11 pt beside 16 px text).* `width:1em` on an
     `<input>` uses the input's own 13.33 px control font, and WebKit picks the control size from that. Fix:
     `font-size:inherit` before the em sizes (05dcd660c5). Lesson: size a form control in a web page from the text's
     font, never from the control's own `em`, and look at a rendered PNG before calling it done.
-  - *A note an agent wrote to jumped to the top* (Martin: "it shouldnt jump to the start of the document"). The page
+  - *A note an agent wrote to jumped to the top* (the owner: "it shouldnt jump to the start of the document"). The page
     kept a pixel offset across a render, and a writer that truncates first gave one render of an empty or partial
     file, which clamped the offset to 0 for good. Fix: keep the block at the top by its text and offset, hold that
     anchor through a render that had to fall back, and restore in the same JavaScript task as the new content
@@ -405,7 +448,7 @@ from making the mistake again.
     reads `.md`, `.sh`, `.py`, `.rs` as country domains. Fix: such a schemaless name links only when the click's own
     resolver finds the file, and then as a relative link; otherwise it is text.
 - 2026-11-01 21:13 — **Decision 31 read "a) a", "b) b" in the widget, "a", "b", "c" in the inbox of every session, and
-  its reasoning sat under "Context" (Martin's screenshots of 20:38).**
+  its reasoning sat under "Context" (the owner's screenshots of 20:38).**
   - *The options were the letters.* One agent posts `options: ["a", "b", "c"]` and writes each option's words only in
     the prompt as "a) …" lines (18 stored decisions, 16 from one session). Every surface drew the label it got, and
     every test fixture had options with words. Fix: one TypeScript rule (`decisionOptionLabels`, `shownDecisionText`
@@ -425,7 +468,6 @@ from making the mistake again.
   - Commits on fix/2026-11-01-decision-letter-options: **525561959d** (TypeScript), **b513b117f9** (hub card),
     **6685a46379** (GenesisKit). Shots: `letters-{card,overview}-{before,after}-graphite.png` from
     `WidgetDecisionSurfacesTests.testRendersTheLetterDecisionBeforeAndAfter` (`WIDGET_DECISION_SHOTS=<folder>`).
-
 - 2026-10-30 22:17 — **The alert popup's context ran under the option rows ("fix this overlap").**
   - *Six lines of the decision's summary were laid out, nine were drawn, and the last three sat under option a.*
     The summary was a selectable `Text` with `.lineLimit(6)`. A selectable `Text` draws its whole string while it is
@@ -433,15 +475,13 @@ from making the mistake again.
     anything under it is painted over. Off screen, with no selection, the same chain truncates correctly, which is why
     a snapshot never showed it. Fix: no line limit on the summary (`WidgetPeekView.summaryText`); the sender already
     cuts it near 600 characters (`decisionSummary` in `src/hub/lib/widget/snapshot.ts`), so the popup shows all of
-    it. Test: `testDecisionCardsShowTheOwnAnswerComposerAndTheRecordedOutcome` reads the last word of a long summary.
-    Shots (the cut at six lines, then the whole summary; the overlap itself shows only while a selection is dragged):
-    Widget/Screenshot/2026-10-30-2217-widget-popup-summary-{before,after}.png.
+    it. Test: `testDecisionCardsShowTheOwnAnswerComposerAndTheRecordedOutcome` reads the last word of a long summary. The overlap itself shows only
+    while a selection is dragged.
   - The same shape is still on thirteen other texts (`.lineLimit` with `.textSelection(.enabled)`: the hub inbox title
     and branch, PR titles, a timeline detail, a PR thread, the cmux session line, a task's cwd, the recording notice,
     the local network prompt). Each
     draws past its row while a long value is selected. `ux-scan.ts` now lists them (`selectable-line-limit`): drop
     the limit, or the selection, or clip.
-
 - 2026-10-30 15:50 — **The rm approval window, round two (❓ DECISION 183: "what features might be sensible there?").**
   - *A person could only say yes to everything or no.* Now a checkbox per row (all on; the title follows, "Delete 3
     of 5 items"; the sensor pauses with nothing ticked), two ways out ("Move to the trash", "Delete permanently"),
@@ -453,10 +493,7 @@ from making the mistake again.
   - *The window vanished the moment the sensor answered.* It stays 4 s with "Approved: moving to the trash" and
     `tools rm restore <id>` to copy; the reply goes out at once (`emitResultAndStay`).
   - The CLI side (selected rows, disposal, remember roots, deny note, git state, duplicates) is in
-    `src/utils/rm/approval.ts` and `src/rm/commands/requests.ts`; the contract is in
-    `.claude/plans/2026-10-30-RmApprovalWindowFeatures.md`. Shots:
-    Approvals/Screenshot/2026-10-30-1548-approvals-rm-window-features{,-list}.png.
-
+    `src/utils/rm/approval.ts` and `src/rm/commands/requests.ts`.
 - 2026-10-30 15:25 — **The rm approval window (GenesisTools.app `rm.approve`): "the touchid confirmation is unpolished".**
   - *The Touch ID glyph was huge, cut by the window's left edge and drawn under the buttons.* `LAAuthenticationView`
     was made with `controlSize: .regular` (64 pt) and centred in a 32 pt host with no size constraints, so it drew at
@@ -470,8 +507,17 @@ from making the mistake again.
     Fix: to clear over 28 pt.
   - To see the window without spending an approval: the request's rows through the `rm.approve` RPC, the answer
     ignored (`tools rm approve` itself is refused for an agent by the shell guard, and a touch there would delete).
-    Shots: Approvals/Screenshot/2026-10-30-1521-approvals-rm-window-{,list-}{before,after}.png.
-
+- 2026-10-29 21:32 — **A row's controls exist only while the row is live, and the row says so once.** Dense lists
+  (PRs, sessions, worktrees, agents, PR commits and threads, the widget's sessions, tasks and inbox) carried a button,
+  a tooltip and a link per row at rest; with an accessibility client every update walked all of them (PRs sidebar
+  drag stalls of 0.4 to 2.5 s). Now a row puts `.liveRow(selected:)` on its outer view and the shared components
+  (`rowButton`, `IconButton`, `instantTooltip`, badges, `PathLabel`, `MenuButton`, `LiveButton`, `ExternalLink`) draw
+  the same label with no control until the pointer arrives or the row is selected, open or replying. What the user
+  sees: nothing moves on hover (a resting glyph keeps the button's footprint), the hover fill and tooltips appear on
+  the first pointer move over the row, VoiceOver and `tools control` still press every control (`restingButton`).
+  Rule: a new control in a row needs no gating of its own; a new shared control reads `rowLive` before it ships;
+  a per-call `live ? x : nil` is the defect (the owner, 2026-10-29 21:30: "doing those checks INSIDE some util or
+  component instead of every caller").
 - 2026-10-29 19:41 — **Hub resizing, judged after Opus's pass: the right side of a dragged panel jumped, releases hitched, the monitor cried loop.**
   - *Right-aligned content jumped and was cut while the sidebar was dragged.* Opus laid the panel's content out in 12 pt
     buckets of the live width (`5dbafec4b5`), so times, chips and badges sat up to 12 pt past or short of the edge and
@@ -494,17 +540,17 @@ from making the mistake again.
     measured its width per step and `LayoutLoopWatch` counted writes. Fix: a loop see-saws, a drag runs one way and
     back, so the watch now needs 8 direction reversals too; the picker writes only its narrow flag
     (`measuredWidth(_:narrowerThan:_:)`). A watcher that cries on every normal use trains the reader to ignore it.
-  - *The first test drags landed beside the edges* (Martin: "you were in a bad coordinates"). The resize edges are
+  - *The first test drags landed beside the edges* (the owner: "you were in a bad coordinates"). The resize edges are
     accessibility elements labelled "Resize <title>"; `hub-drags.ts` drags along their frames and counts a drag only
     when the hub logged its own `hub.resize <panel>` line, else MISSED. Rule: a drive-by test proves it hit by the
     app's own log, never by the pointer's coordinates.
-  - *The PRs sidebar drag stalled 0.4 to 2.5 s* (Martin: "the PR left panel responsiveness is rly bad"). The hang
+  - *The PRs sidebar drag stalled 0.4 to 2.5 s* (the owner: "the PR left panel responsiveness is rly bad"). The hang
     sample put 22 to 38% in `AccessibilityNode.updateFocusResponder` walks of the window's responders (100 to 300 ms
     each): every PR row carried a button, a tooltip, a CI link and badge tooltips at rest, and the list re-rendered
     on every publish of the hub's models. Fix: `PRRow`, a value row (`Equatable`, `.equatable()`) whose controls exist
     only while hovered or selected (`LiveButton` pattern: `rowButton`, `liveTooltip`, `restingButton` for VoiceOver).
     Step gap p50 50 → 41 ms, p95 334 to 540 → 54, max 593 to 717 → 58, release 459 to 608 → 90 ms, no stall.
-  - *Drags through `tools control` never resized anything* (Martin: "it should be able with the cursor from the
+  - *Drags through `tools control` never resized anything* (the owner: "it should be able with the cursor from the
     overlay"). A window-addressed drag (`--background`) reached the SwiftUI `DragGesture` only sometimes. Fix:
     the handle's hit area is an AppKit view (`GenResizeDragSurface`), which takes every posted press; verified by
     the hub's log line (sidebar 60 steps, p50 27 ms per step). Rule: a control an agent must drive owns its press
@@ -512,7 +558,6 @@ from making the mistake again.
   - *Still open:* the threads list's release costs 300 ms of SwiftUI layout under `NSHostingView.layout` (not
     attributed yet); the Agents sidebar drag costs 119 ms per step (its rows, untouched today); Sessions, Inbox and
     Activity releases 170 to 216 ms.
-
 - 2026-10-29 18:08 — **The hub's Worktrees diff was empty after a switch from Sessions (the page had drawn all 94 files).**
   - *Two modes shared one diff view, and the closing pane took it back.* Sessions and Worktrees use the same
     `ReviewModel` when they show one checkout, so one `WKWebView` moves between two `RendererHost` containers. The
@@ -522,7 +567,6 @@ from making the mistake again.
     Fix: a container claims the view in `viewDidMoveToWindow`, and an update takes it only from a container that is
     out of the window (3cb1524e33). Rule: one AppKit view shared by several representables is claimed by the one
     that enters the window, never by whichever updates last; test every mode-to-mode path, not one switch.
-
 - 2026-10-27 20:01 — **The widget's own answer field dropped and restored typed text, and ⌘A / ⌘C only beeped.**
   - *A late snapshot wrote an older draft into the field.* `hub widget watch` reads state.json when a snapshot starts
     and sends it 1 to 17 s later, and the model let any snapshot write a draft once its last save had landed. The
@@ -534,7 +578,6 @@ from making the mistake again.
     their own main menu without an Edit menu, and ⌘A, ⌘C, ⌘X, ⌘Z only reach a field editor through one. Fix:
     `EditingPanel` sends them to the first responder, and `StandardEditing.menuItem()` is in both faces' menus.
     Rule: a face that sets `NSApp.mainMenu` adds `StandardEditing.menuItem()`.
-
 - 2026-10-27 03:40 — **The hub Inbox and the widget's decision surfaces (UX audit F1 to F22, P1 to P14).**
   - *A primary button's blue was picked by eye.* White on the first "send blue" measured 4.19:1, and
     `SessionPalette.blue` as a fill 2.6:1. Fix: `GenPrimaryButtonStyle.blue` (0.12, 0.32, 0.80) with a test that
@@ -556,11 +599,10 @@ from making the mistake again.
     format.") as the whole error. Fix: `WidgetErrorText` maps the error to one sentence, the decoder's text goes behind
     Details, and the error offers Reconnect.
   - Commits **c69ce78bda** (widget), **68de680c8** (hub Inbox), **39de367d7** (After a send, the error text).
-
-- 2026-10-26 14:22 — **The decision alert and the own answer (Martin's screenshot of DECISION 15: "this is still ugly").**
+- 2026-10-26 14:22 — **The decision alert and the own answer (the owner's screenshot of DECISION 15: "this is still ugly").**
   - *The alert read as an empty card.* A fill and a border inside the panel (a card in a card), options drawn as radio
     circles that took no click, and a faint "Click to answer" pinned under a band of nothing. Fix: no card in the
-    panel; the options are the inbox's option buttons (`WidgetItemOptionButton`, one view for the alert, a session's
+    panel; the options are the inbox's option buttons (`WidgetOptionButton`, one view for the alert, a session's
     inbox and the inbox of every session); the footer has real buttons. Lesson: a thing drawn like a choice or an
     input must be one.
   - *"Write my own answer" did not focus the field, and the card jumped 103 pt up under the pointer.* The row was
@@ -573,8 +615,7 @@ from making the mistake again.
   - *A capture trap:* the hosted render of the whole panel drew the old code's decision card as a white block, while
     the new code's rendered. A `cacheDisplay` limit, not the look: retake it or check the live app before calling it a
     change.
-
-- 2026-10-25 21:55 — **The git sidebar's Repository list (Martin's report, six points).** Branch feat/2026-10-25-repo-panel.
+- 2026-10-25 21:55 — **The git sidebar's Repository list (the owner's report, six points).** Branch feat/2026-10-25-repo-panel.
   - *A deleted file said "This file is not in a git repository", and the list then said it too.* git ran in the deleted
     file's folder. Fix: the nearest existing ancestor; the list keeps the last repository (02b5a96462).
   - *650 "deletions" were a folder moved by hand.* Fix: exact-content rename pairing shared by the sidebar, the hub and
@@ -582,12 +623,63 @@ from making the mistake again.
   - *Last update topped out at a note 5 h old.* Two causes: the status never refreshed for other programs' edits, and
     untracked files sat in their own section below the tracked edits. Fix: a working-tree watcher (c6b4b56aea) and one
     merged list.
-  - *I replaced the tab's content with commits.* Martin wanted the files as before, faster, and commits as their own
+  - *I replaced the tab's content with commits.* The owner wanted the files as before, faster, and commits as their own
     tab. Lesson: a speed change keeps what the view shows; ask before moving content between views.
   - *"No unstaged changes in this file." flashed every few seconds.* Fix: a reload of the same request keeps its answer
     (c85a5ac03f). *The commit sheet's focus ring sat off the row.* Fix: its own ring (38199e7589).
   - *Sections could not fold.* Fix: foldable headings (d2c252e9b5).
-- 2026-10-23 16:30 — **Widget round 2 and the markdown tab bar (Martin's screenshots 23-28).**
+- 2026-10-24 20:29 — **The hover list closed under a resting or scrolling pointer, about once a second.** The edge
+  panel's clear window gave its alpha-0 pixels to the window below while the list laid out, so the panel read "the
+  pointer left" and closed the preview 220 ms later. Two fixes of the same evening (a `.contentShape` on the glass
+  surfaces, a tracking area for "pointer inside") passed their probes and did not stop it. Fix:
+  `ignoresMouseEvents = false` on the panel (3e80832422). Rules: a clear window that must keep the pointer sets that
+  flag explicitly and hides with `orderOut`, so no invisible window keeps taking clicks; "pointer inside" comes from
+  the window's geometry, never from a hit test; click between the rows of a glass panel, not only on them; a fix is
+  not done until the owner's own repro stops.
+- 2026-10-24 18:09 — **A session was "missing" from the list because it showed under its first prompt.** Claude Code
+  names a session itself (`ai-title` lines, the name its /resume list and the terminal tab show); the history reader
+  knew only `custom-title` and the old `summary`, so the row read its first
+  prompt while the owner looked for the session's name. Fix: `ai-title` is the summary (a `/rename` still wins), parser
+  version 6. Rule: a row's title is the name the user sees for that thing elsewhere.
+- 2026-10-24 18:09 — **"Loading this session's inbox…" on every switch, and the pane shrank and grew back.** The cards
+  came only with a snapshot naming the session: a `hub widget call` process (330 ms), the watch's 180 ms debounce, the
+  snapshot (65 to 105 ms). Fix: every snapshot carries the cards of up to 16 sessions that need you (`warmKeys`), the
+  widget caches each session it saw (`WidgetSessionCache`), the pick goes to the watch's stdin at once, the pane keeps
+  its height while a never-seen session loads, and nearby messages show the last read while a fresh one runs. Rule: a
+  switch shows what is known at once and lets the fresh data replace it.
+- 2026-10-24 15:51 — **"2 decisions were sent to 1 session" when nothing arrived.** The session ran in two Claude
+  processes (one resumed twice in cmux); delivery refused to pick a receiver and queued the answers, and the widget
+  counted every non-failure as sent. Fix: the receiver whose registry entry moved last, by 10 minutes or more, gets
+  the answers; a send no receiver took says "Not delivered to <session>: <reason>" with a Send again button, for
+  every kind of agent (`resend-answers`). Rule: a send reports what the receiver confirmed, never what was attempted,
+  and every not-delivered result offers the retry in place.
+- 2026-10-24 15:12 — **A recording stuck at "Starting" with no border, and Stop did nothing.** The first recording after a
+  change to the native recorder's sources compiled it for 20 to 60 s. The controls showed only a spinner, no border
+  was drawn (the recorder draws it once it runs), and the session CLI built synchronously, so its stdin reader was
+  blocked and Stop was read only after the compile. Worse, opening the picker had started that compile through the
+  target list, and the app's 20 s timeout killed it midway, so the recording compiled again from the start. Fix: an
+  async build in its own process group (a cancelled or killed caller leaves it running, the next one reuses it), a
+  `preparing` event that the controls show as "Preparing" with the reason, a dashed outline around the target from the
+  first moment, Discard answered in under a second. Rule: a start that can be slow says why, stays cancellable, and
+  shows what was chosen at once; never test a native flow only on a warm build (plant a one-line source change).
+- 2026-10-23 23:11 — **The second recording of a session opened an invisible picker.** Every test and render made a
+  fresh picker panel, so all passed, while the live widget reused one: after its first dismissal the panel came back at
+  0x0, the recorder waited for a choice nobody could see, and the video button stuck on Stop. Found only by running the
+  flow twice in the live app. Fix: a fresh hosting view per opening (`RecordingPickerPanelTests` opens it three times).
+  Rule: a reusable panel gets a test that opens, dismisses and opens it again.
+- 2026-10-23 21:13 — **Save draft chimed, flashed the session and showed nothing.** The widget treats a newer inbox item time
+  as a new arrival, and the server stamped decisions with their last update, so the user's own draft looked like a
+  new decision. Five saves in two minutes, each with a chime (decision log events 17:58 to 18:00). Fix: a decision's
+  item time is when it was asked, never when it was last saved; Save draft stages the note and the card says "Draft saved".
+- 2026-10-23 21:13 — **An answer click reordered and collapsed the list under the pointer.** Every new outgoing message
+  scrolled the list to the bottom three times, also an answer sent from a card in the middle of the list. Only a
+  composer message follows now (`followsOutgoing`). Rule: a list moves only when the user's own new content lands
+  where the list scrolls to.
+- 2026-10-23 21:13 — **A click that sends at once loses the user's chance to batch and correct.** Decision options now stage
+  (the decision log's `drafted` state), the inbox says how many are staged, a review shows "3 decisions will be sent
+  to 2 sessions", and closing with staged decisions asks Send now / Keep staged / Discard. Settings: `decisionClick`,
+  `stagedOnLeave`.
+- 2026-10-23 16:30 — **Widget round 2 and the markdown tab bar (the owner's screenshots 23-28).**
   - *Rail bubbles had no hover answer.* `.genHoverPlain` drew a rectangular plate a round bubble hid. Fix:
     `WidgetBubbleChrome`, a round ring that pulses once on enter and settles (opacity only).
   - *The hover list blinked and opened cut at the top.* One hover asked the panel for 336, 295 and 489 pt within 42 ms
@@ -601,7 +693,7 @@ from making the mistake again.
   - *72 tabs wrapped into nine rows.* Fix: tab groups in GenesisKit (`MarkdownTabGrouping`), inline by default, the
     wrapped bar capped at 4 rows with a fade. A first engine split big groups into singletons, so everything landed in
     "Other": render the real data (`MARKDOWN_TAB_GROUPS_RENDER`) before calling a grouping rule done.
-- 2026-10-23 15:17 — **The widget's inbox and session lists (Martin's review with seven screenshots).** Commit 5e0a6e328d.
+- 2026-10-23 15:17 — **The widget's inbox and session lists (the owner's review with seven screenshots).** Commit 5e0a6e328d.
   - *Only the text line of the composer took a click.* The `TextField` was one line inside a padded box. Fix: the
     box is the target (`LiveWidgetView.composer`, legacy `AgentWidgetView` too).
   - *A second click on a rail session ("4") did nothing.* Every session button called `openInboxNotification`
@@ -618,7 +710,40 @@ from making the mistake again.
   - *Sessions with and without sub-agents looked different.* Two row styles in one list. Fix: one top-level row.
   - The first cut put the cmux button on every row of a list of hundreds; the swift skill's dense-list rule caught
     it before commit (row-only controls, `WidgetHoverRow`).
-
+- 2026-10-23 — **One press on a new tab group chip made the whole Genesis Markdown window ignore clicks.** The chip
+  read `NSApp.currentEvent?.clickCount`, which raises for a non-mouse event; the exception left SwiftUI's event
+  dispatch broken. I had checked the groups only as a rendered PNG and never pressed a chip in the real app, and my
+  synthesized test clicks always made a mouse event current, so no test could see it. Fix: GenesisKit `MouseClick`,
+  lint-rules `swift-current-event-click-count`, an exact-click test through `FrameProbe`, and the checklist line
+  "a render is not a click". My first test also swept clicks across the toolbar and opened Obsidian and the Editor in
+  the owner's apps; targets now come from `FrameProbe`.
+- 2026-10-23 — **The alert flashed only the rail bubble, and the rail and the hover list disagreed on order.** The hover
+  list opened after the alert bumped the flash counter, so its rows never saw the change; the rail kept a sticky
+  order while the list sorted by attention. Fix: `AttentionPulse(since:)` plays the rest of a running flash on
+  appear; the rail follows the list order, with "Keep places" as the setting for the old one.
+- 2026-10-23 — **A hint line that appears under the focused row moves everything below it.** The Claude Code mods Git
+  sidebar drew a button's description under its own row while the focus ring was on it, so every Tab shifted the
+  rest of the pane. Fix (170c6ee191): one status bar with two fixed rows, pinned to the pane's foot; the body is built
+  from one-row lines, so the plugin counts them and pins the bar only when they fit. Check: read the pane's text
+  after each Tab and compare every line above the bar with the first read; nothing may differ but a live time.
+- 2026-10-23 — **A slow call started from a render died when the next render came.** The engine aborts a replaced
+  render hook's in-flight process, and the plugin remembered the aborted `tools genesis-tools probe` as "no link
+  opens here" for 30 minutes, in every session: no hub button, no links. Fix (170c6ee191): start such work from the
+  session start or a timer, let renders only read it, never keep an aborted result; a test with the real abort text.
+- 2026-10-23 — **A full row squeezed one of its chips to nothing.** The cache band's flex row shrank the own chip to
+  zero width when other sessions' chips filled it. Fix: every chip keeps its width and the row clips at its edge.
+- 2026-10-15 01:07 — **The markdown viewer's dead clicks came back with 100 tabs open (cause not proven yet).**
+  - *After an agent session opened many notes, the owner's tab clicks did nothing.* The window-background drag of
+    a1e436652 was already off. The press log showed every tab press arriving at the hosting view, key and active, no
+    modal, no sheet, CPU 9.7%, no hang logged then. So the presses arrived and SwiftUI did not act on them.
+  - *Suspects, unproven:* three click layers on one tab (the tab's `Button`, an `.onTapGesture` on the tab, and an
+    `.onTapGesture(count: 2)` on the whole tab bar), and a 2.5 s press-and-drag in the web view just before.
+  - *The log could not tell a dropped click from a slow one*, so it now also writes `tab action select <title>
+    via=button|tap`, `tab action close` and `tab bar double click` (5c8691e5b). A press with no action line after it
+    is a click SwiftUI dropped. Read: `log show --predicate 'subsystem == "genesiskit" && category == "markdown.input"'`.
+  - *With 100 tabs one accessibility hit test froze the main thread for 785 ms* (swift skill gotchas).
+  - *A background click is no test here:* `tools control --background` on the inactive viewer arrived with key and
+    active false, and macOS may spend that first click on activation. Without the user's focus, read the app's own log.
 - 2026-10-15 00:50 — **The vault approval window (GenesisTools.app `vault.unlock`).**
   - *"This can be probably nicer": one block of text with full paths, the raw command, two UUIDs and five buttons
     in a row.* It was an `NSAlert`. Now a SwiftUI panel (GenesisKit Permissions/ApprovalDialog.swift): the reason
@@ -633,21 +758,25 @@ from making the mistake again.
     the script path.* See the swift gotchas, "Dialogs".
   - *A remembered approval was too broad.* `bun run <script>` was read as no script, so "always" covered every
     `bun run`; a relative script matched from any folder. The program is now the absolute script.
-  - Unified d48b6131b, 12bf77b14, 64b3a6186. Shots: GenesisTools.native/Approvals/Screenshot/.
-
-- 2026-10-15 01:07 — **The markdown viewer's dead clicks came back with 100 tabs open (cause not proven yet).**
-  - *After an agent session opened many notes, Martin's tab clicks did nothing.* The window-background drag of
-    a1e436652 was already off. The press log showed every tab press arriving at the hosting view, key and active, no
-    modal, no sheet, CPU 9.7%, no hang logged then. So the presses arrived and SwiftUI did not act on them.
-  - *Suspects, unproven:* three click layers on one tab (the tab's `Button`, an `.onTapGesture` on the tab, and an
-    `.onTapGesture(count: 2)` on the whole tab bar), and a 2.5 s press-and-drag in the web view just before.
-  - *The log could not tell a dropped click from a slow one*, so it now also writes `tab action select <title>
-    via=button|tap`, `tab action close` and `tab bar double click` (5c8691e5b). A press with no action line after it
-    is a click SwiftUI dropped. Read: `log show --predicate 'subsystem == "genesiskit" && category == "markdown.input"'`.
-  - *With 100 tabs one accessibility hit test froze the main thread for 785 ms* (swift skill gotchas).
-  - *A background click is no test here:* `tools control --background` on the inactive viewer arrived with key and
-    active false, and macOS may spend that first click on activation. Without the user's focus, read the app's own log.
-
+  - Unified d48b6131b, 12bf77b14, 64b3a6186.
+- 2026-10-15 — **"Show in Sidebar" re-rooted the tree for a deep note.** The owner expected the folders to open and the
+  tree to glide to the row; changing the root is "Navigate in Sidebar". Show in Sidebar now keeps the root at any
+  depth; outside the root it re-roots at the deepest folder shared with the old root, then glides to the row.
+- 2026-10-15 — **The tree header did not read as "the folder you are in".** A bare monospaced name looked like a
+  button label. Now: a folder glyph in the accent, the parent folder muted, the name in semibold, on an accent tint,
+  with back/forward arrows that restore the exact earlier tree (root, open folders, scroll offset).
+- 2026-10-15 — **Text that grows with a sidebar's width grew too far** (+4 pt to 17 pt). Capped at +1.5 pt.
+- 2026-10-15 — **A dead-end message needs a way out.** "File is gone" now makes the path a menu: open in the default
+  app, show the folder in Finder, navigate to the folder in the sidebar.
+- 2026-10-15 — **Every part of a location header should be a way to move.** The muted parent ("Projects /") looked
+  like a link and did nothing; it now goes up a folder, as the arrow does, and Back returns.
+- 2026-10-15 — **A create menu must say where the item lands.** "New file or folder in Design or …" left the target
+  unclear. One possible folder: "New File in Notes…". Two (the open note's folder and the root): "New File in…"
+  and "New Folder in…" submenus that list both by name.
+- 2026-10-15 — **"Show in Sidebar" did nothing on a note another session had just written.** The file tree never
+  re-read a folder after its first listing, so the new note had no row and the reveal had nothing to scroll to; the
+  user saw no feedback at all. Fix: the tree watches its root (FSEvents) and a reveal re-reads a folder that lacks the
+  file; the reveal jumps a far row to the nearer edge, glides the last stretch and pulses the row.
 - 2026-10-14 22:43 — **Markdown viewer dead clicks, PostureWatcher's message, and the agent's own live-test mistakes.**
   - *Holding a tab moved the window a little; from then on no click in the viewer did anything (tabs, toolbar)
     until a restart, while accessibility presses still worked.* The window had `isMovableByWindowBackground = true`.
@@ -673,13 +802,12 @@ from making the mistake again.
   - *Every screenshot of that message came out empty.* The effect panels use `sharingType = .none`, so
     `screencapture -R` showed the windows behind and a window capture came out white. Proof of placement is the
     window's bounds (`CGWindowListCopyWindowInfo`) and the saved value, not a picture.
-  - *The agent's live tests disturbed the user* (rules now in live-testing.md): an own CGEvent poster took Martin's
+  - *The agent's live tests disturbed the user* (rules now in live-testing.md): an own CGEvent poster took the owner's
     pointer for about a second per drag, and one drag that started on empty screen landed in the windows behind the
     target (ChatGPT, Brave); `lldb` attached to the running viewer plus a polling loop without a sleep froze the Mac
     (18:33); a ⌘W sent through System Events may have reached another front app; the viewer instance that later went
     dead held 11 extra off-screen 30-39 px windows, probably menus left open by System Events menu reads (unproven).
-
-- 2026-10-13 18:18 — **Second pass on Martin's 15-item review, the transcript, the PRs view.**
+- 2026-10-13 18:18 — **Second pass on the owner's 15-item review, the transcript, the PRs view.**
   - *"X new" scrolled down but not to the bottom.* The pill's own click counted as the reader's, so rows that
     measured during the glide were not followed. The pill now chases the end for 2 s (eae978b26).
   - *Split / Unified did nothing.* The page and Swift paths were correct; the controls were native segmented
@@ -694,11 +822,10 @@ from making the mistake again.
     and the hub's session switch (3c6033454, e2dbe79ca).
   - *The PRs view showed "gt-clone: no gh/glab driver for /Users/…/GenesisTools".* A clone whose origin is a local
     folder is not a hosted project: it is skipped quietly (1eb0848ad).
-
 - 2026-10-13 17:22 — **Markdown viewer, one day of review (GenesisKit `Markdown/`, PRs #499, #501).**
   - *A note stuck at an empty preview.* The page sometimes missed a render. Every render now carries a tag the page
     keeps; the host confirms it and sends again (0273fba64, ef6bde0ae).
-  - *Clicks on `[[ado/312798.analysis]]` did nothing.* The resolver read `.analysis` as a file extension and never
+  - *Clicks on `[[notes/1234.analysis]]` did nothing.* The resolver read `.analysis` as a file extension and never
     tried `.md`. Note names hold dots; try `<name>.md` whenever the literal path is no file (2bcecb1d2).
   - *The git panel hung the window.* 3,416 rows, one button and tooltip each. Fold, page, lazy rows (ca5b6b5a6).
   - *"This file / Repository" looked like two loose buttons.* A native segmented `Picker` in a window that is not key.
@@ -709,7 +836,6 @@ from making the mistake again.
     and a negative answer were the same `nil`.
   - *The page went blank on every tab switch:* a fresh web view per tab.
   - *Tests wrote fixture folders and 5,000 entries into the user's notes vault* for a month (#500).
-
 - 2026-10-11 — **A fitted panel that grew or shrank with "Source and context" dropped frames (largest gaps 37–59
   ms), and the side panel cut off its own header while it shrank.** Two causes. The outline (a Core Animation
   mask) started at the click while the content (a SwiftUI animation) started a frame or two later, because the
@@ -723,30 +849,19 @@ from making the mistake again.
   12.5–20.8 ms. Gap p50 was 16.7 ms in 3 of 4 reshapes before and 8.3 ms in 10 of 12 after; first callback 13–26
   ms; one window resize per change; header and composer in every outline frame. The live checks first took the keyboard and lost the panel to the user's clicks elsewhere:
   passive mode (da23479e8, 69724feaa). `ax.swift` walked accessibility cycles without end: 772e6e2cb.
-
 - 2026-10-11 — **Image viewer: the title row's "1 of 5" sat on top of the window title.** `.titlebarRow()` starts
   after `WindowTitlebar.leadingReserve`, which measures AppKit's title field; it was measured before the field was
   laid out, and a later title change ("A and B" while comparing) is never measured again. Fix: hide the AppKit
   title (`titleVisibility = .hidden`, the title stays set for the Window menu) and draw the name in the row with
   `.titlebarLabel()`. The title bar audit's "flat band under the strip" rule also fires on any canvas that
   letterboxes a picture; the viewer's snapshot test checks the zone and the row instead. eb2c0bcc5.
-
 - 2026-10-10 — **Widget opened on a random display.** "Main display" fell back to `NSScreen.main`, which is the
   display with keyboard focus at launch, not the menu-bar display. Fix: `NSScreen.screens.first`. 24fdbb77a.
-- 2026-10-10 — **Empty card on collapse.** The content was removed at once (inert `.transition`), the window
-  started shrinking ~130 ms later. A fade (2b48b2ceb) moved the ~200 ms teardown mid-shrink; the motion stream
-  owns the real fix.
 - 2026-10-10 — **Module navigation twice** in the expanded side panel (strip + in-panel row), and Flow and Voice
   Notes shared the `waveform` icon. Fix: row only on the top edge; `mic.fill` / `recordingtape`. 2b48b2ceb, 24fdbb77a.
 - 2026-10-10 — **Capture was silent**: `screencapture -i -x` (`-x` suppresses the shutter sound).
 - 2026-10-10 — **Settings told the user to run a command that does not exist** (`genesis focus forget`) and to
   hand-edit JSON for project rules; stored settings had readers but no control.
-- 2026-10-10 — **Idle widget burned a third of a core**: a `tools hub widget discover` process every 10–20 s,
-  each 2–4 s of CPU, plus a LaunchServices signature check per spawned launcher process.
-- 2026-10-10 — **Swift builds failed with "cannot find type" for types in files that existed.** The disk was full
-  (129 MiB): the compiler's emit-module step failed first and only later lines said "No space left on device". Check
-  `df -h /System/Volumes/Data` before debugging a strange build error. Stale Chrome/Brave `code_sign_clone` copies in
-  `/var/folders/*/*/X` were 16 GB of it.
 - 2026-10-10 — **Image attachments were 42 × 30 chips with a `photo` glyph.** Fix: GenesisKit `MediaThumbnailView`
   (off-main decode, cache keyed by file identity, in-place preview). 5008ca4a5.
 - 2026-10-10 — **Disclosures reacted only on the chevron, buttons had no hand.** Fix: `GenDisclosure`; pointer built
@@ -760,183 +875,3 @@ from making the mistake again.
   assistive tool could address one. Identifiers must be unique per window. d5ae82bef.
 - 2026-10-10 — **Expand jumped preview → full in one frame; collapse showed an empty card.** Per-frame window
   resizes plus a 250 ms content build before the first frame. Fixed with one resize + an animated mask. 417458101.
-- 2026-10-15 — **"Show in Sidebar" re-rooted the tree for a deep note.** Martin expected the folders to open and the
-  tree to glide to the row; changing the root is "Navigate in Sidebar". Show in Sidebar now keeps the root at any
-  depth; outside the root it re-roots at the deepest folder shared with the old root, then glides to the row.
-- 2026-10-15 — **The tree header did not read as "the folder you are in".** A bare monospaced name looked like a
-  button label. Now: a folder glyph in the accent, the parent folder muted, the name in semibold, on an accent tint,
-  with back/forward arrows that restore the exact earlier tree (root, open folders, scroll offset).
-- 2026-10-15 — **Text that grows with a sidebar's width grew too far** (+4 pt to 17 pt). Capped at +1.5 pt.
-- 2026-10-15 — **A dead-end message needs a way out.** "File is gone" now makes the path a menu: open in the default
-  app, show the folder in Finder, navigate to the folder in the sidebar.
-- 2026-10-15 — **Every part of a location header should be a way to move.** The muted parent ("Projects /") looked
-  like a link and did nothing; it now goes up a folder, as the arrow does, and Back returns.
-- 2026-10-15 — **A create menu must say where the item lands.** "New file or folder in Design or …" left the target
-  unclear. One possible folder: "New File in Notes…". Two (the open note's folder and the root): "New File in…"
-  and "New Folder in…" submenus that list both by name.
-- 2026-10-15 — **"Show in Sidebar" did nothing on a note another session had just written.** The file tree never
-  re-read a folder after its first listing, so the new note had no row and the reveal had nothing to scroll to; the
-  user saw no feedback at all. Fix: the tree watches its root (FSEvents) and a reveal re-reads a folder that lacks the
-  file; the reveal jumps a far row to the nearer edge, glides the last stretch and pulses the row. Before and after
-  recordings in the notes vault's `GenesisTools.native/MarkdownViewer/Screenshots/2026-10-15-0618-*`.
-- 2026-10-23 — **One press on a new tab group chip made the whole Genesis Markdown window ignore clicks.** The chip
-  read `NSApp.currentEvent?.clickCount`, which raises for a non-mouse event; the exception left SwiftUI's event
-  dispatch broken. I had checked the groups only as a rendered PNG and never pressed a chip in the real app, and my
-  synthesized test clicks always made a mouse event current, so no test could see it. Fix: GenesisKit `MouseClick`,
-  lint-rules `swift-current-event-click-count`, an exact-click test through `FrameProbe`, and the checklist line
-  "a render is not a click". My first test also swept clicks across the toolbar and opened Obsidian and the Editor in
-  Martin's apps; targets now come from `FrameProbe`.
-- 2026-10-23 — **The alert flashed only the rail bubble, and the rail and the hover list disagreed on order.** The hover
-  list opened after the alert bumped the flash counter, so its rows never saw the change; the rail kept a sticky
-  order while the list sorted by attention. Fix: `AttentionPulse(since:)` plays the rest of a running flash on
-  appear; the rail follows the list order, with "Keep places" as the setting for the old one.
-- 2026-10-23 — **The widget spun at 100% CPU for three minutes and nothing logged it.** A SwiftUI update loop
-  returns to the run loop between passes, so HangWatch's ping never ran late. HangWatch now also reads the main
-  thread's CPU time: 5 s above 85% logs `main-spin`, samples the stack and counts the bodies that ran (the dev
-  monitor shows it as `spin`). Strongest lead, fixed in the same commit: every preview open lost a resize and leaked
-  a display link that fired every frame for good (sampled live in the collapsed widget); not proven to be that spin,
-  because three hidden-window replays with the real inbox stayed idle.
-- 2026-10-23 — **A hint line that appears under the focused row moves everything below it.** The Claude Code mods Git
-  sidebar drew a button's description under its own row while the focus ring was on it, so every Tab shifted the
-  rest of the pane. Fix (170c6ee191): one status bar with two fixed rows, pinned to the pane's foot; the body is built
-  from one-row lines, so the plugin counts them and pins the bar only when they fit. Check: read the pane's text
-  after each Tab and compare every line above the bar with the first read; nothing may differ but a live time.
-- 2026-10-23 — **A slow call started from a render died when the next render came.** The engine aborts a replaced
-  render hook's in-flight process, and the plugin remembered the aborted `tools genesis-tools probe` as "no link
-  opens here" for 30 minutes, in every session: no hub button, no links. Fix (170c6ee191): start such work from the
-  session start or a timer, let renders only read it, never keep an aborted result; a test with the real abort text.
-- 2026-10-23 — **A full row squeezed one of its chips to nothing.** The cache band's flex row shrank the own chip to
-  zero width when other sessions' chips filled it. Fix: every chip keeps its width and the row clips at its edge.
-- 2026-10-23 21:13 — **Save draft chimed, flashed the session and showed nothing.** The widget treats a newer inbox item time
-  as a new arrival, and the server stamped decisions with their last update, so the user's own draft looked like a
-  new decision. Five saves in two minutes, each with a chime (decision log events 17:58 to 18:00). Fix: a decision's
-  item time is when it was asked (`askedTimeOf`); Save draft stages the note and the card says "Draft saved".
-- 2026-10-23 21:13 — **An answer click reordered and collapsed the list under the pointer.** Every new outgoing message
-  scrolled the list to the bottom three times, also an answer sent from a card in the middle of the list. Only a
-  composer message follows now (`followsOutgoing`). Rule: a list moves only when the user's own new content lands
-  where the list scrolls to.
-- 2026-10-23 21:13 — **A click that sends at once loses the user's chance to batch and correct.** Decision options now stage
-  (the decision log's `drafted` state), the inbox says how many are staged, a review shows "3 decisions will be sent
-  to 2 sessions", and closing with staged decisions asks Send now / Keep staged / Discard. Settings: `decisionClick`,
-  `stagedOnLeave`.
-- 2026-10-23 23:11 — **The second recording of a session opened an invisible picker.** Every test and render made a
-  fresh picker panel, so all passed, while the live widget reused one: after its first dismissal the panel came back at
-  0x0, the recorder waited for a choice nobody could see, and the video button stuck on Stop. Found only by running the
-  flow twice in the live app. Fix: a fresh hosting view per opening (`RecordingPickerPanelTests` opens it three times).
-  Rule: a reusable panel gets a test that opens, dismisses and opens it again.
-- 2026-10-24 15:12 — **A recording stuck at "Starting" with no border, and Stop did nothing.** The first recording after a
-  change to the native recorder's sources compiled it for 20 to 60 s. The controls showed only a spinner, no border
-  was drawn (the recorder draws it once it runs), and the session CLI built synchronously, so its stdin reader was
-  blocked and Stop was read only after the compile. Worse, opening the picker had started that compile through the
-  target list, and the app's 20 s timeout killed it midway, so the recording compiled again from the start. Fix: an
-  async build in its own process group (a cancelled or killed caller leaves it running, the next one reuses it), a
-  `preparing` event that the controls show as "Preparing" with the reason, a dashed outline around the target from the
-  first moment, Discard answered in under a second. Rule: a start that can be slow says why, stays cancellable, and
-  shows what was chosen at once; never test a native flow only on a warm build (plant a one-line source change).
-- 2026-10-24 15:51 — **"2 decisions were sent to 1 session" when nothing arrived.** The session ran in two Claude
-  processes (one resumed twice in cmux); delivery refused to pick a receiver and queued the answers, and the widget
-  counted every non-failure as sent. Fix: the receiver whose registry entry moved last, by 10 minutes or more, gets
-  the answers; a send no receiver took says "Not delivered to <session>: <reason>" with a Send again button, for
-  every kind of agent (`resend-answers`). Rule: a send reports what the receiver confirmed, never what was attempted,
-  and every not-delivered result offers the retry in place.
-- 2026-10-24 18:09 — **The hover list closed under a scrolling pointer, and the scroll went to the window below.**
-  Under the Glass theme the gaps between session rows were not part of the panel: SwiftUI does not hit-test Liquid
-  Glass itself, so with the pointer still, each gap that scrolled under it read as "the pointer left", and 220 ms later
-  the preview closed. Solid themes never showed it (their fill is hit-tested). A window-server probe
-  (`SLSFindWindowAndOwner`) showed the window did own those points, which ruled out click-through; synthetic taps in a
-  scratch window then showed taps on the gap reaching nothing. Fix: the glass surfaces take `.contentShape` of their
-  shape (`NativeGlassShapeSurface`, `NativeGlassControl`, `WidgetGlassControl`). Rule: a glass panel is tested with a
-  click between its rows, not only on them.
-- 2026-10-24 18:09 — **A session was "missing" from the list because it showed under its first prompt.** Claude Code
-  names a session itself (`ai-title` lines, the name its /resume list and the terminal tab show); the history reader
-  knew only `custom-title` and the old `summary`, so the row read "pls /genesis-tools:research with xhigh…" while
-  Martin looked for "Kalendora hotfix research". Fix: `ai-title` is the summary (a `/rename` still wins), parser
-  version 6. Rule: a row's title is the name the user sees for that thing elsewhere.
-- 2026-10-24 18:09 — **"Loading this session's inbox…" on every switch, and the pane shrank and grew back.** The cards
-  came only with a snapshot naming the session: a `hub widget call` process (330 ms), the watch's 180 ms debounce, the
-  snapshot (65 to 105 ms). Fix: every snapshot carries the cards of up to 16 sessions that need you (`warmKeys`), the
-  widget caches each session it saw (`WidgetSessionCache`), the pick goes to the watch's stdin at once, the pane keeps
-  its height while a never-seen session loads, and nearby messages show the last read while a fresh one runs. Rule: a
-  switch shows what is known at once and lets the fresh data replace it.
-- 2026-10-24 19:43 — **Correction to the 18:09 hover-list entry: the glass gaps were not the cause.** Inside a ScrollView the gaps
-  between rows are hit-tested under plain glass too (probe: row and gap reach the panel; only a blank part outside the
-  scroll view does not), so the contentShape fix never touched this bug, and the list kept closing (19:01:00 to
-  19:01:38, three times while Martin scrolled). What closes it is SwiftUI's `.onHover` reporting "left" with the
-  pointer still on the panel. Fix: the panel's window decides "pointer inside" by geometry (an NSTrackingArea on
-  `EdgePanelRootView`), and SwiftUI's hover only logs `widget.hover swiftui-left … under it: <view chain>` when it
-  disagrees. Rule: a window-level "pointer inside" comes from the window's geometry, never from a hit test, and a fix
-  is not done until the user's own repro stops.
-- 2026-10-24 19:43 — **A bug that is a burst of processes was invisible to every watcher.** Genesis Markdown started one
-  `tools agents blame` per open note on every repository refresh: 51 to 66 at once, about 9,300 an hour, load average
-  380-580 and launchservicesd at 69-159%, while its log held a blame line only when one run was slow. Fix: one blame per
-  repository for every note that asked (`AgentBlameQueue`), and GenesisKit's `SpawnMeter` writes `spawn.storm` to the
-  perf log when 40 children start within 10 s or 16 run at once; `tools hub dev monitor` reports it and now also
-  reads Genesis Markdown's `~/.genesis/logs/perf.log`. Rule: work that starts processes per item is queued per shared
-  resource, and the launcher counts what it starts.
-- 2026-10-24 20:29 — **Second correction: the hover list's real cause was alpha passthrough, not SwiftUI's hover.** The 19:43 tracking-area fix still flapped (open and close about once a second, 20:25 to 20:27), because the edge panel's clear window gave its alpha-0 pixels to the window below while the list laid out. `ignoresMouseEvents = false` on the panel (3e80832422) fixed it; the list then stayed open under a resting pointer. Rule: a clear window that must keep the pointer sets `ignoresMouseEvents = false` explicitly; check that the window hides with `orderOut`, so no invisible window keeps taking clicks.
-- 2026-10-29 21:32 — **A row's controls exist only while the row is live, and the row says so once.** Dense lists
-  (PRs, sessions, worktrees, agents, PR commits and threads, the widget's sessions, tasks and inbox) carried a button,
-  a tooltip and a link per row at rest; with an accessibility client every update walked all of them (PRs sidebar
-  drag stalls of 0.4 to 2.5 s). Now a row puts `.liveRow(selected:)` on its outer view and the shared components
-  (`rowButton`, `IconButton`, `instantTooltip`, badges, `PathLabel`, `MenuButton`, `LiveButton`, `ExternalLink`) draw
-  the same label with no control until the pointer arrives or the row is selected, open or replying. What the user
-  sees: nothing moves on hover (a resting glyph keeps the button's footprint), the hover fill and tooltips appear on
-  the first pointer move over the row, VoiceOver and `tools control` still press every control (`restingButton`).
-  Rule: a new control in a row needs no gating of its own; a new shared control reads `rowLive` before it ships;
-  a per-call `live ? x : nil` is the defect (Martin, 2026-10-29 21:30: "doing those checks INSIDE some util or
-  component instead of every caller").
-
-- 2026-11-05 00:32 — **An `.offset` before a gesture leaves the click where the view was, not where it is drawn.**
-  The recorder timeline placed each zoom, clip and hidden part with `.offset(x:)` and then added `.contentShape` and
-  the tap or drag after it. `.offset` moves the drawing only; the modifiers after it see the unshifted frame, so a
-  zoom's hit area sat at the lane's start (a click on the zoom added another one), every clip's hit area was the
-  first clip's, and the zoom lane read the pointer one inset (28 pt) to the left, so a new zoom started right of
-  the pointer (fixed in bd94636630 and cf8df6da07). How to see it: send real mouse events to an off-screen window and
-  check what changed (`RecorderTimelineTests`). Rule: `.offset` is the last modifier of anything that takes a
-  click, or place it with a layout (`.padding(.leading:)`, `.position`). A stationary real pointer can also miss
-  the hover event when a row opens, scrolls or refreshes, so its first click must work without a mouse move. The
-  resting label now handles the same tap (dafe8e779f). Test a click with no preceding move.
-
-- 2026-11-10 07:20 — **A list picks one shape for all its rows, and drops in a stated order what the reader needs least.**
-  The Meetings review rows at the window's smallest size (900 x 600 pt): a decided row was "Q4 2 → Alex Example …"
-  (one character of text, the status an ellipsis), and a playing row's small bar drew its flag over its times while
-  the row's time wrapped. Each was one line squeezed, with every part still present. Now a narrow column drops who
-  decided it (the mark says it is decided), then the words of the button (its glyph stays), then a question's text
-  (its answer stays); the bar drops its times, then itself. Rule: for every one-line row, write down what goes first
-  at half the width, and look at the smallest window before the largest.
-- 2026-11-10 07:20 — **Weigh what you warn about.** The Speakers tab drew every sign as an orange warning that ended in
-  "(weak sign)" or "(strong sign)": eight lines of one colour, so the one strong sign was lost. Now a strong sign is
-  a filled warning and stands first, a weak one is a grey note, and the weight follows the sentence in small text.
-  Rule: a level that exists in the data is a level in the drawing; words in brackets are not a level.
-- 2026-11-10 07:20 — **Say a thing once per view.** Found in one pass over pictures of real meetings: "No project" as a badge
-  and as the picker under it; "Follows playback" alone on a line under the filter; "430 rows wait for you" as a title
-  under a bar that counted the same rows; "From ▶ 23:51" under a header with "▶ 23:51" on most of 430 rows; a
-  speaker range that said its two names on two lines; a "Meetings" chip on every person beside "5 meetings"; four
-  rule lines that each said "none"; a question as the card's title and again under "Asks" (my own change: I made
-  the title the question and did not read what else the card printed). Rule: after a pass over a view, read it for
-  the same fact twice, and when a title changes, read every part under it again.
-- 2026-11-10 07:20 — **A picture mode needs the states a click makes.** The off-screen snapshot showed only the resting
-  window, so the selected row, the open editor, the pin's card and the history sheet had never been looked at as
-  pictures. Each got a flag (`--select`, `--edit`, `--card`, `--sheet`); a popover or a sheet is drawn alone in
-  a window of its own size. The first card picture showed three defects at once. Rule: a state without a picture
-  is a state nobody reviewed.
-- 2026-11-10 18:45 — **A unit in a sentence is a unit nobody sees, and a dropped write is a dead click.** The Meetings
-  "Ask each time" card was seven rows of two-line sentences, each beside the system's text field and a stepper 13 pt
-  wide; the field said "48" and the sentence had to say "hours". Two more things were wrong under it: the system
-  stepper wrote the setting at every repeat of a held button, and the settings model dropped a write that arrived
-  while the write before it of the same key still ran, so the second of two quick presses did nothing. Now the
-  number, its unit and its steps are one control (`KitNumberField`: one write for each gesture), every row has a
-  glyph, the rows stand in two groups, the two calendar numbers have one picture, and the model keeps the newest
-  value and writes it next. Rule: put the unit in the control; when a control can fire faster than its host saves,
-  test two quick changes and read the saved value, not the screen.
-- 2026-11-11 01:20 — **A sandbox home that half the app ignores puts real data into a picture.** A worker took pictures of the
-  hub under `GENESIS_TOOLS_HOME=<scratch>`, and the Agents mode and the Activity page drew real session titles and
-  account names. The app asked the hub server on the real home's socket: `ToolsServerClient.defaultSocketPath` joined
-  `.genesis-tools` to the real home by hand, as about 40 other Swift paths did, while three copies of the override
-  lived in other files. Now every Swift path goes through `GenesisToolsHome` (GenesisKitBase/Paths), and lint-rules
-  `swift-hand-joined-genesis-tools` fails a hand join. Rule: before you keep a picture made under a sandbox home,
-  look for one real title or name in it; one hit means some path still reads the real home.
-- 2026-11-19 01:36 — **Test what fits in the first window.** The Work drawing test found the Spotted heading below one
-  handoff. A long list of handoffs hid every spotted item in a 1300 × 820 pt window. Opening the same window with
-  that group folded showed the spotted items immediately (**40ec20ac50**). Test a crowded first group in
-  a fixed-height window. Check which rows are visible before scrolling and which section a count opens.

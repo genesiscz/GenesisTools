@@ -13,7 +13,9 @@
 ## Driving without the pointer
 - Headless, snapshot and benchmark runs open the requested page without saving the selected page or window frame and without starting a widget (ad8607934c, a6fd2ac0df). Deliberate settings writes still use real defaults. Preserve the starting environment when a rebuild reopens a face (1235b999ea). Check the saved page and widget state before and after a headless run.
 - `bun scripts/native/widget-drive.ts [--preview] send "<command>"`: `expand <edge> [group]`,
-  `module <id> <edge> [group]`, `hover|unhover <edge> [group]`, `collapse`, `select <key>`, `settings [page]`.
+  `module <id> <edge> [group]`, `hover|unhover <edge> [group]`, `collapse`, `leave`, `select <key>`,
+  `inbox <edge> [group]`, `session <key> <edge> [group]`, `settings [page]`, `passive on|off`. On the user's screen send
+  `passive on` before `expand`: an expanded panel otherwise takes the keyboard from the app in front.
 - Change preferences through the widget's own door: `tools hub widget call --input <json>` with
   `{"action":"preferences","patch":{…}}` (e.g. `showWidget`).
 - Settings window: the `--features --page <id>` face (`--clicky` is its old name); screenshot it with
@@ -40,18 +42,24 @@
   --background --revalidate-scope element --target-key <key>`, within the snapshot's `expiresInSeconds`. The proof
   is the same `hub.resize` line. A SwiftUI `DragGesture` took such a drag only sometimes (a fresh key window);
   GenesisKit's handle takes it through an AppKit view (`GenResizeDragSurface`, `acceptsFirstMouse`), so every panel
-  on the engine resizes this way (2026-10-29, Martin: "it should be able with the cursor from the overlay").
+  on the engine resizes this way.
 
 ## Watching
 - `tools hub dev monitor` under the Monitor tool; filter out timers another stream owns, keep stalls/crashes.
 - A stall that hits every process at once with a load average of 30+ is the machine, not your view.
 
-## Input on the user's screen (Martin, 2026-10-14)
-- Every press, drag, key and pointer move goes through `tools control` with `--background`: window-addressed events,
-  the animated blue cursor shows what happens (`--note` labels it), the hardware pointer and the keyboard focus stay
-  with the user. Never an own `CGEvent` poster on the HID tap, never System Events keystrokes or menu clicks. If
-  `tools control` lacks the action, ask for it instead of falling back (2026-10-14: `act --action drag --to` refuses
-  a destination outside the snapshot window, so a window cannot be dragged yet).
+## Input on the user's screen (2026-10-14)
+- 🛑 Never `tools control click`: it brings the app to the front and moves the real pointer, and an agent's call is
+  refused with `user_active` while the user works. Press by label, one control at a time:
+  `tools control press --app <app> --desc <label>` (or `--id`), an accessibility press that leaves the pointer alone.
+  It sends no mouse event, so it proves the action, not the hit area.
+- To test the hit area, a drag or a scroll: `tools control see`, then `tools control act … --action click|drag|scroll
+  --background` (window-addressed events; the blue cursor shows them, `tools control --note "<why>" act …` labels it).
+  `drag` takes `--allow-outside` when the path or the window leaves the snapshot.
+- Text: `act --action type --text … --no-activate` into the focused field. `--action set` writes `AXValue`, which a
+  SwiftUI field's binding never sees.
+- Never an own `CGEvent` poster on the HID tap, never System Events keystrokes or menu clicks. If `tools control` lacks
+  the action, ask for it. The macos-control skill has every verb and refusal.
 - Read the target's frame right before the press. A press on empty screen lands in whatever window is behind.
 - Reproduce a click bug the way the user clicked: a real press, hold and small drag differs from an accessibility
   press (the viewer's dead clicks needed the hold). Keep it inside the app under test.
@@ -66,10 +74,8 @@
   press and action log, or with the window key while the user agrees to give up focus.
 - A window whose text changes live (a "saved 1 min ago" status) makes `tools control act` refuse as stale. Pass the
   row's `--target-key <stableKey> --revalidate-scope element` from the same `see`.
-- `tools control click --app <app> --desc <label> --depth 40` presses one named control without taking focus (Martin,
-  2026-10-23: "you can control click it wont steal my focus"). Press by label, one control at a time. Never sweep
-  a grid of coordinates over a real window: a sweep hits the side-effect buttons (Obsidian, Editor) and opens dialogs
-  and files in the user's apps.
+- Never sweep a grid of coordinates over a real window: a sweep hits the side-effect buttons (Obsidian, Editor) and
+  opens dialogs and files in the user's apps.
 - When a whole window stops reacting, first read its unified log for an exception (`command log show --predicate
   'processID == <pid>' --last 10m | rg -i "exception|raise"`), then theorise.
 
@@ -107,7 +113,6 @@ For a window that talks to a service of its own (Meetings), a live check on copi
 - Take the "before" pictures before the first build of the change, or keep a copy of the old executable. On
   2026-11-10 the old executable was unusable once the change's first test build had run (a new modification time,
   and the system killed it at start), so the "before" pictures had to come from an older run with other row states.
-- An accessibility `AXValue` write does not reach a SwiftUI text field's binding, and a popover is a window of its
-  own: type through `tools control` with `--background`, and capture the popover's window, not the main one. When
-  that cannot enter the text, ask for the capability, or ask the user before you bring the app to the front and
-  type with real keys: that takes their keyboard focus (see "Input on the user's screen").
+- A popover is a window of its own: observe and capture that window, not the main one. When `type --no-activate`
+  cannot enter the text, ask the user before you bring the app to the front and type with real keys: that takes their
+  keyboard focus.

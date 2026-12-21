@@ -15,7 +15,10 @@ you report that something is missing. What they do (2026-10-24):
 - `IconButton` (`Controls/IconButton.swift`): an instant tooltip and the same text as its accessibility label.
 - `GenMotion` (GenesisKitBase `Style/GenMotion.swift`) and `@GenReduceMotion`: no animation under Reduce Motion.
   `GenDisclosure`, `AttentionPulse` and the hover styles go through them.
-- `NoticePill` (`Controls/NoticePill.swift`): a success note fades by itself; an error stays.
+- `NoticePill` (`Controls/NoticePill.swift`): a success note fades by itself; an error stays. `NoticeStack` keeps
+  several, each with its own Undo.
+- `FailureInline` with a `FailureReport` (`Controls/FailureNotice/`): one sentence, Try again, Details, Report a bug.
+- `KitNumberField` (GenesisKitBase `Controls/`): a number with its unit, one write for each gesture.
 - `EmptyState` (`Controls/EmptyState.swift`): takes `actionTitle` and `action`. An empty state without a button is
   the caller's choice, not a limit of the component.
 - A SwiftUI `Button` reads as one VoiceOver element with its label; a row built from `.onTapGesture` does not.
@@ -39,6 +42,10 @@ prints today's.
   way to all of it.
 - `PersonPicker`, `TagPicker`, `ItemPicker` (`components/pickers/`): choices from what exists, searchable.
 - `UnplannedList` (`features/views/UnplannedList.tsx`): a list with search, filters, a sort, a count and more rows.
+- `ReadError`, `InlineError` (`components/Failure.tsx`): a failed read or write in place, with the rows and the typed
+  text kept, and Retry. `DraftLine`, `KeptLine` (`components/DraftLine.tsx`): typed text that waits, with Discard.
+- `ItemLink`, `PairingLink` (`components/`): a real link, so Cmd-click opens a tab. `EventTime`: a past moment with its
+  exact time. `FilterChips`: the filters a link brought, each with a way to clear it.
 
 A finding that says "no name", "no label", "no tone" or "no filter" first names which of these the view does not use.
 
@@ -152,7 +159,12 @@ Each pass names the questions, the recipes and the checklist section that holds 
   back to the user (the trigger flashes, a popup offers Retry, a notification)? A result written into a closed panel
   is lost.
 - Does each note have the right life: success fades after a few seconds, an error stays until it is closed? A note
-  with no timer stays forever; an error with a timer is gone before it is read.
+  with no timer stays forever; an error with a timer is gone before it is read. What takes an error away: the same
+  read or action succeeding, or any success at all, or nothing (so it stands beside fresh data the next morning)?
+- Two calls of one read or save in flight: can the older answer land last and replace the newer one, a newer pick, an
+  open sheet or typed text? For every state set from an awaited answer, name what is compared before the write (a
+  counter, the asked key, the stored revision). Recipe: the scanner's `late-answer` lines; on the web,
+  `rg -n 'setQueryData\(' <dir>` and every write that is not keyed by what was asked.
 - Where does a failure show: on the row or card that failed, or does it blank the whole pane (a `Text(error)` in
   place of the list)? Does each cause (not installed, no receiver, refused, offline, timed out) get its own text and
   next step? Does a failed send keep the typed text and the staged items?
@@ -223,6 +235,8 @@ Each pass names the questions, the recipes and the checklist section that holds 
   interpolated into a label or tooltip (`"CI: \(state)"`, `status.capitalized`, a raw session id as a fallback
   title). Map each value to a sentence, or hide it. Recipe: `rg -n 'Text\([^)]*\\\(' <files>` and
   `rg -n 'instantTooltip\("[^"]*\\\(' <files>`, then ask what each interpolated value looks like to the user.
+- One-line text that is cut (the scanner's `cut-text` files): at the smallest width and with real values, does a
+  short status still say something ("up…", "just…"), and is the full text on hover?
 - Tooltips and captions say what happens, not which command runs (`tools …`). Does a tooltip hold something the
   user needs to finish the task?
 - Em and en dashes in visible strings: `rg -n '"[^"]*[—–][^"]*"' <files>` (Swift string literals only).
@@ -241,7 +255,7 @@ Each pass names the questions, the recipes and the checklist section that holds 
   with other words). One navigation per surface.
 - The same control drawn two ways in one app (a native `Picker(.segmented)` where the kit has `GenSegmentedTabs`).
 
-### Windows and settings ([windows](checklist.md#windows-and-overlays-martin-2026-10-14), [settings](checklist.md#settings))
+### Windows and settings ([windows](checklist.md#windows-and-overlays-2026-10-14), [settings](checklist.md#settings))
 - Is state that can change outside the app (a privacy grant, a login, a file) read again when the app becomes
   active (`NSApplication.didBecomeActiveNotification`) or the window becomes key?
 - Can the user find every setting (a search field once there are more than a few pages)? Does each setting live in
