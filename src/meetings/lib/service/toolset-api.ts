@@ -39,6 +39,7 @@ import {
     meetingFinish,
     meetingPeopleEdit,
     meetingsMethod,
+    meetingsSearch,
     meetingVoice,
     momentSave,
     voiceBackfill,
@@ -102,6 +103,12 @@ export const list = defineMethod({
     resultName: "{ id, title, start, seconds, project, items, open }[]",
     effect: "read",
     doc: "The stored meetings, newest first, optionally of one project. `seconds` is the meeting's length (null while it has no end); `open` counts the suggested items nobody decided yet.",
+});
+export const search = defineMethod({
+    ...meetingsSearch,
+    name: "search",
+    positional: ["words"],
+    doc: `Find what was said, across meetings: meetings.search(["release", "friday"]) or {words, project?, person?, since?, until?, limit?, copies?}. Every word must be in one line; case and accents do not count. Each hit has the meeting, its time, the corrected speaker and line, and the command that plays it. CLI twin: ${toolCommand("meetings", "search")} <words...>.`,
 });
 export const open = defineMethod({
     name: "open",
@@ -1272,6 +1279,7 @@ export const meetingsToolsetApi = defineApi({
         ...Object.values(voiceLibraryMethods),
         ...Object.values(jobsMethods),
         list,
+        search,
         levels,
         schemaMethod,
         open,

@@ -17,6 +17,13 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 
+## Find what was said
+
+`tools meetings search <words...>` (REPL: `meetings.search(["release", "friday"])`) finds the lines of every meeting that
+hold all the words, without case or accents, with names and terms corrected. Narrow it with `--project`, `--person`,
+`--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
+`tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
+
 ## Explicit local finish
 
 When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --json`

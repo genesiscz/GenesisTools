@@ -24,6 +24,7 @@
           "methods": [
             "hello",
             "meetings.list",
+            "meetings.search",
             "meeting.show",
             "meeting.listen.prepare",
             "meeting.voice.enrol",
@@ -141,7 +142,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "298d4883dad4"
+          "version": "963c33c1518b"
         }
       }
     },
@@ -280,11 +281,50 @@
       }
     },
     {
-      "method": "meeting.show",
+      "method": "meetings.search",
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
         "id": 4,
+        "method": "meetings.search",
+        "params": {
+          "words": [
+            "button"
+          ]
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "hits": [
+            {
+              "meeting": "2026-11-03-1000-design-review",
+              "title": "Design review",
+              "start": "2026-11-03T09:00:00.000Z",
+              "project": "Atlas",
+              "fromSec": 9,
+              "toSec": 14,
+              "at": "00:09",
+              "speaker": "Alex Example",
+              "text": "The button moved to the right.",
+              "play": "tools meetings play 2026-11-03-1000-design-review --at 00:09 --to 00:14"
+            }
+          ],
+          "total": 1,
+          "searched": 1,
+          "withoutTranscript": 1,
+          "skippedCopies": 0,
+          "unreadable": []
+        }
+      }
+    },
+    {
+      "method": "meeting.show",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 5,
         "method": "meeting.show",
         "params": {
           "ref": "2026-11-03-1000-design-review"
@@ -292,7 +332,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 4,
+        "id": 5,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -366,7 +406,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 5,
+        "id": 6,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "nope",
@@ -376,7 +416,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 5,
+        "id": 6,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -395,7 +435,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 6,
+        "id": 7,
         "method": "meeting.voice",
         "params": {
           "meeting": "nope"
@@ -403,7 +443,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 6,
+        "id": 7,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -422,7 +462,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 7,
+        "id": 8,
         "method": "meeting.suggest",
         "params": {
           "meeting": "nope"
@@ -430,7 +470,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 7,
+        "id": 8,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -449,7 +489,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 8,
+        "id": 9,
         "method": "meeting.listen.prepare",
         "params": {
           "meeting": "nope",
@@ -458,7 +498,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 8,
+        "id": 9,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -477,7 +517,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 9,
+        "id": 10,
         "method": "meeting.voice.enrol",
         "params": {
           "meeting": "nope"
@@ -485,7 +525,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 9,
+        "id": 10,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -505,7 +545,7 @@
       "note": "A project with no voice samples still lists its attended people, each with an empty samples array.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 10,
+        "id": 11,
         "method": "voices.list",
         "params": {
           "project": "Atlas"
@@ -513,7 +553,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 10,
+        "id": 11,
         "result": {
           "people": [
             {
@@ -556,7 +596,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 11,
+        "id": 12,
         "method": "voices.preview",
         "params": {
           "meeting": "nope"
@@ -564,7 +604,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 11,
+        "id": 12,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -583,7 +623,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 12,
+        "id": 13,
         "method": "voices.apply",
         "params": {
           "meeting": "nope"
@@ -591,7 +631,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 12,
+        "id": 13,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -610,7 +650,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 13,
+        "id": 14,
         "method": "voices.sample",
         "params": {
           "project": "Atlas",
@@ -620,7 +660,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 13,
+        "id": 14,
         "error": {
           "code": -32602,
           "message": "voices.sample: sample: Too small: expected number to be >0",
@@ -637,13 +677,13 @@
       "note": "What auto voice workers means now, from a fixed CPU sample.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 14,
+        "id": 15,
         "method": "voices.workers",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 14,
+        "id": 15,
         "result": {
           "auto": 2,
           "performanceCores": 12,
@@ -657,7 +697,7 @@
       "note": "preview: read only.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 15,
+        "id": 16,
         "method": "voices.remove",
         "params": {
           "project": "Atlas",
@@ -667,7 +707,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 15,
+        "id": 16,
         "result": {
           "project": "Atlas",
           "person": "Alice Example",
@@ -682,7 +722,7 @@
       "note": "No meeting: meeting-not-found.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 16,
+        "id": 17,
         "method": "meeting.show",
         "params": {
           "ref": "nope"
@@ -690,7 +730,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 16,
+        "id": 17,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -710,7 +750,7 @@
       "note": "A prefix of two meetings: meeting-ref.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 17,
+        "id": 18,
         "method": "meeting.show",
         "params": {
           "ref": "2026-11-03"
@@ -718,7 +758,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 17,
+        "id": 18,
         "error": {
           "code": 1100,
           "message": "\"2026-11-03\" fits 2 meetings: 2026-11-03-1400-retro, 2026-11-03-1000-design-review",
@@ -737,7 +777,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 18,
+        "id": 19,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1000-design-review"
@@ -745,7 +785,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 18,
+        "id": 19,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "entries": [
@@ -786,7 +826,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 19,
+        "id": 20,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -803,7 +843,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 19,
+        "id": 20,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "entries": [
@@ -1009,7 +1049,7 @@
       "note": "The native transcript keeps confidence and guess metadata for its local threshold.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 20,
+        "id": 21,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -1018,7 +1058,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 20,
+        "id": 21,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "entries": [
@@ -1059,7 +1099,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 21,
+        "id": 22,
         "method": "meeting.wordTimings.generate",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -1070,7 +1110,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 21,
+        "id": 22,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "cacheRevision": "0000000000000000000000000000000000000000000000000000000000000015",
@@ -1112,7 +1152,7 @@
       "note": "No transcript source: a meeting state.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 22,
+        "id": 23,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1400-retro"
@@ -1120,7 +1160,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 22,
+        "id": 23,
         "error": {
           "code": 1100,
           "message": "2026-11-03-1400-retro has no source with a transcript. Link one: tools meetings link 2026-11-03-1400-retro 'wisprflow:<id>'",
@@ -1140,7 +1180,7 @@
       "note": "No transcript source with the combined native threshold preview flags.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 23,
+        "id": 24,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1400-retro",
@@ -1157,7 +1197,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 23,
+        "id": 24,
         "error": {
           "code": 1100,
           "message": "2026-11-03-1400-retro has no source with a transcript. Link one: tools meetings link 2026-11-03-1400-retro 'wisprflow:<id>'",
@@ -1177,7 +1217,7 @@
       "note": "No transcript source with the native preview flags.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 24,
+        "id": 25,
         "method": "meeting.transcript",
         "params": {
           "ref": "2026-11-03-1400-retro",
@@ -1186,7 +1226,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 24,
+        "id": 25,
         "error": {
           "code": 1100,
           "message": "2026-11-03-1400-retro has no source with a transcript. Link one: tools meetings link 2026-11-03-1400-retro 'wisprflow:<id>'",
@@ -1205,7 +1245,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 25,
+        "id": 26,
         "method": "meeting.revisions",
         "params": {
           "ref": "2026-11-03-1000-design-review"
@@ -1213,7 +1253,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 25,
+        "id": 26,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "show": "fixture1",
@@ -1229,7 +1269,7 @@
       "note": "A bad param: -32602 before any handler.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 26,
+        "id": 27,
         "method": "meetings.list",
         "params": {
           "limit": 0
@@ -1237,7 +1277,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 26,
+        "id": 27,
         "error": {
           "code": -32602,
           "message": "meetings.list: limit: Too small: expected number to be >0",
@@ -1253,7 +1293,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 27,
+        "id": 28,
         "method": "subscribe",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -1264,7 +1304,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 27,
+        "id": 28,
         "result": {
           "events": [
             "meeting.changed"
@@ -1277,7 +1317,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 28,
+        "id": 29,
         "method": "subscribe",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -1290,7 +1330,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 28,
+        "id": 29,
         "result": {
           "events": [
             "meeting.changed",
@@ -1306,7 +1346,7 @@
       "note": "Sent after the event, so the event is in before its reply.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 29,
+        "id": 30,
         "method": "meetings.list",
         "params": {
           "limit": 1
@@ -1314,7 +1354,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 29,
+        "id": 30,
         "result": [
           {
             "id": "2026-11-03-1400-retro",
@@ -1374,7 +1414,7 @@
       "note": "A meeting filter that does not read: -32602, and the subscription before stays.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 30,
+        "id": 31,
         "method": "subscribe",
         "params": {
           "meeting": ""
@@ -1382,7 +1422,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 30,
+        "id": 31,
         "error": {
           "code": -32602,
           "message": "subscribe: meeting: Too small: expected string to have >=1 characters",
@@ -1399,13 +1439,13 @@
       "note": "The end of the subscription: no event reaches it until it subscribes again.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 31,
+        "id": 32,
         "method": "unsubscribe",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 31,
+        "id": 32,
         "result": {
           "events": []
         }
@@ -1436,6 +1476,7 @@
           "methods": [
             "hello",
             "meetings.list",
+            "meetings.search",
             "meeting.show",
             "meeting.listen.prepare",
             "meeting.voice.enrol",
@@ -1553,7 +1594,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "298d4883dad4"
+          "version": "963c33c1518b"
         }
       }
     },
@@ -1563,7 +1604,7 @@
       "note": "The window hears every decision on the open meeting, with its journal entry, and each send of its comments.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 32,
+        "id": 33,
         "method": "subscribe",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -1576,7 +1617,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 32,
+        "id": 33,
         "result": {
           "events": [
             "decision.applied",
@@ -2429,7 +2470,7 @@
       "note": "The window's click on an item decided since: already-decided, with the entry that decided it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 33,
+        "id": 34,
         "method": "decision.apply",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -2444,7 +2485,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 33,
+        "id": 34,
         "error": {
           "code": 1100,
           "message": "i1 is confirmed already by an agent (Claude Code, session 11111111); nothing was decided",
@@ -2547,7 +2588,7 @@
       "note": "Newest first; revertedBy names the Undo.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 34,
+        "id": 35,
         "method": "journal.read",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -2556,7 +2597,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 34,
+        "id": 35,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "entries": [
@@ -2727,7 +2768,7 @@
       "note": "The Moment of a row: its span, pad, asked spot (spotSec) and tone (tone.atSec).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 35,
+        "id": 36,
         "method": "moment.plan",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -2739,7 +2780,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 35,
+        "id": 36,
         "result": {
           "moment": {
             "meeting": "2026-11-03-1000-design-review",
@@ -2774,7 +2815,7 @@
       "note": "A target the meeting does not have: cannot, and no Moment.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 36,
+        "id": 37,
         "method": "moment.plan",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -2786,7 +2827,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 36,
+        "id": 37,
         "result": {
           "cannot": {
             "code": "unknown-item",
@@ -2801,7 +2842,7 @@
       "note": "Cut into the clip cache.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 37,
+        "id": 38,
         "method": "moment.clip",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -2813,7 +2854,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 37,
+        "id": 38,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "target": {
@@ -2847,7 +2888,7 @@
       "note": "One track: the window plays the file itself.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 38,
+        "id": 39,
         "method": "meeting.audio",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -2855,7 +2896,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 38,
+        "id": 39,
         "result": {
           "path": "<recording>/upload.ogg",
           "tracks": 1,
@@ -2870,7 +2911,7 @@
       "note": "Missing meeting never manufactures acoustic evidence.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 39,
+        "id": 40,
         "method": "acoustic.inspect",
         "params": {
           "meeting": "missing",
@@ -2880,7 +2921,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 39,
+        "id": 40,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -2900,7 +2941,7 @@
       "note": "Missing recording never creates tracks.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 40,
+        "id": 41,
         "method": "acoustic.clip",
         "params": {
           "meeting": "missing",
@@ -2910,7 +2951,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 40,
+        "id": 41,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -2930,7 +2971,7 @@
       "note": "Missing recording never names a voice.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 41,
+        "id": 42,
         "method": "voice.score",
         "params": {
           "meeting": "missing",
@@ -2941,7 +2982,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 41,
+        "id": 42,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -2960,7 +3001,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 42,
+        "id": 43,
         "method": "voice.enroll",
         "params": {
           "meeting": "missing",
@@ -2973,7 +3014,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 42,
+        "id": 43,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -2993,7 +3034,7 @@
       "note": "Model provisioning requires an explicit download action, no model is fetched by this fixture.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 43,
+        "id": 44,
         "method": "voice.prepare",
         "params": {
           "download": false
@@ -3001,7 +3042,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 43,
+        "id": 44,
         "error": {
           "code": -32602,
           "message": "voice.prepare: download: Invalid input: expected true",
@@ -3017,7 +3058,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 44,
+        "id": 45,
         "method": "voice.collect",
         "params": {
           "meeting": "missing"
@@ -3025,7 +3066,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 44,
+        "id": 45,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -3044,7 +3085,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 45,
+        "id": 46,
         "method": "acoustic.collect",
         "params": {
           "meeting": "missing"
@@ -3052,7 +3093,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 45,
+        "id": 46,
         "error": {
           "code": 1100,
           "message": "No meeting \"missing\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate missing",
@@ -3072,7 +3113,7 @@
       "note": "No source keeps the recording: unplayable with reason no-audio.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 46,
+        "id": 47,
         "method": "meeting.audio",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -3080,7 +3121,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 46,
+        "id": 47,
         "error": {
           "code": 1100,
           "message": "2026-11-03-1400-retro has no source with a transcript. Link one: tools meetings link 2026-11-03-1400-retro 'wisprflow:<id>'",
@@ -3102,7 +3143,7 @@
       "note": "The tone alone, for a Play button.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 47,
+        "id": 48,
         "method": "tone.preview",
         "params": {
           "sound": {
@@ -3114,7 +3155,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 47,
+        "id": 48,
         "result": {
           "path": "<home>/meetings-cache/tones/tone-fixture16.wav",
           "sound": {
@@ -3131,7 +3172,7 @@
       "note": "A named tone without a volume: its own volume; the answer is its sine and names the preset.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 48,
+        "id": 49,
         "method": "tone.preview",
         "params": {
           "sound": {
@@ -3141,7 +3182,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 48,
+        "id": 49,
         "result": {
           "path": "<home>/meetings-cache/tones/tone-fixture17.wav",
           "sound": {
@@ -3159,7 +3200,7 @@
       "note": "Two pads and a tone for this call: padAfterSec shows where it differs from padSec; the tone names its preset.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 49,
+        "id": 50,
         "method": "moment.plan",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -3177,7 +3218,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 49,
+        "id": 50,
         "result": {
           "moment": {
             "meeting": "2026-11-03-1000-design-review",
@@ -3215,13 +3256,13 @@
       "note": "The sound picker's named tones: three sines and the Mac's alert sounds; available is false where this Mac lacks the file.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 50,
+        "id": 51,
         "method": "tone.presets",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 50,
+        "id": 51,
         "result": {
           "presets": [
             {
@@ -3373,7 +3414,7 @@
       "note": "Talk time per label, its spans, and the hints.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 51,
+        "id": 52,
         "method": "meeting.speakers",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -3381,7 +3422,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 51,
+        "id": 52,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "gapSec": 120,
@@ -3469,7 +3510,7 @@
       "note": "No screen recording: no frames, no pane.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 52,
+        "id": 53,
         "method": "meeting.screen",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -3477,7 +3518,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 52,
+        "id": 53,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "recorded": false,
@@ -3492,7 +3533,7 @@
       "note": "No screen recording: a useful read failure.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 53,
+        "id": 54,
         "method": "meeting.timeline",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -3500,7 +3541,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 53,
+        "id": 54,
         "error": {
           "code": 1100,
           "message": "2026-11-03-1000-design-review has no screen recording (no frames.jsonl or ocr.jsonl)",
@@ -3520,7 +3561,7 @@
       "note": "A frame with all OCR boxes.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 54,
+        "id": 55,
         "method": "meeting.timeline",
         "params": {
           "meeting": "2026-11-03-1400-retro",
@@ -3529,7 +3570,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 54,
+        "id": 55,
         "result": {
           "meeting": "2026-11-03-1400-retro",
           "folder": "<meetings>/2026-11-03-1400-retro",
@@ -3581,7 +3622,7 @@
       "note": "Peaks for the strip, 0 to 1 of the loudest 100 ms.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 55,
+        "id": 56,
         "method": "meeting.waveform",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -3592,7 +3633,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 55,
+        "id": 56,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "fromSec": 0,
@@ -3613,7 +3654,7 @@
       "note": "The meetings with what each waits for.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 56,
+        "id": 57,
         "method": "meetings.overview",
         "params": {
           "days": 3650
@@ -3621,7 +3662,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 56,
+        "id": 57,
         "result": {
           "generatedAt": "2026-11-03T10:00:00.000Z",
           "days": 3650,
@@ -3693,7 +3734,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 57,
+        "id": 58,
         "method": "config.read",
         "params": {
           "path": "global.playback.listen.longestClipSec"
@@ -3701,7 +3742,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 57,
+        "id": 58,
         "result": {
           "path": "<meetings>/config.json",
           "value": 30
@@ -3714,13 +3755,13 @@
       "note": "Read-only reconciliation with isolated empty local catalogs.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 58,
+        "id": 59,
         "method": "sourceAudio.plan",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 58,
+        "id": 59,
         "result": {
           "version": 1,
           "meetingsRoot": "<meetings>",
@@ -3734,7 +3775,7 @@
       "note": "Explicit apply of an empty plan.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 59,
+        "id": 60,
         "method": "sourceAudio.apply",
         "params": {
           "plan": {
@@ -3746,7 +3787,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 59,
+        "id": 60,
         "result": []
       }
     },
@@ -3755,7 +3796,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 60,
+        "id": 61,
         "method": "config.set",
         "params": {
           "path": "global.playback.listen.longestClipSec",
@@ -3764,7 +3805,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 60,
+        "id": 61,
         "result": {
           "path": [
             "global",
@@ -3782,7 +3823,7 @@
       "note": "Back to its default.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 61,
+        "id": 62,
         "method": "config.unset",
         "params": {
           "path": "global.playback.listen.longestClipSec"
@@ -3790,7 +3831,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 61,
+        "id": 62,
         "result": {
           "path": [
             "global",
@@ -3808,7 +3849,7 @@
       "note": "The review rows, in the order listen asks.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 62,
+        "id": 63,
         "method": "meeting.rows",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -3816,7 +3857,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 62,
+        "id": 63,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "rows": [
@@ -3922,7 +3963,7 @@
       "note": "Clip 5s: the selection's Moment, 5 s from its start.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 63,
+        "id": 64,
         "method": "moment.plan",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -3942,7 +3983,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 63,
+        "id": 64,
         "result": {
           "moment": {
             "meeting": "2026-11-03-1000-design-review",
@@ -3984,7 +4025,7 @@
       "note": "A comment on the selected words, for the listening agent.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 64,
+        "id": 65,
         "method": "comment.stage",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4005,7 +4046,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 64,
+        "id": 65,
         "result": {
           "id": "c1",
           "at": "2026-11-03T10:00:00.000Z",
@@ -4034,7 +4075,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 65,
+        "id": 66,
         "method": "comment.stage",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4047,7 +4088,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 65,
+        "id": 66,
         "result": {
           "id": "c2",
           "at": "2026-11-03T10:00:00.000Z",
@@ -4069,7 +4110,7 @@
       "note": "Taken back before it was sent.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 66,
+        "id": 67,
         "method": "comment.unstage",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4078,7 +4119,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 66,
+        "id": 67,
         "result": {
           "id": "c2",
           "at": "2026-11-03T10:00:00.000Z",
@@ -4100,7 +4141,7 @@
       "note": "Who listens now: a send names them, or keeps them.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 67,
+        "id": 68,
         "method": "comment.list",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -4108,7 +4149,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 67,
+        "id": 68,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "comments": [
@@ -4152,7 +4193,7 @@
       "note": "Every staged comment; the journal keeps the entry.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 68,
+        "id": 69,
         "method": "comment.send",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -4160,7 +4201,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 68,
+        "id": 69,
         "result": {
           "sent": [
             {
@@ -4240,7 +4281,7 @@
       "note": "A sent comment: already-sent.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 69,
+        "id": 70,
         "method": "comment.unstage",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4249,7 +4290,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 69,
+        "id": 70,
         "error": {
           "code": 1100,
           "message": "Comment c1 was sent at 2026-11-03T10:00:00.000Z; it cannot change.",
@@ -4269,7 +4310,7 @@
       "note": "No such comment: unknown-comment.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 70,
+        "id": 71,
         "method": "comment.send",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4280,7 +4321,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 70,
+        "id": 71,
         "error": {
           "code": 1100,
           "message": "No staged comment c7.",
@@ -4299,7 +4340,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 71,
+        "id": 72,
         "method": "subscribe",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4310,7 +4351,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 71,
+        "id": 72,
         "result": {
           "events": [
             "comment.changed"
@@ -4324,7 +4365,7 @@
       "note": "The author cannot acknowledge its own comment: wrong-actor.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 72,
+        "id": 73,
         "method": "comment.read",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4333,7 +4374,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 72,
+        "id": 73,
         "error": {
           "code": 1100,
           "message": "A comment's author cannot acknowledge its own comment.",
@@ -4400,7 +4441,7 @@
       "note": "An acknowledged comment: already-read.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 73,
+        "id": 74,
         "method": "comment.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4409,7 +4450,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 73,
+        "id": 74,
         "error": {
           "code": 1100,
           "message": "Comment c1 was read at 2026-11-03T10:00:00.000Z; it cannot be withdrawn.",
@@ -4428,7 +4469,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 74,
+        "id": 75,
         "method": "comment.stage",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4448,7 +4489,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 74,
+        "id": 75,
         "result": {
           "id": "c3",
           "at": "2026-11-03T10:00:00.000Z",
@@ -4476,7 +4517,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 75,
+        "id": 76,
         "method": "comment.send",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4487,7 +4528,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 75,
+        "id": 76,
         "result": {
           "sent": [
             {
@@ -4564,7 +4605,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 76,
+        "id": 77,
         "method": "comment.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4573,7 +4614,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 76,
+        "id": 77,
         "result": {
           "id": "c3",
           "at": "2026-11-03T10:00:00.000Z",
@@ -4605,7 +4646,7 @@
       "note": "The withdrawal won: withdrawn-comment.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 77,
+        "id": 78,
         "method": "comment.read",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -4614,7 +4655,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 77,
+        "id": 78,
         "error": {
           "code": 1100,
           "message": "Comment c3 was withdrawn before it was read.",
@@ -4634,7 +4675,7 @@
       "note": "Read receipts and withdrawals survive reopening.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 78,
+        "id": 79,
         "method": "comment.list",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -4642,7 +4683,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 78,
+        "id": 79,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "comments": [
@@ -4757,7 +4798,7 @@
       "note": "The person picker's list: ranked for the meeting and the moment, with each source's state; nothing preselected.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 79,
+        "id": 80,
         "method": "people.known",
         "params": {
           "query": "ex",
@@ -4767,7 +4808,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 79,
+        "id": 80,
         "result": {
           "query": "ex",
           "people": [
@@ -4825,7 +4866,7 @@
       "note": "All meetings where this person appears.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 80,
+        "id": 81,
         "method": "people.meetings",
         "params": {
           "person": "Alex Example"
@@ -4833,7 +4874,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 80,
+        "id": 81,
         "result": {
           "person": {
             "id": "name:alex example",
@@ -4871,7 +4912,7 @@
       "note": "The picker's Add 'Robin Example' as new speaker: a person in the people book.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 81,
+        "id": 82,
         "method": "people.add",
         "params": {
           "name": "Robin Example",
@@ -4881,7 +4922,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 81,
+        "id": 82,
         "result": {
           "entry": {
             "name": "Robin Example",
@@ -4913,7 +4954,7 @@
       "note": "Left out of every list; hidden: false shows them.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 82,
+        "id": 83,
         "method": "people.hide",
         "params": {
           "person": "robin@example.com"
@@ -4921,7 +4962,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 82,
+        "id": 83,
         "result": {
           "person": {
             "id": "email:robin@example.com",
@@ -4947,7 +4988,7 @@
       "note": "Nobody known by that name: unknown-person.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 83,
+        "id": 84,
         "method": "people.hide",
         "params": {
           "person": "Nobody Example"
@@ -4955,7 +4996,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 83,
+        "id": 84,
         "error": {
           "code": 1100,
           "message": "Nobody known is \"Nobody Example\". Search: tools meetings people <text>",
@@ -4975,7 +5016,7 @@
       "note": "What a merge links (meetings, renamed labels); nothing is written and no meeting record changes on a merge.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 84,
+        "id": 85,
         "method": "people.planMerge",
         "params": {
           "a": "Alex Example",
@@ -4984,7 +5025,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 84,
+        "id": 85,
         "result": {
           "people": [
             {
@@ -5045,7 +5086,7 @@
       "note": "An alias in the people book; its token splits it again.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 85,
+        "id": 86,
         "method": "people.merge",
         "params": {
           "a": "Alex Example",
@@ -5054,7 +5095,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 85,
+        "id": 86,
         "result": {
           "merge": {
             "token": "00000000-0000-4000-8000-000000000012",
@@ -5131,7 +5172,7 @@
       "note": "The merge split again.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 86,
+        "id": 87,
         "method": "people.unmerge",
         "params": {
           "token": "00000000-0000-4000-8000-000000000012"
@@ -5139,7 +5180,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 86,
+        "id": 87,
         "result": {
           "merge": {
             "token": "00000000-0000-4000-8000-000000000012",
@@ -5164,7 +5205,7 @@
       "note": "No merge has that token: unknown-merge.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 87,
+        "id": 88,
         "method": "people.unmerge",
         "params": {
           "token": "nope"
@@ -5172,7 +5213,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 87,
+        "id": 88,
         "error": {
           "code": 1100,
           "message": "No merge has the token nope. See them: tools meetings people --json",
@@ -5192,7 +5233,7 @@
       "note": "A second Robin.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 88,
+        "id": 89,
         "method": "people.add",
         "params": {
           "name": "Robin Example",
@@ -5201,7 +5242,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 88,
+        "id": 89,
         "result": {
           "entry": {
             "name": "Robin Example",
@@ -5231,7 +5272,7 @@
       "note": "A name two people share: ambiguous-person, with the candidates to pick from.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 89,
+        "id": 90,
         "method": "people.hide",
         "params": {
           "person": "Robin Example"
@@ -5239,7 +5280,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 89,
+        "id": 90,
         "error": {
           "code": 1100,
           "message": "\"Robin Example\" names 2 people: Robin Example <robin@example.com>, Robin Example <robin.two@example.com>. Name one by email or id.",
@@ -5287,7 +5328,7 @@
       "note": "One line given to a person: the assignment, and the stretches of the same label it may also reach.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 90,
+        "id": 91,
         "method": "decision.plan",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -5305,7 +5346,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 90,
+        "id": 91,
         "result": {
           "entry": {
             "token": "00000000-0000-4000-8000-000000000013",
@@ -5359,7 +5400,7 @@
       "note": "The settings page's Add project; added: false when it was known.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 91,
+        "id": 92,
         "method": "projects.add",
         "params": {
           "name": "Atlas"
@@ -5367,7 +5408,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 91,
+        "id": 92,
         "result": {
           "name": "Atlas",
           "added": true
@@ -5380,7 +5421,7 @@
       "note": "remove takes labels away the same way.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 92,
+        "id": 93,
         "method": "projects.labels",
         "params": {
           "project": "Atlas",
@@ -5391,7 +5432,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 92,
+        "id": 93,
         "result": {
           "project": "Atlas",
           "labels": [
@@ -5406,7 +5447,7 @@
       "note": "The project's picker: a save answers the saved mode, the modes to pick from and each command's default.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 93,
+        "id": 94,
         "method": "projects.mode",
         "params": {
           "project": "Atlas",
@@ -5415,7 +5456,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 93,
+        "id": 94,
         "result": {
           "project": "Atlas",
           "mode": "automatic",
@@ -5458,7 +5499,7 @@
       "note": "A meeting that saves no mode runs its project's.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 94,
+        "id": 95,
         "method": "meeting.mode",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -5466,7 +5507,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 94,
+        "id": 95,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "project": "Atlas",
@@ -5522,7 +5563,7 @@
       "note": "Saved on the meeting, it wins.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 95,
+        "id": 96,
         "method": "meeting.mode",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -5531,7 +5572,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 95,
+        "id": 96,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "project": "Atlas",
@@ -5588,7 +5629,7 @@
       "note": "Same as project again.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 96,
+        "id": 97,
         "method": "meeting.mode",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -5597,7 +5638,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 96,
+        "id": 97,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "project": "Atlas",
@@ -5653,7 +5694,7 @@
       "note": "Each command runs its default again.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 97,
+        "id": 98,
         "method": "projects.mode",
         "params": {
           "project": "Atlas",
@@ -5662,7 +5703,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 97,
+        "id": 98,
         "result": {
           "project": "Atlas",
           "commands": {
@@ -5704,7 +5745,7 @@
       "note": "A settings page's rows: the value that runs, the level it came from and the values to pick from.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 99,
         "method": "models.settings",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -5712,7 +5753,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 98,
+        "id": 99,
         "result": {
           "project": "Atlas",
           "settings": [
@@ -5843,7 +5884,7 @@
       "note": "One key saved on a project; the others still come from the global level or the default.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 100,
         "method": "models.set",
         "params": {
           "key": "models.log",
@@ -5853,7 +5894,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 99,
+        "id": 100,
         "result": {
           "project": "Atlas",
           "settings": [
@@ -5986,7 +6027,7 @@
       "note": "Back to the next level.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 101,
         "method": "models.set",
         "params": {
           "key": "models.log",
@@ -5996,7 +6037,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 100,
+        "id": 101,
         "result": {
           "project": "Atlas",
           "settings": [
@@ -6127,7 +6168,7 @@
       "note": "A value nobody knows is refused.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 102,
         "method": "models.set",
         "params": {
           "key": "models.access",
@@ -6136,7 +6177,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 101,
+        "id": 102,
         "error": {
           "code": 1100,
           "message": "Unknown value \"everything\" for models.access. The values: off, subscriptions, all.",
@@ -6156,7 +6197,7 @@
       "note": "The model calls of a meeting, without their texts.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 103,
         "method": "models.calls",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -6164,7 +6205,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 102,
+        "id": 103,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "calls": [
@@ -6210,7 +6251,7 @@
       "note": "One call with its texts; a call whose log was off has none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 104,
         "method": "models.call",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -6219,7 +6260,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 103,
+        "id": 104,
         "result": {
           "id": "20261102T140000-a1b2c3",
           "at": "2026-11-02T14:00:00.000Z",
@@ -6264,7 +6305,7 @@
       "note": "The page's Save rules: a project's source folders and title words in one write; expect names the value read.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 105,
         "method": "config.edit",
         "params": {
           "edits": [
@@ -6286,7 +6327,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 104,
+        "id": 105,
         "result": [
           {
             "path": [
@@ -6321,7 +6362,7 @@
       "note": "Each recent meeting against the saved rules (now) and the draft being edited.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 106,
         "method": "projects.preview",
         "params": {
           "draft": {
@@ -6336,7 +6377,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 105,
+        "id": 106,
         "result": [
           {
             "id": "2026-11-03-1400-retro",
@@ -6368,7 +6409,7 @@
       "note": "An entry in the project's dictionary.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 107,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -6381,7 +6422,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 106,
+        "id": 107,
         "result": {
           "entry": {
             "type": "fix",
@@ -6399,7 +6440,7 @@
       "note": "An Undo's add of an entry made again since: dictionary-exists, and it is left as it is.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 108,
         "method": "dictionary.add",
         "params": {
           "entry": {
@@ -6413,7 +6454,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 107,
+        "id": 108,
         "error": {
           "code": 1100,
           "message": "Atlass is in the project Atlas dictionary already; it was left as it is",
@@ -6433,7 +6474,7 @@
       "note": "The global entries, then the project's, each with its level.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 109,
         "method": "dictionary.show",
         "params": {
           "project": "Atlas"
@@ -6441,7 +6482,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 108,
+        "id": 109,
         "result": {
           "project": "Atlas",
           "abbrExpansion": "every",
@@ -6461,7 +6502,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 110,
         "method": "dictionary.test",
         "params": {
           "phrase": "The Atlass page",
@@ -6470,7 +6511,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 109,
+        "id": 110,
         "result": {
           "phrase": "The Atlass page",
           "text": "The Atlas page",
@@ -6498,7 +6539,7 @@
       "note": "removed: false when it was not there.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 111,
         "method": "dictionary.remove",
         "params": {
           "value": "Atlass",
@@ -6507,7 +6548,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 110,
+        "id": 111,
         "result": {
           "value": "Atlass",
           "level": "project Atlas",
@@ -6521,7 +6562,7 @@
       "note": "The pairings one calendar entry made; left: the person is no longer paired with the project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 112,
         "method": "projects.unpair",
         "params": {
           "entry": "cal-2041"
@@ -6529,7 +6570,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 111,
+        "id": 112,
         "result": {
           "removed": [
             {
@@ -6548,7 +6589,7 @@
       "note": "One person from one project: nothing when they were not paired.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 113,
         "method": "projects.unpair",
         "params": {
           "project": "Atlas",
@@ -6560,7 +6601,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 112,
+        "id": 113,
         "result": {
           "removed": []
         }
@@ -6572,13 +6613,13 @@
       "note": "The values the rule fields offer: each source's folders, the Calendar app's calendars, words and labels in use.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 114,
         "method": "projects.suggestions",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 113,
+        "id": 114,
         "result": {
           "folders": {
             "wisprflow": {
@@ -6612,7 +6653,7 @@
       "note": "The people of the project's meetings not paired with it yet.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 115,
         "method": "projects.meetingPeople",
         "params": {
           "project": "Atlas"
@@ -6620,7 +6661,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 114,
+        "id": 115,
         "result": [
           {
             "name": "Alex Example",
@@ -6640,7 +6681,7 @@
       "note": "Pair one of them; a person not on a calendar entry is paired by hand, with the meeting in the note.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 116,
         "method": "projects.pairFromMeetings",
         "params": {
           "project": "Atlas",
@@ -6653,7 +6694,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 115,
+        "id": 116,
         "result": {
           "project": "Atlas",
           "paired": [
@@ -6675,7 +6716,7 @@
       "note": "Its settings, pairings and meetings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 117,
         "method": "projects.rename",
         "params": {
           "from": "Atlas",
@@ -6684,7 +6725,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 116,
+        "id": 117,
         "result": {
           "from": "Atlas",
           "to": "Harbor",
@@ -6700,7 +6741,7 @@
       "note": "Refused while a meeting has it; unassign leaves the meeting without a project.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 118,
         "method": "projects.remove",
         "params": {
           "name": "Harbor"
@@ -6708,7 +6749,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 117,
+        "id": 118,
         "error": {
           "code": 1100,
           "message": "1 meeting has the project Harbor: 2026-11-03-1000-design-review. Rename it instead, or remove it with --unassign to leave them without a project.",
@@ -6728,7 +6769,7 @@
       "note": "The backup keeps the removed settings.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 119,
         "method": "projects.remove",
         "params": {
           "name": "Harbor",
@@ -6737,7 +6778,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 118,
+        "id": 119,
         "result": {
           "name": "Harbor",
           "unassigned": [
@@ -7000,6 +7041,7 @@
           "methods": [
             "hello",
             "meetings.list",
+            "meetings.search",
             "meeting.show",
             "meeting.listen.prepare",
             "meeting.voice.enrol",
@@ -7117,7 +7159,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "298d4883dad4"
+          "version": "963c33c1518b"
         }
       }
     },
@@ -7215,7 +7257,7 @@
       "note": "Keep audio outside the temporary clip cache and publish its Context entry.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 120,
         "method": "moment.save",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7229,7 +7271,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 119,
+        "id": 120,
         "result": {
           "entry": {
             "id": "c1",
@@ -7268,7 +7310,7 @@
       "note": "Each line's features per channel; a silent channel has no pitch.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 121,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7276,7 +7318,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 120,
+        "id": 121,
         "result": [
           {
             "index": 0,
@@ -7325,7 +7367,7 @@
       "note": "Voices asked: each line also carries its cluster, with a speaker only when a confirmed line anchors it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 122,
         "method": "meeting.voice",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7334,7 +7376,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 121,
+        "id": 122,
         "result": [
           {
             "index": 0,
@@ -7391,7 +7433,7 @@
       "note": "No calibrated channels: unknown, with the reason and no metric.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 123,
         "method": "acoustic.inspect",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7401,7 +7443,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 122,
+        "id": 123,
         "result": {
           "quality": "unknown",
           "reason": "channel layout is unknown"
@@ -7414,7 +7456,7 @@
       "note": "A sample under 1.5 seconds is an unknown voice, not a refusal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 124,
         "method": "voice.score",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7425,7 +7467,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 123,
+        "id": 124,
         "result": {
           "model": "unavailable",
           "quality": "unknown",
@@ -7440,7 +7482,7 @@
       "note": "The record with the person and the stay.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 125,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7452,7 +7494,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 124,
+        "id": 125,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -7645,7 +7687,7 @@
       "note": "The record without the person.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 126,
         "method": "meeting.people.edit",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -7655,7 +7697,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 125,
+        "id": 126,
         "result": {
           "version": 1,
           "id": "2026-11-03-1000-design-review",
@@ -7815,7 +7857,7 @@
       "note": "The Undo of the removal: the block, its pairings and the meeting it left without a project come back.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 127,
         "method": "projects.restore",
         "params": {
           "backup": "<home>/backups/meetings/2026-11-03-1000-project-Harbor-19.json"
@@ -7823,7 +7865,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 126,
+        "id": 127,
         "result": {
           "name": "Harbor",
           "meetings": [
@@ -7841,13 +7883,13 @@
       "note": "Every rule's sentence by its id, as a review row words an item's rules.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 128,
         "method": "rules.names",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 127,
+        "id": 128,
         "result": {
           "names": {
             "platform-prehistory": "The name appears before the call first shows that person.",
@@ -7888,7 +7930,7 @@
       "note": "The source meetings near the record's start, nearest first; this one is linked to the record already.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 129,
         "method": "meeting.sources.near",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -7896,7 +7938,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 128,
+        "id": 129,
         "result": {
           "meetings": [
             {
@@ -7921,7 +7963,7 @@
       "note": "A source meeting another record holds: refused, so two records never share one source meeting.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 130,
         "method": "meeting.link",
         "params": {
           "meeting": "2026-11-03-1400-retro",
@@ -7930,7 +7972,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 129,
+        "id": 130,
         "error": {
           "code": 1100,
           "message": "wisprflow:wf-2041 is linked to 2026-11-03-1000-design-review already. Merge the two records instead: tools meetings merge 2026-11-03-1400-retro --into 2026-11-03-1000-design-review",
@@ -7949,7 +7991,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 131,
         "method": "voice.backfill",
         "params": {
           "project": "Unassigned-fixture",
@@ -7958,7 +8000,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 130,
+        "id": 131,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -7972,7 +8014,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 132,
         "method": "meeting.seats.suggest",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -7980,7 +8022,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 131,
+        "id": 132,
         "result": {
           "meeting": "2026-11-03-1400-retro",
           "current": {
@@ -8059,7 +8101,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 133,
         "method": "meeting.thresholds.preview",
         "params": {
           "meeting": "nope",
@@ -8068,7 +8110,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 132,
+        "id": 133,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -8087,7 +8129,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 134,
         "method": "voices.move",
         "params": {
           "id": "vs_missing",
@@ -8098,7 +8140,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 133,
+        "id": 134,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -8110,7 +8152,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 135,
         "method": "voices.reject",
         "params": {
           "id": "vs_missing",
@@ -8119,7 +8161,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 134,
+        "id": 135,
         "result": {
           "status": "stale",
           "reason": "Stale voice sample selection."
@@ -8131,7 +8173,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 136,
         "method": "voices.undo",
         "params": {
           "token": "missing"
@@ -8139,7 +8181,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 135,
+        "id": 136,
         "result": {
           "status": "refused",
           "reason": "Unknown voice correction token."
@@ -8152,7 +8194,7 @@
       "note": "dryRun: read only; a library with no repeated line lists none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 137,
         "method": "voices.dedupe",
         "params": {
           "dryRun": true
@@ -8160,7 +8202,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 136,
+        "id": 137,
         "result": {
           "dryRun": true,
           "rows": [],
@@ -8174,7 +8216,7 @@
       "note": "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 138,
         "method": "voices.rename",
         "params": {
           "from": {
@@ -8188,7 +8230,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 137,
+        "id": 138,
         "result": {
           "status": "preview",
           "mechanism": "merge",
@@ -8209,7 +8251,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 139,
         "method": "voices.quality",
         "params": {
           "project": "Atlas"
@@ -8217,7 +8259,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 138,
+        "id": 139,
         "result": {
           "learnt": []
         }
@@ -8228,7 +8270,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 141,
         "method": "voices.jobs",
         "params": {
           "project": "Empty-fixture"
@@ -8236,7 +8278,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 140,
+        "id": 141,
         "result": []
       }
     },
@@ -8245,7 +8287,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 141,
+        "id": 142,
         "method": "voices.jobs.cancel",
         "params": {
           "id": "missing"
@@ -8253,7 +8295,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 141,
+        "id": 142,
         "result": null
       }
     },
@@ -8285,7 +8327,7 @@
       "note": "The engine writes the same items now: data.job is the running job.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 143,
         "method": "meeting.finish",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -8294,7 +8336,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 142,
+        "id": 143,
         "error": {
           "code": 1100,
           "message": "The engine still works on this meeting. Step 1 of 5: Not started yet. Follow it: tools meetings jobs follow g0fixture Nothing was changed.",
@@ -8328,7 +8370,7 @@
       "note": "The meeting has an active job, so this joins it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 144,
         "method": "jobs.start",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8336,7 +8378,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 143,
+        "id": 144,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -8359,13 +8401,13 @@
       "note": "One job that waits, one that runs, one that failed and one that is done.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 146,
         "method": "jobs.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 145,
+        "id": 146,
         "result": [
           {
             "id": "g3failed",
@@ -8445,7 +8487,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 147,
         "method": "jobs.list",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8453,7 +8495,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 146,
+        "id": 147,
         "result": [
           {
             "id": "g0fixture",
@@ -8487,7 +8529,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 147,
+        "id": 148,
         "method": "jobs.show",
         "params": {
           "id": "g0fixture"
@@ -8495,7 +8537,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 147,
+        "id": 148,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -8528,7 +8570,7 @@
       "note": "after: only the lines behind that number.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 149,
         "method": "jobs.log",
         "params": {
           "id": "g0fixture",
@@ -8537,7 +8579,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 149,
         "result": [
           {
             "n": 3,
@@ -8552,7 +8594,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 150,
         "method": "jobs.start",
         "params": {
           "meeting": "nope"
@@ -8560,7 +8602,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 150,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -8579,7 +8621,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 151,
         "method": "jobs.cancel",
         "params": {
           "id": "g1waiting"
@@ -8587,7 +8629,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 151,
         "result": {
           "id": "g1waiting",
           "kind": "guess",
@@ -8611,7 +8653,7 @@
       "note": "An unknown id answers null; a finished job answers unchanged.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 151,
+        "id": 152,
         "method": "jobs.cancel",
         "params": {
           "id": "missing"
@@ -8619,7 +8661,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 151,
+        "id": 152,
         "result": null
       }
     },
@@ -8629,13 +8671,13 @@
       "note": "The two settings of the run after a recording, with every word to show.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 152,
+        "id": 153,
         "method": "jobs.settings",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 152,
+        "id": 153,
         "result": {
           "settings": [
             {
@@ -8689,7 +8731,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 154,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -8698,7 +8740,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 154,
         "result": {
           "settings": [
             {
@@ -8754,7 +8796,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 155,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -8763,7 +8805,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 155,
         "result": {
           "settings": [
             {
@@ -8842,7 +8884,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 156,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -8852,7 +8894,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 156,
         "result": {
           "changed": true,
           "device": {
@@ -8868,13 +8910,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 156,
+        "id": 157,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 156,
+        "id": 157,
         "result": {
           "devices": [
             {
@@ -8891,7 +8933,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 158,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -8900,7 +8942,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 158,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -8919,7 +8961,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 159,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8927,7 +8969,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 159,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -8943,7 +8985,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 160,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -8953,7 +8995,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 160,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",

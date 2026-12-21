@@ -33,6 +33,7 @@ const TREES: LazyRegistrar[] = [
         names: ["decide", "suggest", "rows", "items", "confirm", "reject", "reopen", "speakers", "transcript"],
         load: async () => (await import("./commands/items")).registerItemCommands,
     },
+    { names: ["search"], load: async () => (await import("./commands/search")).registerSearchCommand },
     { names: ["mode"], load: async () => (await import("./commands/mode")).registerModeCommand },
     { names: ["models"], load: async () => (await import("./commands/models")).registerModelsCommand },
     { names: ["thresholds"], load: async () => (await import("./commands/thresholds")).registerThresholdsCommand },

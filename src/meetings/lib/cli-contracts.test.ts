@@ -53,6 +53,7 @@ import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
+import { type MeetingSearchResult, meetingSearchResultSchema } from "./search-schema";
 import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
 import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
 import { MeetingsServiceError } from "./service/handlers";
@@ -5380,6 +5381,85 @@ test("real suggestion JSON agrees with a separate reload and CLI decision", asyn
         await target.check(true);
     } finally {
         json.mockRestore();
+    }
+});
+
+test("search finds the lines as the transcript shows them, and leaves a copy of a meeting out", async () => {
+    const store = new MeetingStore();
+    const fixture = async (title: string, start: string, project: string) =>
+        store.create(
+            { title, start, createdBy: "new", project, sources: { wisprflow: { meetingId: title } } },
+            { command: "test", change: "fixture" }
+        );
+    const early = await fixture("Planning", "2026-02-02T10:00:00Z", "orchard");
+    const late = await fixture("Review", "2026-03-04T10:00:00Z", "harbor");
+    const copy = await fixture("Planning again", "2026-02-02T11:00:00Z", "orchard");
+    await store.update(copy.id, { command: "test", change: "copy" }, (current) => {
+        current.voiceRootMeeting = early.id;
+    });
+    const transcript = [
+        { speaker: "Speaker 1", startSec: 5, text: "Vypustíme ten blue wick v pátek." },
+        { speaker: "Speaker 2", startSec: 12, text: "Pátek platí." },
+    ];
+    // The store holds the other tests' meetings too: only these three have the words.
+    const ids = new Set([early.id, late.id, copy.id]);
+    const source = spyOn(sourcesModule, "localMeetingTranscript").mockImplementation(async (record) =>
+        ids.has(record.id) ? transcript : []
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const search = async (...argv: string[]) => {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "search" });
+        await program.parseAsync(["search", ...argv, "--json"], { from: "user" });
+        return meetingSearchResultSchema.parse(SafeJSON.parse(String(output.mock.calls.at(-1)![0]), { strict: true }));
+    };
+    const of = (result: MeetingSearchResult) => result.hits.map((hit) => [hit.meeting, hit.at, hit.speaker]);
+    try {
+        // Without accents or case, every word in one line, the newest meeting first.
+        const both = await search("PATEK", "plati");
+        expect(of(both)).toEqual([
+            [late.id, "00:12", "Speaker 2"],
+            [early.id, "00:12", "Speaker 2"],
+        ]);
+        expect(both.total).toBe(2);
+        expect(both.skippedCopies).toBeGreaterThanOrEqual(1);
+        expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);
+        expect((await search("patek", "plati", "--copies")).total).toBe(3);
+        expect((await search("blenwick")).total).toBe(0);
+
+        // A confirmed term and a named speaker change what a search finds.
+        await store.update(early.id, { command: "test", change: "correct" }, (current) => {
+            current.speakers.labels = { "Speaker 1": "Alex Elm" };
+            current.items.push(
+                meetingItemSchema.parse({
+                    id: "i1",
+                    kind: "term",
+                    status: "confirmed",
+                    atSec: 5,
+                    heard: "blue wick",
+                    proposed: "Blenwick",
+                    rules: [],
+                    suggestedAt: current.start,
+                })
+            );
+        });
+        expect(of(await search("blenwick", "--person", "alex"))).toEqual([[early.id, "00:05", "Alex Elm"]]);
+        expect((await search("blenwick", "--person", "robin")).total).toBe(0);
+        expect(of(await search("patek", "--project", "harbor", "--limit", "1"))).toEqual([
+            [late.id, "00:05", "Speaker 1"],
+        ]);
+        expect((await search("patek", "--since", "2026-03-01")).hits.map((hit) => hit.meeting)).toEqual([
+            late.id,
+            late.id,
+        ]);
+        expect((await search("patek", "--until", "2026-02-02")).hits.map((hit) => hit.meeting)).toEqual([
+            early.id,
+            early.id,
+        ]);
+    } finally {
+        source.mockRestore();
+        output.mockRestore();
+        process.exitCode = 0;
     }
 });
 

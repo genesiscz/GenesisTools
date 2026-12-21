@@ -478,6 +478,7 @@ describe("toolset method names", () => {
     test("polish.build, polish.check and polish.init name their CLI twins", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");
+        expect(describeMethod([api], "meetings.search")).toContain("meetings search");
         expect(describeMethod([api], "meetings.polish.check")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.polish.check")).toContain("--check");
         expect(describeMethod([api], "meetings.polish.init")).toContain("meetings polish init");

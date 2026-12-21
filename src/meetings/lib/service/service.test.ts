@@ -3731,6 +3731,7 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "hello", { role: "window", protocol: MEETINGS_PROTOCOL }, "The window sends no code.");
     await ask(window, "meetings.list", {});
     await ask(window, "meetings.list", { project: "Atlas", full: true }, "full: the whole records.");
+    await ask(window, "meetings.search", { words: ["button"] });
     await ask(window, "meeting.show", { ref: REVIEW.id });
     await ask(window, "meeting.people.edit", { meeting: "nope", action: "add", name: "Dana Example" });
     await ask(window, "meeting.voice", { meeting: "nope" });

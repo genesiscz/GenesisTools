@@ -330,6 +330,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             const records = selectMeetings(storeOf(), { project: params.project, limit: params.limit });
             return params.full ? records : records.map(meetingListRow);
         },
+        "meetings.search": async (params) => {
+            const { searchMeetings } = await import("../search");
+            return searchMeetings(storeOf(), params, deps.linkedSource);
+        },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
         "meeting.seats.suggest": async (params) => {
             const store = storeOf();

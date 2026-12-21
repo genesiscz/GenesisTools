@@ -65,6 +65,7 @@ import {
 } from "../moment-schema";
 import type { MeetingsOverview } from "../overview";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
+import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import { thresholdsResultSchema, thresholdValuesSchema } from "../threshold-schema";
@@ -212,6 +213,15 @@ const list = defineMethod({
     result: z.union([z.array(meetingListRowSchema), z.array(meetingRecordSchema)]),
     resultName: "MeetingListRow[] | MeetingRecord[]",
     doc: "The meetings, newest first, as `list --json` prints them; full: true answers the whole records (`list --json --full`).",
+    effect: "read",
+});
+
+export const meetingsSearch = defineMethod({
+    name: "meetings.search",
+    params: meetingSearchParamsSchema,
+    result: meetingSearchResultSchema,
+    resultName: "{ hits, total, searched, withoutTranscript, skippedCopies, unreadable }",
+    doc: "Find the lines of every meeting that hold all the words, names and terms corrected; each hit has its meeting, time, speaker, text and the command that plays it. CLI twin: tools meetings search.",
     effect: "read",
 });
 
@@ -2187,6 +2197,7 @@ export const meetingsApi = defineApi({
     methods: [
         hello,
         list,
+        meetingsSearch,
         show,
         listenPrepare,
         voiceEnrol,
