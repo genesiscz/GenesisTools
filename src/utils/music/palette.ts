@@ -83,7 +83,13 @@ export const drumBus = (options: { squeeze?: number; shave?: number; lanes?: Lan
             makeup: 7,
             mix: options.squeeze ?? 0.25,
         },
-        { kind: "eq", bands: [{ type: "highshelf", frequency: 7000, gain: 2 }] },
+        {
+            kind: "eq",
+            bands: [
+                { type: "peak", frequency: 4200, gain: 2.5, q: 0.6 },
+                { type: "highshelf", frequency: 14000, gain: -3 },
+            ],
+        },
         { kind: "clip", over: options.shave ?? 2 },
     ],
     trim: { peak: 0 },
@@ -154,7 +160,7 @@ export const PALETTE = {
     sub: {
         source: synth("subWarm"),
         chain: [{ kind: "filter", type: "lowpass", cutoff: 190 }],
-        trim: { peak: -13.5 },
+        trim: { peak: -15.5 },
         effects: { duck: { by: ["kick"], depth: 0.95, attack: 2, hold: 38, release: 85 } },
     },
     pad: {
@@ -197,6 +203,25 @@ export const vocalChain = (step: number, wet = 0.25): Device[] => [
             { type: "highshelf", frequency: 8000, gain: 5 },
         ],
     },
+    { kind: "clip", over: 5 },
     { kind: "chorus", rate: 0.5, depth: 2, mix: 0.3 },
     echo(step, wet, 0.42),
+];
+
+/** A voice that a machine has: no slide, no shake, a metal pipe around it. `pipe` is the pitch of the pipe in Hz. */
+export const robotChain = (step: number, pipe: number): Device[] => [
+    { kind: "filter", type: "highpass", cutoff: 190 },
+    { kind: "ring", frequency: 38, mix: 0.35 },
+    { kind: "comb", frequency: pipe, feedback: 0.72, damp: 0.25, mix: 0.45 },
+    { kind: "drive", amount: 12, shape: "tube", mix: 0.7 },
+    { kind: "ott", depth: 0.5, high: 3 },
+    {
+        kind: "eq",
+        bands: [
+            { type: "peak", frequency: 420, gain: -4, q: 0.8 },
+            { type: "peak", frequency: 2800, gain: 4, q: 0.8 },
+        ],
+    },
+    { kind: "clip", over: 4 },
+    echo(step, 0.2, 0.35),
 ];

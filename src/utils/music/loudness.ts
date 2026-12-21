@@ -11,6 +11,8 @@ export interface Loudness {
     range: number;
     /** Loudness of the 3 s window that ends at each 100 ms hop. Shorter windows open the list. */
     shortTerm: Float32Array;
+    /** What the sound reaches when it plays loud: one sounding moment (400 ms) in ten is louder. Silence does not count. */
+    reach: number | null;
 }
 
 const toLufs = (power: number) => (power > 0 ? -0.691 + 10 * Math.log10(power) : Number.NEGATIVE_INFINITY);
@@ -95,9 +97,13 @@ export function loudness(buffer: Stereo): Loudness {
     const spread = [...three.slice(29)].map(toLufs).filter((value) => value > ABSOLUTE_GATE && value > floor);
     spread.sort((a, b) => a - b);
     const at = (share: number) => spread[Math.round((spread.length - 1) * share)] ?? 0;
+    const moments = [...windows(hops, 4)].map(toLufs).filter((value) => value > ABSOLUTE_GATE);
+    const loudest = moments.reduce((most, value) => Math.max(most, value), Number.NEGATIVE_INFINITY);
+    const sounding = moments.filter((value) => value > loudest - 20).sort((a, b) => a - b);
     return {
         lufs: Number.isFinite(integrated) ? integrated : null,
         range: at(0.95) - at(0.1),
         shortTerm: Float32Array.from(three, toLufs),
+        reach: sounding[Math.floor((sounding.length - 1) * 0.9)] ?? null,
     };
 }

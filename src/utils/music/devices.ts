@@ -409,10 +409,10 @@ export async function applyChain(buffer: Stereo, chain: Device[]): Promise<void>
 
 /** Bring a stem to its stated level. A silent stem stays silent. */
 export function applyTrim(buffer: Stereo, trim: Trim): void {
-    const now = "peak" in trim ? 20 * Math.log10(peakOf(buffer) || 1e-9) : Math.max(...loudness(buffer).shortTerm);
+    const now = "peak" in trim ? 20 * Math.log10(peakOf(buffer) || 1e-9) : loudness(buffer).reach;
     const wanted = "peak" in trim ? trim.peak : trim.lufs;
 
-    if (now > -90) {
+    if (now !== null && now > -90) {
         scale(buffer, gain(wanted - now));
     }
 }

@@ -41,6 +41,12 @@ export class Key {
         return this.root + this.steps[degree - turn * size] + 12 * (turn + octave);
     }
 
+    /** The note `degree` steps of the scale over the root that is closest to `midi`. */
+    near(midi: number, degree: number): number {
+        const octave = Math.round((midi - this.root) / 12);
+        return this.note(degree, octave);
+    }
+
     /** Thirds stacked on a degree: 3 tones are a triad, 4 a seventh, 5 a ninth. */
     chord(degree: number, tones = 4, octave = 0): number[] {
         return Array.from({ length: tones }, (_, i) => this.note(degree + i * 2, octave));

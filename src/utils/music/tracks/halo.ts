@@ -1,7 +1,8 @@
 // "Halo": an original melodic trap track in B flat minor at 110 BPM: big saw chords that pump under the kick, an
 // 808 bass, trap hats and a lead in place of a singer. The notes first, then the sounds and the mix.
 import { grid, type PartSetup } from "../compose";
-import { type Effects, type Score, type Source, scoreSchema } from "../types";
+import { drum, drumBus, echo, musicBus, PALETTE, pump, singer, synth, vocalChain } from "../palette";
+import { type Score, scoreSchema } from "../types";
 
 const BPM = 110;
 const INTRO = 0;
@@ -17,9 +18,7 @@ const END = 72;
 
 const names = [
     "kick",
-    "kickHit",
     "snare",
-    "snareHit",
     "clap",
     "rim",
     "hat",
@@ -398,21 +397,9 @@ for (const midi of CHORDS[0].tones) {
     put("piano", END - 2, 0, 28, midi, 58);
 }
 
-// The recorded hits play the same notes as the synth drums they are layered with.
-notes.kickHit = notes.kick;
-notes.snareHit = notes.snare;
+// The clap doubles the loud snares.
 notes.clap = [...notes.clap, ...notes.snare.filter((note) => note.velocity > 120)];
 
-const synth = (patch: string): Source => ({ kind: "synth", patch });
-const sample = (file: string): Source => ({ kind: "sample", file, mode: "hit", root: 60, slices: 16, speed: 1 });
-const pump = (depth: number, release = 260): Effects["duck"] => ({ by: ["kick", "snare"], depth, hold: 35, release });
-const echo = (mix: number, feedback = 0.4): Effects["delay"] => ({
-    time: STEP * 3,
-    feedback,
-    mix,
-    pingPong: true,
-    lowpass: 5200,
-});
 const BUILDS: [from: number, to: number][] = [
     [PRE + 4, DROP1],
     [BUILD2, DROP2],
@@ -434,59 +421,27 @@ function falls(from: number, to: number): [number, number][] {
     ]);
 }
 
+/** The pump of the genre: everything leaves for the kick and comes back late. */
+const heave = (depth: number) => pump(depth, 260);
+
 const setup: Record<PartName, PartSetup> = {
-    kick: {
-        source: synth("kick"),
-        effects: {
-            highpass: 45,
-            eq: [
-                { type: "peak", frequency: 95, gain: 3, q: 1 },
-                { type: "peak", frequency: 3500, gain: 3, q: 1 },
-            ],
-            drive: { amount: 4 },
-            gain: -3,
-        },
-    },
-    kickHit: {
-        source: sample("sonic-pi/bd_haus.flac"),
-        effects: { highpass: 60, drive: { amount: 4 }, gain: -5 },
-    },
-    snare: {
-        source: synth("snare"),
-        effects: {
-            highpass: 130,
-            eq: [
-                { type: "peak", frequency: 200, gain: 3, q: 1.2 },
-                { type: "highshelf", frequency: 6000, gain: 6 },
-            ],
-            compressor: { threshold: -12, ratio: 3, attack: 6, release: 90, makeup: 2 },
-            reverb: 0.25,
-            gain: -8,
-        },
-    },
-    snareHit: {
-        source: sample("tr808/sd8/SD5050.WAV"),
-        effects: { highpass: 140, eq: [{ type: "highshelf", frequency: 5000, gain: 3 }], reverb: 0.25, gain: -5 },
-    },
-    clap: { source: sample("tr808/cp8/CP.WAV"), effects: { highpass: 400, width: 1.1, reverb: 0.3, gain: -1 } },
-    rim: { source: sample("tr808/rs8/RS.WAV"), pan: 52, effects: { highpass: 300, reverb: 0.3, gain: -9 } },
-    hat: { source: sample("tr808/ch8/CH.WAV"), pan: 70, effects: { highpass: 6000, gain: 3 } },
-    openHat: { source: sample("tr808/oh8/OH25.WAV"), pan: 58, effects: { highpass: 5000, gain: -6 } },
-    cymbal: {
-        source: { kind: "soundfont", program: 0, percussion: true },
-        effects: { highpass: 400, reverb: 0.3, gain: 0 },
-    },
-    roll: { source: synth("roll"), effects: { highpass: 150, reverb: 0.3, gain: -10 } },
+    kick: PALETTE.kick,
+    snare: PALETTE.snareFat,
+    clap: PALETTE.clap,
+    rim: { source: drum("rim"), pan: 52, trim: { peak: -14 }, bus: "drums", effects: { reverb: 0.2 } },
+    hat: PALETTE.hatTight,
+    openHat: PALETTE.openHat,
+    cymbal: PALETTE.crash,
+    roll: PALETTE.roll,
     bass: {
         source: synth("bass808"),
-        effects: {
-            lowpass: 2500,
-            eq: [{ type: "peak", frequency: 130, gain: 3, q: 1 }],
-            drive: { amount: 10 },
-            duck: { by: ["kick"], depth: 0.75, hold: 20, release: 90 },
-            gain: -7,
-        },
-        // The 808's drive flattens note velocity, so the quiet sections are set here, ahead of the drive.
+        chain: [
+            { kind: "drive", amount: 9, shape: "tube", mix: 0.8 },
+            { kind: "filter", type: "lowpass", cutoff: 2400 },
+        ],
+        trim: { peak: -9.5 },
+        effects: { duck: { by: ["kick"], depth: 0.8, hold: 20, release: 90 } },
+        // The 808's drive flattens note velocity, so the quiet sections are set here, after the drive.
         lanes: [
             {
                 target: "level",
@@ -505,18 +460,19 @@ const setup: Record<PartName, PartSetup> = {
     },
     saws: {
         source: synth("supersaw"),
-        effects: {
-            highpass: 260,
-            eq: [
-                { type: "peak", frequency: 600, gain: -4, q: 0.7 },
-                { type: "peak", frequency: 2200, gain: 4, q: 0.7 },
-                { type: "highshelf", frequency: 6500, gain: 5 },
-            ],
-            width: 1,
-            duck: pump(0.9),
-            reverb: 0.2,
-            gain: -9,
-        },
+        chain: [
+            {
+                kind: "eq",
+                bands: [
+                    { type: "peak", frequency: 500, gain: -4, q: 0.7 },
+                    { type: "highshelf", frequency: 6000, gain: 5 },
+                ],
+            },
+            { kind: "ott", depth: 0.25 },
+        ],
+        trim: { lufs: -16.5 },
+        bus: "music",
+        effects: { duck: heave(0.8), reverb: 0.15 },
         lanes: [
             {
                 target: "lowpass",
@@ -533,8 +489,7 @@ const setup: Record<PartName, PartSetup> = {
         ],
     },
     pad: {
-        source: synth("pad"),
-        effects: { highpass: 220, width: 0.9, duck: pump(0.85), reverb: 0.35, gain: -15 },
+        ...PALETTE.pad,
         lanes: [
             {
                 target: "lowpass",
@@ -542,84 +497,65 @@ const setup: Record<PartName, PartSetup> = {
                     [0, 700],
                     [t(VERSE), 3500],
                     [t(PRE), 5000],
-                    [t(DROP1), 6000],
+                    [t(DROP1), 9000],
                     [t(BREAK), 3000],
-                    [t(DROP2), 6000],
+                    [t(DROP2), 9000],
                     [t(OUTRO), 2000],
                     [t(END), 500],
                 ],
             },
         ],
     },
-    piano: {
-        source: { kind: "soundfont", program: 0, percussion: false },
-        effects: {
-            highpass: 160,
-            eq: [{ type: "highshelf", frequency: 3500, gain: 4 }],
-            duck: pump(0.4),
-            reverb: 0.3,
-            gain: 2,
-        },
-    },
+    piano: { ...PALETTE.keys, trim: { lufs: -20 } },
     guitar: {
-        source: { kind: "soundfont", program: 24, percussion: false },
+        source: synth("pluck"),
         pan: 40,
-        effects: {
-            highpass: 200,
-            eq: [{ type: "highshelf", frequency: 4000, gain: 5 }],
-            delay: echo(0.2),
-            reverb: 0.4,
-            gain: 4,
-        },
+        chain: [{ kind: "chorus", rate: 0.6, depth: 2, mix: 0.35 }, echo(STEP, 0.2)],
+        trim: { lufs: -22 },
+        bus: "music",
+        effects: { reverb: 0.35 },
     },
+    // No words: a voice that only calls.
     lead: {
-        source: synth("voice"),
-        effects: {
-            highpass: 450,
-            eq: [
-                { type: "peak", frequency: 800, gain: -4, q: 1 },
-                { type: "peak", frequency: 2600, gain: 4, q: 1 },
-                { type: "highshelf", frequency: 6000, gain: 3 },
-            ],
-            delay: echo(0.2, 0.36),
-            duck: pump(0.35),
-            reverb: 0.3,
-            gain: -7,
-        },
+        source: singer(["HH EY", "Y AH", "OW", "W OW", "AH", "Y EH"], { size: 1.12, layers: 3 }),
+        chain: vocalChain(STEP, 0.25),
+        trim: { lufs: -17 },
+        bus: "music",
+        effects: { reverb: 0.3 },
     },
     bell: {
-        source: synth("pluck"),
+        source: synth("glass"),
         pan: 76,
-        effects: { highpass: 500, delay: echo(0.3, 0.45), duck: pump(0.35), reverb: 0.4, gain: -8 },
+        chain: [echo(STEP, 0.3, 0.45)],
+        trim: { lufs: -23 },
+        bus: "music",
+        effects: { reverb: 0.35 },
     },
     sweep: {
-        source: synth("sweep"),
-        effects: { highpass: 300, width: 1.3, reverb: 0.3, gain: -12 },
+        ...PALETTE.sweep,
         lanes: [
             { target: "cutoff", points: rises(0, 5.5) },
             { target: "level", points: rises(-26, 0) },
         ],
     },
     siren: {
-        source: synth("siren"),
-        effects: { highpass: 250, reverb: 0.3, gain: -19 },
+        ...PALETTE.siren,
         lanes: [
             { target: "pitch", points: rises(0, 24) },
             { target: "level", points: rises(-24, 0) },
         ],
     },
     down: {
-        source: synth("sweep"),
-        effects: { reverb: 0.3, gain: -14 },
+        ...PALETTE.sweep,
         lanes: [
             { target: "cutoff", points: falls(5.5, 0) },
             { target: "level", points: falls(0, -30) },
         ],
     },
-    impact: { source: synth("impact"), effects: { highpass: 60, reverb: 0.5, gain: -8 } },
+    impact: PALETTE.impact,
 };
 
-/** An original melodic trap track: saw chords that pump under the kick, an 808 bass, trap hats and a lead. */
+/** An original melodic trap track: saw chords that pump under the kick, an 808 bass, trap hats and a voice. */
 export function haloScore(): Score {
     return scoreSchema.parse({
         key: "Halo",
@@ -628,7 +564,17 @@ export function haloScore(): Score {
         seconds: t(END) + 4,
         end: t(END) + 2,
         parts: track.parts(setup),
-        room: { size: 0.8, damp: 0.35, predelay: 20, highpass: 300, lowpass: 9000, level: -4.5 },
-        master: { lufs: -8, peak: -1, limiter: true, clip: 3 },
+        buses: [drumBus(), musicBus({ duck: 0.35 })],
+        room: {
+            model: "hall",
+            size: 0.8,
+            decay: 2.2,
+            damp: 0.35,
+            predelay: 20,
+            highpass: 300,
+            lowpass: 11000,
+            level: -4,
+        },
+        master: { lufs: -8.5, peak: -1, limiter: true, clip: 2.5 },
     });
 }

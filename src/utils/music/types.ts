@@ -441,7 +441,7 @@ export function migratePart(raw: unknown): unknown {
 
 /**
  * The level a stem is brought to after its `chain`, so a sound can change and the mix stays as it was. `lufs` is the
- * loudness of its loudest three seconds, for sounds that hold. `peak` is its highest sample in dB, for drums.
+ * loudness it reaches in its loud moments, also when it plays seldom. `peak` is its highest sample in dB, for drums.
  */
 const trimSchema = z.union([
     z.object({ lufs: z.number().min(-60).max(0) }).strict(),

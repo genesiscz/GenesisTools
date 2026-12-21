@@ -6,9 +6,15 @@ import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import {
+    analyzeTrack,
     auditionMusic,
     builtinScore,
     CHOSEN_TAP,
+    composeSong,
+    drawSpectrogram,
+    drumCatalog,
+    excerpt,
+    exportSamplePack,
     installSamples,
     installSoundfont,
     listSampleSets,
@@ -17,10 +23,15 @@ import {
     PINNED_SOUNDFONT,
     renderScore,
     resolvePatch,
+    type Score,
+    type SongLength,
+    STYLE_NAMES,
+    STYLES,
     SYNTH_PRESETS,
     sampleNames,
     scoreSchema,
     soundfontPaths,
+    TABLE_NAMES,
     TAPS,
     TRACK_KEYS,
     tapAudio,
@@ -29,7 +40,7 @@ import {
     withMusicSignal,
 } from "@genesiscz/utils/music";
 import { publishAudio } from "@genesiscz/utils/music/process";
-import { Command, InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 
 const program = new Command("music").description("Reproducible offline music and effects, mastered by loudness");
 
@@ -43,6 +54,9 @@ function number(value: string): number {
     return result;
 }
 
+const numbers = (value: string) => value.split(",").map(number);
+const addNumbers = (value: string, before?: number[]) => [...(before ?? []), ...numbers(value)];
+
 program
     .command("list")
     .description("List built-in scores and preserved tap variants")
@@ -52,6 +66,7 @@ program
                 const score = builtinScore(key);
                 return { key, title: score.title, bpm: score.bpm, seconds: score.seconds, end: score.end };
             }),
+            songs: STYLE_NAMES.map((style) => ({ style, bpm: STYLES[style].bpm, about: STYLES[style].about })),
             taps: TAPS.map(([key, description]) => ({ key, description })),
         });
     });
@@ -68,8 +83,32 @@ program
     .command("presets")
     .description("List the synth presets a score part can name, or print one as an editable patch")
     .argument("[name]")
-    .action((name?: string) => {
+    .option("--tables", "List the wavetables an oscillator can read")
+    .action((name: string | undefined, options: { tables?: boolean }) => {
+        if (options.tables) {
+            out.result({ tables: TABLE_NAMES });
+            return;
+        }
+
         out.result(name ? resolvePatch(name) : { presets: Object.keys(SYNTH_PRESETS) });
+    });
+
+interface DrumOptions {
+    pack?: string;
+    seed?: number;
+    bpm?: number;
+    overwrite?: boolean;
+}
+
+program
+    .command("drums")
+    .description("List the generated drums, grooves and kits, or write them all as a sample pack")
+    .option("--pack <folder>", "Write every drum and break as WAV files into this folder")
+    .option("--seed <n>", "Another number is another drummer", number)
+    .option("--bpm <n>", "Tempo of the breaks in the pack (default 174)", number)
+    .option("--overwrite", "Replace files of an earlier pack")
+    .action(async (options: DrumOptions) => {
+        out.result(options.pack ? await exportSamplePack({ ...options, folder: options.pack }) : drumCatalog());
     });
 
 const samples = program.command("samples").description("Manage the pinned drum sample sets");
@@ -103,39 +142,96 @@ soundfont
         out.result({ ...paths, sha256: await verifySoundfont(paths.file), provenance: PINNED_SOUNDFONT });
     });
 
-interface RenderOptions {
+interface MasterOptions {
     out: string;
-    score?: string;
     soundfont?: string;
     lufs?: number;
     peak?: number;
+    from?: number;
+    to?: number;
+    stems?: string;
+    threads?: number;
     overwrite?: boolean;
 }
 
-program
-    .command("render")
-    .argument("[track]", "Built-in key", "PulseLight")
-    .requiredOption("--out <file>", "New .wav or .m4a output")
-    .option("--score <json>", "Custom score document, instead of a built-in")
-    .option("--soundfont <file>", "Explicit alternate SoundFont, whose hash is recorded")
-    .option("--lufs <number>", "Integrated loudness target; default: the score master, else -20", number)
-    .option("--peak <db>", "True-peak ceiling; default: the score master, else -3", number)
-    .option("--overwrite", "Replace the output only after successful mastering")
+interface RenderOptions extends MasterOptions {
+    score?: string;
+}
+
+/** The options that every command which ends in a master has. */
+function masterOptions(command: Command): Command {
+    return command
+        .option("--soundfont <file>", "Explicit alternate SoundFont, whose hash is recorded")
+        .option("--lufs <number>", "Integrated loudness target; default: the score master, else -20", number)
+        .option("--peak <db>", "True-peak ceiling; default: the score master, else -3", number)
+        .option("--from <seconds>", "Render a passage: its start", number)
+        .option("--to <seconds>", "Render a passage: its end", number)
+        .option("--stems <folder>", "Also write each part and bus as a FLAC file, for a DAW")
+        .option("--threads <n>", "Threads that render stems; the sound does not depend on it", number)
+        .option("--overwrite", "Replace the output only after successful mastering");
+}
+
+const master = (score: Score, options: MasterOptions) =>
+    renderScore({
+        score:
+            options.from === undefined && options.to === undefined
+                ? score
+                : excerpt(score, { from: options.from ?? 0, to: options.to ?? score.seconds }),
+        output: options.out,
+        soundfont: options.soundfont,
+        targetLufs: options.lufs,
+        peakDb: options.peak,
+        overwrite: options.overwrite,
+        stems: options.stems,
+        threads: options.threads,
+    });
+
+interface SongOptions extends Omit<MasterOptions, "out"> {
+    out?: string;
+    seed: number;
+    key?: string;
+    length: SongLength;
+}
+
+masterOptions(
+    program
+        .command("song")
+        .argument("<style>", STYLE_NAMES.join(", "))
+        .option("--seed <n>", "Another number is another song in the same style", number, 1)
+        .option("--key <note>", "Root note, such as F or F#; default: the seed picks one")
+        .addOption(
+            new Option("--length <length>", "full is over five minutes, short is about three")
+                .choices(["full", "short"])
+                .default("full")
+        )
+        .option("--out <file>", "New .wav or .m4a output; without it the score is printed as JSON")
+)
+    .description("Compose a whole drum and bass song, with every sound made by a program")
+    .action(async (style: string, options: SongOptions) => {
+        const score = composeSong({ style, ...options });
+        const { out: output } = options;
+
+        if (output === undefined) {
+            out.result(score);
+            return;
+        }
+
+        out.result({ title: score.title, seed: options.seed, ...(await master(score, { ...options, out: output })) });
+    });
+
+masterOptions(
+    program
+        .command("render")
+        .argument("[track]", "Built-in key", "PulseLight")
+        .requiredOption("--out <file>", "New .wav or .m4a output")
+        .option("--score <json>", "Custom score document, instead of a built-in")
+)
     .description("Render a score: SoundFont parts through FluidSynth, synth parts and effects in the stem mixer")
     .action(async (track: string, options: RenderOptions) => {
         const score = options.score
             ? scoreSchema.parse(SafeJSON.parse(await readFile(options.score, "utf8"), { strict: true }))
             : builtinScore(track);
-        out.result(
-            await renderScore({
-                score,
-                output: options.out,
-                soundfont: options.soundfont,
-                targetLufs: options.lufs,
-                peakDb: options.peak,
-                overwrite: options.overwrite,
-            })
-        );
+        out.result(await master(score, options));
     });
 
 program
@@ -143,6 +239,23 @@ program
     .argument("<file>")
     .description("Read integrated LUFS, true peak, band RMS and SHA-256")
     .action(async (file: string) => out.result(await measureAudio(file)));
+
+program
+    .command("analyze")
+    .argument("<file>")
+    .option("--against <file>", "Compare with a track of your own instead of released drum and bass")
+    .option("--picture <png>", "Also draw a spectrogram of the loudest passage")
+    .description("Judge a mix in numbers: the balance of its loudest passage, stereo width, crest and loudness range")
+    .action(async (file: string, options: { against?: string; picture?: string }) => {
+        const report = await analyzeTrack({ file, against: options.against });
+
+        if (options.picture) {
+            const { from, seconds } = report.passage;
+            await drawSpectrogram({ file, output: options.picture, from, seconds: Math.min(12, seconds) });
+        }
+
+        out.result(report);
+    });
 
 interface MixCliOptions {
     music: string;
@@ -182,7 +295,8 @@ program
 interface AuditionOptions {
     out: string;
     seconds: number;
-    start: number;
+    start?: number[];
+    match?: boolean;
     overwrite?: boolean;
 }
 program
@@ -190,7 +304,8 @@ program
     .argument("<files...>", "Tracks, in playback order")
     .requiredOption("--out <file>", "New .wav or .m4a reel")
     .option("--seconds <n>", "Seconds per variant", number, 24)
-    .option("--start <n>", "Start inside each variant", number, 12)
+    .option("--start <n,...>", "Start inside each variant (default 12); several starts make several rounds", addNumbers)
+    .option("--match", "Play all variants equally loud, so that louder is not mistaken for better")
     .option("--overwrite", "Replace output after success")
     .description("Put equally long excerpts in one listening reel")
     .action(async (files: string[], options: AuditionOptions) => {

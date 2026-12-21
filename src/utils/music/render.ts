@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { applyChain } from "./devices";
+import { applyChain, peakOf } from "./devices";
 import { gain, RATE, type Stereo } from "./dsp";
 import { filterPass, scale } from "./effects";
 import { fluidSynthArgs } from "./fluidsynth";
@@ -183,6 +183,41 @@ async function limitToTarget(options: {
     return found;
 }
 
+/** Saves each stem that goes by. A DAW lines the files up by itself, because they all start at zero. */
+async function stemWriter(
+    folder: string,
+    scratch: string
+): Promise<NonNullable<Parameters<typeof mixScore>[0]["onStem"]>> {
+    await mkdir(folder, { recursive: true });
+
+    if ((await readdir(folder)).length > 0) {
+        throw new Error(`The stem folder ${folder} is not empty; name a new one`);
+    }
+
+    let count = 0;
+    return async ({ name, kind, buffer }) => {
+        if (peakOf(buffer) === 0) {
+            return;
+        }
+
+        const raw = join(scratch, "stem.wav");
+        const label = `${String(++count).padStart(2, "0")}-${kind === "bus" ? "bus-" : ""}${name.replace(/[^\w.-]+/g, "-")}`;
+        await writeFloatWav(raw, buffer);
+        await runAudio([
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            raw,
+            "-sample_fmt",
+            "s32",
+            join(folder, `${label}.flac`),
+        ]);
+        await unlink(raw);
+    };
+}
+
 export async function renderScore(options: {
     score: Score;
     output: string;
@@ -192,6 +227,8 @@ export async function renderScore(options: {
     overwrite?: boolean;
     /** Threads that render stems. The sound does not depend on it. */
     threads?: number;
+    /** A new or empty folder for each part and bus as a FLAC file, before the room and the master. */
+    stems?: string;
 }): Promise<{
     measurement: AudioMeasurement;
     scoreSha256: string;
@@ -237,7 +274,13 @@ export async function renderScore(options: {
         let mix: Stereo | undefined;
 
         if (needsStems(score)) {
-            mix = await mixScore({ score, folder, soundfont, threads: options.threads });
+            mix = await mixScore({
+                score,
+                folder,
+                soundfont,
+                threads: options.threads,
+                onStem: options.stems ? await stemWriter(resolve(options.stems), folder) : undefined,
+            });
 
             if (!limiter) {
                 await applyChain(mix, score.master?.chain ?? []);
