@@ -1,7 +1,7 @@
+import type { WordsWitnessName } from "@genesiscz/utils/meetings/config";
+import type { ModelScope } from "../../models/types";
 import type { Seat } from "../../sound";
-
-export const WORDS_WITNESSES = ["off", "rules", "model"] as const;
-export type WordsWitnessName = (typeof WORDS_WITNESSES)[number];
+import type { WordProfile } from "./profile";
 
 export interface WordsLine {
     readonly line: number;
@@ -11,11 +11,34 @@ export interface WordsLine {
     readonly text: string;
 }
 
+export interface WordsPerson {
+    readonly name: string;
+    /** The person who recorded the meeting. */
+    readonly self: boolean;
+    /** How the person talks, from confirmed lines of other meetings. Absent: too few of them. */
+    readonly profile?: WordProfile;
+}
+
 export interface WordsInput {
     readonly language: string;
-    /** Everybody who may be in the meeting; `self` is the person who recorded it. The order means nothing. */
-    readonly people: ReadonlyArray<{ readonly name: string; readonly self: boolean }>;
+    /** Everybody who may be in the meeting. The order means nothing. */
+    readonly people: readonly WordsPerson[];
     readonly lines: readonly WordsLine[];
+}
+
+/** What the words say for a person. `owner-microphone` is the only rule the sound side uses too. */
+export type WordsRule =
+    | "answers-a-call"
+    | "own-verbs"
+    | "calls-the-others"
+    | "word-profile"
+    | "owner-microphone"
+    | "model";
+
+export interface WordsReason {
+    readonly rule: WordsRule;
+    /** The transcript lines that show it. A word profile rests on all lines of the voice, so it names none. */
+    readonly lines: readonly number[];
 }
 
 export interface WordsName {
@@ -24,11 +47,21 @@ export interface WordsName {
     readonly person?: string;
     /** 0 to 1: the share of the best person among everybody who may be in the meeting. */
     readonly confidence: number;
-    readonly reasons: ReadonlyArray<{ readonly rule: string; readonly lines: readonly number[] }>;
+    /** Why. A name that stands only with the owner's microphone has that one reason. */
+    readonly reasons: readonly WordsReason[];
+}
+
+export interface WordsReading {
+    readonly names: readonly WordsName[];
+    /** Why a witness could not answer, as a sentence for the user. The meeting goes on without it. */
+    readonly note?: string;
+    /** The logged model call (`tools meetings models call <meeting> <id>`). */
+    readonly call?: string;
 }
 
 /** Names the anonymous voices of a meeting from what is said, without their sound. */
 export interface WordsWitness {
     readonly id: WordsWitnessName;
-    name(input: WordsInput): Promise<WordsName[]>;
+    /** `open` are the voices still without an answer; a witness that costs something looks only at these. */
+    name(input: WordsInput, scope: ModelScope, open?: ReadonlySet<string>): Promise<WordsReading>;
 }

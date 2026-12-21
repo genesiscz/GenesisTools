@@ -2,6 +2,7 @@ import type { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { AttributionMode } from "../engine/evidence/attribution";
 import type { GroupBand } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
+import type { VoiceFinding } from "../engine/words/finding";
 import type { MeetingSound, Seat } from "../sound";
 
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
@@ -37,6 +38,8 @@ export interface LineLabel {
     mainVoice?: number;
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
     groupBasis?: "answered";
+    /** Group naming with the words witness: what the sound and the words say about the voice of this line. */
+    witnesses?: VoiceFinding;
     /**
      * Group naming of a line heard as several voices: the person of each piece, from the word it starts at, named by
      * the voice group of its turn. `person` joins the voices (`VOICE_JOIN`); the line is a guess, never applied.

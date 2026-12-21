@@ -1,6 +1,7 @@
 import { nameGender } from "@genesiscz/utils/transcribe/languages/cs-names";
 import { type WordCues, wordCues } from "./cues";
-import type { WordsInput, WordsName, WordsWitness } from "./types";
+import { profileScores } from "./profile";
+import type { WordsInput, WordsName, WordsReason, WordsWitness } from "./types";
 
 /**
  * How much each rule says, as the logarithm of a likelihood ratio. Fitted on 35 meetings that are not in the test
@@ -21,6 +22,9 @@ export interface RuleWeights {
     readonly genderMost: number;
     /** The person who records is heard by the microphone. The engine knows this too, so it is no second opinion. */
     readonly ownerSeat: number;
+    /** How much the way of talking says, per unit of `profileScores`, and the most it says either way. */
+    readonly profile: number;
+    readonly profileMost: number;
     /** One person rarely has two voices. */
     readonly secondVoice: number;
     /** The voice belongs to nobody on the list. */
@@ -39,6 +43,8 @@ export const ruleWeights: RuleWeights = Object.freeze({
     maleVerb: 0.4,
     genderMost: 4,
     ownerSeat: 3,
+    profile: 30,
+    profileMost: 2,
     secondVoice: 1.2,
     nobody: 3,
     repeat: 0.8,
@@ -76,8 +82,18 @@ function answersOf(cues: WordCues): Answers[] {
     return [...rows.values()];
 }
 
+/** Everything read from the words once, before any choice of a person. */
+interface Heard {
+    readonly cues: WordCues;
+    readonly talk: ReturnType<typeof profileScores>;
+}
+
+function profileWeight(score: number | undefined, weights: RuleWeights): number {
+    return Math.max(-weights.profileMost, Math.min(weights.profileMost, (score ?? 0) * weights.profile));
+}
+
 /** What the lines of one voice say for or against each person, without the other voices. */
-function ownScores(voice: string, input: WordsInput, cues: WordCues, weights: RuleWeights): number[] {
+function ownScores(voice: string, input: WordsInput, { cues, talk }: Heard, weights: RuleWeights): number[] {
     const names = cues.names.filter((cue) => cue.voice === voice && cue.bearers.length === 1);
     const said = (person: number, call: boolean) =>
         names.filter((cue) => cue.bearers[0] === person && cue.call === call).length ** weights.repeat;
@@ -93,7 +109,8 @@ function ownScores(voice: string, input: WordsInput, cues: WordCues, weights: Ru
         const against = gender === "male" ? female : gender === "female" ? -female : 0;
         const seat = atMicrophone ? weights.ownerSeat : -weights.ownerSeat;
         return (
-            (self ? seat : 0) -
+            (self ? seat : 0) +
+            profileWeight(talk.get(voice)?.[person], weights) -
             weights.callsOther * said(person, true) -
             weights.mentionsOther * said(person, false) -
             Math.min(weights.genderMost, Math.max(0, against))
@@ -187,8 +204,9 @@ class Assignments {
  * The share of each person for each voice. All voices are chosen together: for a voice and a person it takes the best
  * whole assignment that holds the two together, and compares it with the best ones for the other people.
  */
-function sharesOf(voices: readonly string[], input: WordsInput, cues: WordCues, weights: RuleWeights): number[][] {
-    const own = voices.map((voice) => ownScores(voice, input, cues, weights));
+function sharesOf(voices: readonly string[], input: WordsInput, heard: Heard, weights: RuleWeights): number[][] {
+    const { cues } = heard;
+    const own = voices.map((voice) => ownScores(voice, input, heard, weights));
     const nobody = input.people.length;
     const choices = Array.from({ length: nobody + 1 }, (_, person) => person);
     const assignments = new Assignments(voices, own, answersOf(cues), nobody, weights);
@@ -220,30 +238,66 @@ function sharesOf(voices: readonly string[], input: WordsInput, cues: WordCues, 
     });
 }
 
-function reasonsFor(voice: string, person: number, input: WordsInput, cues: WordCues): WordsName["reasons"] {
+/** Why the words alone hold `person`, without the owner's microphone. */
+function reasonsFor(options: {
+    voice: string;
+    person: number;
+    input: WordsInput;
+    heard: Heard;
+    weights: RuleWeights;
+}): WordsReason[] {
+    const { voice, person, input, heard, weights } = options;
+    const { cues, talk } = heard;
     const gender = nameGender(input.people[person]!.name);
-    const rows = [
+    const rows: WordsReason[] = [
         {
             rule: "answers-a-call",
-            lines: cues.names.filter((cue) => cue.call && cue.next === voice && cue.bearers.includes(person)),
+            lines: cues.names
+                .filter((cue) => cue.call && cue.next === voice && cue.bearers.includes(person))
+                .map((cue) => cue.line),
         },
         {
             rule: "own-verbs",
-            lines: cues.genders.filter((cue) => cue.voice === voice && gender !== "unknown" && cue[gender] > 0),
+            lines: cues.genders
+                .filter((cue) => cue.voice === voice && gender !== "unknown" && cue[gender] > 0)
+                .map((cue) => cue.line),
         },
         {
-            rule: "owner-microphone",
-            lines: input.people[person]!.self
-                ? input.lines.filter((line) => line.voice === voice && line.side === "mic")
-                : [],
+            rule: "calls-the-others",
+            lines: cues.names
+                .filter((cue) => cue.call && cue.voice === voice && !cue.bearers.includes(person))
+                .map((cue) => cue.line),
         },
     ];
-    return rows
-        .filter((row) => row.lines.length > 0)
-        .map((row) => ({ rule: row.rule, lines: [...new Set(row.lines.map((one) => one.line))] }));
+    return [
+        ...rows
+            .filter((row) => row.lines.length > 0)
+            .map((row) => ({ rule: row.rule, lines: [...new Set(row.lines)] })),
+        ...(profileWeight(talk.get(voice)?.[person], weights) > 0
+            ? [{ rule: "word-profile" as const, lines: [] }]
+            : []),
+    ];
 }
 
-/** Names the voices of a Czech or Slovak meeting from names called, the gender of verbs and the owner's microphone. */
+/** The best person of each voice, and their share among everybody on the list. */
+function bestOf(
+    voices: readonly string[],
+    input: WordsInput,
+    heard: Heard,
+    weights: RuleWeights
+): Array<{ person?: number; confidence: number }> {
+    return sharesOf(voices, input, heard, weights).map((row) => {
+        const people = row.slice(0, input.people.length);
+        const confidence = Math.max(...people);
+        return { ...(confidence < weights.nameFrom ? {} : { person: people.indexOf(confidence) }), confidence };
+    });
+}
+
+/**
+ * Names the voices of a Czech or Slovak meeting from names called, the gender of verbs, the way each person talks and
+ * the owner's microphone. The sound uses that microphone too, so the voices are named a second time without it: a name
+ * that does not stand then has the microphone as its only reason.
+ */
 export function nameByRules(input: WordsInput, weights: RuleWeights = ruleWeights): WordsName[] {
     const turns = new Map<string, number>();
     for (const { voice } of input.lines) {
@@ -257,21 +311,28 @@ export function nameByRules(input: WordsInput, weights: RuleWeights = ruleWeight
         return voices.map((voice) => ({ voice, confidence: 0, reasons: [] }));
     }
 
-    const cues = wordCues(input);
-    const shares = sharesOf(voices, input, cues, weights);
+    const heard = { cues: wordCues(input), talk: profileScores(input) };
+    const best = bestOf(voices, input, heard, weights);
+    const alone = bestOf(voices, input, heard, { ...weights, ownerSeat: 0 });
     return voices.map((voice, index) => {
-        const people = shares[index]!.slice(0, input.people.length);
-        const confidence = Math.max(...people);
-        const person = people.indexOf(confidence);
-        return confidence < weights.nameFrom
-            ? { voice, confidence, reasons: [] }
-            : {
-                  voice,
-                  person: input.people[person]!.name,
-                  confidence,
-                  reasons: reasonsFor(voice, person, input, cues),
-              };
+        const { person, confidence } = best[index]!;
+        if (person === undefined) {
+            return { voice, confidence, reasons: [] };
+        }
+
+        const seated = input.people[person]!.self
+            ? input.lines.filter((line) => line.voice === voice && line.side === "mic").map((line) => line.line)
+            : [];
+        return {
+            voice,
+            person: input.people[person]!.name,
+            confidence,
+            reasons: [
+                ...(alone[index]!.person === person ? reasonsFor({ voice, person, input, heard, weights }) : []),
+                ...(seated.length > 0 ? [{ rule: "owner-microphone" as const, lines: seated }] : []),
+            ],
+        };
     });
 }
 
-export const rulesWitness: WordsWitness = { id: "rules", name: async (input) => nameByRules(input) };
+export const rulesWitness: WordsWitness = { id: "rules", name: async (input) => ({ names: nameByRules(input) }) };

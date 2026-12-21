@@ -48,6 +48,7 @@ describe("nameByRules", () => {
         expect(names.find(({ voice }) => voice === "C1")?.reasons).toEqual([
             { rule: "answers-a-call", lines: [0, 4, 8] },
             { rule: "own-verbs", lines: [1] },
+            { rule: "calls-the-others", lines: [9] },
         ]);
     });
 
