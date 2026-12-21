@@ -30,19 +30,6 @@ cd "$(dirname "$0")/../.."
 
 fail=0
 
-# Shared exclusions. `grep -r` has no --glob, so directories and suffixes are
-# filtered separately.
-common_excludes=(
-    --binary-files=without-match
-    --exclude-dir=node_modules
-    --exclude-dir=.git
-    --exclude-dir=dist
-    --exclude-dir=build
-    --exclude-dir=.build
-    --exclude=*.md
-    --exclude=pid-safety-guard.sh
-)
-
 # Scan the source roots by name instead of the whole repo.
 #
 # This used to be `.` plus `--exclude-dir=worktrees` / `--exclude-dir=logs`, and
@@ -52,9 +39,8 @@ common_excludes=(
 #
 # Naming the roots fixes both halves. Git worktrees live at `.worktrees/` and
 # `.claude/worktrees/`, neither of which is a source root, so the scan no longer
-# walks another branch's full checkout (100s+ down to ~24s locally, and it no
-# longer reports violations belonging to a different branch). Nothing under a
-# source root named logs or worktrees is excluded. SwiftPM's generated .build is excluded like node_modules.
+# walks another branch's full checkout. Nothing under a source root named logs or
+# worktrees is excluded. SwiftPM's generated .build is excluded like node_modules.
 scan_roots=(src apps scripts plugins tools)
 
 for scan_root in "${scan_roots[@]}"; do
@@ -64,15 +50,39 @@ for scan_root in "${scan_roots[@]}"; do
     fi
 done
 
-# grep exits 0 on a hit and 1 on none. Anything else (an unreadable file, a bad pattern, no grep) is a broken
+excludes=(
+    ':(exclude,glob)**/node_modules/**'
+    ':(exclude,glob)**/dist/**'
+    ':(exclude,glob)**/build/**'
+    ':(exclude,glob)**/.build/**'
+    ':(exclude,glob)**/*.md'
+    ':(exclude,glob)**/pid-safety-guard.sh'
+)
+
+# `scan <literal every hit holds> <pattern> [excluded file name...]`. `git grep -F` picks the few lines that hold the
+# literal on several threads, then `grep -E` applies the pattern to those lines only: the pattern alone over every
+# source file cost about 5 s of CPU each, three times per push. Untracked files are scanned too, ignored ones are not.
+#
+# grep and git grep exit 0 on a hit and 1 on none. Anything else (an unreadable file, a bad pattern, no git) is a broken
 # scan, and `|| true` used to turn it into "no hits", so a rule passed without checking anything. Every scan goes
 # through this, inside `$(…)`, where `set -e` turns its exit 2 into the guard's own exit.
 scan() {
-    local status=0
-    grep -rnE "$@" || status=$?
+    local literal=$1 pattern=$2 status=0 lines
+    shift 2
+    local skip=("${excludes[@]}") name
+    for name in "$@"; do
+        skip+=(":(exclude,glob)**/$name")
+    done
+
+    lines=$(git grep -I -n --untracked -F -e "$literal" -- "${scan_roots[@]}" "${skip[@]}") || status=$?
+
+    if [ "$status" -le 1 ] && [ -n "$lines" ]; then
+        status=0
+        grep -E -e "$pattern" <<<"$lines" || status=$?
+    fi
 
     if [ "$status" -gt 1 ]; then
-        echo "::error:: pid-safety-guard: a scan failed (grep exit $status), so its rule checked nothing." >&2
+        echo "::error:: pid-safety-guard: a scan failed (exit $status), so its rule checked nothing." >&2
         exit 2
     fi
 }
@@ -82,9 +92,8 @@ scan() {
 #    bug or a re-implementation of ESRCH/EPERM handling that has been gotten
 #    wrong before (collapsing EPERM into "dead" reports live cross-uid
 #    processes as gone).
-probe_hits=$(scan "${common_excludes[@]}" \
-    --exclude=process-alive.ts --exclude=process-identity.ts \
-    'process\.kill\([^,)]*,[[:space:]]*0[[:space:]]*\)' "${scan_roots[@]}")
+probe_hits=$(scan 'process.kill(' 'process\.kill\([^,)]*,[[:space:]]*0[[:space:]]*\)' \
+    process-alive.ts process-identity.ts)
 
 if [ -n "$probe_hits" ]; then
     printf '%s\n' "$probe_hits"
@@ -96,9 +105,9 @@ fi
 #    identity has to be captured at WRITE time, which is what writePidFile does.
 #    Tests are exempt: constructing a legacy bare-number file by hand is how the
 #    backward-compatible read path is proved to still work.
-bare_write_hits=$(scan "${common_excludes[@]}" \
-    --exclude=*.test.ts --exclude=pidfile.ts \
-    'write(File)?(Sync)?\([[:space:]]*[A-Za-z0-9_$]*[Pp][Ii][Dd][A-Za-z0-9_$]*[[:space:]]*,[[:space:]]*(String\(|`)' "${scan_roots[@]}")
+bare_write_hits=$(scan 'write' \
+    'write(File)?(Sync)?\([[:space:]]*[A-Za-z0-9_$]*[Pp][Ii][Dd][A-Za-z0-9_$]*[[:space:]]*,[[:space:]]*(String\(|`)' \
+    '*.test.ts' pidfile.ts)
 
 if [ -n "$bare_write_hits" ]; then
     printf '%s\n' "$bare_write_hits"
@@ -133,7 +142,7 @@ fi
 #    `child.process.kill(...)` out — a handle you hold cannot have been recycled.
 signal_re='(^|[^.[:alnum:]_$])process\.kill\([^,)]*,[[:space:]]*['"'"'"`A-Za-z_$1-9]|(^|[^.[:alnum:]_$])process\.kill\([^,)]*\)'
 unmarked=""
-signal_hits=$(scan "${common_excludes[@]}" --exclude=*.test.ts "$signal_re" "${scan_roots[@]}")
+signal_hits=$(scan 'process.kill(' "$signal_re" '*.test.ts')
 
 while IFS= read -r hit; do
     [ -n "$hit" ] || continue
