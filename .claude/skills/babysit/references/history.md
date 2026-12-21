@@ -23,7 +23,7 @@ bottleneck.
 - A Codex file-change approval named only an item id. Fixed in 886b44308: it names the files.
 - `tools codex tail --tail 0` printed every event (`slice(-0)`). Fixed in fcb1fdacf.
 - `tools codex tail --format …` ignores `--tail` and stops at the end of a turn: the watcher uses `--events`.
-- review-loop's `post-replies.ts` answered by session ref, which is renumbered between sessions. Fixed in
+- A personal skill's reply poster answered by session ref, which is renumbered between sessions. Fixed in
   GenesisClaude 68bb044: it answers and resolves by `threadId`.
 
 ## Worker behaviour worth knowing

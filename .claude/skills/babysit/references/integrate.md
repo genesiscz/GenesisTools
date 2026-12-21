@@ -1,14 +1,21 @@
 # Integrating a round: picks, gates, push, unified
 
-Every push buys a paid review from each bot, so a PR gets one push per round with both commits. Never push the unified
-branch. Push only after every gate below passed in the worktree you push from.
+Every push buys a paid review from each bot, so a PR gets one push per round with both commits. The unified branch is
+pushed fast-forward only, never forced. Push only after the gates passed in the worktree you push from.
+
+`integrate.ts --run <dir> --pr <N> --round <R> [--part a] [--post]` does the round in this order, and a second run
+continues where the first one stopped: check the reply file, test, push the judged commit, post the summary and the
+replies, record (`<run>/rounds/<name>.json`). A reply file with a problem stops it before anything leaves the machine
+(exit 2); `--no-replies` pushes without posting. Gates on a normal push: the commit subjects and the tests of the PR's
+files, because the push hook runs the rest. The push uses HTTPS with the `gh` credential helper, since an SSH
+connection dies while a hook runs for minutes. Under `--no-push-hooks` it also runs Biome, lint-rules and the hook's
+guards. When HEAD moved after the push, the newer commits belong to the next round.
 
 ## Stacked PRs
 
-When one PR in the run is based on another's branch, push the parent first, then the child. The child's diff on
-GitHub then shows the parent's new commits until it is restacked; that is expected, and the restack belongs to merge
-prep (review-loop landing recipe: rebase the whole chain once, push each branch once), not to a review round. Say
-it in the report so nobody reads the child's grown diff as a mistake.
+When one PR of the run is based on another's branch, push the parent first. Merge the parent into the child at the
+start of the child's next round, so the child's workers see the parent's fixes; landing.md has the restack of merge
+prep. Until then the child's diff shows the parent's new commits: say so in the report.
 
 ## Worktree mode (the default when disk allows)
 
@@ -17,16 +24,16 @@ The worker committed on its worktree `W`, detached at the PR head.
 ```bash
 cd <W>
 # correction commit here (exact paths), then the gates:
-bun install --ignore-scripts && bun scripts/apply-patches.ts   # once per worktree; tsgo fails without the patches
+bun install --ignore-scripts && bun scripts/apply-patches.ts   # once per worktree; the typecheck fails without the patches
 bun scripts/test.ts <the PR's test paths>
-bunx tsgo --noEmit
+tsc-rs --noEmit -p tsconfig.json
 bunx biome check <changed files>
 bun scripts/ci/check-tool-commands.ts
 bash scripts/ci/placeholder-check.sh
 git push origin HEAD:refs/heads/<pr-branch>        # a rejected push: fetch, rebase onto origin/<pr-branch>, re-gate
 ```
 
-The hooks are the gates (Biome, tsgo, the subject rules, the personal-data probe): workers commit and the lead pushes
+The hooks are the gates (Biome, the typecheck, the subject rules, the personal-data probe): workers commit and the lead pushes
 WITH them. The one exception is a stuck syspolicyd (one core at 100%), when the first launch of any new executable
 hangs: a hook copy, a worktree's own `biome`, a fresh Swift test bundle. Prove it first with a brand-new two-line
 `#!/bin/sh` script that does not return (`newExecutablesStall()` in `versions.ts` does exactly that). Only then: run
@@ -69,13 +76,13 @@ resolved it: it goes into the report (#511's import line, 2026-10-14).
 
 ## After the push
 
-The worker's scope and reply disposition come from `scripts/policy.ts`, as rendered by `fill-brief.ts`.
-A deferred ordinary later-round Medium/Low item carries the supported reply verdict `"belongs-elsewhere"` and
-an explanation of the policy deferral: it stays in the summary, but `integrate.ts` posts it in a separate `--no-resolve` batch.
-Only acted-on items enter the resolving batch. Security findings and dedicated user reviews are always fixed.
+The worker's scope and reply disposition come from `scripts/policy.ts`, as rendered by `fill-brief.ts`. A later-round
+Medium or Low finding that waits carries the verdict `"deferred"` with its `reason`. The posting engine
+(`src/github/lib/round`) never resolves the thread of a person, a refusal or a deferral, and never answers a thread
+twice. Security findings and dedicated user reviews are always fixed.
 
-- `git log --oneline origin/<pr-branch>..HEAD` must be empty, and the push line names the old and new head.
-- Fetch new threads before you post anything (review-loop: `new-threads.ts`), because the bots answer the push.
-- The vault copy of the reply file names the PR-branch SHAs; render the summary with `--range <old>..<new>
-  --cwd <the PR worktree>`.
-- Remove the worktree (SKILL.md step 8).
+- `git log --oneline origin/<pr-branch>..HEAD` is empty, and the push line names the old and new head.
+- Read the threads again before you report: the bots answer the push (`round-ready.ts`).
+- A commit that was rewritten on the way (a pick onto the PR branch) goes into the reply file with
+  `--sha-map <old>=<new>`, and the summary range with `--range <old>..<new>`.
+- Remove the worktree (SKILL.md, cleanup).
