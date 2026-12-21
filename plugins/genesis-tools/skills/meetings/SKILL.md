@@ -43,6 +43,21 @@ Without a mode both read what is saved and what each command runs; `--clear` (`c
 `finish` print the mode they ran and where it came from. `finish` refuses a saved `legacy` or `guarded` mode with the
 command that changes it, because those modes publish only through `meetings polish build`.
 
+## Asking a language model
+
+The engine may ask a model who each voice is, from the words alone, through one door with saved settings:
+`tools meetings models show [meeting] [--project <name>] --json` or `await meetings.models.settings({ meeting })`. Each
+row has its value, the level it came from (`project`, `global`, `default`) and `choices` with a sentence each. Change one
+with `tools meetings models set <key> <value> [--project <name>]` (`--clear` removes it) or `await meetings.models.set(…)`.
+
+- The default is subscription accounts only. 🛑 Never set `models.access` to `all` unless the user asks for it: an API
+  account costs money for each call. When a call is refused, tell the user the reason; do not change the setting.
+- `models.runs server` is refused with `no-server`, because no server can be connected yet.
+- `tools meetings models calls <meeting>` lists what was asked, with the model, the tokens and the outcome, and
+  `tools meetings models call <meeting> <id>` prints one whole question and answer (REPL: `meetings.models.calls` and
+  `.call`). Read these first when a name from the words looks wrong. They hold the transcript: do not paste them into a
+  shared place.
+
 ## Two modes
 
 - **Three-pass, the default when an agent runs this skill.** The tool gathers the facts and judges nothing; the agent
