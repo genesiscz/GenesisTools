@@ -1,0 +1,1139 @@
+/**
+ * Imports by themselves. For a TypeScript or JavaScript file of the run: a name that the added text uses and nothing
+ * binds gets its import line, and an import binding that this run made unused goes away. The answer of "where from" is
+ * what the repository already does; when it does two things, the caller gets a warning and no import.
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, sep } from "node:path";
+import type * as TS from "typescript";
+import { dominantEol, identifierPattern } from "../internal";
+import { lineOf, toPosix } from "../move-imports-shared";
+import {
+    createResolver,
+    fileStyle,
+    type ImportStatement,
+    mergeNamed,
+    type NamedSpecifier,
+    parseImports,
+    placement,
+    type Resolver,
+    renderStatement,
+    runsAtLoadText,
+    selectTsReader,
+    type TsReader,
+} from "../move-imports-ts";
+import type { CheckInput, CheckNote, PlannedFile, PrewriteResult } from "./types";
+
+const CODE_FILE = /\.(?:[mc]?ts|tsx|jsx?|mjs)$/i;
+const DECLARATION_FILE = /\.d(?:\.[\w-]+)?\.[mc]?ts$/i;
+const TEST_FILE = /(?:\.(?:test|spec)\.[mc]?[jt]sx?$|[\\/]__tests__[\\/])/;
+const SEARCHED = [
+    ...["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].map((extension) => `*.${extension}`),
+    ":(exclude,glob)**/node_modules/**",
+];
+const MAX_NEIGHBOURS = 40;
+const SEARCH_TIMEOUT_MS = 10_000;
+const NOT_NAMES = new Set(
+    "arguments async await const default false globalThis null super this true undefined".split(" ")
+);
+/** Globals that neither the runtime nor a lib file declares at the top level. */
+const MODULE_GLOBALS = new Set(["__dirname", "__filename", "require", "module", "exports", "NodeJS", "JSX"]);
+
+type BindingKind = "named" | "default" | "namespace";
+
+/** One place the repository takes a name from. */
+interface Source {
+    /** Equal for two spellings of one module. */
+    module: string;
+    kind: BindingKind;
+    /** The module's file, when the specifier resolves to one. */
+    abs: string | null;
+    specifier: string;
+    typeOnly: boolean;
+}
+
+interface Missing {
+    name: string;
+    /** The first added line that uses it, in the content the ops leave. */
+    line: number;
+    typeOnly: boolean;
+}
+
+interface Analysis {
+    file: PlannedFile;
+    statements: ImportStatement[];
+    missing: Missing[];
+    /** Local names of imports that this run left without a use. */
+    unused: Set<string>;
+    /** Local names that are imported as a type and that this run started to use as a value. */
+    upgraded: Set<string>;
+}
+
+interface Addition {
+    name: string;
+    kind: BindingKind;
+    module: string;
+    specifier: string;
+    typeOnly: boolean;
+}
+
+/** One change of the text; `notes` are reported at the line the change lands on. */
+interface Edit {
+    start: number;
+    end: number;
+    text: string;
+    notes: string[];
+}
+
+interface Tools {
+    reader: TsReader;
+    resolver: Resolver;
+    /** The content each file of the run will have; it wins over the disk. */
+    planned: Map<string, string>;
+    warnings: CheckNote[];
+}
+
+const readSource = (tools: Tools, abs: string): string | null => {
+    const planned = tools.planned.get(abs);
+    if (planned !== undefined) {
+        return planned;
+    }
+
+    try {
+        return readFileSync(abs, "utf8");
+    } catch {
+        // git lists a deleted file until it is staged: it has nothing to say about a name.
+        return null;
+    }
+};
+
+const loaderOf = (file: string): "ts" | "tsx" | "jsx" => {
+    if (/\.tsx$/i.test(file)) {
+        return "tsx";
+    }
+
+    if (/\.[mc]?ts$/i.test(file)) {
+        return "ts";
+    }
+
+    // A .js file can hold JSX.
+    return "jsx";
+};
+
+const parses = (file: string, text: string): boolean => {
+    try {
+        new Bun.Transpiler({ loader: loaderOf(file) }).scan(text.replace(/^\uFEFF/, ""));
+        return true;
+    } catch {
+        // The answer is the point here: the caller turns a false into a warning.
+        return false;
+    }
+};
+
+/** The lines of `after` that `before` does not have as often, with their 1-based line numbers. */
+const addedLines = (before: string, after: string): { line: number; text: string }[] => {
+    const left = new Map<string, number>();
+    for (const text of before.split(/\r?\n/)) {
+        left.set(text, (left.get(text) ?? 0) + 1);
+    }
+
+    return after.split(/\r?\n/).flatMap((text, index) => {
+        const count = left.get(text) ?? 0;
+        if (count > 0) {
+            left.set(text, count - 1);
+            return [];
+        }
+
+        return [{ line: index + 1, text }];
+    });
+};
+
+const boundNames = (tools: Tools, text: string, file: string): { all: Set<string>; imported: Set<string> } => {
+    const imported = new Set<string>();
+    for (const statement of tools.reader.imports(text, file)) {
+        if (statement.keyword !== "import") {
+            continue;
+        }
+
+        for (const name of [statement.defaultName, statement.namespace]) {
+            if (name !== undefined) {
+                imported.add(name);
+            }
+        }
+
+        for (const entry of statement.named ?? []) {
+            imported.add(entry.local);
+        }
+    }
+
+    const equals = [...text.matchAll(/^[ \t]*(?:export[ \t]+)?import[ \t]+(?:type[ \t]+)?([\w$]+)[ \t]*=/gm)];
+    return {
+        imported,
+        all: new Set([
+            ...imported,
+            ...equals.map((match) => match[1]),
+            ...tools.reader.declarations(text, file).names.keys(),
+        ]),
+    };
+};
+
+let libraryNames: Set<string> | null | undefined;
+
+const readLibraryGlobals = (): Set<string> | null => {
+    const locatorFile = join(import.meta.dir, "..", "..", "..", "..", "lib", "locate-genesis-tools.ts");
+    if (!existsSync(locatorFile)) {
+        return null;
+    }
+
+    const locator = createRequire(import.meta.url)(
+        locatorFile
+    ) as typeof import("../../../../lib/locate-genesis-tools.ts");
+    const install = locator.locateGenesisTools();
+    if (install === null) {
+        return null;
+    }
+
+    // The package can be a shim whose lib files live elsewhere, so the compiler says where they are.
+    const compiler = locator.requireTypeScript(install) as typeof TS;
+    const lib = dirname(compiler.getDefaultLibFilePath({}));
+    const names = new Set<string>();
+    for (const name of existsSync(lib) ? readdirSync(lib) : []) {
+        if (!/^lib\..*\.d\.ts$/.test(name)) {
+            continue;
+        }
+
+        const declared = /^(?:declare )?(?:var|let|const|function|class|interface|type|namespace|enum) ([\w$]+)/gm;
+        for (const match of readFileSync(join(lib, name), "utf8").matchAll(declared)) {
+            names.add(match[1]);
+        }
+    }
+
+    return names.size === 0 ? null : names;
+};
+
+/** Every name the compiler's own lib files declare globally (`Record`, `HTMLElement`, `open`); null when unread. */
+const libraryGlobals = (): Set<string> | null => {
+    if (libraryNames === undefined) {
+        libraryNames = readLibraryGlobals();
+    }
+
+    return libraryNames;
+};
+
+const isGlobal = (name: string): boolean =>
+    MODULE_GLOBALS.has(name) || name in globalThis || libraryGlobals()?.has(name) === true;
+
+/**
+ * Whether `name` is used as a value. The reader hides a type reference behind a local `type` of the same name and
+ * keeps a value reference free, so a wrapper with that one declaration answers it.
+ */
+const usedAsValue = (tools: Tools, text: string, file: string, name: string): boolean => {
+    let body = text.replace(/^\uFEFF/, "");
+    for (const statement of tools.reader.imports(body, file).reverse()) {
+        const blank = body.slice(statement.start, statement.end).replace(/[^\n]/g, " ");
+        body = `${body.slice(0, statement.start)}${blank}${body.slice(statement.end)}`;
+    }
+
+    return tools.reader.uses(`namespace __fableReplace {\ntype ${name} = 0;\n${body}\n}`, file)(name);
+};
+
+const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
+    const { after, abs } = file;
+    const before = file.before ?? "";
+    if (!parses(abs, after)) {
+        tools.warnings.push({ file: file.file, text: "imports not checked: the new content does not parse" });
+        return null;
+    }
+
+    const statements = tools.reader.imports(after, abs);
+    const usesAfter = tools.reader.uses(after, abs);
+    const usesBefore = tools.reader.uses(before, abs);
+    const boundAfter = boundNames(tools, after, abs);
+    const boundBefore = boundNames(tools, before, abs);
+    const jsx = /\.[jt]sx$/i.test(abs);
+
+    // A CommonJS script takes no `import` line.
+    const commonJs =
+        /\.jsx?$/i.test(abs) && statements.length === 0 && /\brequire\s*\(|\bmodule\.exports\b/.test(after);
+    const missing = new Map<string, Missing>();
+    for (const added of commonJs ? [] : addedLines(before, after)) {
+        // `<div>` is an element, not a use of a binding called `div`.
+        const text = jsx ? added.text.replace(/<\/?[a-z][a-z0-9-]*(?=[\s/>]|$)/g, " ") : added.text;
+        for (const [name] of text.matchAll(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) {
+            if (missing.has(name) || NOT_NAMES.has(name) || boundAfter.all.has(name) || !usesAfter(name)) {
+                continue;
+            }
+
+            // Free and unbound before as well: it was not this run that brought it, and it can be an ambient name.
+            if ((usesBefore(name) && !boundBefore.all.has(name)) || isGlobal(name)) {
+                continue;
+            }
+
+            // The reader's scope of `infer X` is the node alone, so the branch that uses it looks free.
+            if (new RegExp(`\\binfer\\s+${identifierPattern(name)}`).test(after)) {
+                continue;
+            }
+
+            const typeOnly = /\.(?:[mc]?ts|tsx)$/i.test(abs) && !usedAsValue(tools, after, abs, name);
+            missing.set(name, { name, line: added.line, typeOnly });
+        }
+    }
+
+    const unused = new Set<string>();
+    const upgraded = new Set<string>();
+    const oldParses = file.before !== null && parses(abs, before);
+    if (file.before !== null && !oldParses && statements.length > 0) {
+        tools.warnings.push({
+            file: file.file,
+            text: "unused imports not checked: the old content does not parse",
+        });
+    }
+
+    if (oldParses) {
+        for (const statement of statements) {
+            if (statement.keyword !== "import") {
+                continue;
+            }
+
+            const typedNames = (statement.named ?? [])
+                .filter((entry) => statement.typeOnly || /^type\s/.test(entry.raw))
+                .map((entry) => entry.local);
+            if (statement.typeOnly) {
+                typedNames.push(...[statement.defaultName, statement.namespace].flatMap((name) => name ?? []));
+            }
+
+            for (const name of typedNames) {
+                if (usedAsValue(tools, after, abs, name) && !usedAsValue(tools, before, abs, name)) {
+                    upgraded.add(name);
+                }
+            }
+
+            const locals = [
+                ...(statement.named ?? []).map((entry) => entry.local),
+                ...[statement.defaultName, statement.namespace].flatMap((name) => name ?? []),
+            ];
+            for (const name of locals) {
+                const factory = jsx && (name === "React" || name === "h") && /<[A-Za-z>]/.test(after);
+                const documented = new RegExp(
+                    `(?:\\{@(?:link|see)|@(?:type|param|returns?|typedef|satisfies)\\s*\\{)[^}]*${identifierPattern(name)}`
+                ).test(after);
+                if (boundBefore.imported.has(name) && usesBefore(name) && !usesAfter(name) && !factory && !documented) {
+                    unused.add(name);
+                }
+            }
+        }
+    }
+
+    return { file, statements, missing: [...missing.values()], unused, upgraded };
+};
+
+/** The folder with the `.git` entry above `dir`, or null outside a repository. */
+const repositoryOf = (dir: string): string | null => {
+    for (let at = dir; ; at = dirname(at)) {
+        if (existsSync(join(at, ".git"))) {
+            return at;
+        }
+
+        if (dirname(at) === at) {
+            return null;
+        }
+    }
+};
+
+const neighbours = (tools: Tools, dir: string): string[] => {
+    const onDisk = existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [];
+    const planned = [...tools.planned.keys()].filter((abs) => dirname(abs) === dir);
+    return [...new Set([...onDisk, ...planned])].filter((abs) => CODE_FILE.test(abs));
+};
+
+/** The files that can know one of `names`, or the reason why the repository could not be searched. */
+const searchFiles = (
+    tools: Tools,
+    { root, dir, asked, names }: { root: string | null; dir: string; asked: string; names: string[] }
+): string[] | { failed: string } => {
+    if (root === null) {
+        return neighbours(tools, dir);
+    }
+
+    const result = spawnSync(
+        "git",
+        [
+            "grep",
+            "-l",
+            "-z",
+            "-I",
+            "-w",
+            "-F",
+            "--untracked",
+            ...names.flatMap((name) => ["-e", name]),
+            "--",
+            ...SEARCHED,
+        ],
+        {
+            cwd: root,
+            encoding: "utf8",
+            timeout: SEARCH_TIMEOUT_MS,
+            maxBuffer: 64 * 1024 * 1024,
+            env: { ...process.env },
+        }
+    );
+    if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
+        tools.warnings.push({ file: asked, text: "git was not found: only the same folder was searched for imports" });
+        return neighbours(tools, dir);
+    }
+
+    // 1 is "no line matched".
+    if (result.status !== 0 && result.status !== 1) {
+        const reason = result.error?.message ?? result.stderr.trim().split("\n")[0];
+        return { failed: `git grep: ${reason || "no exit code"}` };
+    }
+
+    const listed = result.stdout.split("\0").filter((name) => name.length > 0);
+    const planned = [...tools.planned.keys()].filter((abs) => abs.startsWith(`${root}${sep}`) && CODE_FILE.test(abs));
+    return [...new Set([...listed.map((name) => join(root, name)), ...planned])];
+};
+
+const moduleOf = (tools: Tools, from: string, specifier: string): { module: string; abs: string | null } | null => {
+    const resolved = tools.resolver.resolve(from, specifier);
+    if (resolved !== null) {
+        return { module: resolved.abs, abs: resolved.abs };
+    }
+
+    // A relative path that leads nowhere is a broken import, not a module.
+    return specifier.startsWith(".") ? null : { module: specifier.replace(/^node:/, ""), abs: null };
+};
+
+/** How other files of `files` import each name today. */
+const importersOf = (tools: Tools, files: string[], names: string[]): Map<string, (Source & { from: string })[]> => {
+    const found = new Map<string, (Source & { from: string })[]>();
+    const patterns = names.map((name) => ({
+        name,
+        pattern: new RegExp(
+            `\\bimport\\b[^'";]*?${identifierPattern(name)}[^'";]*?\\bfrom\\b\\s*(['"])[^'"\\n]+\\1`,
+            "g"
+        ),
+    }));
+    // A package statement that was real in one file counts in the next without a parse: a popular name is in
+    // thousands of files. A relative one is parsed each time, because a quoted copy would resolve from that file.
+    const read = new Map<string, ImportStatement>();
+    for (const from of files) {
+        const text = readSource(tools, from);
+        if (text === null) {
+            continue;
+        }
+
+        const matches = patterns.flatMap(({ name, pattern }) =>
+            text.includes(name) ? [...text.matchAll(pattern)].map((match) => ({ name, match })) : []
+        );
+        if (matches.length === 0) {
+            continue;
+        }
+
+        let statements = matches.flatMap(({ match }) => read.get(match[0]) ?? []);
+        if (statements.length !== matches.length) {
+            // Only the text up to the last candidate statement is parsed.
+            const end = Math.max(...matches.map(({ match }) => match.index + match[0].length));
+            const newline = text.indexOf("\n", end);
+            const head = newline === -1 ? text : text.slice(0, newline);
+            statements = parseImports(head).filter((statement) => statement.keyword === "import");
+            for (const statement of statements) {
+                const match = matches.find((candidate) => statement.text.startsWith(candidate.match[0]));
+                if (match !== undefined && !statement.specifier.startsWith(".")) {
+                    read.set(match.match[0], statement);
+                }
+            }
+        }
+
+        for (const name of new Set(matches.map((match) => match.name))) {
+            for (const statement of statements) {
+                const entry = statement.named?.find((named) => named.local === name && named.imported === name);
+                const kind: BindingKind | null =
+                    entry !== undefined
+                        ? "named"
+                        : statement.defaultName === name
+                          ? "default"
+                          : statement.namespace === name
+                            ? "namespace"
+                            : null;
+                const module = kind === null ? null : moduleOf(tools, from, statement.specifier);
+                if (kind === null || module === null) {
+                    continue;
+                }
+
+                const typeOnly = statement.typeOnly || (entry !== undefined && /^type\s/.test(entry.raw));
+                const source = { ...module, kind, specifier: statement.specifier, typeOnly, from };
+                found.set(name, [...(found.get(name) ?? []), source]);
+            }
+        }
+    }
+
+    return found;
+};
+
+/** The files of `files` that declare and export each name. */
+const exportersOf = (tools: Tools, files: string[], names: string[]): Map<string, Source[]> => {
+    const found = new Map<string, Source[]>();
+    for (const abs of files) {
+        const text = readSource(tools, abs);
+        if (text === null || !/\bexport\b/.test(text)) {
+            continue;
+        }
+
+        for (const name of names.filter((wanted) => text.includes(wanted))) {
+            const word = identifierPattern(name);
+            const asDefault = new RegExp(
+                `\\bexport\\s+default\\s+(?:(?:async\\s+)?(?:abstract\\s+)?(?:function\\*?|class)\\s+${word}|${word}\\s*;)`
+            ).test(text);
+            const mayBeNamed = new RegExp(
+                `\\bexport\\b[^\\n=(]*${word}|\\bexport\\s*(?:type\\s*)?\\{[^}]*${word}`
+            ).test(text);
+            if (!asDefault && !mayBeNamed) {
+                continue;
+            }
+
+            const declared = tools.reader.declarations(text, abs).names.get(name);
+            const renamed = new RegExp(`\\bexport\\s*(?:type\\s*)?\\{[^}]*${word}\\s+as\\b`).test(text);
+            if (!asDefault && (declared?.exported !== true || renamed)) {
+                continue;
+            }
+
+            const source: Source = {
+                module: abs,
+                abs,
+                specifier: "",
+                kind: asDefault ? "default" : "named",
+                typeOnly: declared?.typeOnly === true,
+            };
+            found.set(name, [...(found.get(name) ?? []), source]);
+        }
+    }
+
+    return found;
+};
+
+/** The extension relative imports of this file carry, `""` for none. */
+const writtenExtension = (statements: ImportStatement[]): string =>
+    statements
+        .filter((statement) => statement.specifier.startsWith("."))
+        .map((statement) => statement.specifier.match(/\.(?:[mc]?[jt]s|[jt]sx)$/)?.[0])
+        .find((extension) => extension !== undefined) ?? "";
+
+const relativeTo = (tools: Tools, target: Analysis, abs: string): string => {
+    const specifier = tools.resolver.specifierFor(target.file.abs, abs, {
+        kind: "relative",
+        ext: writtenExtension(target.statements),
+    });
+    return toPosix(specifier).replace(/^(\.{1,2}(?:\/.*)?)\/index$/, "$1");
+};
+
+/** The spelling this file uses for a module the repository knows: a package or alias as written, else relative. */
+const spellingFor = (tools: Tools, target: Analysis, sources: Source[]): string => {
+    const counts = new Map<string, number>();
+    for (const source of sources) {
+        const { specifier, abs } = source;
+        if (specifier === "" || specifier.startsWith(".")) {
+            continue;
+        }
+
+        if (abs === null || tools.resolver.resolve(target.file.abs, specifier)?.abs === abs) {
+            counts.set(specifier, (counts.get(specifier) ?? 0) + 1);
+        }
+    }
+
+    const best = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const abs = sources[0].abs;
+    return best ?? (abs === null ? sources[0].specifier : relativeTo(tools, target, abs));
+};
+
+const chooseSource = (
+    tools: Tools,
+    target: Analysis,
+    missing: Missing,
+    importers: (Source & { from: string })[],
+    exporters: Source[]
+): Addition | null => {
+    const own = target.file.abs;
+    // A package or alias spelling names what it resolves to from this file, not from the file that wrote it:
+    // another tsconfig can point the same words elsewhere.
+    const read = importers
+        .filter((source) => source.from !== own)
+        .map((source) => {
+            if (source.specifier.startsWith(".")) {
+                return { source, foreign: false };
+            }
+
+            const here = { ...source, ...moduleOf(tools, own, source.specifier) };
+            // An alias of another tsconfig: it named a file there and names nothing from this one.
+            const foreign = source.abs !== null && here.abs === null;
+            return { source: foreign ? source : here, foreign };
+        })
+        .filter(({ source }) => source.abs !== own);
+    const usable = read.filter(({ foreign }) => !foreign);
+    const fromElsewhere = (usable.length > 0 ? usable : read).map(({ source }) => source);
+    const declaring = exporters.filter(
+        (source) => source.abs !== own && (TEST_FILE.test(own) || !TEST_FILE.test(source.module))
+    );
+    const sources: Source[] = fromElsewhere.length > 0 ? fromElsewhere : declaring;
+    if (sources.length === 0) {
+        return null;
+    }
+
+    const modules = [...new Set(sources.map((source) => source.module))];
+    if (modules.length > 1) {
+        const names = modules.map((module) =>
+            JSON.stringify(
+                spellingFor(
+                    tools,
+                    target,
+                    sources.filter((source) => source.module === module)
+                )
+            )
+        );
+        const verb = fromElsewhere.length > 0 ? "is imported here from" : "is exported by";
+        tools.warnings.push({
+            file: target.file.file,
+            line: missing.line,
+            text: `${missing.name} ${verb} ${names.join(" and ")}: not imported, add the one you mean`,
+        });
+        return null;
+    }
+
+    const kinds = new Map<BindingKind, number>();
+    for (const source of sources) {
+        kinds.set(source.kind, (kinds.get(source.kind) ?? 0) + 1);
+    }
+
+    return {
+        name: missing.name,
+        kind: [...kinds].sort((a, b) => b[1] - a[1])[0][0],
+        module: modules[0],
+        specifier: spellingFor(tools, target, sources),
+        typeOnly: missing.typeOnly,
+    };
+};
+
+/** How a type is marked here: `import type {}`, `{ type X }`, or not at all. */
+type TypeMarker = "statement" | "inline" | null;
+
+const markerOf = (statements: ImportStatement[]): TypeMarker => {
+    if (statements.some((statement) => statement.typeOnly && statement.keyword === "import")) {
+        return "statement";
+    }
+
+    return statements.some((statement) => statement.named?.some((entry) => /^type\s/.test(entry.raw)))
+        ? "inline"
+        : null;
+};
+
+const typeMarker = (tools: Tools, target: Analysis): TypeMarker => {
+    const own = markerOf(target.statements);
+    if (own !== null) {
+        return own;
+    }
+
+    for (const abs of neighbours(tools, dirname(target.file.abs)).slice(0, MAX_NEIGHBOURS)) {
+        const text = abs === target.file.abs ? null : readSource(tools, abs);
+        const marker = text === null ? null : markerOf(parseImports(text));
+        if (marker !== null) {
+            return marker;
+        }
+    }
+
+    return null;
+};
+
+/** Whether importing `abs` does something besides giving names, itself or through what it imports. */
+const runsAtLoad = (tools: Tools, abs: string, seen = new Set<string>()): boolean => {
+    if (
+        seen.has(abs) ||
+        DECLARATION_FILE.test(abs) ||
+        !CODE_FILE.test(abs) ||
+        abs.includes(`${sep}node_modules${sep}`)
+    ) {
+        return false;
+    }
+
+    seen.add(abs);
+    const text = readSource(tools, abs) ?? "";
+    return (
+        runsAtLoadText(text) ||
+        parseImports(text).some((statement) => {
+            const next = statement.typeOnly ? null : tools.resolver.resolve(abs, statement.specifier);
+            return next !== null && runsAtLoad(tools, next.abs, seen);
+        })
+    );
+};
+
+const specifierEntry = (name: string, typed: boolean): NamedSpecifier => ({
+    raw: typed ? `type ${name}` : name,
+    imported: name,
+    local: name,
+});
+
+/** One statement as this run leaves it. */
+interface Draft {
+    statement: ImportStatement;
+    named: NamedSpecifier[] | undefined;
+    defaultName: string | undefined;
+    namespace: string | undefined;
+    typeOnly: boolean;
+    notes: string[];
+}
+
+const isEmpty = (draft: Draft): boolean =>
+    draft.defaultName === undefined && draft.namespace === undefined && (draft.named?.length ?? 0) === 0;
+
+const hasValue = (draft: Pick<ImportStatement, "typeOnly" | "defaultName" | "namespace" | "named">): boolean =>
+    !draft.typeOnly &&
+    (draft.defaultName !== undefined ||
+        draft.namespace !== undefined ||
+        (draft.named ?? []).some((entry) => !/^type\s/.test(entry.raw)));
+
+const trimStatement = (draft: Draft, target: Analysis): void => {
+    const gone: string[] = [];
+    const leaves = (name: string | undefined): boolean => {
+        if (name === undefined || !target.unused.has(name)) {
+            return false;
+        }
+
+        gone.push(name);
+        return true;
+    };
+
+    if (leaves(draft.defaultName)) {
+        draft.defaultName = undefined;
+    }
+
+    if (leaves(draft.namespace)) {
+        draft.namespace = undefined;
+    }
+
+    if (draft.named !== undefined) {
+        draft.named = draft.named.filter((entry) => !leaves(entry.local));
+    }
+
+    if (gone.length > 0) {
+        const quote = draft.statement.quote;
+        draft.notes.push(
+            `removed the unused import of ${gone.join(", ")} from ${quote}${draft.statement.specifier}${quote}`
+        );
+    }
+};
+
+const upgradeStatement = (draft: Draft, target: Analysis): void => {
+    const upgraded = (name: string | undefined): boolean => name !== undefined && target.upgraded.has(name);
+    const entries = draft.named ?? [];
+    const names = [draft.defaultName, draft.namespace, ...entries.map((entry) => entry.local)].filter(upgraded);
+    if (names.length === 0) {
+        return;
+    }
+
+    const wasTypeOnly = draft.typeOnly;
+    draft.typeOnly = false;
+    draft.named = draft.named?.map((entry) => {
+        if (upgraded(entry.local)) {
+            return { ...entry, raw: entry.raw.replace(/^type\s+/, "") };
+        }
+
+        // The others stay types, now marked one by one.
+        return wasTypeOnly && !/^type\s/.test(entry.raw) ? { ...entry, raw: `type ${entry.raw}` } : entry;
+    });
+    const quote = draft.statement.quote;
+    draft.notes.push(`made ${names.join(", ")} from ${quote}${draft.statement.specifier}${quote} a value import`);
+};
+
+/** Puts the addition into a statement that imports the same module already. */
+const joinStatement = (
+    tools: Tools,
+    target: Analysis,
+    drafts: Draft[],
+    addition: Addition,
+    marker: TypeMarker
+): boolean => {
+    if (addition.kind === "namespace") {
+        return false;
+    }
+
+    const candidates = drafts.filter(
+        (draft) =>
+            draft.statement.keyword === "import" &&
+            draft.statement.attributes === undefined &&
+            draft.namespace === undefined &&
+            moduleOf(tools, target.file.abs, draft.statement.specifier)?.module === addition.module &&
+            (addition.typeOnly || !draft.typeOnly) &&
+            (addition.kind === "named" || (draft.defaultName === undefined && !draft.typeOnly))
+    );
+    const draft = candidates.find((candidate) => candidate.typeOnly === addition.typeOnly) ?? candidates[0];
+    if (draft === undefined) {
+        return false;
+    }
+
+    if (addition.kind === "default") {
+        draft.defaultName = addition.name;
+    } else {
+        const typed = addition.typeOnly && !draft.typeOnly && marker !== null;
+        draft.named = mergeNamed(draft.named ?? [], [specifierEntry(addition.name, typed)]);
+    }
+
+    const quote = draft.statement.quote;
+    draft.notes.push(`added ${addition.name} to the import from ${quote}${draft.statement.specifier}${quote}`);
+    return true;
+};
+
+interface TextStyle {
+    quote: string;
+    semicolon: boolean;
+    width?: number;
+    indent: string;
+    trailingComma: boolean;
+}
+
+const styleOf = (target: Analysis): TextStyle => {
+    const { after, abs } = target.file;
+    const style = fileStyle(abs, after, target.statements);
+    if (target.statements.length > 0) {
+        return style;
+    }
+
+    const single = after.match(/'[^'\n]*'/g)?.length ?? 0;
+    const double = after.match(/"[^"\n]*"/g)?.length ?? 0;
+    return { ...style, quote: single > double ? "'" : '"', semicolon: after.trim() === "" || /;[ \t]*$/m.test(after) };
+};
+
+const layoutOf = (style: TextStyle, statement?: ImportStatement) => ({
+    quote: statement?.quote ?? style.quote,
+    semicolon: statement?.semicolon ?? style.semicolon,
+    multiline: style.width === undefined ? (statement?.multiline ?? false) : ("auto" as const),
+    ...(style.width === undefined ? {} : { width: style.width }),
+    indent: statement?.multiline ? statement.indent : style.indent,
+    trailingComma: statement?.multiline ? statement.trailingComma : style.trailingComma,
+});
+
+/** The new statements, one per module (a namespace import gets its own). */
+const newStatements = (
+    additions: Addition[],
+    style: TextStyle,
+    marker: TypeMarker
+): { specifier: string; text: string }[] => {
+    const groups = new Map<string, Addition[]>();
+    for (const addition of additions) {
+        const key = addition.kind === "namespace" ? `*${addition.name}` : addition.module;
+        groups.set(key, [...(groups.get(key) ?? []), addition]);
+    }
+
+    return [...groups.values()].map((group) => {
+        const typeOnly = marker === "statement" && group.every((addition) => addition.typeOnly);
+        const named = group
+            .filter((addition) => addition.kind === "named")
+            .map((addition) => specifierEntry(addition.name, addition.typeOnly && !typeOnly && marker !== null));
+        const head = {
+            keyword: "import",
+            typeOnly,
+            defaultName: group.find((addition) => addition.kind === "default")?.name,
+            namespace: group.find((addition) => addition.kind === "namespace")?.name,
+        };
+        const { specifier } = group[0];
+        const list = named.length === 0 ? undefined : mergeNamed([], named);
+        return { specifier, text: renderStatement(head, list, specifier, layoutOf(style)) };
+    });
+};
+
+const lineStartOf = (text: string, offset: number): number => text.lastIndexOf("\n", offset - 1) + 1;
+
+const lineEndOf = (text: string, offset: number): number => {
+    const newline = text.indexOf("\n", offset);
+    if (newline === -1) {
+        return text.length;
+    }
+
+    return text[newline - 1] === "\r" ? newline - 1 : newline;
+};
+
+/** Where a statement goes in front of another one: above the `//` lines that belong to that one. */
+const insertionBefore = (text: string, offset: number): number => {
+    let at = lineStartOf(text, offset);
+    while (at > 0) {
+        const previous = lineStartOf(text, at - 1);
+        const line = text
+            .slice(previous, at)
+            .replace(/^\uFEFF/, "")
+            .trim();
+        if (!line.startsWith("//") || line.includes("@ts-")) {
+            break;
+        }
+
+        at = previous;
+    }
+
+    return at === 0 && text.startsWith("\uFEFF") ? 1 : at;
+};
+
+/** Where the first import of a file goes: under a shebang, directives and a file comment that stands apart. */
+const topOf = (text: string): number => {
+    const head = /^\uFEFF?(?:#![^\n]*\n)?(?:[ \t]*(['"])use [\w ]+\1;?[ \t]*\r?\n)*/.exec(text)?.[0] ?? "";
+    const apart = /^(?:\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/|(?:\/\/[^\n]*\n)+)[ \t]*\r?\n(?:[ \t]*\r?\n)+)+/.exec(
+        text.slice(head.length)
+    );
+    const blank = /^(?:[ \t]*\r?\n)*/.exec(text.slice(head.length + (apart?.[0].length ?? 0)))?.[0] ?? "";
+    return head.length + (apart?.[0].length ?? 0) + blank.length;
+};
+
+const planFile = (tools: Tools, target: Analysis, additions: Addition[]): Edit[] => {
+    const { after } = target.file;
+    const eol = dominantEol(after);
+    const style = styleOf(target);
+    const marker = additions.some((addition) => addition.typeOnly) ? typeMarker(tools, target) : null;
+    const drafts: Draft[] = target.statements
+        .filter((statement) => statement.keyword === "import")
+        .map((statement) => ({
+            statement,
+            named: statement.named,
+            defaultName: statement.defaultName,
+            namespace: statement.namespace,
+            typeOnly: statement.typeOnly,
+            notes: [],
+        }));
+    for (const draft of drafts) {
+        trimStatement(draft, target);
+    }
+
+    const fresh = additions.filter((addition) => !joinStatement(tools, target, drafts, addition, marker));
+    const before = new Map<number, string[]>();
+    const behind = new Map<number, string[]>();
+    const top: string[] = [];
+    const statements = drafts.map((draft) => draft.statement);
+    const ordered = newStatements(fresh, style, marker).sort(
+        (a, b) =>
+            Number(a.specifier.startsWith(".")) - Number(b.specifier.startsWith(".")) ||
+            a.specifier.localeCompare(b.specifier)
+    );
+    for (const created of ordered) {
+        const where = placement({ statements }, { keyword: "import", specifier: created.specifier });
+        if (where.index === -1) {
+            top.push(created.text);
+            continue;
+        }
+
+        const bucket = where.before ? before : behind;
+        bucket.set(where.index, [...(bucket.get(where.index) ?? []), created.text]);
+    }
+
+    const added = (texts: string[]): string[] =>
+        texts.map((text) => `added ${text.replace(/\s*\n\s*/g, " ").replace(/;$/, "")}`);
+    const block = (texts: string[]): string => texts.join("\n").replaceAll("\n", eol);
+    const edits: Edit[] = [];
+    for (const [index, draft] of drafts.entries()) {
+        const { statement } = draft;
+        upgradeStatement(draft, target);
+        const changed = draft.notes.length > 0;
+        const above = before.get(index) ?? [];
+        const below = behind.get(index) ?? [];
+        let own: string[] | null = null;
+        if (changed) {
+            const abs = moduleOf(tools, target.file.abs, statement.specifier)?.abs ?? null;
+            const bare = `import ${statement.quote}${statement.specifier}${statement.quote}${statement.attributes === undefined ? "" : ` ${statement.attributes}`}${statement.semicolon ? ";" : ""}`;
+            const lostLoad = hasValue(statement) && !hasValue(draft) && abs !== null && runsAtLoad(tools, abs);
+            const rendered = isEmpty(draft)
+                ? []
+                : [
+                      renderStatement(
+                          { ...statement, ...draft, keyword: "import" },
+                          draft.named,
+                          statement.specifier,
+                          layoutOf(style, statement)
+                      ),
+                  ];
+            own = lostLoad ? [bare, ...rendered] : rendered;
+            if (lostLoad) {
+                draft.notes.push(`kept ${bare.replace(/;$/, "")}: the module runs code at load`);
+            }
+        }
+
+        if (own !== null && own.length === 0 && above.length + below.length === 0) {
+            const lead = after.slice(lineStartOf(after, statement.start), statement.start).replace(/^\uFEFF/, "");
+            const alone = lead === "" && after.slice(statement.end, lineEndOf(after, statement.end)).trim() === "";
+            const newline = after.indexOf("\n", statement.end);
+            edits.push({
+                start: statement.start,
+                end: alone && newline !== -1 ? newline + 1 : statement.end,
+                text: "",
+                notes: draft.notes,
+            });
+            continue;
+        }
+
+        if (own !== null && own.length === 0) {
+            // The statement goes and new ones come to the same place.
+            edits.push({
+                start: statement.start,
+                end: statement.end,
+                text: block([...above, ...below]),
+                notes: [...draft.notes, ...added([...above, ...below])],
+            });
+            continue;
+        }
+
+        if (own !== null) {
+            edits.push({ start: statement.start, end: statement.end, text: block(own), notes: draft.notes });
+        }
+
+        if (above.length > 0) {
+            const at = insertionBefore(after, statement.start);
+            edits.push({ start: at, end: at, text: `${block(above)}${eol}`, notes: added(above) });
+        }
+
+        if (below.length > 0) {
+            const at = lineEndOf(after, statement.end);
+            edits.push({ start: at, end: at, text: `${eol}${block(below)}`, notes: added(below) });
+        }
+    }
+
+    if (top.length > 0) {
+        const at = topOf(after);
+        const spaced = at === after.length ? eol : `${eol}${eol}`;
+        edits.push({ start: at, end: at, text: `${block(top)}${spaced}`, notes: added(top) });
+    }
+
+    return edits;
+};
+
+const applyEdits = (file: PlannedFile, edits: Edit[]): { content: string; changes: CheckNote[] } => {
+    const ordered = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+    let content = "";
+    let done = 0;
+    const notes: { offset: number; text: string }[] = [];
+    for (const edit of ordered) {
+        content += file.after.slice(done, edit.start);
+        notes.push(...edit.notes.map((text) => ({ offset: content.length, text })));
+        content += edit.text;
+        done = Math.max(done, edit.end);
+    }
+
+    content += file.after.slice(done);
+    // A removed first import leaves its blank line at the top of the file.
+    if (!/^\uFEFF?\r?\n/.test(file.after)) {
+        content = content.replace(/^(\uFEFF?)(?:\r?\n)+/, "$1");
+    }
+
+    return {
+        content,
+        changes: notes.map((note) => ({ file: file.file, line: lineOf(content, note.offset), text: note.text })),
+    };
+};
+
+export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => {
+    const result: PrewriteResult = { contents: new Map(), changes: [], warnings: [] };
+    const eligible = input.files.filter(
+        (file) => CODE_FILE.test(file.abs) && !DECLARATION_FILE.test(file.abs) && file.after !== file.before
+    );
+    if (eligible.length === 0) {
+        return result;
+    }
+
+    const { reader, fallback } = selectTsReader();
+    if (reader.kind !== "compiler") {
+        result.warnings.push({
+            file: eligible[0].file,
+            text: `imports not checked: ${fallback ?? "no TypeScript compiler reader"}`,
+        });
+        return result;
+    }
+
+    const planned = new Map(input.files.map((file) => [file.abs, file.after]));
+    const tools: Tools = {
+        reader,
+        resolver: createResolver(new Set(planned.keys())),
+        planned,
+        warnings: result.warnings,
+    };
+    const analyses = eligible.flatMap((file) => analyse(tools, file) ?? []);
+    // Without the global names, `Record` and a missing import look the same.
+    const wanting = analyses.find((analysis) => analysis.missing.length > 0);
+    if (wanting !== undefined && libraryGlobals() === null) {
+        result.warnings.push({
+            file: wanting.file.file,
+            text: "imports not added: the compiler's lib files were not found, so a global name cannot be told apart",
+        });
+        for (const analysis of analyses) {
+            analysis.missing = [];
+        }
+    }
+
+    // One search per repository for all the names together.
+    const places = new Map<string, { root: string | null; dir: string; asked: string; names: Set<string> }>();
+    const placeOf = (analysis: Analysis): { root: string | null; dir: string; key: string } => {
+        const dir = dirname(analysis.file.abs);
+        const root = repositoryOf(dir);
+        return { root, dir, key: root ?? dir };
+    };
+    for (const analysis of analyses) {
+        if (analysis.missing.length === 0) {
+            continue;
+        }
+
+        const { root, dir, key } = placeOf(analysis);
+        const place = places.get(key) ?? { root, dir, asked: analysis.file.file, names: new Set<string>() };
+        for (const { name } of analysis.missing) {
+            place.names.add(name);
+        }
+
+        places.set(key, place);
+    }
+
+    type Known =
+        | { failed: string }
+        | { importers: Map<string, (Source & { from: string })[]>; exporters: Map<string, Source[]> };
+    const knowledge = new Map(
+        [...places].map(([key, place]): [string, Known] => {
+            const names = [...place.names];
+            const files = searchFiles(tools, { ...place, names });
+            if (!Array.isArray(files)) {
+                return [key, files];
+            }
+
+            const importers = importersOf(tools, files, names);
+            const unimported = names.filter((name) => !importers.has(name));
+            return [key, { importers, exporters: exportersOf(tools, files, unimported) }];
+        })
+    );
+
+    for (const analysis of analyses) {
+        const known = analysis.missing.length === 0 ? undefined : knowledge.get(placeOf(analysis).key);
+        const additions: Addition[] = [];
+        if (known !== undefined && "failed" in known) {
+            const names = analysis.missing.map((missing) => missing.name).join(", ");
+            result.warnings.push({
+                file: analysis.file.file,
+                line: analysis.missing[0].line,
+                text: `${names} not imported: the repository was not searched (${known.failed})`,
+            });
+        } else if (known !== undefined) {
+            for (const missing of analysis.missing) {
+                const addition = chooseSource(
+                    tools,
+                    analysis,
+                    missing,
+                    known.importers.get(missing.name) ?? [],
+                    known.exporters.get(missing.name) ?? []
+                );
+                if (addition !== null) {
+                    additions.push(addition);
+                }
+            }
+        }
+
+        const edits = planFile(tools, analysis, additions);
+        if (edits.length === 0) {
+            continue;
+        }
+
+        const { content, changes } = applyEdits(analysis.file, edits);
+        result.contents.set(analysis.file.abs, content);
+        result.changes.push(...changes);
+    }
+
+    return result;
+};

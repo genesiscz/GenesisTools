@@ -981,7 +981,7 @@ const compareSpecifiers = (a: string, b: string): number => {
 const compareNames = (a: NamedSpecifier, b: NamedSpecifier): number => compareSpecifiers(a.imported, b.imported);
 
 /** Insert `entries` into `list` at their alphabetical places, leaving the existing order alone. */
-const mergeNamed = (list: NamedSpecifier[], entries: NamedSpecifier[]): NamedSpecifier[] => {
+export const mergeNamed = (list: NamedSpecifier[], entries: NamedSpecifier[]): NamedSpecifier[] => {
     const out = [...list];
     for (const entry of entries) {
         if (out.some((existing) => existing.local === entry.local)) {
@@ -1005,7 +1005,7 @@ interface Layout {
     trailingComma: boolean;
 }
 
-const renderStatement = (
+export const renderStatement = (
     head: {
         keyword: string;
         typeOnly: boolean;
@@ -1145,7 +1145,7 @@ const formatterFor = (dir: string): FormatterConfig | null => {
     return found;
 };
 
-const fileStyle = (abs: string, text: string, statements: ImportStatement[]): FileStyle => {
+export const fileStyle = (abs: string, text: string, statements: ImportStatement[]): FileStyle => {
     const sample = statements.find((statement) => statement.named !== undefined) ?? statements[0];
     const wrapped = statements.find((statement) => statement.multiline);
     const formatter = formatterFor(path.dirname(abs));
@@ -1165,9 +1165,9 @@ const moduleKey = (fileAbs: string, specifier: string, resolvedAbs: string | nul
     resolvedAbs ?? (isRelative(specifier) ? path.resolve(path.dirname(fileAbs), specifier) : specifier);
 
 /** Where a new statement goes: alphabetical by module path inside its group (relative or not). */
-const placement = (
-    plan: FilePlan,
-    addition: Addition
+export const placement = (
+    plan: Pick<FilePlan, "statements">,
+    addition: Pick<Addition, "keyword" | "specifier">
 ): { index: number; before: boolean } | { index: -1; before: true } => {
     const same = plan.statements
         .map((statement, index) => ({ statement, index }))
