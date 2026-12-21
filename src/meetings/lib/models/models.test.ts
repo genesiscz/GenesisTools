@@ -22,6 +22,7 @@ import { ComputeHost } from "../compute/jobs";
 import { openLedger } from "../compute/ledger";
 import { PendingStore } from "../compute/pending";
 import { nameVoicesProfile, nameVoicesWorker, type VoiceAsk } from "../compute/voice-naming";
+import { modelWitness } from "../engine/words/model";
 import { listModelCalls, MODEL_CALLS_FOLDER, readModelCall } from "./call-log";
 import { askModel, type ModelDoorDeps, modelRunners } from "./door";
 import { modelSettings, parseModelSettingKey, resolveModels, resolveWords, setModelSetting } from "./settings";
@@ -502,4 +503,42 @@ test("a server answers no-server today, and the same worker behind the exchange 
 
     // The host's receipt remembers the job without its text.
     expect(db.serialize().includes(Buffer.from("Alice"))).toBe(false);
+});
+
+test("the words witness asks once for the open voices only, and a refusal of the door is a note without names", async () => {
+    const words = {
+        language: "cs",
+        people: [
+            { name: "Alice", self: true },
+            { name: "Bob", self: false },
+        ],
+        lines: ["Bobe, vezmeš to?", "Vezmu.", "Dobře.", "Tak jo.", "A co dál?", "Uvidíme."].map((text, line) => ({
+            line,
+            voice: line === 1 ? "open-voice" : "agreed-voice",
+            side: "call" as const,
+            text,
+        })),
+    };
+    const { asked, deps } = fakeCall(() => ({
+        voices: [{ voice: "V2", person: "Bob", confidence: 0.9, lines: [0, 1] }],
+    }));
+    const reading = await modelWitness(deps).name(words, scope(), new Set(["open-voice"]));
+    expect(reading).toEqual({
+        names: [{ voice: "open-voice", person: "Bob", confidence: 0.9, reasons: [{ rule: "model", lines: [0, 1] }] }],
+        call: expect.any(String),
+    });
+    expect(asked).toHaveLength(1);
+    // Three lines around the open voice, and no line further away.
+    expect(asked[0]?.userPrompt).toContain("1 V2: Vezmu.");
+    expect(asked[0]?.userPrompt).toContain("4 V1: A co dál?");
+    expect(asked[0]?.userPrompt).not.toContain("Uvidíme");
+
+    expect((await modelWitness(deps).name(words, scope(), new Set())).names).toEqual([]);
+    expect(asked).toHaveLength(1);
+
+    await save("runs", "server", "shop");
+    const refused = await modelWitness(deps).name(words, scope(), new Set(["open-voice"]));
+    expect(refused.names).toEqual([]);
+    expect(refused.note).toStartWith("The model did not name the open voices.");
+    expect(asked).toHaveLength(1);
 });
