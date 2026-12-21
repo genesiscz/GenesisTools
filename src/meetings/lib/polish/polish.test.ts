@@ -531,6 +531,9 @@ describe("automatic commitments", () => {
         expect(actions("I will send the draft. Thanks.")).toMatchObject([{ citation: { line: 1 } }]);
         expect(actions("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([{ due: null }]);
         expect(actions("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([{ due: "2028-04-20" }]);
+        expect(actions("I will send the draft to Acme Inc. The audit is due by 2028-04-20.")).toMatchObject([
+            { due: null },
+        ]);
     });
 
     test.each([
@@ -539,6 +542,9 @@ describe("automatic commitments", () => {
         "I will send the draft, the notes etc. by 2028-04-20.",
         "I will send the draft as č. 5 by 2028-04-20.",
         "I will send the draft to Acme s.r.o. by 2028-04-20.",
+        "I will send the draft to Acme Inc. (London) by 2028-04-20.",
+        "We will review ticket no. B12 by 2028-04-20.",
+        "I will send the draft as č. B12 by 2028-04-20.",
     ])("an abbreviation does not end the commitment: %s", (text) => {
         expect(actions(text)).toMatchObject([{ due: "2028-04-20" }]);
     });

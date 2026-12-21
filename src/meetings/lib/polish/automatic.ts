@@ -198,8 +198,11 @@ function within(time: number | null, from: number, to: number): boolean {
 }
 
 function statements(text: string) {
-    // A title or an initial inside a commitment is not a sentence boundary.
-    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
+    // A title or an initial inside a commitment is not a sentence boundary. Another abbreviation can end a sentence,
+    // so it continues only into a parenthesis or a code with a digit ("Inc. (London)", "no. B12").
+    return text.split(
+        /(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)(?!(?<=(?:\b(?:Inc|Ltd|Corp|Co|LLC|GmbH|s\.r\.o|a\.s|etc|no)|(?<!\p{L})č)\.)\s+(?:\(|\p{Lu}+\d))\s+/u
+    );
 }
 
 // A provider turn can contain a question, a reply and a sign-off. Extract

@@ -582,6 +582,43 @@ describe("material question selection", () => {
         expect(questions[1]?.question).toBe(expected);
     });
 
+    test("a shared question that lost its last target ends its range at the targets still open", () => {
+        const { questions } = selectReviewQuestions(
+            [
+                ask(["i3"], 50, 10, 0),
+                {
+                    ...ask(["i1", "i3"], 10, 4, 0.5),
+                    toSec: 58,
+                    question: 'Who speaks under "Speaker" from 00:10 to 00:58 (2 ranges)?',
+                    clip: { fromSec: 10, toSec: 18 },
+                },
+            ],
+            items
+        );
+
+        expect(questions[1]).toMatchObject({
+            decides: ["i1"],
+            toSec: 18,
+            question: 'Who speaks under "Speaker" from 00:10 to 00:18?',
+            clip: { fromSec: 10, toSec: 18 },
+        });
+    });
+
+    test("a narrowed question left with only filler speech is deferred, not asked as consequential", () => {
+        const transcript = [
+            { speaker: "Speaker", startSec: 10, endSec: 18, text: "We agreed to ship the release on Friday." },
+            { speaker: "Speaker", startSec: 30, endSec: 38, text: "Yeah, okay." },
+        ];
+        const { questions, deferred } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), toSec: 38 }],
+            items,
+            { context: { transcript, points: [], listenBelow: 0.5 } }
+        );
+
+        expect(questions.map((question) => question.decides)).toEqual([["i1"]]);
+        expect(deferred).toEqual([{ reason: "low-consequence", targetIds: ["i2"] }]);
+    });
+
     test("a word question is asked when the voice budget is spent", () => {
         const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
 
