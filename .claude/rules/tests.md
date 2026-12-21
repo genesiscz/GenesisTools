@@ -19,7 +19,7 @@ This exists because inside a **git worktree** any `bunx` call creates a partial 
 
 **Which file left a process behind? Turn on the worker log** (off by default): `GENESIS_TOOLS_TEST_WORKER_LOG=1 bun run test`, then `bun scripts/test-worker-log.ts`. Each file records its `--parallel` worker and that worker's child processes at its start and end, and the report names the files that left processes alive and the later files that started with them. It exists because bun prints `killed N dangling process` at the LATER file, so a CI log blames the wrong one (`record.test.ts`, 2026-10-08, spawned nothing). On CI set the repository variable `TEST_WORKER_LOG=1`: the job summary gets the report and the log is in the uploaded artifact.
 
-🛑 **CI runs bun 1.4.2 (which has the hang fix); the repo still SUPPORTS 1.3.13, which is what developers run.** Those are different statements. A green CI run does not mean the hang is gone on your machine, and a 1.4-only API must not enter the codebase just because CI accepts it.
+🛑 **CI runs the bun that `.github/workflows/ci.yml` pins as `bun-version` (it has the hang fix); the repo still SUPPORTS 1.3.13, which is what developers run.** Those are different statements. A green CI run does not mean the hang is gone on your machine, and a 1.4-only API must not enter the codebase just because CI accepts it.
 
 **Tests must not use real account names.** Fixture handles, emails, and login ids in `*.test.ts` are invented (`work`, `personal`, `shop`, `side`, `work@shop`, `alice@example.com`). Never copy a live Claude/AI account name, email, or org from this machine into a test. A test that needs several distinct accounts uses those fixtures, not the real ones.
 
