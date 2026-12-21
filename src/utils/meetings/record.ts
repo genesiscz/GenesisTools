@@ -155,6 +155,18 @@ export type QuestionTopic = (typeof QUESTION_TOPICS)[number];
 export const QUESTION_GROUPS = ["rules", "spot-check", "long-stretch", "words"] as const;
 export type QuestionGroup = (typeof QUESTION_GROUPS)[number];
 
+/** What a person reads for a question of the two quality groups. The group's name is a rule name, never the text. */
+export const QUALITY_QUESTION_TEXT = {
+    "spot-check": "Who speaks in this line? It is a random check.",
+    "long-stretch": "Who speaks in this long passage?",
+} as const satisfies Partial<Record<QuestionGroup, string>>;
+
+/** Records written before 2026-12-22 hold the group's name in the text; it reads as the sentence above. */
+function plainQuestion(text: string): string {
+    const group = (["spot-check", "long-stretch"] as const).find((name) => text === `Who speaks in this ${name}?`);
+    return group ? QUALITY_QUESTION_TEXT[group] : text;
+}
+
 const itemIdSchema = z.string().regex(/^i\d+$/);
 
 /**
@@ -376,7 +388,7 @@ export const meetingItemSchema = z.discriminatedUnion("kind", [
         about: z.enum(QUESTION_TOPICS),
         fromSec: z.number(),
         toSec: z.number(),
-        question: z.string().min(1),
+        question: z.string().min(1).overwrite(plainQuestion),
         /** `words`: a repeated unknown word or its dictionary question, asked after every other group. */
         group: z.enum(QUESTION_GROUPS).optional(),
         /** The words in question (about a term or text), as the transcript shows them; marked until answered. */

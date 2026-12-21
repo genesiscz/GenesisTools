@@ -19,9 +19,9 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 
 ## Explicit local finish
 
-When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --intent <id> --json`
-or `await meetings.finish({ ref, intent })`. Generate one intent per logical request and repeat the same inputs after a lost
-response. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
+When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --json`
+or `await meetings.finish({ ref, intent })`. The command makes an intent when you give none, prints it, and returns it in
+the receipt; the REPL call takes yours. Repeat a lost call with the same inputs and `--intent <id>`. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
 If the receipt is partial, report its reasons and leave the unsupported claims open. On conflict, report the cause and preserve
 the previous output, including any hand edits.
 

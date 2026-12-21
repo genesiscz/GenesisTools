@@ -3,6 +3,7 @@ import { appliedLine, itemWhat } from "@app/meetings/lib/item-text";
 import { agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { plainIssues } from "@genesiscz/utils/cli/flag-issues";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -39,7 +40,7 @@ import pc from "picocolors";
 import { z } from "zod";
 import { planFindings } from "../lib/add-findings";
 import { decideResult, decisionOf, filteredNothing, reopenResult } from "../lib/decide";
-import { decisionActionSchema } from "../lib/decision-actions";
+import { type DecisionAction, decisionActionSchema } from "../lib/decision-actions";
 import { callerActor, planAgentReverts } from "../lib/decision-journal";
 import { describeMode } from "../lib/engine/modes/resolve";
 import { withJob } from "../lib/engine-jobs/gate";
@@ -1097,6 +1098,25 @@ async function transcript(
     }
 }
 
+/** `decide --action`: the parsed action, or one sentence that names the wrong field, its value and the allowed ones. */
+function decisionAction(text: string): DecisionAction {
+    let input: unknown;
+
+    try {
+        input = SafeJSON.parse(text, { strict: true });
+    } catch (error) {
+        throw new Error(`--action is not JSON: ${text}. Try {"kind":"confirm","items":["i1"]}.`, { cause: error });
+    }
+
+    const parsed = decisionActionSchema.safeParse(input);
+
+    if (!parsed.success) {
+        throw new Error(plainIssues({ error: parsed.error, input, within: "--action" }));
+    }
+
+    return parsed.data;
+}
+
 export function registerItemCommands(program: Command): void {
     program
         .command("decide")
@@ -1109,7 +1129,7 @@ export function registerItemCommands(program: Command): void {
         .action(
             async (meeting: string, options: { action: string; reason?: string; plan?: boolean; json?: boolean }) => {
                 try {
-                    const action = decisionActionSchema.parse(SafeJSON.parse(options.action, { strict: true }));
+                    const action = decisionAction(options.action);
                     const params = { meeting, action, ...(options.reason ? { reason: options.reason } : {}) };
                     const result = await withMeetingsClient(async (client) =>
                         options.plan

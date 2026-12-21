@@ -22,6 +22,7 @@ import {
     JOIN_PART_FILE,
     JOINED_RECORD_VERSION,
     MeetingStore,
+    meetingItemSchema,
     meetingRecordSchema,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -5379,6 +5380,56 @@ test("real suggestion JSON agrees with a separate reload and CLI decision", asyn
         await target.check(true);
     } finally {
         json.mockRestore();
+    }
+});
+
+test("finish makes its own intent, a refused value is one sentence, and a question shows no rule name", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        { title: "Wording", start: "2026-02-03T10:00:00Z", createdBy: "new" },
+        { command: "test", change: "fixture" }
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const dim = spyOn(ui, "dim").mockImplementation(() => {});
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const raw = spyOn(ui, "raw").mockImplementation(() => {});
+    const run = async (...argv: string[]) => {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: argv[0]! });
+        await program.parseAsync(argv, { from: "user" });
+    };
+    const receipt = (call: number) =>
+        meetingFinish.result.parse(SafeJSON.parse(String(output.mock.calls[call]![0]), { strict: true }));
+    try {
+        await run("finish", record.id, "--json");
+        const { intent } = receipt(0);
+        expect(dim.mock.calls.flat().join("\n")).toContain(`--intent ${intent}`);
+        await run("finish", record.id, "--intent", intent, "--json");
+        expect(receipt(1)).toEqual(receipt(0));
+
+        await run("finish", record.id, "--mode", "fast");
+        expect(String(human.mock.calls.at(-1)?.[0])).toBe('--mode is "fast", use one of automatic, three-pass.');
+        await run("decide", record.id, "--action", '{"kind":"name-label"}');
+        expect(String(human.mock.calls.at(-1)?.[0])).toStartWith(
+            '--action: "kind" is "name-label", use one of confirm, reject, respell,'
+        );
+        await run("decide", record.id, "--action", '{"kind":"assign","items":"i1"}', "--plan");
+        expect(String(human.mock.calls.at(-1)?.[0])).toContain('"person" is missing, it takes a string');
+        await run("decide", record.id, "--action", "{nope");
+        expect(String(human.mock.calls.at(-1)?.[0])).toStartWith("--action is not JSON: {nope.");
+
+        // A record written before 2026-12-22 holds the group's name in the text.
+        const old = { kind: "question", id: "i1", about: "speaker", fromSec: 0, toSec: 9, decides: [] };
+        const saved = { ...old, status: "suggested", rules: [], suggestedAt: record.start };
+        expect(meetingItemSchema.parse({ ...saved, question: "Who speaks in this long-stretch?" })).toMatchObject({
+            question: "Who speaks in this long passage?",
+        });
+    } finally {
+        output.mockRestore();
+        dim.mockRestore();
+        human.mockRestore();
+        raw.mockRestore();
+        process.exitCode = 0;
     }
 });
 

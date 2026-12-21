@@ -1,5 +1,5 @@
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, QUALITY_QUESTION_TEXT } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
@@ -146,7 +146,7 @@ export function addQualityQuestions(options: {
                 status: "suggested",
                 fromSec,
                 toSec,
-                question: "Who speaks in this " + group + "?",
+                question: QUALITY_QUESTION_TEXT[group],
                 group,
                 confidence,
                 priority: 1,
