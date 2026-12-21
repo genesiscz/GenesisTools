@@ -542,7 +542,7 @@ public final class SessionNativeLog: @unchecked Sendable {
 
     /// `claude-opus-5-5` → `opus`, the same family word the session list uses.
     public static func shortModel(_ model: String) -> String {
-        for family in ["fable", "opus", "sonnet", "haiku"] where model.contains(family) { return family }
+        for family in ["fable", "mythos", "opus", "sonnet", "haiku"] where model.contains(family) { return family }
         return model.hasPrefix("claude-") ? String(model.dropFirst(7)) : model
     }
 
