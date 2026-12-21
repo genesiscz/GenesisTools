@@ -41,9 +41,12 @@ import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import {
+    confirmedNames,
     DEFAULT_LISTEN_BELOW,
     DEFAULT_WORD_MIN_OCCURRENCES,
+    doubtsNamedPerson,
     groupSpeakerQuestions,
+    openQuestions,
     questionFor,
     refreshSpeakerQuestions,
     wordQuestions,
@@ -839,8 +842,13 @@ function buildSuggestions(
         }
     }
     const askedItems = policy.asked(record.items, taken, context);
-    const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
-    const candidates = taken
+    // A line with a confirmed name is asked again only when the voice says that this person is not the speaker.
+    const nameOf = confirmedNames(record.items);
+    const unnamed = taken.filter(
+        (item) => item.kind !== "speaker-range" || doubtsNamedPerson(item) || nameOf(item) === undefined
+    );
+    const voiceQuestions = groupSpeakerQuestions(unnamed, askedItems, context);
+    const candidates = unnamed
         .filter(
             (item) =>
                 !askedItems.has(item.id) &&
@@ -892,9 +900,7 @@ function buildSuggestions(
 
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
-    const open = record.items.filter(
-        (item) => item.kind === "question" && item.status === "suggested" && (item.group ?? "rules") === "rules"
-    ).length;
+    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
     const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
     const review = policy.schedule({
         voiceQuestions,

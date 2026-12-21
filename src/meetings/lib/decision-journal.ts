@@ -87,6 +87,7 @@ import {
     heardTimes,
     inputNeeded,
     NONE_OF_THESE,
+    namedSinceAskedReason,
     openQuestions,
     type QuestionItem,
     questionIdOf,
@@ -401,8 +402,15 @@ function pickItems(record: MeetingRecord, ids: string[], minConfidence?: number)
     return record.items.filter((item) => ids.includes(item.id));
 }
 
-/** The open question a reference names, or a skip that says why it is not one. */
-function openQuestion(record: MeetingRecord, ref: string): { question?: QuestionItem; skip?: DecisionSkip } {
+/**
+ * The open question a reference names, or a skip that says why it is not one. `replaces`: the caller changes an earlier
+ * answer to this question, so a name its lines got meanwhile does not close it.
+ */
+function openQuestion(
+    record: MeetingRecord,
+    ref: string,
+    options: { replaces?: boolean; name?: (name: string) => string } = {}
+): { question?: QuestionItem; skip?: DecisionSkip } {
     const id = itemIdOf(record, ref);
     const item = record.items.find((one) => one.id === id);
 
@@ -410,10 +418,16 @@ function openQuestion(record: MeetingRecord, ref: string): { question?: Question
         throw new Error(`${record.id} has no question ${ref} (${TOOL} items ${record.id} --kind question)`);
     }
 
-    const question = openQuestions(record).find((open) => open.id === id);
-    return question
-        ? { question }
-        : { skip: { id, reason: `${questionLabel(record, id)} is ${item.status} already`, needs: "nothing" } };
+    const named = options.replaces ? undefined : namedSinceAskedReason(record, item.id, options.name);
+    return item.status === "suggested" && !named
+        ? { question: item }
+        : {
+              skip: {
+                  id,
+                  reason: named ?? `${questionLabel(record, id)} is ${item.status} already`,
+                  needs: "nothing",
+              },
+          };
 }
 
 /** A confirm or a reject of items, the CLI's `confirm` and `reject`. */
@@ -969,7 +983,10 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 }
             }
 
-            const { question, skip } = openQuestion(record, action.question);
+            const { question, skip } = openQuestion(record, action.question, {
+                replaces: action.replaces !== undefined,
+                ...(context.prepared.name ? { name: context.prepared.name } : {}),
+            });
             if (!question) {
                 return {
                     history: { command: "listen", change: "" },

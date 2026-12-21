@@ -853,14 +853,100 @@ export function askedRank(question: NewQuestion): number {
     return typeof rank === "number" && Number.isFinite(rank) ? rank : questionRank(question);
 }
 
+/** Whether a question or a range doubts the person a line shows, so a confirmed name on that line does not settle it. */
+export function doubtsNamedPerson(item: Pick<MeetingItem, "evidence">): boolean {
+    return item.evidence?.reason === "not-the-seat-person";
+}
+
 /**
- * The open questions, the most valuable first, then in transcript order. The group `words` comes after every other
+ * The confirmed name of a range's lines: the latest confirmed range of the same label that covers them. Two lines of
+ * one label that start in the same second are told apart by their line address, when both ranges have one.
+ */
+export function confirmedNames(items: readonly MeetingItem[]) {
+    const byLabel = new Map<string, RangeItem[]>();
+
+    for (const item of items) {
+        if (item.kind === "speaker-range" && item.status === "confirmed" && item.speaker) {
+            byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item]);
+        }
+    }
+
+    const oneLine = (range: RangeItem) =>
+        range.fromSec === range.toSec && typeof range.evidence?.transcriptLine === "number"
+            ? range.evidence.transcriptLine
+            : undefined;
+    return (range: RangeItem): { speaker: string; decidedAt?: string } | undefined => {
+        const line = oneLine(range);
+        return (byLabel.get(range.label) ?? [])
+            .filter((named) => {
+                const other = oneLine(named);
+                return (
+                    named.fromSec <= range.fromSec &&
+                    named.toSec >= range.toSec &&
+                    (line === undefined || other === undefined || line === other)
+                );
+            })
+            .flatMap(({ speaker, decidedAt }) => (speaker ? [{ speaker, ...(decidedAt ? { decidedAt } : {}) }] : []))
+            .reduce<{ speaker: string; decidedAt?: string } | undefined>(
+                (latest, named) => (!latest || (named.decidedAt ?? "") > (latest.decidedAt ?? "") ? named : latest),
+                undefined
+            );
+    };
+}
+
+/**
+ * The names that settle an open speaker question without an answer: every line it decides got its confirmed name after
+ * the question was asked. Derived on each read and never stored, so an undo of a name brings the question back. A
+ * question that doubts the shown person stays, and so does one asked about a name that was confirmed already.
+ */
+export function namedSinceAsked(record: MeetingRecord): (question: QuestionItem) => string[] | undefined {
+    const ranges = new Map(record.items.flatMap((item) => (item.kind === "speaker-range" ? [[item.id, item]] : [])));
+    const nameOf = confirmedNames(record.items);
+    return (question) => {
+        // A replaced answer reopens its question with the earlier answer still on it: that answer gave the name.
+        if (
+            question.about !== "speaker" ||
+            question.status !== "suggested" ||
+            question.answer !== undefined ||
+            doubtsNamedPerson(question)
+        ) {
+            return undefined;
+        }
+
+        const targets = question.decides.flatMap((id) => ranges.get(id) ?? []);
+        const named = targets.flatMap((range) => {
+            const name = nameOf(range);
+            return name?.decidedAt && Date.parse(name.decidedAt) > Date.parse(question.suggestedAt)
+                ? [name.speaker]
+                : [];
+        });
+        return targets.length > 0 && named.length === targets.length ? [...new Set(named)] : undefined;
+    };
+}
+
+/** Why a question named by its id takes no answer although nobody answered it, or nothing when it takes one. */
+export function namedSinceAskedReason(
+    record: MeetingRecord,
+    id: string,
+    name: (stored: string) => string = (stored) => stored
+): string | undefined {
+    const question = record.items.find((item): item is QuestionItem => item.kind === "question" && item.id === id);
+    const names = question && namedSinceAsked(record)(question);
+    return names
+        ? `the lines of ${questionLabel(record, id)} already have a confirmed name: ${[...new Set(names.map(name))].join(", ")}`
+        : undefined;
+}
+
+/**
+ * The open questions, the most valuable first, then in transcript order. A question whose lines got a confirmed name
+ * since it was asked is left out (`namedSinceAsked`). The group `words` comes after every other
  * group, the most heard word first.
  */
 export function openQuestions(record: MeetingRecord): QuestionItem[] {
     const words = (item: QuestionItem) => (item.group === "words" ? 1 : 0);
+    const named = namedSinceAsked(record);
     return record.items
-        .filter((item): item is QuestionItem => item.kind === "question" && item.status === "suggested")
+        .filter((item): item is QuestionItem => item.kind === "question" && item.status === "suggested" && !named(item))
         .sort((a, b) => {
             const reviewA = reviewEvidenceOf(a);
             const reviewB = reviewEvidenceOf(b);

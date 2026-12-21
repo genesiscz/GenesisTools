@@ -21,6 +21,7 @@ import { screenTextChanges } from "./look-screen";
 import { itemMomentSpot } from "./moment";
 import { meetingTimeRangeSchema } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";
+import { openQuestions } from "./questions";
 import { inStretch, unlabeledStretches } from "./unlabeled";
 
 // A pairing finding carries its call line in evidence.transcriptLine and its measured microphone partner here.
@@ -224,6 +225,7 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
               ]
             : [];
     });
+    const open = new Set(openQuestions(record).map((question) => question.id));
     const attendance =
         presence
             ?.filter((stay) => stay.fromSec <= toSec && stay.toSec > fromSec && stay.toSec > stay.fromSec)
@@ -244,7 +246,7 @@ export async function lookMeeting(store: MeetingStore, input: z.input<typeof mee
         lines,
         attendance,
         items,
-        questions: items.filter((item) => item.kind === "question" && item.status === "suggested"),
+        questions: items.filter((item) => open.has(item.id)),
         ...(gaps.length > 0 ? { gaps } : {}),
         screen: inGap ? [] : await screenTextChanges({ folder: store.folder(record.id), timeline, ...window }),
     };

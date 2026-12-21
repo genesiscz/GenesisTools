@@ -6321,3 +6321,134 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         );
     });
 });
+
+describe("w_ze1rnjjm: a question whose lines got a confirmed name since it was asked", () => {
+    const asked = "2026-11-09T16:00:00.000Z";
+    const speakerQuestion = (id: string, extra: Record<string, unknown> = {}) =>
+        question(id, {
+            about: "speaker",
+            heard: undefined,
+            choices: ["Alice Example", "Bob Example"],
+            decides: ["i1", "i2"],
+            suggestedAt: asked,
+            ...extra,
+        });
+    const cli = { kind: "cli" } as const;
+    const setup = (extra: Record<string, unknown> = {}) =>
+        fixture([speakerRange("i1", 50), speakerRange("i2", 52), speakerQuestion("i3", extra)]);
+    const open = async (fx: Awaited<ReturnType<typeof setup>>) => {
+        const { openQuestions } = await import("./questions");
+        return openQuestions(fx.store.read(fx.meeting.id)!).map((item) => item.id);
+    };
+    const confirm = (fx: Awaited<ReturnType<typeof setup>>, items: string[], speaker = "Bob Example") =>
+        fx.journal.apply({ meeting: fx.meeting.id, actor: cli, action: { kind: "confirm", items, speaker } });
+
+    test("it is left out once every line is named, takes no answer, and an undo brings it back", async () => {
+        const fx = await setup();
+        await confirm(fx, ["i1"]);
+        expect(await open(fx)).toEqual(["i3"]);
+        const { entry } = await confirm(fx, ["i2"]);
+        expect(await open(fx)).toEqual([]);
+        const { reviewRows } = await import("./review-rows");
+        const rows = () => reviewRows(fx.store.read(fx.meeting.id)!, { minPriority: 0 }).rows.map((row) => row.id);
+        expect(rows()).not.toContain("i3");
+
+        const answer = await fx.journal.apply({
+            meeting: fx.meeting.id,
+            actor: cli,
+            action: { kind: "answer", question: "i3", answer: "Alice Example" },
+        });
+        expect(answer.skipped).toEqual([
+            { id: "i3", reason: "the lines of Q1 already have a confirmed name: Bob Example", needs: "nothing" },
+        ]);
+        expect(fx.item("i1")).toMatchObject({ speaker: "Bob Example" });
+        // Nothing is stored on the question.
+        expect(fx.item("i3")).toMatchObject({ status: "suggested" });
+
+        await fx.journal.revert({ meeting: fx.meeting.id, token: entry!.token, actor: cli });
+        expect(await open(fx)).toEqual(["i3"]);
+        expect(rows()).toContain("i3");
+    });
+
+    test("a confirmed range of the same label over the line names it; another label at that second does not", async () => {
+        const named = { status: "confirmed", decidedAt: now, speaker: "Bob Example" };
+        const wide = await fixture([
+            speakerRange("i1", 50),
+            speakerRange("i2", 40, { ...named, toSec: 60 }),
+            speakerQuestion("i3", { decides: ["i1"] }),
+        ]);
+        expect(await open(wide)).toEqual([]);
+        const overlap = await fixture([
+            speakerRange("i1", 50),
+            speakerRange("i2", 40, { ...named, toSec: 60, label: "Other" }),
+            speakerQuestion("i3", { decides: ["i1"] }),
+        ]);
+        expect(await open(overlap)).toEqual(["i3"]);
+    });
+
+    test("a doubt about the named person, a question asked after the name and one without lines stay open", async () => {
+        for (const extra of [
+            { evidence: { reason: "not-the-seat-person", seatPerson: "Bob Example" } },
+            { suggestedAt: "2026-11-09T19:00:00.000Z" },
+            { decides: [] },
+        ]) {
+            const fx = await setup(extra);
+            await confirm(fx, ["i1", "i2"]);
+            expect(await open(fx)).toEqual(["i3"]);
+        }
+    });
+
+    test("an answer can still be replaced after its lines were named", async () => {
+        const fx = await setup();
+        const answer = (text: string, replaces?: string) =>
+            fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: cli,
+                action: { kind: "answer", question: "i3", answer: text, ...(replaces ? { replaces } : {}) },
+            });
+        const first = await answer("Bob Example");
+        const second = await answer("Alice Example", first.entry!.token);
+        expect(second.skipped).toEqual([]);
+        expect(fx.item("i1")).toMatchObject({ speaker: "Alice Example", status: "confirmed" });
+    });
+
+    test("suggest asks no new question for a line with a confirmed name, except a doubt about that person", async () => {
+        const { suggestItems } = await import("./suggest");
+        const guess = { speaker: "Alice Example", confidence: 0.3, evidence: { reviewOnly: true } };
+        const run = (named: boolean, evidence: Record<string, unknown>) => {
+            const record = meetingRecord("2026-11-09_1700_x", {
+                participants: [
+                    { name: "Alice Example", from: ["hand"] },
+                    { name: "Bob Example", from: ["hand"] },
+                ],
+                items: [
+                    ...(named
+                        ? [speakerRange("i1", 50, { status: "confirmed", decidedAt: now, speaker: "Bob Example" })]
+                        : []),
+                    speakerRange("i2", 50, { ...guess, evidence }),
+                ],
+            });
+            return suggestItems({
+                record,
+                meeting: {
+                    sourceMeetingId: "fixture",
+                    title: "",
+                    start: now,
+                    folders: [],
+                    speakers: [],
+                    participants: record.participants,
+                    transcript: [{ startSec: 50, speaker: "Voice", text: "We will prepare the design document." }],
+                },
+                rules: [],
+                dictionary: { entries: [], abbrExpansion: "every" },
+                sourceWords: [],
+                minPriority: 0,
+                now,
+            }).flatMap((item) => (item.kind === "question" ? [item.decides] : []));
+        };
+        const doubt = { reason: "not-the-seat-person", seatPerson: "Bob Example", strangerStretch: 1 };
+        expect(run(false, { reviewOnly: true })).toEqual([["i2"]]);
+        expect(run(true, { reviewOnly: true })).toEqual([]);
+        expect(run(true, doubt)).toEqual([["i2"]]);
+    });
+});

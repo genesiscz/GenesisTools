@@ -1058,10 +1058,11 @@ describe("listen session", () => {
                     range("i8", "B", 12),
                     range("i9", "A", 10),
                     question("i10", { group: "long-stretch", decides: ["i8", "i9"], priority: 3 }),
+                    // First: once another question's answer names its line, it would be left out (namedSinceAsked).
                     question("i11", {
                         group: "spot-check",
                         decides: ["i8"],
-                        priority: 2,
+                        priority: 4,
                         evidence: { originalSpeaker: "Alice Example" },
                     }),
                     question("i12", {
@@ -1157,7 +1158,8 @@ describe("listen session", () => {
             const fx = await fixture([
                 range("i1", "A", 10),
                 range("i2", "B", 12),
-                question("i3", { decides: ["i1", "i2"] }),
+                // Asked after the names below, so only the known answers can settle it (namedSinceAsked).
+                question("i3", { decides: ["i1", "i2"], suggestedAt: "2099-01-01T00:00:00.000Z" }),
             ]);
             const journal = new DecisionJournal({ store: fx.store, ledger: () => {} });
             await journal.apply({

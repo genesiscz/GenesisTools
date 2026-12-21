@@ -63,6 +63,7 @@ import {
     type HeardContext,
     heardTimes,
     NONE_OF_THESE,
+    namedSinceAskedReason,
     openQuestions,
     type QuestionItem,
     questionIdOf,
@@ -1205,7 +1206,8 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         // A named question that is not open was not answered, so that exits 1; an empty round is no failure.
         opts.item
             ? fail(
-                  `${opts.item} is not an open question in ${meeting.id} (${TOOL} items ${meeting.id} --kind question)`
+                  (itemId && namedSinceAskedReason(meeting, itemId)) ??
+                      `${opts.item} is not an open question in ${meeting.id} (${TOOL} items ${meeting.id} --kind question)`
               )
             : ui.info(`No open questions in ${meeting.id}. Suggest some: ${TOOL} suggest ${meeting.id}`);
         return;

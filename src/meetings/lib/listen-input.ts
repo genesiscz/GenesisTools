@@ -1,7 +1,7 @@
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { prepareFindings } from "./add-findings";
 import { type Finding, findingsFileSchema } from "./findings";
-import { openQuestions, questionIdOf } from "./questions";
+import { namedSinceAskedReason, openQuestions, questionIdOf } from "./questions";
 
 /** Ad-hoc questions use the same validation and persisted shape as items add. */
 export function listenQuestionFindings(value: unknown): Finding[] {
@@ -20,7 +20,8 @@ export function selectedQuestionIds(record: MeetingRecord, refs: readonly string
             refs.map((ref) => {
                 const id = questionIdOf(record, ref.trim());
                 if (!id || !open.has(id)) {
-                    throw new Error(`${ref} is not an open question in ${record.id}`);
+                    const named = id && namedSinceAskedReason(record, id);
+                    throw new Error(`${ref} is not an open question in ${record.id}${named ? `: ${named}` : ""}`);
                 }
                 return id;
             })

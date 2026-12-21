@@ -21,6 +21,7 @@ import {
     inputNeeded,
     itemsNamed,
     NONE_OF_THESE,
+    namedSinceAsked,
     type QuestionItem,
     questionLabel,
     questionView,
@@ -1071,7 +1072,9 @@ export function reviewRows(
         item.kind === "question" &&
         item.status === "suggested" &&
         (item.priority ?? options.minPriority) < options.minPriority;
-    const shown = record.items.filter((item) => options.lowPriority === "show" || !low(item));
+    const named = namedSinceAsked(record);
+    const items = record.items.filter((item) => item.kind !== "question" || !named(item));
+    const shown = items.filter((item) => options.lowPriority === "show" || !low(item));
     return {
         meeting: record.id,
         rows: [...shown].sort(rowOrder).map((item) =>
@@ -1082,7 +1085,7 @@ export function reviewRows(
             })
         ),
         hidden: {
-            lowPriority: options.lowPriority === "show" ? 0 : record.items.filter(low).length,
+            lowPriority: options.lowPriority === "show" ? 0 : items.filter(low).length,
             minPriority: options.minPriority,
         },
     };
