@@ -52,6 +52,26 @@ function connected(displays: DisplayInfo[], displayId: number): DisplayInfo {
 }
 
 /**
+ * A listing that keeps the answer of the newest-started call. `displays.list` skips the mutation queue, so a listing
+ * can answer after one that started later, and its older displays must not replace the newer ones.
+ */
+function newestListing(keep: (displays: DisplayInfo[]) => void): (recorder: FrameRecorder) => Promise<DisplayInfo[]> {
+    let started = 0;
+    let kept = 0;
+    return async (recorder) => {
+        const sequence = ++started;
+        const displays = await recorder.displays();
+
+        if (sequence > kept) {
+            kept = sequence;
+            keep(displays);
+        }
+
+        return displays;
+    };
+}
+
+/**
  * The meetings recorder's displays: the policy (`all`, `main`, `follow-focus`, an index) or the ids chosen over the
  * socket, read against the connected displays for each piece. A display that is missing falls back to the main one,
  * and `note` says so. An added display joins the running piece, a removed one ends only its own capture.
@@ -65,6 +85,9 @@ export class PolicyDisplays implements DisplayChoice {
      * read, so a display that `add` or `switchTo` accepted is in it.
      */
     private lastDisplays?: DisplayInfo[];
+    private readonly listed = newestListing((displays) => {
+        this.lastDisplays = displays;
+    });
 
     constructor(
         public policy: DisplayMode,
@@ -127,13 +150,6 @@ export class PolicyDisplays implements DisplayChoice {
             log.warn({ error }, "the display list did not answer; the piece records the displays of the last list");
             return this.lastDisplays;
         }
-    }
-
-    /** The connected displays, kept as the last list that answered. */
-    private async listed(recorder: FrameRecorder): Promise<DisplayInfo[]> {
-        const displays = await recorder.displays();
-        this.lastDisplays = displays;
-        return displays;
     }
 
     async list(recording: DisplayHost): Promise<DisplayEntry[]> {
@@ -252,6 +268,9 @@ export class ChosenDisplays implements DisplayChoice {
     known: DisplayInfo[] = [];
     /** `follow-focus` was chosen: the one capture follows the focused display, starting on the main one. */
     followFocus = false;
+    private readonly listed = newestListing((displays) => {
+        this.known = displays;
+    });
 
     /**
      * The ids a mode or a list means for the known displays. More than one is refused when the recorder records one
@@ -296,8 +315,8 @@ export class ChosenDisplays implements DisplayChoice {
     }
 
     async list(recording: DisplayHost): Promise<DisplayEntry[]> {
-        this.known = await recording.recorder.displays();
-        return this.known.map((display) => ({ ...display, recorded: this.chosen.includes(display.id) }));
+        const displays = await this.listed(recording.recorder);
+        return displays.map((display) => ({ ...display, recorded: this.chosen.includes(display.id) }));
     }
 
     async add(recording: DisplayHost, displayId: number): Promise<DisplaySelection> {

@@ -41,6 +41,7 @@ import {
     type StopAnswer,
 } from "./control";
 import { DisplayBook } from "./display-book";
+import { ChosenDisplays, type DisplayHost, PolicyDisplays } from "./display-choice";
 import { outputScaleFor, parseDisplayList } from "./displays";
 import { FrameOutput, type OcrRow, ocrSinkFor, SidecarOcrSink, sipsJpegWithin } from "./frame-output";
 import { readRecordingManifest, renameRecording } from "./library";
@@ -70,9 +71,9 @@ import {
     parseNativeTrack,
 } from "./native";
 import { blockInFrame, changedAreas, mergeAreaRead, planRead } from "./ocr-region";
-import { peekabooCaptureError } from "./peekaboo";
+import { PeekabooFrameRecorder, peekabooCaptureError } from "./peekaboo";
 import { type ScreenRect, type UnrecordableReason, unrecordableReason, type WindowFacts } from "./recordable-window";
-import type { SessionCapture } from "./session";
+import { PieceCaptures, type SessionCapture } from "./session";
 import { LibraryRecording, startRecording } from "./start";
 import {
     type CaptureBlocker,
@@ -139,6 +140,55 @@ describe("displays", () => {
             [1, 0, true],
             [4, 1, false],
         ]);
+    });
+
+    test("a listing that answers after a later one does not replace the displays that one kept", async () => {
+        const [builtIn, external] = parseDisplayList(axScreens);
+        const answers: Array<PromiseWithResolvers<DisplayInfo[]>> = [];
+        class SlowListing extends PeekabooFrameRecorder {
+            override displays(): Promise<DisplayInfo[]> {
+                const answer = Promise.withResolvers<DisplayInfo[]>();
+                answers.push(answer);
+                return answer.promise;
+            }
+        }
+        const recorder = new SlowListing();
+        const host: DisplayHost = {
+            recorder,
+            displayBook: new DisplayBook(),
+            captures: new PieceCaptures({
+                pieceDir: "unused",
+                capture: () => Promise.reject(new Error("no capture in this test")),
+                request: () => {
+                    throw new Error("no capture in this test");
+                },
+                audio: () => undefined,
+                audioOwnership: "single",
+                hooks: {},
+            }),
+            paused: false,
+            emit: () => {},
+            update: () => {},
+            refuseWhileStopping: () => {},
+            switchLive: async () => "none",
+        };
+        const chosen = new ChosenDisplays();
+        const policy = new PolicyDisplays("main", { note: () => {} });
+        policy.chosen = [external!.id];
+
+        for (const choice of [chosen, policy]) {
+            const older = choice.list(host);
+            const newer = choice.list(host);
+            answers.at(-1)?.resolve([builtIn!, external!]);
+            await newer;
+            answers.at(-2)?.resolve([builtIn!]);
+            await older;
+        }
+
+        expect(chosen.known.map((display) => display.id)).toEqual([builtIn!.id, external!.id]);
+        const targets = policy.targets(host);
+        answers.at(-1)?.reject(new CaptureError("unavailable", "the listing did not answer"));
+        expect((await targets).map((target) => target.displayId)).toEqual([external!.id]);
     });
 
     test("the output scale keeps the long side within the cap and never above the display's own", () => {

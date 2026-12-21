@@ -9,7 +9,8 @@ import Foundation
 /// after 1.2 s). The repair copies the samples unchanged (no decode, no encode) through AVAssetWriter with each
 /// keyframe's NAL type attached, which writes the group, and swaps the file in place: about 3 s for 150 s of 1320×2868.
 /// It swaps only a movie whose tracks are all video or audio, so no subtitle, chapter or timecode track is lost, and the
-/// copy keeps the movie's and each track's metadata.
+/// copy keeps the movie's and each track's metadata, each audio track's volume, which tracks are enabled and which are
+/// alternatives of each other.
 enum OpenGOPRepair {
     private actor Gate {
         var checked: [String: Task<Bool, Never>] = [:]
@@ -174,25 +175,38 @@ enum OpenGOPRepair {
     }
 
     /// Every video and audio track's samples as they are, each video keyframe marked with its NAL type, with the movie's
-    /// and each track's metadata.
+    /// and each track's metadata, the audio volumes, the enabled states and the alternate track groups. A group the writer
+    /// refuses fails the rewrite, so the original stays.
     static func rewrite(asset: AVURLAsset, to url: URL, type: AVFileType) async throws {
         let reader = try AVAssetReader(asset: asset)
         let writer = try AVAssetWriter(outputURL: url, fileType: type)
         writer.metadata = try await asset.load(.metadata)
         var pairs: [(AVAssetReaderTrackOutput, AVAssetWriterInput, Bool)] = []
+        var copies: [CMPersistentTrackID: AVAssetWriterInput] = [:]
         for track in try await asset.loadTracks(withMediaType: .video) + asset.loadTracks(withMediaType: .audio) {
             let (formats, transform, language, metadata) = try await track.load(.formatDescriptions, .preferredTransform, .languageCode, .metadata)
+            let (enabled, volume) = try await track.load(.isEnabled, .preferredVolume)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
             let input = AVAssetWriterInput(mediaType: track.mediaType, outputSettings: nil, sourceFormatHint: formats.first)
             input.expectsMediaDataInRealTime = false
             input.transform = transform
             input.metadata = metadata
+            input.marksOutputTrackAsEnabled = enabled
+            if track.mediaType == .audio { input.preferredVolume = volume }
             if let language { input.languageCode = language }
             guard reader.canAdd(output), writer.canAdd(input) else { throw CocoaError(.fileWriteUnknown) }
             reader.add(output)
             writer.add(input)
             pairs.append((output, input, track.mediaType == .video))
+            copies[track.trackID] = input
+        }
+        for group in try await asset.load(.trackGroups) {
+            let members = group.trackIDs.compactMap { copies[$0.int32Value] }
+            guard members.count > 1 else { continue }
+            let alternates = AVAssetWriterInputGroup(inputs: members, defaultInput: members.first { $0.marksOutputTrackAsEnabled })
+            guard writer.canAdd(alternates) else { throw CocoaError(.fileWriteUnknown) }
+            writer.add(alternates)
         }
         guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
