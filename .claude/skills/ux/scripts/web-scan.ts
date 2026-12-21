@@ -15,8 +15,10 @@ const CHECKS: Check[] = [
     {
         pass: "Names and words",
         name: "raw-id",
-        pattern: /\{[\w.?]*\b(sessionId|workerId|agentId|threadId|session\.id|worker)\}/,
+        pattern: /(?<!\b(?:who|key|data-[\w-]+)=)\{[\w.?]*\b(sessionId|workerId|agentId|threadId|session\.id|worker)\}/,
         hint: "an id or a worker string drawn as it is: a name comes first, the id sits behind a copy control",
+        unless: /<CopyButton/,
+        near: 0,
     },
     {
         pass: "Names and words",

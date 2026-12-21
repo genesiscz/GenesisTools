@@ -137,3 +137,92 @@ describe("Swift audit scanner candidates", () => {
         expect(candidates).not.toContain("Texts.swift:11");
     });
 });
+
+/** The report's block of one check: from its name to the next check, pass or fact. */
+function blockOf(output: string, check: string): string {
+    return output.split(`- ${check} [`)[1]?.split(/\n(?:- |## )/)[0] ?? "";
+}
+
+function scanFolder(script: string, files: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "ux-scan-"));
+    for (const [name, text] of Object.entries(files)) {
+        writeFileSync(join(root, name), text);
+    }
+
+    const result = Bun.spawnSync([process.execPath, new URL(script, import.meta.url).pathname, root], {
+        env: process.env,
+    });
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString();
+}
+
+describe("Report of a scan", () => {
+    it("names the checks without a candidate on one line, so the candidates stay in view", () => {
+        const output = scanFolder("./ux-scan.ts", { "View.swift": "Text(name).onTapGesture { open() }\n" });
+        expect(output).toContain("- tap-gesture [1]:");
+        expect(output).toMatch(/^- no candidates: .*\bbare-button\b.*\bdrop-target\b/m);
+        expect(output).not.toContain("[0]");
+    });
+});
+
+describe("Swift candidates for answers and cut words", () => {
+    it("lists state set from an awaited answer, unless something is compared near it", () => {
+        const output = scanFolder("./ux-scan.ts", {
+            "Loose.swift": "func load() async {\n    rows = try? await client.fetch(query)\n}\n",
+            "Later.swift":
+                "func load() async {\n    let answer = await client.fetch(query)\n    rows = answer.rows\n}\n",
+            "Local.swift": "func load() async {\n    let answer = await client.fetch(query)\n    show(answer)\n}\n",
+            "Guarded.swift": [
+                "func load() async {",
+                "    let mine = nextGeneration()",
+                "    fetched = try? await client.fetch(query)",
+                "    guard mine == generation else { return }",
+                "}",
+            ].join("\n"),
+            "Ignored.swift": "func send() async {\n    _ = try? await client.post(text)\n}\n",
+        });
+        const found = blockOf(output, "late-answer");
+        expect(found).toContain("Loose.swift:2");
+        expect(found).toContain("Later.swift:2");
+        expect(found).not.toContain("Local.swift");
+        expect(found).not.toContain("Guarded.swift");
+        expect(found).not.toContain("Ignored.swift");
+    });
+
+    it("lists one-line text with no way to its full words", () => {
+        const output = scanFolder("./ux-scan.ts", {
+            "Cut.swift": "Text(status)\n    .lineLimit(1)\n",
+            "Whole.swift": "Text(status)\n    .lineLimit(1)\n    .instantTooltip(status)\n",
+        });
+        const found = blockOf(output, "cut-text");
+        expect(found).toContain("Cut.swift (1): lines 2");
+        expect(found).not.toContain("Whole.swift");
+    });
+
+    it("lists an error described in the machine's words", () => {
+        const output = scanFolder("./ux-scan.ts", {
+            "Model.swift": "lastError = String(describing: error)\nnote = failure.errorDescription\n",
+        });
+        const found = blockOf(output, "raw-error-text");
+        expect(found).toContain("Model.swift:1");
+        expect(found).toContain("Model.swift:2");
+    });
+});
+
+describe("Web candidates for raw ids", () => {
+    it("leaves out an id handed to the name component, a copy control, a key or a data attribute", () => {
+        const output = scanFolder("./web-scan.ts", {
+            "Row.tsx": [
+                "<WorkerName who={item.worker} link />",
+                '<CopyButton text={row.sessionId} label="Copy the session id" />',
+                "<div data-session={row.sessionId} />",
+                "<span>{row.sessionId}</span>",
+                "<li key={row.sessionId}>{row.sessionId}</li>",
+            ].join("\n"),
+        });
+        const found = blockOf(output, "raw-id");
+        expect(found).toStartWith("2]");
+        expect(found).toContain("Row.tsx:4");
+        expect(found).toContain("Row.tsx:5");
+    });
+});

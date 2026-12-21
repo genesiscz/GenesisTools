@@ -159,11 +159,26 @@ export function scan(set: ScanSet, files: string[], max: number): string {
 
     const out: string[] = [`# ${set.title}: ${files.length} ${source.name} files (candidates, not findings)`, ""];
     let pass = "";
+    let empty: string[] = [];
+    // A check with no hit still has to be named (the audit reports its coverage), but not with its hint.
+    const nameEmpty = (): void => {
+        if (empty.length > 0) {
+            out.push(`- no candidates: ${empty.join(", ")}`);
+            empty = [];
+        }
+    };
+
     for (const check of set.checks) {
         const list = hits.get(check) ?? [];
         if (check.pass !== pass) {
+            nameEmpty();
             pass = check.pass;
             out.push(`## ${pass}`);
+        }
+
+        if (list.length === 0) {
+            empty.push(check.name);
+            continue;
         }
 
         out.push(`- ${check.name} [${list.length}]: ${check.hint}`);
@@ -192,6 +207,7 @@ export function scan(set: ScanSet, files: string[], max: number): string {
         }
     }
 
+    nameEmpty();
     out.push("", "## Facts over these files");
     for (const fact of set.counts) {
         const count = counts.get(fact.name) ?? 0;

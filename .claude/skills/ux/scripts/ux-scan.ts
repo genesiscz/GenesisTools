@@ -117,8 +117,17 @@ const CHECKS: Check[] = [
         pass: "Feedback and errors",
         name: "raw-error-text",
         pattern:
-            /Text\([^)]*\b(error|stderr|detail|failure|reason)\b|localizedDescription|stderr|\.suffix\(\d{3}\)|"\\\((error|failure)\)"/,
+            /Text\([^)]*\b(error|stderr|detail|failure|reason)\b|localizedDescription|\berrorDescription\b|String\(describing: \w*[eE]rror\)|stderr|\.suffix\(\d{3}\)|"\\\((error|failure)\)"/,
         hint: "machine words on screen? one sentence plus Retry, raw text behind Details",
+    },
+    {
+        pass: "Feedback and errors",
+        name: "late-answer",
+        pattern: /^\s*(let \w+(: [^=]+)?|(self\??\.)?(?!_\s)\w+)\s*=\s*\(?(try[?!]?\s+)?await\b/,
+        hint: "state set from an awaited answer: can an older call land after a newer one, a newer pick or typed text?",
+        unless: /[gG]eneration|[tT]oken|[rR]evision|[sS]equence|[eE]poch|isCancelled|guard .*==/,
+        with: /^\s*(self\??\.)?(?!let\b|var\b|return\b)\w+\s*=\s*[^=\s]/m,
+        near: 8,
     },
     {
         pass: "Feedback and errors",
@@ -261,6 +270,15 @@ const CHECKS: Check[] = [
         hint: "text in a fixed height: a line limit, or does a long title wrap or clip?",
         unless: /lineLimit/,
         near: 4,
+    },
+    {
+        pass: "Layout",
+        name: "cut-text",
+        pattern: /\.lineLimit\(1\)/,
+        hint: "one line with no tooltip: does a short status still say something when it is cut ('up…')?",
+        unless: /instantTooltip|\.help\(|PathLabel|fixedSize|layoutPriority/,
+        near: 5,
+        byFile: true,
     },
     {
         pass: "Layout",
