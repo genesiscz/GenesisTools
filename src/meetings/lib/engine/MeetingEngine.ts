@@ -107,6 +107,11 @@ export class MeetingEngine {
     }
 
     /** Whether the voice names each line alone, or the whole voice group first (as guesses for its lines). */
+    /** The mode joins what the words say to each voice group. */
+    get wholeVoices() {
+        return this.identity.kind === "label" && this.identity.words;
+    }
+
     get labelNaming() {
         return this.identity.kind === "label" ? this.identity.naming : "line";
     }

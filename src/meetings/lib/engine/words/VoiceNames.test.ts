@@ -491,4 +491,11 @@ describe("suggestions from whole voices", () => {
         expect(questions).toHaveLength(4);
         expect(items.every((item) => item.kind !== "speaker-range" || item.speaker === undefined)).toBe(true);
     });
+
+    test("only automatic names whole voices, so the other modes never reach the witnesses", () => {
+        expect(MeetingEngine.named("automatic").wholeVoices).toBe(true);
+        for (const mode of ["legacy", "guarded", "three-pass"] as const) {
+            expect(MeetingEngine.named(mode).wholeVoices).toBe(false);
+        }
+    });
 });

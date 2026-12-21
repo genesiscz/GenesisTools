@@ -651,7 +651,7 @@ async function readSuggestInputs(
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
-        if (grouped.groups && enabled && words !== "off") {
+        if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
             const named = await prof.measureAsync("speakers.words-witness", () =>
                 nameMeetingVoices({
                     // A preview changes nothing and spends nothing, so it never asks a model.
