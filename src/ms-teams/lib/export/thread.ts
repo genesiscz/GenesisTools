@@ -20,7 +20,7 @@ export function exportThread(cache: TeamsCache, conversationId: string, opts: Li
         throw new Error(`Conversation not found: ${conversationId}`);
     }
 
-    const messages = cache.listMessages(conversationId, opts);
+    const messages = dropPendingCopies(cache.listMessages(conversationId, opts));
     const lastSyncAt = Number(cache.getMeta("last_seen_at") ?? 0);
     const retainedCount = messages.filter((m) => m.lastSeenAt !== null && m.lastSeenAt < lastSyncAt).length;
     const byId = new Map(messages.map((m) => [m.id, m]));
@@ -77,9 +77,9 @@ function toExported(row: MessageRow, byId: Map<string, MessageRow>): ExportedMes
             ? {
                   id: reply.id,
                   from: reply.fromName ?? "unknown",
-                  excerpt: (reply.text || "").slice(0, 140),
+                  excerpt: replyExcerpt(reply.text || ""),
               }
-            : null,
+            : replyFromHtml(row),
         reactions: parseJsonArray<Reaction>(row.reactionsJson),
         mentions: parseJsonArray<Mention>(row.mentionsJson),
         links: parseJsonArray<string>(row.linksJson),
@@ -88,6 +88,79 @@ function toExported(row: MessageRow, byId: Map<string, MessageRow>): ExportedMes
         system,
         deletedAt: row.deletedAt ? new Date(row.deletedAt).toISOString() : null,
     };
+}
+
+const REPLY_EXCERPT_CHARS = 140;
+
+/** One line: a line break or a tab in the excerpt would end the markdown quote and start a code block. */
+export function replyExcerpt(text: string): string {
+    const oneLine = text.replace(/\s+/g, " ").trim();
+
+    if (oneLine.length <= REPLY_EXCERPT_CHARS) {
+        return oneLine;
+    }
+
+    return `${oneLine.slice(0, REPLY_EXCERPT_CHARS).trimEnd()}…`;
+}
+
+const REPLY_QUOTE = /<blockquote\b[^>]*schema\.skype\.com\/Reply[^>]*>([\s\S]*?)<\/blockquote>/i;
+
+/** The parent is outside the cache or the export window; Teams keeps its author and a preview in the reply itself. */
+export function replyFromHtml(row: Pick<MessageRow, "html" | "replyToId">): ExportedMessage["replyTo"] {
+    const quote = row.html?.match(REPLY_QUOTE)?.[1];
+
+    if (!quote) {
+        return null;
+    }
+
+    const from = quote.match(/<strong\b[^>]*>([\s\S]*?)<\/strong>/i)?.[1];
+    const preview = quote.match(/<p\b[^>]*itemprop=["']preview["'][^>]*>([\s\S]*?)<\/p>/i)?.[1];
+
+    if (!preview) {
+        return null;
+    }
+
+    return {
+        id: row.replyToId ?? "",
+        from: plainText(from ?? "") || "unknown",
+        excerpt: replyExcerpt(plainText(preview)),
+    };
+}
+
+function plainText(html: string): string {
+    return html
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&quot;/gi, '"')
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&amp;/gi, "&")
+        .trim();
+}
+
+const PENDING_COPY_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * While a message is being sent, the Teams client keeps a local copy with no sequence number.
+ * It stays in the cache next to the delivered message, so the export showed the message twice.
+ */
+export function dropPendingCopies<
+    T extends Pick<MessageRow, "sequenceId" | "fromMri" | "text" | "originalArrivalTime">,
+>(messages: T[]): T[] {
+    const delivered = messages.filter((message) => (message.sequenceId ?? 0) > 0);
+
+    return messages.filter((message) => {
+        if ((message.sequenceId ?? 0) > 0) {
+            return true;
+        }
+
+        return !delivered.some(
+            (other) =>
+                other.fromMri === message.fromMri &&
+                other.text.replace(/\s+/g, " ").trim() === message.text.replace(/\s+/g, " ").trim() &&
+                Math.abs(other.originalArrivalTime - message.originalArrivalTime) < PENDING_COPY_WINDOW_MS
+        );
+    });
 }
 
 export function messageCountLabel(conversation: ThreadExport["conversation"]): string {

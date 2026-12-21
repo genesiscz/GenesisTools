@@ -140,4 +140,13 @@ describe("teamsHtmlToMarkdown", () => {
         expect(md).toContain("```");
         expect(md).toContain("yarn codemod");
     });
+
+    test("keeps Teams paragraphs as lines, an empty paragraph as the blank line, and a typed list as a list", () => {
+        const html =
+            "<p>* first:</p>\r\n<p>    * nested one</p>\r\n<p>    * nested two</p>\r\n<p>* second</p>" +
+            "<p>&nbsp;</p><p>call(</p><p>  arg,</p><p>)</p>";
+        expect(teamsHtmlToMarkdown(html)).toBe(
+            "* first:\n    * nested one\n    * nested two\n* second\n\ncall(\n  arg,\n)"
+        );
+    });
 });
