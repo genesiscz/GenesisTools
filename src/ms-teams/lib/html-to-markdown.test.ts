@@ -82,10 +82,10 @@ describe("teamsHtmlToMarkdown", () => {
         expect(md.startsWith(">")).toBe(true);
     });
 
-    test("turns emoji images into their alt text and leaves mentions as names", () => {
+    test("turns emoji images into their alt text and marks mentions as bold names", () => {
         const html =
             '<p>hello <span itemtype="http://schema.skype.com/Mention" itemscope itemid="0">Všichni</span> <img itemscope itemtype="http://schema.skype.com/Emoji" alt="😄" /></p>';
-        expect(teamsHtmlToMarkdown(html)).toBe("hello Všichni 😄");
+        expect(teamsHtmlToMarkdown(html)).toBe("hello **@Všichni** 😄");
     });
 
     test("inlines a local AMS image and drops unresolved AMS urls", () => {
@@ -148,5 +148,28 @@ describe("teamsHtmlToMarkdown", () => {
         expect(teamsHtmlToMarkdown(html)).toBe(
             "* first:\n    * nested one\n    * nested two\n* second\n\ncall(\n  arg,\n)"
         );
+    });
+});
+
+describe("a line break typed inside one paragraph", () => {
+    test("keeps each bullet on its own line with its indent", () => {
+        const md = teamsHtmlToMarkdown(
+            "<p>▶ Owner<br />\n• ❌ Topic<br />\n    ◦ First question?<br />\n    ◦ Second question?</p>\n<p> </p>\n<p>▶ Next</p>"
+        );
+        const lines = md.split("\n").map((line) => line.replace(/\s+$/, ""));
+        expect(lines).toContain("▶ Owner");
+        expect(lines).toContain("• ❌ Topic");
+        expect(lines.some((line) => /^[\u00a0 ]{4}◦ First question\?$/.test(line))).toBe(true);
+        expect(lines.some((line) => /^[\u00a0 ]{4}◦ Second question\?$/.test(line))).toBe(true);
+        expect(md).toContain("\n\n▶ Next");
+    });
+});
+
+describe("a mention", () => {
+    test("a mention is bold and starts with @", () => {
+        const md = teamsHtmlToMarkdown(
+            '<p>ask <span itemtype="http://schema.skype.com/Mention" itemscope itemid="1">Jana Nová</span> first</p>'
+        );
+        expect(md).toBe("ask **@Jana Nová** first");
     });
 });
