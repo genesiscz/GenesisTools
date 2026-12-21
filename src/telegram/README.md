@@ -358,7 +358,7 @@ data lives under `~/.genesis-tools/telegram/`. With `GENESIS_TOOLS_HOME` set, it
   Take care when you turn on `ask` for a chat.
 - **LLM calls cost money**: the `ask` action, `/ask`, `/suggest` and automatic suggestions. They go through the
   `tools ask` chat layer. With no model set, the provider is `openai` with the catalog's OpenAI chat model
-  (`MODEL_ROLES.openai.chat` in `src/utils/ai/catalog/roles.ts`, `gpt-5-chat-latest` on 2026-11-09). The provider
+  (`MODEL_ROLES.openai.chat` in `src/utils/ai/catalog/roles.ts`, `chat-latest` on 2026-12-21). The provider
   needs a working account; see [`tools ask`](../ask/README.md).
 - **Auto-replies get more expensive during one `listen` run.** For each incoming message, `ask` adds a new
   "[Recent conversation]" block (up to 30 lines) to that chat's AI session, and every call sends all earlier

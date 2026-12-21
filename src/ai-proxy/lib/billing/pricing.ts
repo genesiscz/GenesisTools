@@ -188,7 +188,17 @@ const RATE_GROUPS: Array<{ ids: string[]; rate: ModelRate }> = [
     },
     { ids: ["gpt-5.4-mini"], rate: { inputUsdPerMTok: 0.75, outputUsdPerMTok: 4.5 } },
     { ids: ["gpt-5.4-nano"], rate: { inputUsdPerMTok: 0.2, outputUsdPerMTok: 1.25 } },
-    { ids: ["gpt-5.2"], rate: { inputUsdPerMTok: 1.75, outputUsdPerMTok: 14 } },
+    {
+        ids: ["gpt-5.5-pro", "gpt-5.4-pro"],
+        rate: {
+            inputUsdPerMTok: 30,
+            outputUsdPerMTok: 180,
+            rules: [{ contextFrom: OPENAI_LONG_CONTEXT, inputUsdPerMTok: 60, outputUsdPerMTok: 270 }],
+        },
+    },
+    { ids: ["gpt-5.2-pro"], rate: { inputUsdPerMTok: 21, outputUsdPerMTok: 168 } },
+    { ids: ["chat-latest"], rate: { inputUsdPerMTok: 5, outputUsdPerMTok: 30 } },
+    { ids: ["gpt-5.2", "gpt-5.3-codex"], rate: { inputUsdPerMTok: 1.75, outputUsdPerMTok: 14 } },
     { ids: ["gpt-5.1", "gpt-5", "gpt-5-codex"], rate: { inputUsdPerMTok: 1.25, outputUsdPerMTok: 10 } },
     { ids: ["gpt-5-mini"], rate: { inputUsdPerMTok: 0.25, outputUsdPerMTok: 2 } },
     { ids: ["gpt-5-nano"], rate: { inputUsdPerMTok: 0.05, outputUsdPerMTok: 0.4 } },

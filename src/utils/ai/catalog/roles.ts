@@ -17,10 +17,17 @@ export const MODEL_ROLES = {
         countTokens: "claude-sonnet-5",
     },
     openai: {
-        /** A short chat reply to a person, such as the Telegram bot's answers. */
-        chat: "gpt-5-chat-latest",
+        /**
+         * A short chat reply to a person, such as the Telegram bot's answers. OpenAI's moving id for the Instant
+         * model of ChatGPT; it shut `gpt-5-chat-latest` down on 2026-07-23.
+         */
+        chat: "chat-latest",
         /** The small, cheap text model at the end of a provider fallback chain. */
         small: "gpt-4o-mini",
+    },
+    groq: {
+        /** The text model of a Groq call that names none. Groq's own replacement for the retired Llama 3.3 70B. */
+        default: "openai/gpt-oss-120b",
     },
     xai: {
         /** Grok's model when a run or a tool names none: `tools grok run`, a grok worker, a grok task default. */

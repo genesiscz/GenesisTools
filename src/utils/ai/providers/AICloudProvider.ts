@@ -56,7 +56,7 @@ const CLOUD_TASKS: Record<CloudType, ReadonlySet<AITask>> = {
 };
 
 const DEFAULT_LLM_MODELS: Record<LlmCloudType, string> = {
-    groq: "groq/llama-3.3-70b-versatile",
+    groq: `groq/${MODEL_ROLES.groq.default}`,
     openrouter: "openrouter/meta-llama/llama-3-70b-instruct",
     openai: `openai/${MODEL_ROLES.openai.small}`,
 };

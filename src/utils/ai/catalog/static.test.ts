@@ -245,12 +245,13 @@ describe("static catalog", () => {
 });
 
 describe("model roles", () => {
-    /** `openai.chat` is OpenAI's own moving id (`gpt-5-chat-latest`), which the catalog has no entry for yet. */
     test("every pinned role names a catalog model of its provider", () => {
         for (const [provider, id] of [
             ["anthropic", MODEL_ROLES.anthropic.probe],
             ["anthropic", MODEL_ROLES.anthropic.countTokens],
+            ["openai", MODEL_ROLES.openai.chat],
             ["openai", MODEL_ROLES.openai.small],
+            ["groq", MODEL_ROLES.groq.default],
             ["xai", MODEL_ROLES.xai.default],
         ] as const) {
             expect(byId(id, provider)?.id).toBe(id);
