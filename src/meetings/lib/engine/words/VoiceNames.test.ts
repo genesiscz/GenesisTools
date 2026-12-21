@@ -15,7 +15,7 @@ import type { VoiceGroups } from "../../voice-names";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { MeetingEngine } from "../MeetingEngine";
-import { AGREED_MOST, joinWitnesses } from "./agreement";
+import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
 import { voiceFindingOf } from "./finding";
 import { wordProfiles } from "./ProfileCache";
 import { possiblePeople } from "./people";
@@ -62,6 +62,7 @@ describe("joinWitnesses", () => {
             person: ALICE,
             agreement: "words-only",
         });
+        expect(join(sound("v", undefined), says("v", ALICE, "answers-a-call", 1))!.confidence).toBe(WORDS_MOST);
         expect(join(sound("v", undefined), undefined)).toEqual({ voice: "v", agreement: "neither", confidence: 0 });
         const conflict = join(sound("v", ALICE, { confidence: 0.6 }), says("v", TOMAS, "answers-a-call", 0.9));
         expect(conflict).toMatchObject({ person: TOMAS, agreement: "conflict" });

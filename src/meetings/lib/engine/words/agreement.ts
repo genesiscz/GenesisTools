@@ -16,6 +16,8 @@ export interface JoinedName {
 
 /** The share of ear-named lines that were right where both agreed (ADR 0088). No agreement claims more. */
 export const AGREED_MOST = 0.97;
+/** The words alone never claim more than this: 8 of 9 ear-named lines of such voices were right (ADR 0088). */
+export const WORDS_MOST = 0.9;
 
 /** The sound's own name: a person, matched or left over. A group that resembles nobody names nobody. */
 export function soundName(name: GroupName | undefined): (GroupName & { person: string }) | undefined {
@@ -45,7 +47,9 @@ function joinOne(sound: ReturnType<typeof soundName>, words: WordsName | undefin
             ? { person: words.person, confidence: words.confidence }
             : undefined;
     if (!sound) {
-        return said ? { ...said, agreement: "words-only" } : { agreement: "neither", confidence: 0 };
+        return said
+            ? { ...said, confidence: Math.min(WORDS_MOST, said.confidence), agreement: "words-only" }
+            : { agreement: "neither", confidence: 0 };
     }
 
     if (owner || (said && sameName(sound.person, said.person))) {
