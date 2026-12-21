@@ -27,6 +27,8 @@ struct VoiceLibraryRows: Equatable {
         let owner: String
         let quality: LearntVoice.Sample?
         var id: String { sample.id }
+        /// The voice is far from the other samples of its person, or nearer to the samples of another one.
+        var isDoubtful: Bool { quality?.outlier == true || sample.soundsLike != nil }
     }
     struct Person: Identifiable, Equatable {
         let person: VoicePerson
@@ -87,7 +89,7 @@ struct VoiceLibraryRows: Equatable {
             }
             var rows = samples.map { Row(sample: $0, owner: $0.owner?.name ?? person.person, quality: quality[$0.id]) }
             if doubtfulFirst {
-                rows = rows.filter { $0.quality?.outlier == true } + rows.filter { $0.quality?.outlier != true }
+                rows = rows.filter(\.isDoubtful) + rows.filter { !$0.isDoubtful }
             }
             var seen = Set<String>()
             let prints = person.samples.compactMap { sample -> String? in
@@ -107,7 +109,7 @@ struct VoiceLibraryRows: Equatable {
         }
         func ordered(_ groups: [Person]) -> [Person] {
             guard doubtfulFirst else { return groups }
-            return groups.filter { $0.rows.first?.quality?.outlier == true } + groups.filter { $0.rows.first?.quality?.outlier != true }
+            return groups.filter { $0.rows.first?.isDoubtful == true } + groups.filter { $0.rows.first?.isDoubtful != true }
         }
         self.people = ordered(primary)
         self.others = ordered(other)
@@ -689,6 +691,12 @@ private struct VoiceClipRow: View {
                     FailureInline(error.report(outcome: "Sample could not play", action: "Play original track"), form: .compact) {
                         model.play(sample, person: person, project: project)
                     }
+                }
+                if let other = sample.soundsLike {
+                    Label("Sounds like \(other): not used for names", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(Color.orange)
+                        .instantTooltip("Listen to it. When it is \(other), move the sample there; it counts again after that.")
+                        .accessibilityIdentifier("meetings.voices.soundsLike")
                 }
                 Label(row.quality?.explanation ?? "No compatible comparison",
                       systemImage: row.quality?.outlier == true ? "exclamationmark.triangle" : "waveform")

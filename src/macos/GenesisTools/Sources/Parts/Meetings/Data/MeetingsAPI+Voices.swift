@@ -264,9 +264,11 @@ struct VoiceSample: Decodable, Equatable, Hashable, Identifiable {
     var origin: String?
     var acquiredBy: String?
     var transferred: Bool?
+    /// The other person this sample sounds like: the engine uses it for no name until somebody corrects it.
+    var soundsLike: String?
 
     private enum CodingKeys: String, CodingKey {
-        case stableID = "id", title, project, owner, origin, acquiredBy, transferred, source
+        case stableID = "id", title, project, owner, origin, acquiredBy, transferred, soundsLike, source
         case sample, meeting, seat, track, fromSec, toSec, confirmedAt, words, available
     }
     var id: String { stableID ?? "legacy/\(meeting)/\(sample)" }
