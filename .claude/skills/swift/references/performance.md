@@ -613,8 +613,9 @@ The full account is in `.claude/skills/performance/references/loaded-machine.md`
   processes were started and killed at once in five days.
 - Every `Process` launch has a limit, also a "small" `git` read (b6835b4b39: 10 s, then the result of a failed
   `git`).
-- Not solved: the app cannot tell a silent hub server from a slow call. The server answers `{"op":"health"}`, and
-  no client sends it while a call waits.
+- A silent hub server differs from a slow call: `ToolsServerClient` sends one `{"op":"health"}` probe after a call
+  has waited 5 s. No answer in 2 s cancels that call and falls back to a process (`HealthTiming`); an answer leaves
+  the call waiting.
 
 ## The hub's Work list: a section of 169 rows with buttons (2026-12-02 20:55)
 
