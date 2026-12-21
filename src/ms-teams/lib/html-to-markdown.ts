@@ -18,6 +18,7 @@ export function teamsHtmlToMarkdown(html: unknown, attachments: Attachment[] = [
 
     let prepared = stripReplyQuotes(raw);
     prepared = prepared.replace(/&nbsp;/gi, " ").replace(/\u00a0/g, " ");
+    prepared = paragraphsAsLines(prepared);
     prepared = hoistOrphanNestedLists(prepared);
     prepared = rewriteImages(prepared, attachments);
     prepared = sanitizeHtml(prepared);
@@ -67,6 +68,21 @@ function stripReplyQuotes(html: string): string {
     }
 
     return out + html.slice(cursor);
+}
+
+const LINE_BREAK = "<br data-teams-line>";
+
+/**
+ * In Teams every <p> is one line and an empty <p> is the blank line between two blocks. Converted paragraph
+ * by paragraph, each line became its own markdown paragraph and the indent of a typed list or of code was lost.
+ */
+function paragraphsAsLines(html: string): string {
+    return html
+        .replace(/<\/p>\s*<p\b[^>]*>/gi, LINE_BREAK)
+        .replace(/(?:<br data-teams-line>\s*){2,}/gi, "</p><p>")
+        .replace(/(<p\b[^>]*>|<br data-teams-line>)( {2,})/gi, (_match, open: string, indent: string) => {
+            return open + "\u00a0".repeat(indent.length);
+        });
 }
 
 /**
@@ -127,6 +143,7 @@ function tidyMarkdown(markdown: string): string {
     return markdown
         .replace(/\\([#[\]_\\-])/g, "$1")
         .replace(/\u00a0/g, " ")
+        .replace(/^(\s*)\\\*(?= )/gm, "$1*")
         .replace(/^(\s*)-(\s{2,})/gm, "$1- ")
         .replace(/^(\s*)(\d+)\.(\s{2,})/gm, "$1$2. ")
         .replace(/[ \t]+\n/g, "\n")

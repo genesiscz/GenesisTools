@@ -4,6 +4,7 @@ import { teamsHtmlToMarkdown } from "../html-to-markdown";
 import { isImageAttachment } from "../media";
 import type { Attachment, ExportedMessage, ThreadExport } from "../types";
 import { sizeMarkdownImages } from "./image-embed";
+import { describeSystemEvent, isRawTeamsId, type NameOf, namesInSystemEvent } from "./system-event";
 import { messageCountLabel } from "./thread";
 
 const log = logger.scoped("ms-teams").log;
@@ -26,14 +27,29 @@ export function renderMarkdown(thread: ThreadExport): string {
     lines.push(`_${conversation.completenessNote}_`);
     lines.push("");
 
+    const nameOf = knownNames(thread);
+
     if (conversation.members.length > 0) {
-        lines.push(`Members: ${conversation.members.map((m) => m.displayName).join(", ")}`);
+        const named = conversation.members.map((m) => nameOf(m.mri)).filter((name): name is string => name !== null);
+        const unnamed = conversation.members.length - named.length;
+        const rest = unnamed > 0 ? `${named.length > 0 ? " and " : ""}${unnamed} more (no name in the cache)` : "";
+        lines.push(`Members: ${named.join(", ")}${rest}`);
         lines.push("");
     }
 
     let previous: ExportedMessage | undefined;
 
     for (const message of messages) {
+        if (message.system) {
+            const when = formatDateTime(message.time, { absolute: "datetime" });
+            lines.push(MESSAGE_MARKER);
+            lines.push(`*${when} · ${describeSystemEvent(message, nameOf)}*`);
+            lines.push("");
+            previous = undefined;
+
+            continue;
+        }
+
         if (!continuesSpeakerBurst(previous, message)) {
             const when = formatDateTime(message.time, { absolute: "datetime" });
             const who = message.from.displayName + (message.isFromMe ? " (me)" : "");
@@ -48,11 +64,9 @@ export function renderMarkdown(thread: ThreadExport): string {
             lines.push("");
         }
 
-        const body = message.system ? "" : messageBodyMarkdown(message);
+        const body = messageBodyMarkdown(message);
 
-        if (message.system) {
-            lines.push(`*${message.system}*`);
-        } else if (body) {
+        if (body) {
             lines.push(body);
         } else if (message.attachments.length === 0 && !message.deletedAt) {
             lines.push("_(no text)_");
@@ -96,6 +110,32 @@ export function renderMarkdown(thread: ThreadExport): string {
     }
 
     return sizeMarkdownImages(`${lines.join("\n").trim()}\n`);
+}
+
+/** A display name per person id, from every place the export has one; a raw id is never a name. */
+function knownNames(thread: ThreadExport): NameOf {
+    const names = new Map<string, string>();
+    const learn = (mri: string, displayName: string) => {
+        if (mri && displayName && !isRawTeamsId(displayName) && !names.has(mri)) {
+            names.set(mri, displayName);
+        }
+    };
+
+    for (const member of thread.conversation.members) {
+        learn(member.mri, member.displayName);
+    }
+
+    for (const message of thread.messages) {
+        if (message.system) {
+            for (const [mri, displayName] of namesInSystemEvent(message.html)) {
+                learn(mri, displayName);
+            }
+        } else {
+            learn(message.from.mri, message.from.displayName);
+        }
+    }
+
+    return (mri) => (mri ? (names.get(mri) ?? null) : null);
 }
 
 const SPEAKER_BURST_MS = 60 * 60 * 1000;
