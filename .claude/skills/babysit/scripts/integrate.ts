@@ -254,10 +254,7 @@ async function main(): Promise<void> {
         }
 
         // Named from the PR and round, never from the worker's file name, so the summary cannot overwrite it.
-        writeFileSync(
-            join(outDir, `${name}-replies.json`),
-            `${SafeJSON.stringify(replies, { strict: true, space: 2 })}\n`
-        );
+        writeFileSync(join(outDir, `${name}-replies.json`), `${SafeJSON.stringify(replies, null, 2)}\n`);
         const range = flag("--range") ?? `${from}..${head}`;
         const commits = must(
             ["git", "log", "--first-parent", "--no-merges", "--reverse", "--format=%H%x09%s", range],
