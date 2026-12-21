@@ -2,7 +2,7 @@ import { setPriority } from "node:os";
 import { logger } from "@genesiscz/utils/logger";
 import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
 import { loadRmConfig } from "@genesiscz/utils/rm/config";
-import { keepDiskReserve } from "@genesiscz/utils/rm/disk-reserve";
+import { keepDiskReserve, wantedDiskReserveMB } from "@genesiscz/utils/rm/disk-reserve";
 import { refreshWaitingRmData } from "@genesiscz/utils/rm/keepalive";
 import { runDailyCompression } from "./daily";
 
@@ -29,7 +29,7 @@ if (import.meta.main) {
 
     // The space `tools rm` gives back on a full disk, so it can still record a deletion there.
     try {
-        keepDiskReserve({ megabytes: loadRmConfig().diskReserveMB });
+        keepDiskReserve({ megabytes: wantedDiskReserveMB(loadRmConfig().diskReserveMB) });
     } catch (err) {
         logger.warn({ err }, "[compress] the rm disk reserve could not be made");
     }

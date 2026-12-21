@@ -11,6 +11,7 @@ import {
     writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { rmDataDir } from "./config";
 
@@ -24,6 +25,14 @@ export const DISK_RESERVE_REFILL_MARGIN = 2048 * MB;
 
 export function diskReservePath(): string {
     return rmDataDir("disk-reserve.bin");
+}
+
+/**
+ * The reserve a home keeps. A sandbox home (`GENESIS_TOOLS_HOME`) keeps none: it lies on the same disk as the real
+ * home, whose reserve serves both. On 2026-12-22 more than 30 scratch homes of agents held 128 MB each on a full disk.
+ */
+export function wantedDiskReserveMB(configured: number): number {
+    return env.tools.hasExplicitHome() ? 0 : configured;
 }
 
 /** Where the reserve lives, and how free space is read (a test passes a full disk). */
