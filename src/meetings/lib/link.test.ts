@@ -43,6 +43,7 @@ import { applySource, assertSourceFree, linkSource, playLinksFor, sourceHolders 
 import { meetingListRow } from "./list-rows";
 import * as mergeFiles from "./merge";
 import { mergeMeetings } from "./merge";
+import { MODEL_CALLS_FOLDER } from "./models/call-log";
 import { meetingListRowSchema } from "./service/api";
 import { showText } from "./show-text";
 import {
@@ -465,6 +466,15 @@ describe("merge: two records of one call become one (MC1 repair)", () => {
         } finally {
             process.umask(umask);
         }
+    });
+
+    test("the model calls of the record that goes away stay with the merged record", async () => {
+        const { store, from, into, inbox, backupRoot } = await call();
+        const id = "20261101T100000-a1b2c3";
+        mkdirSync(join(store.folder(from), MODEL_CALLS_FOLDER), { recursive: true });
+        writeFileSync(join(store.folder(from), MODEL_CALLS_FOLDER, `${id}.json`), "{}");
+        await mergeMeetings({ store, fromId: from, intoId: into, inbox, backupRoot });
+        expect(readdirSync(join(store.folder(into), MODEL_CALLS_FOLDER))).toEqual([`${id}.json`]);
     });
 
     test("both merge directions acquire the same lock order and hold both locks while reading records", async () => {

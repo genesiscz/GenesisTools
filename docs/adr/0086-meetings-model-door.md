@@ -58,4 +58,4 @@ policy, but inside its own folder.
   true from the moment the job is handed over, also when the server never started it.
 - `meetings config set global.models.access <text>` accepts any text, and an unknown one means off. `meetings models
   set` refuses it and names the values.
-- A meeting that is merged into another takes its call files into the merge backup, not into the kept meeting.
+- A merge moves the call files into the kept meeting. Each file still names the meeting it was asked for.
