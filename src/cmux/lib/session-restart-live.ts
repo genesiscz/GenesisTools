@@ -123,6 +123,7 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
         },
         pressKey: (subject, key) => sessionTerminal(subject).write({ keys: [key] }),
         shellReady: async (subject) => shellReadyOnTty(subject.tty),
+        agentPid: async (subject) => agentProcessOnTty(subject.tty, subject.agent)?.pid ?? null,
         runningSession: async (subject) => agentSessionOnTty(subject.tty, subject.agent),
         typeLine: (subject, line) => sessionTerminal(subject).write({ keys: [{ text: line }, "enter"] }),
         notePlannedQuit(subject) {

@@ -363,6 +363,7 @@ describe("turns, exits and checkpoints", () => {
         // Still open, gone from the roster, or left out by a filter: no proof of an exit.
         expect(closedSessions({ ...options, source: source(rows, [parent("aaaaaa01", true)]) })).toEqual([]);
         expect(closedSessions({ ...options, source: source([], []) })).toEqual([]);
+        expect(closedSessions({ ...options, source: source(rows, []) })).toEqual([]);
         expect(
             closedSessions({ ...options, providers: ["codex"], source: source(rows, [parent("aaaaaa01", false)]) })
         ).toEqual([]);
@@ -393,12 +394,28 @@ describe("turns, exits and checkpoints", () => {
             SafeJSON.stringify({ version: 1, nextTag: 2, sessions: { s1: { tag: "S1" } } }, { strict: true })
         );
         expect(loadWatchState(file).fresh).toBe(true);
+
+        // A saved event the renderers cannot print is dropped, so one bad entry cannot stop every later start.
+        const good: WatchEvent = { kind: "ended", at: 1, tag: "S1", session: view("s1") };
+        const bad = { kind: "ended", at: 1, tag: "S1", session: {} };
+        writeFileSync(
+            file,
+            SafeJSON.stringify(
+                { version: 1, nextTag: 2, sessions: { s1: memory }, pending: [bad, good] },
+                { strict: true }
+            )
+        );
+        const loaded = loadWatchState(file);
+        expect(loaded.fresh).toBe(false);
+        expect(loaded.state.pending).toEqual([good]);
     });
 
     test("--until and --state-id refuse a value they cannot read instead of running without an end", () => {
         expect(() => watchRunSettings({ until: "30x" })).toThrow("--until");
         expect(() => watchRunSettings({ until: "0s" })).toThrow("--until");
         expect(watchRunSettings({ until: "30s" }).untilMs).toBe(30_000);
+        expect(watchRunSettings({ until: "1500ms" }).untilMs).toBe(1_500);
+        expect(() => watchRunSettings({ until: "0ms" })).toThrow("--until");
         expect(watchRunSettings({}).untilMs).toBe(0);
         expect(() => watchRunSettings({ stateId: "work/a" })).toThrow("--state-id");
     });

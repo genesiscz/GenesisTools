@@ -482,17 +482,23 @@ describe("sendToSession: the one guarded session input", () => {
 
         // The screen changed between the read and the press: the last check refuses, and no key is sent.
         const changed = edges({});
+        const checked: string[] = [];
         const refused = await sendToSession(
             {
                 sessionId: SESSION_A,
                 keys: [{ text: "2" }, "enter"],
                 force: true,
-                expect: async () => ({ ok: false, reason: "the dialog changed" }),
+                expect: async ({ surfaceId }) => {
+                    checked.push(surfaceId);
+                    return { ok: false, reason: "the dialog changed" };
+                },
             },
             changed.deps
         );
         expect(refused).toMatchObject({ delivered: false, reason: "changed" });
         expect(changed.calls).toEqual([]);
+        // The check reads the same terminal the keys would go to.
+        expect(checked).toEqual(["uuid-surface:7"]);
     });
 
     it("draft-present: cmux refuses the paste while the prompt holds a draft, and no key is pressed after it", async () => {

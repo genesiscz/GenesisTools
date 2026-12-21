@@ -1968,7 +1968,35 @@ export async function moveDecisions(
  * reader relies on (a hand edit, an older shape) is skipped the same way: the state machine and the
  * sort would otherwise throw on it and break every listing and update. Any other read error throws.
  */
-type DecisionReadScope = { kind?: "decision" | "todo"; sessionId?: string; logOnly?: boolean };
+/** The log rows of these sessions, plus every session's rows written at or after `since` (epoch ms). */
+export interface DecisionSlice {
+    sessionIds: ReadonlySet<string>;
+    since: number;
+}
+
+type DecisionReadScope = {
+    kind?: "decision" | "todo";
+    sessionId?: string;
+    logOnly?: boolean;
+    /** Skips the other log lines before they are parsed; the work store's to-do rows are not narrowed. */
+    slice?: DecisionSlice;
+};
+
+/**
+ * Whether a raw log line can belong to the slice. It only ever keeps too much: a line whose session or write times
+ * cannot be read off the text is kept for the parser to judge.
+ */
+function inSlice(line: string, { sessionIds, since }: DecisionSlice): boolean {
+    const sessions = [...line.matchAll(/"sessionId"\s*:\s*"([^"\\]*)"/g)];
+    const times = [...line.matchAll(/"(?:createdTs|updatedTs)"\s*:\s*"([^"\\]*)"/g)];
+
+    return (
+        sessions.length === 0 ||
+        times.length === 0 ||
+        sessions.some((match) => sessionIds.has(match[1])) ||
+        times.some((match) => !(Date.parse(match[1]) < since))
+    );
+}
 
 export function readDecisions(file: string, scope?: DecisionReadScope): DecisionRecord[] {
     return readDecisionsWithIntegrity(file, scope).rows;
@@ -1990,7 +2018,13 @@ export function readDecisionsWithIntegrity(
     complete: boolean;
     missing?: true;
 } {
-    const { rows: allLogged, torn, malformed, missing } = decisionLog(file).read();
+    const { slice } = scope;
+    const {
+        rows: allLogged,
+        torn,
+        malformed,
+        missing,
+    } = decisionLog(file).read(slice ? (line) => inSlice(line, slice) : undefined);
     const logged =
         scope.kind === undefined && scope.sessionId === undefined
             ? allLogged

@@ -44,8 +44,8 @@ export async function hubServerFirst({
 
 /**
  * Follow a stream door of the resident hub server (`op: "subscribe"`): each line it writes reaches `onLine`. Null when
- * the server is off, absent, has no door for this argv, reads other provider roots, or does not accept the stream in
- * time; the caller then runs the stream itself.
+ * the server is off, absent, has no door for this argv, or does not accept the stream in time; the caller then runs
+ * the stream itself, as it does when the end says `other-roots`.
  */
 export async function hubServerStreamFirst({
     argv,

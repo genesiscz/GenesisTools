@@ -132,6 +132,8 @@ export interface RestartIO extends SessionCloseIO {
     pressKey(subject: AdoptedSession, key: string): Promise<void>;
     /** Whether a shell owns the terminal again: it is the only process there, waiting at its prompt. */
     shellReady(subject: AdoptedSession): Promise<boolean>;
+    /** The pid of the agent process on the tab's terminal now; null when none runs there. */
+    agentPid(subject: AdoptedSession): Promise<number | null>;
     /** The session id of the agent that runs in the tab now, from its command line (lower-cased); null when none is told. */
     runningSession(subject: AdoptedSession): Promise<string | null>;
     /** Types a shell line into the tab and runs it. */
@@ -271,10 +273,19 @@ export async function inspectRestart({
     const prompt = await io.readPrompt(subject);
 
     if (prompt.kind === "unread") {
-        // An unread prompt is no empty prompt: the quit keys could send or drop a draft nobody saw.
+        // An unread prompt is no empty prompt: the quit keys could send or drop a draft nobody saw. No acceptance
+        // (--confirm, --force) overrides it where a draft could exist and nothing else stops the keys: a prompt
+        // that can be read but was not, and a tmux pane, whose send-keys has no draft guard.
+        if (io.keepsDraft(subject.agent) || subject.tmuxSession) {
+            return refuse(
+                "prompt-unread",
+                `its prompt could not be read (${prompt.reason}), so an unsent draft cannot be ruled out; nothing was quit. Look at the tab, then resume it yourself: ${plan.command}`
+            );
+        }
+
         plan.warnings.push("prompt-unread");
         plan.notes.push(
-            `its prompt could not be read (${prompt.reason}), so an unsent draft cannot be ruled out; the quit may send or lose it`
+            `its prompt could not be read (${prompt.reason}), so an unsent draft cannot be ruled out; cmux refuses the exit command over a typed draft`
         );
     } else if (prompt.text.trim() !== "") {
         // Leading spaces are part of the draft (an indented line of code): only the end is trimmed.
@@ -376,6 +387,8 @@ export async function restartSession({
     };
     /** The draft once the clear keys went out: from then on only the report may hold it. */
     let typed: string | null = null;
+    /** The agent process whose prompt the draft was taken from. */
+    let agentBefore: number | null = null;
     const end = (outcome: RestartReport["outcome"], reason: RestartReason | null, note?: string): RestartReport => {
         report.outcome = outcome;
         report.reason = reason;
@@ -420,8 +433,19 @@ export async function restartSession({
 
     if (plan.draft !== null) {
         const draft = plan.draft;
-        await io.clearDraft(subject);
         typed = draft;
+        agentBefore = await io.agentPid(subject);
+
+        try {
+            await io.clearDraft(subject);
+        } catch (error) {
+            return end(
+                "refused",
+                "prompt-unread",
+                `the clear keys could not be sent (${errorMessage(error)}), so the draft may still be in its prompt, or partly erased; nothing was quit`
+            );
+        }
+
         const left = await io.readPrompt(subject);
 
         if (left.kind === "unread") {
@@ -475,6 +499,21 @@ export async function restartSession({
 
         if (prompt.text.trim() !== "") {
             report.notes.push("its prompt was not empty, so the draft was not typed back");
+            return;
+        }
+
+        // Another session can take the tab while the prompt is awaited. The process the draft came from still holds
+        // its session, whatever its command line says (nothing for a plain start, a stale id after /clear). A new
+        // process has to name the session.
+        const samePid = agentBefore !== null && (await io.agentPid(subject)) === agentBefore;
+        const running = samePid ? null : await io.runningSession(subject);
+
+        if (!samePid && running !== subject.sessionId.toLowerCase()) {
+            report.notes.push(
+                running === null
+                    ? "the session in the tab could not be told, so the draft was not typed back"
+                    : `${subject.surface} runs session ${running}, so the draft was not typed back`
+            );
             return;
         }
 
@@ -625,22 +664,53 @@ export async function restartSession({
     return end("restarted", null);
 }
 
-/** One plan per session and tab: two words can name the same one (its id and its surface), and it restarts once. */
+/** The plans of each session and tab: two words can name the same one (its id and its surface). */
+function plansBySession(plans: readonly RestartPlan[]): RestartPlan[][] {
+    const groups = new Map<string, RestartPlan[]>();
+
+    for (const [index, plan] of plans.entries()) {
+        const key =
+            plan.sessionId === null || plan.surface === null
+                ? `#${index}`
+                : `${plan.sessionId.toLowerCase()} ${plan.surface}`;
+        groups.set(key, [...(groups.get(key) ?? []), plan]);
+    }
+
+    return [...groups.values()];
+}
+
+/** One plan per session and tab, so it restarts once. */
 export function distinctPlans(plans: readonly RestartPlan[]): RestartPlan[] {
-    const seen = new Set<string>();
+    return plansBySession(plans).flatMap((group) => group.slice(0, 1));
+}
 
-    return plans.filter((plan) => {
-        if (plan.sessionId === null || plan.surface === null) {
-            return true;
-        }
+/**
+ * The plans of a run, one per session, after `--only-sessions` and `--exclude-sessions`, and whether the person named
+ * each one (its warnings are then accepted with `--confirm`). A word names a session through any of the words that
+ * resolved to it: an exclusion by `workspace:9` holds also when the session's id was given too.
+ */
+export function selectRestartPlans({
+    plans,
+    queries,
+    only,
+    exclude,
+}: {
+    plans: readonly RestartPlan[];
+    queries: readonly string[];
+    only: readonly string[];
+    exclude: readonly string[];
+}): { plans: RestartPlan[]; named: (plan: RestartPlan) => boolean } {
+    const groups = plansBySession(plans);
+    const inGroup = (word: string, group: readonly RestartPlan[]) => group.some((plan) => namesSession(word, plan));
+    const chosen = groups.filter(
+        (group) =>
+            (only.length === 0 || only.some((word) => inGroup(word, group))) &&
+            !exclude.some((word) => inGroup(word, group))
+    );
+    const groupOf = new Map(chosen.flatMap((group) => group.slice(0, 1).map((plan) => [plan, group] as const)));
 
-        const key = `${plan.sessionId.toLowerCase()} ${plan.surface}`;
-
-        if (seen.has(key)) {
-            return false;
-        }
-
-        seen.add(key);
-        return true;
-    });
+    return {
+        plans: [...groupOf.keys()],
+        named: (plan) => [...queries, ...only].some((word) => inGroup(word, groupOf.get(plan) ?? [plan])),
+    };
 }

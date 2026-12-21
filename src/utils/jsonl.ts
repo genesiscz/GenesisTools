@@ -74,7 +74,10 @@ export function parseJsonlChunk<T = unknown>(data: Buffer, existingRemainder?: B
  * corrupt line (a writer killed mid-append, a hand edit) is skipped and counted, so one bad
  * line cannot hide every other row. A missing file also carries `missing: true`; any other read error throws.
  */
-export function readJsonlRows<T>(path: string): { rows: T[]; skipped: number; missing?: true } {
+export function readJsonlRows<T>(
+    path: string,
+    keep?: (line: string) => boolean
+): { rows: T[]; skipped: number; missing?: true } {
     let text: string;
 
     try {
@@ -91,7 +94,7 @@ export function readJsonlRows<T>(path: string): { rows: T[]; skipped: number; mi
     let skipped = 0;
 
     for (const line of text.split("\n")) {
-        if (line.trim().length === 0) {
+        if (line.trim().length === 0 || (keep && !keep(line))) {
             continue;
         }
 

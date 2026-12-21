@@ -9,7 +9,13 @@ const PROMPT_FLOOR = 800;
 const CUT_MARK = "… (the rest is in the hub)";
 
 function clip(value: string, max: number, mark = "…"): string {
-    return value.length > max ? `${value.slice(0, Math.max(0, max - mark.length))}${mark}` : value;
+    if (value.length <= max) {
+        return value;
+    }
+
+    // A mark longer than the room it has would itself pass `max`: the short one stands in for it.
+    const end = mark.length <= max ? mark : "…".slice(0, Math.max(0, max));
+    return `${value.slice(0, Math.max(0, max - end.length))}${end}`;
 }
 
 /** "a) text" per option; an option that already starts with its own letter ("a) text") does not get it twice. */
@@ -45,11 +51,15 @@ function fitLines(lines: readonly string[], room: number): string[] {
         used += line.length + 1;
     }
 
-    return [...kept, moreOptions(lines.length - kept.length)];
+    const count = moreOptions(lines.length - kept.length);
+
+    // Not even the count line fits: the options are left out, their letter buttons still pick them.
+    return used + count.length > room ? kept : [...kept, count];
 }
 
 /**
- * One decision as Telegram text that never passes `max`. The head and the foot are always there. An option is cut only
+ * One decision as Telegram text that never passes `max`. The head and the foot are always there, unless they alone
+ * pass `max`: then the whole text is cut at the end. An option is cut only
  * when the options alone would leave the prompt less than `PROMPT_FLOOR`, and then every option gets the same share;
  * when even that share cannot hold them all (a hundred options), the options that fit are listed and one line counts
  * the rest. The prompt gets what is left and says where the rest is.
@@ -74,10 +84,12 @@ export function fitDecisionText(
         block(fullOptions).length <= optionRoom
             ? fullOptions
             : lettered(options, Math.max(40, Math.floor(optionRoom / Math.max(1, options.length)) - 4));
-    const optionLines = fitLines(shared, optionRoom);
+    // The options never give up the line that counts them while the message itself still has room for it.
+    const countRoom = Math.min(moreOptions(options.length).length, Math.max(0, max - fixed));
+    const optionLines = fitLines(shared, Math.max(optionRoom, countRoom));
     const middle = block(optionLines);
     const promptRoom = Math.max(0, max - fixed - middle.length);
     const body = clip(prompt.trim(), promptRoom, CUT_MARK);
 
-    return [top, body, middle, bottom].filter(Boolean).join("\n\n");
+    return clip([top, body, middle, bottom].filter(Boolean).join("\n\n"), max, CUT_MARK);
 }

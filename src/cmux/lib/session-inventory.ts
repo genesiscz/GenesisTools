@@ -4,6 +4,7 @@ import { resolveTranscript } from "@genesiscz/utils/ai/transcripts/resolve";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { runCmux } from "@genesiscz/utils/cmux/lib/cli";
 import { logger } from "@genesiscz/utils/logger";
+import { type ProcessEntry, ttyProcessReader } from "@genesiscz/utils/process/processes";
 import type { LiveAgentSurface } from "./session-adopt";
 import { recordedSessionFor } from "./session-close";
 import { liveAgentSurfacesNow } from "./session-close-live";
@@ -32,9 +33,9 @@ export type ListedAgentSession = Omit<SessionCreatedRecord, "createdBy" | "accou
     };
 
 /** The account the agent in a live tab runs as now, from its own process; inside tmux, on its pane's tty. */
-function liveAccountOf(live: LiveAgentSurface): string | null {
+function liveAccountOf(live: LiveAgentSurface, onTty: (tty: string) => ProcessEntry[]): string | null {
     try {
-        return liveAccountOnTty(live.tmux?.paneTty ?? live.surface.tty, live.agent);
+        return liveAccountOnTty(live.tmux?.paneTty ?? live.surface.tty, live.agent, onTty);
     } catch (error) {
         logger.debug({ error, sessionId: live.sessionId }, "the account of the agent in this tab could not be read");
         return null;
@@ -85,11 +86,14 @@ export async function sessionInventory(
         details?: (live: LiveAgentSurface) => Promise<SessionDetails>;
         /** The account the agent in a live tab runs as now; null when it names none. */
         accountOf?: (live: LiveAgentSurface) => string | null;
+        /** Lists the processes of a terminal for the account lookup; one reader serves every tab of the inventory. */
+        processReader?: () => (tty: string) => ProcessEntry[];
     } = {}
 ): Promise<{ recorded: ListedAgentSession[]; adoptable: ListedAgentSession[] }> {
     const records = options.records ?? openSessions(fileSessionStore().read());
     const live = options.live ?? (await liveAgentSurfacesNow());
-    const accountOf = options.accountOf ?? liveAccountOf;
+    const onTty = (options.processReader ?? ttyProcessReader)();
+    const accountOf = options.accountOf ?? ((entry: LiveAgentSurface) => liveAccountOf(entry, onTty));
     const results = await concurrentMap({
         items: live,
         concurrency: 4,

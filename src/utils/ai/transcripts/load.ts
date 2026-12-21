@@ -309,9 +309,16 @@ export async function transcriptTailEnvelope(
         tailMinBytes = INDEX_MIN_BYTES,
         tailWindows = TAIL_WINDOWS,
         since,
+        incomplete = false,
     }: EnvelopeReadOptions & {
         /** Every turn at or after this time (epoch ms) instead of the newest `limit`: a window counts once it reaches back past it. */
         since?: number;
+        /**
+         * When no window holds the page, return the turns of the largest window instead of null, so the caller never
+         * parses the whole transcript: `turns` can be fewer than `limit` (also none), and the first one can have
+         * started before the window. A file below `tailMinBytes` is still null.
+         */
+        incomplete?: boolean;
     } = {}
 ): Promise<TranscriptEnvelope | null> {
     const size = transcriptByteSize(resolved);
@@ -321,6 +328,18 @@ export async function transcriptTailEnvelope(
     }
 
     const parser = await transcriptParser(resolved.provider);
+    let widest: TranscriptTurn[] | null = null;
+    const tailOf = (turns: TranscriptTurn[]): TranscriptEnvelope => ({
+        provider: resolved.provider,
+        sessionId: resolved.sessionId,
+        filePath: resolved.filePath,
+        byteSize: size,
+        truncated: true,
+        nextOffset: turns.length,
+        turns,
+        terminated: terminatedOf(turns),
+        window: "tail",
+    });
 
     for (const bytes of tailWindows) {
         let read: ReturnType<typeof readLastLines>;
@@ -332,12 +351,18 @@ export async function transcriptTailEnvelope(
             return null;
         }
 
-        // The window reached the start of the file: the full parse reads as much and knows every position.
+        // The window reached the start of the file: the full parse reads as much and knows every position. With
+        // earlier files in the chain it reads far more, so a caller that wants no full parse keeps this file's turns.
         if (read.wholeFile) {
+            if (incomplete && resolved.extraFiles?.length) {
+                return tailOf(parser.fromLines(resolved, read.lines).slice(-limit));
+            }
+
             return null;
         }
 
         const turns = parser.fromLines(resolved, read.lines);
+        widest = turns;
         const page =
             since === undefined ? (turns.length > limit ? turns.slice(-limit) : null) : turnsSince(turns, since);
 
@@ -346,18 +371,16 @@ export async function transcriptTailEnvelope(
                 { file: resolved.filePath, bytes, size, lines: read.lines.length, turns: page.length },
                 "transcript tail: read a window instead of the whole transcript"
             );
-            return {
-                provider: resolved.provider,
-                sessionId: resolved.sessionId,
-                filePath: resolved.filePath,
-                byteSize: size,
-                truncated: true,
-                nextOffset: page.length,
-                turns: page,
-                terminated: terminatedOf(page),
-                window: "tail",
-            };
+            return tailOf(page);
         }
+    }
+
+    if (incomplete && widest !== null) {
+        logger.warn(
+            { file: resolved.filePath, size, limit, windows: tailWindows, turns: widest.length },
+            "transcript tail: no window held the page; returning what the largest window holds, older turns are left out"
+        );
+        return tailOf(widest.slice(-limit));
     }
 
     logger.debug(

@@ -339,8 +339,10 @@ export function closedSessions({
 
     const wanted = new Set(sessionIds);
     const decisions = openDecisionsBySession();
-    return selectSessions(source, { ...options, sinceMs: Number.POSITIVE_INFINITY, now })
-        .filter(({ row }) => wanted.has(row.sessionId))
-        .map((selected) => sessionView({ selected, decisions, now }))
-        .filter((view) => !view.live);
+    return (
+        selectSessions(source, { ...options, sinceMs: Number.POSITIVE_INFINITY, now })
+            // Only an entry the roster holds and marks not open proves the exit: a missing entry proves nothing.
+            .filter(({ row, parent }) => wanted.has(row.sessionId) && parent?.open === false)
+            .map((selected) => sessionView({ selected, decisions, now }))
+    );
 }

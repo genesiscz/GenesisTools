@@ -714,6 +714,13 @@ describe("parseScreenDialog", () => {
         expect(parseScreenDialog(`${screen}\n  ⏵⏵ auto mode on`)?.options).toHaveLength(4);
     });
 
+    test("a dialog whose top rule is cut off the screen is not parsed, so no key is pressed for an unknown call", () => {
+        const cut = screen.split("\n").slice(3).join("\n");
+
+        expect(cut).toContain("Allow this read outside the working directories?");
+        expect(parseScreenDialog(cut)).toBeNull();
+    });
+
     test("the fingerprint covers the call the dialog is about, and not the cursor", () => {
         const dialog = parseScreenDialog(screen);
         const otherCall = parseScreenDialog(screen.replace("task-editor.ts", "secrets.ts"));

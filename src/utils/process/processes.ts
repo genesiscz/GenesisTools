@@ -572,18 +572,31 @@ export function findProcesses(match: ProcessMatch): ProcessEntry[] {
 
 /** The processes on terminal `tty` (`ps -t`); accepts `ttys003`, `s003`, `/dev/ttys003` or `pts/2`. */
 export function processesOnTty(tty: string): ProcessEntry[] {
-    const bare = tty.replace(/^\/dev\//, "");
-    const wanted = new Set([bare, bare.startsWith("tty") ? bare.slice(3) : `tty${bare}`]);
-    const rows = darwinKernel() ? ttyRows(bare) : null;
+    return ttyProcessReader()(tty);
+}
 
-    if (rows) {
-        return rows.map((row) => fromDarwinRow(row, readPsCommand(row.pid)));
-    }
+/**
+ * A `processesOnTty` for many terminals in one pass: where the kernel cannot list one terminal alone, the process
+ * table is read once, on the first terminal asked, and reused for the others.
+ */
+export function ttyProcessReader(): (tty: string) => ProcessEntry[] {
+    let table: ProcessEntry[] | undefined;
 
-    // The table first and the command lines of the few processes on the terminal after, not of every process.
-    return listProcesses({ commands: false })
-        .filter((entry) => entry.tty !== null && wanted.has(entry.tty))
-        .map((entry) => readProcess(entry.pid) ?? entry);
+    return (tty) => {
+        const bare = tty.replace(/^\/dev\//, "");
+        const wanted = new Set([bare, bare.startsWith("tty") ? bare.slice(3) : `tty${bare}`]);
+        const rows = darwinKernel() ? ttyRows(bare) : null;
+
+        if (rows) {
+            return rows.map((row) => fromDarwinRow(row, readPsCommand(row.pid)));
+        }
+
+        // The table first and the command lines of the few processes on the terminal after, not of every process.
+        table ??= listProcesses({ commands: false });
+        return table
+            .filter((entry) => entry.tty !== null && wanted.has(entry.tty))
+            .map((entry) => readProcess(entry.pid) ?? entry);
+    };
 }
 
 /** The kernel's rows for terminal `bare` (`ttys003` or `s003`); null when the device or the read is not there. */

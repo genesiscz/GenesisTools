@@ -147,11 +147,15 @@ export async function askHubServer(
     });
 }
 
-/** How a followed stream door ended; `closed` is a connection that dropped before the server said why. */
+/**
+ * How a followed stream door ended; `closed` is a connection that dropped before the server said why, and
+ * `other-roots` a running server that reads other provider roots and never started the stream: asking again changes
+ * nothing, so the caller runs it itself.
+ */
 export interface HubServerEnd {
     exit: number;
     stderr: string;
-    reason: EndReason | "closed";
+    reason: EndReason | "closed" | "other-roots";
 }
 
 /** How long a server may take to accept a subscription; the stream itself has no deadline. */
@@ -160,8 +164,8 @@ const SUBSCRIBE_START_MS = 5_000;
 /**
  * Follow one stream door of the resident hub server (`op: "subscribe"`, the op the app's ToolsServerClient uses):
  * each line the door writes reaches `onLine`. Null when no server listens, it refuses before the stream starts (no
- * door for this argv, draining, other provider roots), or it does not accept within `startTimeoutMs`: the caller then
- * runs the stream itself. An aborted `signal` sends `cancel`. Never starts a server.
+ * door for this argv, draining), or it does not accept within `startTimeoutMs`: the caller then runs the stream
+ * itself, as it does for the `other-roots` end. An aborted `signal` sends `cancel`. Never starts a server.
  */
 export async function subscribeHubServer({
     argv,
@@ -174,7 +178,7 @@ export async function subscribeHubServer({
     argv: string[];
     onLine: (line: string) => void;
     signal: AbortSignal;
-    /** The caller's `nativeRootsKey()`: a server that resolves other provider roots answers null instead. */
+    /** The caller's `nativeRootsKey()`: a server that resolves other provider roots ends with `other-roots`. */
     rootsKey?: string;
     startTimeoutMs?: number;
     socketPath?: string;
@@ -270,6 +274,11 @@ export async function subscribeHubServer({
                 }
 
                 if (message.ok === false) {
+                    if (!started && message.code === "other-roots") {
+                        finish({ exit: 1, stderr: "", reason: "other-roots" }, "server reads other provider roots");
+                        return;
+                    }
+
                     finish(
                         started ? { exit: 1, stderr: "", reason: "error" } : null,
                         `server answered ${String(message.code)}`
