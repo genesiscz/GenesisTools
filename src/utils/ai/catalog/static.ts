@@ -142,6 +142,27 @@ function anthropic(entry: {
  */
 const ANTHROPIC_ENTRIES: CatalogEntry[] = [
     anthropic({
+        id: "claude-opus-5-6",
+        family: "opus",
+        displayName: "Claude Opus 5.6",
+        contextWindow: 1_000_000,
+        thinking: "reasoning",
+        // Opus 5.5's prices, fast mode included (platform.claude.com/docs/en/models/opus-5-6 and the
+        // pricing page, read 2026-12-21).
+        pricing: {
+            inputPer1M: 4,
+            outputPer1M: 20,
+            cachedCreatePer1M: 5,
+            cachedReadPer1M: 0.2,
+            rules: [
+                { serviceTier: "fast", inputPer1M: 8, outputPer1M: 40, cachedCreatePer1M: 10, cachedReadPer1M: 0.4 },
+            ],
+        },
+        aliases: ["opus"],
+        releasedAt: "2026-12-21",
+        flags: { native1m: true, cli: { label: "Opus 5.6 (1M native)" } },
+    }),
+    anthropic({
         id: "claude-opus-5-5",
         family: "opus",
         displayName: "Claude Opus 5.5",
@@ -158,7 +179,6 @@ const ANTHROPIC_ENTRIES: CatalogEntry[] = [
                 { serviceTier: "fast", inputPer1M: 8, outputPer1M: 40, cachedCreatePer1M: 10, cachedReadPer1M: 0.4 },
             ],
         },
-        aliases: ["opus"],
         releasedAt: "2026-09-22",
         flags: { native1m: true, cli: { label: "Opus 5.5 (1M native)" } },
     }),
@@ -168,9 +188,30 @@ const ANTHROPIC_ENTRIES: CatalogEntry[] = [
         displayName: "Claude Opus 5",
         contextWindow: 1_000_000,
         thinking: "reasoning",
-        pricing: { inputPer1M: 5, outputPer1M: 25, cachedCreatePer1M: 6.25, cachedReadPer1M: 0.5 },
+        // Fast mode (research preview) bills 2x standard (platform.claude.com pricing page, 2026-12-21).
+        pricing: {
+            inputPer1M: 5,
+            outputPer1M: 25,
+            cachedCreatePer1M: 6.25,
+            cachedReadPer1M: 0.5,
+            rules: [
+                { serviceTier: "fast", inputPer1M: 10, outputPer1M: 50, cachedCreatePer1M: 12.5, cachedReadPer1M: 1 },
+            ],
+        },
         releasedAt: "2026-07-24",
         flags: { native1m: true, cli: { label: "Opus 5 (1M native)" } },
+    }),
+    anthropic({
+        id: "claude-sonnet-5-6",
+        family: "sonnet",
+        displayName: "Claude Sonnet 5.6",
+        contextWindow: 1_000_000,
+        thinking: "reasoning",
+        // Sonnet 5.5's prices; no fast mode (platform.claude.com/docs/en/models/sonnet-5-6, read 2026-12-21).
+        pricing: { inputPer1M: 2, outputPer1M: 10, cachedCreatePer1M: 2.5, cachedReadPer1M: 0.1 },
+        aliases: ["sonnet"],
+        releasedAt: "2026-12-21",
+        flags: { native1m: true, cli: { label: "Sonnet 5.6 (1M native)" } },
     }),
     anthropic({
         id: "claude-sonnet-5-5",
@@ -187,7 +228,6 @@ const ANTHROPIC_ENTRIES: CatalogEntry[] = [
             cachedReadPer1M: 0.1,
             rules: [{ to: "2026-10-06", cachedReadPer1M: 0.2 }],
         },
-        aliases: ["sonnet"],
         releasedAt: "2026-09-28",
         flags: { native1m: true, cli: { label: "Sonnet 5.5 (1M native)" } },
     }),
