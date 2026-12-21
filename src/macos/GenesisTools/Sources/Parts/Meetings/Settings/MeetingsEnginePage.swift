@@ -99,7 +99,8 @@ private struct EngineSettingControl: View {
         VStack(alignment: .leading, spacing: 6) {
             if let choices = row.choices {
                 NativeSettingsPicker(row.title, detail: row.description, identifier: identifier,
-                                     options: options(choices), selection: Binding(get: { model.saved(row) }, set: pick), width: 260)
+                                     options: options(choices), selection: Binding(get: { model.saved(row) }, set: pick),
+                                     width: model.project == nil ? 260 : 320)
             } else {
                 NativeSettingsRow(row.title, detail: row.description) {
                     EngineSettingField(title: row.title, saved: model.saved(row), placeholder: model.inheritTitle(row),

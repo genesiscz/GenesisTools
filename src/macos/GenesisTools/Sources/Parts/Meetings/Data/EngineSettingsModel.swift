@@ -142,15 +142,15 @@ final class EngineSettingsModel {
 
     /// Which level the value comes from, in one sentence.
     func source(_ row: EngineSettingRow) -> String {
-        let value = row.value.map(row.title(of:)) ?? "the account's own default"
+        let value = row.value.map(row.title(of:)) ?? "the model the account picks"
         if let unknown = row.unknown {
             return "The saved value \u{201C}\(unknown)\u{201D} is unknown to this version, so \(value) runs."
         }
         switch row.from {
-        case "project": return "Runs \(value), saved on this project."
-        case "global": return project == nil ? "Runs \(value), saved for every project." : "Runs \(value), from the setting for every project."
-        case "default": return "Runs \(value), the default."
-        default: return "Runs \(value), from \(row.from)."
+        case "project": return "Saved on this project."
+        case "global": return project == nil ? "Saved for every project." : "From the setting for every project: \(value)."
+        case "default": return "The default: \(value)."
+        default: return "From \(row.from): \(value)."
         }
     }
 }

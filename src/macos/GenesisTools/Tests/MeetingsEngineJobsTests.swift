@@ -285,6 +285,9 @@ final class MeetingsEngineJobsTests: XCTestCase {
     func testAnEventMovesTheStripAndTheOpenLogReadsOnlyTheNewLines() async throws {
         let fake = try FakeMeetingsService()
         fake.fixtureMethods = Self.methods
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        hello["methods"] = Array(Self.methods.union(hello["methods"] as? [String] ?? []))
+        fake.helloAnswer = ["result": hello]
         fake.answers["subscribe"] = ["result": ["events": MeetingsAPI.windowEvents]]
         let lines = object(EngineJSON.lines) as? [[String: Any]] ?? []
         let running = object(EngineJSON.running), cancelled = object(EngineJSON.cancelled), calls = object(EngineJSON.calls)
@@ -351,7 +354,7 @@ final class MeetingsEngineJobsTests: XCTestCase {
         let battery = global.rows(.jobs)[1]
         XCTAssertNil(global.saved(battery))
         XCTAssertEqual(global.inheritTitle(battery), "Default (Wait for power)")
-        XCTAssertEqual(global.source(battery), "Runs Wait for power, the default.")
+        XCTAssertEqual(global.source(battery), "The default: Wait for power.")
         let name = global.rows(.models)[2]
         XCTAssertNil(name.choices)
         XCTAssertEqual(global.inheritTitle(name), "Default")
@@ -359,11 +362,11 @@ final class MeetingsEngineJobsTests: XCTestCase {
         let project = settings(project: "orchard", jobs: EngineJSON.jobsSettings(project: true), models: EngineJSON.modelsSettings(project: true))
         await project.load()
         XCTAssertEqual(project.saved(project.rows(.jobs)[0]), "off")
-        XCTAssertEqual(project.source(project.rows(.jobs)[0]), "Runs Do nothing, saved on this project.")
+        XCTAssertEqual(project.source(project.rows(.jobs)[0]), "Saved on this project.")
         let witness = project.rows(.models)[0]
         XCTAssertNil(project.saved(witness))
         XCTAssertEqual(project.inheritTitle(witness), "Same as every project (Rules, then a model)")
-        XCTAssertEqual(project.source(witness), "Runs Rules, then a model, from the setting for every project.")
+        XCTAssertEqual(project.source(witness), "From the setting for every project: Rules, then a model.")
     }
 
     func testASaveNamesItsLevelAndARefusalKeepsTheSavedValue() async throws {
@@ -522,9 +525,12 @@ final class MeetingsEnginePictures: XCTestCase {
             await model.load()
             return model
         }
+        // The other themes draw their cards on glass, which a cached picture leaves out with everything on it.
         let global = await model(nil), project = await model("orchard")
-        try picture("settings-global", width: 700) { MeetingsEngineCards(settings: global).padding(20) }
-        try picture("settings-project", width: 700) { NativeSettingsCard("orchard") { EngineProjectSettings(settings: project) }.padding(20) }
+        try picture("settings-global", width: 700) { MeetingsEngineCards(settings: global).padding(20).environment(\.nativeSettingsTheme, .solid) }
+        try picture("settings-project", width: 700) {
+            NativeSettingsCard("orchard") { EngineProjectSettings(settings: project) }.padding(20).environment(\.nativeSettingsTheme, .solid)
+        }
     }
 
     /// The whole window: the toolbar item, the mark on the row, the strip; and the same meeting without a run.
