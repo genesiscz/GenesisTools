@@ -17,6 +17,7 @@ import { Lang, parse } from "@ast-grep/napi";
 import { TERMINAL_ENV_KEYS } from "@genesiscz/utils/agent/identity/terminals";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { keptExecutable } from "@genesiscz/utils/test/kept-executable";
 import { isCiRun, lintRulesPlan } from "../commands/lint-rules";
 import {
@@ -1767,6 +1768,40 @@ describe("the agent and model ratchet rules (❓ DECISION 22 b)", () => {
 
     // The pre-push hook passes --tip: a pushed commit that breaks a rule must fail while a fix sits uncommitted on disk,
     // which let a push of two Swift rule errors pass on 2026-12-09 (w_r7j3kodn).
+    test("a run over a few changed files does not wait behind another heavy check", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "lint-slot-"));
+        const git = (args: string[]) => {
+            const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+                cwd: dir,
+                encoding: "utf8",
+                env: { ...process.env },
+            });
+            expect(result.status, result.stderr).toBe(0);
+        };
+
+        try {
+            git(["init", "-q"]);
+            writeFileSync(join(dir, "biome.json"), "{}");
+            writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+            git(["add", "a.ts", "biome.json"]);
+            git(["-c", "user.name=Fixture User", "-c", "user.email=fixture@example.com", "commit", "-qm", "base"]);
+
+            const result = await withFileLock(heavyCheckLockPath(dir), async () =>
+                spawnSync(
+                    process.execPath,
+                    [join(import.meta.dir, "lint-rules.ts"), "--no-rosters", "--changed", "HEAD"],
+                    { cwd: dir, env: process.env, encoding: "utf8", timeout: 60_000 }
+                )
+            );
+
+            // A run behind the slot is killed at the deadline and prints no verdict.
+            expect(result.signal, result.stdout + result.stderr).toBeNull();
+            expect(result.stdout).toContain("lint-rules:");
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 90_000);
+
     test("--tip lints the pushed commit, not the disk, and refuses rule files that differ from it", () => {
         const dir = mkdtempSync(join(tmpdir(), "lint-tip-"));
         const run = (args: string[]) => {

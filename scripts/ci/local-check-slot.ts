@@ -1,7 +1,10 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { spawnWithDeadline } from "./spawn-deadline";
+
+const { out } = logger.scoped("local-check-slot");
 
 /**
  * The lock file every linked worktree of one repository shares. A `git clone --shared` copy has a Git directory of its
@@ -62,5 +65,20 @@ function sharedCloneOrigin(gitDir: string): string | null {
 
 /** Linked worktrees share this slot; their passing results and incremental files remain separate. */
 export async function withLocalCheckSlot<T>(run: () => Promise<T>): Promise<T> {
-    return withFileLock(heavyCheckLockPath(), run, 15 * 60_000);
+    const asked = performance.now();
+
+    return withFileLock(
+        heavyCheckLockPath(),
+        () => {
+            const waited = Math.round((performance.now() - asked) / 1000);
+
+            // Printed, so a slow push names its wait instead of looking like a slow check.
+            if (waited > 0) {
+                out.println(`waited ${waited}s for another heavy check of this repository`);
+            }
+
+            return run();
+        },
+        15 * 60_000
+    );
 }
