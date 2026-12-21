@@ -373,6 +373,10 @@ async function lines(): Promise<void> {
         failedOrMissing: missing,
         rows,
     });
+    if (missing.length) {
+        out.log.warn(`no hypothesis, so every line below reads uncovered: ${missing.join(", ")}`);
+    }
+
     for (const row of rows) {
         out.log.info(
             `${row.meeting}, ${row.truth}: ${row.lines} lines, ${row.people} people, ${row.groups} groups, pair F1 ${row.pairF1.toFixed(3)} (P ${row.pairPrecision.toFixed(3)}, R ${row.pairRecall.toFixed(3)}), uncovered ${row.uncovered}`

@@ -3,7 +3,7 @@ import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { collectTruth } from "../truth";
 import { maxAssignment, scoreDer } from "./der";
-import { truthOf, truthPart } from "./ledger";
+import { assembleLedger, conflictTruth, truthOf, truthPart } from "./ledger";
 import { lineOfClip, scoreLines } from "./lines";
 import {
     alignToSource,
@@ -229,6 +229,26 @@ describe("truth by origin", () => {
     it("calls a record line strong only when its answer named that line alone", () => {
         expect([...truthPart(truth, "one-line").keys()]).toEqual([2]);
         expect(truth.get(3)?.strong).toBe(false);
+    });
+
+    it("calls two ear answers that name different people for one line a conflict, not truth", () => {
+        const rows = [
+            row(0, "listening"),
+            row(0, "listening", { person: "Bob Example" }),
+            row(1, "listening"),
+            row(1, "page", { person: "several" }),
+            row(2, "listening"),
+            row(2, "listening"),
+        ];
+        const ledger = assembleLedger(rows, "");
+        expect(ledger.conflicts.map((one) => one.line)).toEqual([0, 1]);
+        // A ledger written before this rule lists no conflict: its rows still say it.
+        const older = { ...ledger, conflicts: [], duplicates: [] };
+        expect([...truthOf(older, "m").keys()]).toEqual([2]);
+        expect([...conflictTruth(older, "m")]).toEqual([
+            [0, { person: "Alice Example", kind: "ear", strong: true }],
+            [1, { person: "Alice Example", kind: "ear", strong: true }],
+        ]);
     });
 
     it("keeps how many lines the answer named, also those a later answer named again", () => {

@@ -62,7 +62,16 @@ import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
-import { canonicalNames, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf, truthPart } from "./ledger";
+import {
+    canonicalNames,
+    conflictTruth,
+    SEVERAL,
+    SOMEONE_ELSE,
+    TRUTH_PARTS,
+    type TruthPart,
+    truthOf,
+    truthPart,
+} from "./ledger";
 import { requireScratchHome } from "./own";
 import {
     type AskedQuestion,
@@ -716,6 +725,8 @@ function tallyText(tally: Omit<Tally, "questions">): string {
 
 interface MeetingScore {
     truth: ByTruth<Tally>;
+    /** The lines that two ear answers name differently, scored by the first one. They are in no part of `truth`. */
+    conflicts: Tally;
     questions: number;
     status: string;
     questionsBy?: Readonly<Record<string, number>>;
@@ -743,26 +754,32 @@ function score(): void {
     const source = sourceStore();
     const canonical = canonicalNames(source.root);
     const truth = ledger();
-    const report: Record<string, { meetings: Record<string, MeetingScore>; total: ByTruth<Tally>; questions: number }> =
-        {};
+    const report: Record<
+        string,
+        { meetings: Record<string, MeetingScore>; total: ByTruth<Tally>; conflicts: Tally; questions: number }
+    > = {};
     for (const label of required("labels").split(",")) {
         const dir = benchPath("finish", label);
         const total = byTruth(emptyTally);
+        const conflicts = emptyTally();
         let questions = 0;
         const meetings: Record<string, MeetingScore> = {};
         for (const file of readdirSync(dir)
             .filter((name) => name.endsWith(".json") && name !== "run.json")
             .sort()) {
             const run = readJson<MeetingRun>(join(dir, file));
-            const tallies = scoreByTruth({
+            const read = {
                 lines: run.lines,
-                truth: truthOf(truth, run.meeting),
                 participants: source.read(run.meeting)?.participants.map((p) => p.name) ?? [],
                 canonical,
-            });
+            };
+            const tallies = scoreByTruth({ ...read, truth: truthOf(truth, run.meeting) });
+            const disputed = scoreByTruth({ ...read, truth: conflictTruth(truth, run.meeting) }).ear;
+            add(conflicts, disputed);
             const evidence = evidenceOf(run);
             meetings[run.meeting] = {
                 truth: tallies,
+                conflicts: disputed,
                 questions: run.questions?.total ?? 0,
                 status: run.failed ?? run.status,
                 questionsBy: run.questions?.by,
@@ -781,11 +798,16 @@ function score(): void {
             out.log.info(`  evidence ${SafeJSON.stringify(evidence)}`);
         }
 
-        report[label] = { meetings, total, questions };
+        report[label] = { meetings, total, conflicts, questions };
         out.log.info(`${label} total: questions ${questions}`);
         for (const part of TRUTH_PARTS) {
             out.log.info(`  ${PART_TEXT[part]}: ${tallyText(total[part])}`);
         }
+
+        const first = { ...total.ear };
+        add(first, conflicts);
+        out.log.info(`  conflict: ${conflicts.lines} lines that two ear answers name differently, in no count above`);
+        out.log.info(`  ear truth if the first answer of a conflict counted (the rule before): ${tallyText(first)}`);
     }
 
     // The first label is the baseline of the others. Record truth never fails a change: it is printed above.

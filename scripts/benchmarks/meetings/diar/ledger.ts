@@ -17,7 +17,8 @@
  *
  * Names pass through the merges of the store's people book, so an alias and its person are one name. An answer of
  * "several people" or "someone else" stays a row (person `several` or `someone-else`); "cannot tell" is dropped.
- * Two sources that name one line differently become a conflict that holds every row; the ledger never picks.
+ * Two answers that name one line differently, of one source or of two, become a conflict that holds every row; the
+ * ledger never picks, and a scorer counts the line as neither right nor wrong.
  *
  * `listening` and `page` rows are ear truth: a person heard that very line. A `record` row keeps the answer that named
  * it and how many lines that answer named, because one answer often names a whole voice, and some of its lines are
@@ -78,28 +79,52 @@ function readJson<T>(file: string): T {
 /** Rows of one source that repeat a meeting, a line and a person are one row. */
 export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omit<TruthLedger, "duplicates"> {
     const lines: LineTruth[] = [];
+    for (const held of rowsByLine(rows).values()) {
+        for (const [i, row] of held.entries()) {
+            if (!held.slice(0, i).some((other) => other.source === row.source && sameName(other.person, row.person))) {
+                lines.push(row);
+            }
+        }
+    }
+
+    return { version: 1, builtAt, lines, conflicts: conflictsOf(lines) };
+}
+
+function rowsByLine(rows: readonly LineTruth[]): Map<string, LineTruth[]> {
     const byLine = new Map<string, LineTruth[]>();
     for (const row of rows) {
         const key = `${row.meeting}#${row.line}`;
-        const held = byLine.get(key) ?? [];
-        if (held.some((other) => other.source === row.source && sameName(other.person, row.person))) {
-            continue;
-        }
-
-        held.push(row);
-        byLine.set(key, held);
-        lines.push(row);
+        byLine.set(key, [...(byLine.get(key) ?? []), row]);
     }
 
-    const conflicts: TruthConflict[] = [];
-    for (const held of byLine.values()) {
-        const disagree = held.some((a) => held.some((b) => a.source !== b.source && !sameName(a.person, b.person)));
-        if (disagree) {
-            conflicts.push({ meeting: held[0]!.meeting, line: held[0]!.line, rows: held });
-        }
-    }
+    return byLine;
+}
 
-    return { version: 1, builtAt, lines, conflicts };
+/**
+ * The lines that two answers name differently. The scorers ask the rows and not the ledger's own list, because a
+ * ledger built before 2026-12-22 lists no conflict between two answers of one source.
+ */
+export function conflictsOf(rows: readonly LineTruth[]): TruthConflict[] {
+    return [...rowsByLine(rows).values()].flatMap((held) =>
+        held.some((row) => !sameName(row.person, held[0]!.person))
+            ? [{ meeting: held[0]!.meeting, line: held[0]!.line, rows: held }]
+            : []
+    );
+}
+
+/**
+ * The person of the first ear answer of each line of a meeting whose answers disagree. Not truth: a score prints how
+ * these lines would have counted, so that leaving them out never reads as a gain.
+ */
+export function conflictTruth(truth: TruthLedger, meeting: string): Map<number, PersonTruth> {
+    return new Map(
+        conflictsOf(truth.lines.filter((row) => row.meeting === meeting)).flatMap(({ line, rows }) => {
+            const first = rows.find(
+                (row) => row.source !== "record" && row.person !== SEVERAL && row.person !== SOMEONE_ELSE
+            );
+            return first ? [[line, kindOf(first)] as const] : [];
+        })
+    );
 }
 
 /**
@@ -107,11 +132,11 @@ export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omi
  * line that both a listening page and the record name is ear truth.
  */
 export function truthOf(truth: TruthLedger, meeting: string): Map<number, PersonTruth> {
-    const conflicts = new Set(truth.conflicts.filter((c) => c.meeting === meeting).map((c) => c.line));
+    const rows = truth.lines.filter((row) => row.meeting === meeting);
+    const conflicts = new Set(conflictsOf(rows).map((conflict) => conflict.line));
     const lines = new Map<number, PersonTruth>();
-    for (const row of truth.lines) {
+    for (const row of rows) {
         if (
-            row.meeting !== meeting ||
             conflicts.has(row.line) ||
             row.person === SEVERAL ||
             row.person === SOMEONE_ELSE ||

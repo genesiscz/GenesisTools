@@ -31,7 +31,7 @@ import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
-import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import { conflictsOf, inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -311,7 +311,7 @@ function readLedger(): LedgerTruth | undefined {
     }
 
     const ledger = SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger;
-    const disputed = new Set(ledger.conflicts.map((conflict) => `${conflict.meeting}#${conflict.line}`));
+    const disputed = new Set(conflictsOf(ledger.lines).map((conflict) => `${conflict.meeting}#${conflict.line}`));
     const byMeeting = new Map<string, Map<number, string>>();
     for (const row of ledger.lines) {
         // A line with several voices, or with a voice nobody named, has no single person to score a group against.
