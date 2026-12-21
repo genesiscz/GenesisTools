@@ -497,6 +497,12 @@ describe("toolset method names", () => {
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
     });
 
+    test("lines says where an agent reads why a voice has its name", () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.Meeting.lines")).toContain("what the sound and the words say");
+        expect(describeMethod([api], "meetings.Meeting.lines")).toContain("evidence --raw");
+    });
+
     test("frames.compress names its CLI twin and is destructive", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.frames.compress")).toContain("meetings frames compress");

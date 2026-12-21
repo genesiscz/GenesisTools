@@ -5,6 +5,7 @@ import { configValueAt, parseConfigPath, setConfigValue } from "@app/meetings/li
 import { decideItems, reopenItems } from "@app/meetings/lib/decide";
 import { callerActor, DecisionJournal } from "@app/meetings/lib/decision-journal";
 import { meetingMode, projectMode } from "@app/meetings/lib/engine/modes/resolve";
+import { voiceReports } from "@app/meetings/lib/engine/words/report";
 import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
@@ -837,7 +838,9 @@ export class MeetingsToolset extends ReplToolset {
                         ...(entry.questioned && { questioned: true }),
                         ...(entry.unclear && { unclear: entry.unclear }),
                         ...(entry.voices && { voices: entry.voices }),
+                        ...(entry.voiceGroup && { voiceGroup: entry.voiceGroup }),
                     })),
+                    voices: voiceReports(record),
                     speakers: applied.speakers,
                     guesses: applied.guesses,
                     unattributed: applied.unattributed,

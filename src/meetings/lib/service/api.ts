@@ -35,6 +35,7 @@ import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
 import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
+import { voiceReportSchema } from "../engine/words/report";
 import { engineJobLineSchema, engineJobSchema } from "../engine-jobs/job";
 import { ENGINE_SETTING_KEYS, engineSettingsReportSchema } from "../engine-jobs/settings-schema";
 import { finishParamsSchema, finishResultSchema } from "../finish";
@@ -167,6 +168,8 @@ export const transcriptLineSchema = z.object({
     sourceIndex: z.number().int().nonnegative().optional(),
     questioned: z.boolean().optional(),
     speakerReviewOnly: z.boolean().optional(),
+    /** The voice an open guess names the line by: its entry in the answer's `voices` says why. */
+    voiceGroup: z.string().optional(),
     guess: z.boolean().optional(),
     band: z.enum(["confirmed", "applied", "guess", "open"]).optional(),
     /** An open speaker question: the label it is about and the answers on offer (the window draws "Who is this?"). */
@@ -280,9 +283,11 @@ const transcript = defineMethod({
         entries: z.array(transcriptLineSchema),
         previews: z.array(z.object({ threshold: z.number(), entries: z.array(transcriptLineSchema) })).optional(),
         wordTimings: wordTimingMetadataSchema.optional(),
+        /** Why each anonymous voice shows its name: the state, what the sound and the words say, and the lines. */
+        voices: z.array(voiceReportSchema).optional(),
     }),
-    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[] }",
-    doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. A meeting without a transcript source: `no-transcript-source`.",
+    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices? }",
+    doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. voices says why each anonymous voice shows its name. A meeting without a transcript source: `no-transcript-source`.",
     effect: "read",
 });
 

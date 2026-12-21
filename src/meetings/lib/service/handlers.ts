@@ -21,6 +21,7 @@ import { RpcError, type RpcErrorOptions } from "@genesiscz/utils/rpc/errors";
 import { shellWord } from "@genesiscz/utils/shell/quote";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { cutClip, cutTone, probeAudio } from "../audio";
+import { voiceReports } from "../engine/words/report";
 import { JobRunningError, refuseWhileJobRuns } from "../engine-jobs/gate";
 import { requestAfterRecording } from "../engine-jobs/request";
 import { meetingListRow, selectMeetings } from "../list-rows";
@@ -608,6 +609,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             };
             const timingCache = deps.wordTimings?.cache ?? meetingWordTimingCache(record.id);
             const timed = timingCache.read(view.entries);
+            const voices = voiceReports(record);
             const previews = params.previewThresholds
                 ? await Promise.all(
                       params.previewThresholds.map(async (threshold) => {
@@ -642,6 +644,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 meeting: view.meeting,
                 ...timed,
                 ...(previews ? { previews } : {}),
+                ...(voices.length > 0 ? { voices } : {}),
                 entries: timed.entries.map(withIndicator),
             };
         },

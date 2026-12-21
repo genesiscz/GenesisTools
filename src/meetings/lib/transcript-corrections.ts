@@ -692,6 +692,9 @@ export function correctTranscript(options: {
                           ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
                               ? { speakerReviewOnly: true }
                               : {}),
+                          ...(proposal.status === "suggested" && !linkedGuess && voiceFindingOf(proposal.evidence)
+                              ? { voiceGroup: String(proposal.evidence?.voiceGroup) }
+                              : {}),
                           ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,

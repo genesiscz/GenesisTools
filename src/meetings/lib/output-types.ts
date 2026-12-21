@@ -6,6 +6,7 @@ import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meeting
 import { storedMeetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
 import { lineVoiceSchema } from "@genesiscz/utils/meetings/voice-features";
 import { z } from "zod";
+import { voiceReportSchema } from "./engine/words/report";
 import { reviewRowsSchema } from "./review-row-schema";
 import { meetingsMethod, voicesPreview } from "./service/api";
 
@@ -167,6 +168,8 @@ export const evidenceOutputSchema = z.object({
         })
         .optional(),
     voice: voiceReadiness,
+    /** Why each anonymous voice shows its name: the state, what the sound and the words say, the rules and the lines. */
+    voices: z.array(voiceReportSchema.meta({ title: "VoiceReport" })).optional(),
 });
 
 const item = meetingItemSchema.meta({ title: "Item" });

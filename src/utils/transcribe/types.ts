@@ -33,6 +33,8 @@ export interface TranscriptEntry {
     questioned?: boolean;
     /** A display threshold alone cannot turn this evidence into a supported name. */
     speakerReviewOnly?: boolean;
+    /** The anonymous voice an open guess names the line by; the reader of the record says why (`voiceReports`). */
+    voiceGroup?: string;
     guess?: boolean;
     band?: "confirmed" | "applied" | "guess" | "open";
     /**
