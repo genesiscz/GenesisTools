@@ -1,5 +1,7 @@
-import { gain, RATE, type Stereo, Svf, stereo } from "./dsp";
-import { filterPass } from "./effects";
+import { Crossover, gain, RATE, type Stereo, stereo } from "./dsp";
+import { filterPass, scale } from "./effects";
+import { hall } from "./hall";
+import { shapeOversampled } from "./oversample";
 import { musicCheckpoint } from "./process";
 import type { Room } from "./types";
 
@@ -9,8 +11,19 @@ const SPREAD = 23;
 /** Samples between two cancellation checkpoints in the room loop: about a second of audio, a few ms of work. */
 const CHECKPOINT_SAMPLES = 1 << 16;
 
-/** Freeverb (Jezar, public domain): eight damped combs into four allpasses for each side. */
+/** The one shared room of a score, by its model. */
 export async function room(input: Stereo, options: Room): Promise<Stereo> {
+    if (options.model !== "hall") {
+        return combRoom(input, options);
+    }
+
+    const wet = await hall(input, { ...options, decay: options.decay ?? 0.4 + options.size * 3 });
+    scale(wet, gain(options.level ?? 0));
+    return wet;
+}
+
+/** Freeverb (Jezar, public domain): eight damped combs into four allpasses for each side. */
+async function combRoom(input: Stereo, options: Room): Promise<Stereo> {
     const total = input.left.length;
     const out = stereo(total);
     const feedback = options.size * 0.28 + 0.7;
@@ -73,32 +86,6 @@ const LOW_END_HZ = 120;
 /** The deepest cut of the low end, in dB. */
 const LOW_GUARD_FLOOR_DB = 9;
 
-/** A fourth-order Linkwitz-Riley split at `LOW_END_HZ`: after a tick, `low` and `high` hold the two bands. */
-class BandSplit {
-    private readonly lowA = new Svf();
-    private readonly lowB = new Svf();
-    private readonly highA = new Svf();
-    private readonly highB = new Svf();
-    low = 0;
-    high = 0;
-
-    constructor() {
-        this.lowA.set(LOW_END_HZ, 0.541);
-        this.lowB.set(LOW_END_HZ, 1.307);
-        this.highA.set(LOW_END_HZ, 0.541);
-        this.highB.set(LOW_END_HZ, 1.307);
-    }
-
-    tick(sample: number): void {
-        this.lowA.tick(sample);
-        this.lowB.tick(this.lowA.low);
-        this.highA.tick(sample);
-        this.highB.tick(this.highA.high);
-        this.low = this.lowB.low;
-        this.high = this.highB.high;
-    }
-}
-
 /**
  * Keep the low end at most `maxOverDb` above the rest of the mix. A loudness meter hardly counts a sub note, so a
  * mix whose sub stands far over everything else is pushed into the limiter until the sub is a square wave, and
@@ -107,8 +94,8 @@ class BandSplit {
  */
 export function guardLows(buffer: Stereo, maxOverDb: number): number {
     // Each side is filtered on its own, so bass in opposite phase on the two sides is still metered.
-    const leftBand = new BandSplit();
-    const rightBand = new BandSplit();
+    const leftBand = new Crossover(LOW_END_HZ);
+    const rightBand = new Crossover(LOW_END_HZ);
     const meter = 1 - Math.exp(-1 / (0.3 * RATE));
     const glide = 1 - Math.exp(-1 / (0.15 * RATE));
     const pole = 1 - Math.exp((-2 * Math.PI * LOW_END_HZ) / RATE);
@@ -142,18 +129,17 @@ export function guardLows(buffer: Stereo, maxOverDb: number): number {
     return -20 * Math.log10(deepest);
 }
 
-/** A knee above `threshold` that bends peaks toward 1 instead of cutting them. */
+/** A knee above `threshold` that bends peaks toward 1 instead of cutting them. It runs at four times the sample rate. */
 export function softClip(buffer: Stereo, threshold = 0.7): void {
-    for (const channel of [buffer.left, buffer.right]) {
-        for (let n = 0; n < channel.length; n++) {
-            const x = channel[n];
-            const size = Math.abs(x);
+    const bend = (x: number) => {
+        const size = Math.abs(x);
+        return size > threshold
+            ? Math.sign(x) * (threshold + (1 - threshold) * Math.tanh((size - threshold) / (1 - threshold)))
+            : x;
+    };
 
-            if (size > threshold) {
-                channel[n] =
-                    Math.sign(x) * (threshold + (1 - threshold) * Math.tanh((size - threshold) / (1 - threshold)));
-            }
-        }
+    for (const channel of [buffer.left, buffer.right]) {
+        shapeOversampled(channel, bend);
     }
 }
 

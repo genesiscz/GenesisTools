@@ -1,10 +1,11 @@
 import { type Curve, gain, RATE, type Stereo, Svf } from "./dsp";
+import { shapeOversampled } from "./oversample";
 import { musicCheckpoint } from "./process";
 import type { Effects, EqBand } from "./types";
 
 const CONTROL = 32;
 
-function each(buffer: Stereo, run: (channel: Float32Array) => void): void {
+export function each(buffer: Stereo, run: (channel: Float32Array) => void): void {
     run(buffer.left);
     run(buffer.right);
 }
@@ -86,18 +87,22 @@ function rms(buffer: Stereo): number {
     return Math.sqrt(sum / (2 * buffer.left.length));
 }
 
+type Shape = NonNullable<NonNullable<Effects["drive"]>["shape"]>;
+
+const SHAPES: Record<Shape, (x: number) => number> = {
+    tanh: Math.tanh,
+    hard: (x) => Math.max(-1, Math.min(1, x)),
+    fold: Math.sin,
+    // One side bends earlier than the other, which adds the even overtones of a valve.
+    tube: (x) => (x >= 0 ? Math.tanh(x) : Math.tanh(x * 0.7) / 0.7),
+};
+
 export function saturate(buffer: Stereo, options: NonNullable<Effects["drive"]>): void {
     const before = rms(buffer);
     const drive = gain(options.amount);
     const mix = options.mix ?? 1;
-    const shape = options.shape ?? "tanh";
-    each(buffer, (channel) => {
-        for (let n = 0; n < channel.length; n++) {
-            const x = channel[n] * drive;
-            const wet = shape === "tanh" ? Math.tanh(x) : shape === "hard" ? Math.max(-1, Math.min(1, x)) : Math.sin(x);
-            channel[n] = channel[n] * (1 - mix) + wet * mix;
-        }
-    });
+    const shape = SHAPES[options.shape ?? "tanh"];
+    each(buffer, (channel) => shapeOversampled(channel, (x) => x * (1 - mix) + shape(x * drive) * mix));
     const after = rms(buffer);
 
     if (after > 0 && before > 0) {
@@ -133,13 +138,15 @@ export function compress(buffer: Stereo, options: NonNullable<Effects["compresso
     const attack = Math.exp(-1 / ((options.attack / 1000) * RATE));
     const release = Math.exp(-1 / ((options.release / 1000) * RATE));
     const makeup = gain(options.makeup ?? 0);
+    const mix = options.mix ?? 1;
     let envelope = 0;
 
     for (let n = 0; n < buffer.left.length; n++) {
         const peak = Math.max(Math.abs(buffer.left[n]), Math.abs(buffer.right[n]));
         envelope = peak > envelope ? peak + (envelope - peak) * attack : peak + (envelope - peak) * release;
         const over = 20 * Math.log10(Math.max(envelope, 1e-9)) - options.threshold;
-        const factor = over > 0 ? gain(-over * (1 - 1 / options.ratio)) * makeup : makeup;
+        const squeezed = over > 0 ? gain(-over * (1 - 1 / options.ratio)) * makeup : makeup;
+        const factor = 1 + (squeezed - 1) * mix;
         buffer.left[n] *= factor;
         buffer.right[n] *= factor;
     }

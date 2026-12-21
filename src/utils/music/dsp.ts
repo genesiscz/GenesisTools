@@ -71,6 +71,29 @@ export class Svf {
     }
 }
 
+/** A fourth-order Linkwitz-Riley split: after a tick, `low` and `high` hold the two bands, which sum to flat. */
+export class Crossover {
+    private readonly stages = [new Svf(), new Svf(), new Svf(), new Svf()];
+    low = 0;
+    high = 0;
+
+    constructor(frequency: number) {
+        this.stages.forEach((stage) => {
+            stage.set(frequency, Math.SQRT1_2);
+        });
+    }
+
+    tick(sample: number): void {
+        const [lowA, lowB, highA, highB] = this.stages;
+        lowA.tick(sample);
+        lowB.tick(lowA.low);
+        highA.tick(sample);
+        highB.tick(highA.high);
+        this.low = lowB.low;
+        this.high = highB.high;
+    }
+}
+
 /** Linear attack, exponential decay and release. `decay` and `release` are the times to fall 40 dB. */
 export class Adsr {
     level = 0;
@@ -129,6 +152,24 @@ export class Adsr {
         }
 
         return this.level;
+    }
+}
+
+/** ln(cosh(x)), the antiderivative of tanh. */
+const tanhArea = (x: number) => Math.abs(x) + Math.log1p(Math.exp(-2 * Math.abs(x))) - Math.LN2;
+
+/** A tanh that answers the mean of the curve between two samples, so hard drive in a voice folds back far less. */
+export class SmoothTanh {
+    private last = 0;
+    private lastArea = 0;
+
+    tick(x: number): number {
+        const area = tanhArea(x);
+        const step = x - this.last;
+        const out = Math.abs(step) < 1e-5 ? Math.tanh((x + this.last) / 2) : (area - this.lastArea) / step;
+        this.last = x;
+        this.lastArea = area;
+        return out;
     }
 }
 

@@ -228,6 +228,160 @@ const bass808: Patch = {
     drive: 14,
 };
 
+/** An electric piano: a struck tine over a warm tone. Harder notes bark. */
+const keys: Patch = {
+    oscillators: [
+        { wave: "sine", fm: { ratio: 1, index: 1.3, decay: 0.8 } },
+        { wave: "sine", fm: { ratio: 14, index: 0.7, decay: 0.1 }, envelope: hit(0.5), level: 0.22 },
+        { wave: "sine", semitones: 12, envelope: hit(1.2), level: 0.14 },
+    ],
+    envelope: { attack: 0.002, decay: 2.4, sustain: 0.12, release: 0.32 },
+    filter: { type: "lowpass", cutoff: 2600, q: 0.6, velocityOctaves: 1.4 },
+};
+
+/** Many bows: slow to start, wide, never still. */
+const strings: Patch = {
+    oscillators: [
+        { wave: "saw", unison: 7, detune: 26, width: 1 },
+        { wave: "saw", semitones: 12, unison: 4, detune: 34, width: 1, level: 0.35 },
+    ],
+    envelope: { attack: 0.28, decay: 0.6, sustain: 0.9, release: 0.7 },
+    filter: { type: "lowpass", cutoff: 3400, q: 0.5, keyTrack: 0.4 },
+    lfos: [
+        { target: "pitch", rate: 4.7, depth: 0.05 },
+        { target: "cutoff", rate: 0.17, depth: 0.5, shape: "random" },
+    ],
+};
+
+/** A glass bell. */
+const glass: Patch = {
+    oscillators: [
+        { wave: "sine", fm: { ratio: 3.51, index: 2.1, decay: 0.55 } },
+        { wave: "sine", semitones: 12, fm: { ratio: 2.76, index: 1.2, decay: 0.2 }, level: 0.3 },
+    ],
+    envelope: { attack: 0.001, decay: 1.1, sustain: 0, release: 0.8 },
+};
+
+/** A sub that a phone can hint at: a sine with a little of its own overtones, and a slide between notes. */
+const subWarm: Patch = {
+    oscillators: [
+        { wave: "sine" },
+        { wave: "sine", semitones: 12, level: 0.1 },
+        { wave: "sine", semitones: 19, level: 0.04 },
+    ],
+    envelope: { attack: 0.005, decay: 0.3, sustain: 0.92, release: 0.05 },
+    mono: true,
+    glide: 0.03,
+    drive: 4,
+};
+
+/** The rolling bass of liquid and dancefloor: slow beating saws, dark until the velocity opens it. */
+const roller: Patch = {
+    oscillators: [
+        { wave: "saw", unison: 4, detune: 38, width: 0.9 },
+        { wave: "table", table: { name: "hollow", position: 0.2 }, level: 0.8 },
+        { wave: "square", semitones: -12, pulseWidth: 0.42, level: 0.35 },
+    ],
+    envelope: { attack: 0.006, decay: 0.3, sustain: 0.85, release: 0.07 },
+    filter: {
+        type: "lowpass",
+        cutoff: 850,
+        q: 1.1,
+        envelope: { attack: 0.006, decay: 0.28, sustain: 0.3, release: 0.1 },
+        envelopeOctaves: 1.5,
+        velocityOctaves: 1.6,
+    },
+    lfos: [
+        { target: "table", rate: 0.23, depth: 0.3 },
+        { target: "cutoff", rate: 0.37, depth: 0.5, shape: "random" },
+    ],
+    mono: true,
+    glide: 0.045,
+    drive: 12,
+};
+
+/** Neurofunk: a bent sine whose bend never repeats. A `table` lane or note length does the talking. */
+const neuro: Patch = {
+    oscillators: [
+        {
+            wave: "table",
+            table: { name: "growl", position: 0.3, sweep: { amount: 0.5, decay: 0.2 } },
+            unison: 2,
+            detune: 12,
+            width: 0.5,
+        },
+        { wave: "table", table: { name: "teeth", position: 0.4 }, unison: 3, detune: 30, width: 0.9, level: 0.6 },
+    ],
+    envelope: { attack: 0.003, decay: 0.2, sustain: 0.9, release: 0.035 },
+    filter: {
+        type: "lowpass",
+        cutoff: 900,
+        q: 2.2,
+        envelope: { attack: 0.002, decay: 0.22, sustain: 0.35, release: 0.05 },
+        envelopeOctaves: 2.4,
+    },
+    lfos: [
+        { target: "table", rate: 5.8, depth: 0.3, shape: "random" },
+        { target: "cutoff", rate: 11.6, depth: 0.7, shape: "random" },
+    ],
+    mono: true,
+    glide: 0.03,
+    drive: 18,
+};
+
+/** A bass that says "yoi": two formants that cross while the note holds. */
+const talker: Patch = {
+    oscillators: [
+        {
+            wave: "table",
+            table: { name: "yoi", position: 0.1, sweep: { amount: 0.85, decay: 0.26 } },
+            unison: 2,
+            detune: 10,
+            width: 0.4,
+        },
+        { wave: "square", semitones: -12, pulseWidth: 0.5, level: 0.25 },
+    ],
+    envelope: { attack: 0.004, decay: 0.2, sustain: 0.9, release: 0.04 },
+    mono: true,
+    glide: 0.025,
+    drive: 14,
+};
+
+/** Jump-up: a plain, loud tone that falls into its note and squeals when the table opens. */
+const bounce: Patch = {
+    oscillators: [
+        {
+            wave: "table",
+            table: { name: "fold", position: 0.12, sweep: { amount: 0.4, decay: 0.09 } },
+            pitchEnvelope: { semitones: 5, decay: 0.05 },
+        },
+        { wave: "square", pulseWidth: 0.36, level: 0.3, pitchEnvelope: { semitones: 5, decay: 0.05 } },
+    ],
+    envelope: { attack: 0.003, decay: 0.16, sustain: 0.8, release: 0.03 },
+    filter: { type: "lowpass", cutoff: 2400, q: 1.3, velocityOctaves: 1.2 },
+    mono: true,
+    glide: 0.02,
+    drive: 12,
+};
+
+/** The rave stab of 1992: a detuned pile that bends up into its chord. */
+const hoover: Patch = {
+    oscillators: [
+        {
+            wave: "table",
+            table: { name: "teeth", position: 0.25 },
+            unison: 5,
+            detune: 46,
+            width: 1,
+            pitchEnvelope: { semitones: -7, decay: 0.07 },
+        },
+        { wave: "square", semitones: -12, unison: 2, detune: 20, pulseWidth: 0.3, level: 0.6 },
+    ],
+    envelope: { attack: 0.004, decay: 0.3, sustain: 0.6, release: 0.12 },
+    filter: { type: "lowpass", cutoff: 4200, q: 0.8 },
+    lfos: [{ target: "pitch", rate: 5.2, depth: 0.12 }],
+};
+
 /** Ready sounds for `{ kind: "synth", patch: "<name>" }`. A score may also carry a whole patch. */
 export const SYNTH_PRESETS: Record<string, Patch> = {
     kick,
@@ -248,4 +402,13 @@ export const SYNTH_PRESETS: Record<string, Patch> = {
     sweep,
     siren,
     impact,
+    keys,
+    strings,
+    glass,
+    subWarm,
+    roller,
+    neuro,
+    talker,
+    bounce,
+    hoover,
 };
