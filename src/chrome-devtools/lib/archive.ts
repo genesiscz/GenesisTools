@@ -125,7 +125,9 @@ export function uniqueSlug(slug: string, taken: Set<string>): string {
 
 /** A URL without a scheme is an https page. */
 export function pageUrl(raw: string): string {
-    return /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+    // `localhost:3000` and `example.com:8443/path` match the scheme pattern too, so a port is looked for first.
+    const hostAndPort = /^[^/?#:@\s]+:\d+(?=[/?#]|$)/.test(raw);
+    return !hostAndPort && /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
 }
 
 function sameAddress(a: string, b: string): boolean {
@@ -361,16 +363,24 @@ export async function archiveUrls(
                 await closeTab(port, tab).catch((error: unknown) =>
                     log.warn({ tab, error }, "the archive tab did not close")
                 );
-                if (!(await waitForTabGone(port, tab))) {
-                    log.warn({ tab, waitedMs: TAB_GONE_MS }, "the archive tab is still listed after closing");
+                try {
+                    if (!(await waitForTabGone(port, tab))) {
+                        log.warn({ tab, waitedMs: TAB_GONE_MS }, "the archive tab is still listed after closing");
+                    }
+                } catch (error) {
+                    log.warn({ tab, error }, "could not check that the archive tab closed");
                 }
             }
         }
     }
 
-    const after = (await listTabs(port)).map((tab) => tab.id);
-    if (after.length !== before.length || after.some((id) => !before.includes(id))) {
-        log.warn({ before: before.length, after: after.length }, "the tab list changed during the archive run");
+    try {
+        const after = (await listTabs(port)).map((tab) => tab.id);
+        if (after.length !== before.length || after.some((id) => !before.includes(id))) {
+            log.warn({ before: before.length, after: after.length }, "the tab list changed during the archive run");
+        }
+    } catch (error) {
+        log.warn({ error }, "could not compare the tab list after the archive run");
     }
 
     const readme = join(out, "README.md");

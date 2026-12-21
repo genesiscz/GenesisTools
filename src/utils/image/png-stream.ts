@@ -5,9 +5,12 @@
  */
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import { rename, writeFile } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
 import { crc32, createDeflate } from "node:zlib";
+import { logger } from "@genesiscz/utils/logger";
 import type { DecodedRgba } from "./raster";
+
+const { log } = logger.scoped("image:png-stream");
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const IDAT_BYTES = 1 << 20;
@@ -94,8 +97,17 @@ export function createPngBandWriter(width: number, options: { level?: number } =
             parts.push(chunk("IEND", Buffer.alloc(0)));
             const png = Buffer.concat(parts);
             const partial = `${path}.${process.pid}.part`;
-            await writeFile(partial, png);
-            await rename(partial, path);
+            try {
+                await writeFile(partial, png);
+                await rename(partial, path);
+            } catch (error) {
+                // The temporary file is ours; the caller gets the write or rename error, not a cleanup one.
+                await rm(partial, { force: true }).catch((cleanupError: unknown) => {
+                    log.warn({ partial, error: cleanupError }, "could not remove the temporary PNG");
+                });
+                throw error;
+            }
+
             return { width, height, bytes: png.length };
         },
     };

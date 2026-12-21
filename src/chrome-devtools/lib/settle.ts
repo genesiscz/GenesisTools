@@ -181,10 +181,14 @@ export async function settlePage(cdp: CdpLike, options: SettleOptions = {}): Pro
             y = at.y + stepPx;
         }
 
+        // A step that reached the bottom can have ended after the deadline: the pass still ran out of time.
         const remaining = deadline - Date.now();
-        if (!timedOut && remaining > 0) {
+        if (remaining <= 0) {
+            timedOut = true;
+        } else if (!timedOut) {
             const waitMs = Math.min(REST_WAIT_MS, remaining);
             forced = await callInPage(cdp, loadLazyRest, { waitMs }, { timeoutMs: waitMs + CALL_SLACK_MS });
+            timedOut = forced > 0 && Date.now() >= deadline;
         }
     } finally {
         await callInPage(cdp, restore, { x: before.x, y: before.y }).catch((error: unknown) => {

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CdpLike } from "@genesiscz/utils/chrome-devtools/cdp-like";
 import { createPngBandWriter } from "@genesiscz/utils/image/png-stream";
 import { decodeImageRgba } from "@genesiscz/utils/image/raster";
 import { serveTallPage } from "./__tests__/tall-page-server";
@@ -38,7 +39,37 @@ describe("planSegments", () => {
     });
 });
 
+describe("captureFullPage WebP limit", () => {
+    test("a page wider than a WebP image holds is refused before anything is captured", async () => {
+        const sent: string[] = [];
+        const cdp: CdpLike = {
+            send: async (method: string) => {
+                sent.push(method);
+                return method === "Page.getLayoutMetrics"
+                    ? { cssContentSize: { width: 20_000, height: 600 } }
+                    : { result: { value: 1 } };
+            },
+            on: () => {},
+            off: () => {},
+        };
+        const path = join(mkdtempSync(join(tmpdir(), "webp-wide-")), "wide.webp");
+        await expect(captureFullPage(cdp, path)).rejects.toThrow("20000 x 600 px");
+        expect(sent).not.toContain("Page.captureScreenshot");
+        expect(existsSync(path)).toBe(false);
+    });
+});
+
 describe("createPngBandWriter", () => {
+    test("a failed rename leaves no temporary file and keeps the rename error", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "png-part-"));
+        const path = join(dir, "output.png");
+        mkdirSync(path);
+        const writer = createPngBandWriter(2);
+        await writer.append({ width: 2, height: 1, data: new Uint8ClampedArray(8) });
+        await expect(writer.finish(path)).rejects.toThrow(/EISDIR|ENOTEMPTY|EEXIST|directory/);
+        expect(readdirSync(dir)).toEqual(["output.png"]);
+    });
+
     test("joins bands into one PNG, pads a narrower band with white and cuts a wider one", async () => {
         const band = (width: number, height: number, rgb: [number, number, number]) => {
             const data = new Uint8ClampedArray(width * height * 4);

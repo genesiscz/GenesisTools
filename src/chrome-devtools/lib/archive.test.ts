@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { serveTallPage } from "./__tests__/tall-page-server";
 import { type ArchiveMeta, archiveSlug, archiveUrls, pageUrl, uniqueSlug } from "./archive";
 import { type HeadlessChrome, launchHeadlessChrome } from "./headless";
+import * as tabs from "./tabs";
 import { listTabs } from "./tabs";
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -34,6 +35,12 @@ describe("archive slugs", () => {
     test("a URL without a scheme is an https page", () => {
         expect(pageUrl("example.com/a")).toBe("https://example.com/a");
         expect(pageUrl("http://example.com")).toBe("http://example.com");
+    });
+
+    test("a host with a port and no scheme is an https page too", () => {
+        expect(pageUrl("localhost:3000")).toBe("https://localhost:3000");
+        expect(pageUrl("example.com:8443/path")).toBe("https://example.com:8443/path");
+        expect(pageUrl("about:blank")).toBe("about:blank");
     });
 });
 
@@ -79,5 +86,23 @@ describe.skipIf(!HAS_CHROME)("archiveUrls in a headless browser", () => {
         const again = await archiveUrls({ port: chrome.port, urls: [server.url], out, image: false });
         expect(again.pages[0]).toMatchObject({ ok: true, slug: `${saved.slug}-2` });
         expect(existsSync(join(again.pages[0].dir, "page.png"))).toBe(false);
+    }, 120_000);
+
+    test("a tab list that fails after the run started costs no page and no README", async () => {
+        const out = mkdtempSync(join(tmpdir(), "chrome-devtools-archive-"));
+        const real = tabs.listTabs;
+        let calls = 0;
+        const spy = spyOn(tabs, "listTabs").mockImplementation((port) => {
+            calls++;
+            return calls === 1 ? real(port) : Promise.reject(new Error("no tab list"));
+        });
+        try {
+            const run = await archiveUrls({ port: chrome.port, urls: [server.url, server.url], out, image: false });
+            expect(run.pages.map((row) => row.ok)).toEqual([true, true]);
+            expect(existsSync(run.readme)).toBe(true);
+            expect(calls).toBeGreaterThanOrEqual(4);
+        } finally {
+            spy.mockRestore();
+        }
     }, 120_000);
 });
