@@ -57,10 +57,11 @@ describe("estimateCostUsd", () => {
         }
     });
 
-    it("bills Opus 5.5 at its own rate, not the Opus 5 group's", () => {
-        expect(
-            estimateCostUsd("claude-opus-5-5", { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 })
-        ).toBeCloseTo(24, 10);
+    it("bills Opus 5.5 and 5.6 at their own rate, not the Opus 5 group's", () => {
+        for (const id of ["claude-opus-5-6", "claude-opus-5-5"]) {
+            expect(estimateCostUsd(id, { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 })).toBeCloseTo(24, 10);
+        }
+
         expect(
             estimateCostUsd("claude-opus-5", { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 })
         ).toBeCloseTo(30, 10);
@@ -99,10 +100,10 @@ describe("estimateCostUsd", () => {
         expect(estimateCostUsd("grok-4-fast", {})).toBe(0);
     });
 
-    it("bills Sonnet 5 and 5.5 at the permanent $2/$10, before and after the cancelled 2026-09-01 rise", () => {
+    it("bills Sonnet 5, 5.5 and 5.6 at the permanent $2/$10, before and after the cancelled 2026-09-01 rise", () => {
         const usage = { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 };
 
-        for (const model of ["claude-sonnet-5", "claude-sonnet-5-5"]) {
+        for (const model of ["claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6"]) {
             expect(estimateCostUsd(model, usage, new Date("2026-08-15"))).toBeCloseTo(12, 10);
             expect(estimateCostUsd(model, usage, new Date("2026-09-30"))).toBeCloseTo(12, 10);
         }

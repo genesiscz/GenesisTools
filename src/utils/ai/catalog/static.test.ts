@@ -69,8 +69,8 @@ describe("static catalog", () => {
     test("lookup resolves both concrete ids and aliases", () => {
         expect(byId("claude-opus-5")?.displayName).toBe("Claude Opus 5");
         expect(byId("claude-opus-5-5")?.displayName).toBe("Claude Opus 5.5");
-        expect(byId("opus")?.id).toBe("claude-opus-5-5");
-        expect(byId("sonnet")?.id).toBe("claude-sonnet-5-5");
+        expect(byId("opus")?.id).toBe("claude-opus-5-6");
+        expect(byId("sonnet")?.id).toBe("claude-sonnet-5-6");
         expect(byId("claude-sonnet-5")?.displayName).toBe("Claude Sonnet 5");
         expect(byId("claude-sonnet-5-5")?.pricing).toMatchObject({ inputPer1M: 2, outputPer1M: 10 });
         expect(byId("haiku")?.id).toBe("claude-haiku-5-5");
@@ -97,7 +97,7 @@ describe("static catalog", () => {
     });
 
     test("aliases map per provider and never leak across providers", () => {
-        expect(aliasMapFor("anthropic")).toMatchObject({ opus: "claude-opus-5-5", haiku: "claude-haiku-5-5" });
+        expect(aliasMapFor("anthropic")).toMatchObject({ opus: "claude-opus-5-6", haiku: "claude-haiku-5-5" });
         expect(aliasMapFor("xai")).toEqual({});
     });
 
@@ -124,6 +124,16 @@ describe("static catalog", () => {
             cachedCreatePer1M: 6.25,
             cachedCreate1hPer1M: 10,
             cachedReadPer1M: 0.5,
+            rules: [
+                {
+                    serviceTier: "fast",
+                    inputPer1M: 10,
+                    outputPer1M: 50,
+                    cachedCreatePer1M: 12.5,
+                    cachedCreate1hPer1M: 20,
+                    cachedReadPer1M: 1,
+                },
+            ],
         });
         // A one-hour cache write is 2x input in every tier, so Fast mode's write follows its doubled input.
         expect(staticPricingFor("claude-opus-5-5")).toEqual({
@@ -142,6 +152,14 @@ describe("static catalog", () => {
                     cachedReadPer1M: 0.4,
                 },
             ],
+        });
+        expect(staticPricingFor("claude-opus-5-6")).toEqual(staticPricingFor("claude-opus-5-5"));
+        expect(staticPricingFor("claude-sonnet-5-6")).toEqual({
+            inputPer1M: 2,
+            outputPer1M: 10,
+            cachedCreatePer1M: 2.5,
+            cachedCreate1hPer1M: 4,
+            cachedReadPer1M: 0.1,
         });
         const opus55 = staticPricingFor("claude-opus-5-5");
         expect(opus55 && effectivePricing(opus55, { serviceTier: "fast" })).toEqual({
@@ -187,8 +205,10 @@ describe("static catalog", () => {
      */
     test("the current Anthropic generation is present", () => {
         for (const id of [
+            "claude-opus-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
             "claude-sonnet-5",
             "claude-haiku-5-5",

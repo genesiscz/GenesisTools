@@ -902,7 +902,7 @@ describe("worker cost card", () => {
         return costOf(million, resolvePrice(entry, { at }));
     };
     const claudeTail = () =>
-        `as Claude ≈ Opus ${formatUsd(asClaude("claude-opus-5-5"))} / Sonnet ${formatUsd(asClaude("claude-sonnet-5-5"))} (estimate)`;
+        `as Claude ≈ Opus ${formatUsd(asClaude("claude-opus-5-6"))} / Sonnet ${formatUsd(asClaude("claude-sonnet-5-6"))} (estimate)`;
 
     it("prices cache reads at the cache rate and the Claude counterfactual from the same table", () => {
         // gpt-6.1-sol: $2 input, $0.10 cache read, $10 output. The Claude figures are the catalog's own prices.
@@ -916,9 +916,9 @@ describe("worker cost card", () => {
 
         expect(card.apiEquivalentUsd).toBeCloseTo(12.1, 10);
         expect(card.billedUsd).toBeCloseTo(12.1, 10);
-        expect(card.claudeEquivalent).toMatchObject({ estimate: true, opusModel: "claude-opus-5-5" });
-        expect(card.claudeEquivalent.opusUsd).toBeCloseTo(asClaude("claude-opus-5-5"), 10);
-        expect(card.claudeEquivalent.sonnetUsd).toBeCloseTo(asClaude("claude-sonnet-5-5"), 10);
+        expect(card.claudeEquivalent).toMatchObject({ estimate: true, opusModel: "claude-opus-5-6" });
+        expect(card.claudeEquivalent.opusUsd).toBeCloseTo(asClaude("claude-opus-5-6"), 10);
+        expect(card.claudeEquivalent.sonnetUsd).toBeCloseTo(asClaude("claude-sonnet-5-6"), 10);
     });
 
     it("a subscription login bills 0 while the API-equivalent stays the list price", () => {

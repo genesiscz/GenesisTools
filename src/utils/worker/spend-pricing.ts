@@ -19,7 +19,7 @@ import type { WorkerAuthMode, WorkerUsagePart } from "@genesiscz/utils/worker/co
  *   labelled `reported`.
  * - `billedUsd`: what the login charged. A subscription bills nothing per turn (it spends
  *   quota instead); an API key bills the list price.
- * - `claudeEquivalent`: the same token profile priced at Claude Opus 5.5 and Sonnet 5.5. An
+ * - `claudeEquivalent`: the same token profile priced at the current Claude Opus and Sonnet. An
  *   ESTIMATE by construction: Claude's tokenizer counts the same text differently, and a
  *   Claude agent would not have taken the same steps.
  */

@@ -33,14 +33,14 @@ afterEach(() => {
 
 describe("pricing ladder", () => {
     test("static answers for the provider that owns the model", async () => {
-        const pricing = await pricingFor("anthropic", "claude-opus-5");
+        const pricing = await pricingFor("anthropic", "claude-sonnet-5-6");
 
         expect(pricing).toEqual({
-            inputPer1M: 5,
-            outputPer1M: 25,
-            cachedCreatePer1M: 6.25,
-            cachedCreate1hPer1M: 10,
-            cachedReadPer1M: 0.5,
+            inputPer1M: 2,
+            outputPer1M: 10,
+            cachedCreatePer1M: 2.5,
+            cachedCreate1hPer1M: 4,
+            cachedReadPer1M: 0.1,
         });
     });
 
@@ -477,13 +477,13 @@ describe("catalog entries carrying rules", () => {
     });
 
     test("models with no conditional pricing resolve to their base rate", () => {
-        const opus = byId("claude-opus-5", "anthropic")?.pricing;
+        const sonnet = byId("claude-sonnet-5-6", "anthropic")?.pricing;
 
-        if (!opus) {
-            throw new Error("claude-opus-5 is missing from the catalog");
+        if (!sonnet) {
+            throw new Error("claude-sonnet-5-6 is missing from the catalog");
         }
 
-        expect(effectivePricing(opus, { at: new Date("2026-07-29"), contextTokens: 900_000 })).toEqual(opus);
+        expect(effectivePricing(sonnet, { at: new Date("2026-12-21"), contextTokens: 900_000 })).toEqual(sonnet);
     });
 });
 

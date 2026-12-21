@@ -27,10 +27,10 @@ Higher = better. **Cost** = what is actually paid (not list price). **Intelligen
 | fable-5-2 | 3 | 10 | 9 |
 | gpt-6.2-astra | 4 | 9 | 7 |
 | gpt-6-astra | 2 | 9 | 7 |
-| opus-5-5 | 5 | 9 | 9 |
+| opus-5-6 | 5 | 10 | 9 |
 | gpt-6.2-sol | 9 | 8 | 7 |
 | gpt-6.1-sol | 9 | 8 | 7 |
-| sonnet-5-5 | 7 | 8 | 8 |
+| sonnet-5-6 | 7 | 9 | 8 |
 | gpt-6.1-terra | 10 | 7 | 6 |
 | gpt-6-luna | 10 | 7 | 5 |
 | haiku-5-5 | 10 | 7 | 6 |
@@ -42,9 +42,10 @@ Higher = better. **Cost** = what is actually paid (not list price). **Intelligen
 <!-- updated 2026-10-27 03:48: gpt-6.1-terra added from launch data (released 2026-10-26) -->
 <!-- updated 2026-11-10 03:51: fable-5-2 replaces fable-5-1 (released 2026-11-09, $8/$40, about 30% faster output) -->
 <!-- updated 2026-11-20 18:12: gpt-6.2-astra and gpt-6.2-sol added from launch data (released 2026-11-17); fable-5-2 and opus-5-5 checked against fable-5-2's own launch data, scores unchanged -->
+<!-- updated 2026-12-21 22:05: opus-5-6 replaces opus-5-5 and sonnet-5-6 replaces sonnet-5-5, same prices, scored provisionally from launch data (released 2026-12-21) -->
 
 List prices per MTok (input/output), from the vendor pages on 2026-10-13: gpt-6-astra
-$10/$50, fable-5-2 $8/$40 (2026-11-10; fast mode $16/$80), opus-5-5 $4/$20, gpt-6.1-sol $2/$10, sonnet-5-5 $2/$10, gpt-6-luna $0.10/$0.50,
+$10/$50, fable-5-2 $8/$40 (2026-11-10; fast mode $16/$80), opus-5-6 and opus-5-5 $4/$20, gpt-6.1-sol $2/$10, sonnet-5-6 and sonnet-5-5 $2/$10, gpt-6-luna $0.10/$0.50,
 haiku-5-5 $0.10/$0.50 (5x for a prompt over 100K tokens), grok-4.7 $2/$6. Sonnet 5.5 cache reads cost
 $0.10 since 2026-10-07, half the earlier $0.20.
 gpt-6.1-terra (2026-10-26) costs $1/$5 with cached input at $0.05: half of gpt-6.1-sol, with the same 272K
@@ -59,7 +60,7 @@ Artificial Analysis measured, at an equal Intelligence Index score of 62, $2.52 
 GPT-6 prompts above 272K input tokens bill 2x input and 1.5x output; grok-4.7 bills 2x above 200K.
 Subscription quota and API-equivalent cost are different measures. Do not infer that a worker is free.
 
-Every worker turn books its cost: the turn report ends with `cost: $X API-equivalent (subscription, billed $0) · as Claude ≈ Opus $Y / Sonnet $Z (estimate)`, and `status --json` carries it under `cost`. `tools ai-spend workers --since 7d --by backend,model` (or `--by label`, `--by name`) shows the spend over time; tag a run with `spawn --label "review-loop pr511"` to group it. The Claude figures price the same tokens at Opus 5.5 and Sonnet 5.5 and are estimates, never measurements.
+Every worker turn books its cost: the turn report ends with `cost: $X API-equivalent (subscription, billed $0) · as Claude ≈ Opus $Y / Sonnet $Z (estimate)`, and `status --json` carries it under `cost`. `tools ai-spend workers --since 7d --by backend,model` (or `--by label`, `--by name`) shows the spend over time; tag a run with `spawn --label "review-loop pr511"` to group it. The Claude figures price the same tokens at the current Opus and Sonnet and are estimates, never measurements.
 
 Launch benchmarks behind the scores (vendor-reported, different harnesses, so read them as tiers, not ranks):
 
@@ -93,8 +94,22 @@ Launch data of November 2026 (fable-5-2 on 2026-11-09, gpt-6.2 on 2026-11-17; re
 - So the 6.2 scores equal their predecessors' here: the gains are in price, science and long workflows, not in
   coding-agent quality. Re-rank after real use, and read a 6.2 worker's "nothing blocked me" as unproven.
 
-fable-5-2 keeps intelligence 10 for the hardest ambiguous reasoning. opus-5-5 is within about 5 points of it on
-FrontierCode 2.0 at half the price per token, so it stays the default Claude worker for work that ships. The grok-4.7 scores are
+Launch data of December 2026 (opus-5-6 and sonnet-5-6 on 2026-12-21, all from Anthropic's launch post):
+
+- FrontierCode 2.0 Main: opus-5-6 57.6% and sonnet-5-6 52.1% (both xhigh), gpt-6.3-astra 44.1%. In November
+  fable-5-2 had 50.2% and opus-5-5 45.5%.
+- Terminal-Bench 4.1: opus-5-6 73.0%, sonnet-5-6 67.9%, gpt-6.3-astra 67.3%. Terminal-Bench-Science 0.1: 79.3%,
+  74.9%, 78.9%.
+- Artificial Analysis Intelligence Index v5.1: opus-5-6 65, gpt-6.3-astra 61, sonnet-5-6 59. The November figures
+  above are v5, so do not compare the two lists.
+- sonnet-5-6 costs about 10% more than sonnet-5-5 at default effort in Claude Code, because it pulls more tools into
+  its context. At low effort it costs less and still beats sonnet-5-5. Its default effort is medium (sonnet-5-5: high).
+- Both decline more biology, cryptography and LLM-pretraining requests than their predecessors.
+
+opus-5-6 is the default Claude worker for work that ships: it is above fable-5-2 on FrontierCode 2.0 at half the
+price per token. fable-5-2 stays at intelligence 10 as a second top-tier view on the hardest ambiguous reasoning; the
+launch post has no direct comparison of the two. The opus-5-6 and sonnet-5-6 scores are provisional, from vendor data
+only; re-rank after real use. The grok-4.7 scores are
 provisional (added 2026-09-23 from launch data only); re-rank after real use.
 
 How to apply:
@@ -103,7 +118,7 @@ How to apply:
 - Cost is a tie-breaker only. When axes conflict for anything that ships: intelligence > taste > cost.
 - Codex mechanical work and bounded exploration use Luna, and implementation requiring judgment uses GPT-6.1 Sol (`gpt-6.1-sol`, the `sol` alias). Do not pick `gpt-6-sol`: 6.1 Sol is stronger at the same list price and cheaper on cached input. Use Astra for the difficult cases described below.
 - Anything user-facing (UI, copy, API design) needs taste ≥ 7.
-- Claude plan/implementation reviews: opus-5-5 by default, fable-5-2 when the problem needs the deepest reasoning. Codex code-review workers use gpt-6.1-sol unless the user requests another model. For a cheaper Claude worker, use sonnet-5-5.
+- Claude plan/implementation reviews: opus-5-6 by default, fable-5-2 when the problem needs the deepest reasoning. Codex code-review workers use gpt-6.1-sol unless the user requests another model. For a cheaper Claude worker, use sonnet-5-6.
 - Never Haiku 4.5 for work that ships (thin wrapper/relay agents are fine). Haiku 5.5 beats gpt-6-luna on Anthropic's launch benchmarks (Terminal-Bench 4.0 39.2% against 16.4%, OSWorld 2.1 72.4% against 48.9%), so it fits the same mechanical and exploration work Luna does; not design or user-facing work.
 - GPT-6 Astra, Sol and Luna use native Codex collaboration when exposed by the host, or the Codex CLI otherwise. Codex native run aliases include Astra, Sol, Terra (`gpt-6.1-terra`) and Luna; see its reference for named-account launch. Grok supports subscription and explicit API-key worker auth as described in its reference. Claude models use Claude Code's `Agent`/`Workflow`, or the separate process in `references/claude.md`. A native Codex GPT subagent can drive that process, but remains the driver rather than the Claude execution model.
 - **Spreading load across Claude accounts is a billing decision, not a quality one.** `references/claude.md` changes who pays; it does not change how good the model is. Pick the model first from this table, then decide which account runs it.
