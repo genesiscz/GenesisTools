@@ -71,31 +71,29 @@ function personShown(line: LineResult | undefined, roster: readonly string[]): s
     return name && roster.some((person) => sameName(canonical(person), canonical(name))) ? name : undefined;
 }
 
-/** The state of each line's voice and of each voice, from the record the replay left behind. */
+/** The state of each line's voice and of each voice, from the record a replay left behind. */
 function replayStates(label: string, meeting: string) {
     const lines = new Map<number, string>();
     const voices = new Map<string, string>();
-    const folders = args.work
-        ? readdirSync(args.work).filter((name) => name.startsWith(`meeting-replay-${label}-`))
+    const files = args.work
+        ? readdirSync(args.work)
+              .filter((name) => name.startsWith(`meeting-replay-${label}-`))
+              .map((name) =>
+                  join(genesisToolsDirIn(join(args.work!, name, "store"), "meetings"), meeting, "meeting.json")
+              )
+              .filter((file) => existsSync(file))
         : [];
-    for (const folder of folders) {
-        const root = genesisToolsDirIn(join(args.work!, folder, "store"), "meetings");
-        const index = Number(folder.slice(folder.lastIndexOf("-") + 1));
-        if (readJson<{ meetings: string[] }>(benchPath("finish", label, "run.json")).meetings[index] !== meeting) {
+    // A replay store also holds the other meetings as they are. Only a replayed one has findings.
+    for (const item of files.flatMap((file) => readJson<Pick<MeetingRecord, "items">>(file).items)) {
+        const finding = voiceFindingOf(item.evidence);
+        const line = item.evidence?.transcriptLine;
+        if (item.kind !== "speaker-range" || !finding || item.status === "rejected") {
             continue;
         }
 
-        for (const item of readJson<Pick<MeetingRecord, "items">>(join(root, meeting, "meeting.json")).items) {
-            const finding = voiceFindingOf(item.evidence);
-            const line = item.evidence?.transcriptLine;
-            if (item.kind !== "speaker-range" || !finding || item.status === "rejected") {
-                continue;
-            }
-
-            voices.set(String(item.evidence?.voiceGroup), finding.state);
-            if (typeof line === "number") {
-                lines.set(line, finding.state);
-            }
+        voices.set(String(item.evidence?.voiceGroup), finding.state);
+        if (typeof line === "number") {
+            lines.set(line, finding.state);
         }
     }
 

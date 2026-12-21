@@ -1798,7 +1798,7 @@ test("a voice that its own side's samples guess stays that guess when samples of
         meeting: "earlier",
         sourceSha: "a".repeat(64),
         seat,
-        track: `source-${seat}`,
+        track: `source-${seat}` as const,
         fromSec: 0,
         toSec: 9,
         embedding,
@@ -1813,7 +1813,7 @@ test("a voice that its own side's samples guess stays that guess when samples of
                 fromSec: 0,
                 toSec: 999,
             })),
-            gate: { score: 0.99, margin: 0.5 },
+            gate: { score: 0.99, margin: 0.5, loneScore: 0.99, unsampledScore: 0.99, strangerScore: 0 },
             minSeconds: 1,
             store: { version: 1, model: "test-model", people },
             groups: new Map([
