@@ -61,6 +61,26 @@ All runs on the Mac, in the worktree of this change, with the ledger of 2026-12-
    (`bun scripts/benchmarks/meetings/diar/windows.ts --labels a-ds --samples`, at `fed3e4ca11`). Samples, refused, right,
    wrong and unjudged: no guard 92, 0, 45, 10, 37; votes of the answers alone 80, 12, 40, 6, 34; ear-named lines first
    79, 13, 45, 0, 34. With the default sampler the guard refuses 1 of 4 samples, the wrong one.
+4. **Blind replays of the eight truth meetings**, with a cold library, against `fin-blind` (engine `f504e7bf80`, scorer
+   `69441b6cef`, `finish.ts score --labels fin-blind,w1-blind-full --gate`, exit 0). Right, wrong and blank names:
+
+   | truth | lines | before | after |
+   |---|---|---|---|
+   | ear | 138 | 101, 6, 31 | 123, 4, 11 |
+   | ear, by the old conflict rule | 141 | 102, 8, 31 | 124, 6, 11 |
+   | record | 285 | 68, 25, 192 | 147, 53, 85 |
+   | record, answers that name one line | 55 | 16, 0, 39 | 31, 3, 21 |
+
+   Applied names on ear truth stay 34 right and 1 wrong, so the whole gain is guesses. Open questions go from 105 to
+   96. The three wrong names on one-line answers are new, and nobody has listened to those lines. One replay of the
+   first series heard no recording and was scored as if it had; its repeat is in the table, and the gate now refuses
+   such a run.
+5. **As-is replays of the five answered meetings**, against a control with the engine of the base commit on the same
+   copy of the store (`w1-mine` at `bfeb45e107`, `w1-ctl-mine` with `src/meetings` of `2bccdffaf6`). No line that a
+   person confirmed changes in either. Open questions end at 134, and at 136 in the control. One meeting asks one
+   question more (11, not 10): a guess on one line cuts a room rule's range of many lines into single lines. An older
+   replay, `fin-mine`, ends at 94 and is no baseline here, because the control does not reach that number either. The
+   reason was not found.
 
 ## Rejected
 
@@ -78,8 +98,9 @@ All runs on the Mac, in the worktree of this change, with the ledger of 2026-12-
 ## Consequences
 
 - A group whose lines of one voice are all decided has no member left, so its main-voice lines get no guess.
-- A range that was decided before this change holds no `heardVoice`, so it does not vote until a finish has written the
-  voice on an open range of that line.
+- Only an open range that a rule proposed gets a `heardVoice`. A range that was decided before this change, or that an
+  agent stated, never gets one, also not in a later finish: after the as-is replays 0 of 120 decided ranges hold it. So
+  the guard protects new answers, and not yet the meetings that are answered already.
 - A ledger that was built before this change has no answer identity. Its record rows count as `record` and never as
   `one-line`; `ledger.ts build` adds it.
 - What is left between `dominant-stretch` and the default is the answer that names many lines, and the voice library,
