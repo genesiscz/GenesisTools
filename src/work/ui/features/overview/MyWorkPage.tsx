@@ -60,6 +60,10 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
     }, [created.data]);
     const tabs = useMemo(() => (outline.data ? myWork(outline.data.nodes, mine) : undefined), [outline.data, mine]);
 
+    // Created and Spotted come from the changes read: until it answers they have no count, not zero.
+    const known = (value: (typeof MY_WORK_TABS)[number]): boolean =>
+        (value !== "created" && value !== "spotted") || created.data !== undefined;
+
     return (
         <div className="flex flex-col" data-my-work>
             <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
@@ -77,15 +81,15 @@ export function MyWorkPage({ tab, onTab }: MyWorkPageProps) {
                     options={MY_WORK_TABS.map((value) => ({
                         value,
                         label:
-                            tabs === undefined
+                            tabs === undefined || !known(value)
                                 ? MY_WORK_TAB_LABEL[value]
                                 : `${MY_WORK_TAB_LABEL[value]} ${tabs[value].length}`,
                     }))}
                 />
             </header>
             {pageRead !== undefined && <ReadError what="My work" read={pageRead} />}
-            {tabs === undefined ? (
-                outline.isError ? null : (
+            {tabs === undefined || !known(tab) ? (
+                outline.isError || created.isError ? null : (
                     <LoadingRows />
                 )
             ) : tabs[tab].length === 0 ? (
