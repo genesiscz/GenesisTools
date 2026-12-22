@@ -931,7 +931,8 @@ export function registerConfigCommand(program: Command): void {
                     continue;
                 }
 
-                const value = Number(raw);
+                // Number("") is 0, which would silently switch this window's warning off.
+                const value = raw.trim() === "" ? Number.NaN : Number(raw);
 
                 if (!Number.isFinite(value) || value < 0 || value > 100) {
                     out.error(`${flag} takes a percentage from 0 to 100, not "${raw}".`);
