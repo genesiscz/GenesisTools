@@ -79,7 +79,15 @@ function isAnswered(thread: RoundThread, viewer: string, item: ReplyItem, told: 
     }
 
     if (commits.length > 0) {
-        return ours.some((comment) => namesAll(comment.body, commits));
+        // an earlier answer with another verdict may name the same commit: only the text above says the new one
+        if (told !== undefined && told.verdict !== item.verdict) {
+            return false;
+        }
+
+        const deferral = DEFERRALS.includes(item.verdict);
+        return ours.some(
+            (comment) => (deferral || !comment.body.includes(DEFERRAL_MARK)) && namesAll(comment.body, commits)
+        );
     }
 
     if (!endsWithOurReply(thread, viewer)) {
@@ -137,6 +145,15 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
         throw new Error(`no item with a thread is named ${unknown.join(", ")}`);
     }
 
+    // checked here, not by the parser: a session ref gets its thread id only after the file is read
+    const ids = threaded.flatMap((item) => item.threadId ?? []);
+    const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+
+    if (twice.length > 0) {
+        const names = threaded.filter((item) => twice.includes(item.threadId ?? "")).map((i) => i.ref ?? i.where);
+        throw new Error(`items ${names.join(", ")} name the same thread: ${twice.join(", ")}`);
+    }
+
     const selected = threaded.filter(
         (item) => !only || only.some((wanted) => item.ref === wanted || item.threadId === wanted)
     );
@@ -165,14 +182,6 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
             continue;
         }
 
-        const entry = told[id];
-
-        // finished in an earlier run with exactly this answer: nothing to read
-        if (entry?.resolvedAt && entry.verdict === item.verdict && entry.replyHash === hash(item.reply)) {
-            result.alreadyAnswered.push(id);
-            continue;
-        }
-
         open.push({ id, item });
     }
 
@@ -192,7 +201,25 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
             continue;
         }
 
-        const changed = told[id] !== undefined && told[id].verdict !== item.verdict;
+        const entry = told[id];
+
+        // finished in an earlier run with exactly this answer: done unless somebody reopened it
+        if (entry?.resolvedAt && entry.verdict === item.verdict && entry.replyHash === hash(item.reply)) {
+            if (thread.isResolved) {
+                result.alreadyAnswered.push(id);
+            } else {
+                const kept = reasonToKeep(thread, snapshot.viewer, { item, id, mode: "now" });
+                result.leftOpen.push({
+                    threadId: id,
+                    where: item.where,
+                    why: `reopened after it was resolved${kept ? `; ${kept}` : ""}`,
+                });
+            }
+
+            continue;
+        }
+
+        const changed = entry !== undefined && entry.verdict !== item.verdict;
         const byRule = replyMode(item, { login: thread.opener, accountType: thread.openerType });
         // a thread told another verdict has an outdated last word, so it is answered even where it was silent
         const target: Target = { id, item, mode: byRule === "silent" && changed ? "now" : byRule };
@@ -212,6 +239,10 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
     }
 
     let postedAt: number | undefined;
+    const draftsOf = (id: string) => snapshot.threads.get(id)?.drafts ?? [];
+    // what an earlier failed submit left drafted goes first, so one review takes all of it
+    queue.sort((a, b) => Number(draftsOf(b.id).length > 0) - Number(draftsOf(a.id).length > 0));
+    const threadOfDraft = new Map(queue.flatMap(({ id }) => draftsOf(id).map((draft) => [draft, id] as const)));
 
     for (let i = 0; i < queue.length; i += BATCH) {
         const batch = queue.slice(i, i + BATCH);
@@ -234,6 +265,7 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
                     number: pr,
                     replies: batch.map(({ id, item }) => ({ threadId: id, body: replyBody(item) })),
                     threadsVerified: true,
+                    resume: { threadOfDraft },
                 },
                 client
             );
@@ -287,7 +319,14 @@ export async function postRound(args: PostRoundArgs, io?: RoundIO): Promise<Post
 
     if (waiting.length > 0 && !dryRun) {
         const known = ledger.read();
-        const times = waiting.map(({ id }) => Date.parse(known[id]?.postedAt ?? "")).filter(Number.isFinite);
+        const times = waiting.flatMap(({ id }) => {
+            const recorded = Date.parse(known[id]?.postedAt ?? "") || 0;
+            const last = snapshot.threads.get(id)?.replies.at(-1);
+            // a run that died before its ledger write left only GitHub's time; without either, count from now
+            const published =
+                last?.author === snapshot.viewer ? Date.parse(last.publishedAt ?? "") || (recorded ? 0 : now()) : 0;
+            return Math.max(recorded, published);
+        });
         const newest = Math.max(postedAt ?? 0, ...times);
         const wait = Math.max(0, newest + (args.resolveAfterMs ?? RESOLVE_AFTER_MS) - now());
 

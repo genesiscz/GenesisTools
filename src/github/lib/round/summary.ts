@@ -82,9 +82,9 @@ export function renderRoundSummary({
             lines.push(`- **How was this fixed**: ${item.howFixed}`);
         }
 
-        // a thread resolved without a reply gets its answer here and nowhere else
+        // a silent thread gets its answer here and nowhere else
         if (hasThread(item) && replyMode(item) === "silent") {
-            lines.push(`- **Reply** (thread resolved, no thread reply): ${item.reply}`);
+            lines.push(`- **Reply** (summary only): ${item.reply}`);
         } else if (!item.howFixed && !["fixed", "partly-fixed", "deferred"].includes(item.verdict)) {
             lines.push(`- **Why**: ${item.reply}`);
         }

@@ -3,14 +3,20 @@ import { auditThreads } from "./audit";
 import type { RoundIO } from "./io";
 import type { LedgerEntry } from "./ledger";
 import { type PostRoundArgs, postRound, postSummary } from "./post";
-import type { ReplyItem } from "./reply-file";
+import { DEFERRAL_MARK, type ReplyItem } from "./reply-file";
 import { readPullThreads } from "./threads";
 
 interface FakeThread {
     id: string;
     resolved: boolean;
     opener: { login: string; __typename: string };
-    replies: Array<{ author: { login: string; __typename: string }; body: string; state: string }>;
+    replies: Array<{
+        id?: string;
+        author: { login: string; __typename: string };
+        body: string;
+        state: string;
+        publishedAt?: string;
+    }>;
 }
 
 const me = { login: "work", __typename: "User" };
@@ -26,11 +32,25 @@ function thread(id: string, opener = lintBot, replies: Array<[typeof me, string]
     };
 }
 
+/** The last 20 comments before `end`, the opening one being comment 0. */
+function page(t: FakeThread, end: number) {
+    const all = [{ id: "C_open", author: t.opener, body: "finding", state: "SUBMITTED" }, ...t.replies];
+    const start = Math.max(0, end - 20);
+    return {
+        pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) },
+        nodes: all.slice(start, end),
+    };
+}
+
 /** A GitHub that holds threads, one pending review and issue comments, and records every request. */
 function fakeGithub(threads: FakeThread[]) {
     const calls: string[] = [];
     const comments: Array<{ body: string; url: string; viewerDidAuthor: boolean }> = [];
-    let drafts: Array<{ threadId: string; body: string }> = [];
+    // drafts live in their thread as PENDING comments, as GitHub shows them to their author
+    let pending: { id: string; body: string } | undefined;
+    let submitFails = false;
+    let lastDraft = 0;
+    const draftsOf = () => threads.flatMap((t) => t.replies.filter((r) => r.state === "PENDING"));
     let ledger: Record<string, LedgerEntry> = {};
     let ledgerFails = false;
     const slept: number[] = [];
@@ -44,25 +64,34 @@ function fakeGithub(threads: FakeThread[]) {
             calls.push("facts");
             return answer({
                 viewer: me,
-                repository: { pullRequest: { id: "PR_1", headRefOid: "abc", reviews: { nodes: [] } } },
+                repository: {
+                    pullRequest: {
+                        id: "PR_1",
+                        headRefOid: "abc",
+                        reviews: { nodes: pending ? [{ id: pending.id, author: me }] : [] },
+                    },
+                },
             });
         }
 
         if (query.includes("addPullRequestReview(")) {
             calls.push("startReview");
+            pending = { id: "R_1", body: "" };
             return answer({ addPullRequestReview: { pullRequestReview: { id: "R_1" } } });
         }
 
         if (query.includes("submitPullRequestReview")) {
             calls.push("submit");
 
-            for (const draft of drafts) {
-                threads
-                    .find((t) => t.id === draft.threadId)
-                    ?.replies.push({ author: me, body: draft.body, state: "SUBMITTED" });
+            if (submitFails) {
+                throw new Error("submit refused");
             }
 
-            drafts = [];
+            for (const draft of draftsOf()) {
+                draft.state = "SUBMITTED";
+            }
+
+            pending = undefined;
             return answer({ submitPullRequestReview: { pullRequestReview: { url: "rev" } } });
         }
 
@@ -81,9 +110,7 @@ function fakeGithub(threads: FakeThread[]) {
                                 path: "src/a.ts",
                                 line: 1,
                                 opener: { totalCount: t.replies.length + 1, nodes: [{ author: t.opener }] },
-                                recent: {
-                                    nodes: [{ author: t.opener, body: "finding", state: "SUBMITTED" }, ...t.replies],
-                                },
+                                recent: page(t, t.replies.length + 1),
                             })),
                         },
                     },
@@ -91,12 +118,25 @@ function fakeGithub(threads: FakeThread[]) {
             });
         }
 
+        if (operation === "roundOlderComments") {
+            const found = threads.find((t) => t.id === variables.id);
+            return answer({ node: found ? { comments: page(found, Number(variables.before)) } : null });
+        }
+
+        if (operation === "pendingDrafts") {
+            const nodes = draftsOf().map((r) => ({ id: r.id, url: "u", body: r.body }));
+            return answer({ node: { body: pending?.body ?? "", comments: { totalCount: nodes.length, nodes } } });
+        }
+
         if (operation === "replyToThreads") {
             return answer(
                 Object.fromEntries(
                     aliases.map((key, i) => {
-                        drafts.push({ threadId: String(variables[key]), body: String(variables[`body${i}`]) });
-                        return [`a${i}`, { comment: { id: `C_${i}`, url: "u" } }];
+                        const id = `C_${++lastDraft}`;
+                        threads
+                            .find((t) => t.id === variables[key])
+                            ?.replies.push({ id, author: me, body: String(variables[`body${i}`]), state: "PENDING" });
+                        return [`a${i}`, { comment: { id, url: "u" } }];
                     })
                 )
             );
@@ -171,6 +211,21 @@ function fakeGithub(threads: FakeThread[]) {
         },
         restart: () => {
             ledgerFails = false;
+            submitFails = false;
+        },
+        failSubmit: () => {
+            submitFails = true;
+        },
+        draftByHand: (threadId: string, body: string) => {
+            threads.find((t) => t.id === threadId)?.replies.push({ id: "C_hand", author: me, body, state: "PENDING" });
+        },
+        write: (threadId: string, author: typeof me, body: string) => {
+            const found = threads.find((t) => t.id === threadId);
+            found?.replies.push({ author, body, state: "SUBMITTED" });
+
+            if (found) {
+                found.resolved = false;
+            }
         },
     };
 }
@@ -207,7 +262,7 @@ describe("postRound", () => {
         github = fakeGithub([thread("PRRT_a"), thread("PRRT_b")]);
     });
 
-    test("posts one review, waits, resolves in one request, and a second run asks GitHub nothing", async () => {
+    test("posts one review, waits, resolves in one request, and a second run only reads", async () => {
         const run = args([item("PRRT_a"), item("PRRT_b")]);
         const result = await postRound(run, github.io);
 
@@ -228,7 +283,7 @@ describe("postRound", () => {
         const again = await postRound(run, github.io);
 
         expect(again.alreadyAnswered).toEqual(["PRRT_a", "PRRT_b"]);
-        expect(github.calls).toEqual([]);
+        expect(github.calls).toEqual(["roundThreads"]);
     });
 
     test("a thread another tool already answered gets no second reply", async () => {
@@ -328,6 +383,105 @@ describe("postRound", () => {
         );
 
         expect(result.failed.map((row) => row.threadId)).toEqual(["t3", "PRRT_gone"]);
+    });
+});
+
+describe("postRound after things changed", () => {
+    const deferred = item("PRRT_a", {
+        verdict: "deferred",
+        reason: "r",
+        commits: [],
+        reply: "Later, see abc1234.",
+    });
+
+    test("a commit named by the deferral does not stand for the later fix", async () => {
+        const github = fakeGithub([thread("PRRT_a")]);
+        await postRound(args([deferred]), github.io);
+
+        const fixed = await postRound(args([item("PRRT_a")]), github.io);
+
+        expect(fixed.posted).toEqual(["PRRT_a"]);
+
+        // the same without a ledger: the hidden deferral mark alone tells
+        const other = fakeGithub([thread("PRRT_a", lintBot, [[me, `Later, see abc1234.\n\n${DEFERRAL_MARK}`]])]);
+        expect((await postRound(args([item("PRRT_a")]), other.io)).posted).toEqual(["PRRT_a"]);
+    });
+
+    test("a resolved thread that was reopened is left open, not reported done", async () => {
+        const github = fakeGithub([thread("PRRT_a")]);
+        const run = args([item("PRRT_a")]);
+        await postRound(run, github.io);
+        github.write("PRRT_a", lintBot, "Still broken.");
+
+        const again = await postRound(run, github.io);
+
+        expect(again).toMatchObject({ posted: [], resolved: [], alreadyAnswered: [] });
+        expect(again.leftOpen[0]?.why).toContain("Still broken.");
+    });
+
+    test("a rerun with an empty ledger still lets the reply show before it resolves", async () => {
+        const github = fakeGithub([thread("PRRT_a")]);
+        github.killAtLedgerWrite();
+        await expect(postRound(args([item("PRRT_a")]), github.io)).rejects.toThrow("the process died");
+        github.restart();
+
+        const again = await postRound(args([item("PRRT_a")]), github.io);
+
+        expect(again.resolved).toEqual(["PRRT_a"]);
+        expect(github.slept).toEqual([60_000]);
+    });
+
+    test("two items that name one thread post nothing", async () => {
+        const github = fakeGithub([thread("PRRT_a")]);
+        const run = args([item("PRRT_a", { ref: "t1" }), item("PRRT_a", { ref: "other", reply: "No." })]);
+
+        await expect(postRound(run, github.io)).rejects.toThrow("name the same thread");
+        expect(github.calls).toEqual([]);
+    });
+
+    test("a long run of drafts does not hide the submitted reply before it", async () => {
+        const github = fakeGithub([thread("PRRT_a", lintBot, [[me, "Fixed."]])]);
+
+        for (let i = 0; i < 20; i++) {
+            github.draftByHand("PRRT_a", `draft ${i}`);
+        }
+
+        const read = await readPullThreads(github.io.client, { repo: "acme/web", pr: 7 });
+
+        expect(auditThreads(read).answered).toBe(1);
+        expect(read.threads.get("PRRT_a")?.replies.map((reply) => reply.body)).toEqual(["Fixed."]);
+    });
+
+    test("a rerun finishes the review whose submit failed, without a second reply", async () => {
+        const github = fakeGithub([thread("PRRT_a"), thread("PRRT_b")]);
+        const run = args([item("PRRT_a"), item("PRRT_b")]);
+        github.failSubmit();
+        expect((await postRound(run, github.io)).failed).toHaveLength(2);
+        github.restart();
+        github.calls.length = 0;
+
+        const again = await postRound(run, github.io);
+
+        expect(again).toMatchObject({ posted: ["PRRT_a", "PRRT_b"], failed: [] });
+        expect(github.replies("PRRT_a")).toEqual(["Fixed in abc1234."]);
+        expect(mutations(github.calls)).toEqual(["submit", "resolveThreads"]);
+    });
+
+    test("a pending review with a draft of anybody else's wording is never published", async () => {
+        const github = fakeGithub([thread("PRRT_a"), thread("PRRT_b")]);
+        const run = args([item("PRRT_a"), item("PRRT_b")]);
+        github.failSubmit();
+        await postRound(run, github.io);
+        github.restart();
+        const reworded = await postRound(args([item("PRRT_a"), item("PRRT_b", { reply: "Other words." })]), github.io);
+        expect(reworded.failed).toHaveLength(2);
+        github.draftByHand("PRRT_b", "a note to myself");
+        github.calls.length = 0;
+
+        const again = await postRound(run, github.io);
+
+        expect(again.failed[0]?.error).toContain("submit or discard it on GitHub first");
+        expect(mutations(github.calls)).toEqual([]);
     });
 });
 

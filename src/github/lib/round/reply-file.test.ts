@@ -40,6 +40,17 @@ describe("parseRoundReplies", () => {
         expect(paths).toEqual(["pr", "items[0].extra", "items[0].severity", "items[0].commits", "items"]);
     });
 
+    test("an optional field of the wrong type is a problem, not dropped", () => {
+        const parsed = parseRoundReplies(
+            file([{ ...item, verdict: "rejected", commits: null, reason: 1, howFixed: 2, verdictNote: 42, model: [] }])
+        );
+        const paths = parsed.ok ? [] : parsed.problems.map((problem) => problem.split(":")[0]);
+
+        expect(paths).toEqual(
+            ["reason", "howFixed", "verdictNote", "model", "commits"].map((field) => `items[0].${field}`)
+        );
+    });
+
     test("a file that is not JSON is one problem, not a throw", () => {
         const parsed = parseRoundReplies("{ nope");
 

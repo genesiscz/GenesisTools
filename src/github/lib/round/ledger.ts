@@ -1,6 +1,6 @@
 /**
- * What the engine told each thread of one PR. GitHub is the truth for "was it answered"; this file only saves a read
- * for a thread that is finished and remembers which verdict a thread was told, so a changed one is said again.
+ * What the engine told each thread of one PR. GitHub is the truth for "was it answered"; this file is only a hint: it
+ * says which threads were finished and remembers which verdict a thread was told, so a changed one is said again.
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
