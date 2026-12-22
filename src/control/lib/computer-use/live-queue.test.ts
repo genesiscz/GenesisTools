@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1226,6 +1226,50 @@ test("a list without done asks again, and says that its steps are over although 
     expect(w.prompts[1]).toContain(
         'STEPS THAT RAN:\nclick "Beep"\nEach of these steps ran, also when the window looks the same.'
     );
+});
+
+describe("a switch on another tab", () => {
+    const week = { role: "AXCheckBox", label: "Show week numbers", value: "0" };
+    const play = async (goal: string, script: World["script"]) => {
+        const w = world({
+            rows: ["Mail", "Calendar"],
+            goal,
+            script,
+            press(label, app) {
+                if (label === "Calendar") {
+                    app.rows = [button("Mail"), button("Calendar"), { ...week }];
+                }
+            },
+        });
+        return { result: await w.run(), w };
+    };
+    const goal = "Open the Calendar tab and turn on Show week numbers.";
+
+    test("done is not believed while the goal names a control that came up later and no step used", async () => {
+        const { result, w } = await play(goal, ['click "Calendar"\ndone', 'click "Show week numbers"\ndone']);
+        expect(result).toMatchObject({ ok: true, completed: 2, metrics: { requests: 2 } });
+        expect(w.app.rows[2].value).toBe("1");
+        expect(w.prompts[1]).toContain('but the goal names "Show week numbers"');
+        // A planner that says done again has a reason.
+        const again = await play(goal, ['click "Calendar"\ndone', "done"]);
+        expect(again.result).toMatchObject({ ok: true, completed: 1, metrics: { requests: 2 } });
+        const other = await play("Open the Calendar tab.", ['click "Calendar"\ndone']);
+        expect(other.result).toMatchObject({ ok: true, metrics: { requests: 1 } });
+    });
+
+    test("a later list does not put the switch back that this run pressed", async () => {
+        const press = 'click "Show week numbers"';
+        const { result, w } = await play(goal, [`click "Calendar"\n${press}`, `${press}\ndone`, "done"]);
+        expect(result).toMatchObject({ ok: true, completed: 2, metrics: { requests: 3, actions: 2 } });
+        expect(w.app.rows[2].value).toBe("1");
+        expect(w.prompts[2]).toContain('"Show week numbers" is on now, because this run pressed it.');
+        // One list may do it, and so may a planner that writes it again after it read why it was held.
+        const both = await play("Turn Show week numbers on and off", [`click "Calendar"\n${press}\n${press}\ndone`]);
+        expect(both.w.app.rows[2].value).toBe("0");
+        const meant = await play(goal, [`click "Calendar"\n${press}`, press, `${press}\ndone`]);
+        expect(meant.result.ok).toBe(true);
+        expect(meant.w.app.rows[2].value).toBe("0");
+    });
 });
 
 test("a goal that was done runs again without a model, and a changed window goes back to it", async () => {

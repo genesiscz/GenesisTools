@@ -133,6 +133,9 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
     }
 
+    /** The planner heard once that it forgot a control. It can have a reason, so its next done counts. */
+    let isTold = false;
+
     /** Runs one line. Returns how the run ends, or nothing when the list goes on. */
     async function perform({ line, step, was }: ScriptLine, round: number): Promise<Ending | undefined> {
         await untilCleared();
@@ -148,7 +151,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             case "answer":
                 await hands.settle();
                 return { status: "reported", answer: step.answer };
-            case "done":
+            case "done": {
                 if (provable) {
                     await hands.untilSatisfied(prove);
                     throw new Halt(
@@ -158,12 +161,24 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                             : `You wrote done, but ${check?.summary ?? "the result is not there yet"}.`
                     );
                 }
-                await hands.settle().catch((error: unknown) => {
-                    if (!(error instanceof LastWindowClosed)) {
-                        throw error;
+                try {
+                    await hands.settle();
+                } catch (error) {
+                    if (error instanceof LastWindowClosed) {
+                        return { status: "reported" };
                     }
-                });
+                    throw error;
+                }
+                const missed = isTold ? undefined : hands.overlooked();
+                if (missed) {
+                    isTold = true;
+                    throw new Halt(
+                        "hold",
+                        `You wrote done, but the goal names ${SafeJSON.stringify(missed.name)}. It came up after you wrote the list, and no step used it.`
+                    );
+                }
                 return { status: "reported" };
+            }
             case "look":
                 return undefined;
             default: {
@@ -202,6 +217,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
         brief.goal = `${brief.goal}\nThe user added while you worked: ${words}`;
         failed.clear();
+        hands.nextList({ newWords: true });
         throw new Halt("hold", `The user said: ${SafeJSON.stringify(words)}. Plan the rest again.`);
     }
 
@@ -277,6 +293,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             driver.onProgress?.({ kind: "wait", for: "model" });
         }
         hands.show(whole);
+        hands.nextList();
         const index = rounds.length;
         const ran = steps.length;
         const trace: RoundTrace = {
