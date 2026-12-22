@@ -238,6 +238,10 @@ export async function readJoinedParts(parts: readonly JoinPart[], open: Recordin
                         throw error;
                     }
 
+                    log.warn(
+                        { error, part: part.record, sourceMeetingId: part.sourceMeetingId },
+                        "join: a recording's evidence could not be read; the joined evidence lacks it"
+                    );
                     return null;
                 })
             )
