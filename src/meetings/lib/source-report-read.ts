@@ -135,7 +135,7 @@ export async function meetingSources(options: {
             ...(inRecordFolder(source.id)
                 ? {
                       microphones: microphoneSentences(record.recording, (iso) =>
-                          formatClock(Math.max(0, (Date.parse(iso) - zeroMs) / 1000))
+                          formatClock(Math.max(0, timeline.secAt(Date.parse(iso))))
                       ),
                   }
                 : {}),

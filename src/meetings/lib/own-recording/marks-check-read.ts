@@ -12,6 +12,7 @@ import { byTime, validUntil } from "../evidence-sources";
 import { OpenedMeeting } from "../opened-meeting";
 import { MEETING_PLATFORMS } from "../platforms";
 import { dateBound } from "../search";
+import type { LineClock } from "../sound-clock";
 import type { LinkedSource } from "../sources";
 import { CALL_RUNS_FILE, CALL_SHAPE_FILE, readCallRuns, readCallShape } from "./call-shape";
 import { readOwnChannels } from "./channels";
@@ -54,9 +55,16 @@ function savedVerdict(folder: string): MarksCheck["saved"] {
     }
 }
 
+/** The whole wall seconds that a span of the lines covers. A second inside a hole of the source's recording is on no line. */
+function wallSeconds(clock: LineClock, fromSec: number, toSec: number): number[] {
+    const from = Math.floor(clock.msAt(fromSec) / 1000);
+    const count = Math.max(0, Math.ceil(clock.msAt(toSec) / 1000) - from);
+    return Array.from({ length: count }, (_, index) => from + index).filter((at) => clock.holds(at * 1000));
+}
+
 /** Our measured speech where it exists, because it leaves out noise and the echo of the call; else the loudness. */
-function heardOf(folder: string, zeroMs: number, runs: MarksCheckInput["runs"]): MarksCheckInput["sound"] {
-    const channels = readOwnChannels(folder, recorderTracksOf(folder, zeroMs));
+function heardOf(folder: string, clock: LineClock, runs: MarksCheckInput["runs"]): MarksCheckInput["sound"] {
+    const channels = readOwnChannels(folder, recorderTracksOf(folder, clock.zeroMs));
 
     if (channels?.coverage.length) {
         const seconds = new Map<number, HeardSecond>();
@@ -65,7 +73,7 @@ function heardOf(folder: string, zeroMs: number, runs: MarksCheckInput["runs"]):
             toSec: number,
             make: (known: HeardSecond | undefined) => HeardSecond | undefined
         ) => {
-            for (let at = Math.floor(zeroMs / 1000 + fromSec); at < zeroMs / 1000 + toSec; at += 1) {
+            for (const at of wallSeconds(clock, fromSec, toSec)) {
                 const made = make(seconds.get(at));
 
                 if (made) {
@@ -89,7 +97,7 @@ function heardOf(folder: string, zeroMs: number, runs: MarksCheckInput["runs"]):
     return seconds.size > 0 ? { kind: "loudness", seconds } : undefined;
 }
 
-function secondsOf(evidence: MeetingEvidence, zeroMs: number): Map<number, MarkedSecond> {
+function secondsOf(evidence: MeetingEvidence, clock: LineClock): Map<number, MarkedSecond> {
     const readings = byTime(evidence.speaking);
     const seconds = new Map<number, MarkedSecond>();
 
@@ -99,10 +107,14 @@ function secondsOf(evidence: MeetingEvidence, zeroMs: number): Map<number, Marke
             speaking: reading.speakingUnknown ? null : personNames(reading.speaking),
             muted: reading.muted ? personNames(reading.muted) : null,
         };
-        const from = Math.floor(zeroMs / 1000 + reading.tSec);
+        const from = Math.floor(clock.msAt(reading.tSec) / 1000);
+        // A reading holds until the next one, which has its own second.
+        const to = Math.max(from + 1, Math.floor(clock.msAt(until) / 1000));
 
-        for (let at = from; at < Math.max(from + 1, Math.floor(zeroMs / 1000 + until)); at += 1) {
-            seconds.set(at, mark);
+        for (let at = from; at < to; at += 1) {
+            if (at === from || clock.holds(at * 1000)) {
+                seconds.set(at, mark);
+            }
         }
     }
 
@@ -120,11 +132,11 @@ async function otherMarks(opened: OpenedMeeting): Promise<MarksCheckInput["other
             return [];
         }
 
-        const { zeroMs } = opened.hasLines ? await opened.timeline() : CallTimeline.stored(opened.record);
+        const { lines } = opened.hasLines ? await opened.timeline() : CallTimeline.stored(opened.record, opened.store);
         return parts.map(({ linked: { source }, evidence }) => ({
             source: source.id,
             label: source.label,
-            seconds: secondsOf(evidence!, zeroMs),
+            seconds: secondsOf(evidence!, lines),
         }));
     } catch (error) {
         log.warn({ error, meeting: opened.record.id }, "the marks of the other sources cannot be read");
@@ -148,7 +160,7 @@ export async function checkRecordingMarks(options: MarksCheckOptions): Promise<M
     const runs = wasRead ? readCallRuns(folder) : [];
     const readings = wasRead ? savedCallReadings(folder) : [];
     const platform = record.platform ?? readings[0]?.platform;
-    const sound = readings.length > 0 ? heardOf(folder, CallTimeline.stored(record).zeroMs, runs) : undefined;
+    const sound = readings.length > 0 ? heardOf(folder, CallTimeline.stored(record, store).lines, runs) : undefined;
     const selfName = record.participants.find((person) => person.self)?.name;
     const shape = readings.length > 0 || runs.length > 0 ? readCallShape(folder) : undefined;
     const trees = shape?.runs.flatMap((run) => run.trees) ?? [];

@@ -11,12 +11,14 @@ import {
 } from "@genesiscz/utils/meetings/call-reading";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { googleMeetObserver } from "../platforms/google-meet";
 import { teamsObserver } from "../platforms/teams-observer";
 import { recorderFiles } from "../recorder-shared";
+import { saveSoundClock } from "../sound-clock";
 import { meetingSources } from "../source-report-read";
 import { writeAuto } from "../watch-auto";
 import { prepareOwnRecording } from "./after-recording";
@@ -1031,6 +1033,53 @@ describe("whether our marks can be believed", () => {
             onProgress: () => {},
         });
         expect((await checkRecordingMarks({ store, record, config })).saved?.verdict).toBe("works");
+    });
+
+    test("another source is compared at the same moment also after a hole in its recording", async () => {
+        const { store, record, config } = await recorded();
+        const folder = store.folder(record.id);
+
+        for (const row of rowsOf((second) => ({ speaking: [bobSpeaks(second) ? "Bob" : "Alice"] }))) {
+            appendCallReading(folder, row);
+        }
+
+        // The source recorded nothing in the seconds 100 to 119, and its lines go on without a gap.
+        const at = (second: number) => new Date(START + second * 1000).toISOString();
+        const one = { pieces: 1, clear: 1 };
+        saveSoundClock(folder, {
+            version: 1,
+            sources: { mic: { correctionSec: 0, ...one } },
+            later: [{ lostFrom: at(100), from: at(120), sources: { mic: { correctionSec: -20, ...one } } }],
+        });
+        const speaking = SECONDS.filter((second) => second < 100 || second >= 120).map((second) => ({
+            tSec: second < 100 ? second : second - 20,
+            speaking: [bobSpeaks(second) ? "Bob" : "Alice"],
+            validUntilSec: (second < 100 ? second : second - 20) + 1,
+        }));
+        const source = {
+            id: "wisprflow",
+            label: "Wispr Flow",
+            facts: ["speaking"],
+            load: async () => ({
+                sourceMeetingId: "x",
+                title: "Planning",
+                start: at(0),
+                participants: [],
+                speakers: [],
+                transcript: [],
+                folders: [],
+            }),
+            revision: async () => null,
+            recordingClock: async () => ({ startedAt: at(0) }),
+            evidence: async () => ({ selfName: "Alice", segments: [], speaking, files: [] }),
+        } as unknown as TranscriptSource;
+        const { compared } = await checkRecordingMarks({
+            store,
+            record,
+            config,
+            linked: { source, sourceMeetingId: "x" },
+        });
+        expect(compared).toMatchObject([{ speakerSec: 280, sameSpeakerSec: 280 }]);
     });
 
     test("a damaged file is said in the log and gives an answer, and a meeting without readings gets no file", async () => {
