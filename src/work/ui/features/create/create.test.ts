@@ -165,6 +165,8 @@ describe("the draft", () => {
         expect(shapeOf("epic")).toEqual({ seen: false, plan: true, acceptance: false });
         expect(shapeOf("task", ["where"]).seen).toBe(true);
         expect(shapeOf("epic").seen).toBe(false);
+        expect(shapeOf("bug", ["acceptance"]).acceptance).toBe(true);
+        expect(shapeOf("task", ["due"]).plan).toBe(true);
     });
 });
 
