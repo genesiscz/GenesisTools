@@ -1280,6 +1280,10 @@ test("a goal that took two lists is one list from memory, and a run with a faile
     expect(second.result).toMatchObject({ status: "verified", metrics: { requests: 0 } });
     expect(second.w.app.sent).toEqual(["Left", "Right"]);
 
+    const talk = ['click "Right"\nNow "Right" is pressed.'];
+    expect((await play(talk, "Press Right now")).result).toMatchObject({ ok: true, metrics: { requests: 1 } });
+    expect((await play([], "Press Right now")).result).toMatchObject({ ok: true, metrics: { requests: 0 } });
+
     const detour = ['click "Middle"', 'click "Right"\ndone'];
     expect((await play(detour, "Press Right")).result).toMatchObject({ ok: true, metrics: { requests: 2 } });
     expect((await play(detour, "Press Right")).result).toMatchObject({ ok: true, metrics: { requests: 2 } });
