@@ -1422,6 +1422,22 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(stretch).toMatchObject({ kind: "multiple", wholeVoice: false, window: { fromSec: 3 } });
     expect(stretch?.notWhole).toBeUndefined();
     expect(stretch?.window?.toSec).toBeCloseTo(7, 6);
+    // The voice that leads the line speaks the stretch, so its proof keeps the stretch's own seconds under its own key.
+    const { offersAnotherVoice, sampleProof } = await import("./engine/learning/heard-voice");
+    const source = { sourceSha: "a".repeat(64), lineKey: "line", channel: 0 as const };
+    expect(offersAnotherVoice(stretch!)).toBe(false);
+    expect(offersAnotherVoice(clean!)).toBe(false);
+    expect(sampleProof(clean!, clean!.window!, source)).toBeString();
+    const { fromSec, toSec, group } = stretch!.window!;
+    expect(sampleProof(stretch!, stretch!.window!, source)).toMatchObject({
+        fromSec,
+        toSec,
+        group: group.slice(0, 16),
+    });
+    // Of another voice, or of a line that no voice leads, the stretch is no sample.
+    expect(offersAnotherVoice({ ...stretch!, window: { fromSec, toSec, group: "another" } })).toBe(true);
+    expect(offersAnotherVoice({ ...stretch!, main: undefined })).toBe(true);
+    expect(offersAnotherVoice({ ...stretch!, main: { ...stretch!.main!, share: 0.5 } })).toBe(true);
     // The line has no voice group of its own, so it gives no sample and supports no name. Its main voice is the first
     // one, with 4 s of its 4.5 s of speech.
     expect(read(5, 3, 7.5)?.group).toBeUndefined();

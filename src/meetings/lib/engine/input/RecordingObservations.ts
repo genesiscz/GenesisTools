@@ -4,6 +4,7 @@ import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
 import { type MainVoice, mainVoiceOf } from "../identity/MainVoice";
+import type { CleanWindow } from "../learning/material";
 import {
     MATCH_MIN_SEC,
     type OfferRefusal,
@@ -27,7 +28,8 @@ export interface Hearing extends LineSpan {
     wholeVoice?: boolean;
     /** The stretch the sampler offers as the line's sample, in transcript seconds, with the group of `group`'s ids. */
     window?: { fromSec: number; toSec: number; group: string };
-    cleanWindow?: string;
+    /** The proof of that sample, when nothing about the line refuses it. */
+    cleanWindow?: CleanWindow;
     kind: "single" | "multiple" | "overlap" | "echo" | "uncertain";
     digest: string;
     /** Exclusive physical speech. A different clip selector cannot change this value. */

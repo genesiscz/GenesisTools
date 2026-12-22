@@ -37,8 +37,7 @@ import { KeptDetections } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import type { HeardPart } from "../identity/ChannelCuts";
 import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
-import { earNamedVoices } from "../learning/heard-voice";
-import { windowKey } from "../learning/material";
+import { earNamedVoices, offersAnotherVoice, sampleProof } from "../learning/heard-voice";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
@@ -421,21 +420,19 @@ export class RecordingInputs {
                         row.otherRefusal = otherRefusal;
                     }
 
-                    const refused = before ?? (row.window ? after : `whole-${row.notWhole ?? "unknown"}`);
+                    const offered = !row.window
+                        ? `whole-${row.notWhole ?? "unknown"}`
+                        : offersAnotherVoice(row)
+                          ? "stretch-not-main"
+                          : after;
+                    const refused = before ?? offered;
                     this.countLine(refused ?? "clean-window");
                     if (!refused && physical !== undefined && key && row.window) {
-                        // The key binds the offered stretch, so a sample of the whole line cannot claim a part's proof.
-                        row.cleanWindow = windowKey(
-                            {
-                                fromSec: row.window.fromSec,
-                                toSec: row.window.toSec,
-                                seat: row.side,
-                                track: row.side === "mic" ? "source-mic" : "source-call",
-                                sourceSha: piece.sha256,
-                            },
-                            key,
-                            physical
-                        );
+                        row.cleanWindow = sampleProof(row, row.window, {
+                            sourceSha: piece.sha256,
+                            lineKey: key,
+                            channel: physical,
+                        });
                     }
                 }
                 if ((await sha256FileAsync(piece.path, { signal })) !== piece.sha256) {

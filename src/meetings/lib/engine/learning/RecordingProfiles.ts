@@ -21,8 +21,8 @@ import {
 import { recordPeople } from "../../listen-answers";
 import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
-import { contradictingPerson, samePerson } from "./heard-voice";
-import { learningMaterialDigest, windowKey } from "./material";
+import { contradictingPerson, samePerson, stretchLeavesLead } from "./heard-voice";
+import { learningMaterialDigest, provesCut, stretchOf } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
 import { samePersonOwner, seatSpellings } from "./voice-owners";
 import { wholeVoicesOf } from "./whole-voices";
@@ -137,6 +137,23 @@ export class RecordingProfiles {
             }
         }
 
+        // A whole voice and a stretch of the same voice are one sound, so the stretch steps back.
+        const whole = voices.filter((sample) => !withheld.has(sample.id));
+        for (const sample of usable) {
+            const held =
+                refusals.get(sample.id) === "stretch" &&
+                whole.some(
+                    (voice) =>
+                        voice.sourceSha === sample.sourceSha &&
+                        voice.seat === sample.seat &&
+                        samePeople(voice.owner, sample.owner)
+                );
+            if (held) {
+                refusals.set(sample.id, "in-whole-voice");
+                withheld.set(sample.id, "in-whole-voice");
+            }
+        }
+
         for (const sample of view.library.samples) {
             if (withheld.has(sample.id)) {
                 continue;
@@ -207,6 +224,10 @@ export type ProofRefusal =
     /** A correction of the transcript contradicted the window, or the window held more than the line's voice. */
     | "clean-window-false"
     | "clean-window-other"
+    /** The sample is a part of its line, because the line is not one clean voice from end to end. */
+    | "stretch"
+    /** The person's whole voice on that side of the recording counts already, and it holds the sound of the stretch. */
+    | "in-whole-voice"
     /** The ear-named lines or most answers about the sample's voice name another person. */
     | "contradicted"
     /** The sample's voice is nearer to another person's samples than to its own person's (`doubtfulSamples`). */
@@ -228,7 +249,7 @@ export type ProofRefusal =
 /**
  * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
  * was confirmed after the scored meeting started, it belongs to another project, its item was confirmed before the
- * clean-window key existed, or its proof changed form (migrated, moved, joined away). A sample of the scored
+ * clean-window key existed, it is only a stretch of its line, or its proof changed form (migrated, moved, joined away). A sample of the scored
  * recording, an unconfirmed or contradicted item, a sample that sounds like another person, and a sample the strict
  * validator refuses (mixed, disputed, unproven, without its receipt) stay out.
  */
@@ -237,6 +258,7 @@ const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "other-project",
     "later-and-other-project",
     "clean-window-absent",
+    "stretch",
     "migrated",
     "moved",
     "joined-away",
@@ -353,8 +375,9 @@ function proofRefusal(options: {
         }
 
         const clean = target.evidence?.cleanWindow;
-        const proven = ([0, 1] as const).some((channel) => clean === windowKey(sample, sample.source.lineKey, channel));
-        if (!proven && clean !== undefined) {
+        const { lineKey } = sample.source;
+        const proven = ([0, 1] as const).some((channel) => provesCut(target, { cut: sample, lineKey, channel }));
+        if ((!proven && clean !== undefined) || stretchLeavesLead(source.record.items, target.id)) {
             return clean === false ? "clean-window-false" : "clean-window-other";
         }
 
@@ -364,6 +387,10 @@ function proofRefusal(options: {
 
         if (!proven) {
             return "clean-window-absent";
+        }
+
+        if (stretchOf(target)) {
+            return "stretch";
         }
 
         const later = !(Date.parse(sample.confirmedAt) < start) || !(Date.parse(source.record.start) < start);

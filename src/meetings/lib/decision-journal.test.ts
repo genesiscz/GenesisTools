@@ -71,6 +71,7 @@ import {
     JOURNAL_FILE,
     journalEntrySchema,
 } from "./decision-journal";
+import type { HeardLine } from "./engine/learning/heard-voice";
 import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
 import { decidedLines, parsePersonAnswer, personKey, personPresent } from "./listen-answers";
 import { KnownSpeakerAnswers } from "./listen-known";
@@ -739,6 +740,183 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    /** The proof of a part of line 0, spoken by the voice "g1", as a finish keeps it on the asked question. */
+    const partOfLine = async (fx: Awaited<ReturnType<typeof voiceAnswerFixture>>, fromSec: number, toSec: number) => {
+        const { sampleProof } = await import("./engine/learning/heard-voice");
+        return sampleProof(
+            { side: "mic", wholeVoice: false },
+            { fromSec, toSec, group: "g1" },
+            {
+                sourceSha: await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav")),
+                lineKey: voiceLineKeys(await fx.opened.meeting())[0]!,
+                channel: 0,
+            }
+        );
+    };
+    const offerPart = async (
+        fx: Awaited<ReturnType<typeof voiceAnswerFixture>>,
+        options: { cleanWindow?: unknown; range?: Record<string, unknown> } = {}
+    ) => {
+        const cleanWindow = options.cleanWindow ?? (await partOfLine(fx, 2, 4.5));
+        await fx.store.update(fx.meeting.id, { command: "test", change: "offered part" }, (draft) => {
+            draft.items.find((row) => row.id === "i2")!.evidence = { transcriptLine: 0, cleanWindow };
+            draft.items.find((row) => row.id === "i1")!.evidence = { transcriptLine: 0, ...options.range };
+        });
+    };
+
+    test("a sample of a line with an offered part is cut from that part, and it supports guesses only", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { voiceSample } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await offerPart(fx, { range: { heardVoice: { group: "g1" } } });
+            const token = (await fx.answer()).entry!.token;
+            await fx.learn(token);
+            // The print, and nothing of the rest of the line or of the second line the question covers. The proof was
+            // measured on the source's own track, so the recorder's file is not asked.
+            expect(fx.embed.mock.calls.flatMap(([{ lines }]) => lines)).toEqual([
+                { index: 0, fromSec: 2, toSec: 4.5, seat: "mic", track: "source-mic" },
+            ]);
+            const { samples } = readVoiceLibrary().library;
+            expect(samples).toMatchObject([{ owner: { name: "Alice Example" }, fromSec: 2, toSec: 4.5 }]);
+            // What a person hears for the sample is the part as well.
+            const path = join(fx.store.folder(fx.meeting.id), "voice-fixture.wav");
+            const slice = mock((asked: { fromSec: number; toSec: number }) => ({
+                path,
+                track: "source-mic" as const,
+                fileFromSec: asked.fromSec,
+                fileToSec: asked.toSec,
+                clock: "source" as const,
+            }));
+            const sound = spyOn(fx.opened, "sound").mockResolvedValue({ tracks: [], slice });
+            const played = voiceSample({ store: fx.store, id: samples[0]!.id });
+            expect(await played.finally(() => sound.mockRestore())).toMatchObject({ fileFromSec: 2, fileToSec: 4.5 });
+
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            expect(read()?.view.library.samples).toEqual([]);
+            expect(read()?.exclusions).toEqual({ stretch: 1 });
+            expect(read()?.guess?.eligible).toBe(1);
+            // The proof holds these seconds only.
+            await offerPart(fx, { cleanWindow: await partOfLine(fx, 2, 4) });
+            expect(read()?.exclusions).toEqual({ "clean-window-other": 1 });
+            expect(read()?.guess).toBeUndefined();
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("an offered part teaches nothing when its proof, its line or the other answers give it to somebody else", async () => {
+        const { windowKey } = await import("./engine/learning/material");
+        const cases = [
+            { name: "one other answer on its voice is a tie", votes: 1, samples: 1 },
+            { name: "two other answers name another person", votes: 2, samples: 0 },
+            { name: "another voice leads the line", votes: 0, range: { heardVoice: { group: "g2" } }, samples: 0 },
+            { name: "the key is the key of a whole line", votes: 0, wholeKey: true, samples: 0 },
+        ];
+        for (const { name, votes, range, wholeKey, samples } of cases) {
+            const others = [10, 15].slice(0, votes).map((sec, i) => answered(`i${i + 4}`, sec, "Bob Example", `t${i}`));
+            const fx = await voiceAnswerFixture(undefined, others);
+            try {
+                const proof = await partOfLine(fx, 2, 4.5);
+                const cut = {
+                    sourceSha: await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav")),
+                    seat: "mic" as const,
+                    track: "source-mic" as const,
+                    fromSec: 2,
+                    toSec: 4.5,
+                };
+                const key = windowKey(cut, voiceLineKeys(await fx.opened.meeting())[0]!, 0);
+                await offerPart(fx, {
+                    range,
+                    ...(wholeKey && typeof proof === "object" ? { cleanWindow: { ...proof, key } } : {}),
+                });
+                await fx.learn((await fx.answer()).entry!.token);
+                const own = readVoiceLibrary().library.samples.filter((row) => row.project === fx.project);
+                expect({ name, samples: own.length }).toEqual({ name, samples });
+            } finally {
+                fx.restore();
+            }
+        }
+    });
+
+    test("a later decision on the line takes back the sample of an offered part that starts late in it", async () => {
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "a range of one second" }, (draft) => {
+                const range = draft.items.find((row) => row.id === "i1")!;
+                if (range.kind === "speaker-range") {
+                    range.toSec = 0;
+                }
+            });
+            await offerPart(fx);
+            await fx.learn((await fx.answer()).entry!.token);
+            expect(readVoiceLibrary().library.samples).toHaveLength(1);
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "reject", items: ["i1"] },
+            });
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a person's whole voice and an offered part of it count once", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { keepHeardVoices } = await import("./engine/learning/whole-voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await offerPart(fx);
+            const { entry } = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: { kind: "window" },
+                action: { kind: "answer", question: "i2", answer: "Alice Example" },
+            });
+            await fx.learn(entry!.token);
+            const config = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
+            const sourceSha = await sha256FileAsync(join(fx.store.folder(fx.meeting.id), "voice-fixture.wav"));
+            const keep = (sha: string) =>
+                keepHeardVoices({
+                    store: fx.store,
+                    record: fx.store.read(fx.meeting.id)!,
+                    config,
+                    heard: {
+                        version: 1,
+                        voices: [
+                            {
+                                group: "g1",
+                                model: "fixture-model",
+                                seconds: 60,
+                                sourceSha: sha,
+                                seat: "mic",
+                                track: "source-mic",
+                                vector: [1, 0],
+                            },
+                        ],
+                        lines: [{ index: 0, label: "Voice", fromSec: 0, toSec: 5, group: "g1", seconds: 4 }],
+                    },
+                });
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const guess = (on: boolean) =>
+                RecordingProfiles.read(fx.store, next, "verified", "answers", () => on)?.guess;
+            const origins = (on: boolean) =>
+                guess(on)
+                    ?.voiceLibrary()
+                    .library.samples.map((row) => row.origin);
+            keep(sourceSha);
+            expect(origins(false)).toEqual(["answer"]);
+            expect(origins(true)).toEqual(["voice"]);
+            expect(guess(true)?.exclusions).toEqual({ "in-whole-voice": 1 });
+            // Another recording's voice is another sound.
+            keep("d".repeat(64));
+            expect(origins(true)?.toSorted()).toEqual(["answer", "voice"]);
+        } finally {
+            fx.restore();
+        }
+    });
+
     /** A print of the fixture's microphone at `fromSec`, on another sound than the answered lines. */
     const spokenAt = (meeting: string, fromSec: number, embedding: number[]): VoicePrint => ({
         meeting,
@@ -1282,11 +1460,12 @@ describe("speaker answers and their project voice prints", () => {
             const meeting = fx.meeting.id;
             // The sampler heard lines 0 and 1 as one whole voice each; line 2 has no clean window, and line 3 was heard
             // over another span than the print's, so neither gives a sample.
-            const windows = new Map([
+            const windows = new Map<number, HeardLine>([
                 [0, { seat: "mic" as const, fromSec: 0, toSec: 5 }],
                 [1, { seat: "mic" as const, fromSec: 5, toSec: 10 }],
                 [3, { seat: "mic" as const, fromSec: 15, toSec: 19 }],
             ]);
+            const part = { fromSec: 12, toSec: 14.5 };
             const line = (fromSec: number) => [{ label: "Voice", fromSec, toSec: fromSec }];
             const mine = await fx.journal.apply({
                 meeting,
@@ -1335,10 +1514,15 @@ describe("speaker answers and their project voice prints", () => {
             expect(view("assignments")?.view.library.samples).toHaveLength(0);
             expect(view("assignments")?.guess?.eligible).toBe(1);
             expect(view("enrolments")?.guess).toBeUndefined();
+            // Of the line at 10 s the sampler offers a part, which starts after the second that the assignment names.
+            windows.set(2, { seat: "mic", fromSec: 10, toSec: 15, stretch: part });
+            await backfill("assignments");
+            expect(readVoiceLibrary().library.samples).toMatchObject([{ fromSec: 0, toSec: 5 }, part]);
+            expect(view("assignments")?.guess?.eligible).toBe(2);
             await fx.journal.revert({ meeting, token: mine.entry!.token, actor: person });
             expect(view("assignments")?.guess).toMatchObject({
                 eligible: 0,
-                exclusions: { "assignment-changed": 1 },
+                exclusions: { "assignment-changed": 2 },
             });
         } finally {
             fx.restore();

@@ -3,7 +3,7 @@ import type { AttributionMode } from "../engine/evidence/attribution";
 import type { GroupBand } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { VoiceFinding } from "../engine/words/finding";
-import type { MeetingSound, Seat } from "../sound";
+import type { MeetingSound, Seat, TrackKind } from "../sound";
 import type { GuessChannel } from "../speaker-eligibility";
 import type { CutPlacement } from "../voice-turns";
 
@@ -83,6 +83,8 @@ export interface LabelContext {
         fromSec: number;
         toSec: number;
         seat: Seat;
+        /** Cut the voice from this track, and from no other one, when a proof names it. */
+        track?: TrackKind;
         energyMic?: number;
         eligible?: string[];
         /** Who may have spoken a line whose channel is not certain. Only a guess from its main voice reads this. */

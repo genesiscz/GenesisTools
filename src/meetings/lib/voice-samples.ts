@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { type FileIdentity, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
-import { isPersonActor, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
+import { isPersonActor, type MeetingItem, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import {
@@ -22,8 +22,13 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
-import { contradictedLines, contradictingPerson, type HeardMeeting } from "./engine/learning/heard-voice";
-import { windowKey } from "./engine/learning/material";
+import {
+    contradictedLines,
+    contradictingPerson,
+    type HeardMeeting,
+    stretchLeavesLead,
+} from "./engine/learning/heard-voice";
+import { provesCut, stretchOf, type VoiceStretch } from "./engine/learning/material";
 import { replacedRange } from "./engine/review/contradiction";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
@@ -60,6 +65,8 @@ interface ConfirmedVoice {
     labels?: string[];
     /** The line address the decision carries, when it carries one. */
     line?: number;
+    /** The part of the line that the deciding item offers as its sample, when that is not the whole line. */
+    stretch?: VoiceStretch;
     /** Only the lines of `labels` count: an assignment gives the lines of one label, never another voice's line. */
     labelOnly?: true;
 }
@@ -71,6 +78,15 @@ export function voiceOrigin(entry: JournalEntry): NonNullable<VoicePrintChange["
 
 /** Whether a print lies in a decided stretch; a stretch of one second holds the print of the line that starts there. */
 function holdsPrint(voice: ConfirmedVoice, print: { fromSec: number; toSec: number }): boolean {
+    if (voice.stretch) {
+        return print.fromSec === voice.stretch.fromSec && print.toSec === voice.stretch.toSec;
+    }
+
+    // The sample of a line named by ear can start inside the line, whose end the assignment does not say.
+    if (voice.labelOnly && voice.endSec === voice.fromSec) {
+        return print.fromSec >= voice.fromSec - LINE_AT_TOLERANCE_SEC;
+    }
+
     return voice.endSec === voice.fromSec
         ? Math.abs(print.fromSec - voice.fromSec) <= LINE_AT_TOLERANCE_SEC
         : print.fromSec >= voice.fromSec && print.toSec <= voice.endSec;
@@ -79,6 +95,11 @@ function holdsPrint(voice: ConfirmedVoice, print: { fromSec: number; toSec: numb
 function lineAddress(evidence: Record<string, unknown> | undefined): { line?: number } {
     const line = evidence?.transcriptLine;
     return typeof line === "number" && Number.isInteger(line) && line >= 0 ? { line } : {};
+}
+
+function sampleStretch(item: MeetingItem): Pick<ConfirmedVoice, "stretch"> {
+    const stretch = stretchOf(item);
+    return stretch ? { stretch } : {};
 }
 
 function stretchEnd(item: { toSec: number; evidence?: Record<string, unknown> }): number {
@@ -123,6 +144,7 @@ export function confirmedVoices(entry: JournalEntry, people: readonly string[]):
                           ? { labels: labels.filter((label): label is string => typeof label === "string") }
                           : {}),
                       ...lineAddress(question.evidence),
+                      ...sampleStretch(question),
                   },
               ]
             : [];
@@ -166,6 +188,7 @@ export function confirmedVoices(entry: JournalEntry, people: readonly string[]):
                 ...(seat === "mic" || seat === "call" ? { seat } : {}),
                 labels: [after.label],
                 ...lineAddress(after.evidence),
+                ...sampleStretch(after),
             },
         ];
     });
@@ -257,6 +280,13 @@ export function voiceLineVersions(meeting: SourceMeeting, keys = voiceLineKeys(m
 export type VoiceSourceChecks = Map<VoicePrintChange, (versions: ReadonlyMap<string, string>) => boolean>;
 
 const CONTRADICTED = "other answers or lines named by ear give this voice to another person";
+const OTHER_VOICE = "the clean part of this line belongs to another voice than the line";
+const NO_EVIDENCE = "no complete line with usable channel and voice evidence";
+
+/** One line can give a whole-line print to one decision and a part of it to another one. */
+function cutKey({ index, fromSec, toSec }: { index: number; fromSec?: number; toSec?: number }): string {
+    return `${index}:${fromSec}:${toSec}`;
+}
 
 /** A backfill can decode all the confirmed windows of one recording in the same pass. */
 export async function prepareVoicePrints<T extends VoiceTarget>(
@@ -294,7 +324,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
     const merges = opened.peopleMerges;
     const contradicted =
         options.mains && contradictedLines({ items: opened.record.items, transcript, mains: options.mains, merges });
-    const eligible = targets.map(({ entry, voice, saved }, i) => {
+    const items = new Map(opened.record.items.map((item) => [item.id, item]));
+    const eligible = targets.map(({ entry, voice, saved, cleanWindows }, i) => {
         const owner = meetingVoiceOwner(opened.record, voice.person);
         const answer = { person: voice.person, act: entry.token };
         if (contradictingPerson({ items: opened.record.items, item: voice.item, answer, merges })) {
@@ -302,6 +333,13 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             return [];
         }
 
+        if (voice.stretch && stretchLeavesLead(opened.record.items, voice.item)) {
+            skipped[i]!.set(OTHER_VOICE, 1);
+            return [];
+        }
+
+        // A proof names the source's own track, so the print is cut from that one, never from the recorder's file.
+        const proven = !!voice.stretch || typeof items.get(voice.item)?.evidence?.cleanWindow === "string";
         // A stretch whose start and end are one second names the line that starts there, as `look` and the transcript
         // read a one-second range: that whole line is the confirmed stretch, never an empty interval.
         const named =
@@ -334,6 +372,16 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
                 return [];
             }
 
+            const heard = cleanWindows?.get(line.index);
+            const sample =
+                voice.stretch ??
+                (heard?.fromSec === line.startSec && heard.toSec === line.endSec ? heard.stretch : undefined);
+            // The decided stretch can hold other lines too. Only the line around the sample gives it.
+            if (sample && (sample.fromSec < line.startSec || sample.toSec > line.endSec)) {
+                return [];
+            }
+
+            const { fromSec, toSec } = sample ?? { fromSec: line.startSec, toSec: line.endSec };
             const share = line.micShare ?? line.energyMic;
             const seat = share === undefined || share === 0.5 ? undefined : share > 0.5 ? "mic" : "call";
             const lineKey = keys[line.index]!;
@@ -341,8 +389,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
                 saved?.some(
                     ({ after, source }) =>
                         (!source?.spanKey || source.lineKey === lineKey) &&
-                        after.fromSec === line.startSec &&
-                        after.toSec === line.endSec &&
+                        after.fromSec === fromSec &&
+                        after.toSec === toSec &&
                         (!seat || after.seat === seat)
                 )
             ) {
@@ -350,15 +398,16 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             }
             const reason =
                 !seat || (voice.seat && voice.seat !== seat)
-                    ? "no complete line with usable channel and voice evidence"
+                    ? NO_EVIDENCE
                     : refused(library, { rootMeeting, lineKey, recordingKey: "" }, owner);
             if (reason || !seat) {
                 const counts = skipped[i]!;
-                const why = reason ?? "no complete line with usable channel and voice evidence";
+                const why = reason ?? NO_EVIDENCE;
                 counts.set(why, (counts.get(why) ?? 0) + 1);
                 return [];
             }
-            return [{ index: line.index, fromSec: line.startSec, toSec: line.endSec, seat }];
+            const track = seat === "mic" ? "source-mic" : "source-call";
+            return [{ index: line.index, fromSec, toSec, seat, ...(proven ? { track } : {}) }];
         });
     });
     options.planned?.(
@@ -374,7 +423,7 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             0
         )
     );
-    const wanted = new Map(eligible.flat().map((line) => [line.index, line]));
+    const wanted = new Map(eligible.flat().map((line) => [cutKey(line), line]));
     const embeddings = wanted.size
         ? await embedSeatLines({
               lines: [...wanted.values()].sort((a, b) => a.index - b.index),
@@ -385,12 +434,12 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
               ...(dryRun ? { cachePath: "" } : {}),
           })
         : [];
-    const byLine = new Map(embeddings.map((line) => [line.index, line]));
+    const byCut = new Map(embeddings.map((line) => [cutKey(line), line]));
     const hashes = new Map<string, string>();
     const files = new Map<string, FileIdentity>();
     const results = [];
     for (const [i, target] of targets.entries()) {
-        const lines = eligible[i]!.flatMap(({ index }) => byLine.get(index) ?? []);
+        const lines = eligible[i]!.flatMap((line) => byCut.get(cutKey(line)) ?? []);
         const changes = await printsOf({
             ...target,
             cleanWindows: target.cleanWindows,
@@ -431,7 +480,7 @@ async function printsOf(options: {
     cleanWindows?: HeardMeeting["cleanWindows"];
 }): Promise<VoicePrintChange[]> {
     const { project, entry, voice, hashes, cleanWindows } = options;
-    const decided = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
+    const decided = entry.changes.find((row) => row.id === voice.item)?.after;
     const changes: VoicePrintChange[] = [];
     for (const line of options.lines) {
         const channel = line.channels[0];
@@ -475,10 +524,14 @@ async function printsOf(options: {
             // measured on the preserved source copy, and the print may come from the recorder's raw file of the same
             // microphone, so the side and the span are compared, never a digest of another file.
             const heard = cleanWindows.get(line.index);
-            if (heard?.seat !== after.seat || heard.fromSec !== after.fromSec || heard.toSec !== after.toSec) {
+            const span = heard?.stretch ?? heard;
+            if (heard?.seat !== after.seat || span?.fromSec !== after.fromSec || span.toSec !== after.toSec) {
                 continue;
             }
-        } else if (decided !== undefined && decided !== windowKey(after, options.keys[line.index]!, channel.channel)) {
+        } else if (
+            decided?.evidence?.cleanWindow !== undefined &&
+            !provesCut(decided, { cut: after, lineKey: options.keys[line.index]!, channel: channel.channel })
+        ) {
             continue;
         }
         const change: VoicePrintChange = {
@@ -663,15 +716,18 @@ function rangeSamples(
         item ? (speakerOf(item) === undefined ? undefined : item.decision?.token) : replacedRange(other)?.token;
     // A sample starts inside its line, and the end of a range is the start of its last line.
     const end = stretchEnd(range);
-    const cutHere = ({ fromSec }: VoicePrint) =>
+    const cutHere = ({ fromSec }: Pick<VoicePrint, "fromSec">) =>
         fromSec >= range.fromSec - LINE_AT_TOLERANCE_SEC &&
         (fromSec <= range.toSec + LINE_AT_TOLERANCE_SEC || fromSec < end);
     const samples = (token: string | undefined, project?: string) => {
         const answer = token === undefined || token === options.entry.token ? undefined : options.entryOf(token);
         return answer?.action.kind === "answer"
-            ? journalVoices(answer, undefined, project).filter(
-                  (voice) => voice.item !== range.id && cutHere(voice.after)
-              )
+            ? journalVoices(answer, undefined, project).filter((voice) => {
+                  // The sample of a stretch can start late in its line. Its question starts where the line does.
+                  const question = answer.changes.find((one) => one.id === voice.item)?.after;
+                  const start = question?.kind === "question" && stretchOf(question) ? question : voice.after;
+                  return voice.item !== range.id && cutHere(start);
+              })
             : [];
     };
     return { removed: samples(tokenOf(before, after)), added: samples(tokenOf(after, before), options.project) };

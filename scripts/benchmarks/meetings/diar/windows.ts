@@ -176,7 +176,14 @@ export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: numbe
         sampleRate: rate,
         single: line.kind === "single" ? line.single : undefined,
     });
-    return "window" in offer ? offer.window.group : undefined;
+    if (!("window" in offer)) {
+        return undefined;
+    }
+
+    // The engine's rule (`offersAnotherVoice`): a part of a line counts only when its voice leads the line.
+    const { fromSample, toSample, group } = offer.window;
+    const whole = fromSample === first.fromSample && toSample === last.toSample;
+    return whole || mainGroup(line, rate) === group ? group : undefined;
 }
 
 /** The exclusive seconds of each voice group on each ear-named line, as samples. */
