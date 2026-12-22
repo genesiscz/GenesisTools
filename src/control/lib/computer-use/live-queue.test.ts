@@ -899,6 +899,24 @@ test("the hands go to the window that a step opened, and back when it closes", a
     });
 });
 
+test("a goal that closes the last window is done, and a step after it stops the run", async () => {
+    const gone = { ok: false, refusal: "window_gone", error: "the window closed", windows: [] };
+    const close = (rest: string) => {
+        const w = world({
+            rows: ["Leave"],
+            script: [`click "Leave"\n${rest}`],
+            native: ([command]) => (command === "see" && w.app.sent.length ? gone : undefined),
+        });
+        return w.run();
+    };
+    expect(await close("done")).toMatchObject({ ok: true, status: "reported", completed: 1 });
+    expect(await close('click "Next"\ndone')).toMatchObject({
+        ok: false,
+        completed: 1,
+        error: "The window closed, and the app has no other one.",
+    });
+});
+
 test("a window that the user opens does not pull the hands away, and window goes there", async () => {
     const w = world({
         rows: ["Export"],

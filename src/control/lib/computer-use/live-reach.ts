@@ -47,6 +47,13 @@ export class Halt extends Error {
     }
 }
 
+/** The app has no window left. After the last step that can be what the goal asked for. */
+export class LastWindowClosed extends Halt {
+    constructor() {
+        super("stop", "The window closed, and the app has no other one.");
+    }
+}
+
 /** One app the hands can work in. */
 export interface Place {
     computer: ComputerUse;
@@ -212,7 +219,7 @@ export class Reach {
                 }
                 const back = this.windows.back(this.current?.state.pid, windows, closed);
                 if (back === undefined) {
-                    throw new Halt("stop", "The window closed, and the app has no other one.");
+                    throw new LastWindowClosed();
                 }
                 this.aim = back;
                 this.driver.goTo(back);

@@ -11,7 +11,7 @@ import { foldText, isTrash, riskyKey, riskyText, secretText } from "./live-risk"
 import type { ActionStep, ClickKind, ControlName, ScriptStep, Spot } from "./live-script";
 import type { ComputerState, ComputerUse } from "./session";
 
-export { Halt, type HandsDriver, type StepReceipt } from "./live-reach";
+export { Halt, type HandsDriver, LastWindowClosed, type StepReceipt } from "./live-reach";
 
 type Step<Op extends ScriptStep["op"]> = Extract<ScriptStep, { op: Op }>;
 /** The steps that the queue does not handle itself. */
