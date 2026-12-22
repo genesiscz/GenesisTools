@@ -68,6 +68,8 @@ describe("path links", () => {
         expect(pathKind("/repo/Makefile")).toBe("code");
         expect(pathKind("/repo/src")).toBe("folder");
         expect(pathKind("/repo/src/")).toBe("folder");
+        expect(pathKind("/repo/.")).toBe("folder");
+        expect(pathKind("..")).toBe("folder");
         expect(pathKind("/repo/shots/before.png")).toBe("file");
         expect(pathKind("C:\\repo\\src\\Page.tsx")).toBe("code");
     });
