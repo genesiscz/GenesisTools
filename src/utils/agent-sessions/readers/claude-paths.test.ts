@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { ACCOUNT_PROVIDER_ALIASES } from "@genesiscz/utils/ai/providers/alias-list";
@@ -95,8 +95,14 @@ describe("classifyPath against the shared session-path fixtures", () => {
                 writeFileSync(file, SafeJSON.stringify(entry.meta));
             }
 
-            const role: unknown = resolveHistoryProvider(entry.harness).reader.classifyPath(entry.path, root);
-            expect(role).toEqual(entry.expect);
+            try {
+                const role: unknown = resolveHistoryProvider(entry.harness).reader.classifyPath(entry.path, root);
+                expect(role).toEqual(entry.expect);
+            } finally {
+                if (root) {
+                    rmSync(root, { recursive: true, force: true });
+                }
+            }
         });
     }
 });
