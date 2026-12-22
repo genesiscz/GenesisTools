@@ -9,9 +9,11 @@ import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections"
 import { isNotCompared, notCompared, unheardReason } from "../engine/input/RecordingInputs";
 import { MeetingEngine } from "../engine/MeetingEngine";
 import { resolveMode } from "../engine/modes/resolve";
+import { type OwnRecordingDone, type OwnRecordingStep, prepareOwnRecording } from "../own-recording/after-recording";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
 import { AUTOMATIC_TRIGGERS, ENGINE_STEP_ORDER, type EngineJobTrigger, type EngineStep } from "./job";
+import { resolveEngineRun } from "./setting";
 
 const resultSchema = z.object({
     guesses: z.number(),
@@ -26,6 +28,8 @@ const resultSchema = z.object({
 export const guessEventSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("step"), step: z.enum(ENGINE_STEP_ORDER) }),
     z.object({ kind: z.literal("lines"), done: z.number(), total: z.number() }),
+    /** Seconds of speech of our own recording that are written down. */
+    z.object({ kind: z.literal("words"), done: z.number(), total: z.number() }),
     z.object({ kind: z.literal("note"), text: z.string() }),
     z.object({ kind: z.literal("result"), result: resultSchema }),
     z.object({ kind: z.literal("error"), text: z.string() }),
@@ -114,6 +118,9 @@ export function heldNote(held: number): string {
  * plans always wins; after the attempts of one `runSuggest` it tries once more, then the run fails. When a time limit
  * stopped the analysis of the sound, it listens once more too.
  *
+ * Before all of that it writes down a recording that no source gave a transcript of (`prepareOwnRecording`). A run that
+ * nobody asked for by name ends there when the guesses after a recording are off.
+ *
  * The run after answers (ADR 0119) does less, because it must cost nothing: only the rules about speakers, from the
  * voices an earlier run kept, with no model. Without kept voices it changes nothing and says so. An automatic run also
  * leaves the open questions alone while a Meetings window or a listen round may show them.
@@ -126,16 +133,33 @@ export async function runGuess(options: {
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
     suggest?: (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
+    own?: (options: OwnRecordingStep) => Promise<OwnRecordingDone>;
 }): Promise<GuessResult> {
     const { store, tell, signal, trigger = "recording-end" } = options;
-    const record = store.read(options.meeting);
+    const found = store.read(options.meeting);
 
-    if (!record) {
+    if (!found) {
         throw new Error("The meeting no longer exists.");
     }
 
-    const { mode } = resolveMode({ command: "finish", record, config: await new MeetingsConfigStore().read() });
+    const config = await new MeetingsConfigStore().read();
     const afterAnswers = trigger === "answers";
+    const own: OwnRecordingDone = afterAnswers
+        ? { lines: true, notes: [] }
+        : await (options.own ?? prepareOwnRecording)({
+              store,
+              record: found,
+              config,
+              signal,
+              onProgress: (done, total) => tell({ kind: "words", done, total }),
+          });
+
+    for (const text of own.notes) {
+        tell({ kind: "note", text });
+    }
+
+    const record = store.read(found.id) ?? found;
+    const { mode } = resolveMode({ command: "finish", record, config });
 
     if (
         afterAnswers &&
@@ -146,11 +170,18 @@ export async function runGuess(options: {
         return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: [text] };
     }
 
-    const notes = afterAnswers ? [] : missingNotes(record);
+    const guesses =
+        !AUTOMATIC_TRIGGERS.has(trigger) || resolveEngineRun({ record, config }).afterRecording.value !== "off";
+
+    if (own.notes.length > 0 && !(own.lines && guesses)) {
+        return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: own.notes };
+    }
+
+    const notes = afterAnswers ? [] : [...own.notes, ...missingNotes(record)];
     const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
     const questionsInUse = () => options.windowOpen === true || roundRunning(answerLog);
 
-    for (const text of notes) {
+    for (const text of notes.slice(own.notes.length)) {
         tell({ kind: "note", text });
     }
 

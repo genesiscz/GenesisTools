@@ -1,0 +1,86 @@
+import { logger } from "@genesiscz/utils/logger";
+import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { OpenedMeeting } from "../opened-meeting";
+import { type LinkedSource, sourceRefOf } from "../sources";
+import { measureOwnChannels } from "./channels";
+import { recorderTracksOf } from "./recorder-tracks";
+import { wantsOwnWords } from "./setting";
+import { type MadeOwnWords, transcribeOwnRecording } from "./words";
+
+const { log } = logger.scoped("meetings-own-recording");
+
+export interface OwnRecordingStep {
+    store: MeetingStore;
+    record: MeetingRecord;
+    config: MeetingsConfig;
+    signal: AbortSignal;
+    onProgress: (doneSec: number, totalSec: number) => void;
+}
+
+/** What the step did, in sentences for the job. `lines` false: the meeting still has no transcript. */
+export interface OwnRecordingDone {
+    lines: boolean;
+    notes: string[];
+}
+
+/**
+ * What the engine's job needs of our own recording before it reads the meeting: its words when no source gave any, else
+ * where our tracks have speech when the source of the lines gives no channels. Both are saved, so a job that runs
+ * again finds them made.
+ */
+export async function prepareOwnRecording(
+    options: OwnRecordingStep & {
+        transcribe?: typeof transcribeOwnRecording;
+        measure?: typeof measureOwnChannels;
+        /** Tests pass a fake, so no reading touches this Mac's own source. */
+        linked?: LinkedSource;
+    }
+): Promise<OwnRecordingDone> {
+    const { store, record, config, signal, onProgress } = options;
+    const opened = OpenedMeeting.of(store, record, options.linked, config);
+
+    if (wantsOwnWords(store, record, config)) {
+        const made = await (options.transcribe ?? transcribeOwnRecording)({ opened, signal, onProgress });
+        return { lines: made.use !== "nothing", notes: [madeNote(made)] };
+    }
+
+    if (!sourceRefOf(record)) {
+        return { lines: false, notes: [] };
+    }
+
+    try {
+        const [owner] = await opened.evidenceParts();
+        const tracks = recorderTracksOf(store.folder(record.id), (await opened.timeline()).zeroMs);
+
+        if (owner && !owner.evidence?.segments.length && tracks.length > 0) {
+            const channels = await (options.measure ?? measureOwnChannels)({
+                folder: store.folder(record.id),
+                tracks,
+                signal,
+            });
+            log.info(
+                { meeting: record.id, segments: channels?.segments.length ?? 0 },
+                "own channels fill the source's gap"
+            );
+        }
+    } catch (error) {
+        signal.throwIfAborted();
+        // The meeting reads without it, as it did before the measurement existed.
+        log.warn({ error, meeting: record.id }, "our own channels could not be measured for the engine");
+    }
+
+    return { lines: true, notes: [] };
+}
+
+function madeNote({ use, transcript, model }: MadeOwnWords): string {
+    const count = `${transcript.length} ${transcript.length === 1 ? "line" : "lines"}`;
+
+    if (use === "nothing") {
+        return "Nobody speaks in the recording, so the meeting has no transcript.";
+    }
+
+    return use === "lines"
+        ? `No other source wrote the meeting down, so its ${count} come from our own recording (${model}).`
+        : `Another source gave the transcript in the meantime. The ${count} of our own recording are kept for comparison.`;
+}

@@ -1,11 +1,13 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { duplicateMeeting } from "./duplicate";
 import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { linkSource } from "./link";
 import { mergeMeetings } from "./merge";
@@ -364,7 +366,33 @@ describe("the sources of a meeting", () => {
         const { store, record } = await meeting({}, { recorded: true });
         const own = await store.update(record.id, { command: "test", change: "own words" }, (next) => {
             next.sources.recorder = { meetingId: next.id };
+            next.speakers.labels = { "Speaker 2": "Bob Example" };
+            next.items = [
+                {
+                    id: "i1",
+                    kind: "speaker-range",
+                    status: "confirmed",
+                    label: "Speaker 2",
+                    fromSec: 3,
+                    toSec: 3,
+                    speaker: "Bob Example",
+                    rules: [],
+                    suggestedAt: next.start,
+                },
+            ];
         });
+        const words = [{ id: "own-1", startSec: 3, speakerId: 2, speaker: "Speaker 2", text: "Our own line." }];
+        writeFileSync(
+            join(store.folder(record.id), "own-transcript.json"),
+            SafeJSON.stringify({
+                version: 1,
+                provider: "local-hf",
+                model: "fake",
+                language: "cs",
+                madeAt: record.start,
+                transcript: words,
+            })
+        );
         const { record: linked } = await linkSource({
             store,
             config: new MeetingsConfigStore(store.storage),
@@ -379,6 +407,9 @@ describe("the sources of a meeting", () => {
         expect(sourceRefOf(linked)).toEqual({ sourceId: "recorder", sourceMeetingId: record.id });
         expect(linked.start).toBe(record.start);
         expect(linked.evidence?.indicator).toBeUndefined();
+        // What a person answered on our lines stays, and so do the lines under it.
+        expect(linked.items).toEqual(own.items);
+        expect(linked.speakers).toEqual(own.speakers);
         const folder = store.folder(record.id);
         expect(existsSync(join(folder, "source-copy", "meeting.json"))).toBe(false);
         expect(
@@ -391,6 +422,7 @@ describe("the sources of a meeting", () => {
             "recorder",
             "wisprflow",
         ]);
+        expect((await OpenedMeeting.of(store, linked).meeting()).transcript).toEqual(words);
     });
 
     test("a clock that got a step makes a new revision, and a clock without one makes none", async () => {
@@ -433,6 +465,15 @@ describe("the sources of a meeting", () => {
         await expect(mergeMeetings({ store, fromId: record.id, intoId: other.id, dryRun: true })).rejects.toThrow(
             "merge the other way"
         );
+    });
+
+    test("a copy of a meeting with our own words reads its own files", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+        await store.update(record.id, { command: "test", change: "own words" }, (next) => {
+            next.sources = { recorder: { meetingId: next.id } };
+        });
+        const { id } = await duplicateMeeting({ store, ref: record.id });
+        expect(sourceRefOf(store.read(id)!)).toEqual({ sourceId: "recorder", sourceMeetingId: id });
     });
 
     test("a meeting with our own words has no provider's sound to wait for", async () => {

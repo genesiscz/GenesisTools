@@ -32,6 +32,23 @@ A worked example with invented people. Wispr Flow owns the lines of a call. From
 covered the call, so its reads failed. Our recorder read the window by another way and saw Bob speak. The lines of
 these two minutes now count Bob. Everywhere else the readings of our recorder are not used, although they exist.
 
+## Our own words as the lines
+
+Added with `tools meetings transcribe`, which writes a recording down that no other source has.
+
+- **The owner stays also for our own words** (point 2). So the job after a recording does not take the lines early: it
+  waits 30 minutes for another source, and longer while a source has a meeting of the same time that is not linked.
+- **A source that comes later changes no answer.** The answers stand on our lines, and our lines stay. The later source
+  is a second source: it fills gaps of the evidence. To give it the lines would leave each answer without its line, so
+  that needs a command of its own that moves the answers. It is not built.
+- **New words never replace lines with an answer, a name or a comment on them.** Open guesses on the old lines go away with
+  them, and the engine makes new ones.
+- **The two tracks are saved once more as one file** (`audio/two-channels-*.ogg`, microphone left, call right). The voice
+  comparison, the echo measurement and the samples read one file with two channels. The other way was a second
+  reader in each of them. The file costs about 0.6 MB per minute and goes away with the tracks.
+- **The setting has no default in the saved shape.** A new default would change the config that a waiting review is keyed
+  by, and start each of them again.
+
 ## Who reads the owner, and who reads the list
 
 - **The owner of the lines:** every reader of the transcript, its labels, its word list, its calendar and its folders; the

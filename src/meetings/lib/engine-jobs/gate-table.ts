@@ -24,6 +24,7 @@ export const JOB_GATES: Record<string, JobGate> = {
     suggest: { kind: "writes", list: true },
     finish: { kind: "writes" },
     "voices apply": { kind: "writes" },
+    transcribe: { kind: "writes" },
     "items by-channel": { kind: "writes" },
 };
 

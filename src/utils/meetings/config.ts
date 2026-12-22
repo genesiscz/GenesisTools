@@ -353,7 +353,26 @@ const recorderSourceSchema = z.object({
             everyMs: z.number().int().min(200).max(60_000).default(1000),
         })
         .prefault({}),
+    /**
+     * The transcript of a recording that no other source wrote down. No default is filled in here: a new default is
+     * another config for every review that waits for an answer, and starts it again. The defaults are in
+     * src/meetings/lib/own-recording/setting.ts. Text and no enum, as in `engineRunSchema`.
+     */
+    words: z
+        .object({
+            /** `when-missing` or `off`. */
+            afterRecording: z.string().trim().min(1).optional(),
+            /** What is spoken: a code such as `cs`, or `auto`. Absent: `global.language`. */
+            language: z
+                .string()
+                .regex(/^(?:[a-z]{2,3}|auto)$/)
+                .optional(),
+        })
+        .optional(),
 });
+
+/** What a recording without a transcript of another source gets by itself (`sources.recorder.words.afterRecording`). */
+export const OWN_WORDS_AFTER_RECORDING = ["when-missing", "off"] as const;
 
 /** One block per transcript source. A new source is one entry here (MEETING_SOURCE_IDS) and one implementation. */
 const sourcesSchema = z.object({
