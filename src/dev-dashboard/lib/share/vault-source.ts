@@ -91,7 +91,7 @@ export function vaultShareSource(
         forgetAssetIndex: (slug) => {
             assetIndexCache.delete(slug);
         },
-        assetReader: async () => vaultAssetReader(await vaultRoot()),
+        assetReader: async () => vaultAssetReader(await vaultRoot(), pass.reads),
         freshness: async (note) => {
             const info = await stat(resolve(await vaultRoot(), note.vaultPath)).catch((err: unknown) => {
                 log.debug({ err, vaultPath: note.vaultPath }, "shared note has no readable mtime");

@@ -286,7 +286,7 @@ function vaultRelative(path: string): string | null {
 
 const OBSIDIAN_APP_CONFIG = ".obsidian/app.json";
 
-async function readAttachmentFolder(vaultRoot: string): Promise<string | null> {
+async function readAttachmentFolder(vaultRoot: string, reads?: VaultReadLog): Promise<string | null> {
     try {
         const config: unknown = SafeJSON.parse(await readFile(resolve(vaultRoot, OBSIDIAN_APP_CONFIG), "utf8"));
 
@@ -297,6 +297,10 @@ async function readAttachmentFolder(vaultRoot: string): Promise<string | null> {
         return null;
     } catch (err) {
         log.debug({ err }, "no readable .obsidian/app.json, skipping the attachment folder rule");
+
+        if (mayPass(err)) {
+            reads?.failed(OBSIDIAN_APP_CONFIG);
+        }
 
         return null;
     }
@@ -407,6 +411,15 @@ export interface VaultSearch {
 export interface VaultReadLog {
     file(vaultPath: string): void;
     search(search: VaultSearch): void;
+    /** A read that may answer differently next time with the same file on disk (an I/O error, a file being replaced). */
+    failed(vaultPath: string): void;
+}
+
+/** The answers of the file system that mean "no file here"; every other error may pass by itself. */
+const ABSENT_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"]);
+
+function mayPass(err: unknown): boolean {
+    return err instanceof Error && "code" in err && typeof err.code === "string" && !ABSENT_CODES.has(err.code);
 }
 
 /** Load one candidate, or null when it is missing, too big, not a file, or its real path leaves the vault. */
@@ -447,6 +460,10 @@ async function loadCandidate(
             log.debug({ rel, err }, "share asset candidate is not readable");
         }
 
+        if (mayPass(err)) {
+            reads?.failed(rel);
+        }
+
         return null;
     }
 }
@@ -482,7 +499,7 @@ export async function buildShareAssetIndex(options: {
     }
 
     reads?.file(OBSIDIAN_APP_CONFIG);
-    const attachSetting = await readAttachmentFolder(vaultRoot);
+    const attachSetting = await readAttachmentFolder(vaultRoot, reads);
     let walked: Promise<VaultFiles> | undefined;
     const vaultFiles =
         options.vaultFiles ??
@@ -657,18 +674,19 @@ export async function readShareAsset(options: {
 export type ShareAssetReader = (asset: ShareAsset) => Promise<Buffer | null>;
 
 /** Reads each asset from its own path in the vault (`readIndexedAsset`). */
-export function vaultAssetReader(vaultRoot: string): ShareAssetReader {
-    return (asset) => readIndexedAsset(vaultRoot, asset);
+export function vaultAssetReader(vaultRoot: string, reads?: VaultReadLog): ShareAssetReader {
+    return (asset) => readIndexedAsset(vaultRoot, asset, reads);
 }
 
 /**
  * The servable body of this exact asset: its own path re-read, re-checked and re-hashed, masked by its own kind.
  * Two paths with the same bytes share a hash, so a caller that holds the asset reads it here rather than by hash.
  */
-async function readIndexedAsset(vaultRoot: string, asset: ShareAsset): Promise<Buffer | null> {
+async function readIndexedAsset(vaultRoot: string, asset: ShareAsset, reads?: VaultReadLog): Promise<Buffer | null> {
     const loaded = await loadCandidate(vaultRoot, await realpath(resolve(vaultRoot)), asset.vaultPath);
 
     if (!loaded || hashAsset(loaded.bytes) !== asset.hash) {
+        reads?.failed(asset.vaultPath);
         return null;
     }
 
