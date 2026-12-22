@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * The landing recipe (SKILL.md step 7b) as one command, for a PR whose landing Martin approved and whose gates the
+ * The landing recipe (references/landing.md) as one command, for a PR whose landing the user approved and whose gates the
  * lead checked: squash the top `#<N> followup` commits into one, prove the tree identical, check the subjects, then
  * with --merge run the personal-data probe, push with a lease, wait for GitHub to see the new head and merge with
  * `tools github merge --rebase`. Every git call is an argument array: a hand-typed `--force-with-lease=$B:c1a…`
@@ -12,7 +12,8 @@
  * --merge refuses while the CI of the PR's head is not green or something blocks the merge (review-state.ts,
  * `mergeBlockers`): a request for changes, an open thread that declares critical, high, major or security, a person
  * who waits for an answer. --ack takes the id of a review or a PR comment that was read and settled. --ci-seen is the
- * way out for a head on which no CI ran (a stacked PR): say what ran instead. Red or pending CI has no way out.
+ * way out for a head on which no CI ran (a stacked PR), and for green jobs that hold a failed step: say what ran
+ * instead, or why that failure is not the PR's. Red or pending CI has no way out.
  *
  * --head: start from a prepared regroup (thematic commits made by hand, step 0 of the recipe) instead of the PR's
  * remote head. Its tree must equal the remote head's tree, and the push lease is still the remote head. Without it
@@ -28,7 +29,16 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { appendEvent } from "./ledger";
 import { probeAddedLines } from "./probe";
-import { ciOf, type Gh, ghUntil, mergeBlockers, readPr, readRecentReviewers, reviewersOf } from "./review-state";
+import {
+    ciOf,
+    type Gh,
+    ghUntil,
+    hiddenFailures,
+    mergeBlockers,
+    readPr,
+    readRecentReviewers,
+    reviewersOf,
+} from "./review-state";
 import { flag, flagValues, has, loadRun, worktreeFor } from "./run";
 import { behindReport, behindUnified, lacksChanges } from "./unified-behind";
 import { ensureConfigHooks, HOOKS_OFF, newExecutablesStall, prepGit } from "./versions";
@@ -65,13 +75,16 @@ export async function mergeGate(options: {
     const [state, recent] = await Promise.all([readPr({ repo, pr, gh }), readRecentReviewers({ repo, gh })]);
     const reviewers = reviewersOf(state, recent);
     const ci = ciOf(state, reviewers);
-    const green = ci === "SUCCESS" || (ci === "NONE" && ciSeen);
+    const excusable = ci === "NONE" || ci === "HIDDEN_FAILURE";
+    const green = ci === "SUCCESS" || (excusable && ciSeen);
+    const failed = hiddenFailures(state);
+    const detail = failed.length > 0 ? `: a step failed in the green job ${failed.join("; ")}` : "";
     return {
         head: state.head,
         refusals: [
             ...(green
                 ? []
-                : [`the CI of the head is ${ci}${ci === "NONE" ? " (--ci-seen says what ran instead)" : ""}`]),
+                : [`the CI of the head is ${ci}${detail}${excusable ? " (--ci-seen says what ran instead)" : ""}`]),
             ...mergeBlockers(state, reviewers, acknowledged),
         ],
         reviewers: reviewers.map(({ login, text }) => `${login} ${text}`).join("; ") || "no reviewer",
@@ -383,7 +396,7 @@ async function main(): Promise<void> {
     appendEvent(run.dir, {
         kind: "note",
         pr,
-        text: `Merged into ${base} ${sha?.slice(0, 9) ?? "(sha not printed)"} by land.ts (${review.length} review commits squashed, tree identical).${ciSeen ? ` No CI on the head: ${ciSeen}.` : ""}`,
+        text: `Merged into ${base} ${sha?.slice(0, 9) ?? "(sha not printed)"} by land.ts (${review.length} review commits squashed, tree identical).${ciSeen ? ` CI of the head, in the lead's words: ${ciSeen}.` : ""}`,
     });
     console.log(`✔ #${pr} merged into ${base} ${sha?.slice(0, 9) ?? ""}`);
 }

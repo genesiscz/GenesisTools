@@ -5527,6 +5527,38 @@ describe("one review state", () => {
         expect(ciOf(pr, reviewers)).toBe("FAILURE");
     });
 
+    test("a green job whose test step failed under continue-on-error is no green CI, and the place is named", async () => {
+        const error = (message: string, path: string, line: number) => ({
+            annotationLevel: "FAILURE",
+            message,
+            path,
+            location: { start: { line } },
+        });
+        const job = (...annotations: ReturnType<typeof error>[]) => ({
+            ...check("github-actions", "SUCCESS"),
+            name: "test (linux)",
+            annotations: { nodes: annotations },
+        });
+        const refusals = async (checks: ReturnType<typeof job>[], ciSeen?: string) => {
+            const gh = fakeGh([rawPr({ checks })], { "rabbit-bot": RECENT });
+            return (await mergeGate({ repo: "fixture/repo", pr: 7, gh, ciSeen })).refusals.join("; ");
+        };
+        const exit = error("Process completed with exit code 1.", ".github", 90);
+        const failed = job(exit, error("Expected: 2", "src/a.test.ts", 31), error("Expected: 2", "src/a.test.ts", 31));
+
+        expect(await refusals([failed])).toBe(
+            "the CI of the head is HIDDEN_FAILURE: a step failed in the green job test (linux) (src/a.test.ts:31) (--ci-seen says what ran instead)"
+        );
+        expect(await refusals([failed], "the same test fails on master")).toBe("");
+        // A test that prints an error of its own, in a step that passed, and a warning about the runner.
+        const warning = { ...error("Node.js 20 is deprecated.", ".github", 2), annotationLevel: "WARNING" };
+        expect(await refusals([job(error("a fixture fails", "src/a.test.ts", 8), warning)])).toBe("");
+
+        const { pr, reviewers } = await read({ checks: [failed] });
+        const row = trainRow(pr, reviewers, { trunk: "master" });
+        expect(row).toMatchObject({ ci: "HIDDEN_FAILURE", ready: false });
+    });
+
     test("a check that got no PR number, or an argument it does not know, fails instead of passing on nothing", () => {
         const spec = { usage: "usage: fixture", values: ["--wait"], switches: ["--bodies"] };
         expect(parsePrArgs(["--run", "9", "#7", "--bodies", "8", "--wait", "3"], spec)).toEqual(["7", "8"]);
