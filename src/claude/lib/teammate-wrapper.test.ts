@@ -33,7 +33,6 @@ function freshDir(): string {
 const AUTH = {
     accountName: "max-primary",
     oauthToken: "sk-ant-oat-secret",
-    subscriptionType: "max",
 };
 
 describe("resolveClaudeBinaryForTeammates", () => {
@@ -153,7 +152,6 @@ describe("buildTeammateWrapperScript", () => {
         const script = buildTeammateWrapperScript({ claudeBin: "/Users/x/.bun/bin/claude", env: AUTH });
 
         expect(script).toContain("export CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat-secret'");
-        expect(script).toContain("export CLAUDE_CODE_SUBSCRIPTION_TYPE='max'");
         expect(script).toContain("export TOOLS_CLAUDE_ACCOUNT='max-primary'");
         expect(script).toContain("export TOOLS_CLAUDE_AUTH='token'");
         expect(script.trimEnd().endsWith(`exec '/Users/x/.bun/bin/claude' "$@"`)).toBe(true);
@@ -170,11 +168,8 @@ describe("buildTeammateWrapperScript", () => {
         expect(script).toContain("export CLAUDE_CODE_OAUTH_SCOPES='user:inference user:profile'");
     });
 
-    test("exports no plan name when the lead has none, as for a token that reads the profile", () => {
-        const script = buildTeammateWrapperScript({
-            claudeBin: "/usr/local/bin/claude",
-            env: { ...AUTH, subscriptionType: undefined, oauthScopes: "user:inference user:profile" },
-        });
+    test("exports no plan name and clears an inherited one, because it makes Claude Code refuse Code Mode", () => {
+        const script = buildTeammateWrapperScript({ claudeBin: "/usr/local/bin/claude", env: AUTH });
 
         expect(script).not.toContain("export CLAUDE_CODE_SUBSCRIPTION_TYPE=");
         expect(script).toContain("unset CLAUDE_CODE_SUBSCRIPTION_TYPE CLAUDE_CODE_OAUTH_SCOPES");

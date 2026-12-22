@@ -20,7 +20,6 @@ const log = logger.child({ component: "claude:worker" });
 
 export interface PinnedAccount {
     name: string;
-    label?: string;
     token: string;
     /** The scopes the server granted `token` (`credentials.longLivedTokenScopes`); absent for a pasted token. */
     tokenScopes?: string[];
@@ -206,10 +205,7 @@ async function runTurn(options: RunTurnOptions): Promise<ClaudeTurnResult> {
         // another Claude Code session… unset the CLAUDECODE environment variable."
         // The session markers go with it so the child never mistakes itself for
         // the parent's session.
-        const childEnv = tokenLaunchEnv(
-            { name: account.name, label: account.label },
-            { value: account.token, scopes: account.tokenScopes }
-        );
+        const childEnv = tokenLaunchEnv({ name: account.name }, { value: account.token, scopes: account.tokenScopes });
         if (meta.sourceHome) {
             if (meta.usesDefaultConfig) {
                 childEnv.HOME = dirname(meta.sourceHome);

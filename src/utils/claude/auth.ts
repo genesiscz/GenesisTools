@@ -67,9 +67,9 @@ const FULL_SCOPES =
 /**
  * The scopes `login-long` mints a 1-year token for. Claude Code's own `setup-token` asks for `user:inference` alone,
  * and the server refuses a custom `expires_in` for the full login set ("Invalid expiry for scope", 2026-07-24), but
- * it granted a 1-year token for this pair on 2026-11-19. `user:profile` lets Claude Code read the organization
- * policy, which Code Mode needs before it starts; it reaches Claude Code as CLAUDE_CODE_OAUTH_SCOPES
- * (`pinnedLaunchEnv`).
+ * it granted a 1-year token for this pair on 2026-11-19. `user:profile` lets Claude Code read the profile and the
+ * model catalog (its bootstrap call answers 403 without it); it reaches Claude Code as CLAUDE_CODE_OAUTH_SCOPES
+ * (`pinnedLaunchEnv`). Code Mode does not need it (2.1.354).
  */
 export const PROFILE_SCOPE = "user:profile";
 export const LONG_LIVED_SCOPES = `user:inference ${PROFILE_SCOPE}`;
