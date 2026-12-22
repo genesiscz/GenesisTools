@@ -10,6 +10,14 @@ export interface Patch {
     samples: number[];
 }
 
+/** A thing in the picture that has no name in the accessibility tree. Places and sizes are shares of the window. */
+export interface Landmark {
+    x: number;
+    y: number;
+    patch: Patch;
+    size: { width: number; height: number };
+}
+
 export interface Tracking {
     context: string;
     patch: Patch;
@@ -89,6 +97,12 @@ function lookOf({ width, height, samples }: Patch): Look | undefined {
     return { color };
 }
 
+/** What the native side needs to find this object in a newer frame: its color, and its size as a share of the window. */
+export function chaseArguments({ patch, size }: Pick<Landmark, "patch" | "size">) {
+    const look = lookOf(patch);
+    return look && ["--color", look.color.map(Math.round).join(","), "--size", `${size.width},${size.height}`];
+}
+
 /** The colour and the outline of an object in words. The pixels are certain about both, and a small model is not. */
 export function describePatch(patch: Patch) {
     const look = lookOf(patch);
@@ -122,7 +136,10 @@ function sameShape(a: Patch, b: Patch) {
 /** Give unlabelled canvas objects stable positions within this frame. Geometry
  * carries no names. The model still has to interpret the actual picture.
  * For monochrome or dense artwork the model can always point directly. */
-export async function landmarks(bytes: Uint8Array, screenshot: NonNullable<ComputerState["screenshot"]>) {
+export async function landmarks(
+    bytes: Uint8Array,
+    screenshot: NonNullable<ComputerState["screenshot"]>
+): Promise<Landmark[]> {
     const { decodeImageRgbaScaled } = await import("@genesiscz/utils/image/raster");
     const { clusterMask } = await import("@genesiscz/utils/image/regions");
     const scale = Math.min(1, 240 / Math.max(screenshot.width, screenshot.height));
@@ -152,7 +169,12 @@ export async function landmarks(bytes: Uint8Array, screenshot: NonNullable<Compu
                 }
             }
         }
-        return { x: (b.x + b.w / 2) / width, y: (b.y + b.h / 2) / height, patch: { width: b.w, height: b.h, samples } };
+        return {
+            x: (b.x + b.w / 2) / width,
+            y: (b.y + b.h / 2) / height,
+            patch: { width: b.w, height: b.h, samples },
+            size: { width: b.w / width, height: b.h / height },
+        };
     });
 }
 

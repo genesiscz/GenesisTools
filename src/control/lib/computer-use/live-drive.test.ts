@@ -26,6 +26,8 @@ function world(options: {
     draw?: () => Uint8Array;
     click?: (at: { x: number; y: number }, app: { repaint: () => void }) => void;
     frames?: boolean;
+    /** The pixels differ at every look. The value says where the object is when the native side looks for it. */
+    chase?: (look: string[], app: { repaint: () => void }) => { x: number; y: number } | undefined;
 }) {
     const app = { buttons: options.buttons, repaint: () => void pixels++ };
     let pixels = 1;
@@ -109,6 +111,16 @@ function world(options: {
             }
             if (op === "watch") {
                 await Bun.sleep(1);
+            }
+            if (op === "chase" && Array.isArray(input.args)) {
+                const place = options.chase?.(input.args, app);
+                return place
+                    ? { ok: true, dispatchState: "dispatched", ...place }
+                    : { ok: false, dispatchState: "not_started", refusal: "tap_changed", error: "the object is gone" };
+            }
+            if (options.chase) {
+                pixels++;
+                return { ok: true, current: false, changed: "pixels" };
             }
             return { ok: true, current: observed === pixels };
         },
@@ -280,4 +292,53 @@ test("a dot that goes away and comes back elsewhere is found once by the model a
     const result = await driveWindow(dots, w.driver);
     expect(result).toMatchObject({ ok: true, status: "verified", completed: 4 });
     expect(w.asked.length).toBe(1);
+});
+
+test("an object that never stands still is followed by its look, and the model finds it only once", async () => {
+    const { createCanvas } = await loadCanvas();
+    const looks: string[][] = [];
+    const missed = new Set([2]);
+    let hits = 0;
+    let at = 20;
+    const w = world({
+        buttons: [],
+        answer: () => "A1",
+        draw: () => {
+            const canvas = createCanvas(100, 100);
+            const context = canvas.getContext("2d");
+            context.fillStyle = "white";
+            context.fillRect(0, 0, 100, 100);
+            at = at > 70 ? 20 : at + 9;
+            context.fillStyle = "purple";
+            context.beginPath();
+            context.arc(at, 50, 8, 0, Math.PI * 2);
+            context.fill();
+            return canvas.toBuffer("image/png");
+        },
+        chase: (look) => {
+            looks.push(look);
+            if (missed.has(looks.length)) {
+                return undefined;
+            }
+            hits++;
+            if (hits === 3) {
+                w.app.buttons = ["Finished"];
+            }
+            return { x: at / 100, y: 0.5 };
+        },
+        timeoutMs: 6000,
+    });
+    const dots = readDrive({ goal: "Keep clicking the dot", until, allow_points: true }) as StepPlan;
+    expect(await driveWindow(dots, w.driver)).toMatchObject({ ok: true, status: "verified", completed: 3 });
+    expect(w.asked.length).toBe(1);
+    // The place comes from the native side, so no click goes to a place of an old picture.
+    expect(w.pressed).toEqual([]);
+    expect(looks[0]).toEqual([
+        "chase",
+        "300",
+        "--color",
+        expect.stringMatching(/^1[23]\d,\d+,1[23]\d$/),
+        "--size",
+        "0.16,0.16",
+    ]);
 });
