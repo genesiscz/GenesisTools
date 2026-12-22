@@ -189,8 +189,10 @@ describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
         rmSync(outer, { recursive: true, force: true });
     });
 
-    it("clones the files both checkouts hold, and nothing else", async () => {
-        expect(supportsClone(outer)).toBe(true);
+    // TMPDIR can lie on a volume without clones, where sharing only throws.
+    const itClones = it.skipIf(process.platform !== "darwin" || !supportsClone(tmpdir()));
+
+    itClones("clones the files both checkouts hold, and nothing else", async () => {
         // Uncommitted work of the same length, hidden from git: the size and `git status` both call it unchanged.
         git(main, "update-index", "--assume-unchanged", "src/edited.ts");
         writeFileSync(join(main, "src", "edited.ts"), "two\n");
@@ -206,7 +208,29 @@ describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
         expect(git(worktree, "status", "--porcelain")).toBe("");
     });
 
-    it("a later edit on one side never shows on the other", async () => {
+    itClones("with core.ignoreStat, a new worktree still gets the committed content", async () => {
+        git(main, "config", "core.ignoreStat", "true");
+        const ignoring = join(outer, "ignoring");
+        git(main, "worktree", "add", "-b", "ignoring", ignoring);
+        writeFileSync(join(main, "src", "edited.ts"), "two\n");
+
+        await shareTrackedFiles({ from: main, to: ignoring });
+
+        expect(read(ignoring, "src/edited.ts")).toBe("one\n");
+        expect(getCloneId(join(ignoring, "same.txt"))).toBe(getCloneId(join(main, "same.txt")));
+    });
+
+    itClones("a git that cannot write the index leaves no uncommitted content behind", async () => {
+        git(main, "update-index", "--assume-unchanged", "src/edited.ts");
+        writeFileSync(join(main, "src", "edited.ts"), "two\n");
+        writeFileSync(join(main, ".git", "worktrees", "linked", "index.lock"), "");
+
+        await shareTrackedFiles({ from: main, to: worktree }).catch(() => {});
+
+        expect(read(worktree, "src/edited.ts")).toBe("one\n");
+    });
+
+    itClones("a later edit on one side never shows on the other", async () => {
         await shareTrackedFiles({ from: main, to: worktree });
         writeFileSync(join(worktree, "same.txt"), "mine\n");
 

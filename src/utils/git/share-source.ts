@@ -1,5 +1,5 @@
 import { existsSync, unlinkSync } from "node:fs";
-import { copyFile, lstat, rename } from "node:fs/promises";
+import { copyFile, lstat, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { CLONE_ONLY } from "@genesiscz/utils/fs/clone";
@@ -19,11 +19,8 @@ export interface ShareTrackedResult {
 /** File calls in flight. 14,458 files took 14.9 s with 1, 4.8 s with 8 and 2.4 s with 24 (load 100, 2026-12-22). */
 const JOBS = 24;
 
-/** A list of the tracked files reads the index, and `diff-files` can hash a file again. */
+/** A list of the tracked files reads the index. */
 const LISTS = { ms: 120_000, reason: "it lists every tracked file of the worktree" };
-
-/** Makes git compare a replaced file by its content: every shortcut that could call it unchanged is off. */
-const COMPARE_CONTENT = ["-c", "core.fsmonitor=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default"];
 
 /**
  * Replaces the tracked files of a new worktree with clones of the same files in another checkout, so both share their
@@ -31,11 +28,12 @@ const COMPARE_CONTENT = ["-c", "core.fsmonitor=false", "-c", "core.trustctime=tr
  * the same files again across 30 worktrees (measured 2026-12-22). A clone is copy-on-write, so a later edit on either
  * side stays there.
  *
- * The other checkout is not trusted, because its file may hold uncommitted work. So git hashes every replaced file
- * against the worktree's index afterwards, and rewrites each one that differs.
+ * The other checkout is not trusted, because its file may hold uncommitted work. So each clone is compared byte for
+ * byte with the file git wrote, and takes its place only when they match. Git's index is not asked: with
+ * `core.ignoreStat` a new worktree's files are marked assume-unchanged, and git then reads none of them.
  *
- * 🛑 Only for a worktree nobody works in yet: a file that differs from the index is written again, edits included.
- * Throws on a volume that cannot clone; the files are then as git wrote them.
+ * 🛑 Only for a worktree nobody works in yet: an edit made between the compare and the rename would be lost.
+ * Throws on a volume that cannot clone. After any failure every file has the content git wrote.
  */
 export async function shareTrackedFiles({ from, to }: { from: string; to: string }): Promise<ShareTrackedResult> {
     const checkout = checkoutKindSync(to);
@@ -67,9 +65,10 @@ export async function shareTrackedFiles({ from, to }: { from: string; to: string
         });
     } finally {
         if (sizes.size > 0) {
-            for (const path of await restoreDifferent(executor)) {
-                sizes.delete(path);
-            }
+            // Only saves the next `git status` from reading the renamed files, so its exit code does not matter.
+            await executor.exec(["update-index", "-q", "--refresh"], {
+                timeout: { ms: 600_000, reason: "it reads every replaced file of the worktree once" },
+            });
         }
     }
 
@@ -81,32 +80,7 @@ function nulSeparated(text: string): string[] {
     return text.split("\0").filter(Boolean);
 }
 
-/** Has git write every file again whose content is not the index's, and returns their paths. */
-async function restoreDifferent(executor: ReturnType<typeof createGit>["executor"]): Promise<string[]> {
-    // The refresh reads every replaced file. It exits 1 when one differs, which the next call lists.
-    await executor.exec([...COMPARE_CONTENT, "update-index", "-q", "--refresh"], {
-        timeout: { ms: 600_000, reason: "it reads every tracked file of the worktree once" },
-    });
-    const listed = await executor.execOrThrow(
-        [...COMPARE_CONTENT, "diff-files", "--name-only", "-z"],
-        "git diff-files failed",
-        { timeout: LISTS }
-    );
-    const different = nulSeparated(listed.stdout);
-
-    if (different.length > 0) {
-        // `-a` skips the files the refresh found unchanged, so the clones stay clones.
-        await executor.execOrThrow(
-            [...COMPARE_CONTENT, "checkout-index", "-f", "-u", "-a", "-q"],
-            "git checkout-index failed",
-            { timeout: { ms: 600_000, reason: "it can write every tracked file of the worktree again" } }
-        );
-    }
-
-    return different;
-}
-
-/** The size of the file it replaced, or null when the other checkout has no such file. */
+/** The size of the file it replaced, or null when the other checkout has no such file with the same content. */
 async function replaceWithClone({ source, target, temp }: { source: string; target: string; temp: string }) {
     const [own, other] = await Promise.all([lstatOrNull(target), lstatOrNull(source)]);
 
@@ -116,6 +90,13 @@ async function replaceWithClone({ source, target, temp }: { source: string; targ
 
     try {
         await copyFile(source, temp, CLONE_ONLY);
+        const [clone, written] = await Promise.all([readFile(temp), readFile(target)]);
+
+        if (!clone.equals(written)) {
+            unlinkSync(temp);
+            return null;
+        }
+
         await rename(temp, target);
         return own.size;
     } catch (err) {
