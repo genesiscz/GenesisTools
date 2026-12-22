@@ -1,6 +1,7 @@
 import { isRosterControl, nameKey, type RoomDevice, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import { mappedMicrophone, withoutEmptyRemoteSeats } from "@genesiscz/utils/meetings/room-people";
 import { type MeetingSeats, microphoneSide, type SeatSpan, seatSpan } from "@genesiscz/utils/meetings/seats";
+import type { ChannelWords } from "@genesiscz/utils/transcribe/channel-words";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 
 export interface LineSpan {
@@ -50,6 +51,68 @@ export function channelFor({ micShare, energyMic, energyMicRaw }: Shares): Resol
         return { side: "mic", strong: shares.every((share) => share >= 0.65), source };
     }
     return { side: "mixed", strong: false, source };
+}
+
+/** From this share of the sound on one channel, the energy alone says where a line was spoken. */
+const CLEAR_ENERGY_SHARE = 0.8;
+
+/**
+ * The channel to listen on for a line whose sources disagree (`channelFor` answers `mixed`), when its sound is clearly
+ * on one of them. It serves a guess only: a sample, a certain name and the mute of an account ask `channelFor`.
+ */
+export function energySideFor(shares: Shares): "mic" | "call" | undefined {
+    const energy = shares.energyMicRaw ?? shares.energyMic;
+    if (energy === undefined || channelFor(shares).side !== "mixed") {
+        return undefined;
+    }
+
+    return energy >= CLEAR_ENERGY_SHARE ? "mic" : 1 - energy >= CLEAR_ENERGY_SHARE ? "call" : undefined;
+}
+
+/** What chose the channel of a line that the recorder's times and the sound leave open. */
+export type GuessChannel = "words" | "energy";
+
+/** One channel holds the words of a line when its segments have this share of them and lead the other by `lead`. */
+const CLEAR_WORDS = { share: 0.6, lead: 0.3 } as const;
+
+/** Under this many words the same words stand in the other channel's segments too often to choose a channel alone. */
+const WORDS_THAT_CHOOSE = 3;
+
+/** The channel whose own segments hold the line's words. */
+export function wordsSideFor(words: ChannelWords | undefined): "mic" | "call" | undefined {
+    if (!words) {
+        return undefined;
+    }
+
+    const side = words.mic >= words.call ? "mic" : "call";
+    const held = Math.max(words.mic, words.call);
+    return held >= CLEAR_WORDS.share && held - Math.min(words.mic, words.call) >= CLEAR_WORDS.lead ? side : undefined;
+}
+
+/**
+ * The channel to listen on, for a guess only, of a line that `channelFor` calls `mixed`: where the recorder wrote the
+ * line's words down, else where its sound clearly is (`energySideFor`). Two witnesses against each other choose
+ * nothing, because a line heard on the wrong channel gets another person's name.
+ */
+export function guessSideFor(
+    shares: Shares,
+    words: ChannelWords | undefined
+): { side: "mic" | "call"; channel: GuessChannel } | undefined {
+    if (channelFor(shares).side !== "mixed") {
+        return undefined;
+    }
+
+    const said = wordsSideFor(words);
+    const heard = energySideFor(shares);
+    if (said && heard && said !== heard) {
+        return undefined;
+    }
+
+    if (said && words!.words >= WORDS_THAT_CHOOSE) {
+        return { side: said, channel: "words" };
+    }
+
+    return heard && { side: heard, channel: "energy" };
 }
 
 export function isPredominantlyCall(channel: ChannelReading): boolean {
@@ -114,6 +177,8 @@ export interface SpeakerFacts extends Shares, SpeakingFacts {
     endpoint?: string;
     /** C6's full-line mute coverage from lineEvidence, including resets and expiry. */
     muted?: readonly string[];
+    /** The name that stands for a person the meeting holds under two names (`onePersonNames`). */
+    personName?: (name: string) => string;
 }
 
 export interface Eligibility {
@@ -126,6 +191,33 @@ export interface Eligibility {
 /** A known input with a full-span sole occupant needs calibrated energy before its seat can identify speech. */
 export function seatSupportsName(eligibility: Eligibility, energyMic: number | undefined): boolean {
     return !eligibility.reviewOnly && energyMic !== undefined && energyMic >= 0 && energyMic <= 1;
+}
+
+/**
+ * One candidate per person. `shown` is a person's name as the meeting shows it (`meetingNamer`): where it gives two
+ * of `names` one name (the recording user's account beside the user's name, a guest account beside the person), one
+ * of them stands for both, so their seats and stays count for one person. The shown name stands when the meeting
+ * holds it; else the first spelling that is not an account (`absorbNames`). Undefined when no two names are one
+ * person: a name with no second spelling in the meeting stays as the record holds it.
+ */
+export function onePersonNames(
+    names: readonly string[],
+    shown: (name: string) => string
+): ((name: string) => string) | undefined {
+    const stands = new Map<string, string>();
+    for (const [key, group] of Map.groupBy([...new Set(names)], (name) => nameKey(shown(name)))) {
+        if (new Set(group.map(nameKey)).size < 2) {
+            continue;
+        }
+
+        const kept =
+            group.find((name) => nameKey(name) === key) ?? group.find((name) => !name.includes("@")) ?? group[0]!;
+        for (const name of group) {
+            stands.set(nameKey(name), kept);
+        }
+    }
+
+    return stands.size > 0 ? (name) => stands.get(nameKey(name)) ?? name : undefined;
 }
 
 /** Half-open intervals. Touching or overlapping rows cover a line only if there is no gap. */
@@ -152,11 +244,15 @@ function coverage(line: LineSpan, stays: readonly Stay[]): Coverage {
     return "partial";
 }
 
-function coverageByPerson(line: LineSpan, rows: ReadonlyArray<string | SeatSpan>): Map<string, Coverage> {
+function coverageByPerson(
+    line: LineSpan,
+    rows: ReadonlyArray<string | SeatSpan>,
+    personKey: (name: string) => string
+): Map<string, Coverage> {
     const byPerson = new Map<string, Stay[]>();
     for (const row of rows) {
         const { name, fromSec = 0, toSec } = seatSpan(row);
-        const key = nameKey(name);
+        const key = personKey(name);
         const stays = byPerson.get(key) ?? [];
         stays.push({ fromSec, toSec });
         byPerson.set(key, stays);
@@ -168,6 +264,8 @@ function coverageByPerson(line: LineSpan, rows: ReadonlyArray<string | SeatSpan>
  * occupants through the device's account, even when an occupant's personal laptop is muted or offline. */
 export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
     const { selfName, callStays = [] } = facts;
+    const personName = facts.personName ?? ((name: string) => name);
+    const personKey = (name: string) => nameKey(personName(name));
     const seats = withoutEmptyRemoteSeats(facts.seats);
     const channel = channelFor(facts);
     const speaking = speakingStateFor(facts);
@@ -175,25 +273,27 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
     const mappings = new Map(facts.devices?.map((row) => [rosterAccountKey(row.account), row]));
     const human = (name: string) => !isRosterControl(name) && !mappings.has(rosterAccountKey(name));
     const roomSeats = (seats?.room ?? []).filter((row) => human(seatSpan(row).name));
-    const room = coverageByPerson(line, roomSeats);
+    const room = coverageByPerson(line, roomSeats, personKey);
     const remote = coverageByPerson(
         line,
-        (seats?.remote ?? []).filter((row) => human(row.name))
+        (seats?.remote ?? []).filter((row) => human(row.name)),
+        personKey
     );
     const call = coverageByPerson(
         line,
-        callStays.filter((row) => human(row.name))
+        callStays.filter((row) => human(row.name)),
+        personKey
     );
     const mutedAccounts = mutedAccountsFor(channel, facts.muted);
-    const muted = new Set(mutedAccounts.filter(human).map(nameKey));
-    const people = new Set(facts.people?.map(nameKey));
-    const speakingKeys = new Set(shown.filter(human).map(nameKey));
+    const muted = new Set(mutedAccounts.filter(human).map(personKey));
+    const people = new Set(facts.people?.map(personKey));
+    const speakingKeys = new Set(shown.filter(human).map(personKey));
     const micId = channel.side === "mic" ? (facts.endpoint ?? "self") : "self";
     const micMapping = mappings.get(rosterAccountKey(micId));
     const mic = micMapping
         ? seats?.microphones?.find((row) => row.id === micMapping.group)
         : mappedMicrophone(seats, micId);
-    const micMembers = mic && new Set(mic.people.map(nameKey));
+    const micMembers = mic && new Set(mic.people.map(personKey));
     const roomInput =
         seats && mic ? microphoneSide(seats, mic) === "room" : micMapping ? !micMapping.group : micId === "self";
     // A group id identifies a selected input. Only deviceId maps a roster account to that input.
@@ -234,7 +334,7 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
     const accountStay = deviceStays.length ? coverage(line, deviceStays) : undefined;
     const deviceAway = accountStay !== undefined && accountStay !== "full";
     const deviceSide = mapping ? "room" : seats && localGroup ? microphoneSide(seats, localGroup) : undefined;
-    const occupants = new Set(device?.people.map(nameKey));
+    const occupants = new Set(device?.people.map(personKey));
     const names = new Map<string, string>();
     const excluded: Eligibility["excluded"] = [];
     const listedDevices = new Set<string>();
@@ -246,7 +346,7 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
         ...shown,
         ...(selfName ? [selfName] : []),
     ]) {
-        const key = nameKey(name);
+        const key = personKey(name);
         if (!human(name)) {
             const id = rosterAccountKey(name);
             if (!listedDevices.has(id)) {
@@ -261,7 +361,7 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
             continue;
         }
         if (key && !names.has(key)) {
-            names.set(key, name);
+            names.set(key, personName(name));
         }
     }
 
@@ -271,12 +371,12 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
         const roomCover = room.get(key);
         const remoteCover = remote.get(key);
         const callCover = call.get(key);
-        const self = !!selfName && key === nameKey(selfName);
-        const observed = !seats && facts.localActivity && key === nameKey(facts.localActivity);
+        const self = !!selfName && key === personKey(selfName);
+        const observed = !seats && facts.localActivity && key === personKey(facts.localActivity);
         const atMic = roomCover === "full" || ((self || observed) && !room.size && !remoteCover);
         const micEligible = atMic && roomInput && (!micMembers || micMembers.has(key));
         const mappedAccount = deviceAccounts.get(rosterAccountKey(person));
-        const onlyDevice = mappedAccount && !mappedAccount.people.some((member) => nameKey(member) === key);
+        const onlyDevice = mappedAccount && !mappedAccount.people.some((member) => personKey(member) === key);
         let callReason: string | undefined;
         if (device) {
             if (!occupants.has(key)) {

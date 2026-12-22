@@ -40,7 +40,7 @@ export interface VoicePrintChange {
     id?: SampleId;
     token?: string;
     item?: string;
-    origin?: "answer" | "confirm";
+    origin?: "answer" | "assign" | "confirm";
     acquiredBy?: "live" | "backfill";
     before?: VoicePrint;
     after: VoicePrint;

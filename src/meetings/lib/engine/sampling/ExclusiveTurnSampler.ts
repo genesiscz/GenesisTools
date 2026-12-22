@@ -1,9 +1,10 @@
 import { interiors } from "./CleanInteriorSampler";
+import type { SamplerId } from "./registry";
 import { type SamplingInterval, VoiceSampler, type VoiceSamplingInput, type VoiceWindow } from "./VoiceSampler";
 
 /** Retain exclusive voice evidence even when a line spans several anonymous speakers. */
 export class ExclusiveTurnSampler extends VoiceSampler {
-    readonly id = "exclusive-turn";
+    readonly id: SamplerId = "exclusive-turn";
     protected override readonly unit = "turn";
 
     protected cut(input: VoiceSamplingInput, intervals: readonly SamplingInterval[]): VoiceWindow[] {

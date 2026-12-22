@@ -13,6 +13,8 @@ import {
     projectNameSchema,
     UnknownProjectError,
 } from "@genesiscz/utils/meetings/config";
+import { type PersonRef, samePerson } from "@genesiscz/utils/meetings/people";
+import { peopleOfMeeting } from "@genesiscz/utils/meetings/people-directory";
 import {
     calendarCandidates,
     type MeetingFacts,
@@ -26,6 +28,10 @@ import type { MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meeting
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { type AskAnswer, type AssignInbox, type CreateAskFormInput, decisionInbox } from "./assign-inbox";
+import { openList } from "./engine/identity/LibraryNames";
+import { voiceReports } from "./engine/words/report";
+import { requestAfterProject } from "./engine-jobs/request";
+import { readSourceCopy } from "./source-copy";
 import { isMeetingSourceId, meetingSource, sourceRefOf } from "./sources";
 import { readAuto } from "./watch-auto";
 
@@ -54,6 +60,8 @@ export interface AssignDeps {
     calendars: (range: { from: Date; to: Date }, source?: TranscriptSource) => Promise<CalendarLookup[]>;
     source: (record: MeetingRecord) => Promise<{ source: TranscriptSource; sourceMeetingId: string } | undefined>;
     now: () => number;
+    /** Starts the engine again for a meeting it worked on without the project. */
+    projectSet?: (store: MeetingStore, meetingId: string) => Promise<unknown>;
 }
 
 export function defaultAssignDeps(): AssignDeps {
@@ -73,6 +81,7 @@ export function defaultAssignDeps(): AssignDeps {
             return { source: await meetingSource(ref.sourceId), sourceMeetingId: ref.sourceMeetingId };
         },
         now: () => Date.now(),
+        projectSet: requestAfterProject,
     };
 }
 
@@ -116,11 +125,19 @@ export async function viewProposals(store: MeetingStore, record: MeetingRecord, 
             people: [...record.participants, ...(record.attendance?.people ?? [])],
         }),
         participants: record.participants.map((person) => ({ name: person.name, self: person.self })),
+        recognised: recognisedPeople(record),
+        text: spokenText(store, record),
         // Assignment ranking uses a bounded recent sample; never hydrate the whole archive for one detail view.
         history: store
             .listBounded({ limit: 200 })
             .records.filter((other) => other.id !== record.id)
-            .map((other) => ({ id: other.id, title: other.title, project: other.project, labels: other.labels })),
+            .map((other) => ({
+                id: other.id,
+                title: other.title,
+                project: other.project,
+                labels: other.labels,
+                ...(other.project ? { people: peopleOfMeeting(other, { calendar: false }) } : {}),
+            })),
     };
     const calendarNotes = lookups.flatMap((lookup) =>
         lookup.ok ? [] : [`${lookup.from} not read: ${lookup.reason}${lookup.fix ? ` (fix: ${lookup.fix})` : ""}`]
@@ -136,6 +153,24 @@ export async function viewProposals(store: MeetingStore, record: MeetingRecord, 
         calendarNotes,
         ...(linked ? { sourceId: linked.source.id, folderWrite: linked.source.folderWrite } : {}),
     };
+}
+
+/** Who speaks, as far as a person or the engine's guesses say: a guess counts from the percentage that names a voice. */
+function recognisedPeople(record: MeetingRecord): PersonRef[] {
+    const named = peopleOfMeeting(record, { calendar: false }).filter(
+        (person) => !record.participants.some((other) => samePerson(other, person))
+    );
+    const heard = voiceReports(record).flatMap(({ person, confidence }) =>
+        person !== undefined && (confidence ?? 0) >= openList.nameFrom ? [{ name: person }] : []
+    );
+    return [...named, ...heard].filter((person, at, all) => all.findIndex((other) => samePerson(other, person)) === at);
+}
+
+/** What was said, from the record's copy of its source. A meeting without one is ranked without its words. */
+function spokenText(store: MeetingStore, record: MeetingRecord): string {
+    const ref = sourceRefOf(record);
+    const copy = ref ? readSourceCopy(store.folder(record.id), "meeting", ref) : undefined;
+    return copy?.value.transcript.map((line) => line.text).join("\n") ?? "";
 }
 
 function blockFolders(record: MeetingRecord, sourceId: string): string[] {
@@ -180,13 +215,15 @@ export function buildQuestion(
         : view.proposals;
     const known = Object.keys(config.projects);
     const proposed = proposals.projects.map((proposal) => proposal.project);
+    const { likely } = proposals;
     const lines = [
         `**Which project is the meeting "${record.title}"?** ${clock(record.start)}${record.end ? `–${clock(record.end).slice(11)}` : ""}`,
         `Show it: \`${toolCommand("meetings", "show", record.id)}\``,
         "",
+        ...(likely ? [`**This looks like ${likely}.** It is a guess: only your answer sets the project.`] : []),
         proposals.projects.length > 0
             ? "Proposals, best first:"
-            : "No project rule, person or title word points anywhere.",
+            : "No project rule, person, title word or dictionary word points anywhere.",
         ...proposals.projects.map(
             (proposal, i) =>
                 `${i + 1}. **${proposal.project}** (${proposal.score}): ${proposal.reasons.map(reasonText).join("; ")}`
@@ -283,6 +320,40 @@ function folderLines(view: AssignView): string[] {
         ...(targets.length > 0 ? [`Folders of the proposed projects: ${targets.join("; ")}.`] : []),
         "The next sync sees the meeting in a folder and asks to pair that folder with the project.",
     ];
+}
+
+/**
+ * Asks again after the engine worked on a meeting whose question is still open, when the recognised voices now point to
+ * another project than the question does. The new question is claimed before the old one is withdrawn, so exactly one
+ * stays open. Never throws, because the engine's own result does not depend on it.
+ */
+export async function askWithVoices(
+    store: MeetingStore,
+    meetingId: string,
+    deps: AssignDeps = defaultAssignDeps()
+): Promise<{ formId?: string }> {
+    try {
+        const record = store.read(meetingId);
+        const open = record?.assign?.ask;
+        if (!record || record.project || open?.outcome !== "pending") {
+            return {};
+        }
+
+        const { likely } = (await viewProposals(store, record, deps)).proposals;
+        if (!likely || likely === open.proposals[0]?.project) {
+            return {};
+        }
+
+        const { formId } = await askMeeting(store, record, deps, { force: true });
+        if (formId) {
+            await deps.inbox.cancel(open.formId);
+        }
+
+        return { ...(formId ? { formId } : {}) };
+    } catch (err) {
+        log.warn({ err, meeting: meetingId }, "the project question could not take what the engine found");
+        return {};
+    }
 }
 
 /** The owner's answer, read from the form. `project` null is "no project"; undefined is "not answered". */
@@ -656,6 +727,10 @@ export async function applyAnswer(options: {
     if (stale) {
         log.info({ meeting: record.id, formId: options.formId }, "answer is stale under the lock: nothing saved");
         return { ...applied, stale: true };
+    }
+
+    if (project && project !== record.project) {
+        await deps.projectSet?.(store, record.id);
     }
 
     setOpen(store, record.id, applied.waitsForFolder ? "folder-wait" : undefined);

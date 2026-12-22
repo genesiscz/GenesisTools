@@ -1,9 +1,11 @@
 import { logger } from "@genesiscz/utils/logger";
 import { DEFAULT_SEAT_RETIRE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
 import { median, silentCallSpans } from "@genesiscz/utils/meetings/energy";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import { participantNamer } from "@genesiscz/utils/meetings/participant-names";
 import { type RoomDevice, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
+import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/utils/meetings/record";
 
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { seatSpan, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
@@ -12,13 +14,21 @@ import type { VoiceMatch } from "@genesiscz/utils/meetings/voice";
 import { type LineEvidence, presentAt, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import { PairedInputs } from "./engine/evidence/PairedInputs";
+import {
+    type MicrophoneLine,
+    type SharedMicrophone,
+    UNCLEAR_VOICE_MAX,
+    voiceId,
+} from "./engine/evidence/SharedMicrophone";
 import type { Hearing } from "./engine/input/RecordingObservations";
+import { namedPastSeats, type VoiceFinding } from "./engine/words/finding";
 import type { NewItem } from "./new-item";
 import {
     type Eligibility,
     isStrongCallForNaming,
     mutedAccountsFor,
     neverShownSpeaking,
+    onePersonNames,
     type SpeakerFacts,
     speakersFor,
 } from "./speaker-eligibility";
@@ -34,13 +44,19 @@ type SourceRange = { label: string; fromSec: number; toSec: number; evidence?: R
 export class LineSpeakers {
     private readonly rows = new Map<number, LineEvidence>();
     private readonly byLabel = new Map<string, LineEvidence[]>();
-    private readonly facts: Pick<SpeakerFacts, "seats" | "people" | "selfName" | "callStays" | "devices">;
+    private readonly facts: Pick<
+        SpeakerFacts,
+        "seats" | "people" | "selfName" | "callStays" | "devices" | "personName"
+    >;
     private readonly deviceAccounts: Set<string>;
     readonly eligibility = new Map<number, Eligibility>();
     readonly assessment: ReturnType<typeof assessIndicator>;
     readonly paired?: PairedInputs;
+    /** Present only when several voices use a microphone that no seat describes. */
+    readonly microphone?: SharedMicrophone;
 
     constructor(options: {
+        microphone?: SharedMicrophone;
         hearings?: readonly Hearing[];
         devices?: readonly RoomDevice[];
         lines: LineEvidence[];
@@ -49,8 +65,11 @@ export class LineSpeakers {
         presence?: Presence[];
         selfName?: string;
         people?: string[];
+        /** The people book's merges: two names one merge joins are one candidate (`onePersonNames`). */
+        merges?: readonly PeopleMerge[];
     }) {
         const { lines, record, meeting, presence, selfName } = options;
+        this.microphone = options.microphone;
         this.deviceAccounts = roomDeviceAccountKeys(options.devices);
         this.assessment = assessIndicator({
             lines,
@@ -96,10 +115,34 @@ export class LineSpeakers {
                         ...(line.liveName ? [line.liveName] : []),
                         ...(line.voice?.person ? [line.voice.person] : []),
                     ]),
-                ].map(personName)
+                ]
+                    // A range or a label several people speak names them joined (`VOICE_JOIN`): each voice is a
+                    // candidate, the joined value is not.
+                    .flatMap(speakerVoices)
+                    .map(personName)
             ),
         ];
-        this.facts = { seats: record.seats, people, selfName, callStays: selfStays, devices: options.devices };
+        const shown = options.merges?.length
+            ? onePersonNames(
+                  [
+                      ...people,
+                      ...(record.seats?.room ?? []).map((row) => seatSpan(row).name),
+                      ...(record.seats?.remote ?? []).map((row) => row.name),
+                      ...(record.seats?.microphones ?? []).flatMap((group) => group.people),
+                      ...(selfStays ?? []).map((stay) => stay.name),
+                      ...(selfName ? [selfName] : []),
+                  ],
+                  meetingNamer(record, options.merges)
+              )
+            : undefined;
+        this.facts = {
+            seats: record.seats,
+            people,
+            selfName,
+            callStays: selfStays,
+            devices: options.devices,
+            ...(shown ? { personName: shown } : {}),
+        };
         for (const line of lines) {
             this.rows.set(line.index, line);
             const group = this.byLabel.get(line.label) ?? [];
@@ -110,6 +153,55 @@ export class LineSpeakers {
     }
 
     private resolve(line: LineEvidence): Eligibility {
+        const eligible = this.eligibleOn(line);
+        const { selfName } = this.facts;
+        if (!selfName || eligible.channel.side === "call" || !this.microphone?.excludesOwner(line.index)) {
+            return eligible;
+        }
+
+        // Without seats the microphone allows the owner alone, so a person's answer about the voice brings its own name.
+        const named = this.microphone.at(line.index)?.named?.person;
+        const choices = named ? [named] : eligible.choices.filter((name) => !sameName(name, selfName));
+        return !named && choices.length === eligible.choices.length
+            ? eligible
+            : {
+                  ...eligible,
+                  choices,
+                  excluded: [...eligible.excluded, { person: selfName, reason: "Another voice at the microphone." }],
+                  reviewOnly: true,
+              };
+    }
+
+    /** What the voices say of a line that the microphone, and not the call, recorded. */
+    microphoneLine(index: number): MicrophoneLine | undefined {
+        return this.eligibility.get(index)?.channel.side === "call" ? undefined : this.microphone?.at(index);
+    }
+
+    /**
+     * Whether the name of a whole voice may stand on a line that the channel, the seats or the attendance do not offer
+     * it for. At a microphone without seats they offer the owner alone, and another voice there is never the owner.
+     */
+    takesVoiceName(index: number, name: string, finding: VoiceFinding | undefined): boolean {
+        if (!finding) {
+            return false;
+        }
+
+        const voice = this.microphoneLine(index)?.voice;
+        return voice === "other" ? !this.isOwner(name) : voice === "unknown" || namedPastSeats(finding);
+    }
+
+    /** The owner's highest confidence on the range, when no one clear voice speaks its first line. */
+    ownerCeiling(range: SourceRange & { speaker?: string }): number | undefined {
+        const { selfName } = this.facts;
+        if (!this.microphone || !selfName || !range.speaker || !sameName(range.speaker, selfName)) {
+            return undefined;
+        }
+
+        const [line] = this.linesFor(range);
+        return line && this.microphoneLine(line.index)?.voice === "unclear" ? UNCLEAR_VOICE_MAX : undefined;
+    }
+
+    private eligibleOn(line: LineEvidence): Eligibility {
         return speakersFor(
             { index: line.index, fromSec: line.startSec, toSec: line.endSec },
             {
@@ -125,8 +217,18 @@ export class LineSpeakers {
         return this.rows.values();
     }
 
+    isOwner(name: string): boolean {
+        const { selfName } = this.facts;
+        return !!selfName && sameName(name, selfName);
+    }
+
     isRoomDevice(name: string): boolean {
         return this.deviceAccounts.has(rosterAccountKey(name));
+    }
+
+    /** The one name a person stands under among a line's candidates, for a name that reaches a labeler by another way. */
+    personName(name: string): string {
+        return this.facts.personName?.(name) ?? name;
     }
 
     /**
@@ -178,8 +280,10 @@ export class LineSpeakers {
     key(index: number): string {
         const row = this.eligibility.get(index);
         const line = this.rows.get(index);
+        const heard = this.microphoneLine(index);
         return row
             ? [
+                  ...(heard ? [heard.voice, heard.group, heard.named?.person] : []),
                   row.channel.side,
                   row.channel.strong,
                   row.reviewOnly,
@@ -308,7 +412,12 @@ export interface EvidenceFinding {
     /** The tagged channel and the calibrated energy disagree: no other rule may name a winner over it. */
     conflict?: boolean;
     elimination?: boolean;
+    /** Several voices use the microphone, and this line is not the owner's or nobody knows whose it is. */
+    microphoneVoice?: MicrophoneLine;
 }
+
+/** A line of a voice at the microphone that nobody named yet: it says who does not speak, never who does. */
+const STRANGER_CONFIDENCE = 0.4;
 
 /** The microphone alone never proves the user spoke (Martin, 2026-11-02): loud speakers can reach it. */
 const MIC_ALONE_MAX = 0.95;
@@ -589,6 +698,8 @@ const OWNER_WITH_LOCAL_VOICE_MAX = 0.7;
 /** The label with the most microphone lines leads the next one by this factor before it may stand for the user. */
 const LABEL_VOICE_MARGIN = 1.25;
 const LABEL_VOICE_CONFIDENCE = 0.5;
+/** A source that separates the room's voices names a shared-microphone line: a guess to check, never applied. */
+const ROOM_LABEL_CONFIDENCE = 0.6;
 interface Span {
     fromSec: number;
     toSec: number;
@@ -904,6 +1015,8 @@ function localVoiceFinding(options: {
     eligible: Eligibility;
     mappedCall: boolean;
     hasSeats: boolean;
+    /** The person of the room this line's source label names, when the source separates the room's voices. */
+    roomLabel?: string;
     observedCallPeople: () => string[];
 }): EvidenceFinding | undefined {
     const { line, selfName, voices, found } = options;
@@ -953,10 +1066,12 @@ function localVoiceFinding(options: {
         };
     }
     if ((options.eligible.channel.side === "mic" || options.mappedCall) && choices.length > 1) {
+        const named = options.roomLabel && choices.find((name) => sameName(name, options.roomLabel!));
         return {
+            ...(named ? { speaker: named } : {}),
             candidates: choices,
             rules: [MeetingRule.Channel, MeetingRule.LocalVoice],
-            confidence: 0.4,
+            confidence: named ? ROOM_LABEL_CONFIDENCE : 0.4,
             listen: true,
             echo: (line.echo ?? 0) >= ECHO_SIMILARITY,
         };
@@ -1200,6 +1315,20 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
         }
     }
 
+    // With nobody remote there is no call platform that labels a line by its account. A source whose labels then name
+    // two people of the room separates the room's voices itself, so its label is a guess of who speaks a
+    // shared-microphone line, where the room alone gives only candidates.
+    const roomLabels = new Map<string, string>();
+    for (const label of byLabel.keys()) {
+        const person = (seats?.room ?? [])
+            .map((row) => seatSpan(row).name)
+            .find((name) => sameName(name, label) || !!options.samePerson?.(name, label));
+        if (person) {
+            roomLabels.set(label, person);
+        }
+    }
+
+    const separatesRoom = !seats?.remote.length && new Set(roomLabels.values()).size > 1;
     const platformLines = lines
         .filter((line) => platformLabels.has(line.label))
         .sort((a, b) => a.startSec - b.startSec);
@@ -1243,6 +1372,20 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
         const isSelfLabel = sameName(label, selfName);
 
         for (const line of labelLines) {
+            const heard = speakers.microphoneLine(line.index);
+            if (heard?.voice === "other" || heard?.voice === "unknown") {
+                const { choices } = speakers.eligibility.get(line.index)!;
+                const finding: EvidenceFinding = {
+                    microphoneVoice: heard,
+                    ...(heard.named
+                        ? { speaker: heard.named.person, confidence: heard.named.confidence }
+                        : { ...(choices.length ? { candidates: choices } : {}), confidence: STRANGER_CONFIDENCE }),
+                    rules: [MeetingRule.Channel, MeetingRule.LocalVoice],
+                };
+                outcomes.push({ kind: "finding", line, finding, nearby: [] });
+                continue;
+            }
+
             const skippedSwap = swaps.some(
                 (swap) =>
                     (line.label === swap.selfLabel || line.label === swap.otherLabel) &&
@@ -1302,7 +1445,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
             // A confirmed voice match (its presence and mute checks passed in findingFor) names the person outright: the
             // channel and label fallbacks of R18 and R19 never replace it.
 
-            const finding = found?.rules.includes(MeetingRule.Voice)
+            const named = found?.rules.includes(MeetingRule.Voice)
                 ? found
                 : localVoiceFinding({
                       line,
@@ -1311,6 +1454,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                       voices,
                       eligible,
                       hasSeats,
+                      roomLabel: separatesRoom ? roomLabels.get(label) : undefined,
                       platformLabel: platformLabels.has(label),
                       mappedCall:
                           eligible.channel.side === "call" &&
@@ -1328,6 +1472,17 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                       unusable: within(unusable, line.startSec),
                       found,
                   });
+            // The recorder's own label names the owner without a finding. A line without a clear voice needs one, or it
+            // shows the owner as certain.
+            const finding =
+                heard?.voice === "unclear" && !named && isSelfLabel
+                    ? {
+                          speaker: selfName,
+                          rules: [MeetingRule.Channel],
+                          confidence: UNCLEAR_VOICE_MAX,
+                          microphoneVoice: heard,
+                      }
+                    : named;
 
             if (!finding) {
                 outcomes.push({ kind: "none", line, reason: "no-finding" });
@@ -1550,6 +1705,16 @@ function rangesOf(evidence: EvaluatedEvidence, ties?: ReadonlySet<number>): { it
                               }
                             : {}),
                         ...(finding.elimination ? { reviewOnly: true, reason: "mute-elimination" } : {}),
+                        ...(finding.microphoneVoice
+                            ? {
+                                  microphoneVoice: {
+                                      voice: finding.microphoneVoice.voice,
+                                      ...(finding.microphoneVoice.group
+                                          ? { group: voiceId(finding.microphoneVoice.group) }
+                                          : {}),
+                                  },
+                              }
+                            : {}),
                         ...(eligible.channel.side === "call" &&
                         !finding.speaker &&
                         (line.speakingUnknown || indicatorIgnored)
@@ -1592,7 +1757,11 @@ export function evidenceItems(input: EvidenceInput): {
         }
         for (const label of evaluated.labels) {
             label.outcomes = label.outcomes.map((outcome) => {
-                if (outcome.kind === "direct" || (outcome.kind === "none" && outcome.reason !== "no-finding")) {
+                if (
+                    outcome.kind === "direct" ||
+                    (outcome.kind === "none" && outcome.reason !== "no-finding") ||
+                    (outcome.kind === "finding" && outcome.finding.microphoneVoice)
+                ) {
                     return outcome;
                 }
                 const prior = outcome.kind === "finding" ? outcome.finding : undefined;

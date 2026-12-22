@@ -38,7 +38,7 @@ export interface VoiceSamplingInput {
     readonly masks: readonly VoiceMask[];
 }
 
-type IntervalReason = "clean" | "quiet" | "overlap" | "echo" | "uncertain" | "other-voice";
+export type IntervalReason = "clean" | "quiet" | "overlap" | "echo" | "uncertain" | "other-voice";
 
 export interface SamplingInterval extends PhysicalSpan {
     readonly reason: IntervalReason;
@@ -65,6 +65,20 @@ export interface VoiceWindowSelection {
 
 export const MATCH_MIN_SEC = 0.4;
 const TEACH_MIN_SEC = 1.5;
+
+/** Report only: why a line offers no sample window. */
+export type OfferRefusal = "not-single" | "short" | "shared" | `interval-${IntervalReason | "none"}`;
+
+/** The one stretch of a line that may stand for the line's voice in a sample, or why the line offers none. */
+export type SampleOffer = { readonly window: VoiceTurn } | { readonly refused: OfferRefusal };
+
+export interface OfferInput {
+    readonly span: PhysicalSpan;
+    readonly intervals: readonly SamplingInterval[];
+    readonly sampleRate: number;
+    /** The line's one voice group, when the line holds one group, no overlap and enough exclusive speech. */
+    readonly single?: string;
+}
 
 function intervalReason({
     groups,
@@ -221,6 +235,27 @@ export abstract class VoiceSampler {
         return Math.ceil(MATCH_MIN_SEC * rate);
     }
     protected abstract cut(input: VoiceSamplingInput, intervals: readonly SamplingInterval[]): VoiceWindow[];
+    /** The whole line, when it is one voice group and every interval of it is clean. */
+    offer({ span, intervals, sampleRate, single }: OfferInput): SampleOffer {
+        if (single === undefined) {
+            return { refused: "not-single" };
+        }
+
+        if (span.toSample - span.fromSample < TEACH_MIN_SEC * sampleRate) {
+            return { refused: "short" };
+        }
+
+        if (!intervals.length) {
+            return { refused: "interval-none" };
+        }
+
+        const unclean = intervals.find((interval) => interval.reason !== "clean");
+        if (unclean) {
+            return { refused: `interval-${unclean.reason}` };
+        }
+
+        return { window: { fromSample: span.fromSample, toSample: span.toSample, group: single } };
+    }
     select(input: VoiceSamplingInput): VoiceWindowSelection {
         const { pcm, span, upstream, turns, masks } = input;
         if (

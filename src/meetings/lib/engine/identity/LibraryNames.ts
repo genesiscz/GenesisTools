@@ -1,0 +1,82 @@
+import type { VoiceLibrarySnapshot, VoiceSample } from "@genesiscz/utils/meetings/voice-library";
+import { groupedOwners } from "@genesiscz/utils/meetings/voice-library";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { samePersonOwner } from "../learning/voice-owners";
+import { type GroupCandidate, type GroupName, type GroupVoice, nameGroups } from "./GroupNaming";
+
+/** A voice of the grouping, as `RecordingInputs.voiceGroups()` gives it. */
+interface HeardVoice extends GroupVoice {
+    /** The encoder of the vector. Only samples of the same encoder compare. */
+    readonly model?: string;
+}
+
+/**
+ * The limits of a name that no list of people supports. Chosen on saved voices of seven meetings, each person taken out
+ * of the library in turn (ADR 0096): from 65 % on, 2 of 982 tries gave a stranger somebody else's name, and 16 of 18
+ * whole voices of known people kept their own. Under 30 seconds nothing was measured.
+ */
+export const openList = Object.freeze({ nameFrom: 0.65, minSeconds: 30 });
+
+function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => string): GroupCandidate[] {
+    const same = samePersonOwner(view);
+    const directory = groupedOwners(view);
+    const people: VoiceSample[][] = [];
+    for (const sample of view.library.samples) {
+        const known = people.find(([first]) => same(first!.owner, sample.owner));
+        if (known) {
+            known.push(sample);
+        } else {
+            people.push([sample]);
+        }
+    }
+
+    return people.map((samples) => {
+        const { owner } = samples[0]!;
+        return {
+            person: personName(directory.shown(directory.binding(owner)) ?? owner.name),
+            prints: samples.map((sample) => sample.embedding),
+        };
+    });
+}
+
+/**
+ * Names voices with every saved voice that may support a guess, for a recording whose people the seats and the project
+ * do not say. Every name is a guess to check.
+ *
+ * With `listed` (somebody was seen in the meeting) only those people compete, under the limits of a closed list.
+ * Without it everybody in the library does, each voice alone, and a voice under the limits of `openList` stays unnamed.
+ */
+export function nameGroupsByLibrary(input: {
+    groups: readonly HeardVoice[];
+    view: VoiceLibrarySnapshot;
+    listed?: readonly string[];
+    /** The one name a person stands under in this meeting. */
+    personName: (name: string) => string;
+}): GroupName[] {
+    const { view, listed } = input;
+    const groups = input.groups.filter((group) => group.model !== undefined && group.model === view.library.model);
+    const known = peopleOf(view, input.personName);
+    if (listed) {
+        const candidates = listed.map(
+            (person): GroupCandidate => ({
+                person,
+                prints: known.flatMap((one) => (sameName(one.person, person) ? one.prints : [])),
+            })
+        );
+        // Who is left over is no match of a voice, and the list of a recording without seats may miss somebody.
+        return nameGroups({ groups, candidates, cohort: [] }).flatMap((name): GroupName[] =>
+            name.person === undefined || name.outcome === "unknown" || name.basis === "elimination"
+                ? []
+                : [{ ...name, outcome: "guess", basis: "any-seat" }]
+        );
+    }
+
+    return groups.flatMap((group): GroupName[] => {
+        const [name] = nameGroups({ groups: [group], candidates: known, cohort: [] });
+        return name?.person !== undefined &&
+            name.confidence >= openList.nameFrom &&
+            group.seconds >= openList.minSeconds
+            ? [{ ...name, outcome: "guess", basis: "everybody" }]
+            : [];
+    });
+}

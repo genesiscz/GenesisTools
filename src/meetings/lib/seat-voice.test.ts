@@ -745,7 +745,7 @@ test("mode inheritance selects the implementation, keeps the control and refuses
     const control = modes.automatic;
     const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
     expect(modes.guarded.parts.sample).toBe("whole-line");
-    expect(control.parts.sample).toBe("exclusive-turn");
+    expect(control.parts.sample).toBe("dominant-stretch");
     expect(Object.isFrozen(variant.parts)).toBe(true);
     expect(
         samplers
@@ -1145,9 +1145,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     expect(() => route.bind({ ...input, targetGroup: "room" })).toThrow();
     const wrongClock = VerifiedPcm.create(pcm.copySamples(), { ...pcm.address, clockMapId: "other" });
     expect(() => route.bind({ ...input, pcm: wrongClock })).toThrow();
-    const nativeEngine = new MeetingEngine(
-        substitute(partialEngine.mode, { operation: "diarize", adapter: "recording" })
-    );
+    const nativeEngine = new MeetingEngine(substitute(partialEngine.mode, { operation: "diarize", adapter: "global" }));
     expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence })).toThrow();
     expect(() => nativeEngine.voiceReader({ sound: meetingSound, evidence, route })).toThrow();
     const heard: string[] = [];
@@ -1324,14 +1322,15 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     const read = (index: number, fromSec: number, toSec: number, echo = false) =>
         measured.observe({ index, fromSec, toSec }, engine.sampler, echo);
     const clean = read(0, 3, 7);
-    expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
-    expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    const activityAt = measured.activity();
+    expect(activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
+    expect(activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
     // A word ending 30 ms into the next second is boundary evidence, never clean silence.
-    expect(measured.activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
-    expect(measured.activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
-    expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
+    expect(activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
+    expect(activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
+    expect(activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
     const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
-    expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
+    expect(provisional.activity()({ fromSec: 14, toSec: 15 })).toBeUndefined();
     expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
     expect(clean?.samples).toBeGreaterThan(0);
     expect(clean?.wholeVoice).toBe(true);
