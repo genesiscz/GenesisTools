@@ -7,7 +7,11 @@
 		"moduleResolution": "bundler",
 		"allowImportingTsExtensions": true,
 		"types": ["bun"],
-		"skipLibCheck": true
+		"skipLibCheck": true,
+		"paths": {
+			"@genesiscz/utils": ["../../../../../src/utils/index.ts"],
+			"@genesiscz/utils/*": ["../../../../../src/utils/*"]
+		}
 	},
 	"include": ["*.ts", "checks/*.ts"]
 }

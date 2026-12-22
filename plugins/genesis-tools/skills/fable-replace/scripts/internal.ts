@@ -246,12 +246,15 @@ export const changedOnDisk = ({ abs, expected }: { abs: string; expected: string
  * summary follows, because then the last Bun summary is such a nested one.
  */
 export const lastBunSummary = (lines: string[]): string[] | null => {
-    const end = lines.findLastIndex((line) => /^Ran \d+ tests? across \d+ files?\./.test(line));
+    const end = lines.map((line) => /^Ran \d+ tests? across \d+ files?\./.test(line)).lastIndexOf(true);
     if (end === -1 || lines.slice(end + 1).some((line) => OTHER_RUNNER_SUMMARY.test(line))) {
         return null;
     }
 
-    const start = lines.slice(0, end).findLastIndex((line) => /^\s*\d+ pass$/.test(line));
+    const start = lines
+        .slice(0, end)
+        .map((line) => /^\s*\d+ pass$/.test(line))
+        .lastIndexOf(true);
     return lines.slice(start === -1 ? end : start, end + 1);
 };
 
