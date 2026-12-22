@@ -223,12 +223,11 @@ function loadGraph(db: Database): Graph {
         const place = places.get(edge.above) ?? new Map<string, number>();
         const twin = place.get(edge.below);
 
-        // A member that is also a child of its handoff hangs there once, in its slot.
-        if (twin === undefined) {
-            place.set(edge.below, siblings.length);
-            places.set(edge.above, place);
+        // A member that is also a child of its handoff hangs there once, in its slot. A membership without a slot (an
+        // epic's) orders nothing, so the child edge stays and the row keeps its place in the manual order.
+        if (twin === -1) {
             siblings.push(edge);
-        } else if (edge.via === "member") {
+        } else if (edge.via === "member" && edge.slot !== null) {
             siblings[twin] = edge;
         } else {
             continue;

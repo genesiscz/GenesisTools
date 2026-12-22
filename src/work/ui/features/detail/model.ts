@@ -597,9 +597,7 @@ export function pointerView(pointer: Pointer): PointerView {
  */
 export function childMove(
     order: readonly string[],
-    ref: string,
-    target: string,
-    side: "before" | "after"
+    { ref, target, side }: { ref: string; target: string; side: "before" | "after" }
 ): { ref: string; before?: string; after?: string } | null {
     const from = order.indexOf(ref);
 

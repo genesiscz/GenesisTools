@@ -33,12 +33,17 @@ import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { ChevronRight, Ellipsis, GripVertical, ListPlus, X } from "lucide-react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
+    allClosedWords,
     belowWords,
     type ChildRow,
     childFindOf,
     childTree,
+    findScope,
     levelChoice,
     levelChoices,
+    liveOutline,
+    noMatchWords,
+    outlineMatches,
     siblingRefs,
     type TreeNode,
     withChildFind,
@@ -141,7 +146,7 @@ interface TreeHandle {
     over: { key: string; side: Side } | null;
     setDrag: (drag: { ref: string; above: string } | null) => void;
     setOver: (over: { key: string; side: Side } | null) => void;
-    place: (row: { ref: string; above: string }, target: string, side: Side) => void;
+    place: (move: { row: { ref: string; above: string }; target: string; side: Side }) => void;
     toggle: (row: ChildRow) => void;
     onOpenItem: (ref: string) => void;
 }
@@ -235,7 +240,7 @@ function Branch({
 
                 event.preventDefault();
                 event.stopPropagation();
-                handle.place(drag, row.ref, sideOf(event));
+                handle.place({ row: drag, target: row.ref, side: sideOf(event) });
                 handle.setOver(null);
                 handle.setDrag(null);
             }}
@@ -265,12 +270,12 @@ function Branch({
 
                             if (event.key === "ArrowUp" && neighbours.above !== null) {
                                 event.preventDefault();
-                                handle.place(row, neighbours.above, "before");
+                                handle.place({ row, target: neighbours.above, side: "before" });
                             }
 
                             if (event.key === "ArrowDown" && neighbours.below !== null) {
                                 event.preventDefault();
-                                handle.place(row, neighbours.below, "after");
+                                handle.place({ row, target: neighbours.below, side: "after" });
                             }
                         }}
                     >
@@ -334,8 +339,17 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     const prefs = settings.detailChildren;
     const anyBelow = hangsBelow(data);
     const outline = useChildOutline(item.id, anyBelow);
-    // A disabled query still hands out its cached read: once nothing hangs below, the read of before is not shown.
-    const shape = anyBelow ? outline.data : undefined;
+    const live = liveOutline(anyBelow, outline);
+    const shape =
+        live.data !== undefined &&
+        outlineMatches({
+            nodes: live.data.nodes,
+            truncated: live.data.truncated,
+            children: data.children,
+            members: data.members,
+        })
+            ? live.data
+            : undefined;
     const read = shape?.nodes;
     const navigate = useNavigate();
     // The find is kept in the address with the item it belongs to, so Back from an opened row and a reload bring it back.
@@ -384,8 +398,8 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
     const findShown = below >= FIND_FROM || find !== "";
     // The read stopped at its row limit or its depth: what it shows is part of the tree.
     const partial = shape?.truncated === true || shape?.deeper === true;
-    // Until every level is read, a find looks through the direct rows only, and its count and its empty line say so.
-    const scope = read === undefined ? " in the direct rows" : partial ? " in the part read" : "";
+    // Until every level is read, or with closed rows left out, a find's count and its empty line say what it covered.
+    const reach = { read: read !== undefined, partial, openOnly: !closed && tree.hiddenClosed > 0 };
     // A move refused because the rows moved meanwhile cannot succeed again: the tree reads again, and no Retry sends it.
     const staleMove =
         move.error instanceof WorkCallError &&
@@ -407,8 +421,8 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
         over,
         setDrag,
         setOver,
-        place: (row, target, side) => {
-            const step = childMove(siblingRefs(nodes, row.above), row.ref, target, side);
+        place: ({ row, target, side }) => {
+            const step = childMove(siblingRefs(nodes, row.above), { ref: row.ref, target, side });
 
             if (step !== null) {
                 // The store checks that the rows still sit under the parent this tree read; a stale tree reads again.
@@ -452,7 +466,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                             {tree.found !== null && (
                                 <>
                                     <span className="work-count" aria-live="polite">
-                                        {tree.found} found{scope}
+                                        {tree.found} found{findScope(reach)}
                                     </span>
                                     <button
                                         type="button"
@@ -528,16 +542,10 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
             {tree.rows.length === 0 && below > 0 && (
                 <p className="m-0 text-xs text-muted-foreground" data-field="tree-empty">
                     {finding ? (
-                        read === undefined ? (
-                            `No title or ref of the direct rows has "${find.trim()}". The levels below them are not read yet.`
-                        ) : partial ? (
-                            `No title or ref in the part of the tree read here has "${find.trim()}".`
-                        ) : (
-                            `No title or ref below it has "${find.trim()}".`
-                        )
+                        noMatchWords(find, reach)
                     ) : (
                         <>
-                            Every item below it is closed.{" "}
+                            {allClosedWords(partial)}{" "}
                             <button
                                 type="button"
                                 className="work-link px-1.5 py-0.5 text-xs"
@@ -560,7 +568,7 @@ function ChildBlock({ data, onOpenItem }: { data: ShowResult; onOpenItem: (ref: 
                 </p>
             )}
             <InlineError error={move.error} onRetry={staleMove ? undefined : retryOf(move)} typed={false} />
-            <InlineError error={outline.error} verb="read" typed={false} onRetry={() => void outline.refetch()} />
+            <InlineError error={live.error} verb="read" typed={false} onRetry={() => void outline.refetch()} />
             {members.length > 0 && (
                 <div className="flex flex-col" data-field="members">
                     <p className="text-xs text-muted-foreground">

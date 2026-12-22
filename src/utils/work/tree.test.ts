@@ -161,6 +161,18 @@ describe("outline", () => {
         ]);
     });
 
+    test("a child that is also a member without a slot stays a child, in the manual order", () => {
+        make("e", { type: "epic" });
+        make("a", { parent: "e" });
+        make("b", { parent: "e" });
+        change("e", "linked", { kind: "member", to: "b" });
+        expect(nodes().map((node) => [node.ref, node.via])).toEqual([
+            ["e", "root"],
+            ["a", "parent"],
+            ["b", "parent"],
+        ]);
+    });
+
     test("a filter keeps the path to a match and marks it; closed items show only on request", () => {
         make("e", { type: "epic" });
         make("bug1", { type: "bug", parent: "e", tags: ["ui"] });
