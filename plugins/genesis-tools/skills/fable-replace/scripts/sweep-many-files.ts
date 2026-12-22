@@ -9,8 +9,9 @@
  * It also refuses, in pre-flight: node_modules paths, machine-generated files, a
  * renameTo onto an existing file, and a reused backupDir.
  *
- * `verifyCommand` runs your project's own check after a successful write. USE IT. Every
- * op reporting OK only proves the ops you DECLARED matched; it cannot know about a call
+ * `verifyCommand` runs your project's own check after a successful write. It is optional:
+ * the caller decides, and the usual place is the last batch of a change. Every op
+ * reporting OK only proves the ops you DECLARED matched; it cannot know about a call
  * site your recon never found. A red check keeps the sweep written and exits 3: rolling
  * back would restore the very needles a re-sent spec matches, and the loop that follows
  * costs a full-context round trip per turn. The files stay; the undo command is printed.
@@ -34,11 +35,11 @@ import { type AfterWriteChecks, afterWriteChecks, prewriteChecks } from "./check
 import type { CheckNote } from "./checks/types";
 import { scanComments } from "./comments";
 import { applyOps } from "./edit-one-file";
-import { COLORS, changedOnDisk, FableReplaceError, paint, preview } from "./internal";
+import { COLORS, changedOnDisk, FableReplaceError, paint, preview, timeLeft } from "./internal";
 import { expandMoves } from "./move-blocks";
 import { leftovers } from "./recon";
 import type { DiffLevel, FileEdit, FileResult, RunParams, RunReport, SimpleDiffParams, VerifyResult } from "./types";
-import { checkVerifyCommand, runVerifyCommand, verifyUnknownReason } from "./verify-command";
+import { checkVerifyCommand, runVerifyCommand, VERIFY_TIMEOUT_MS, verifyUnknownReason } from "./verify-command";
 
 /**
  * Roll a failed sweep back and return the files the rollback itself could NOT restore.
@@ -1068,7 +1069,8 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         )
     );
     // A transactional batch with a miss writes nothing, so nothing needs a check.
-    if (opts.check !== undefined && opts.check !== "none" && (opts.partial || planned.every(isClean))) {
+    const rewrite = opts.check !== undefined && opts.check !== "none";
+    if ((rewrite || opts.syntaxCheck !== false) && (opts.partial || planned.every(isClean))) {
         const byTarget = new Map<string, Planned>();
         for (const plan of planned) {
             if (isWritable(plan) && plan.after !== null) {
@@ -1077,6 +1079,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
 
         const checked = await prewriteChecks({
+            rewrite,
             cwd,
             files: [...byTarget].map(([abs, plan]) => ({
                 file: plan.edit.renameTo ?? plan.edit.file,
@@ -1420,7 +1423,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                     command: opts.verifyCommand,
                     cwd,
                     backupDir: opts.backupDir,
-                    timeoutMs: opts.verifyTimeoutMs,
+                    timeoutMs: timeLeft(opts.deadline, opts.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS),
                     control: opts.verifyControl,
                     probeDir,
                 });
@@ -1473,7 +1476,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
             // No new hashes after the checks: a swept file that changes while they run is someone's edit, and the undo
             // must keep it. A test that rewrites a swept file is reported as changed too.
-            checks = await afterWriteChecks({ cwd, written: [...writtenPaths.map(resolve), ...renamedFrom] });
+            checks = await afterWriteChecks({
+                cwd,
+                written: [...writtenPaths.map(resolve), ...renamedFrom],
+                deadline: opts.deadline,
+            });
             for (const { file, line, code, text } of checks.typeErrors) {
                 console.error(paint(COLORS.miss, `  TYPE ${file}:${line}: ${code} ${text}`));
             }

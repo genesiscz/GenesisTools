@@ -243,13 +243,12 @@ export interface RunOptions {
     allowNodeModules?: boolean;
     /** Allow editing files that look machine-generated (off by default on purpose). */
     allowGenerated?: boolean;
-    /** Parse every edited .ts/.tsx/.js/.jsx after the ops and fail the file if the sweep broke it. Default on. */
+    /** Parse every edited script and JSON, YAML or TOML file after the ops and fail the file if the sweep broke it. Default on. */
     syntaxCheck?: boolean;
     /**
-     * `fast`: before the write, add or drop the import lines the change needs, format the files that were clean, and
-     * refuse a data file the ops broke. `full`: after the write, also the type errors this run added and the tests
-     * linked to its files; a defect there ends the run with code 3 and the files stay. Default `none`; the CLI and the
-     * MCP tool pass `fast`.
+     * Default `none`: the ops land as they are and no check runs. `fast`: before the write, add or drop the
+     * import lines the change needs and format the files that were clean. `full`: after the write, also the type errors
+     * this run added and the tests linked to its files; a defect there ends the run with code 3 and the files stay.
      */
     check?: CheckLevel;
     /**
@@ -272,7 +271,7 @@ export interface RunOptions {
     verifyTimeoutMs?: number;
     /**
      * Epoch ms by which the run must answer, for a caller that stops waiting (an MCP client's call limit). The checks
-     * of `check: "full"` end by then as `unknown`, so the caller still learns what was written and how to undo it.
+     * of `check: "full"` and the verify command end by then as `unknown`, so the caller still learns what was written and how to undo it.
      */
     deadline?: number;
     /** Run this probe through `verifyCommand` first; a probe the command does not report ends the run as "unknown". */

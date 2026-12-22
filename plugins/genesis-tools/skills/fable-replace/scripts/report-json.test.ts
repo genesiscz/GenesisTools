@@ -237,12 +237,12 @@ describe("the short form of an edit", () => {
         [
             "whole lines after an anchor",
             { file: "a", insertAfter: "// here", text: "one\n" },
-            { kind: "insertLinesAfter", anchor: "// here", text: "one\n" },
+            { kind: "insertLinesAfter", anchor: "// here", text: "one" },
         ],
         [
             "whole lines before an anchor",
             { file: "a", insertBefore: "// here", text: "one\n" },
-            { kind: "insertLinesBefore", anchor: "// here", text: "one\n" },
+            { kind: "insertLinesBefore", anchor: "// here", text: "one" },
         ],
         ["the end of a file", { file: "a", append: "last\n" }, { kind: "append", text: "last\n" }],
     ];

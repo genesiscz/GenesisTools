@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { applyOps } from "./edit-one-file";
-import { FableReplaceError, lastBunSummary } from "./internal";
+import { FableReplaceError, lastBunSummary, timeLeft } from "./internal";
 import { journalHome } from "./journal";
 import { run as runEdits } from "./sweep-many-files";
 import type { FileEdit } from "./types";
@@ -763,12 +763,15 @@ export const runTemporarily = async ({
     run,
     expect = "pass",
     timeoutMs = VERIFY_TIMEOUT_MS,
+    deadline,
 }: {
     cwd: string;
     edits: FileEdit[];
     run: string;
     expect?: "pass" | "fail";
     timeoutMs?: number;
+    /** Epoch ms by which the command has to end, so that the files are back and the caller still gets the answer. */
+    deadline?: number;
 }): Promise<TemporaryResult> => {
     restorePending();
     refuseCommand("run", run);
@@ -796,7 +799,7 @@ export const runTemporarily = async ({
         };
     }
 
-    const done = await runSwapped({ recordPath, cwd, changes, command: run, timeoutMs });
+    const done = await runSwapped({ recordPath, cwd, changes, command: run, timeoutMs: timeLeft(deadline, timeoutMs) });
     const { exitCode, lines, unknown } = done.run;
     const asExpected = unknown === undefined && (exitCode === 0) === (expect === "pass");
     return {
@@ -972,12 +975,15 @@ export const prove = async ({
     without,
     against,
     timeoutMs = VERIFY_TIMEOUT_MS,
+    deadline,
 }: {
     cwd: string;
     test: string;
     without: string[];
     against?: string;
     timeoutMs?: number;
+    /** Epoch ms by which both runs have to end. */
+    deadline?: number;
 }): Promise<ProofResult> => {
     restorePending();
     refuseCommand("test", test);
@@ -1004,7 +1010,8 @@ export const prove = async ({
     }
 
     const changes = old.changes.filter((change) => hashOf(change.content) !== hashOf(readOrNull(change.abs)));
-    const first = await runSwapped({ recordPath, cwd, changes, command: test, timeoutMs });
+    const limit = (): number => timeLeft(deadline, timeoutMs);
+    const first = await runSwapped({ recordPath, cwd, changes, command: test, timeoutMs: limit() });
     const failed = { exitCode: first.run.exitCode, failure: shortOutput(first.run.lines) };
     if (first.blocked.length > 0) {
         const held = first.blocked.map((b) => `${b.file}: ${b.reason}`).join("; ");
@@ -1015,7 +1022,7 @@ export const prove = async ({
     const again = claimFiles(files);
     let second: CommandRun;
     try {
-        second = await runCommand({ command: test, cwd, timeoutMs });
+        second = await runCommand({ command: test, cwd, timeoutMs: limit() });
     } finally {
         dropRecord(again.recordPath);
     }

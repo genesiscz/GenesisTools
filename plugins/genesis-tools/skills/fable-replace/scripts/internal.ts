@@ -255,5 +255,9 @@ export const lastBunSummary = (lines: string[]): string[] | null => {
     return lines.slice(start === -1 ? end : start, end + 1);
 };
 
+/** The time limit of a command: what is left until the deadline of the run, and never more than its own limit. */
+export const timeLeft = (deadline: number | undefined, timeoutMs: number): number =>
+    deadline === undefined ? timeoutMs : Math.max(1, Math.ceil(Math.min(timeoutMs, deadline - Date.now())));
+
 /** The line of Jest and of Vitest that counts the tests. */
 export const OTHER_RUNNER_SUMMARY = /^Tests:\s.*\d+ total$|^\s*Tests\s{2,}.*\(\d+\)$/;

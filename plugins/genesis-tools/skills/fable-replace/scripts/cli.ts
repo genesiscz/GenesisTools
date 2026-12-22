@@ -20,7 +20,7 @@
  *        --verify "<cmd>" (run after writing, captured and trimmed; red keeps the files) · --verify-control ts
  *        --cwd <dir> · --partial (write the files that fully passed) · --quiet (MISS/SKIP only, a stat line per file)
  *        --no-backup · --spec <file> · --api (print the typed library API) · --help
- *        --check none|fast|full (imports, format, data syntax before the write; types and linked tests after it)
+ *        --check none|fast|full (default none; fast: imports and format before the write; full: types and tests after it)
  * Code mode: --edits <file|-> (FileEdit[] as JSON) · --rename-module <file|-> · --find <pattern> · --json (one JSON
  *        object on stdout, and nothing else on either stream) · --report short
  * Around an edit: --temporarily "<cmd>" · --prove <file|-> · --conflicts · --resolve <file|-> · --undo <id>
@@ -88,11 +88,14 @@ code mode (a REPL or a tool call reads the answer as data):
                          a verify that ends 0 with it, or does not report it, ends unknown (exit 3).
        --report short    with --json: where each file changed, what was added, warnings and the undo id, not the
                          full report (default full).
-       --check <level>   fast (default): before the write, add and drop import lines the change needs, format the files
-                         that were clean, refuse a data file the ops broke. full: after the write, also the type errors
-                         this run added and the tests linked to its files (exit 3, the files stay). none: neither.
+       --check <level>   none (default): your bytes, and no check runs. fast: before the write, add and drop
+                         import lines the change needs (searches the repository) and format the files that were clean
+                         (Biome). full: after the write, also the type errors this run added and the tests linked to its
+                         files (exit 3, the files stay). It costs what the project's own checks cost: once, at the end
+                         of a change, not after each batch.
        --time-limit-ms <n>   for a caller that stops waiting: counted from the start of the run, the checks of
-                         --check full end by then, and one that did not finish is unknown (the files stay).
+                         --check full, a verify, a temporary run and a proof end by then, and one that did not finish
+                         is unknown.
        One door per call: --edits, --spec (or a spec on stdin), --rename-module, --resolve, --prove, --conflicts or
        --find. An edits item may be flat: {"file","find","replace"}, {"file","insertAfter","text"}, {"file","append"}.
        printf '%s' "$json" | bun cli.ts --edits - --json --dry --cwd <dir>
@@ -319,7 +322,7 @@ if (controlName !== undefined && verifyControl === undefined) {
 }
 
 const checkValue = value("--check");
-const checkLevel = CHECK_LEVELS.find((level) => level === (checkValue ?? "fast"));
+const checkLevel = CHECK_LEVELS.find((level) => level === (checkValue ?? "none"));
 if (checkLevel === undefined) {
     await refuse(`--check takes none, fast or full, not "${checkValue}". Nothing was done.`);
 }
@@ -705,7 +708,7 @@ const proveDoor = async (source: string): Promise<never> => {
             );
         }
 
-        const result = await prove({ cwd, test, without, against });
+        const result = await prove({ cwd, test, without, against, deadline });
         return await answerWith(result.proven ? 0 : 1, { v: 1, ok: result.proven, ...result });
     } catch (err) {
         return refuse(`--prove: ${errorText(err)}`);
@@ -918,6 +921,7 @@ const runDoor = async (): Promise<void> => {
                 edits,
                 run: temporarily,
                 expect: expectValue === "fail" ? "fail" : "pass",
+                deadline,
             });
             entry.outcome = "temporary";
             const { restored, blocked, exitCode: commandExit, ...rest } = result;

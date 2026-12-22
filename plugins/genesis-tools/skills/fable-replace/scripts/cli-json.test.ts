@@ -556,6 +556,13 @@ describe("the requests around an edit", () => {
         expect(unknown).toMatchObject({ status: 2, answer: { ok: false } });
     });
 
+    test("without --check only the asked bytes land: no import, no format; whole lines land without an empty one", async () => {
+        put("around/use.ts", "export const a = 1;\n");
+        const edit = { file: "use.ts", insertAfter: "a = 1;", text: "export const  b = value;\n" };
+        const plain = await ask(["--edits", "-", "--report", "short"], edit);
+        expect(plain.answer.wrote).toEqual(["use.ts:2 +1 -0"]);
+        expect(read("around/use.ts")).toBe("export const a = 1;\nexport const  b = value;\n");
+    });
     test("--temporarily answers how the command ended and leaves the old bytes, for a pass and for a fail", async () => {
         const edit = { file: "value.ts", find: "value = 1", replace: "value = 2" };
         const passed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], edit);
@@ -578,6 +585,15 @@ describe("the requests around an edit", () => {
         // exitCode is the CLI's status, as in every other answer: the command's 3 does not mean "files stay written".
         const three = await ask(["--edits", "-", "--temporarily", "exit 3"], edit);
         expect(three).toMatchObject({ status: 1, answer: { exitCode: 1, commandExit: 3 } });
+        // A caller that stops waiting after a while still learns how it ended, with the files back.
+        const slow = await ask(["--edits", "-", "--temporarily", "sleep 20", "--time-limit-ms", "1500"], edit);
+        expect(slow).toMatchObject({ status: 1, answer: { ok: false, restored: 1 } });
+        expect(slow.answer.unknown).toContain("timed out");
+        const proof = await ask(["--prove", "-", "--time-limit-ms", "1500"], {
+            test: "sleep 20",
+            without: ["value.ts"],
+        });
+        expect(proof).toMatchObject({ status: 1, answer: { ok: false, proven: false } });
         expect(read("around/value.ts")).toBe("export const value = 1;\n");
     });
 
