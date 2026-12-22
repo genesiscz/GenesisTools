@@ -78,6 +78,9 @@ describe("time tokens", () => {
         );
 
         expect(text).toBe("- read at [[t:12:34]] and first recording [[p:00:22]]\nplain 01:00\n- v1:2 stays");
+        expect(tokenizeBareTimes("- at 10:30:00.5, done by 10:31.", "t", markers)).toBe(
+            "- at 10:30:00.5, done by [[t:10:31]]."
+        );
         expect(tokenizeBareTimes("- [12:34](notes.md) at 12:35", "t", markers)).toBe(
             "- [12:34](notes.md) at [[t:12:35]]"
         );
@@ -139,6 +142,7 @@ describe("adoptPolishedDraft", () => {
                     part: 2,
                     record: "r2",
                     token: "t",
+                    marker: "second recording",
                     wisprflow: "w2",
                     shareLink: "https://example.test/2",
                     color: "red",
@@ -151,6 +155,7 @@ describe("adoptPolishedDraft", () => {
         });
 
         expect(config.parts.map((part) => part.record)).toEqual(["r1", "r2"]);
+        expect(config.parts.map((part) => part.marker)).toEqual([undefined, "second recording"]);
         expect(config.parts[1]?.sources?.wisprflow).toEqual({ meetingId: "w2", shareLink: "https://example.test/2" });
         expect(config.frontmatter).toEqual({ ado: "123" });
         expect(config.glossary?.md).toBe("| a | b |");
@@ -500,6 +505,17 @@ describe("buildPolished", () => {
         expect(splitFrontmatter(stripStamp(readFileSync(handMd, "utf8")).body).body.trimEnd()).toBe(
             splitFrontmatter(stripStamp(written).body).body.trimEnd()
         );
+
+        // A word the screen settled and the record keeps is not asked about again.
+        expect(markdown).toContain('answer "U1 b)" in the chat.');
+        const settled = join(folder, "Planning-settled.polished.ts");
+        const screen = { resolved: true, stored: true, proposed: "API" };
+        writeFileSync(
+            settled,
+            `import { defineMeetingsPolished } from ${SafeJSON.stringify(POLISHED_MODULE)};\nexport default defineMeetingsPolished(${SafeJSON.stringify({ ...config, unresolved: [{ ...config.unresolved[0]!, screen }] })});\n`
+        );
+        const settledBuild = await buildPolished({ file: settled, store, linked });
+        expect(readFileSync(settledBuild.outPath, "utf8")).not.toContain("### Not by ear");
 
         // The phrases follow the file's language; a language with no block in the config writes English and says so.
         for (const [language, expected, warns] of [
