@@ -118,6 +118,24 @@ describe("adding an import", () => {
         expect(result.content).toBe('import { clamp } from "./math/clamp";\n\nexport const x = clamp(2);\n');
     });
 
+    test("never climbs out of a package with a relative path, and says where the name is", async () => {
+        const root = repo({
+            "package.json": '{ "name": "app" }\n',
+            "src/tool/wait.ts": "export const waitFor = () => 1;\n",
+            "src/utils/package.json": '{ "name": "@acme/utils" }\n',
+            "src/utils/a.ts": "export const x = 1;\n",
+            "src/utils/deep/inside.ts": "export const inside = () => 1;\n",
+        });
+        const outside = await run(root, "src/utils/a.ts", "export const x = waitFor();\n");
+        const within = await run(root, "src/utils/a.ts", "export const x = inside();\n");
+
+        expect(outside.changes).toEqual([]);
+        expect(outside.warnings).toEqual([
+            'waitFor is only in "../tool/wait", which is another package: not imported, add the one you mean',
+        ]);
+        expect(within.content).toContain('import { inside } from "./deep/inside";');
+    });
+
     test("sees an untracked exporter", async () => {
         const root = repo({ "b.ts": "export const x = 1;\n" });
         writeTree(root, { "fresh.ts": "export const fresh = 1;\n" });
