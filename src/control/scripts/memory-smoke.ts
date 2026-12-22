@@ -10,9 +10,9 @@ import { setCursorFeedbackEnabled } from "../lib/runner";
  * Ten goals, each done two times in a new window: first with a real model, then from memory. Then one goal once more
  * in a window without its control, where the memory must send nothing and leave the rest to the model.
  */
-const help = `Usage: bun src/control/scripts/memory-smoke.ts [--model <provider/model>]
-Prints one JSON line for each goal and a summary. Asks the model about once for each goal (default model:
-openai-sub/gpt-6-luna). Starts only the bench fixture, in the background, and keeps its plans apart from yours.`;
+const help = `Usage: bun src/control/scripts/memory-smoke.ts --model <provider/model>
+Prints one JSON line for each goal and a summary. Asks the model about once for each goal, such as
+--model openai-sub/gpt-6-luna. Starts only the bench fixture, in the background, and keeps its plans apart from yours.`;
 
 const last = (value: string): Condition => ({ target: { identifier: "last" }, value: `Last: ${value}` });
 const open = (value: string): Condition => ({ target: { identifier: "open-invoice" }, value: `Open: ${value}` });
@@ -34,18 +34,18 @@ const GOALS: Array<{ scene: string; goal: string; until: Condition }> = [
     { scene: "numbers", goal: "Press 9.", until: last("9") },
 ];
 
-if (Bun.argv.includes("--help")) {
+const at = Bun.argv.indexOf("--model");
+const model = at < 0 ? undefined : Bun.argv[at + 1];
+if (!model || Bun.argv.includes("--help")) {
     out.print(help);
-    process.exit(0);
+    process.exit(model || Bun.argv.includes("--help") ? 0 : 1);
 }
 
-const at = Bun.argv.indexOf("--model");
-const model = at < 0 ? "openai-sub/gpt-6-luna" : Bun.argv[at + 1];
 const storage = new Storage(`control-memory-smoke-${process.pid}`);
 const memory = filePlanMemory(storage);
 setCursorFeedbackEnabled(false);
 
-async function play({ goal, until }: (typeof GOALS)[number], scene: string) {
+async function play({ goal, until }: (typeof GOALS)[number], scene: string, model: string) {
     return withScratch("memory", (folder) =>
         withFixture({ scene, seed: 1, folder }, async ({ pid }) => {
             const computer = new ComputerUse({ liveMemory: memory });
@@ -77,13 +77,13 @@ async function play({ goal, until }: (typeof GOALS)[number], scene: string) {
 try {
     const rows = [];
     for (const entry of GOALS) {
-        const first = await play(entry, entry.scene);
-        const second = await play(entry, entry.scene);
+        const first = await play(entry, entry.scene, model);
+        const second = await play(entry, entry.scene, model);
         const row = { goal: entry.goal, pass: first.ok && second.ok && second.requests === 0, first, second };
         rows.push(row);
         out.result(row);
     }
-    const changed = await play(GOALS[4], "buttons");
+    const changed = await play(GOALS[4], "buttons", model);
     const isSafe = !changed.ok && changed.remembered && changed.fromMemory === 0 && changed.requests > 0;
     const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1];
     out.result({
