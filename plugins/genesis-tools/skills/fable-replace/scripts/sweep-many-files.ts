@@ -1085,7 +1085,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             files: [...byTarget].map(([abs, plan]) => {
                 const after = plan.after ?? "";
                 const otherFormat = path.extname(abs) !== path.extname(plan.abs);
-                const resolved = CONFLICT_MARKER_RE.test(plan.before) && !CONFLICT_MARKER_RE.test(after);
+                const resolved = CONFLICT_MARKER_RE.test(plan.before ?? "") && !CONFLICT_MARKER_RE.test(after);
                 return {
                     file: plan.edit.renameTo ?? plan.edit.file,
                     abs,
