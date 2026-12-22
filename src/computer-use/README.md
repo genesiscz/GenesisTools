@@ -417,7 +417,7 @@ Pass an AbortSignal as the last argument to cancel a live operation.
 
 ### Observe
 
-- `get_app_state({app, window_id?, window_index?, scope?, query?, role?, image?, element_limit?, perception?,
+- `get_app_state({app, window_id?, window_index?, front_window?, scope?, query?, role?, image?, element_limit?, perception?,
   disableDiff?})`: observes one app window through AX, with an optional native screenshot and OCR. It keeps a
   revision, and a repeated call returns a diff (`disableDiff:true` turns it off). `image` is `true` by default;
   `image:false` uses one AX traversal, while a screenshot keeps matching AX reads around the capture. `scope` is
@@ -606,7 +606,8 @@ expires after 30 seconds (a coordinate action then refuses with "visual capture 
 
 ### Windows
 
-Multiwindow apps require `window_id` or `window_index` on the initial observation. `list_windows` returns a native
+Multiwindow apps require `window_id` or `window_index` on the initial observation, or `front_window: true` for the one
+in front. `list_windows` returns a native
 `window_id` where available; compare these IDs to identify a newly opened window even when titles are identical or
 the order changes. Later observations stay on that window. A replaced app instance invalidates the session
 (`APP_REPLACED`). Eight apps may be retained per client; a ninth is refused with `SESSION_LIMIT` until you call

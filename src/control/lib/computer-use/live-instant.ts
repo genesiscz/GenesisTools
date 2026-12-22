@@ -1,4 +1,5 @@
 import { profiler } from "@genesiscz/utils/profile";
+import { appNamed } from "./live-apps";
 import type { Drive } from "./live-contract";
 import { Halt, Hands, type HandsDriver, type StepReceipt } from "./live-hands";
 import { foldText, isQuestion } from "./live-risk";
@@ -169,7 +170,7 @@ export function readInstant(goal: string, { apps, last }: InstantContext): Insta
         return { op: "click", target: { name: clicked } };
     }
     const wanted = first(goTo, text)?.[0].toLowerCase();
-    const app = wanted && apps.find((candidate) => candidate.toLowerCase() === wanted);
+    const app = wanted && appNamed(wanted, apps);
     if (app) {
         return { op: "open", app };
     }

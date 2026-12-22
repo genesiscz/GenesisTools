@@ -1,5 +1,6 @@
 import { logger } from "@genesiscz/utils/logger";
 import { readParentPid } from "@genesiscz/utils/process/cwd";
+import { z } from "zod";
 import { runAxAsync } from "../runner";
 
 const { log } = logger.scoped("control-frontmost");
@@ -145,7 +146,7 @@ export async function frontmostTarget(
     const preferPid = typeof rawFrontmost === "number" ? rawFrontmost : undefined;
     const picked = pickFrontWindow(windows, { excludePids, preferPid });
     const focused = picked !== null && preferPid !== undefined && picked.pid === preferPid;
-    log.info(
+    log.debug(
         {
             onScreen: windows.length,
             excludedPids: excludePids.size,
@@ -202,6 +203,43 @@ export async function switchableApps(
     return apps;
 }
 
+export interface InstalledApp {
+    app: string;
+    path: string;
+}
+
+const installedReply = z.object({
+    ok: z.literal(true),
+    apps: z.array(z.object({ displayName: z.string(), path: z.string(), isRunning: z.boolean() })),
+});
+
+/** Every app of this Mac, those that run first. Takes 2 to 3 s. */
+export async function installedApps(options: { run?: typeof runAxAsync } = {}): Promise<InstalledApp[]> {
+    const result = await (options.run ?? runAxAsync)({ args: ["apps", "--installed"], timeoutMs: 15_000 });
+    const parsed = installedReply.safeParse(result);
+    if (!parsed.success) {
+        log.warn({ error: result.error ?? parsed.error }, "ax-tool apps failed; only apps on the screen can be named");
+        return [];
+    }
+
+    return parsed.data.apps
+        .sort((a, b) => Number(b.isRunning) - Number(a.isRunning))
+        .map(({ displayName, path }) => ({ app: displayName, path }));
+}
+
+/** Starts an app, or brings it to the front when it runs without a window on the screen. */
+export async function launchApp(
+    path: string,
+    options: { run?: typeof runAxAsync } = {}
+): Promise<{ ok: boolean; error?: string }> {
+    const { ok, error } = await (options.run ?? runAxAsync)({
+        args: ["launch-app", "--path", path, "--allow-foreground"],
+        timeoutMs: 15_000,
+    });
+    log.debug({ path, ok, error }, "app launch");
+    return ok ? { ok } : { ok, error: error ?? "The app did not start." };
+}
+
 /** Bring one app forward. The native side polls until it really is frontmost and says which pid won. */
 export async function activateApp(
     pid: number,
@@ -213,7 +251,7 @@ export async function activateApp(
         signal: options.signal,
     });
     const frontmost = (result as { frontmostPid?: unknown }).frontmostPid;
-    log.info({ pid, ok: result.ok, frontmostPid: frontmost }, "app activation");
+    log.debug({ pid, ok: result.ok, frontmostPid: frontmost }, "app activation");
     if (!result.ok) {
         return { ok: false, error: result.error ?? "activation failed" };
     }

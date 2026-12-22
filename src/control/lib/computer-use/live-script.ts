@@ -62,7 +62,7 @@ copy "Name"             keep the text of a field or a line, also for another win
 paste in "Name"         put the kept text into a field
 show "Name"             point at a control for the user and do not press it
 window "Title"          go to another window of this app, or wait for one that opens slowly
-open "App"              go to another app that the list APPS names
+open "App"              go to another app that the list APPS names. You do not know its window yet: end the list here
 point 512 300           click a place in the picture, 0 to 999 from the top left; only for a thing without a name
 look                    end the list here and get a picture of the window, for a thing that has no name
 done                    the goal is reached

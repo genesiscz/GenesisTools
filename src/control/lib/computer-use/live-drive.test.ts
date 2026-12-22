@@ -210,7 +210,10 @@ test("a window with nothing to press yet is watched until something comes, when 
     expect(await driveWindow(plan, w.driver)).toMatchObject({ ok: true, status: "verified", completed: 1 });
     expect(w.pressed).toEqual(["Next"]);
     const open = readDrive({ goal: "Finish the wizard", allow_points: false }) as StepPlan;
-    expect(await driveWindow(open, appears().driver)).toMatchObject({ ok: false, error: "The vision model abstained" });
+    expect(await driveWindow(open, appears().driver)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("no step"),
+    });
 });
 
 test("the model studies the picture after a repaint, not the one that is already old", async () => {

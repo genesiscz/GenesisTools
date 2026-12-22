@@ -22,7 +22,10 @@ const STALL_LIMIT = 3;
 /** Time for the model to end a reply after its last line. */
 const LAST_WORDS_MS = 300;
 /** A question changes nothing. */
-const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "look", "stop"]);
+const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "look", "open", "window", "stop"]);
+
+/** Steps to a window that the planner has not seen. */
+const leaves = /^(?:open|window) /;
 
 export interface QueueDriver extends HandsDriver, DriveHooks {
     planner: LivePlanner;
@@ -143,7 +146,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             throw new Halt("hold", `This is not a step: ${line.slice(0, 200)}`);
         }
         if (question && !answering.has(step.op)) {
-            throw new Halt("hold", "This is a question. Only an answer is allowed, and show.");
+            throw new Halt("hold", "This is a question. Only an answer is allowed, and show, open and window.");
         }
         switch (step.op) {
             case "stop":
@@ -366,6 +369,13 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 if (line.step?.op === "look" && picture && steps.length === ran) {
                     // The model has the picture of this window already, and nothing moved since.
                     continue;
+                }
+                const op = line.step?.op;
+                if ((op === "answer" || op === "look") && steps.slice(ran).some((step) => leaves.test(step.line))) {
+                    // The planner has not seen the window it went to. It gets the names there, which say more than a
+                    // picture, and an answer that it wrote before is a guess.
+                    await Promise.race([planning, abortableSleep(LAST_WORDS_MS, signal)]);
+                    return {};
                 }
                 const ending = await perform(line, index);
                 queued();

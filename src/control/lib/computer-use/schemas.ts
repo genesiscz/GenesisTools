@@ -150,6 +150,8 @@ export const computerSchemas = {
             disableDiff: z.boolean().default(false),
             window_id: z.number().int().positive().optional(),
             window_index: z.number().int().nonnegative().optional(),
+            /** Without window_id and window_index: of several windows, the one in front. */
+            front_window: z.boolean().default(false),
             scope: z.enum(["window", "chrome"]).optional(),
             /**
              * Observe only the elements whose title, description, identifier or value contains this
