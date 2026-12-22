@@ -217,6 +217,10 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
             }
 
             const single = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
+            // The dialog starts at the severity the rows share, so "Not judged" on such rows is a choice to clear it.
+            const shared = before[0]?.severity;
+            const clears =
+                choice.severity === undefined && shared !== undefined && before.every((row) => row.severity === shared);
             const retitled =
                 single !== undefined && choice.title.trim().length > 0 && choice.title.trim() !== single.title;
 
@@ -234,6 +238,12 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                 }
             }
 
+            if (clears) {
+                for (const ref of refs) {
+                    await edit.mutateAsync({ params: { ref, severity: null }, call: { project }, undo: false });
+                }
+            }
+
             // One undo for the whole accept (W3-40): back to top level, the old type, severity and title, then spotted.
             const takeBack = async (): Promise<void> => {
                 for (const row of before) {
@@ -243,7 +253,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
 
                     const restore = {
                         ...(choice.type !== row.type ? { type: row.type } : {}),
-                        ...(choice.severity !== undefined && choice.severity !== row.severity
+                        ...(clears || (choice.severity !== undefined && choice.severity !== row.severity)
                             ? { severity: row.severity ?? null }
                             : {}),
                         ...(retitled && row.ref === single?.ref ? { title: row.title } : {}),
@@ -272,6 +282,21 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                         },
                         { project }
                     );
+
+                    for (const ref of refs) {
+                        const again = {
+                            ...(clears ? { severity: null } : {}),
+                            ...(retitled && ref === single?.ref ? { title: choice.title.trim() } : {}),
+                        };
+
+                        if (Object.keys(again).length > 0) {
+                            await writeWorkLoose(client, "edit", { ref, ...again }, { project });
+                        }
+
+                        if (choice.parent !== undefined) {
+                            await writeWorkLoose(client, "move", { ref, parent: choice.parent }, { project });
+                        }
+                    }
                 },
             });
             return {
