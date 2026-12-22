@@ -14,12 +14,13 @@ export interface Spot {
     x: number;
     y: number;
 }
+export type ClickKind = "double" | "right" | "cmd" | "shift";
 export type ActionStep =
-    | { op: "click"; target: ControlName; how?: "double" | "right" }
+    | { op: "click"; target: ControlName; how?: ClickKind }
     | { op: "type"; text: string; target: ControlName }
     | { op: "paste"; target: ControlName }
     | { op: "key"; key: string }
-    | { op: "scroll"; direction: "up" | "down" | "left" | "right"; target?: ControlName }
+    | { op: "scroll"; direction: "up" | "down" | "left" | "right"; target?: ControlName; until?: string }
     | ({ op: "point" } & Spot)
     | { op: "menu"; path: string[] }
     | { op: "drag"; from: ControlName | Spot; to: ControlName | Spot };
@@ -44,12 +45,14 @@ export interface ScriptLine {
 
 export const scriptGuide = `One step per line, and nothing else: no numbers, no comments, no code fence. Names and texts are JSON strings.
 click "Name"            press the control with exactly this name
-double click "Name"     open an item of a list
+double click "Name"     open an item of a list or a file; a button needs one click
 right click "Name"      open the menu of an item; then choose with menu "Item"
+cmd click "Name"        add a row of a list to the selection, never a button; shift click selects all rows up to it
 type "text" in "Name"   replace the text of a field
 key "cmd+f"             press a key or a chord
 menu "File > Export…"   choose an item of the menu bar, or of the menu that is open
 scroll down in "Name"   up, down, left or right; without a name it scrolls the main area
+scroll down in "Name" until "Text"   scroll on until this text comes up, to find something in a long list or page
 drag "Name" to "Name"   for a thing without a name write a place in the picture, as in: drag point 100 200 to point 600 300
 expect "Text"           wait until this text is visible, when the next step needs the result of the last one
 when "Text" click "Name"   wait for a text that comes later and press the control in the same moment
@@ -59,7 +62,7 @@ show "Name"             point at a control for the user and do not press it
 window "Title"          go to another window of this app, or wait for one that opens slowly
 open "App"              go to another app that the list APPS names
 point 512 300           click a place in the picture, 0 to 999 from the top left; only for a thing without a name
-look                    end the list here, because the next step depends on something you cannot know yet
+look                    end the list here and get a picture of the window, for a thing that has no name
 done                    the goal is reached
 answer "Text"           the answer to a question
 stop "reason"           the goal cannot be reached, or you are not sure
@@ -68,6 +71,8 @@ Write #2 after a name for the second of several equal names, as in: click "Edit"
 const literal = String.raw`("(?:[^"\\\r\n]|\\.)*")`;
 const control = String.raw`${literal}(?:\s*#([1-9]\d?))?`;
 const LINE_LIMIT = 6000;
+/** Such a press does nothing, because no step holds a key down for the next one. */
+const onlyModifiers = /^(?:(?:cmd|command|meta|super|shift|alt|opt|option|ctrl|control|fn)(?:\s*\+\s*|$))+$/i;
 
 function text(source: string) {
     return SafeJSON.parse(source, { strict: true }) as string;
@@ -85,11 +90,11 @@ function spot([name, nth, x, y]: string[]): ControlName | Spot {
 
 const actions: Array<{ form: RegExp; read(match: string[]): ActionStep | undefined }> = [
     {
-        form: new RegExp(`^(?:(double|right) )?click ${control}$`),
+        form: new RegExp(`^(?:(double|right|cmd|shift) )?click ${control}$`),
         read: ([, how, name, nth]) => ({
             op: "click",
             target: named(name, nth),
-            ...(how ? { how: how as "double" | "right" } : {}),
+            ...(how ? { how: how as ClickKind } : {}),
         }),
     },
     { form: new RegExp(`^paste in ${control}$`), read: ([, name, nth]) => ({ op: "paste", target: named(name, nth) }) },
@@ -110,13 +115,20 @@ const actions: Array<{ form: RegExp; read(match: string[]): ActionStep | undefin
         form: new RegExp(`^type ${literal} in ${control}$`),
         read: ([, value, name, nth]) => ({ op: "type", text: text(value), target: named(name, nth) }),
     },
-    { form: new RegExp(`^key ${literal}$`), read: ([, key]) => ({ op: "key", key: text(key) }) },
     {
-        form: new RegExp(`^scroll (up|down|left|right)(?: in ${control})?$`),
-        read: ([, direction, name, nth]) => ({
+        form: new RegExp(`^key ${literal}$`),
+        read: ([, source]) => {
+            const key = text(source);
+            return onlyModifiers.test(key) ? undefined : { op: "key", key };
+        },
+    },
+    {
+        form: new RegExp(`^scroll (up|down|left|right)(?: in ${control})?(?: until ${literal})?$`),
+        read: ([, direction, name, nth, until]) => ({
             op: "scroll",
             direction: direction as "up" | "down" | "left" | "right",
             ...(name ? { target: named(name, nth) } : {}),
+            ...(until ? { until: text(until) } : {}),
         }),
     },
     { form: /^point (\d{1,3}) (\d{1,3})$/, read: ([, x, y]) => ({ op: "point", x: Number(x), y: Number(y) }) },
@@ -175,9 +187,38 @@ export function readStep(line: string): ScriptStep | undefined {
     return undefined;
 }
 
-/** Turns streamed model text into lines. Bullets, numbers and code fences around a step are not part of it. */
+const verb = String.raw`(?:double|right|cmd|shift|click|paste|menu|drag|type|key|scroll|point|expect|when|copy|show|window|open|confirm|look|done|answer|stop)\b`;
+const startsStep = new RegExp(`^${verb}`);
+const betweenSteps = new RegExp(String.raw`(?<=["\d])\s*(?=${verb})`, "g");
+
+/**
+ * One line, or the steps in it when the model forgot the line breaks and every part is a whole step. A model that
+ * starts its reply again right after a step writes this step twice in one line, and it means it once.
+ */
+function splitSteps(line: string): ScriptLine[] {
+    const step = readStep(line);
+    if (step) {
+        return [{ line, step }];
+    }
+    for (const { index } of line.matchAll(betweenSteps)) {
+        const head = line.slice(0, index);
+        const first = readStep(head);
+        const rest = first ? splitSteps(line.slice(index).trim()) : [];
+        if (first && rest.every((part) => part.step)) {
+            return rest[0]?.line === head.trim() ? rest : [{ line: head, step: first }, ...rest];
+        }
+    }
+
+    return [{ line }];
+}
+
+/**
+ * Turns streamed model text into lines. Bullets, numbers and code fences around a step are not part of it, and
+ * neither is a remark after a step. A line that begins like a step or quotes a name is never taken for a remark.
+ */
 export class ScriptReader {
     private rest = "";
+    private started = false;
 
     push(chunk: string): ScriptLine[] {
         const parts = (this.rest + chunk).split("\n");
@@ -207,7 +248,11 @@ export class ScriptReader {
             return [];
         }
 
-        const step = readStep(line);
-        return [step ? { line, step } : { line }];
+        if (this.started && !startsStep.test(line) && !line.includes('"')) {
+            return [];
+        }
+        const lines = splitSteps(line);
+        this.started ||= lines.some(({ step }) => step);
+        return lines;
     }
 }

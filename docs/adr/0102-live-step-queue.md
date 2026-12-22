@@ -20,6 +20,12 @@ look the name up in the newest observation when its turn comes, so a step can na
 brings up. A name that fits no control, or more than one, sends nothing. A number after a name counts only while the
 number of controls with that name is the one the planner read.
 
+**One reply holds the whole list.** A model that wants to see each result stops after every dialog, and each stop costs
+a new call. In 51 passed bench tasks, 53% of the time was the wait for the first line of a second or a later reply. Most
+of those replies said only `done`, or repeated a name that the goal already gave. So the planner writes on to `done`, and
+a name of the goal may take 4 s to come up. The alternative was a second request that guesses the next list while the
+first one runs. It costs tokens for each guess and saves less, because the wait it hides is mostly not needed.
+
 **The check depends on what the step can break.** 0082 checks the whole window before each input. The queue has
 three classes:
 
@@ -40,6 +46,10 @@ cannot read. The planner may ask for a confirm itself, and it can never remove o
 **Places are followed, and never guessed.** A dialog blocks its app, so the hands go to it. They go to a new window only
 when it comes up right after a step of their own, and back when it closes. Another app needs its name in the `apps`
 of the caller. A text that goes from one place to another stays in the hands: the planner reads its length only.
+
+**A place counts while the picture around it stays the same.** `point` means a place in the picture that the planner
+read. The hands compare the 24 points around it with the window as it is now, and a change elsewhere in the window does
+not matter. Before, any change of a pixel made the place old, and a blinking cursor was enough.
 
 **A goal that is one plain command needs no planner.** "Scroll down", "další karta" or the title of a menu item is a
 whole phrase with one meaning, so a table answers it. The phrase must be the whole goal, and a name must be in the
