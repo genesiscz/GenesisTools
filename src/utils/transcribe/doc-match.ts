@@ -156,17 +156,42 @@ function sameIdentifierWord(spoken: string, part: string): boolean {
     return shorter >= 5 && editDistanceAtMostOne(spoken, part);
 }
 
-/** The longest common subsequence of two word lists under `sameWord`, as index pairs in order. */
-function alignment(a: Word[], b: Word[]): [number, number][] {
-    const rows = a.length + 1;
-    const cols = b.length + 1;
-    const table = new Uint16Array(rows * cols);
+/** The distinct words of the documents, and per spoken word which of them are the same word (`sameWord`), once each. */
+class WrittenWords {
+    private readonly ids = new Map<string, number>();
+    private readonly rows = new Map<string, Uint8Array>();
 
-    for (let i = a.length - 1; i >= 0; i -= 1) {
-        for (let j = b.length - 1; j >= 0; j -= 1) {
-            table[i * cols + j] = sameWord(a[i]!.norm, b[j]!.norm)
-                ? table[(i + 1) * cols + j + 1]! + 1
-                : Math.max(table[(i + 1) * cols + j]!, table[i * cols + j + 1]!);
+    /** Every document word gets its id before the first spoken word is looked up. */
+    idsOf(line: readonly Word[]): Uint32Array {
+        return Uint32Array.from(line, ({ norm }) => {
+            const id = this.ids.get(norm) ?? this.ids.size;
+            this.ids.set(norm, id);
+            return id;
+        });
+    }
+
+    /** 1 at the id of each document word that is the same word as the spoken one. */
+    same(spoken: string): Uint8Array {
+        let row = this.rows.get(spoken);
+        if (!row) {
+            row = Uint8Array.from(this.ids.keys(), (written) => (sameWord(spoken, written) ? 1 : 0));
+            this.rows.set(spoken, row);
+        }
+
+        return row;
+    }
+}
+
+/** The longest common subsequence of a spoken line and a document line, as index pairs in order. */
+function alignment(spoken: readonly Uint8Array[], written: Uint32Array): [number, number][] {
+    const cols = written.length + 1;
+    const table = new Uint16Array((spoken.length + 1) * cols);
+
+    for (let i = spoken.length - 1; i >= 0; i -= 1) {
+        const same = spoken[i]!;
+        for (let j = written.length - 1; j >= 0; j -= 1) {
+            const at = i * cols + j;
+            table[at] = same[written[j]!] ? table[at + cols + 1]! + 1 : Math.max(table[at + cols]!, table[at + 1]!);
         }
     }
 
@@ -174,12 +199,13 @@ function alignment(a: Word[], b: Word[]): [number, number][] {
     let i = 0;
     let j = 0;
 
-    while (i < a.length && j < b.length) {
-        if (sameWord(a[i]!.norm, b[j]!.norm) && table[i * cols + j] === table[(i + 1) * cols + j + 1]! + 1) {
+    while (i < spoken.length && j < written.length) {
+        const at = i * cols + j;
+        if (spoken[i]![written[j]!] && table[at] === table[at + cols + 1]! + 1) {
             pairs.push([i, j]);
             i += 1;
             j += 1;
-        } else if (table[(i + 1) * cols + j]! >= table[i * cols + j + 1]!) {
+        } else if (table[at + cols]! >= table[at + 1]!) {
             i += 1;
         } else {
             j += 1;
@@ -236,7 +262,11 @@ export function findReadAloud(options: {
 }): ReadAloudMatch[] {
     const minShared = options.minShared ?? 5;
     const minDensity = options.minDensity ?? 0.55;
-    const docs = options.lines.map((line) => ({ line, words: docWords(line.text) }));
+    const vocabulary = new WrittenWords();
+    const docs = options.lines.map((line) => {
+        const written = docWords(line.text);
+        return { line, words: written, ids: vocabulary.idsOf(written) };
+    });
     const found: ReadAloudMatch[] = [];
 
     for (const [entry, { text }] of options.entries.entries()) {
@@ -246,8 +276,26 @@ export function findReadAloud(options: {
             continue;
         }
 
-        const matches = docs.flatMap(({ line, words: written }) => {
-            const pairs = alignment(spoken, written);
+        const same = spoken.map((word) => vocabulary.same(word.norm));
+        const said = new Uint8Array(same[0]!.length);
+        for (const row of same) {
+            for (let id = 0; id < row.length; id += 1) {
+                said[id]! |= row[id]!;
+            }
+        }
+
+        const matches = docs.flatMap(({ line, words: written, ids }) => {
+            // The words of the line that were said at all, in any order, are the most a passage can share with it.
+            let shared = 0;
+            for (const id of ids) {
+                shared += said[id]!;
+            }
+
+            if (shared < minShared) {
+                return [];
+            }
+
+            const pairs = alignment(same, ids);
 
             if (pairs.length < minShared) {
                 return [];
