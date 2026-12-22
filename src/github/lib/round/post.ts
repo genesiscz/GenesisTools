@@ -73,8 +73,11 @@ function isAnswered(thread: RoundThread, viewer: string, item: ReplyItem, told: 
     const ours = thread.replies.filter((comment) => comment.author === viewer);
     const body = sameText(replyBody(item));
     const commits = item.commits ?? [];
+    const deferral = DEFERRALS.includes(item.verdict);
+    // a deferral says "later" also when the fix came with the same words
+    const candidates = ours.filter((comment) => deferral || !comment.body.includes(DEFERRAL_MARK));
 
-    if (ours.some((comment) => sameText(comment.body) === body)) {
+    if (candidates.some((comment) => sameText(comment.body) === body)) {
         return true;
     }
 
@@ -84,10 +87,7 @@ function isAnswered(thread: RoundThread, viewer: string, item: ReplyItem, told: 
             return false;
         }
 
-        const deferral = DEFERRALS.includes(item.verdict);
-        return ours.some(
-            (comment) => (deferral || !comment.body.includes(DEFERRAL_MARK)) && namesAll(comment.body, commits)
-        );
+        return candidates.some((comment) => namesAll(comment.body, commits));
     }
 
     if (!endsWithOurReply(thread, viewer)) {
@@ -95,7 +95,7 @@ function isAnswered(thread: RoundThread, viewer: string, item: ReplyItem, told: 
     }
 
     const last = thread.replies.at(-1)?.body ?? "";
-    const deferralDone = last.includes(DEFERRAL_MARK) && !DEFERRALS.includes(item.verdict);
+    const deferralDone = last.includes(DEFERRAL_MARK) && !deferral;
     return !deferralDone && (told === undefined || told.verdict === item.verdict);
 }
 

@@ -40,17 +40,20 @@ describe("compactComment", () => {
     });
 
     test("a code span that crosses a line keeps its HTML comment, also inside a quote", () => {
-        const span = "`before\n<!-- example -->\nafter`";
+        const span = "`before\nthe <!-- example --> comment\nafter`";
 
         expect(compactComment(span).text).toBe(span);
         expect(compactComment(span.replace(/^/gm, "> ")).text).toBe(span.replace(/^/gm, "> "));
     });
 
-    test.each(["\n\n", "\n- item ", "\n## "])("a stray backtick does not pair across %p", (gap) => {
-        const text = compactComment(`a \`stray${gap}one <!-- hidden --> two \``).text;
+    test.each(["\n\n", "\n- item ", "\n## ", "\n***\n", "\n- - -\n", "\n___\n", "\n<!-- marker -->\n"])(
+        "a stray backtick does not pair across %p",
+        (gap) => {
+            const text = compactComment(`a \`stray${gap}one <!-- hidden --> two \``).text;
 
-        expect(text).not.toContain("hidden");
-    });
+            expect(text).not.toContain("hidden");
+        }
+    );
 
     test("an icon becomes its alt text, a picture with content keeps its link", () => {
         const icon = '<picture><source srcset="d.svg"><img src="l.svg" alt=""></picture> Major';
