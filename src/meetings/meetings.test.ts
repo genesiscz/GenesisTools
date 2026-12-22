@@ -4031,6 +4031,7 @@ describe("platforms (R3.1)", () => {
                 attendance: [
                     { name: "Bob Example", joinedAt: "2026-11-02T14:01:00.000Z", leftAt: "2026-11-02T14:30:00.000Z" },
                     { name: "alice@example.com", self: true, joinedAt: "2026-11-02T14:00:00.000Z" },
+                    { name: "28:00000000-0000-4000-8000-000000000000", joinedAt: "2026-11-02T14:00:05.000Z" },
                 ],
             },
         ]);

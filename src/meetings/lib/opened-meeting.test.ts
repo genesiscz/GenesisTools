@@ -261,6 +261,22 @@ describe("OpenedMeeting", () => {
         expect(await share(before)).toBeLessThan(0.6);
     });
 
+    test("a bot in the call and a control of the call app are nobody who was there", async () => {
+        const { store, record } = await newRecord({
+            participants: [{ name: "Has control of production tools", from: ["platform-roster"], firstSeenSec: 3 }],
+            attendance: {
+                from: "teams",
+                people: [
+                    { name: "alice@example.com", self: true, fromSec: 0, toSec: 60 },
+                    { name: "28:00000000-0000-4000-8000-000000000000", fromSec: 5, toSec: 60 },
+                ],
+            },
+        });
+        const opened = OpenedMeeting.of(store, record, { source: fakeSource(), sourceMeetingId: "abc" });
+
+        expect((await opened.presence())?.map(({ name }) => name)).toEqual(["alice@example.com"]);
+    });
+
     test("reading the source, evidence, presence and energy never writes the record", async () => {
         const { store, record } = await newRecord({
             attendance: {

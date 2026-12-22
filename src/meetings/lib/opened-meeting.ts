@@ -12,7 +12,12 @@ import {
     type SilentCallSpan,
 } from "@genesiscz/utils/meetings/energy";
 import { participantNamer, unifyParticipants } from "@genesiscz/utils/meetings/participant-names";
-import { type DeviceDecision, mappedRoomDevices, type RoomDevice } from "@genesiscz/utils/meetings/people";
+import {
+    type DeviceDecision,
+    isRosterControl,
+    mappedRoomDevices,
+    type RoomDevice,
+} from "@genesiscz/utils/meetings/people";
 import { PeopleBook, type PeopleBookData, type PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { AttendanceUnavailableError } from "@genesiscz/utils/meetings/platform";
 import {
@@ -499,7 +504,9 @@ export class OpenedMeeting {
         const attendance = this.current.attendance;
 
         if (attendance) {
-            const named = (await this.timeline()).named(attendance.people);
+            const named = (await this.timeline()).named(
+                attendance.people.filter((person) => !isRosterControl(person.name))
+            );
             const extra = rosterPresence(this.current, await this.transcriptEndSec()).filter(
                 (stay) => !named.some((known) => known.name === stay.name)
             );

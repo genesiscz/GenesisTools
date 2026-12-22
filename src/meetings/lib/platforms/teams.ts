@@ -6,6 +6,7 @@ import {
     attendanceCandidatesSchema,
     formatAttendanceCandidates,
 } from "@genesiscz/utils/meetings/attendance-candidates";
+import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import {
     type AttendanceTarget,
     AttendanceUnavailableError,
@@ -82,7 +83,9 @@ export function teamsAttendanceFromJson(
     const callFrom = Date.parse(call.meeting.startedAt ?? "");
     const callTo = Date.parse(call.meeting.endedAt ?? "");
     let untimed = 0;
-    const presence: Presence[] = call.attendance.flatMap((person) => {
+    // A bot that took part (a recorder) would count as one more person in "a call of two people".
+    const people = call.attendance.filter((person) => !isRosterControl(person.name));
+    const presence: Presence[] = people.flatMap((person) => {
         const joinedAt = Date.parse(person.joinedAt ?? "");
         const leftAt = Date.parse(person.leftAt ?? "");
         const joined = Number.isFinite(joinedAt) ? joinedAt : callFrom;
@@ -106,7 +109,7 @@ export function teamsAttendanceFromJson(
         ];
     });
     const title = call.meeting.title ?? "untitled";
-    const listed = call.attendance.length;
+    const listed = people.length;
 
     if (listed === 0) {
         return { presence, note: `attendance: Teams keeps no participant list for "${title}"` };
