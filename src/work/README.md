@@ -203,12 +203,45 @@ The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder
 a scratch HOME folder before `./tools work dashboard up --foreground` (with `WORK_UI_PORT` for a free port); the store is then
 `$GENESIS_TOOLS_HOME/.genesis-tools/work/work.db`. The decisions are in `docs/adr/0053` to `0056`.
 
+## A store with people: `tools work serve`
+
+`tools work serve` runs the work store as a server for people, on port 3079 by default (`--port`, `--host`,
+`--public-url`, `--client <dir>`; the flags are saved in `work/server/config.json` of the host). It is the same
+method table behind one HTTP handler (`src/work/lib/server/http.ts`), so a route never holds a behaviour the CLI
+lacks. The loopback dashboard runs the same handler with the loopback entry. The decisions are in
+`docs/adr/0070-work-hosted-door.md` and `docs/adr/0071-work-people-and-identity-providers.md`.
+
+- **First start**: `serve` adds a first admin (`admin`) when the store has none, and prints one invite code for
+  that admin while no admin has a device. It never logs the code.
+- **People**: an admin adds a person with an access level (reader, member, admin) and makes an invite code for
+  them (`peopleAdd`, `peopleSet`, the code from an auth route, never from a method). A person joins with the code,
+  and can then add a passkey. The browser keeps an HttpOnly cookie; a machine keeps a bearer token. Over plain http
+  the cookie is `Secure` unless the host is a loopback address, so put a non-local server behind https
+  (`tools work serve proxy caddy` prints a Caddy site).
+- **Who did what**: an actor carries its person, so the journal, the watchers, the mentions and the item roles
+  name the person, and two people never share a role through an equal session id.
+- **What a host can do**: `tools work about` names the host kind and what it can and cannot do. A server has no
+  session delivery, no triggers, no repository rules and no Reminders, and it has a vault only when its key comes
+  from the environment or the opt-in key file. The method table refuses a method the host cannot run, and the web
+  client hides the control.
+- **The web client** is a static build of its own: `tools work client build --out <dir>`. A
+  `work-client.json` beside its `index.html` names the server; without one, the page's origin is the server, and
+  `serve --client <dir>` serves the build beside the API.
+- **Settings of a person**: the web reads the store's settings, then the person's own (`mySet`), each with a project
+  part. A person's change writes only their own.
+- **The tracker token from the web**: an admin saves the token on the Settings page. It goes to the secret route
+  (`PUT /api/work/secret/<kind>`) as the body, never as a method parameter, and lands in the vault of the machine
+  that runs the store. An empty body keeps the saved token.
+
+Not built yet: a Mac that sends a project to a hosted store (`stores.json`, `tools work store join|use`). It waits
+for the owner's decision on where the store lives when the work web is hosted.
+
 ## Batch
 
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -418,6 +451,18 @@ which new items it makes: the tasks of a handoff only with `scope.handoffTasks: 
 syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
 drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
+- **The way to the tracker.** `settings.transport` names it. `mcp` calls the tools of an MCP server of the registry
+  (`settings.mcp.server`); the gateway of mcp-manager holds the login. `api` calls the tracker's own HTTP API
+  (`settings.api.baseUrl` and `settings.api.token`, a pointer into the vault, never the token itself). Without
+  `transport` the MCP way is in use when it has settings, and a section written before (`settings.server`) reads as
+  `mcp.server`. Both ways send the same calls and read the same answers (`docs/adr/0069-work-tracker-door.md`).
+  `tools work connector api tracker --base-url <url> [--project <p>] [--use]` saves the address and the token: the
+  token is piped on standard input or typed at a hidden prompt, never given as a flag. `tools work connector check
+  tracker` makes one read through the way in use and changes nothing. `tools work config set
+  projects.<p>.rules.connectors.tracker.settings.transport '"mcp"'` switches back. A parent removed here goes out as
+  `parentId: 0`, which removes it outside.
+- **Name.** `name` (beside `settings`) is what a person calls the outside system; a pairing shows it. Without it
+  the name of the settings' MCP server stands in, and without that the connector's id.
 - **Links.** `linkTemplate` (beside `settings`) is the web address of one outside item: `{key}` is the item's key,
   and any other `{name}` is a value of `settings`, for example
   `https://tracker.example/w/{workspace}/p/{project}/t/{key}`. Each pairing of `show`, `list`, `tree` and `triage`
