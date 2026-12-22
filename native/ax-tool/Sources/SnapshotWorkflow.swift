@@ -6,7 +6,7 @@ import SnapshotSupport
 
 /// The per-attribute walk: one AX round trip per attribute per element. It is the ground truth
 /// the bulk read is measured against, and the fallback when the bulk read has a gap.
-struct LiveHierarchySource: HierarchySource {
+struct LiveHierarchySource: RowSource {
     /// The window the walk starts at: it vanishing is a real failure, never skipped.
     var root: AXUIElement?
 
@@ -26,11 +26,26 @@ struct LiveHierarchySource: HierarchySource {
         if read == .failure, let root, !CFEqual(element, root) {
             throw UnreadableChildren(read.rawValue)
         }
+        guard read != .cannotComplete else {
+            throw ObservedTreeError("the app did not answer a read of its window in time (AX \(read.rawValue)); it is busy, "
+                + "so observe again when it answers. This is no evidence of an empty window")
+        }
         guard read == .success || read == .attributeUnsupported || read == .noValue else {
             throw ObservedTreeError("AX tree read failed (\(read.rawValue)); refresh instead of assuming an empty subtree",
                                     vanished: read == .invalidUIElement)
         }
         return raw as? [AXUIElement] ?? []
+    }
+
+    func count(_ element: AXUIElement, _ name: String) -> Int? {
+        var count: CFIndex = 0
+        return AXUIElementGetAttributeValueCount(element, name as CFString, &count) == .success ? count : nil
+    }
+
+    func elements(_ element: AXUIElement, _ name: String, limit: Int) -> [AXUIElement] {
+        var values: CFArray?
+        guard limit > 0, AXUIElementCopyAttributeValues(element, name as CFString, 0, limit, &values) == .success else { return [] }
+        return values as? [AXUIElement] ?? []
     }
 
     func actionNames(of element: AXUIElement) -> [String] {
@@ -598,7 +613,20 @@ private func observedTree(_ window: AXUIElement, depth: Int, scope: String) thro
     // page only for the builder to discard it; the walk never descends into it. Measured on
     // Brave 2026-09-11: walk 342-461 ms, bulk 544-911 ms for the same 125 rows.
     guard !workflowExpired() else { throw ObservedTreeError(observationBudgetMessage(walked: 0)) }
-    if scope != "chrome", ProcessInfo.processInfo.environment["AX_TOOL_NO_BULK"] == nil, let reader = BulkHierarchyReader() {
+    let live = LiveHierarchySource(root: window)
+    let reader = scope != "chrome" && ProcessInfo.processInfo.environment["AX_TOOL_NO_BULK"] == nil ? BulkHierarchyReader() : nil
+    let lists = scope == "chrome" ? nil : LongLists(in: window, source: live)
+    if let lists, !lists.isEmpty {
+        let source = LongListSource(lists: lists, live: live) { part in
+            guard let reader else { return live }
+            return try reader.read(root: part, attributes: bulkAttributeList, maxDepth: depth + 2, maxArrayCount: observedElementLimit)
+        }
+        let tree = try buildObservedTree(root: window, source: source, depth: depth, scope: scope,
+                                        truncate: workflowTruncate, expired: workflowExpired)
+        workflowBulkUsed = reader != nil
+        return tree
+    }
+    if let reader {
         do {
             let source = try reader.read(root: window, attributes: bulkAttributeList, maxDepth: depth + 2, maxArrayCount: observedElementLimit)
             let tree = try buildObservedTree(root: window, source: source, depth: depth, scope: scope,
@@ -610,7 +638,7 @@ private func observedTree(_ window: AXUIElement, depth: Int, scope: String) thro
             // children list) is answered by the per-attribute walk, which is the ground truth.
         }
     }
-    return try buildObservedTree(root: window, source: LiveHierarchySource(root: window), depth: depth, scope: scope,
+    return try buildObservedTree(root: window, source: live, depth: depth, scope: scope,
                                  truncate: workflowTruncate, expired: workflowExpired)
 }
 
@@ -1062,6 +1090,13 @@ private func liveWindows(_ windows: [AXUIElement], _ candidates: [WindowCandidat
     }
 }
 
+/// A busy app and an app without a window need different next steps.
+private func windowlessMessage(_ appName: String, _ read: AXError) -> String {
+    read == .cannotComplete
+        ? "\(appName) did not answer in time (AX \(read.rawValue)); it is busy, so try again when it answers"
+        : "no AX windows for \(appName); verify permissions and app state"
+}
+
 func cmdSee(appName _: String) {
     let appName = workflowParse("see")
     workflowTruncate = workflowFlag("--truncate")
@@ -1069,10 +1104,10 @@ func cmdSee(appName _: String) {
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
     let started = ProcessInfo.processInfo.systemUptime
-    let windows = axWindows(AXUIElementCreateApplication(pid))
+    let (windows, windowsRead) = axWindowsRead(AXUIElementCreateApplication(pid))
     let requested = workflowArgument("--window-index")
     guard !windows.isEmpty else {
-        let message = "no AX windows for \(appName); verify permissions and app state"
+        let message = windowlessMessage(appName, windowsRead)
         guard liveArguments != nil else { workflowFailure(message) }
 
         // An application that just started has no window yet: the caller asks again.
@@ -1390,9 +1425,9 @@ private func workflowFocus(_ window: ObservedWindow, pid: pid_t, element: AXUIEl
 private func workflowIdentifierTarget(appName: String, pid: pid_t, launch: Double, identifier: String)
     -> (window: ObservedWindow, tree: ObservedTreeData, element: Int, token: SnapshotToken) {
     let depth = workflowInteger("--depth", defaultValue: 20)
-    let windows = axWindows(AXUIElementCreateApplication(pid))
+    let (windows, windowsRead) = axWindowsRead(AXUIElementCreateApplication(pid))
     guard !windows.isEmpty else {
-        workflowFailure("no AX windows for \(appName); verify permissions and app state")
+        workflowFailure(windowlessMessage(appName, windowsRead))
     }
     var considered = Array(windows.indices)
     if workflowArgument("--window-index") != nil {

@@ -91,8 +91,11 @@ func axStringAttribute(_ element: AXUIElement, _ attr: String) -> String? {
 }
 
 func axWindows(_ app: AXUIElement) -> [AXUIElement] {
+    axWindowsRead(app).windows
+}
+
+func axWindowsRead(_ app: AXUIElement) -> (windows: [AXUIElement], read: AXError) {
     var value: CFTypeRef?
     let err = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
-    guard err == .success, let windows = value as? [AXUIElement] else { return [] }
-    return windows
+    return (err == .success ? value as? [AXUIElement] ?? [] : [], err)
 }

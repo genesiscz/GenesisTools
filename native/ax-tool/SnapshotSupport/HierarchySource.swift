@@ -13,6 +13,12 @@ public protocol HierarchySource {
     func actionNames(of element: AXUIElement) -> [String]
     /// nil when settability could not be determined.
     func isValueSettable(_ element: AXUIElement) -> Bool?
+    /// Why `children(of:)` gives only a part of the children, or nil when it gives all of them.
+    func omitted(_ element: AXUIElement) -> String?
+}
+
+extension HierarchySource {
+    public func omitted(_ element: AXUIElement) -> String? { nil }
 }
 
 public struct ObservedTreeError: Error, LocalizedError {
@@ -184,6 +190,8 @@ public func buildObservedTree(root: AXUIElement, source: HierarchySource, depth:
         }
         if omittedWebContent {
             row["childrenOmitted"] = "chrome scope"
+        } else if let omitted = source.omitted(element) {
+            row["childrenOmitted"] = omitted
         }
         var hasValue = false
         for key in observedAttributeKeys {

@@ -18,8 +18,12 @@ private struct FakeNode {
     var vanished = false
 }
 
-private final class FakeSource: HierarchySource {
+private final class FakeSource: RowSource {
     var nodes: [pid_t: FakeNode] = [:]
+    /// Attributes that hold elements, such as the visible rows of a table.
+    var parts: [pid_t: [String: [pid_t]]] = [:]
+    /// Elements whose children were read.
+    var asked: Set<pid_t> = []
     private var handles: [pid_t: AXUIElement] = [:]
 
     func element(_ pid: pid_t) -> AXUIElement {
@@ -31,7 +35,13 @@ private final class FakeSource: HierarchySource {
         return handle
     }
 
-    private func pid(_ element: AXUIElement) -> pid_t {
+    func count(_ element: AXUIElement, _ name: String) -> Int? { parts[pid(element)]?[name]?.count }
+
+    func elements(_ element: AXUIElement, _ name: String, limit: Int) -> [AXUIElement] {
+        (parts[pid(element)]?[name] ?? []).prefix(limit).map(self.element)
+    }
+
+    func pid(_ element: AXUIElement) -> pid_t {
         var value: pid_t = 0
         AXUIElementGetPid(element, &value)
         return value
@@ -55,6 +65,7 @@ private final class FakeSource: HierarchySource {
     }
 
     func children(of element: AXUIElement) throws -> [AXUIElement] {
+        asked.insert(pid(element))
         guard let node = nodes[pid(element)] else {
             return []
         }
@@ -101,6 +112,69 @@ final class ObservedTreeBuilderTests: XCTestCase {
         source.nodes[3] = FakeNode(role: "AXGroup", children: [4], frame: CGRect(x: 0, y: 100, width: 400, height: 200))
         source.nodes[4] = FakeNode(role: "AXStaticText", attributes: ["AXValue": "hello"], settable: false, frame: CGRect(x: 20, y: 120, width: 60, height: 20))
         return source
+    }
+
+    /// A window with a sidebar, a button and a table of `rows` rows, of which the first `visible` are on the screen.
+    private func mailbox(rows: Int, visible: Int) -> FakeSource {
+        let source = FakeSource()
+        source.nodes[1] = FakeNode(role: "AXWindow", children: [2, 3], frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        source.nodes[2] = FakeNode(role: "AXButton", attributes: ["AXDescription": "Reply"], actions: ["AXPress"])
+        source.nodes[3] = FakeNode(role: "AXScrollArea", children: [4], frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let all = (0..<rows).map { pid_t(1000 + $0) }
+        source.nodes[4] = FakeNode(role: "AXTable", children: all + [5], frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        source.nodes[5] = FakeNode(role: "AXColumn")
+        source.parts[4] = ["AXRows": all, "AXVisibleRows": Array(all.prefix(visible)), "AXColumns": [5]]
+        for row in all { source.nodes[row] = FakeNode(role: "AXRow", attributes: ["AXTitle": "Mail \(row - 1000)"]) }
+        return source
+    }
+
+    private func tree(_ fake: FakeSource, read: ((AXUIElement) throws -> HierarchySource)? = nil) throws -> ObservedTreeData {
+        let lists = LongLists(in: fake.element(1), source: fake)
+        let source = LongListSource(lists: lists, live: fake, read: read ?? { _ in fake })
+        return try buildObservedTree(root: fake.element(1), source: source, depth: 10, scope: "window")
+    }
+
+    func testALongListIsReadByItsVisibleRowsAndSaysWhatIsMissing() throws {
+        let fake = mailbox(rows: 1811, visible: 19)
+        let rows = try tree(fake).rows
+        XCTAssertEqual(rows.filter { $0["role"] as? String == "AXRow" }.compactMap { $0["AXTitle"] as? String }, (0..<19).map { "Mail \($0)" })
+        XCTAssertEqual(rows.filter { $0["role"] as? String == "AXColumn" }.count, 1)
+        XCTAssertEqual(rows.first { $0["role"] as? String == "AXTable" }?["childrenOmitted"] as? String,
+                       "1792 of 1811 rows were not read; scroll the list to bring them into view")
+        XCTAssertNil(rows[0]["childrenOmitted"])
+        XCTAssertTrue(fake.asked.isDisjoint(with: [4] + (1019..<2811)), "the whole list or a row outside the view was asked for its content")
+    }
+
+    func testABulkReadNeverStartsAtOrAboveALongList() throws {
+        let fake = mailbox(rows: 1811, visible: 19)
+        var starts: [pid_t] = []
+        _ = try tree(fake) { element in starts.append(fake.pid(element)); return fake }
+        XCTAssertEqual(starts, [2] + (1000..<1019).map { pid_t($0) } + [5])
+    }
+
+    func testAGapInOnePieceIsReadAttributeByAttributeAndTheOthersStay() throws {
+        let fake = mailbox(rows: 1811, visible: 3)
+        let whole = try tree(fake)
+        let patched = try tree(fake) { element in
+            if fake.pid(element) == 1001 { throw BulkHierarchyError.missingElement }
+            return fake
+        }
+        XCTAssertEqual(patched.digest, whole.digest)
+    }
+
+    func testAShortListAndAListWithoutVisibleRowsAreNoLongLists() {
+        let short = mailbox(rows: longListRows, visible: 19)
+        XCTAssertTrue(LongLists(in: short.element(1), source: short).isEmpty)
+        let silent = mailbox(rows: 1811, visible: 19)
+        silent.parts[4]?["AXVisibleRows"] = nil
+        XCTAssertTrue(LongLists(in: silent.element(1), source: silent).isEmpty)
+        let all = mailbox(rows: 150, visible: 150)
+        XCTAssertTrue(LongLists(in: all.element(1), source: all).isEmpty)
+    }
+
+    func testAListThatCallsNoRowVisibleGivesItsFirstRows() throws {
+        let rows = try tree(mailbox(rows: 1811, visible: 0)).rows
+        XCTAssertEqual(rows.filter { $0["role"] as? String == "AXRow" }.count, longListRows)
     }
 
     func testExpansionCanBeVerifiedOnTheFirstObservation() throws {

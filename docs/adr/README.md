@@ -156,6 +156,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0083 | [Separate model selection from native delivery](0083-live-decisions.md) | Accepted | 2026-12-19 |
 | 0084 | [Generate actions from window observations](0084-live-vision.md) | Accepted | 2026-12-19 |
 | 0105 | [Give each process that takes pictures at the same time a program path of its own](0105-program-path-for-each-capture.md) | Accepted | 2026-12-22 |
+| 0109 | [Read a long list by its visible rows only](0109-long-lists-by-visible-rows.md) | Accepted | 2026-12-22 |
 
 ## Music
 
