@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isolatedGitEnv } from "@genesiscz/utils/git/test-repo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { DEFAULT_HOOKS_CONFIG } from "../config";
@@ -66,7 +67,7 @@ function gitShim(): string {
 }
 
 function git(cwd: string, args: string[]): void {
-    const run = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: process.env });
+    const run = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: isolatedGitEnv() });
 
     if (run.status !== 0) {
         throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
@@ -105,7 +106,7 @@ function arm({
     const gitLog = join(home, "git.log");
     const session = `gt-scope-${label}`;
     const env: Record<string, string> = {
-        ...(process.env as Record<string, string>),
+        ...(isolatedGitEnv() as Record<string, string>),
         GENESIS_TOOLS_HOME: home,
         FABLE_REPLACE_HOME: home,
         FABLE_REPLACE_SESSION: session,
