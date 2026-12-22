@@ -1,4 +1,5 @@
 import { useMe } from "@ext/api.hooks";
+import { usePanelPlacement } from "@ext/placement-store";
 import { ChevronDown, ChevronUp, Settings } from "lucide-react";
 
 /** 💎 balance pill — renders only while `GET /users/me` succeeds (logged in);
@@ -30,6 +31,8 @@ export function Header({
     onToggleCollapse: () => void;
     onOpenSettings?: () => void;
 }) {
+    // In the drawer the fold button gives way to the drawer's own close button.
+    const docked = usePanelPlacement() === "docked";
     const Icon = collapsed ? ChevronDown : ChevronUp;
     return (
         <header className="flex items-center justify-between px-4 py-2.5">
@@ -44,22 +47,24 @@ export function Header({
                     <button
                         type="button"
                         onClick={onOpenSettings}
-                        aria-label="Account settings"
-                        title="Account"
-                        className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/6 hover:text-foreground"
+                        aria-label="Settings"
+                        title="Settings"
+                        className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/6 hover:text-foreground"
                     >
                         <Settings className="size-3.5" strokeWidth={2} />
                     </button>
                 ) : null}
-                <button
-                    type="button"
-                    onClick={onToggleCollapse}
-                    aria-label={collapsed ? "Expand panel" : "Collapse panel"}
-                    title={collapsed ? "Expand" : "Collapse"}
-                    className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/6 hover:text-foreground"
-                >
-                    <Icon className="size-3.5" strokeWidth={2} />
-                </button>
+                {docked ? null : (
+                    <button
+                        type="button"
+                        onClick={onToggleCollapse}
+                        aria-label={collapsed ? "Expand panel" : "Collapse panel"}
+                        title={collapsed ? "Expand" : "Collapse"}
+                        className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/6 hover:text-foreground"
+                    >
+                        <Icon className="size-3.5" strokeWidth={2} />
+                    </button>
+                )}
             </div>
         </header>
     );

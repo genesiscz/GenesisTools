@@ -1,0 +1,1005 @@
+{
+    "watch-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 16,
+            "right": 955,
+            "top": 68,
+            "bottom": 596,
+            "width": 939,
+            "height": 528,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 971,
+            "top": 56,
+            "bottom": 4787,
+            "width": 955,
+            "height": 4731,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 971,
+            "right": 1355,
+            "top": 56,
+            "bottom": 4787,
+            "width": 385,
+            "height": 4731,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 971,
+            "right": 1339,
+            "top": 68,
+            "bottom": 3325,
+            "width": 369,
+            "height": 3257,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 971,
+            "right": 1339,
+            "top": 68,
+            "bottom": 68,
+            "width": 369,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "watch-theater-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": true,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 1355,
+            "top": 56,
+            "bottom": 827,
+            "width": 1355,
+            "height": 771,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 971,
+            "top": 827,
+            "bottom": 5018,
+            "width": 955,
+            "height": 4191,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 971,
+            "right": 1355,
+            "top": 851,
+            "bottom": 5018,
+            "width": 385,
+            "height": 4167,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 971,
+            "right": 1339,
+            "top": 1467,
+            "bottom": 4723,
+            "width": 369,
+            "height": 3257,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 971,
+            "right": 1339,
+            "top": 1467,
+            "bottom": 1467,
+            "width": 369,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "watch-900": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 900,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 885,
+            "top": 56,
+            "bottom": 562,
+            "width": 885,
+            "height": 506,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 885,
+            "top": 562,
+            "bottom": 3383,
+            "width": 869,
+            "height": 2821,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": false
+        },
+        "related": {
+            "left": 16,
+            "right": 869,
+            "top": 960,
+            "bottom": 2879,
+            "width": 853,
+            "height": 1919,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 16,
+            "right": 869,
+            "top": 562,
+            "bottom": 562,
+            "width": 853,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": false
+    },
+    "replay-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": true,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 16,
+            "right": 955,
+            "top": 68,
+            "bottom": 596,
+            "width": 939,
+            "height": 528,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 971,
+            "top": 56,
+            "bottom": 4595,
+            "width": 955,
+            "height": 4539,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 971,
+            "right": 1355,
+            "top": 56,
+            "bottom": 4595,
+            "width": 385,
+            "height": 4539,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 971,
+            "right": 1339,
+            "top": 680,
+            "bottom": 3950,
+            "width": 369,
+            "height": 3270,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 971,
+            "right": 1339,
+            "top": 68,
+            "bottom": 664,
+            "width": 369,
+            "height": 596,
+            "position": "relative",
+            "visible": true
+        },
+        "chatContainer": {
+            "left": 971,
+            "right": 1339,
+            "top": 68,
+            "bottom": 664,
+            "width": 369,
+            "height": 596,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "replay-theater-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": true,
+        "miniplayer": false,
+        "live": true,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 953,
+            "top": 56,
+            "bottom": 827,
+            "width": 953,
+            "height": 771,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 953,
+            "top": 827,
+            "bottom": 5958,
+            "width": 937,
+            "height": 5131,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": false
+        },
+        "related": {
+            "left": 16,
+            "right": 937,
+            "top": 1129,
+            "bottom": 2217,
+            "width": 921,
+            "height": 1088,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 953,
+            "right": 1355,
+            "top": 56,
+            "bottom": 1000,
+            "width": 402,
+            "height": 944,
+            "position": "fixed",
+            "visible": true
+        },
+        "chatContainer": {
+            "left": 953,
+            "right": 953,
+            "top": 827,
+            "bottom": 5958,
+            "width": 0,
+            "height": 5131,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": false
+    },
+    "replay-theater-1826": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": true,
+        "miniplayer": false,
+        "live": true,
+        "viewport": {
+            "width": 1826,
+            "height": 1522
+        },
+        "player": {
+            "left": 0,
+            "right": 1409,
+            "top": 56,
+            "bottom": 1083,
+            "width": 1409,
+            "height": 1027,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 991,
+            "top": 1083,
+            "bottom": 5082,
+            "width": 975,
+            "height": 3999,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 991,
+            "right": 1409,
+            "top": 1107,
+            "bottom": 5082,
+            "width": 418,
+            "height": 3975,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 991,
+            "right": 1393,
+            "top": 1107,
+            "bottom": 4574,
+            "width": 402,
+            "height": 3467,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 1409,
+            "right": 1811,
+            "top": 56,
+            "bottom": 1522,
+            "width": 402,
+            "height": 1466,
+            "position": "fixed",
+            "visible": true
+        },
+        "chatContainer": {
+            "left": 1409,
+            "right": 1409,
+            "top": 1083,
+            "bottom": 5082,
+            "width": 0,
+            "height": 3999,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": false
+    },
+    "replay-900": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": true,
+        "viewport": {
+            "width": 900,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 885,
+            "top": 56,
+            "bottom": 562,
+            "width": 885,
+            "height": 506,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 885,
+            "top": 562,
+            "bottom": 3953,
+            "width": 869,
+            "height": 3391,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": false
+        },
+        "related": {
+            "left": 16,
+            "right": 869,
+            "top": 1488,
+            "bottom": 3449,
+            "width": 853,
+            "height": 1961,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 16,
+            "right": 869,
+            "top": 586,
+            "bottom": 1182,
+            "width": 853,
+            "height": 596,
+            "position": "relative",
+            "visible": true
+        },
+        "chatContainer": {
+            "left": 16,
+            "right": 869,
+            "top": 586,
+            "bottom": 1182,
+            "width": 853,
+            "height": 596,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": false
+    },
+    "live-1826": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1826,
+            "height": 1522
+        },
+        "player": {
+            "left": 16,
+            "right": 1285,
+            "top": 68,
+            "bottom": 782,
+            "width": 1269,
+            "height": 714,
+            "position": "relative",
+            "visible": false
+        },
+        "primary": {
+            "left": 16,
+            "right": 1301,
+            "top": 56,
+            "bottom": 4321,
+            "width": 1285,
+            "height": 4265,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 1301,
+            "right": 1811,
+            "top": 56,
+            "bottom": 4321,
+            "width": 510,
+            "height": 4265,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 1301,
+            "right": 1795,
+            "top": 392,
+            "bottom": 4321,
+            "width": 494,
+            "height": 3930,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 1301,
+            "right": 1795,
+            "top": 392,
+            "bottom": 392,
+            "width": 494,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "playlist-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 16,
+            "right": 955,
+            "top": 68,
+            "bottom": 596,
+            "width": 939,
+            "height": 528,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 971,
+            "top": 56,
+            "bottom": 3832,
+            "width": 955,
+            "height": 3776,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 971,
+            "right": 1355,
+            "top": 56,
+            "bottom": 3832,
+            "width": 385,
+            "height": 3776,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 971,
+            "right": 1339,
+            "top": 750,
+            "bottom": 3832,
+            "width": 369,
+            "height": 3082,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": false
+        },
+        "chatContainer": {
+            "left": 971,
+            "right": 1339,
+            "top": 412,
+            "bottom": 412,
+            "width": 369,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 971,
+            "right": 1339,
+            "top": 412,
+            "bottom": 734,
+            "width": 369,
+            "height": 322,
+            "position": "static",
+            "visible": true
+        },
+        "chatInRail": true
+    },
+    "members-1370": {
+        "page": "watch",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1370,
+            "height": 1000
+        },
+        "player": {
+            "left": 16,
+            "right": 955,
+            "top": 68,
+            "bottom": 596,
+            "width": 939,
+            "height": 528,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 16,
+            "right": 971,
+            "top": 56,
+            "bottom": 3494,
+            "width": 955,
+            "height": 3438,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 971,
+            "right": 1355,
+            "top": 56,
+            "bottom": 3494,
+            "width": 385,
+            "height": 3438,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 971,
+            "right": 1339,
+            "top": 412,
+            "bottom": 3494,
+            "width": 369,
+            "height": 3082,
+            "position": "static",
+            "visible": true
+        },
+        "chat": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": false
+        },
+        "chatContainer": {
+            "left": 971,
+            "right": 1339,
+            "top": 412,
+            "bottom": 412,
+            "width": 369,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "shorts-1370": {
+        "page": "shorts",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1100,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "playlist-page-1100": {
+        "page": "playlist",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1100,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    },
+    "channel-1100": {
+        "page": "channel",
+        "fullscreen": false,
+        "theater": false,
+        "miniplayer": false,
+        "live": false,
+        "viewport": {
+            "width": 1100,
+            "height": 1000
+        },
+        "player": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "primary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "secondary": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "relative",
+            "visible": true
+        },
+        "related": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "chat": null,
+        "chatContainer": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": true
+        },
+        "playlist": {
+            "left": 0,
+            "right": 0,
+            "top": 0,
+            "bottom": 0,
+            "width": 0,
+            "height": 0,
+            "position": "static",
+            "visible": false
+        },
+        "chatInRail": true
+    }
+}

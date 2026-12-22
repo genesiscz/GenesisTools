@@ -1,4 +1,7 @@
-/** Pure placement helpers for the watch-page side panel (testable without a YT page). */
+/**
+ * The one placement decision of the watch-page panel: a plain snapshot of the page goes in, a decision comes out.
+ * Nothing here touches the DOM, so every page layout YouTube produces can be a test fixture.
+ */
 
 export interface RectLike {
     left: number;
@@ -9,37 +12,62 @@ export interface RectLike {
     height: number;
 }
 
-export function isUsableLiveChatStyle(style: { display: string; visibility: string }, rect: RectLike): boolean {
-    if (style.display === "none" || style.visibility === "hidden") {
-        return false;
-    }
-
-    // Ghost/ended-live frames often stay in the DOM at ~0 height.
-    return rect.height >= 80 && rect.width >= 120;
+export interface BoxSnapshot extends RectLike {
+    position: string;
+    /** false for `display: none` and `visibility: hidden` */
+    visible: boolean;
 }
+
+export type PageKind = "watch" | "shorts" | "playlist" | "channel" | "other";
+
+export interface PageLayout {
+    page: PageKind;
+    fullscreen: boolean;
+    theater: boolean;
+    miniplayer: boolean;
+    /** a stream that is live now, or one that shows its chat replay */
+    live: boolean;
+    viewport: { width: number; height: number };
+    player: BoxSnapshot | null;
+    primary: BoxSnapshot | null;
+    secondary: BoxSnapshot | null;
+    related: BoxSnapshot | null;
+    chat: BoxSnapshot | null;
+    chatContainer: BoxSnapshot | null;
+    playlist: BoxSnapshot | null;
+    /** the chat's container sits inside `#secondary` */
+    chatInRail: boolean;
+}
+
+export const PLACEMENT_WHERE = ["auto", "docked", "off-on-live"] as const;
+export type PlacementWhere = (typeof PLACEMENT_WHERE)[number];
+
+export interface PlacementPreferences {
+    where: PlacementWhere;
+    showInFullscreen: boolean;
+}
+
+export const DEFAULT_PLACEMENT_PREFERENCES: PlacementPreferences = { where: "auto", showInFullscreen: false };
+
+export type PlacementKind = "rail" | "above-chat" | "docked" | "hidden";
+
+export interface Decision {
+    kind: PlacementKind;
+    reason: string;
+    /** the width of the column the panel goes into (rail and above-chat) */
+    width?: number;
+}
+
+export const RAIL_MIN_WIDTH = 300;
+export const RAIL_MAX_WIDTH = 560;
+/** YouTube's gaps and rounding: a column that starts this close to the edge of `#primary` is beside it. */
+const EDGE_SLACK_PX = 8;
 
 export function isInFlowPosition(position: string): boolean {
     return position === "static" || position === "relative";
 }
 
-/**
- * A rail is only usable if it is actually painted.
- *
- * On narrow layouts YouTube sets `#secondary` to `display: none` and stacks the
- * rail's content elsewhere. Our host is a child of that rail, so it inherited
- * the hidden box and the panel silently disappeared at 0×0 — visible in neither
- * placement, with nothing to signal it had gone. Treat a hidden or hairline
- * rail as unusable so the caller falls back to the fixed host.
- */
-export function isUsableRailStyle(style: { display: string; visibility: string }, rect: RectLike): boolean {
-    if (style.display === "none" || style.visibility === "hidden") {
-        return false;
-    }
-
-    return rect.width >= 120;
-}
-
-/** True when `a` substantially overlaps `b` (same idea as coversPlayer). */
+/** True when `a` substantially overlaps `b`. */
 export function rectsOverlapSubstantially(a: RectLike, b: RectLike, minPx = 40): boolean {
     if (a.width === 0 || b.width === 0) {
         return false;
@@ -50,40 +78,120 @@ export function rectsOverlapSubstantially(a: RectLike, b: RectLike, minPx = 40):
     return horizontal > minPx && vertical > minPx;
 }
 
-/**
- * Whether a panel currently on the fixed fallback should re-attempt inline.
- *
- * The fallback used to be terminal — nothing re-measured once we retreated, so
- * a transient bad layout (theater mode, a mid-navigation reflow) left the panel
- * floating over the rail until the next navigation. `attempts` bounds the
- * retry so a slot that keeps failing can't remount the panel forever.
- */
-export function shouldRecoverInline({
-    placement,
-    slotAvailable,
-    attempts,
-    maxAttempts,
-}: {
-    placement: "inline" | "fixed";
-    slotAvailable: boolean;
-    attempts: number;
-    maxAttempts: number;
-}): boolean {
-    if (placement !== "fixed") {
-        return false;
-    }
-
-    return slotAvailable && attempts < maxAttempts;
+function isPainted(box: BoxSnapshot | null): box is BoxSnapshot {
+    return box?.visible === true && box.width > 0;
 }
 
-/** Full-bleed strip: host spans ~player width with nearly aligned left edges. */
-export function isFullBleedOverPlayer(host: RectLike, player: RectLike): boolean {
-    if (host.width === 0 || player.width === 0) {
-        return false;
+/** Why `#secondary` cannot take the panel, or null when it can. */
+export function railProblem(layout: PageLayout): string | null {
+    const { secondary, primary, player } = layout;
+
+    if (!isPainted(secondary)) {
+        return "the side column is not on screen";
     }
 
-    const widthRatio = host.width / player.width;
-    const leftDelta = Math.abs(host.left - player.left);
+    if (!isInFlowPosition(secondary.position)) {
+        return "the side column is pinned, not part of the page flow";
+    }
 
-    return widthRatio > 0.85 && leftDelta < 48 && rectsOverlapSubstantially(host, player, 20);
+    if (secondary.width < RAIL_MIN_WIDTH || secondary.width > RAIL_MAX_WIDTH) {
+        return `the side column is ${Math.round(secondary.width)}px wide`;
+    }
+
+    if (isPainted(player) && rectsOverlapSubstantially(secondary, player)) {
+        return "the side column covers the player";
+    }
+
+    if (isPainted(primary)) {
+        const beside = secondary.left >= primary.right - EDGE_SLACK_PX;
+        const under = secondary.top >= primary.bottom - EDGE_SLACK_PX;
+
+        if (rectsOverlapSubstantially(secondary, primary) || (!beside && !under)) {
+            return "the side column is not beside or under the video column";
+        }
+    }
+
+    return null;
+}
+
+function isUsableChat(layout: PageLayout): boolean {
+    const { chat } = layout;
+
+    // Ghost frames of an ended stream stay in the DOM at about zero height, and theater mode pins the chat.
+    return isPainted(chat) && isInFlowPosition(chat.position) && chat.height >= 80 && chat.width >= 120;
+}
+
+export function decidePlacement(
+    layout: PageLayout,
+    preferences: PlacementPreferences = DEFAULT_PLACEMENT_PREFERENCES
+): Decision {
+    if (layout.fullscreen) {
+        return preferences.showInFullscreen
+            ? { kind: "docked", reason: "fullscreen, shown because of the setting" }
+            : { kind: "hidden", reason: "fullscreen" };
+    }
+
+    if (layout.miniplayer && layout.page !== "watch" && layout.page !== "shorts") {
+        return { kind: "hidden", reason: "miniplayer on a page without a video" };
+    }
+
+    if (preferences.where === "off-on-live" && layout.live) {
+        return { kind: "hidden", reason: "off on live streams" };
+    }
+
+    if (preferences.where === "docked") {
+        return { kind: "docked", reason: "set to always docked" };
+    }
+
+    if (layout.page !== "watch") {
+        return { kind: "docked", reason: `a ${layout.page} page has no side column` };
+    }
+
+    if (!isPainted(layout.primary)) {
+        return { kind: "hidden", reason: "the page is not laid out yet" };
+    }
+
+    const problem = railProblem(layout);
+
+    if (problem) {
+        return { kind: "docked", reason: problem };
+    }
+
+    if (layout.chatInRail && isUsableChat(layout) && layout.chatContainer) {
+        return { kind: "above-chat", reason: "the chat is in the side column", width: layout.chatContainer.width };
+    }
+
+    return { kind: "rail", reason: "the side column is free", width: layout.secondary?.width };
+}
+
+/**
+ * Whether an inline insert harmed the page: the video column or the player moved, or the related videos now lie
+ * on the video column. Then the panel has to come out again.
+ */
+export function insertHarmedPage(before: PageLayout, after: PageLayout, tolerancePx = 2): string | null {
+    for (const name of ["primary", "player"] as const) {
+        const a = before[name];
+        const b = after[name];
+
+        if (!a || !b) {
+            continue;
+        }
+
+        if (
+            Math.abs(a.left - b.left) > tolerancePx ||
+            Math.abs(a.top - b.top) > tolerancePx ||
+            Math.abs(a.width - b.width) > tolerancePx
+        ) {
+            return `the panel moved #${name}`;
+        }
+    }
+
+    const overlapped = (layout: PageLayout): boolean =>
+        layout.related !== null && layout.primary !== null && rectsOverlapSubstantially(layout.related, layout.primary);
+
+    if (!overlapped(before) && overlapped(after)) {
+        return "the related videos ended up on the video column";
+    }
+
+    return null;
 }

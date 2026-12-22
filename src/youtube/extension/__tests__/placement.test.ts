@@ -1,93 +1,141 @@
 import { describe, expect, it } from "bun:test";
 import {
-    isFullBleedOverPlayer,
-    isInFlowPosition,
-    isUsableLiveChatStyle,
-    isUsableRailStyle,
+    type BoxSnapshot,
+    decidePlacement,
+    insertHarmedPage,
+    type PageLayout,
     rectsOverlapSubstantially,
-    shouldRecoverInline,
 } from "@ext/placement";
+import { parsePlacementPreferences } from "@ext/shared/storage";
+import { pageKindFor, resolvePanelTarget } from "@ext/side-panel/target";
+import fixtures from "./fixtures/page-layouts.json";
 
-describe("isUsableLiveChatStyle", () => {
-    it("rejects hidden or zero-size ghost frames", () => {
-        expect(isUsableLiveChatStyle({ display: "none", visibility: "visible" }, rect(0, 0, 300, 400))).toBe(false);
-        expect(isUsableLiveChatStyle({ display: "block", visibility: "hidden" }, rect(0, 0, 300, 400))).toBe(false);
-        expect(isUsableLiveChatStyle({ display: "block", visibility: "visible" }, rect(0, 0, 300, 0))).toBe(false);
-        expect(isUsableLiveChatStyle({ display: "block", visibility: "visible" }, rect(0, 0, 50, 200))).toBe(false);
+// Each fixture is a measured YouTube page: rectangles, computed positions and flags only.
+const pages = fixtures as Record<keyof typeof fixtures, PageLayout>;
+
+describe("decidePlacement on measured pages", () => {
+    it.each([
+        ["watch-1370", "rail", 385],
+        ["watch-theater-1370", "rail", 385],
+        ["live-1826", "rail", 510],
+        ["playlist-1370", "rail", 385],
+        ["members-1370", "rail", 385],
+        ["replay-1370", "above-chat", 369],
+        ["replay-theater-1826", "rail", 418],
+    ] as const)("%s goes to %s", (name, kind, width) => {
+        expect(decidePlacement(pages[name])).toMatchObject({ kind, width });
     });
 
-    it("accepts a real chat-sized frame", () => {
-        expect(isUsableLiveChatStyle({ display: "block", visibility: "visible" }, rect(900, 80, 400, 600))).toBe(true);
+    it.each([
+        "watch-900",
+        "replay-900",
+        "replay-theater-1370",
+        "shorts-1370",
+        "playlist-page-1100",
+        "channel-1100",
+    ] as const)("%s has no usable side column, so the panel docks", (name) => {
+        expect(decidePlacement(pages[name]).kind).toBe("docked");
+    });
+
+    it("never goes above a chat that theater mode pinned to the window", () => {
+        expect(pages["replay-theater-1826"].chat?.position).toBe("fixed");
+        expect(decidePlacement(pages["replay-theater-1826"]).kind).toBe("rail");
+    });
+
+    it("goes above the chat only when the chat is part of the side column", () => {
+        const base = pages["replay-1370"];
+        const pinned = { ...base, chat: { ...(base.chat as BoxSnapshot), position: "fixed" } };
+
+        expect(decidePlacement(pinned).kind).toBe("rail");
+        expect(decidePlacement({ ...base, chatInRail: false }).kind).toBe("rail");
+    });
+
+    it("hides in fullscreen unless the setting asks for the docked tab", () => {
+        const fullscreen = { ...pages["watch-1370"], fullscreen: true };
+
+        expect(decidePlacement(fullscreen).kind).toBe("hidden");
+        expect(decidePlacement(fullscreen, { where: "auto", showInFullscreen: true }).kind).toBe("docked");
+    });
+
+    it("hides for the miniplayer only where the page has no video", () => {
+        const channel = { ...pages["channel-1100"], miniplayer: true };
+
+        expect(decidePlacement(channel).kind).toBe("hidden");
+        expect(decidePlacement({ ...pages["watch-1370"], miniplayer: true }).kind).toBe("rail");
+    });
+
+    it("follows the setting for where to show", () => {
+        expect(decidePlacement(pages["watch-1370"], { where: "docked", showInFullscreen: false }).kind).toBe("docked");
+        const offOnLive = { where: "off-on-live", showInFullscreen: false } as const;
+        expect(decidePlacement(pages["replay-1370"], offOnLive).kind).toBe("hidden");
+        expect(decidePlacement(pages["watch-1370"], offOnLive).kind).toBe("rail");
+    });
+
+    it("waits, hidden, until the video column has a size", () => {
+        const empty = { ...pages["watch-1370"], primary: null };
+        expect(decidePlacement(empty).kind).toBe("hidden");
+    });
+
+    it("rejects a side column that is too wide, pinned, or over the player", () => {
+        const base = pages["watch-1370"];
+        const secondary = base.secondary as BoxSnapshot;
+
+        for (const changed of [
+            { ...secondary, width: 912, right: secondary.left + 912 },
+            { ...secondary, position: "fixed" },
+            { ...secondary, left: 16, right: 401, top: 56 },
+        ]) {
+            expect(decidePlacement({ ...base, secondary: changed }).kind).toBe("docked");
+        }
     });
 });
 
-describe("isInFlowPosition", () => {
-    it("only allows static/relative", () => {
-        expect(isInFlowPosition("static")).toBe(true);
-        expect(isInFlowPosition("relative")).toBe(true);
-        expect(isInFlowPosition("fixed")).toBe(false);
-        expect(isInFlowPosition("absolute")).toBe(false);
+describe("insertHarmedPage", () => {
+    it("notices the video column being squeezed by the panel", () => {
+        const before = pages["replay-theater-1826"];
+        const primary = before.primary as BoxSnapshot;
+        // Measured with the panel inside the chat's container in theater mode: the video column shrank to 16px.
+        const after = { ...before, primary: { ...primary, width: 16, right: primary.left + 16 } };
+
+        expect(insertHarmedPage(before, after)).toBe("the panel moved #primary");
+        expect(insertHarmedPage(before, before)).toBeNull();
+    });
+
+    it("notices related videos pushed onto the video column", () => {
+        const before = pages["watch-1370"];
+        const related = before.related as BoxSnapshot;
+        const after = { ...before, related: { ...related, left: 16, right: 385 } };
+
+        expect(insertHarmedPage(before, after)).toBe("the related videos ended up on the video column");
+    });
+
+    it("does not count touching edges as overlap", () => {
+        const a = { left: 0, right: 100, top: 0, bottom: 100, width: 100, height: 100 };
+        expect(rectsOverlapSubstantially(a, { ...a, left: 100, right: 200 })).toBe(false);
     });
 });
 
-describe("rectsOverlapSubstantially / full-bleed", () => {
-    it("detects player coverage", () => {
-        const player = rect(0, 56, 960, 540);
-        const over = rect(0, 56, 960, 200);
-        const rail = rect(980, 56, 400, 800);
+describe("panel target", () => {
+    it("treats /live/<id> as a watch page", () => {
+        expect(pageKindFor("/live/abc123")).toBe("watch");
+        expect(resolvePanelTarget("https://www.youtube.com/live/abc123?feature=share", null)).toEqual({
+            kind: "video",
+            videoId: "abc123",
+        });
+    });
 
-        expect(rectsOverlapSubstantially(over, player)).toBe(true);
-        expect(rectsOverlapSubstantially(rail, player)).toBe(false);
-        expect(isFullBleedOverPlayer(over, player)).toBe(true);
-        expect(isFullBleedOverPlayer(rail, player)).toBe(false);
+    it("leaves embeds and the home page alone", () => {
+        expect(resolvePanelTarget("https://www.youtube.com/embed/abc123", null)).toBeNull();
+        expect(resolvePanelTarget("https://www.youtube.com/", null)).toBeNull();
     });
 });
 
-describe("isUsableRailStyle", () => {
-    const visible = { display: "block", visibility: "visible" };
-
-    it("accepts a normal painted rail", () => {
-        expect(isUsableRailStyle(visible, rect(1376, 68, 528, 900))).toBe(true);
-    });
-
-    it("rejects the rail YouTube hides on narrow layouts", () => {
-        // Below ~1000px #secondary becomes display:none. The panel is its
-        // child, so it inherited the hidden box and vanished at 0×0 rather
-        // than falling back to the fixed host.
-        expect(isUsableRailStyle({ display: "none", visibility: "visible" }, rect(0, 0, 0, 0))).toBe(false);
-        expect(isUsableRailStyle({ display: "block", visibility: "hidden" }, rect(1376, 68, 528, 900))).toBe(false);
-    });
-
-    it("rejects a hairline rail too narrow to hold the panel", () => {
-        expect(isUsableRailStyle(visible, rect(1376, 68, 40, 900))).toBe(false);
+describe("parsePlacementPreferences", () => {
+    it("falls back to the defaults for anything unknown", () => {
+        expect(parsePlacementPreferences({ where: "nonsense" })).toEqual({ where: "auto", showInFullscreen: false });
+        expect(parsePlacementPreferences({ where: "docked", showInFullscreen: true })).toEqual({
+            where: "docked",
+            showInFullscreen: true,
+        });
     });
 });
-
-describe("shouldRecoverInline", () => {
-    const base = { placement: "fixed", slotAvailable: true, attempts: 0, maxAttempts: 3 } as const;
-
-    it("re-attempts inline once the rail becomes usable again", () => {
-        // The bug this pins: the fixed fallback had no watcher, so a panel that
-        // retreated during a theater toggle floated over the rail until the
-        // next navigation even after the rail was healthy.
-        expect(shouldRecoverInline(base)).toBe(true);
-    });
-
-    it("leaves a healthy inline panel alone", () => {
-        expect(shouldRecoverInline({ ...base, placement: "inline" })).toBe(false);
-    });
-
-    it("waits while the rail is still unusable", () => {
-        expect(shouldRecoverInline({ ...base, slotAvailable: false })).toBe(false);
-    });
-
-    it("stops once the attempt budget is spent, so a failing slot cannot remount forever", () => {
-        expect(shouldRecoverInline({ ...base, attempts: 2 })).toBe(true);
-        expect(shouldRecoverInline({ ...base, attempts: 3 })).toBe(false);
-        expect(shouldRecoverInline({ ...base, attempts: 9 })).toBe(false);
-    });
-});
-
-function rect(left: number, top: number, width: number, height: number) {
-    return { left, top, width, height, right: left + width, bottom: top + height };
-}

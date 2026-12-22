@@ -1,16 +1,21 @@
 import { mountSidePanel, unmountSidePanel } from "@ext/content-script-mount";
 import {
-    isFullBleedOverPlayer,
-    isInFlowPosition,
-    isUsableLiveChatStyle,
-    isUsableRailStyle,
+    type BoxSnapshot,
+    DEFAULT_PLACEMENT_PREFERENCES,
+    type Decision,
+    decidePlacement,
+    insertHarmedPage,
+    type PageLayout,
+    type PlacementKind,
+    type PlacementPreferences,
     rectsOverlapSubstantially,
-    shouldRecoverInline,
 } from "@ext/placement";
+import { setPageNotice, setPanelPlacement } from "@ext/placement-store";
 import { type ChapterTicksHandle, mountChapterTicks } from "@ext/player-chapters";
 import { findPlayerVideo, seekPlayerTo } from "@ext/player-control";
 import type { PlayerChaptersMessage, PlayerTimeMessage } from "@ext/shared/messages";
-import type { PanelTarget } from "@ext/side-panel/target";
+import { getPlacementPreferences, PLACEMENT_STORAGE_KEY } from "@ext/shared/storage";
+import { type PanelTarget, pageKindFor, resolvePanelTarget } from "@ext/side-panel/target";
 import { logger } from "@genesiscz/utils/logger/client";
 
 declare global {
@@ -33,134 +38,83 @@ if (typeof window !== "undefined" && window.__genesisYtCleanup) {
 }
 
 const hostId = "genesis-yt-side-panel";
-type Placement = "inline" | "fixed";
-
-function isChannelPath(pathname: string): boolean {
-    return /^\/(@[^/]+|channel\/[^/]+|c\/[^/]+)/.test(pathname);
-}
-
-function getChannelHandle(pathname: string): string | null {
-    const fromPath = pathname.match(/^\/(@[^/?#]+)/);
-    if (fromPath) {
-        return decodeURIComponent(fromPath[1]);
-    }
-
-    // /channel/<id> and /c/<name> don't carry the @handle; YouTube's canonical
-    // link points at the @handle URL, so recover it from there when present.
-    const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute("href");
-    const fromCanonical = canonical?.match(/youtube\.com\/(@[^/?#]+)/);
-    return fromCanonical ? decodeURIComponent(fromCanonical[1]) : null;
-}
 
 function getPanelTarget(): PanelTarget | null {
-    const url = new URL(location.href);
-
-    if (url.pathname === "/watch") {
-        const videoId = url.searchParams.get("v");
-        return videoId ? { kind: "video", videoId } : null;
-    }
-
-    const shorts = url.pathname.match(/^\/shorts\/([^/?#]+)/);
-    if (shorts) {
-        return { kind: "video", videoId: decodeURIComponent(shorts[1]) };
-    }
-
-    if (url.pathname === "/playlist") {
-        const listId = url.searchParams.get("list");
-        return listId ? { kind: "playlist", listId } : null;
-    }
-
-    if (isChannelPath(url.pathname)) {
-        return { kind: "channel", handle: getChannelHandle(url.pathname) };
-    }
-
-    return null;
+    const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute("href") ?? null;
+    return resolvePanelTarget(location.href, canonical);
 }
 
-function findWatchSecondaryColumn(): HTMLElement | null {
-    // On a watch page, ytd-watch-flexy renders #primary + #secondary siblings;
-    // #secondary is the related-videos rail. Injecting there makes the panel
-    // flow with the page instead of covering the video.
-    return document.querySelector<HTMLElement>("ytd-watch-flexy #secondary");
+// --- Measuring the page ---
+
+function watchElement<T extends Element = HTMLElement>(selector: string): T | null {
+    return document.querySelector<T>(`ytd-watch-flexy ${selector}`);
 }
 
-function isInFlowRail(el: HTMLElement): boolean {
-    // #secondary is normally an in-flow right column (computed position static
-    // or relative). On playlist + live-chat watch layouts YouTube switches it
-    // to position: fixed and pins it to the LEFT (measured x=0, near-full
-    // width), so inserting our panel as its child paints it over the video.
-    // Only flow inline when #secondary is a normal in-flow rail; otherwise the
-    // caller uses the fixed host fallback, which pins us to the right clear of
-    // the player. It must also be painted — below ~1000px YouTube hides the
-    // rail outright, which used to take the panel down with it.
+function snapshot(el: Element | null): BoxSnapshot | null {
+    if (!el) {
+        return null;
+    }
+
+    const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    return isInFlowPosition(style.position) && isUsableRailStyle(style, el.getBoundingClientRect());
+
+    return {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        position: style.position,
+        visible: style.display !== "none" && style.visibility !== "hidden",
+    };
 }
 
-function findLiveChatFrame(): HTMLElement | null {
-    // Livestreams / premieres (incl. playlist + chat layouts) render a
-    // ytd-live-chat-frame. The user wants the panel stacked directly ABOVE the
-    // chat, in its column — inserting the host as the chat's previous sibling
-    // does exactly that regardless of which container YouTube parked the chat
-    // in.
-    return document.querySelector<HTMLElement>("ytd-live-chat-frame");
+/** The ONE place that reads the page for the placement engine; `decidePlacement` gets nothing else. */
+function measurePageLayout(): PageLayout {
+    const flexy = document.querySelector("ytd-watch-flexy");
+    const secondary = watchElement("#secondary");
+    const chat = watchElement("ytd-live-chat-frame");
+    const chatContainer = watchElement("#chat-container");
+    const chatBox = snapshot(chat);
+    const liveBadge = document.querySelector("#movie_player .ytp-time-display.ytp-live") !== null;
+    const chatPresent = flexy?.getAttributeNames().some((name) => name.startsWith("live-chat-present")) ?? false;
+
+    return {
+        page: pageKindFor(location.pathname),
+        fullscreen: document.fullscreenElement !== null || (flexy?.hasAttribute("fullscreen") ?? false),
+        theater: flexy?.hasAttribute("theater") ?? false,
+        miniplayer:
+            document.querySelector("ytd-app")?.hasAttribute("miniplayer-is-active") === true ||
+            document.querySelector("ytd-miniplayer[active]") !== null,
+        live: liveBadge || chatPresent || Boolean(chatBox?.visible && chatBox.height >= 80),
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        player: snapshot(document.querySelector("#movie_player") ?? document.querySelector("ytd-player")),
+        primary: snapshot(watchElement("#primary")),
+        secondary: snapshot(secondary),
+        related: snapshot(watchElement("#related")),
+        chat: chatBox,
+        chatContainer: snapshot(chatContainer),
+        playlist: snapshot(watchElement("ytd-playlist-panel-renderer#playlist")),
+        chatInRail: chatContainer !== null && (secondary?.contains(chatContainer) ?? false),
+    };
 }
 
-function isUsableLiveChat(el: HTMLElement): boolean {
-    if (!el.isConnected) {
-        return false;
+function lockedVideoNotice(): string | null {
+    const paywall = document.querySelector<HTMLElement>("#movie_player .html5-ypc-module");
+
+    if (paywall && paywall.getBoundingClientRect().width > 0) {
+        return "YouTube locks this video (members only or paid), so there may be no captions, summary or answers.";
     }
 
-    const style = getComputedStyle(el);
-    return isUsableLiveChatStyle({ display: style.display, visibility: style.visibility }, el.getBoundingClientRect());
+    const blocked = watchElement("yt-playability-error-supported-renderers:not([hidden])");
+
+    return blocked && blocked.getBoundingClientRect().width > 0
+        ? "YouTube does not play this video here (sign-in or age check), so there may be no captions or summary."
+        : null;
 }
 
-function findPlayerEl(): HTMLElement | null {
-    return document.querySelector<HTMLElement>("#movie_player") ?? document.querySelector<HTMLElement>("ytd-player");
-}
-
-function coversPlayer(host: HTMLElement): boolean {
-    // Safety net for responsive edge cases: whatever container we picked, if
-    // the panel actually landed on top of the video we retreat to the fixed
-    // right-side host instead. getBoundingClientRect forces a sync reflow so
-    // the measurement is accurate right after insertion.
-    const player = findPlayerEl();
-
-    if (!player) {
-        return false;
-    }
-
-    const h = host.getBoundingClientRect();
-    const p = player.getBoundingClientRect();
-    return rectsOverlapSubstantially(h, p) || isFullBleedOverPlayer(h, p);
-}
-
-function secondaryOverlapsPlayer(secondary: HTMLElement): boolean {
-    const player = findPlayerEl();
-
-    if (!player) {
-        return false;
-    }
-
-    return rectsOverlapSubstantially(secondary.getBoundingClientRect(), player.getBoundingClientRect());
-}
-
-function tryInlinePlacement(host: HTMLElement, insert: () => void): boolean {
-    applyInlineStyles(host);
-    insert();
-
-    if (coversPlayer(host)) {
-        host.remove();
-        return false;
-    }
-
-    return true;
-}
-
-const HEIGHT_ANIMATION = [
-    "interpolate-size: allow-keywords",
-    "transition: height 400ms cubic-bezier(0.4, 0, 0.2, 1)",
-].join("; ");
+// --- Placing the panel ---
 
 function shieldKeyboardEvents(host: HTMLElement): void {
     // YouTube's document-level hotkeys (space = pause, m = mute, …) fire even
@@ -177,271 +131,286 @@ function shieldKeyboardEvents(host: HTMLElement): void {
     }
 }
 
-function applyInlineStyles(host: HTMLElement): void {
-    // Auto-height: panel matches its content, growing smoothly when tab data
-    // loads. Capped by max-height (viewport-relative) with overflow-y inside
-    // the panel itself. `interpolate-size` + transition are set on the host
-    // element itself so height:auto → height:auto changes animate.
-    host.style.cssText = [
+const HEIGHT_ANIMATION = [
+    "interpolate-size: allow-keywords",
+    "transition: height 400ms cubic-bezier(0.4, 0, 0.2, 1)",
+].join("; ");
+
+function inlineStyles(width: number): string {
+    return [
         "display: block",
+        // The panel never widens its column: no min-content of its own reaches the column, and it is capped
+        // at the width the column had before the panel went in.
         "width: 100%",
+        "min-width: 0",
+        `max-width: ${Math.round(width)}px`,
+        "contain: inline-size",
         "position: relative",
         "margin-bottom: 16px",
-        // When placed above the live chat, the parent is a flex column — without
-        // this the host inherits flex-shrink:1 and gets squeezed into the
-        // leftover space, clipping its own content. Pin natural height so it
-        // takes its content size and pushes the chat down. No effect in a
-        // non-flex rail parent.
+        // In a flex column the host would inherit flex-shrink:1 and clip its own content.
         "flex: 0 0 auto",
         "height: auto",
-        // min-height lives in side-panel.css (:host) so collapsing can drop it.
-        // Cap well below the viewport so recommendations stay visible; the
-        // panel body scrolls inside. `overflow: hidden` so content can never
-        // paint past the cap over the rail below.
+        // Cap well below the viewport so recommendations stay visible; the panel body scrolls inside.
         "max-height: min(60vh, 640px)",
         "overflow: hidden",
-        // Above the covered rail content — YouTube's chip-scroller arrows and
-        // video-item ⋮ menu buttons create positioned boxes that otherwise
-        // paint through the panel (they live in later siblings). YT's real
-        // popups mount in a body-level container far above this, unaffected.
+        // Above the covered rail content — YouTube's chip-scroller arrows and video-item menus
+        // create positioned boxes that otherwise paint through the panel.
         "z-index: 2000",
         HEIGHT_ANIMATION,
     ].join("; ");
 }
 
-function applyFixedStyles(host: HTMLElement): void {
-    host.style.cssText = [
-        "position: fixed",
-        "right: 16px",
-        "top: 72px",
-        "width: 400px",
-        "height: auto",
-        // min-height lives in side-panel.css (:host) so collapsing can drop it.
-        "max-height: min(calc(100vh - 96px), 900px)",
-        "z-index: 2147483647",
-        "pointer-events: auto",
-        HEIGHT_ANIMATION,
-    ].join("; ");
+// The docked tab and drawer are fixed boxes inside the shadow root; the host itself takes no room.
+const DOCKED_STYLES = "display: block; position: fixed; top: 0; right: 0; width: 0; height: 0; z-index: 2147483647";
+const HIDDEN_STYLES = "display: none";
+
+let host: HTMLElement | null = null;
+let target: PanelTarget | null = null;
+let preferences: PlacementPreferences = DEFAULT_PLACEMENT_PREFERENCES;
+/** Layouts where an inline insert harmed the page: those stay docked until the next navigation. */
+const rejected = new Map<string, string>();
+let frame: number | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let attributeObserver: MutationObserver | null = null;
+let treeObserver: MutationObserver | null = null;
+let observed: Element[] = [];
+
+function createHost(): HTMLElement {
+    document.getElementById(hostId)?.remove();
+    const created = document.createElement("div");
+    created.id = hostId;
+    created.style.cssText = HIDDEN_STYLES;
+    shieldKeyboardEvents(created);
+    document.body.appendChild(created);
+    return created;
 }
 
-function attachHost(target: PanelTarget): { host: HTMLElement; placement: Placement } {
-    const existing = document.getElementById(hostId);
-    if (existing) {
-        existing.remove();
+function setStyles(element: HTMLElement, styles: string): void {
+    // Writing an unchanged style still counts as a mutation, which would schedule another evaluation forever.
+    if (element.dataset.styles !== styles) {
+        element.dataset.styles = styles;
+        element.style.cssText = styles;
     }
-
-    const host = document.createElement("div");
-    host.id = hostId;
-    shieldKeyboardEvents(host);
-
-    if (target.kind === "video" && location.pathname === "/watch") {
-        // Prefer sitting directly above a *usable* live chat (ignore ghost frames).
-        const chat = findLiveChatFrame();
-        if (chat?.parentElement && isUsableLiveChat(chat)) {
-            const parent = chat.parentElement;
-            if (tryInlinePlacement(host, () => parent.insertBefore(host, chat))) {
-                return { host, placement: "inline" };
-            }
-        }
-
-        // Otherwise flow at the top of the related-videos rail, but only when
-        // #secondary is a normal in-flow column that doesn't overlap the player.
-        const secondary = findWatchSecondaryColumn();
-        if (secondary && isInFlowRail(secondary) && !secondaryOverlapsPlayer(secondary)) {
-            if (tryInlinePlacement(host, () => secondary.insertBefore(host, secondary.firstChild))) {
-                return { host, placement: "inline" };
-            }
-        }
-    }
-
-    applyFixedStyles(host);
-    document.body.appendChild(host);
-    return { host, placement: "fixed" };
 }
 
-let layoutWatchTimer: number | null = null;
-let layoutResizeObserver: ResizeObserver | null = null;
-let layoutMutationObserver: MutationObserver | null = null;
-/** Bounds fixed→inline recovery so a slot that keeps failing can't remount forever. */
-const MAX_INLINE_RECOVERY_ATTEMPTS = 3;
-let inlineRecoveryAttempts = 0;
+/** Moving or hiding a node resets the scroll places inside it, so they are kept across it. */
+function keepingScroll(element: HTMLElement, change: () => void): void {
+    const scrolled = [...(element.shadowRoot?.querySelectorAll<HTMLElement>("*") ?? [])]
+        .filter((node) => node.scrollTop > 0)
+        .map((node) => ({ node, top: node.scrollTop }));
+    change();
 
-function stopLayoutWatch(): void {
-    if (layoutWatchTimer !== null) {
-        window.clearTimeout(layoutWatchTimer);
-        layoutWatchTimer = null;
+    for (const { node, top } of scrolled) {
+        node.scrollTop = top;
     }
-
-    layoutResizeObserver?.disconnect();
-    layoutResizeObserver = null;
-    layoutMutationObserver?.disconnect();
-    layoutMutationObserver = null;
 }
 
-function inlinePlacementStillValid(host: HTMLElement): boolean {
-    if (coversPlayer(host)) {
-        return false;
+function slotFor(kind: PlacementKind): { parent: Element; before: Node | null; placed: boolean } | null {
+    if (!host) {
+        return null;
     }
 
-    const chat = findLiveChatFrame();
-    if (chat && host.parentElement === chat.parentElement && !isUsableLiveChat(chat)) {
-        return false;
+    if (kind === "rail") {
+        const rail = watchElement("#secondary");
+        return rail ? { parent: rail, before: rail.firstChild, placed: host.parentElement === rail } : null;
     }
 
-    const secondary = findWatchSecondaryColumn();
-    if (secondary?.contains(host) && (!isInFlowRail(secondary) || secondaryOverlapsPlayer(secondary))) {
-        return false;
+    const chatContainer = watchElement("#chat-container");
+    const parent = chatContainer?.parentElement;
+
+    if (!chatContainer || !parent) {
+        return null;
     }
 
-    return true;
+    const placed =
+        host.parentElement === parent &&
+        (host.compareDocumentPosition(chatContainer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    return { parent, before: chatContainer, placed };
 }
 
-/** Mirrors attachHost's inline conditions, but measures only — never inserts. */
-function inlineSlotAvailable(): boolean {
-    if (location.pathname !== "/watch") {
-        return false;
-    }
-
-    const chat = findLiveChatFrame();
-    if (chat?.parentElement && isUsableLiveChat(chat)) {
-        return true;
-    }
-
-    const secondary = findWatchSecondaryColumn();
-    return secondary !== null && isInFlowRail(secondary) && !secondaryOverlapsPlayer(secondary);
+function layoutKey(kind: PlacementKind, layout: PageLayout): string {
+    const rail = layout.secondary;
+    return [kind, layout.viewport.width, layout.viewport.height, layout.theater, rail?.left, rail?.width].join("|");
 }
 
-function startLayoutWatch(host: HTMLElement, placement: Placement): void {
-    stopLayoutWatch();
+function dock(element: HTMLElement): void {
+    element.dataset.placement = "docked";
+    if (element.parentElement !== document.body) {
+        keepingScroll(element, () => document.body.appendChild(element));
+    }
 
-    if (location.pathname !== "/watch") {
+    setStyles(element, DOCKED_STYLES);
+    setPanelPlacement("docked");
+}
+
+function apply(decision: Decision, before: PageLayout): void {
+    const element = host;
+
+    if (!element) {
         return;
     }
 
-    const recheck = (): void => {
-        if (layoutWatchTimer !== null) {
-            return;
-        }
+    element.dataset.reason = decision.reason;
+    element.dataset.placement = decision.kind;
 
-        layoutWatchTimer = window.setTimeout(() => {
-            layoutWatchTimer = null;
-            const liveHost = document.getElementById(hostId);
-
-            if (!liveHost || liveHost !== host) {
-                return;
-            }
-
-            if (placement === "inline") {
-                if (!inlinePlacementStillValid(liveHost)) {
-                    ensureSidePanel();
-                }
-
-                return;
-            }
-
-            // The fixed fallback used to be terminal: whatever made the rail
-            // unusable (theater mode, a mid-navigation reflow, a resize) kept
-            // the panel floating over the rail until the next navigation, even
-            // once the rail was healthy again. Watch that direction too.
-            const recover = shouldRecoverInline({
-                placement,
-                slotAvailable: inlineSlotAvailable(),
-                attempts: inlineRecoveryAttempts,
-                maxAttempts: MAX_INLINE_RECOVERY_ATTEMPTS,
-            });
-
-            if (recover) {
-                inlineRecoveryAttempts += 1;
-                ensureSidePanel();
-            }
-        }, 200);
-    };
-
-    const player = findPlayerEl();
-    if (player && typeof ResizeObserver !== "undefined") {
-        layoutResizeObserver = new ResizeObserver(recheck);
-        layoutResizeObserver.observe(player);
+    if (decision.kind === "hidden") {
+        // Hidden, never unmounted: a half-written question, the tab and the scroll place are still there after.
+        keepingScroll(element, () => setStyles(element, HIDDEN_STYLES));
+        setPanelPlacement("hidden");
+        return;
     }
 
-    const flexy = document.querySelector("ytd-watch-flexy") ?? document.body;
-    layoutMutationObserver = new MutationObserver(recheck);
-    layoutMutationObserver.observe(flexy, { childList: true, subtree: true, attributes: true });
+    const key = layoutKey(decision.kind, before);
+    const slot = decision.kind === "docked" || rejected.has(key) ? null : slotFor(decision.kind);
+
+    if (!slot) {
+        element.dataset.reason = rejected.get(key) ?? decision.reason;
+        dock(element);
+        return;
+    }
+
+    keepingScroll(element, () => {
+        if (!slot.placed) {
+            slot.parent.insertBefore(element, slot.before);
+        }
+
+        setStyles(element, inlineStyles(decision.width ?? before.secondary?.width ?? 0));
+    });
+    setPanelPlacement(decision.kind);
+
+    const after = measurePageLayout();
+    const harm = slot.placed
+        ? after.related && after.primary && rectsOverlapSubstantially(after.related, after.primary)
+            ? "the related videos ended up on the video column"
+            : null
+        : insertHarmedPage(before, after);
+
+    if (harm) {
+        logger.debug({ harm, key }, "panel placement taken back");
+        rejected.set(key, harm);
+        element.dataset.reason = harm;
+        dock(element);
+    }
 }
 
+function evaluate(): void {
+    frame = null;
+
+    if (!host || !target) {
+        return;
+    }
+
+    watchPage();
+    setPageNotice(lockedVideoNotice());
+    const layout = measurePageLayout();
+    apply(decidePlacement(layout, preferences), layout);
+}
+
+/** Once per frame at most, however many observers fire. */
+function scheduleEvaluate(): void {
+    if (frame === null) {
+        frame = window.requestAnimationFrame(evaluate);
+    }
+}
+
+function observedElements(): Element[] {
+    return [
+        document.querySelector("ytd-app"),
+        document.querySelector("ytd-watch-flexy"),
+        document.querySelector("#movie_player"),
+        watchElement("#primary"),
+        watchElement("#secondary"),
+        watchElement("#chat-container"),
+        watchElement("ytd-live-chat-frame"),
+    ].filter((element): element is Element => element !== null);
+}
+
+/** Observes what exists now; called again on each evaluation because YouTube builds its page late. */
+function watchPage(): void {
+    const elements = observedElements();
+
+    if (elements.length === observed.length && elements.every((element, index) => element === observed[index])) {
+        return;
+    }
+
+    stopWatchingPage();
+    observed = elements;
+    resizeObserver = new ResizeObserver(scheduleEvaluate);
+    attributeObserver = new MutationObserver(scheduleEvaluate);
+    treeObserver = new MutationObserver(scheduleEvaluate);
+    const flexy = document.querySelector("ytd-watch-flexy");
+
+    for (const element of elements) {
+        resizeObserver.observe(element);
+        attributeObserver.observe(element, { attributes: true });
+    }
+
+    // Before the watch page exists, the whole body is watched for it; after that only its own subtree.
+    treeObserver.observe(flexy ?? document.body, { childList: true, subtree: true });
+}
+
+function stopWatchingPage(): void {
+    resizeObserver?.disconnect();
+    attributeObserver?.disconnect();
+    treeObserver?.disconnect();
+    resizeObserver = null;
+    attributeObserver = null;
+    treeObserver = null;
+    observed = [];
+}
+
+/** A new page or video: the panel stays mounted and only its target changes. */
 function ensureSidePanel(): void {
-    const target = getPanelTarget();
+    target = getPanelTarget();
+    rejected.clear();
 
     if (!target) {
         removeSidePanel();
         return;
     }
 
-    const { host, placement } = attachHost(target);
+    host ??= createHost();
 
-    // Landing inline is the goal state — give any later fallback a fresh
-    // recovery budget instead of spending the page's one allowance forever.
-    if (placement === "inline") {
-        inlineRecoveryAttempts = 0;
+    if (!host.isConnected) {
+        document.body.appendChild(host);
     }
 
-    const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    mountSidePanel(shadow, target, placement);
-    startLayoutWatch(host, placement);
+    mountSidePanel(host.shadowRoot ?? host.attachShadow({ mode: "open" }), target);
+    scheduleEvaluate();
 }
 
 function removeSidePanel(): void {
-    stopLayoutWatch();
-    const host = document.getElementById(hostId);
+    stopWatchingPage();
+
+    if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+    }
+
     if (!host) {
         return;
     }
 
     unmountSidePanel(host.shadowRoot);
     host.remove();
+    host = null;
 }
 
-let mountRetryTimer: number | null = null;
+function onNavigate(): void {
+    ensureSidePanel();
+    ensureChapterTicks();
+}
 
-function scheduleMount(): void {
-    // #secondary is populated asynchronously on watch nav; retry until it
-    // exists, otherwise the fixed fallback kicks in after the attempt cap.
-    // A single tracked timer is cancelled on every reschedule/cleanup so
-    // overlapping navigations can't run competing retry chains, and
-    // ensureSidePanel() only re-runs (recreating the host + resetting React
-    // state) on the first attempt or once the inline target is available.
-    if (mountRetryTimer !== null) {
-        window.clearTimeout(mountRetryTimer);
-        mountRetryTimer = null;
+async function loadPreferences(): Promise<void> {
+    preferences = await getPlacementPreferences();
+    scheduleEvaluate();
+}
+
+function onStorageChange(changes: Record<string, chrome.storage.StorageChange>): void {
+    if (PLACEMENT_STORAGE_KEY in changes) {
+        rejected.clear();
+        void loadPreferences();
     }
-
-    // Fresh recovery budget per navigation. Without this the counter only ever
-    // reset on a successful inline mount, so a few pages that legitimately fell
-    // back (narrow window, hidden rail) permanently exhausted it — every later
-    // video then stayed on the fixed overlay even with a perfectly good rail.
-    inlineRecoveryAttempts = 0;
-
-    let attempts = 0;
-    const tryMount = (): void => {
-        const target = getPanelTarget();
-        const secondaryReady =
-            target?.kind === "video" && location.pathname === "/watch" && findWatchSecondaryColumn() !== null;
-
-        if (attempts === 0 || secondaryReady) {
-            ensureSidePanel();
-        }
-
-        ensureChapterTicks();
-        attempts += 1;
-        const stillWaiting =
-            target?.kind === "video" && location.pathname === "/watch" && !secondaryReady && attempts < 20;
-
-        if (stillWaiting) {
-            mountRetryTimer = window.setTimeout(tryMount, 250);
-        } else {
-            mountRetryTimer = null;
-        }
-    };
-    tryMount();
 }
 
 // --- Chapter ticks on the player progress bar (page DOM, gt-chapter- styles) ---
@@ -574,20 +543,20 @@ const playerTimeInterval = window.setInterval(() => {
     window.postMessage(message, "https://www.youtube.com");
 }, 1000);
 
-scheduleMount();
-window.addEventListener("yt-navigate-finish", scheduleMount);
-window.addEventListener("popstate", scheduleMount);
+chrome.storage.onChanged.addListener(onStorageChange);
+window.addEventListener("yt-navigate-finish", onNavigate);
+window.addEventListener("popstate", onNavigate);
+window.addEventListener("resize", scheduleEvaluate);
+document.addEventListener("fullscreenchange", scheduleEvaluate);
+void loadPreferences().finally(onNavigate);
 
 window.__genesisYtCleanup = () => {
-    if (mountRetryTimer !== null) {
-        window.clearTimeout(mountRetryTimer);
-        mountRetryTimer = null;
-    }
-
-    stopLayoutWatch();
     removeSidePanel();
-    window.removeEventListener("yt-navigate-finish", scheduleMount);
-    window.removeEventListener("popstate", scheduleMount);
+    chrome.storage.onChanged.removeListener(onStorageChange);
+    window.removeEventListener("yt-navigate-finish", onNavigate);
+    window.removeEventListener("popstate", onNavigate);
+    window.removeEventListener("resize", scheduleEvaluate);
+    document.removeEventListener("fullscreenchange", scheduleEvaluate);
     window.removeEventListener("message", onChaptersMessage);
     window.clearInterval(playerTimeInterval);
 

@@ -51,6 +51,7 @@ import type { ExtensionConfig } from "@ext/shared/types";
 
 export type ExtensionRequest =
     | { type: "config:get" }
+    | { type: "api:health" }
     | { type: "config:set"; apiBaseUrl: string; serviceKey?: string }
     | { type: "api:listChannels" }
     | { type: "api:ensureChannel"; handle: ChannelHandle }
@@ -186,6 +187,7 @@ export interface PlayerTimeMessage {
 
 export interface ExtensionApiMap {
     "config:get": ExtensionConfig;
+    "api:health": unknown;
     "config:set": ExtensionConfig;
     "api:listChannels": { channels: Channel[] };
     "api:ensureChannel": ChannelEnsureResult;
