@@ -189,7 +189,7 @@ export function readStep(line: string): ScriptStep | undefined {
 
 const verb = String.raw`(?:double|right|cmd|shift|click|paste|menu|drag|type|key|scroll|point|expect|when|copy|show|window|open|confirm|look|done|answer|stop)\b`;
 const startsStep = new RegExp(`^${verb}`);
-const betweenSteps = new RegExp(String.raw`(?<=["\d])\s*(?=${verb})`, "g");
+const betweenSteps = new RegExp(String.raw`(?<=\S)\s*(?=${verb})`, "g");
 
 /**
  * One line, or the steps in it when the model forgot the line breaks and every part is a whole step. A model that
@@ -248,11 +248,12 @@ export class ScriptReader {
             return [];
         }
 
-        if (this.started && !startsStep.test(line) && !line.includes('"')) {
+        const lines = splitSteps(line);
+        const isStep = lines.some(({ step }) => step);
+        if (this.started && !isStep && !startsStep.test(line) && !line.includes('"')) {
             return [];
         }
-        const lines = splitSteps(line);
-        this.started ||= lines.some(({ step }) => step);
+        this.started ||= isStep;
         return lines;
     }
 }
