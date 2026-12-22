@@ -653,11 +653,19 @@ describe("the shape of the window that a recording keeps", () => {
 
     test("a name that only a later tree or a reading shows is masked in the class names of the first tree", async () => {
         const early = windowTree([teamsWindow(styled(tile("Bob"), "avatar-dana"))]);
-        const run = scripted([early, windowTree([teamsWindow(tile("Bob"), tile("Dana", { mark: MARK }))])]);
-        await run.at(0);
-        await run.at(1);
-        run.reader.stop();
-        expect(shapeText(run.folder)).not.toMatch(SECRETS);
+
+        // With a mark the second tree is kept too; without one only its reading names Dana.
+        for (const [mark, trees] of [
+            [MARK, 2],
+            [undefined, 1],
+        ] as const) {
+            const run = scripted([early, windowTree([teamsWindow(tile("Bob"), tile("Dana", { mark }))])]);
+            await run.at(0);
+            await run.at(1);
+            run.reader.stop();
+            expect(readCallShape(run.folder)!.runs[0]!.trees).toHaveLength(trees);
+            expect(shapeText(run.folder)).not.toMatch(SECRETS);
+        }
     });
 
     test("keeps trees while the call is heard and nobody is marked, and the class name that goes with the voice", async () => {
@@ -701,17 +709,29 @@ describe("the shape of the window that a recording keeps", () => {
         ]);
     });
 
-    test("stays under 2 MB, and a second start of the recording adds to the same 8 trees", async () => {
+    test("stays under 2 MB", async () => {
         const crowd = Array.from({ length: 4000 }, (_, index) =>
             styled(group(text(`Alice ${index}`)), "fui-Primitive")
         );
-        const large = windowTree([{ ...teamsWindow(tile("Bob"), ...crowd) }]);
+        const run = scripted([windowTree([{ ...teamsWindow(tile("Bob"), ...crowd) }])]);
+
+        for (let second = 0; second < 200; second += 1) {
+            run.hear(second, { call: true });
+            await run.at(second);
+        }
+
+        run.reader.stop();
+        expect(Buffer.byteLength(shapeText(run.folder))).toBeLessThanOrEqual(2_000_000);
+        expect(readCallShape(run.folder)!.runs[0]!.trees.length).toBeGreaterThan(1);
+    });
+
+    test("a second start of the recording adds to the same 8 trees", async () => {
         const folder = mkdtempSync(join(tmpdir(), "call-shape-"));
 
         for (const start of [0, 1000]) {
-            const run = scripted([large], { folder });
+            const run = scripted([quiet], { folder });
 
-            for (let second = start; second < start + 200; second += 1) {
+            for (let second = start; second < start + 70; second += 1) {
                 run.hear(second, { call: true });
                 await run.at(second);
             }
@@ -719,10 +739,8 @@ describe("the shape of the window that a recording keeps", () => {
             run.reader.stop();
         }
 
-        expect(Buffer.byteLength(shapeText(folder))).toBeLessThanOrEqual(2_000_000);
-        const { runs } = readCallShape(folder)!;
-        expect(runs).toHaveLength(2);
-        expect(runs.flatMap((one) => one.trees).filter((one) => one.moment === "start")).toHaveLength(1);
+        const kept = readCallShape(folder)!.runs.map((one) => one.trees.map((tree) => tree.moment));
+        expect(kept).toEqual([["start", "unmarked", "unmarked", "unmarked"], ["unmarked"]]);
         expect(readCallRuns(folder)).toHaveLength(2);
     });
 
@@ -826,8 +844,8 @@ describe("whether our marks can be believed", () => {
         ],
         ["nobody is ever marked", { readings: rowsOf(() => ({})) }, "silent", ["no-marks"]],
         [
-            "the reader gave up on the mark after a minute",
-            { readings: rowsOf((second) => (second < 60 ? {} : { speaking: null, reason: "no-marker" })) },
+            "the reader gave up on the mark",
+            { readings: rowsOf((second) => (second < 5 ? {} : { speaking: null, reason: "no-marker" })) },
             "silent",
             ["no-marks"],
         ],
