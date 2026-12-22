@@ -3592,6 +3592,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         } finally {
             measured.mockRestore();
             evidence.mockRestore();
+            rmSync(dirname(out), { recursive: true, force: true });
         }
     });
 
