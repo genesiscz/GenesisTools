@@ -754,12 +754,13 @@ Frames stay on this Mac and never go into an export. Once a day the watcher move
 meeting whose newest capture file (a frame, the frame list or an OCR line) is older than `capture.retentionDays` (365;
 a frame whose OCR is missing, failed or found no text keeps its picture for ever, because the picture is all there is
 of it)
-into the GenesisTools trash (`tools rm` rules, restorable with `tools rm restore <batch>`). The screen text
+into the GenesisTools trash (restorable for an hour with `tools rm restore <batch>`). The screen text
 (`ocr.jsonl`) and the frame list (`frames.jsonl`) stay, as the meeting record, its items and the recording block do. The
 recorded sound (`audio/`, `audio.jsonl`) goes only when `capture.audioRetentionDays` is set, that many days after its
 own newest file. The editor files made from the pictures (`recording.json`, `proxy.mp4`, `proxy.transcript.json`) go
-with them; opening the editor rewrites those files, so it never postpones a meeting's retention. The pass moves only
-what the `tools rm` rules allow without the owner's approval: the day log gets a warning for what stays, and
+with them; opening the editor rewrites those files, so it never postpones a meeting's retention. The setting is the
+owner's permission, so the pass asks nothing. A path that a `tools rm` rule keeps for a reason (git tracks it, a
+repository is inside) stays: the day log gets a warning, and
 `retention-last.json` beside the meetings counts it as `left` and says when the pass last ran. It
 never touches the meeting being recorded. When a source is linked, `record stop` stores its clock, so
 `screen --at` takes transcript times. A frame is taken only when the screen changes, so `screen --at` shows, per

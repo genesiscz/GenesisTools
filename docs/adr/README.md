@@ -187,6 +187,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0124 | [The microphone of a recording follows the call](0124-meetings-the-microphone-follows-the-call.md) | Accepted | 2026-12-22 | Headphones put on during a call were recorded by the Mac's microphone. The call app's device, never the first to open a Bluetooth one, both open at a change, one row for each microphone, a notice for a quiet one. |
 | 0125 | [The facts of a meeting name its voices and teach them](0125-meetings-witnesses-name-and-teach.md) | Accepted | 2026-12-22 | The call window, the mutes and the seats knew who spoke, and nearly every voice still asked with an empty library. One table of witnesses with measured shares, one setting |
 | 0126 | [A recording checks its own speaker marks, and keeps the shape of the call window](0126-meetings-our-call-marks-are-checked.md) | Accepted | 2026-12-22 | No real call had proved our reader, and a call app that changes its class names stops the marks without an error |
+| 0127 | [The retention setting of the meetings is the permission to delete](0127-meetings-the-retention-setting-is-the-permission-to-delete.md) | Accepted | 2026-12-22 | No rule of `tools rm` names the meetings store, so the daily pass asked nobody and kept every picture |
 
 ## Live computer use
 

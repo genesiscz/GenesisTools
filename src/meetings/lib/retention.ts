@@ -14,6 +14,7 @@ import {
     loadRmConfig,
     moveToTrash,
     planRemoval,
+    type RmPlanItem,
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
@@ -65,7 +66,7 @@ export interface PruneResult {
     plans: PrunePlan[];
     /** The trash batch the paths went into, or null when nothing moved. */
     batch: string | null;
-    /** The planned paths still on disk after the pass: the `tools rm` rules move them only with the owner's approval. */
+    /** The planned paths still on disk after the pass: something about them needs a look, such as git tracking them. */
     left: string[];
 }
 
@@ -229,13 +230,22 @@ function picturesWithText(folder: string, pictures: string[]): string[] {
     return [...pictures.filter((path) => path !== framesDir), ...read.map((name) => join(framesDir, name))];
 }
 
-/** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. A path the rules deny stays. */
+/**
+ * Whether the pass may move a path it planned. For a path in the meetings store no rule of `tools rm` says yes, so each
+ * one ends at the last rule, `default`: ask the owner. For these paths the owner answered already, with
+ * `capture.retentionDays` and `capture.audioRetentionDays`; without that answer no picture ever went. Every rule that
+ * found something (git tracks it, a repository is inside, only an administrator may move it) still keeps the path.
+ */
+function mayGo({ verdict }: RmPlanItem): boolean {
+    return verdict.kind === "allow" || (verdict.kind === "ask" && verdict.rule === "default" && !verdict.stayInPlace);
+}
+
+/** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. */
 export const trashWithRm: TrashPaths = (paths) => {
     const config = loadRmConfig();
     const caller = rmCallerFromRuntime();
     const ctx = defaultRuleContext(config, caller, process.cwd());
-    // Automatic retention moves only what the rules allow outright; a path that needs approval stays where it is.
-    const plan = planRemoval(paths, ctx).filter((item) => item.verdict.kind === "allow");
+    const plan = planRemoval(paths, ctx).filter(mayGo);
 
     if (plan.length === 0) {
         return null;
@@ -283,7 +293,7 @@ export function pruneCaptures(
     if (left.length > 0) {
         log.warn(
             { left: left.length, sample: left.slice(0, 3), meetings: plans.length, days: options.days },
-            `capture retention left paths in place: the ${toolCommand("rm")} rules move them only with the owner's approval (${toolCommand("rm", "-n")} <path> names the rule)`
+            `capture retention left paths in place: a ${toolCommand("rm")} rule keeps them (${toolCommand("rm", "-n")} <path> names it)`
         );
     }
 

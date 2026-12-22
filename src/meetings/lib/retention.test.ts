@@ -279,6 +279,39 @@ test("retention leaves approval-required tracked files untouched", () => {
     }
 });
 
+test("the daily pass moves a store path that no rule names, and keeps one that a rule asks about", () => {
+    const { target } = removal.planRemoval(
+        [import.meta.path],
+        removal.defaultRuleContext(removal.loadRmConfig(), removal.rmCallerFromRuntime(), process.cwd())
+    )[0]!;
+    const planned = (name: string, verdict: removal.RmPlanItem["verdict"]) => ({
+        target: { ...target, path: `/store/m1/${name}` },
+        verdict,
+    });
+    const plan = spyOn(removal, "planRemoval").mockReturnValue([
+        planned("frames", { kind: "ask", rule: "default", reason: "no rule allows it" }),
+        planned("recording.json", { kind: "allow", rule: "root", reason: "a trusted root" }),
+        planned("audio", { kind: "ask", rule: "git-tracked", reason: "tracked by git" }),
+        planned("cache", { kind: "ask", rule: "default", reason: "a live cache", stayInPlace: "a live cache" }),
+        planned("proxy.mp4", { kind: "deny", rule: "hard-deny", reason: "never" }),
+    ]);
+    const moved: string[] = [];
+    const move = spyOn(removal, "moveToTrash").mockImplementation((requests) => {
+        moved.push(...requests.map((request) => request.target.path));
+        return null;
+    });
+    const drain = spyOn(removal, "kickDrainer").mockImplementation(() => undefined);
+
+    try {
+        trashWithRm(["/store/m1"]);
+        expect(moved).toEqual(["/store/m1/frames", "/store/m1/recording.json"]);
+    } finally {
+        plan.mockRestore();
+        move.mockRestore();
+        drain.mockRestore();
+    }
+});
+
 describe("capture retention of frames without text", () => {
     test("a meeting past its retention keeps the picture of every frame that has no OCR text", () => {
         const store = fresh();
