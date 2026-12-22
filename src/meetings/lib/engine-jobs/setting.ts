@@ -241,7 +241,7 @@ const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
             "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
         choices: {
             teach: {
-                title: "Name voices, and know them in other meetings",
+                title: "Name voices, and remember them",
                 description:
                     "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it.",
             },
