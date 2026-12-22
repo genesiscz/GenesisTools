@@ -75,6 +75,7 @@ export async function auditionMusic(options: {
             `apad,atrim=duration=${seconds}[a${cut}]`
     );
     chains.push(`${cuts.map((_, cut) => `[a${cut}]`).join("")}concat=n=${cuts.length}:v=0:a=1[out]`);
+    const codec = await audioCodec(options.output);
     await publishAudio({
         output: options.output,
         overwrite: options.overwrite,
@@ -99,7 +100,7 @@ export async function auditionMusic(options: {
                 "+bitexact",
                 "-threads",
                 "1",
-                ...audioCodec(options.output),
+                ...codec,
                 temporary,
             ]);
         },

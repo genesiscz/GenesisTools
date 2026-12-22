@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import { probeMedia } from "./measure";
-import { publishAudio, runAudio } from "./process";
+import { aacCodec, publishAudio, runAudio } from "./process";
 import type { MixOptions, Placement } from "./types";
 
 const positive = z.number().finite().positive();
@@ -140,6 +140,7 @@ export async function mixMusic(input: MixOptions): Promise<{ output: string; pla
         musicSeconds: track.seconds,
         sourceHasAudio: movie.audio,
     });
+    const codec = await aacCodec();
     await publishAudio({
         output,
         overwrite: options.overwrite,
@@ -165,10 +166,7 @@ export async function mixMusic(input: MixOptions): Promise<{ output: string; pla
                 "0",
                 "-c:v",
                 "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
+                ...codec,
                 "-t",
                 decimal(movie.seconds),
                 "-fflags",

@@ -197,7 +197,8 @@ sound does not depend on their number. A synth render repeats sample for sample.
 limiter, a soft clipper and a look-ahead limiter bring the mix to the target, so a loud track is not refused for
 its crest factor. `--lufs` and `--peak` win over the score, and the range now ends at -6 LUFS. AAC lifts the
 peaks of limited audio. When an .m4a goes over the cap, the cap wins and the file ships a little under the
-target; the printed measurement is the truth. A .wav has no such lift.
+target; the printed measurement is the truth. With Apple's encoder, which a macOS FFmpeg has, that is about 1 dB on
+a loud track. FFmpeg's own encoder can lose 2.5 dB. A .wav has no such lift.
 
 A limited master is guarded, so a score cannot tear the bass of a speaker. A loudness meter hardly counts a sub
 note, so a mix with too much sub would be pushed into the limiter until the sub is a square wave. Three things

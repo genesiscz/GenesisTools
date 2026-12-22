@@ -9,7 +9,7 @@ import { fluidSynthArgs } from "./fluidsynth";
 import { loudness } from "./loudness";
 import { measureAudio, parseLoudness } from "./measure";
 import { encodeMidi } from "./midi";
-import { musicCheckpoint, publishAudio, runAudio, withMusicScratch } from "./process";
+import { aacCodec, musicCheckpoint, publishAudio, runAudio, withMusicScratch } from "./process";
 import { soundfontPaths, verifySoundfont } from "./soundfont";
 import { guardLows, limit, softClip } from "./space";
 import { mixScore, needsStems, readFloat, writeFloatWav } from "./stems";
@@ -49,7 +49,7 @@ class MasterMiss extends Error {
     }
 }
 
-export function audioCodec(output: string): string[] {
+export async function audioCodec(output: string): Promise<string[]> {
     const extension = extname(output).toLowerCase();
 
     if (extension === ".wav") {
@@ -57,7 +57,7 @@ export function audioCodec(output: string): string[] {
     }
 
     if (extension === ".m4a") {
-        return ["-f", "ipod", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
+        return ["-f", "ipod", ...(await aacCodec()), "-movflags", "+faststart"];
     }
 
     throw new Error("Music output must end in .wav or .m4a");
@@ -257,7 +257,7 @@ export async function renderScore(options: {
         throw new Error(`Target must be ${MIN_LUFS} to ${MAX_LUFS} LUFS and true-peak cap -12 to -0.5 dBTP`);
     }
 
-    const codec = audioCodec(options.output);
+    const codec = await audioCodec(options.output);
     const soundfont = resolve(options.soundfont ?? soundfontPaths().file);
     // A score that plays no SoundFont part needs neither the sample bank nor FluidSynth on this machine.
     const sampled = score.parts.some((part) => part.source.kind === "soundfont");
