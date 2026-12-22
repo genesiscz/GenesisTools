@@ -13,7 +13,12 @@ import {
     strongestRange,
     weakestFirst,
 } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import {
+    type DecisionActor,
+    isPersonActor,
+    type MeetingItem,
+    type MeetingRecord,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
     applyCorrections,
@@ -21,6 +26,7 @@ import {
     type CorrectionsApplied,
     guessMarker,
     heardLineAt,
+    isAnonymousSpeaker,
     isUnclearMarker,
     joinLine,
     type TranscriptCorrections,
@@ -30,13 +36,24 @@ import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcr
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
-import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
+import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import { contradictionOf } from "./engine/review/contradiction";
 import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
+import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
+
+/**
+ * The open questions whose lines the transcript shows as open. A question about a contradicted answer is none of them:
+ * its lines have a name, and nothing changes before somebody answers it.
+ */
+function doubtingQuestions(record: MeetingRecord) {
+    return openQuestions(record).filter((question) => !contradictionOf(question));
+}
 
 /**
  * The open questions as passages a transcript marks: a speaker question marks the label of the ranges it decides, a
@@ -59,7 +76,7 @@ function unclearPassages(
 ): UnclearPassage[] {
     const applied = opts.applied ?? (() => false);
     const people = (names: readonly string[]) => [...new Set(names.map(opts.name))];
-    const open = openQuestions(record);
+    const open = doubtingQuestions(record);
     const asked = new Set(open.flatMap((question) => question.decides));
     const confidenceOf = (item: MeetingItem) =>
         opts.fused && item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
@@ -115,13 +132,16 @@ function unclearPassages(
         if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
             return [];
         }
-        const guess =
+        const shownAs = item.speaker ? undefined : voiceFindingOf(item.evidence)?.shownAs;
+        const guess: UnclearPassage["guess"] =
             opts.guesses && item.speaker
                 ? {
                       name: opts.name(item.speaker),
                       confidence: item.confidence,
                   }
-                : undefined;
+                : opts.guesses && shownAs
+                  ? { name: shownAs }
+                  : undefined;
         return [
             ...(readings.get(item.id) ?? []).map((passage) => ({ ...passage, speaker: item.label })),
             {
@@ -174,6 +194,9 @@ function unclearPassages(
                               ...rangeAddress(item),
                               readings: people(question.choices),
                               asked: true,
+                              ...(opts.guesses && !item.speaker && voiceFindingOf(item.evidence)?.shownAs
+                                  ? { guess: { name: voiceFindingOf(item.evidence)!.shownAs! } }
+                                  : {}),
                               ...(opts.guesses && item.speaker
                                   ? {
                                         guess: {
@@ -206,7 +229,7 @@ function withConfidence(readings: string[], confidence: number | undefined): str
 /** The items an open speaker question decides: their lines wait for the answer, whatever their confidence. */
 export function questionOwnedItems(record: MeetingRecord): Set<string> {
     return new Set(
-        openQuestions(record)
+        doubtingQuestions(record)
             .filter((question) => question.about === "speaker")
             .flatMap((question) => question.decides)
     );
@@ -308,7 +331,12 @@ export function correctionsOf(
               })
             : unclearPassages(record, { below: config.global.suggest.listenBelow, unclearLabel, name })),
         ...unlabeled,
-    ];
+        // The mark quotes the label as the transcript shows the person; `speaker` stays the source's own, to find the lines.
+    ].map((passage) =>
+        passage.speaker !== undefined && name(passage.speaker) !== passage.speaker
+            ? { ...passage, shownSpeaker: name(passage.speaker) }
+            : passage
+    );
 
     const address = (item: MeetingItem) => {
         const line = lineOf(item);
@@ -471,6 +499,32 @@ export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | 
     unattributed: Array<{ name: string; lines: number }>;
 }
 
+type ActorKind = DecisionActor["kind"];
+
+/** Who made each line assignment and each label rename, as the decision journal says (`DecisionJournal.nameDeciders`). */
+export interface NameDeciders {
+    /** By the assignment's `at`: the assignments of one instant are one act. */
+    assignments: ReadonlyMap<string, ActorKind>;
+    /** By `renameKey`. */
+    renames: ReadonlyMap<string, ActorKind>;
+}
+
+export function renameKey(label: string, name: string): string {
+    return SafeJSON.stringify([label, name], { strict: true });
+}
+
+function authorityOf(actor: ActorKind | undefined): NameAuthority {
+    if (actor === "agent") {
+        return "agent";
+    }
+
+    if (actor === "rule") {
+        return "automatic";
+    }
+
+    return isPersonActor(actor) ? "direct" : "derived";
+}
+
 /**
  * The corrections pipeline: the record's decided items (with `withSuggested`, the suggested ones at or above
  * `global.suggest.applyAbove`; with `include`, these items whatever their confidence), the dictionary, and the open
@@ -490,6 +544,8 @@ export function correctTranscript(options: {
     include?: string[];
     /** The people book's merges: every name a line shows goes through them (`meetingNamer`). */
     merges?: readonly PeopleMerge[];
+    /** Without it an assigned or renamed line reads as `derived`: nobody is known to have said it. */
+    deciders?: NameDeciders;
 }): CorrectedTranscript {
     const { record, transcript, config } = options;
     const nameOf = meetingNamer(record, options.merges);
@@ -517,7 +573,7 @@ export function correctTranscript(options: {
     // Only a question still open about a voice leaves a line's speaker uncertain; an answered one or a term question
     // does not.
     const rangesById = new Map(speakerRanges.map((range) => [range.id, range]));
-    const speakerQuestions = openQuestions(record)
+    const speakerQuestions = doubtingQuestions(record)
         .filter((question) => question.about === "speaker")
         .map((question) => ({
             question,
@@ -528,6 +584,8 @@ export function correctTranscript(options: {
     const attributed = new Set<TranscriptEntry>();
     // The corrected lines shown as a guess, with the person guessed.
     const guessedAs = new Map<TranscriptEntry, string>();
+    // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
+    const namedBy = new Map<TranscriptEntry, NameAuthority>();
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,
@@ -551,6 +609,7 @@ export function correctTranscript(options: {
                     );
                     for (const piece of pieces) {
                         attributed.add(piece);
+                        namedBy.set(piece, authorityOf(finding.decision?.actor?.kind));
                     }
 
                     return pieces;
@@ -566,16 +625,20 @@ export function correctTranscript(options: {
             );
             const proposal = strongestRange(proposals);
             const confidence = proposal?.confidence;
-            const assigned = record.speakers.assignments?.some((assignment) =>
-                covers(
-                    {
-                        ...assignment,
-                        fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
-                        toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
-                    },
-                    { atSec, sourceIndex }
+            const assignment = record.speakers.assignments
+                ?.filter((assignment) =>
+                    covers(
+                        {
+                            ...assignment,
+                            fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
+                            toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
+                        },
+                        { atSec, sourceIndex }
+                    )
                 )
-            );
+                .sort((a, b) => a.at.localeCompare(b.at))
+                .at(-1);
+            const assigned = assignment !== undefined;
             // A reviewed point may overlap an earlier, higher-scoring automatic range.
             // Keep the hold on the exact address even when that other range wins the normal ranking.
             const dispute = proposals.find(
@@ -596,6 +659,29 @@ export function correctTranscript(options: {
                         guess: false,
                         questioned: true,
                         unclear: { label: dispute.label, readings: [] },
+                    },
+                ];
+            }
+            const stranger = options.withSuggested && proposal && microphoneVoiceOf(proposal);
+            if (
+                stranger &&
+                stranger.voice !== "unclear" &&
+                !assigned &&
+                !proposal.speaker &&
+                proposal.status === "suggested"
+            ) {
+                const why =
+                    stranger.voice === "other"
+                        ? "another person at the microphone"
+                        : "one of several at the microphone";
+                return [
+                    {
+                        ...entry,
+                        speaker: `[${unclearLabel}: ${why}]`,
+                        band: "open",
+                        guess: false,
+                        questioned: true,
+                        unclear: { label: proposal.label, readings: [] },
                     },
                 ];
             }
@@ -663,6 +749,9 @@ export function correctTranscript(options: {
                           ...(band === "guess" && (linkedGuess || needsSpeakerReview(proposal))
                               ? { speakerReviewOnly: true }
                               : {}),
+                          ...(proposal.status === "suggested" && !linkedGuess && voiceFindingOf(proposal.evidence)
+                              ? { voiceGroup: String(proposal.evidence?.voiceGroup) }
+                              : {}),
                           ...(voiceName && !linkedGuess
                               ? {
                                     nameSource: "voice" as const,
@@ -673,6 +762,42 @@ export function correctTranscript(options: {
                     : {}),
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
+            // A line cut at its voice turns shows each piece as a guess of its own voice, with that voice's percentage.
+            if (
+                band === "guess" &&
+                !assigned &&
+                proposal?.status === "suggested" &&
+                proposal.segments?.length &&
+                proposal.evidence?.voiceTurns !== undefined &&
+                atSec === proposal.fromSec
+            ) {
+                const scores = turnScores(proposal.evidence.voiceTurns);
+                const shown = new Map<string, { name: string; score: number | undefined }>();
+                const pieces = splitEntry(
+                    line,
+                    proposal.segments.map((segment, index) => {
+                        const name = nameOf(segment.speaker);
+                        const score = scores[index] ?? confidence;
+                        const speaker = guessMarker(name, score);
+                        shown.set(speaker, { name, score });
+                        return { fromWord: segment.fromWord, speaker };
+                    })
+                );
+                return pieces.map((piece): TranscriptEntry => {
+                    const { name, score } = shown.get(piece.speaker)!;
+                    const guessed: TranscriptEntry = {
+                        ...piece,
+                        suggestedSpeaker: name,
+                        ...(score === undefined ? {} : { confidence: score }),
+                        band: "guess",
+                        guess: true,
+                        speakerReviewOnly: true,
+                    };
+                    guessedAs.set(guessed, name);
+                    return guessed;
+                });
+            }
+
             const hint = sourceIndex === undefined ? undefined : repeated?.get(sourceIndex);
             if (
                 hint &&
@@ -701,6 +826,21 @@ export function correctTranscript(options: {
             }
             if (named.has(rawEntry)) {
                 attributed.add(line);
+            }
+
+            const sourceLabel = sourceIndex === undefined ? undefined : transcript[sourceIndex].speaker;
+            const renamed =
+                sourceLabel !== undefined && Object.hasOwn(record.speakers.labels, sourceLabel)
+                    ? record.speakers.labels[sourceLabel]
+                    : undefined;
+            if (assignment) {
+                namedBy.set(line, authorityOf(options.deciders?.assignments.get(assignment.at)));
+            } else if (band === "confirmed") {
+                namedBy.set(line, authorityOf(proposal?.decision?.actor?.kind));
+            } else if (band === "applied") {
+                namedBy.set(line, "automatic");
+            } else if (sourceLabel !== undefined && renamed && nameOf(renamed) === line.speaker) {
+                namedBy.set(line, authorityOf(options.deciders?.renames.get(renameKey(sourceLabel, renamed))));
             }
 
             if (guess !== undefined) {
@@ -750,6 +890,10 @@ export function correctTranscript(options: {
             continue;
         }
 
+        if (!entry.speaker.startsWith("[") && !isAnonymousSpeaker(entry.speaker)) {
+            entry.authority = namedBy.get(entry) ?? "provider";
+        }
+
         const isPerson = attributed.has(entry) || !sourceLabels.has(entry.speaker) || people.has(entry.speaker);
         const tally = isPerson ? counts.speakers : counts.unattributed;
         tally.set(entry.speaker, (tally.get(entry.speaker) ?? 0) + 1);
@@ -767,6 +911,15 @@ export function correctTranscript(options: {
         guesses: ranked(counts.guesses),
         unattributed: ranked(counts.unattributed),
     };
+}
+
+/** The percentage of each piece of a line cut at its voice turns (`evidence.voiceTurns.scores`), in order. */
+function turnScores(value: unknown): number[] {
+    if (typeof value !== "object" || value === null || !("scores" in value) || !Array.isArray(value.scores)) {
+        return [];
+    }
+
+    return value.scores.filter((score): score is number => typeof score === "number");
 }
 
 /**

@@ -1,0 +1,159 @@
+import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
+import { isRosterControl, roomDeviceAccountKeys, rosterAccountKey } from "@genesiscz/utils/meetings/people";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { LocalSpeech } from "../../local-speech";
+import type { OpenedMeeting } from "../../opened-meeting";
+import type { VoiceGroups } from "../../voice-names";
+import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
+import type { GroupName } from "../identity/GroupNaming";
+import { nameGroupsByLibrary } from "../identity/LibraryNames";
+import { modelWitness } from "./model";
+import { wordProfiles } from "./ProfileCache";
+import { type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
+import { type NameVoicesInput, nameVoices } from "./VoiceNames";
+
+/** Who was in the meeting is written down: nobody else in the library competes for its voices. */
+const LISTED: ReadonlySet<PossiblePeople["from"]> = new Set(["seats", "attendance"]);
+
+/**
+ * The names all saved voices give the voices that nobody named yet. In a project with a list of its people the voice
+ * pass compared them already, so there is nothing left to do.
+ */
+function namesByLibrary(options: {
+    project: string | undefined;
+    people: PossiblePeople;
+    groups: VoiceGroups;
+    sound: readonly GroupName[];
+    microphone: NameVoicesInput["microphone"];
+    library: VoiceLibrarySnapshot | undefined;
+    excluded: (name: string) => boolean;
+    personName: (name: string) => string;
+}): { compared?: VoiceSearch["saved"]; names: GroupName[] } {
+    const { people, library, microphone } = options;
+    const listed = LISTED.has(people.from);
+    if (!library || (options.project && listed)) {
+        return { names: [] };
+    }
+
+    const named = new Set(options.sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
+    const open = [...options.groups.voices].flatMap(([group, voice]) =>
+        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
+    );
+    const names = nameGroupsByLibrary({
+        groups: open,
+        view: library,
+        ...(listed ? { listed: people.people.map((person) => person.name) } : {}),
+        personName: options.personName,
+    }).filter(
+        ({ group, person }) =>
+            person !== undefined &&
+            !options.excluded(person) &&
+            // The microphone rule compared the owner's own voice there already, and this one is not it.
+            !(
+                microphone?.get(group)?.voice === "other" &&
+                people.people.some((one) => one.self && sameName(one.name, person))
+            )
+    );
+    return { compared: listed ? "listed" : "everybody", names };
+}
+
+/** What the naming of whole voices did, for the note of a run. */
+export interface VoiceSearch {
+    /** The saved voices a run compared because no project and list said whose voices to compare: all, or the listed. */
+    readonly saved?: "everybody" | "listed";
+    /** How many people the voices show, and how many voices show a number instead. */
+    readonly people: number;
+    readonly numbers: number;
+}
+
+/** Names the voices of one meeting: who may be in it, how those people talk, then both witnesses. */
+export async function nameMeetingVoices(options: {
+    witness: NameVoicesInput["witness"];
+    opened: OpenedMeeting;
+    meeting: SourceMeeting;
+    config: MeetingsConfig;
+    groups: VoiceGroups;
+    sound: readonly GroupName[];
+    /** The sound's names from the samples of other meetings alone (`nameByVoice`). */
+    withoutAnswers?: readonly GroupName[];
+    microphone?: NameVoicesInput["microphone"];
+    /** Who the call showed speaking on each line. */
+    measured: readonly LineEvidence[];
+    /** What this Mac spoke itself during the meeting. */
+    calls: readonly LocalSpeech[];
+    selfName?: string;
+    /** Every saved voice that may support a guess. Absent when the comparison of voices is off. */
+    library?: () => VoiceLibrarySnapshot | undefined;
+    signal?: AbortSignal;
+}) {
+    const { opened, meeting, config } = options;
+    const { record, store } = opened;
+    const personName = meetingNamer(record, opened.peopleMerges);
+    const devices = roomDeviceAccountKeys(opened.roomDevices);
+    const spokenHere = speechOutputNames({ record, meeting, calls: options.calls });
+    const project = record.project ? config.projects[record.project] : undefined;
+    const excluded = (name: string) => isRosterControl(name) || devices.has(rosterAccountKey(name)) || spokenHere(name);
+    const peopleWith = (voices?: readonly string[]) =>
+        possiblePeople({
+            record,
+            participants: meeting.participants,
+            selfName: options.selfName,
+            project: project?.match?.people ?? [],
+            voices,
+            excluded,
+            personName,
+        });
+    const written = peopleWith();
+    const call = nameGroupsByCall({
+        groups: options.groups,
+        lines: options.measured,
+        selfName: options.selfName,
+        personName,
+    });
+    const heard = withCallNames(options.sound, call);
+    const { compared, names: saved } = namesByLibrary({
+        project: record.project,
+        people: written,
+        groups: options.groups,
+        sound: heard,
+        microphone: options.microphone,
+        library: options.library?.(),
+        excluded,
+        personName,
+    });
+    const taken = new Set(saved.map((name) => name.group));
+    const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
+    const people = peopleWith(saved.flatMap((name) => name.person ?? []));
+    const profileOf = wordProfiles({ store, record });
+    const result = await nameVoices({
+        witness: options.witness,
+        language: config.global.language,
+        people,
+        profiled: people.people.map((person) => {
+            const profile = profileOf(person.name);
+            return profile ? { ...person, profile } : person;
+        }),
+        transcript: meeting.transcript,
+        groups: options.groups,
+        sound,
+        withoutAnswers: withCallNames(options.withoutAnswers ?? [], call),
+        microphone: options.microphone,
+        scope: {
+            meeting: record.id,
+            ...(record.project ? { project: record.project } : {}),
+            signal: options.signal ?? new AbortController().signal,
+        },
+        model: modelWitness,
+    });
+    const shown = [...result.names.voices.values()].map(({ name }) => name.person);
+    const search: VoiceSearch = {
+        ...(compared ? { saved: compared } : {}),
+        people: new Set(shown.filter((person) => person !== undefined)).size,
+        numbers: shown.filter((person) => person === undefined).length,
+    };
+    return { ...result, search };
+}

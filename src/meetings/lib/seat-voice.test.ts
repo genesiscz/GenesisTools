@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import * as converter from "@genesiscz/utils/audio/converter";
 import { env } from "@genesiscz/utils/env";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type AcousticShare, correlateEcho } from "@genesiscz/utils/meetings/echo";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import {
@@ -20,12 +22,14 @@ import {
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { CallTimeline } from "./call-timeline";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
 import { authorityAt } from "./engine/learning/authority";
 import { voicePassSupport } from "./engine/learning/profile-view";
-import { sampleVoiceWindows } from "./engine/sampling/registry";
+import { DominantStretchSampler, STRETCH_RULE } from "./engine/sampling/DominantStretchSampler";
+import { samplers, sampleVoiceWindows } from "./engine/sampling/registry";
 import type { VoiceSamplingInput } from "./engine/sampling/VoiceSampler";
 import { fitPieceClock } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
@@ -169,8 +173,16 @@ async function fixture(examples: Example[], fields: Partial<MeetingRecord> = {})
     };
 }
 
-function sample(person: string, options: Partial<VoicePrint> & { seat: VoicePrint["seat"]; lineKey?: string }) {
-    const { lineKey, ...overrides } = options;
+function sample(
+    person: string,
+    options: Partial<VoicePrint> & {
+        seat: VoicePrint["seat"];
+        lineKey?: string;
+        origin?: "confirm" | "enrol";
+        space?: string;
+    }
+) {
+    const { lineKey, origin = "confirm", space = model, ...overrides } = options;
     const print: VoicePrint = {
         meeting: "training",
         sourceSha: "fixture-digest",
@@ -183,10 +195,10 @@ function sample(person: string, options: Partial<VoicePrint> & { seat: VoicePrin
     };
     const receipt = insertVoiceSample({
         project: "training-garden",
-        model,
+        model: space,
         owner: { name: person },
         source: sourceForVoicePrint(print, print.meeting, lineKey),
-        origin: "confirm",
+        origin,
         acquiredBy: "manual",
         print,
     });
@@ -993,6 +1005,76 @@ test("exclusive turns recover usable interiors without joining adjacent groups o
     ).toEqual([]);
 });
 
+test("a dominant-stretch sampler offers the longest stretch of a line's main voice where the whole-line rule offers none", () => {
+    const at = (fromSec: number, toSec: number) => ({ fromSample: fromSec * echoRate, toSample: toSec * echoRate });
+    const line = (turns: VoiceSamplingInput["turns"]): VoiceSamplingInput => ({
+        ...voiceSamplingFixture(),
+        span: at(0, 10),
+        targetGroup: undefined,
+        turns,
+        masks: turns.map((turn) => ({ ...turn, kind: "speech" as const })),
+    });
+    const offer = (id: "exclusive-turn" | "dominant-stretch", input: VoiceSamplingInput, single?: string) => {
+        const sampler = samplers.create(id);
+        const { intervals } = sampler.select(input);
+        return sampler.offer({ span: input.span, intervals, sampleRate: echoRate, single });
+    };
+    // One voice and a silent edge: the whole-line rule refuses the edge, the stretch is the voice.
+    const edge = line([{ ...at(0.5, 10), group: "a" }]);
+    expect(offer("exclusive-turn", edge, "a")).toEqual({ refused: "interval-uncertain" });
+    expect(offer("dominant-stretch", edge, "a")).toEqual({ window: { ...at(0.5, 10), group: "a" } });
+    // A fraction of a second of a second voice.
+    const brief = line([
+        { ...at(0, 9.6), group: "a" },
+        { ...at(9.6, 10), group: "b" },
+    ]);
+    expect(offer("exclusive-turn", brief)).toEqual({ refused: "not-single" });
+    expect(offer("dominant-stretch", brief)).toEqual({ window: { ...at(0, 9.6), group: "a" } });
+    expect(
+        offer(
+            "dominant-stretch",
+            line([
+                { ...at(0, 6), group: "a" },
+                { ...at(6, 10), group: "b" },
+            ])
+        )
+    ).toEqual({ refused: "shared" });
+    // A short overlap joins the stretch. A longer one, or the other voice alone for any time, splits it.
+    const across = (other: { fromSec: number; toSec: number }, alone: boolean) =>
+        offer(
+            "dominant-stretch",
+            line(
+                alone
+                    ? [
+                          { ...at(0, other.fromSec), group: "a" },
+                          { ...at(other.fromSec, other.toSec), group: "b" },
+                          { ...at(other.toSec, 10), group: "a" },
+                      ]
+                    : [
+                          { ...at(0, 10), group: "a" },
+                          { ...at(other.fromSec, other.toSec), group: "b" },
+                      ]
+            )
+        );
+    expect(across({ fromSec: 4, toSec: 4.2 }, false)).toEqual({ window: { ...at(0, 10), group: "a" } });
+    expect(across({ fromSec: 4, toSec: 4.5 }, false)).toEqual({ window: { ...at(4.5, 10), group: "a" } });
+    expect(across({ fromSec: 4, toSec: 4.2 }, true)).toEqual({ window: { ...at(4.2, 10), group: "a" } });
+    // Only short stretches: refused by the default, offered by a variant with a lower minimum.
+    const gaps = line([
+        { ...at(0, 1.2), group: "a" },
+        { ...at(2, 3.2), group: "a" },
+    ]);
+    expect(offer("dominant-stretch", gaps, "a")).toEqual({ refused: "short" });
+    const lenient = new DominantStretchSampler({ ...STRETCH_RULE, minSec: 1 });
+    expect(lenient.offer({ span: gaps.span, intervals: lenient.select(gaps).intervals, sampleRate: echoRate })).toEqual(
+        { window: { ...at(0, 1.2), group: "a" } }
+    );
+    // The windows that the matcher embeds are those of exclusive-turn.
+    expect(sampleVoiceWindows("dominant-stretch", brief).windows).toEqual(
+        sampleVoiceWindows("exclusive-turn", brief).windows
+    );
+});
+
 test("embeddings consume exact per-window PCM and report changed digests without reusing results", async () => {
     const input = voiceSamplingFixture();
     const calls: string[] = [];
@@ -1342,6 +1424,54 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(read(2, 9, 13)?.kind).toBe("overlap");
     expect(read(3, 3, 7, true)).toMatchObject({ kind: "echo", samples: 0 });
     expect(read(4, 2, 4)).toBeUndefined();
+    expect(clean?.window).toMatchObject({ fromSec: 3, toSec: 7 });
+    expect(clean?.window?.group).toBe(clean?.group);
+    // Half a second of a second voice: the whole-line rule offers nothing, the stretch rule the first voice's turn.
+    expect(read(5, 3, 7.5)).toMatchObject({ kind: "multiple", wholeVoice: false, notWhole: "not-single" });
+    expect(read(5, 3, 7.5)?.window).toBeUndefined();
+    const stretch = measured.observe({ index: 5, fromSec: 3, toSec: 7.5 }, samplers.create("dominant-stretch"), false);
+    expect(stretch).toMatchObject({ kind: "multiple", wholeVoice: false, window: { fromSec: 3 } });
+    expect(stretch?.notWhole).toBeUndefined();
+    expect(stretch?.window?.toSec).toBeCloseTo(7, 6);
+    // The voice that leads the line speaks the stretch, so its proof keeps the stretch's own seconds under its own key.
+    const { offersAnotherVoice, oppositeOfSample, sampleProof } = await import("./engine/learning/heard-voice");
+    const source = { sourceSha: "a".repeat(64), lineKey: "line", channel: 0 as const };
+    expect(offersAnotherVoice(stretch!)).toBe(false);
+    expect(offersAnotherVoice(clean!)).toBe(false);
+    expect(sampleProof(clean!, clean!.window!, source)).toBeString();
+    const { fromSec, toSec, group } = stretch!.window!;
+    expect(sampleProof(stretch!, stretch!.window!, source)).toMatchObject({
+        fromSec,
+        toSec,
+        group: group.slice(0, 16),
+    });
+    // Of another voice, or of a line that no voice leads, the stretch is no sample.
+    expect(offersAnotherVoice({ ...stretch!, window: { fromSec, toSec, group: "another" } })).toBe(true);
+    expect(offersAnotherVoice({ ...stretch!, main: undefined })).toBe(true);
+    expect(offersAnotherVoice({ ...stretch!, main: { ...stretch!.main!, share: 0.5 } })).toBe(true);
+    // The other side speaks at 7.2 s: in the line, and not in its stretch. A whole line is asked as the line it is.
+    const other = (span: { fromSec: number; toSec: number }) =>
+        span.fromSec < 7.4 && span.toSec > 7.2 ? ("speech" as const) : ("clear" as const);
+    expect(other({ fromSec: 3, toSec: 7.5 })).toBe("speech");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, other)).toBe("clear");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, () => "edge")).toBe("edge");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, undefined)).toBeUndefined();
+    expect(oppositeOfSample({ ...clean!, opposite: "speech" }, () => "clear")).toBe("speech");
+    // The line has no voice group of its own, so it gives no sample and supports no name. Its main voice is the first
+    // one, with 4 s of its 4.5 s of speech.
+    expect(read(5, 3, 7.5)?.group).toBeUndefined();
+    expect(read(5, 3, 7.5)?.cleanWindow).toBeUndefined();
+    expect(read(5, 3, 7.5)?.main?.group).toBe(clean?.group);
+    expect(read(5, 3, 7.5)?.main?.share).toBeCloseTo(4 / 4.5, 6);
+    expect(read(5, 3, 7.5)?.main?.seconds).toBeCloseTo(4, 6);
+    // Overlapped speech is split: one second alone, one second of both, two seconds of the other alone.
+    expect(read(2, 9, 13)?.main?.share).toBeCloseTo(2.5 / 4, 6);
+    // One voice is its own main voice, and an echo of the call has none.
+    expect(clean?.main).toMatchObject({ group: clean?.group, share: 1 });
+    expect(read(3, 3, 7, true)?.main).toBeUndefined();
+    // The report keeps the intervals with the same group ids as the window, for the window benchmark.
+    expect(stretch?.intervals).toHaveLength(2);
+    expect(stretch?.intervals?.[0]?.groups[0]).toBe(stretch?.window?.group);
     const whole = measured.observe({ index: 0, fromSec: 3, toSec: 7 }, MeetingEngine.named("legacy").sampler, false);
     expect(whole?.digest).not.toEqual(clean?.digest);
     expect(whole!.samples).toBe(clean!.samples);
@@ -1365,6 +1495,318 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(
         () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
     ).toThrow("clock");
+});
+
+/** The recording's tracks are read by ffprobe, which a Linux runner does not have. */
+const withFfprobe = test.skipIf(!Bun.which("ffprobe"));
+
+withFfprobe("a line whose recorder and sound disagree is heard at its sound, with only its main voice", async () => {
+    const { RecordingInputs } = await import("./engine/input/RecordingInputs");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { store, record } = await fixture([
+        { share: 1, embedding: [] },
+        { share: 1, embedding: [], at: 1 },
+        { share: 0.5, embedding: [], at: 2 },
+    ]);
+    const path = join(store.folder(record.id), "recording.wav");
+    await writePcm16(path, [noise(8 * DECODE_RATE, 5), noise(8 * DECODE_RATE, 6)]);
+    const opened = OpenedMeeting.of(store, record);
+    spyOn(opened, "energy").mockResolvedValue({
+        calibration: { layout: "left-mic", segments: { mic: 1, system: 1 } },
+        share: Object.assign(() => undefined, { raw: (from: number) => (from < 6.5 ? 1 : 0) }),
+    });
+    const line = { label: "Speaker 1", text: "One line." };
+    const engine = MeetingEngine.named("guarded");
+    const request = {
+        engine,
+        opened,
+        cutLines: true,
+        inputs: {
+            record: {
+                ...record,
+                audio: {
+                    sources: {
+                        wisprflow: {
+                            sourceMeetingId: "garden-review",
+                            path,
+                            sha256: await sha256FileAsync(path),
+                            bytes: statSync(path).size,
+                            savedAt: start,
+                        },
+                    },
+                },
+            },
+            meeting: await opened.meeting(),
+            measuredLines: [
+                { ...line, index: 0, startSec: 0, endSec: 6, micShare: 1, energyMic: 1, liveVoiceId: 1 },
+                // The recorder puts these on the call. The sound of the first is on the microphone, the other's is on both.
+                { ...line, index: 1, startSec: 1, endSec: 4, micShare: 0, energyMic: 0.9 },
+                { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
+                // The sound of this one is on both too, and the microphone's own segment holds its words.
+                { ...line, index: 3, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6, text: "Three red apples." },
+                // The room says the first words of this one and the call says the rest.
+                {
+                    ...line,
+                    index: 4,
+                    startSec: 5,
+                    endSec: 8,
+                    micShare: 0.5,
+                    text: "We plant the roses today. Who brings the water then?",
+                },
+            ],
+            evidence: {
+                segments: [
+                    { startSec: 2, endSec: 5, channel: "mic", text: "three red apples" },
+                    { startSec: 2, endSec: 5, channel: "system", text: "something else entirely" },
+                    { startSec: 5, endSec: 6, channel: "mic", text: "we plant the roses today" },
+                    { startSec: 6.5, endSec: 8, channel: "system", text: "who brings the water then" },
+                ],
+                speaking: [],
+            },
+        },
+    } as unknown as Parameters<typeof RecordingInputs.prepare>[0];
+    const heard = await RecordingInputs.prepare(request);
+
+    // Nobody speaks on the call here.
+    expect(heard.report.unavailable).toEqual(["call detector returned none-observed"]);
+    expect(heard.report.unheard).toEqual([]);
+    const stopped = Object.create(engine, {
+        detectRoute: { value: () => Promise.reject(new Error("Turn comparison unavailable: deadline")) },
+    });
+    const lost = await RecordingInputs.prepare({ ...request, engine: stopped });
+    expect(lost.report.unheard).toEqual([
+        { side: "mic", reason: "deadline" },
+        { side: "call", reason: "deadline" },
+    ]);
+    const decode = spyOn(converter, "toFloat32AudioTrack").mockRejectedValue(
+        new converter.AudioDecodeStalledError(180_000)
+    );
+    const slow = await RecordingInputs.prepare(request).finally(() => decode.mockRestore());
+    // A decoder without time is no changed file: the note of the job says that it took too long.
+    expect(slow.report.unheard).toEqual([{ reason: "deadline" }]);
+    expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
+    const voiceOfLine = heard.report.hearings[0]!.main!;
+    expect(heard.report.energyHearings).toMatchObject([
+        { index: 1, side: "mic", channel: "energy" },
+        { index: 3, side: "mic", channel: "words" },
+    ]);
+    for (const row of heard.report.energyHearings) {
+        expect(row).not.toHaveProperty("window");
+        expect(row).not.toHaveProperty("wholeVoice");
+    }
+
+    const { lines, turns, mains } = heard.voiceGroups();
+    expect([1, 3].some((index) => lines.has(index) || turns.has(index))).toBe(false);
+    const lent = { group: voiceOfLine.group, share: 1, seconds: 3 };
+    expect([...mains]).toEqual([
+        [1, { ...lent, channel: "energy" }],
+        [3, { ...lent, channel: "words" }],
+    ]);
+    // Each part is heard on its own channel. Nobody speaks on the call here, so the second part has no voice.
+    expect([...heard.channelCuts()]).toEqual([
+        [
+            4,
+            [
+                { side: "mic", fromSec: 5, toSec: 6.5, fromWord: 0, main: { ...lent, seconds: 1 } },
+                { side: "call", fromSec: 6.5, toSec: 8, fromWord: 5, main: undefined },
+            ],
+        ],
+    ]);
+});
+
+/** A meeting with a saved recording: two enrolled people in the room, one on the call, and one voice on each channel. */
+async function heardMeeting() {
+    const { SherpaDiarizer } = await import("./engine/diarization/SherpaDiarizer");
+    const { KeptDetections } = await import("./engine/diarization/KeptDetections");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import("@genesiscz/utils/ai/local/runtimes/sherpa/models");
+    for (const { file } of [EMBEDDING_MODEL, SEGMENTATION_MODEL]) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "fixture");
+    }
+
+    await new MeetingsConfigStore().update((raw) => {
+        raw.meetings = { voices: { guessFrom: "enrolments" } };
+        raw.global = { words: { witness: "rules" } };
+    });
+    const plan = "The order template lists every plant that the garden needs in the spring season.";
+    const f = await fixture([mic, call, mic, call, mic, call], {
+        mode: "automatic",
+        platform: "teams",
+        seats: { room: [finch, lark], remote: [{ name: "Heron Example" }] },
+        context: [{ id: "c1", kind: "note", ref: plan, addedAt: start, addedBy: "user" }],
+        attendance: {
+            from: "fixture",
+            people: [finch, lark, "Heron Example"].map((name) => ({ name, fromSec: 0, toSec: 200 })),
+        },
+    });
+    const training = await f.store.create(
+        { title: "Training", start: "2026-10-01T10:00:00Z", createdBy: "new", sources: {}, participants: [] },
+        { command: "new", change: "fixture" }
+    );
+    const digest = "c".repeat(64);
+    const space = `campplus:${digest}`;
+    for (const [index, person] of [finch, lark, finch, lark].entries()) {
+        const fromSec = 40 + index * 10;
+        const toSec = fromSec + 4;
+        sample(person, { seat: "mic", meeting: training.id, origin: "enrol", space, fromSec, toSec });
+    }
+
+    const seconds = 26;
+    const path = join(f.store.folder(f.record.id), "recording.wav");
+    await writePcm16(path, [noise(seconds * DECODE_RATE, 6), noise(seconds * DECODE_RATE, 5)]);
+    const sha256 = await sha256FileAsync(path);
+    const record = await f.store.update(f.record.id, { command: "new", change: "fixture" }, (current) => {
+        const source = { sourceMeetingId: "garden-review", path, sha256, bytes: statSync(path).size, savedAt: start };
+        current.audio = { sources: { wisprflow: source } };
+    });
+    const { transcript } = await OpenedMeeting.of(f.store, record).meeting();
+    transcript[2]!.text = "klyx-part";
+    transcript[4]!.text = plan.toLowerCase();
+    const vector = [0.6, 0.35];
+    const detector = MeetingEngine.named("automatic").diarizer;
+    const kept = KeptDetections.of(f.store.folder(record.id));
+    const detect = spyOn(SherpaDiarizer.prototype, "detect").mockImplementation(async ({ pcm }) => ({
+        kind: "ok",
+        overlap: "unknown",
+        pcmDigest: pcm.address.pcmDigest,
+        turns: [0, 1, 2].map((turn) => {
+            const fromSample = (turn * 8 + (pcm.address.track === "source-mic" ? 0 : 4)) * DECODE_RATE;
+            return { group: "0", fromSample, toSample: fromSample + 4 * DECODE_RATE };
+        }),
+        voices: [{ group: "0", vector, seconds: 12 }],
+        runtime: {
+            backend: detector.id,
+            version: "1",
+            nativeDigest: digest,
+            embeddingDigest: digest,
+            segmentationDigest: digest,
+            settings: {},
+        },
+    }));
+    const decode = spyOn(converter, "toFloat32AudioTrack");
+    const others = [
+        spyOn(voice, "localVoiceBackend").mockReturnValue({ model: space, embed: () => ({ embedding: vector }) }),
+        spyOn(sound, "readSoundInputs").mockResolvedValue({
+            folder: f.store.folder(record.id),
+            rows: [],
+            timelineZeroMs: 0,
+            tracks: "source",
+            source: { path, source: "wisprflow", layout: "right-mic", durationSec: seconds },
+        }),
+        spyOn(OpenedMeeting.prototype, "wordCheck").mockResolvedValue({ reason: "fixture" }),
+        spyOn(CallTimeline, "sourceClock").mockResolvedValue(undefined),
+    ];
+    restore.push(...[detect, decode, ...others].map((spy) => () => spy.mockRestore()));
+    return { ...f, store: new MeetingStore(), record, kept, detect, decode };
+}
+
+withFfprobe("a threshold preview plans what suggest writes, and hears the recording once", async () => {
+    const { previewSuggestionRuns, runSuggest } = await import("./suggest-run");
+    const { store, record, kept, decode } = await heardMeeting();
+    writeFileSync(kept.file, SafeJSON.stringify({ version: 1, rows: [] }));
+    const file = store.path(record.id);
+    const untouched = readFileSync(file);
+    const configs = new MeetingsConfigStore();
+    const cutoffs = (suggest: number, score: number) =>
+        configs.update((raw) => {
+            raw.global = {
+                words: { witness: "rules" },
+                dictionary: { entries: [{ type: "term", value: "klym-port" }] },
+                suggest: { terms: { phonetic: 1, fuzzy: { suggest } } },
+                speakerLabels: { voice: { gate: { score } } },
+            };
+        });
+    await cutoffs(0.7, 0.9);
+    const low = await configs.read();
+    await cutoffs(0.8, 0.5);
+    const saved = await configs.read();
+    const preview = (current: typeof saved, draft: typeof saved) =>
+        previewSuggestionRuns(OpenedMeeting.of(store, store.read(record.id)!), current, draft);
+    const timeless = (items: readonly object[]) => items.map((item) => ({ ...item, suggestedAt: undefined }));
+
+    const { before, after } = await preview(saved, low);
+    expect(before.items.filter((item) => item.kind === "speaker-range" && item.speaker === finch)).toHaveLength(3);
+    const terms = (items: typeof before.items) => items.filter((item) => item.kind === "term");
+    expect(terms(before.items)).toMatchObject([{ rules: [MeetingRule.ReadAloud] }]);
+    expect(terms(after.items)).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(untouched);
+    // A threshold that somebody saved plans from the sound that is already read.
+    await cutoffs(0.7, 0.9);
+    const moved = await preview(await configs.read(), saved);
+    expect(timeless(moved.before.items)).toEqual(timeless(after.items));
+    expect(decode).toHaveBeenCalledTimes(2);
+
+    const written = async () => {
+        writeFileSync(file, untouched);
+        await runSuggest({ store, record: store.read(record.id)!, rules: ["speakers", "evidence", "terms"] });
+        return timeless(store.read(record.id)!.items);
+    };
+    expect(await written()).toEqual(timeless(after.items));
+    await cutoffs(0.8, 0.5);
+    expect(await written()).toEqual(timeless(before.items));
+});
+
+withFfprobe(
+    "a run after answers reads only the kept voices, asks no model, and writes nothing without them",
+    async () => {
+        const { runSuggest } = await import("./suggest-run");
+        const model = await import("./engine/words/model");
+        const { store, record, kept, detect } = await heardMeeting();
+        const ask = spyOn(model, "modelWitness").mockImplementation(() => {
+            throw new Error("a run after answers asks no model");
+        });
+        restore.push(() => ask.mockRestore());
+        await new MeetingsConfigStore().update((raw) => {
+            raw.global = { words: { witness: "model" } };
+        });
+        const run = () =>
+            runSuggest({
+                store,
+                record: store.read(record.id)!,
+                rules: ["speakers", "evidence"],
+                keptVoicesOnly: true,
+            });
+        const untouched = readFileSync(store.path(record.id));
+        expect((await run()).unheard).toMatchObject([{ reason: "not heard yet" }]);
+        expect(readFileSync(store.path(record.id))).toEqual(untouched);
+        expect(detect).not.toHaveBeenCalled();
+
+        writeFileSync(kept.file, SafeJSON.stringify({ version: 1, rows: [] }));
+        const heard = await run();
+        expect(heard.unheard ?? []).toEqual([]);
+        expect(heard.words).toEqual({ witness: "rules", calls: [] });
+        // The voice of the call owns no line: it only leads mixed ones, and has a number there.
+        expect(heard.voices).toMatchObject({ people: 1, numbers: 1 });
+        expect(heard.fresh.some((item) => item.kind === "speaker-range" && item.speaker === finch)).toBe(true);
+        expect(ask).not.toHaveBeenCalled();
+        // The real detector gets the order to look the voices up and never to listen.
+        expect(detect.mock.calls.map(([request]) => request.heardOnly)).toEqual([true, true]);
+
+        // A mode that hears no voices has nothing to plan from them: its names would replace those that rest on them.
+        await store.update(record.id, { command: "test", change: "mode" }, (current) => {
+            current.mode = "legacy";
+        });
+        const guessed = readFileSync(store.path(record.id));
+        expect(await run()).toMatchObject({
+            mode: { mode: "legacy" },
+            fresh: [],
+            unheard: [{ reason: "not heard yet" }],
+        });
+        expect(readFileSync(store.path(record.id))).toEqual(guessed);
+    }
+);
+
+test("a threshold preview of a recording that nobody heard says how to hear it, and never hears it", async () => {
+    const { previewSuggestionRuns } = await import("./suggest-run");
+    const { store, record, detect, decode } = await heardMeeting();
+    const saved = await new MeetingsConfigStore().read();
+    const { before, warnings } = await previewSuggestionRuns(OpenedMeeting.of(store, record), saved, saved);
+
+    expect(warnings).toContainEqual(expect.stringMatching(new RegExp(`not heard yet.*meetings finish ${record.id}`)));
+    expect(before.items.some((item) => item.rules.includes(MeetingRule.VoiceEmbedding))).toBe(false);
+    expect(decode).not.toHaveBeenCalled();
+    expect(detect).not.toHaveBeenCalled();
 });
 
 test("a line that a bridged moment of a second voice interrupts is no whole clean line", async () => {

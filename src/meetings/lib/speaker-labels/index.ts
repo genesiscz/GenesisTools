@@ -13,7 +13,7 @@ import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
-import type { VoiceLine } from "../voice-names";
+import type { OnGroupNames, VoiceGroups, VoiceLine } from "../voice-names";
 import { ENERGY_CALL_LEANS } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabeler, SpeakerLabelerId } from "./types";
 import { SPEAKER_LABELER_IDS } from "./types";
@@ -101,12 +101,17 @@ export function mergeLineLabels(
         .sort(([a], [b]) => a - b)
         .map(([, labels]) => {
             const guarded = attributionMode === "guarded";
+            // A voice group's guess never overrides a name another labeler gives the line; it may replace a guess.
+            const namedElsewhere = labels.some(
+                (label) => label.labeler !== "voice" && label.person && !label.reviewOnly
+            );
             const matched = labels.find(
                 (label) =>
                     label.labeler === "voice" &&
                     label.reason === "named" &&
                     label.person &&
-                    (!guarded || !label.reviewOnly)
+                    (!guarded || !label.reviewOnly) &&
+                    ((label.voiceGroup === undefined && !label.turns) || !namedElsewhere)
             );
             if (
                 matched &&
@@ -225,6 +230,7 @@ async function labelContext({
     );
     const speakers = new LineSpeakers({
         devices: opened.roomDevices,
+        merges: opened.peopleMerges,
         lines: measured,
         record,
         meeting,
@@ -251,7 +257,9 @@ async function labelContext({
                         toSec,
                         seat: share > ENERGY_CALL_LEANS ? "mic" : "call",
                         energyMic,
-                        eligible: eligibility.channel.side === "mixed" ? [] : eligibility.choices,
+                        ...(eligibility.channel.side === "mixed"
+                            ? { eligible: [], guessEligible: eligibility.choices }
+                            : { eligible: eligibility.choices }),
                         rosterOnly: guarded
                             ? !seatSupportsName(eligibility, line.energyMic)
                             : eligibility.channel.side === "call" &&
@@ -264,6 +272,7 @@ async function labelContext({
         ),
         attended: attended.filter((row) => !speakers.isRoomDevice(row.person)),
         neverShownSpeaking: speakers.neverShownSpeaking(attended.map((row) => row.person)),
+        personName: (name) => speakers.personName(name),
         project: record.project,
     };
     const settledFor = (seats: readonly LineLabel[]) =>
@@ -410,6 +419,12 @@ export async function preparePreviewLabels(options: {
     /** Both sides of one threshold preview score against the same voice library snapshot. */
     voiceLibrary?: () => VoiceLibrarySnapshot;
     learningSupport?: LearningSupport;
+    /** Group naming: the grouping's voice groups (each line's group and each group's vector). */
+    groups?: VoiceGroups;
+    /** Group naming: the second library tier, whose prints may support a guess only. */
+    guessLibrary?: () => VoiceLibrarySnapshot;
+    /** Group naming: receives the sound's name of every voice group. */
+    onGroupNames?: OnGroupNames;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;
@@ -466,6 +481,9 @@ export async function preparePreviewLabels(options: {
             learningSupport,
             capturedAt,
             voiceLibrary,
+            groups: options.groups,
+            guessLibrary: options.guessLibrary?.(),
+            onGroupNames: options.onGroupNames,
         }).propose(inputs);
         return mergeLineLabels(
             new Map([

@@ -4,7 +4,11 @@ import type { AgentInstructionSeverity, AgentInstructions } from "@genesiscz/uti
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { env } from "@genesiscz/utils/env";
 import type { AreaClients } from "@genesiscz/utils/genesis-tools";
-import type { RequestJournal, RequestView } from "@genesiscz/utils/genesis-tools/areas/person/journal";
+import {
+    createRequestJournal,
+    type RequestJournal,
+    type RequestView,
+} from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import type { NoticeInput, RequestOutcome, RequestRow } from "@genesiscz/utils/genesis-tools/areas/person/request";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
@@ -1205,8 +1209,28 @@ async function askRows(
 }
 
 /** Who may name the user in a decision: the actor of a request the user answered with this row ticked. */
+/** What `relayedActor` needs of a stored request. */
+type Ratification = { id: string; rows?: RequestRow[]; status: string; picked?: string[]; via?: string | null };
+
+export function ratificationOf(view: RequestView): Ratification {
+    const { id, request, outcome } = view;
+    return { id, rows: request.rows, status: outcome.status, picked: outcome.picked, via: outcome.via ?? null };
+}
+
+/** The requests of `ids` as the request journal holds them: the proof a relayed answer in a decision journal needs. */
+export function storedRatifications(ids: Iterable<string>): Map<string, Ratification> {
+    const wanted = [...new Set(ids)];
+    const requests = wanted.length ? createRequestJournal() : undefined;
+    return new Map(
+        wanted.flatMap((id) => {
+            const view = requests?.get(id);
+            return view ? [[id, ratificationOf(view)] as const] : [];
+        })
+    );
+}
+
 export function relayedActor(options: {
-    request: { id: string; rows?: RequestRow[]; status: string; picked?: string[]; via?: string | null } | null;
+    request: Ratification | null;
     meeting: string;
     items: readonly string[];
     earlier: JournalReadEntry | undefined;

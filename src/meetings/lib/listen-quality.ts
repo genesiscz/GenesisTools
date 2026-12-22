@@ -1,5 +1,5 @@
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, QUALITY_QUESTION_TEXT } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
@@ -146,7 +146,7 @@ export function addQualityQuestions(options: {
                 status: "suggested",
                 fromSec,
                 toSec,
-                question: "Who speaks in this " + group + "?",
+                question: QUALITY_QUESTION_TEXT[group],
                 group,
                 confidence,
                 priority: 1,
@@ -357,12 +357,13 @@ export function uncertainSharedCallRanges(options: {
                 sameName(person.name, options.record.speakers.labels[line.label] ?? line.label) &&
                 personPresent(options.record, person.name, line.startSec)
         );
+        // Two seats of one person (a Guest account beside the person) are one candidate, under the line's own name.
         const names = [
             ...remote,
             ...(sourcePerson && !seats?.room.some((name) => sameName(name, sourcePerson.name))
                 ? [sourcePerson.name]
                 : []),
-        ];
+        ].map((name) => options.speakers?.personName(name) ?? name);
         const eligibility = options.speakers?.eligibility.get(line.index);
         const allowed = eligibility?.choices;
         const candidates = names.filter(

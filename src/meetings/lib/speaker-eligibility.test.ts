@@ -20,6 +20,51 @@ const facts: SpeakerFacts = {
     speaking: {},
 };
 
+test("where the recorder and the sound disagree, only a clear sound says where to listen", async () => {
+    const { energySideFor } = await eligibility();
+    for (const [readings, side] of [
+        [{ micShare: 0, energyMic: 1 }, "mic"],
+        [{ micShare: 0.7, energyMic: 0.2 }, "call"],
+        [{ micShare: 0.7, energyMic: 0.21 }, undefined],
+        // The raw share is the sound as recorded: the shares without echo leave out the lines that need this answer.
+        [{ micShare: 0, energyMic: 0.6, energyMicRaw: 0.9 }, "mic"],
+        [{ micShare: 0, energyMic: 0.9, energyMicRaw: 0.6 }, undefined],
+        // A line with a channel keeps it, and a line without the recorder's segments has the sound's own answer.
+        [{ micShare: 0.9, energyMic: 0.9 }, undefined],
+        [{ energyMic: 0.9 }, undefined],
+        [{ energyMicRaw: 0.9 }, undefined],
+        [{ micShare: 0.5 }, undefined],
+        [{}, undefined],
+    ] as const) {
+        expect(energySideFor(readings)).toBe(side);
+    }
+});
+
+test("the recorder's own words choose where to listen before the sound, and a disagreement chooses nothing", async () => {
+    const { guessSideFor } = await eligibility();
+    const quiet = { micShare: 0.7, energyMic: 0.4 };
+    const onCall = { micShare: 0.7, energyMic: 0.1 };
+    const said = (mic: number, call: number, words = 5) => ({ words, mic, call });
+    for (const [readings, words, chosen] of [
+        [quiet, said(0.1, 0.9), { side: "call", channel: "words" }],
+        [quiet, said(0.9, 0.2), { side: "mic", channel: "words" }],
+        [onCall, said(0, 1), { side: "call", channel: "words" }],
+        // Both channels hold the words (an echo), neither does, or the line is too short: the sound decides alone.
+        [onCall, said(0.8, 0.9), { side: "call", channel: "energy" }],
+        [onCall, said(0.2, 0.55), { side: "call", channel: "energy" }],
+        [onCall, said(0, 1, 2), { side: "call", channel: "energy" }],
+        [onCall, undefined, { side: "call", channel: "energy" }],
+        [quiet, said(0, 1, 2), undefined],
+        [onCall, said(1, 0), undefined],
+        [onCall, said(1, 0, 1), undefined],
+        // A line with a channel keeps it.
+        [{ micShare: 0.9, energyMic: 0.9 }, said(0, 1), undefined],
+        [{}, said(0, 1), undefined],
+    ] as const) {
+        expect(guessSideFor(readings, words)).toEqual(chosen);
+    }
+});
+
 test("channel provenance and the call-majority and naming thresholds agree on a complete line", async () => {
     const { speakersFor, isPredominantlyCall, isStrongCallForNaming } = await eligibility();
     for (const [readings, side, source, majority, strong] of [
@@ -442,6 +487,40 @@ test("a control captured as the recorder is never offered as a person on an old 
     });
     expect(result.choices).toEqual([room]);
     expect(result.excluded).toContainEqual({ person: status, reason: "The platform reported a call control." });
+});
+
+test("two names the meeting shows as one person are one candidate, and a name with no second spelling stays", async () => {
+    const { speakersFor, onePersonNames } = await eligibility();
+    const account = "quill@example.com";
+    const twin = "Lark Example Guest";
+    const shown = (name: string) => (name === account ? room : name === twin ? remote : name === "Q" ? room : name);
+    const names = [room, remote, account, twin];
+    const personName = onePersonNames(names, shown)!;
+    expect([...names, guest].map(personName)).toEqual([room, remote, room, remote, guest]);
+    // The shown name stands when the meeting holds it; else the first spelling that is not an account.
+    expect(["Q", room, account].map(onePersonNames([account, "Q", room], shown)!)).toEqual([room, room, room]);
+    expect(["Q", account].map(onePersonNames([account, "Q"], shown)!)).toEqual(["Q", "Q"]);
+    // No second spelling of a person in the meeting: nothing is renamed, whatever the merge would show.
+    expect(onePersonNames(["Q", remote], shown)).toBeUndefined();
+
+    const input: SpeakerFacts = {
+        people: names,
+        seats: { room: [room, { name: account, fromSec: 10 }], remote: [{ name: remote }, { name: twin }] },
+        callStays: [account, remote, twin].map((name) => ({ name, fromSec: 0, toSec: 80 })),
+        speaking: {},
+    };
+    // Unfolded, the user's own microphone has two "people", and the call side offers one remote person twice.
+    expect(speakersFor(line, { ...input, micShare: 1 }).choices).toEqual([room, account]);
+    expect(speakersFor(line, { ...input, micShare: 0 }).choices).toEqual([remote, twin]);
+
+    const mic = speakersFor(line, { ...input, micShare: 1, personName });
+    expect(mic).toMatchObject({ choices: [room], reviewOnly: false });
+    const call = speakersFor(line, { ...input, micShare: 0, personName });
+    expect(call.choices).toEqual([remote]);
+    // The account's seat starts at 10 s, the name's seat covers the meeting: together they cover a line before it.
+    expect(speakersFor({ ...line, fromSec: 2, toSec: 3 }, { ...input, micShare: 1, personName }).choices).toEqual([
+        room,
+    ]);
 });
 
 test("the current pass's echo and each line's own confidence hold a saved name a range mean would release", async () => {

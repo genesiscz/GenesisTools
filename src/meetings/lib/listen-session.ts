@@ -44,6 +44,8 @@ export type SessionNote =
     | { kind: "split"; label: string; parts: number }
     | { kind: "not-split"; label: string }
     | { kind: "undone"; label: string }
+    /** The answer was refused and the question stays open; the round goes on without it. */
+    | { kind: "refused"; label: string; reason: string }
     /** Esc found the previous answer decided again by someone else since: it stays, and the round goes on. */
     | { kind: "not-undone"; label: string; reason: string }
     | { kind: "ended"; reason: RoundEndReason; decided: number; skipped: number; open: number; budget: number };
@@ -125,6 +127,8 @@ export class ListenSession {
     private readonly entries: JournalEntry[] = [];
     /** What the last decision left without deciding it, with why (a question decided elsewhere meanwhile). */
     private lastSkipped: DecisionSkip[] = [];
+    /** Questions whose answer was refused: still open, and not asked again in this round. */
+    private readonly refused = new Set<string>();
     private micShare?: Promise<MicShare | undefined>;
     private ownsRound = false;
     private ended = false;
@@ -153,6 +157,7 @@ export class ListenSession {
                     this.micShare ??= split.micShare?.(record) ?? Promise.resolve(undefined);
                     return this.micShare;
                 },
+                segments: async (record) => (await split.segments?.(record)) ?? [],
             },
         });
         return {
@@ -350,7 +355,7 @@ export class ListenSession {
     private next(record: MeetingRecord, reask?: string): QuestionItem | undefined {
         const open = openQuestions(record);
         const again = reask ? open.find((question) => question.id === reask) : undefined;
-        const visited = new Set(this.steps.map((step) => step.question.id));
+        const visited = new Set([...this.steps.map((step) => step.question.id), ...this.refused]);
         const fresh = open.filter((question) => !visited.has(question.id));
         return (
             again ??
@@ -426,6 +431,16 @@ export class ListenSession {
 
         // The question was decided elsewhere while it was asked: that decision stays, and this one is dropped.
         if (!entry) {
+            const refusal = skipped.find((skip) => skip.id === question.id && skip.needs === "listen");
+
+            if (refusal) {
+                this.refused.add(question.id);
+                await this.options.adapter.note({
+                    kind: "refused",
+                    label: questionLabel(this.current(), question.id),
+                    reason: refusal.reason,
+                });
+            }
             return;
         }
 

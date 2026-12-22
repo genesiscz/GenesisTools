@@ -272,9 +272,10 @@ describe("all voices of one recording grouped at once", () => {
         expect(new Set([...aliases.values(), key("a0"), key("b0")]).size).toBe(2);
     });
 
-    test("a voice that crosses windows returns as one turn", async () => {
+    test("a voice that crosses windows returns as one turn, and the seats give the bound", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
         const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
+        const { voiceBounds } = await import("../input/RecordingInputs");
         const samples = new Float32Array(15 * rate).fill(0.5);
         let windows = 0;
         const infer = async () => {
@@ -300,6 +301,29 @@ describe("all voices of one recording grouped at once", () => {
         expect(pooled).toHaveLength(1);
         expect(pooled[0]).toMatchObject({ group: turns[0]!.group, vector: [1, 0] });
         expect(pooled[0]!.seconds).toBeGreaterThan(9);
+        // The encoder gives no vector at all: still one voice, not one per 5 s window.
+        windows = 0;
+        const unheard = await new RecordingTurns(
+            infer,
+            () => undefined,
+            () => new GlobalVoices(),
+            globalLocalVoices
+        ).detect(samples);
+        expect(unheard.turns).toHaveLength(1);
+        expect(unheard.voices).toEqual([]);
+
+        const seats = { room: ["Avery", { name: "Blake", fromSec: 60 }], remote: [{ name: "Casey" }] };
+        expect(voiceBounds(seats, "mic")).toEqual({ maxVoices: 3 });
+        expect(voiceBounds(seats, "call")).toEqual({ maxVoices: 2 });
+        expect(voiceBounds({ room: [], remote: [] }, "mic")).toBeUndefined();
+        expect(voiceBounds(undefined, "call")).toBeUndefined();
+
+        // One person under two spellings, and a joined label of two seated people, add no voice to the room.
+        const same = (a: string, b: string) => [a, b].sort().join("|") === "Avery|avery@example.com";
+        const twice = { room: ["Avery", "Blake", "avery@example.com", "Avery,Blake"], remote: [] };
+        expect(voiceBounds(twice, "mic")).toEqual({ maxVoices: 5 });
+        expect(voiceBounds(twice, "mic", same)).toEqual({ maxVoices: 3 });
+        expect(voiceBounds({ room: ["Avery,Blake"], remote: [] }, "mic", same)).toEqual({ maxVoices: 2 });
     });
 });
 

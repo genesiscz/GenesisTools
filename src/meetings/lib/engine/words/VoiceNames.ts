@@ -1,0 +1,221 @@
+import type { WordsWitnessName } from "@genesiscz/utils/meetings/config";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { ModelScope } from "../../models/types";
+import type { LineLabel } from "../../speaker-labels/types";
+import type { VoiceGroups } from "../../voice-names";
+import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
+import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
+import { mainVoiceConfidence } from "../identity/MainVoice";
+import { type JoinedName, joinWitnesses, soundName } from "./agreement";
+import { type VoiceFinding, voiceFinding } from "./finding";
+import type { PossiblePeople } from "./people";
+import { rulesWitness } from "./rules";
+import type { WordsInput, WordsName, WordsPerson, WordsWitness } from "./types";
+
+/** One voice of a recording with what both witnesses say about it. */
+export interface NamedVoice {
+    readonly voice: string;
+    readonly name: JoinedName;
+    readonly finding: VoiceFinding;
+    /** The speech the grouping gave the voice. */
+    readonly seconds: number;
+    /** What the voice is called when nothing decided in this meeting counts, and whether that name is sure. */
+    readonly withoutAnswers?: { readonly name: JoinedName; readonly sure: boolean };
+}
+
+export interface VoiceNames {
+    readonly voices: ReadonlyMap<string, NamedVoice>;
+    /** The voice of each line: its own group, else its main voice. */
+    readonly lines: ReadonlyMap<number, string>;
+    /** Everybody who may be in the meeting: the other choices of a question. */
+    readonly people: readonly string[];
+}
+
+export interface NameVoicesInput {
+    readonly witness: Exclude<WordsWitnessName, "off">;
+    readonly language: string;
+    readonly people: PossiblePeople;
+    readonly profiled: readonly WordsPerson[];
+    readonly transcript: ReadonlyArray<{ readonly text: string }>;
+    readonly groups: VoiceGroups;
+    readonly sound: readonly GroupName[];
+    /** The sound's names from the samples of other meetings and from the call alone. */
+    readonly withoutAnswers?: readonly GroupName[];
+    /** Whose each voice at the microphone is, while no seat says who sits there. */
+    readonly microphone?: ReadonlyMap<string, MicrophoneVoice>;
+    readonly scope: ModelScope;
+    /** Asked after the rules, and only when `witness` is `model`. */
+    readonly model: () => WordsWitness;
+}
+
+/** The sound's name of a voice at a microphone without seats is the one the microphone rule gives. */
+function withMicrophoneNames(
+    sound: readonly GroupName[],
+    microphone: ReadonlyMap<string, MicrophoneVoice> | undefined
+): readonly GroupName[] {
+    if (!microphone) {
+        return sound;
+    }
+
+    return [
+        ...sound.filter(({ group }) => !microphone.has(group)),
+        ...[...microphone].flatMap(([group, { name }]): GroupName[] =>
+            name ? [{ group, cosine: 0, normalised: 0, lead: 0, outcome: "guess", ...name }] : []
+        ),
+    ];
+}
+
+/** The voices in the order they first speak, which gives an unnamed one its number (`Person 1`). */
+function firstHeard(groups: VoiceGroups): string[] {
+    const lines = [...groups.lines].sort(([a], [b]) => a - b);
+    return [...new Set(lines.map(([, voice]) => voice))];
+}
+
+/**
+ * Names whole voices with two witnesses: the sound (`sound`, the group names of the voice pass) and the words. The
+ * rules always run first; a model sees only the voices the two leave open. The result is a guess for every voice, and
+ * a voice nobody can name has a number instead of a blank.
+ */
+export async function nameVoices(
+    input: NameVoicesInput
+): Promise<{ names: VoiceNames; notes: string[]; calls: string[] }> {
+    const { groups, people, microphone } = input;
+    const sound = withMicrophoneNames(input.sound, microphone);
+    const words: WordsInput = {
+        language: input.language,
+        people: input.profiled,
+        open: people.from === "voices",
+        lines: input.transcript.map(({ text }, line) => {
+            const voice = groups.lines.get(line);
+            const side = (voice === undefined ? undefined : groups.voices.get(voice)?.seat) ?? "call";
+            return { line, side, text, ...(voice === undefined ? {} : { voice }) };
+        }),
+        ...(microphone ? { microphone: new Map([...microphone].map(([voice, heard]) => [voice, heard.voice])) } : {}),
+    };
+    const isOwner = (name: string) => people.people.some((person) => person.self && sameName(person.name, name));
+    const order = firstHeard(groups);
+    const said = new Map<string, WordsName>();
+    const by = new Map<string, WordsWitnessName>();
+    const hear = (names: readonly WordsName[], witness: WordsWitnessName) => {
+        for (const name of names) {
+            // The sound heard somebody else there, and a model does not know that.
+            const other = microphone?.get(name.voice)?.voice === "other";
+            if (other && name.person !== undefined && isOwner(name.person)) {
+                continue;
+            }
+
+            said.set(name.voice, name);
+            by.set(name.voice, witness);
+        }
+    };
+    const joined = () => new Map(joinWitnesses(sound, [...said.values()]).map((name) => [name.voice, name]));
+    const notes: string[] = [];
+    const calls: string[] = [];
+    hear((await rulesWitness.name(words, input.scope)).names, "rules");
+    let result = joined();
+    if (input.witness === "model") {
+        const open = new Set(order.filter((voice) => result.get(voice)?.agreement !== "agreed"));
+        if (open.size > 0) {
+            const reading = await input.model().name(words, input.scope, open);
+            hear(reading.names, "model");
+            result = joined();
+            notes.push(...(reading.note ? [reading.note] : []));
+            calls.push(...(reading.call ? [reading.call] : []));
+        }
+    }
+
+    const heard = new Map(sound.map((name) => [name.group, name]));
+    const alone = new Map((input.withoutAnswers ?? []).map((name) => [name.group, soundName(name)]));
+    const joinedAlone = new Map(
+        joinWitnesses(input.withoutAnswers ?? [], [...said.values()]).map((name) => [name.voice, name])
+    );
+    const withoutAnswers = (voice: string): Pick<NamedVoice, "withoutAnswers"> => {
+        const name = joinedAlone.get(voice);
+        const own = alone.get(voice);
+        const sure =
+            name?.agreement === "agreed" ||
+            (name?.agreement === "voice-only" && own !== undefined && groupBand(own) === "sure");
+        return name ? { withoutAnswers: { name, sure } } : {};
+    };
+    const voices = new Map<string, NamedVoice>();
+    let unnamed = 0;
+    for (const voice of order) {
+        const name = result.get(voice) ?? { voice, agreement: "neither" as const, confidence: 0 };
+        const shownAs = name.person === undefined ? `Person ${++unnamed}` : undefined;
+        voices.set(voice, {
+            voice,
+            name,
+            seconds: groups.voices.get(voice)?.seconds ?? 0,
+            ...withoutAnswers(voice),
+            finding: voiceFinding({
+                joined: name,
+                sound: heard.get(voice),
+                words: said.get(voice),
+                by: by.get(voice) ?? "rules",
+                people: people.from,
+                ...(shownAs ? { shownAs } : {}),
+            }),
+        });
+    }
+
+    const lines = new Map<number, string>();
+    for (const [line, { group }] of groups.mains ?? []) {
+        lines.set(line, group);
+    }
+
+    for (const [line, voice] of groups.lines) {
+        lines.set(line, voice);
+    }
+
+    return { names: { voices, lines, people: people.people.map((person) => person.name) }, notes, calls };
+}
+
+/** Samples of the same side or answers in this meeting name the voice for sure, and the words do not contradict them. */
+export function soundIsSure({ name, finding }: Pick<NamedVoice, "name" | "finding">): boolean {
+    return name.agreement === "voice-only" && finding.sound !== undefined && groupBand(finding.sound) === "sure";
+}
+
+/** A label that names its line by itself, or cuts it at its voice turns, says more about that line than its voice. */
+function standsAlone(label: LineLabel): boolean {
+    return label.turns !== undefined || (label.person !== undefined && !label.reviewOnly);
+}
+
+/**
+ * The labels of the voice pass with the name of each whole voice: every line of a voice takes the voice's guess and
+ * what both witnesses said. A label that names its line by itself stays. No label from here applies a name.
+ */
+export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, groups: VoiceGroups): LineLabel[] {
+    const byLine = new Map(labels.map((label) => [label.index, label]));
+    for (const [index, voice] of names.lines) {
+        const old = byLine.get(index);
+        const named = names.voices.get(voice);
+        const seat = groups.voices.get(voice)?.seat;
+        if (!named || !seat || (old && standsAlone(old))) {
+            continue;
+        }
+
+        const main = groups.lines.has(index) ? undefined : groups.mains?.get(index);
+        const { person, agreement } = named.name;
+        const score = main ? mainVoiceConfidence(named.name.confidence, main) : named.name.confidence;
+        const answered = named.finding.sound?.basis === "answered";
+        const sure = agreement === "agreed" || soundIsSure(named);
+        byLine.set(index, {
+            labeler: "voice",
+            index,
+            seat,
+            ...(person === undefined ? {} : { person, score }),
+            band: sure && score >= SURE_CONFIDENCE ? "sure" : "check",
+            voiceGroup: voice,
+            ...(main ? { mainVoice: main.share } : {}),
+            ...(main?.channel ? { channel: main.channel } : {}),
+            ...(answered ? { groupBasis: "answered" as const } : {}),
+            // The line's own sound for another person stays beside the name of the voice.
+            ...(old?.voiceGroup === voice && old.next && person !== undefined ? { next: old.next } : {}),
+            witnesses: named.finding,
+            reviewOnly: true,
+            reason: person === undefined ? "below-gate" : "named",
+        });
+    }
+
+    return [...byLine.values()].sort((a, b) => a.index - b.index);
+}

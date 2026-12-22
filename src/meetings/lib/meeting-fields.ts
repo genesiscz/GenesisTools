@@ -4,6 +4,7 @@ import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/util
 import { type MeetingSeats, meetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
 import type { UnsetSpeakerFields } from "./decision-actions";
 import { callerActor, type Decided, DecisionJournal } from "./decision-journal";
+import { requestAfterProject } from "./engine-jobs/request";
 import { resolveProject } from "./project";
 
 export interface MeetingFieldsChange {
@@ -137,6 +138,11 @@ export async function setMeetingFields(options: {
         actor: options.actor ?? callerActor(),
         ...(options.reason ? { reason: options.reason } : {}),
     });
+
+    // As a yes to the project question does (ADR 0096): the project brings its people, terms and voices.
+    if (project && project !== record.project) {
+        await requestAfterProject(store, record.id);
+    }
 
     return { record: store.read(record.id) ?? record, changes, decided };
 }

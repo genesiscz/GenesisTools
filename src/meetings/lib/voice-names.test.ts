@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import * as hostStats from "@genesiscz/utils/macos/host-stats";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { DEFAULT_APPLY_ABOVE, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import * as voice from "@genesiscz/utils/meetings/voice";
@@ -17,6 +17,7 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { identifiedDepartures } from "./departure";
 import { duplicateMeeting } from "./duplicate";
+import { CHANNEL_CONFIDENCE } from "./engine/identity/MainVoice";
 import { transcriptMarkdown } from "./export";
 import { itemWhat } from "./item-text";
 import { lineSpeakerFacts } from "./look";
@@ -1832,4 +1833,477 @@ test("a person's confirm of a name the voice model gave keeps that line as a sam
     expect(readVoiceStore(record.project!).people[alice.person]?.samples).toHaveLength(1);
     undoAnsweredVoiceSamples(changes);
     expect(readVoiceStore(record.project!).people[alice.person]).toBeUndefined();
+});
+
+test("a voice that its own side's samples guess stays that guess when samples of any side name the same person", () => {
+    const at = (cosine: number) => [cosine, Math.sqrt(1 - cosine * cosine)];
+    const sample = (seat: "mic" | "call", embedding: number[]) => ({
+        meeting: "earlier",
+        sourceSha: "a".repeat(64),
+        seat,
+        track: `source-${seat}` as const,
+        fromSec: 0,
+        toSec: 9,
+        embedding,
+        confirmedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const run = (people: VoiceStore["people"]) =>
+        nameByVoice({
+            naming: "group",
+            attended: ["Alice Example", "Bob Example"].map((person) => ({
+                person,
+                seat: "mic",
+                fromSec: 0,
+                toSec: 999,
+            })),
+            gate: { score: 0.99, margin: 0.5, loneScore: 0.99, unsampledScore: 0.99, strangerScore: 0 },
+            minSeconds: 1,
+            store: { version: 1, model: "test-model", people },
+            groups: new Map([
+                [
+                    "g",
+                    {
+                        group: "g",
+                        vector: at(0.85),
+                        seconds: 600,
+                        seat: "mic",
+                        track: "source-mic",
+                        model: "test-model",
+                    },
+                ],
+            ]),
+            lines: [{ index: 0, seat: "mic", track: "source-mic", group: "g", fromSec: 10, toSec: 20, channels: [] }],
+        })[0]!;
+    const same = run({ "Alice Example": { samples: [sample("mic", [1, 0])] } });
+    expect(same).toMatchObject({ person: "Alice Example", band: "sure", reviewOnly: true });
+    expect(same.score).toBeGreaterThan(0.9);
+    // Another person from any side: the wider pass decides as before, and its name is never sure.
+    const other = run({
+        "Alice Example": { samples: [sample("mic", [1, 0])] },
+        "Bob Example": { samples: [sample("call", at(0.85))] },
+    });
+    expect(other.band).toBe("check");
+});
+
+test("group naming adds the group's name as a guess to a line that names nobody, and never overrides a line's own name", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+    const lines = [
+        line([0.98, 0.05], { index: 0, group: "s1" }),
+        line([0.9, 0.2], { index: 1, group: "s1" }),
+        // Alone, this line goes to Bob. Its group is Alice, and the line keeps its own name.
+        line([0.3, 0.9], { index: 2, group: "s1" }),
+        line([0.05, 0.99], { index: 3, group: "s2", fromSec: 10, toSec: 20 }),
+        line([0.1, 0.95], { index: 4 }),
+        // Alone, this line names nobody. Its group is Alice, so it gets her as a guess.
+        line([-0.6, -0.5], { index: 5, group: "s1" }),
+        line([1, 0.02], { index: 6, group: "s1" }),
+    ];
+    const input = { ...settings, store, attended: [alice, bob], lines };
+    const alone = nameByVoice(input);
+    const grouped = nameByVoice({ ...input, naming: "group" });
+
+    expect(alone.map((label) => label.person)).toEqual([
+        "Alice Example",
+        "Alice Example",
+        "Bob Example",
+        "Bob Example",
+        "Bob Example",
+        undefined,
+        "Alice Example",
+    ]);
+    expect(nameByVoice({ ...input, naming: "line" })).toEqual(alone);
+    // Every line that names somebody by itself keeps its own label, also against its group.
+    expect(grouped.filter((_, i) => i !== 5)).toEqual(alone.filter((_, i) => i !== 5));
+    expect(grouped[5]).toMatchObject({ person: "Alice Example", reason: "named", reviewOnly: true, voiceGroup: "s1" });
+    // The guess carries its group's confidence and band.
+    expect(grouped[5]!.score).toBeGreaterThan(0.5);
+    expect(grouped[5]!.band).toMatch(/^(sure|check)$/);
+
+    const strangers = nameByVoice({
+        ...input,
+        naming: "group",
+        lines: [line([-1, 0.01], { index: 0, group: "s1" }), line([-1, -0.01], { index: 1, group: "s1" })],
+    });
+    expect(strangers.map((label) => [label.person, label.reason])).toEqual([
+        [undefined, "below-gate"],
+        [undefined, "below-gate"],
+    ]);
+});
+
+test("a voice keeps the name that other meetings give it, whatever the answers of this meeting say", () => {
+    const named = (options: { answered: string; samples: "other" | "this" }) => {
+        const names: { all: Array<[string, string | undefined]>; alone: Array<[string, string | undefined]> } = {
+            all: [],
+            alone: [],
+        };
+        const samples = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+        const meeting = Object.values(samples.people)[0]!.samples[0]!.meeting;
+        nameByVoice({
+            ...settings,
+            naming: "group",
+            store: samples,
+            meeting: options.samples === "this" ? meeting : "a-later-meeting",
+            attended: [alice, bob],
+            // Every line of the voice is decided, so the run itself has no open line to name.
+            lines: [line([0.98, 0.05], { index: 0, group: "s1" }), line([0.97, 0.1], { index: 1, group: "s1" })],
+            answered: new Map([
+                [0, options.answered],
+                [1, options.answered],
+            ]),
+            groups: new Map([
+                ["s1", { vector: [0.98, 0.05], seconds: 60, seat: "mic", track: "source-mic", model: "fixture-model" }],
+            ]),
+            onGroupNames: (all, alone = []) => {
+                names.all.push(...all.map((one) => [one.group, one.person] as [string, string | undefined]));
+                names.alone.push(...alone.map((one) => [one.group, one.person] as [string, string | undefined]));
+            },
+        });
+        return names;
+    };
+    expect(named({ answered: "Bob Example", samples: "other" })).toEqual({ all: [], alone: [["s1", "Alice Example"]] });
+    // A sample of this meeting may come from the answer itself, so it names nobody here.
+    expect(named({ answered: "Bob Example", samples: "this" }).alone).toEqual([["s1", undefined]]);
+});
+
+test("group naming: the lines a person named in this meeting name their voice groups as guesses, and no saved sample is needed", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const lines = [
+        line([1, 0.02], { ...at(0), group: "s1" }),
+        line([0.99, 0.05], { ...at(1), group: "s1" }),
+        line([0.98, -0.04], { ...at(2), group: "s1" }),
+        line([0.97, 0.1], { ...at(3), group: "s1" }),
+        line([0.02, 1], { ...at(4), group: "s2" }),
+        line([0.05, 0.99], { ...at(5), group: "s2" }),
+        line([-0.03, 0.98], { ...at(6), group: "s2" }),
+        line([0.01, 0.97], { ...at(7), group: "s2" }),
+        // No answer in this group: its voice is the answered Bob's.
+        line([0.04, 0.99], { ...at(8), group: "s3" }),
+        // In Alice's group, and the line itself sounds like Bob.
+        line([0.1, 0.98], { ...at(9), group: "s1" }),
+    ];
+    const certain = new Map([
+        ...[0, 1, 2].map((index): [number, string] => [index, "Alice Example"]),
+        ...[4, 5, 6, 7].map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const labels = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain,
+        answered: certain,
+    });
+
+    expect(
+        [3, 8, 9].map((index) => {
+            const label = labels[index]!;
+            return [label.person, label.reviewOnly, label.band, label.groupBasis, label.next?.person];
+        })
+    ).toEqual([
+        ["Alice Example", true, "sure", "answered", undefined],
+        ["Bob Example", true, "sure", "answered", undefined],
+        ["Alice Example", true, "check", "answered", "Bob Example"],
+    ]);
+    // An answered line keeps what the person said: the voice gives it no label of its own.
+    expect(labels[0]!.voiceGroup).toBeUndefined();
+});
+
+test("group naming cuts a line heard as several voices at its turns, each piece a guess of its group's person", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const answered = new Map([
+        ...[0, 1, 2].map((index): [number, string] => [index, "Alice Example"]),
+        ...[4, 5, 6].map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const lines = [
+        ...[0, 1, 2, 3].map((index) => line([1, 0.02 * index], { ...at(index), group: "s1" })),
+        ...[4, 5, 6, 7].map((index) => line([0.02 * index, 1], { ...at(index), group: "s2" })),
+    ];
+    // Alice from 400 s to 403 s, a breath of Bob's group, Bob from 403.2 s to 406 s.
+    const turns = [
+        { fromSec: 400, toSec: 403, group: "s1" },
+        { fromSec: 403, toSec: 403.3, group: "s2" },
+        { fromSec: 403.2, toSec: 406, group: "s2" },
+    ];
+    const turnLine = {
+        index: 10,
+        seat: "mic" as const,
+        turns,
+        text: "Takže to pošleš zítra? Jo, pošlu to ráno.",
+        asked: ["Alice Example"],
+    };
+    const input = {
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain: answered,
+        answered,
+    };
+    const labels = nameByVoice({ ...input, turnLines: [turnLine] });
+    const cut = labels.find((label) => label.index === 10);
+
+    expect(cut).toMatchObject({ person: "Alice Example + Bob Example", reason: "named", reviewOnly: true });
+    // No word times: the cut sits at the share of the speech time (3.2 s of 6 s, the letters of "Jo,"), and every
+    // piece keeps 80 % of its group's name.
+    expect(cut?.turns?.placement).toBe("share");
+    expect(cut?.turns?.segments.map((segment) => [segment.fromWord, segment.person])).toEqual([
+        [0, "Alice Example"],
+        [4, "Bob Example"],
+    ]);
+    const group = labels.find((label) => label.index === 3)!;
+    expect(cut?.turns?.segments[0]?.score).toBeCloseTo(0.8 * group.score!, 5);
+    expect(cut?.band).toBe("check");
+
+    // Word times place the cut on the first word whose middle comes after the turn starts: one word a second here,
+    // so "zítra?" (403 s to 404 s) is Bob's by its time. The transcript marks its sentences, so the cut moves to the
+    // sentence start one word on; without the marks it stays at "zítra?".
+    const timedWords = (text: string) =>
+        text.split(" ").map((word, i, all) => ({
+            range: { location: all.slice(0, i).join(" ").length + (i ? 1 : 0), length: word.length },
+            startSec: 400 + i,
+            endSec: 400.8 + i,
+            sourceId: "fixture",
+        }));
+    const timedCut = (text: string) =>
+        nameByVoice({ ...input, turnLines: [{ ...turnLine, text, words: timedWords(text) }] }).find(
+            (label) => label.index === 10
+        );
+    const timed = timedCut(turnLine.text);
+    expect(timed?.turns?.placement).toBe("words");
+    expect(timed?.turns?.segments.map((segment) => segment.fromWord)).toEqual([0, 4]);
+    expect(timed?.score).toBeCloseTo(Math.min(group.score!, labels.find((label) => label.index === 7)!.score!), 5);
+    expect(timedCut("takže to pošleš zítra jo pošlu to ráno")?.turns?.segments.map((one) => one.fromWord)).toEqual([
+        0, 3,
+    ]);
+    // Voices that change more than four words from any sentence end change inside a sentence: the grouping is wrong
+    // there, so the line keeps its question.
+    expect(timedCut("Takže to pošleš zítra ráno nebo až v pondělí odpoledne, kdy to stihneš.")).toBeUndefined();
+
+    // A turn whose group has no name, or a person the line cannot have, leaves the line to its question.
+    const unnamed = [...turns, { fromSec: 406, toSec: 408, group: "s9" }];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: unnamed }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
+    const onlyAlice = { ...turnLine, eligible: ["Alice Example"] };
+    expect(nameByVoice({ ...input, turnLines: [onlyAlice] }).some((label) => label.index === 10)).toBe(false);
+    // A voice that comes back (Alice, Bob, Alice again) is the grouping hearing a second voice inside one person's
+    // speech: no cut.
+    const back = [...turns, { fromSec: 406, toSec: 408, group: "s1" }];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: back }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
+    // One voice with a breath of another is no cut.
+    const breath = [turns[0]!, turns[1]!];
+    expect(nameByVoice({ ...input, turnLines: [{ ...turnLine, turns: breath }] }).some((l) => l.index === 10)).toBe(
+        false
+    );
+
+    // Only a line an open question asks about is cut, and only when the cut hears every voice of each name asked.
+    const askedCut = (asked?: string[]) =>
+        nameByVoice({ ...input, turnLines: [{ ...turnLine, asked }] }).find((label) => label.index === 10);
+    expect(askedCut(undefined)).toBeUndefined();
+    expect(askedCut(["Cleo Example"])).toBeUndefined();
+    expect(askedCut(["Alice Example + Cleo Example"])).toBeUndefined();
+    expect(askedCut(["Alice Example + Bob Example"])?.person).toBe("Alice Example + Bob Example");
+});
+
+test("group naming: a line where a second voice is heard for a moment takes a guess from its main voice, and changes nothing else", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+    const at = (index: number) => ({ index, fromSec: index * 10, toSec: index * 10 + 8 });
+    const single = [
+        line([-0.6, -0.5], { ...at(0), group: "s1" }),
+        line([1, 0.02], { ...at(1), group: "s1" }),
+        line([0.98, 0.05], { ...at(2), group: "s1" }),
+    ];
+    // The grouping hears two voices here, so the reader embeds no vector of the line.
+    const shared = (index: number, share: number, fields: Partial<VoiceLine> = {}) =>
+        line([], { ...at(index), channels: [], mainVoice: { group: "s1", share }, ...fields });
+    const input = { ...settings, store, attended: [alice, bob], naming: "group" as const };
+    const before = nameByVoice({ ...input, lines: single });
+    const labels = nameByVoice({
+        ...input,
+        lines: [
+            ...single,
+            shared(3, 0.9),
+            shared(4, 0.6),
+            shared(5, 0.9, { eligible: ["Bob Example"] }),
+            shared(6, 0.9, { mainVoice: { group: "s9", share: 0.9 } }),
+        ],
+    });
+
+    // The lines of one voice, and so the group's name, are the same with and without the shared lines.
+    expect(labels.slice(0, 3)).toEqual(before);
+    const group = labels[0]!;
+    expect(labels[3]).toMatchObject({
+        person: "Alice Example",
+        reason: "named",
+        reviewOnly: true,
+        voiceGroup: "s1",
+        mainVoice: 0.9,
+    });
+    // The rest of the speech lowers the certainty by half of its share.
+    expect(labels[3]!.score).toBeCloseTo(group.score! * 0.95, 6);
+    expect(labels[4]!.score).toBeCloseTo(group.score! * 0.8, 6);
+    // Nobody who cannot have spoken the line, and no name from a group that has none.
+    expect(labels[5]!.person).toBeUndefined();
+    expect(labels[6]!.person).toBeUndefined();
+
+    // Only the sound chose this line's channel: its own names stay out, and the main voice still lends a guess to
+    // somebody who can have spoken there.
+    const chosen = (index: number, eligible: string[]) =>
+        shared(index, 0.9, {
+            eligible: [],
+            mainVoice: { group: "s1", share: 0.9, channel: "energy", eligible },
+        });
+    const byEnergy = nameByVoice({
+        ...input,
+        lines: [...single, chosen(3, ["Alice Example"]), chosen(4, ["Bob Example"])],
+    });
+    expect(byEnergy.slice(0, 3)).toEqual(before);
+    expect(byEnergy[3]).toMatchObject({
+        person: "Alice Example",
+        reviewOnly: true,
+        mainVoice: 0.9,
+        channel: "energy",
+    });
+    expect(byEnergy[4]!.person).toBeUndefined();
+    // The channel can be the wrong one, and the certainty says so.
+    expect(byEnergy[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.energy, 6);
+    expect(labels[3]!.channel).toBeUndefined();
+    // The recorder's words choose the channel better than the sound does, so the same line is more certain.
+    const byWords = nameByVoice({
+        ...input,
+        lines: [
+            ...single,
+            shared(3, 0.9, {
+                eligible: [],
+                mainVoice: { group: "s1", share: 0.9, channel: "words", eligible: ["Alice Example"] },
+            }),
+        ],
+    });
+    expect(byWords[3]).toMatchObject({ person: "Alice Example", reviewOnly: true, channel: "words" });
+    expect(byWords[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.words, 6);
+
+    // A line a person decided gets no label, and a shared one is no answer for its main voice's group.
+    const answered = new Map([[3, "Bob Example"]]);
+    const decided = nameByVoice({ ...input, lines: [...single, shared(3, 0.9)], answered });
+    expect(decided[3]!.person).toBeUndefined();
+    expect(decided.slice(0, 3)).toEqual(before);
+    // A line named by itself keeps its name.
+    expect(nameByVoice({ ...input, naming: "line", lines: [...single, shared(3, 0.9)] })[3]!.person).toBeUndefined();
+});
+
+test("group naming: the source's own label names its lines from the answers on it, and joins the voice group's guess", () => {
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const alices = [0, 1, 2];
+    const bobs = [6, 7, 8, 9];
+    const lines = [
+        ...alices.map((index) => line([1, 0.02 * index], { ...at(index), group: "s1", sourceLabel: "S1" })),
+        // No voice group: only the label and its three answers name the line.
+        line([0.5, 0.5], { ...at(3), sourceLabel: "S1" }),
+        // The voice group and the label agree.
+        line([0.97, 0.1], { ...at(4), group: "s1", sourceLabel: "S1" }),
+        // Bob's voice group under Alice's label.
+        line([0.03, 0.99], { ...at(5), group: "s2", sourceLabel: "S1" }),
+        ...bobs.map((index) => line([0.02 * index, 1], { ...at(index), group: "s2", sourceLabel: "S2" })),
+    ];
+    const answered = new Map([
+        ...alices.map((index): [number, string] => [index, "Alice Example"]),
+        ...bobs.map((index): [number, string] => [index, "Bob Example"]),
+    ]);
+    const labels = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+        certain: answered,
+        answered,
+    });
+    const shown = (index: number) => {
+        const label = labels[index]!;
+        return [label.person, label.band, label.voiceGroup, label.next?.person, label.reviewOnly, label.groupBasis];
+    };
+
+    expect(shown(3)).toEqual(["Alice Example", "sure", "source:mic:S1", undefined, true, "answered"]);
+    expect(labels[3]!.score).toBeCloseTo(4 / 5);
+    expect(shown(4)).toEqual(["Alice Example", "sure", "s1", undefined, true, "answered"]);
+    // Each grouping adds to the other: more than the label's own 0.8, and more than the three answers in the group.
+    expect(labels[4]!.score).toBeGreaterThanOrEqual(1 - (1 / 5) * (1 / 5));
+    expect(shown(5)).toEqual(["Bob Example", "check", "s2", "Alice Example", true, "answered"]);
+    // Without an answer no label names anybody.
+    const silent = nameByVoice({
+        ...settings,
+        store: storeOf({}),
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example")],
+        naming: "group" as const,
+    });
+    expect(silent[3]!.person).toBeUndefined();
+});
+
+test("group naming: room prints name a group, call prints only guess, and the attendee without prints is guessed by elimination", () => {
+    // Alice has a print of the room microphone, Bob only one of the call, Carol none.
+    const store = storeOf({ "Alice Example": [[1, 0]] });
+    store.people["Bob Example"] = {
+        samples: [{ ...basePrint, seat: "call", track: "source-call", embedding: [0, 1] }],
+    };
+    const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
+    const lines = [
+        line([1, 0.02], { index: 0, group: "s1", fromSec: 0, toSec: 40 }),
+        line([0.99, 0.05], { index: 1, group: "s1", fromSec: 40, toSec: 80 }),
+        line([0.02, 1], { index: 2, group: "s2", fromSec: 100, toSec: 170 }),
+        line([-1, 0.03], { index: 3, group: "s3", fromSec: 200, toSec: 270 }),
+    ];
+    const input = {
+        ...settings,
+        store,
+        lines,
+        attended: [stay("Alice Example"), stay("Bob Example"), stay("Carol Example")],
+        naming: "group" as const,
+    };
+    const labels = nameByVoice(input);
+
+    expect(labels.map((label) => [label.person, label.reason, label.reviewOnly, label.band])).toEqual([
+        // The room prints name these lines by themselves, so they keep their own labels (no band).
+        ["Alice Example", "named", undefined, undefined],
+        ["Alice Example", "named", undefined, undefined],
+        ["Bob Example", "named", true, "check"],
+        ["Carol Example", "exclusion", true, "check"],
+    ]);
+    // The number stays beside the band; a guess by elimination stays under the apply threshold, like the exclusion.
+    expect(labels[0]!.score).toBeGreaterThan(0.8);
+    expect(labels[3]!.score).toBeLessThan(DEFAULT_APPLY_ABOVE);
+    // Without the exclusion setting, nobody is guessed by elimination: the line keeps its own label.
+    const off = nameByVoice({ ...input, exclusion: undefined });
+    expect([off[3]!.person, off[3]!.reason]).toEqual([undefined, "unsampled-present"]);
+    expect(off.slice(0, 3)).toEqual(labels.slice(0, 3));
+});
+
+test("group naming reads the grouping's vector in the library's model only, and the second tier's prints as guesses", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]] });
+    // The second tier adds Bob's print: it may support a guess for a group, never a name of a line by itself.
+    const guess = { store: storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] }) };
+    const lines = [
+        line([0.2, 0.6], { index: 0, group: "g1", fromSec: 0, toSec: 30 }),
+        line([0.15, 0.6], { index: 1, group: "g1", fromSec: 30, toSec: 60 }),
+    ];
+    const input = { ...settings, store, attended: [alice, bob], lines, naming: "group" as const, guess };
+    const voice = { vector: [0.02, 1], seconds: 60, seat: "mic" as const, track: "source-mic" as const };
+    const alone = nameByVoice({ ...input, naming: "line" });
+    expect(alone.map((label) => label.person)).toEqual([undefined, undefined]);
+
+    const named = nameByVoice({ ...input, groups: new Map([["g1", { ...voice, model: "fixture-model" }]]) });
+    expect(named.map((label) => [label.person, label.reviewOnly, label.voiceGroup])).toEqual([
+        ["Bob Example", true, "g1"],
+        ["Bob Example", true, "g1"],
+    ]);
+    // A vector of another model compares with no print, so the group adds nothing.
+    const other = nameByVoice({ ...input, groups: new Map([["g1", { ...voice, model: "other-model" }]]) });
+    expect(other).toEqual(alone);
 });

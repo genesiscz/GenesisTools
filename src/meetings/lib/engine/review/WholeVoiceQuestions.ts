@@ -1,0 +1,212 @@
+import type { MeetingItem } from "@genesiscz/utils/meetings/record";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { NewQuestion, QuestionContext, QuestionItem, RangeItem } from "../../questions";
+import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
+import type { CleanWindow } from "../learning/material";
+import { voiceFindingOf } from "../words/finding";
+import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
+
+/**
+ * A voice with less speech than this asks nothing: it shows its guess or its number. In seven meetings the shortest
+ * voice that asked had 71 seconds and 25 lines; the one voice under a minute had 43 seconds, and an answer about it
+ * would name six lines (ADR 0088).
+ */
+export const ASK_MIN_SECONDS = 60;
+/** The longest clip a question about a voice plays. */
+const CLIP_SECONDS = 15;
+
+/** Whether a line's speaker is decided by the question about its whole voice, so no question about the line is due. */
+export function ownedByVoice(item: MeetingItem, context: QuestionContext): boolean {
+    const voices = context.voiceNames;
+    if (!voices || item.kind !== "speaker-range") {
+        return false;
+    }
+
+    const lines = context.speakers?.linesFor(item) ?? [];
+    return lines.length > 0 && lines.every((line) => voices.lines.has(line.index));
+}
+
+const needsAnswer = (voice: NamedVoice) =>
+    voice.name.agreement !== "agreed" && !soundIsSure(voice) && voice.seconds >= ASK_MIN_SECONDS;
+
+/** What the sound says of the voice. `microphone` is whose it is at a microphone that no seat describes. */
+function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice["voice"] | undefined): string {
+    if (!sound) {
+        return microphone === "other"
+            ? "It is another person at your microphone."
+            : microphone === "unknown"
+              ? "It is one of several people at your microphone."
+              : "The voice sounds like nobody we know.";
+    }
+
+    return sound.basis === "call"
+        ? `The call showed ${sound.person} speaking.`
+        : sound.basis === "channel"
+          ? "It is the only voice left at your microphone."
+          : `The voice sounds like ${sound.person}.`;
+}
+
+/** What each witness says, in words a person reads once. */
+function textOf(voice: NamedVoice, lines: number, microphone: MicrophoneVoice["voice"] | undefined): string {
+    const { words, shownAs } = voice.finding;
+    const heard = soundText(voice.finding, microphone);
+    // A name that only the owner's microphone gives is not something the words say.
+    const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
+    const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";
+    const spoken = `${lines} ${lines === 1 ? "line" : "lines"}`;
+    return shownAs
+        ? `${shownAs} speaks ${spoken}. ${heard} ${said} Who is it?`
+        : `One voice speaks ${spoken}. ${heard} ${said} Who is it?`;
+}
+
+/** The people of the question: the two candidates first, then everybody else who may be in the meeting. */
+function choicesOf(voice: NamedVoice, people: readonly string[]): string[] {
+    const { sound, words } = voice.finding;
+    const names = [voice.name.person, sound?.person, words?.person, ...people];
+    return names.filter(
+        (name, at): name is string =>
+            name !== undefined && names.findIndex((other) => other !== undefined && sameName(other, name)) === at
+    );
+}
+
+interface AskedSound {
+    clip: { fromSec: number; toSec: number };
+    /** The proof of the voice sample that an answer teaches: the sound of the clip. `false`: the line gives none. */
+    sample: CleanWindow | false;
+}
+
+/**
+ * What to hear of a voice, and so what an answer about it teaches: its longest clean sample. A voice without one plays
+ * its longest line with this voice alone, else its longest line, and the answer teaches nothing.
+ */
+function soundToAsk(indices: readonly number[], context: QuestionContext): AskedSound | undefined {
+    const spans = indices.flatMap((index) => {
+        const entry = context.transcript[index];
+        if (entry?.startSec === undefined || entry.endSec === undefined || entry.endSec <= entry.startSec) {
+            return [];
+        }
+
+        const heard = context.recording?.heard.get(index);
+        const sample: AskedSound["sample"] = heard?.cleanWindow ?? false;
+        const alone = heard?.verified === true && heard.kind === "single" && heard.opposite !== "speech";
+        const { fromSec, toSec } =
+            typeof sample === "object" ? sample : { fromSec: entry.startSec, toSec: entry.endSec };
+        return [
+            {
+                clip: { fromSec, toSec: Math.min(toSec, fromSec + CLIP_SECONDS) },
+                sample,
+                rank: sample ? 2 : alone ? 1 : 0,
+                seconds: toSec - fromSec,
+            },
+        ];
+    });
+    const [best] = spans.sort((a, b) => b.rank - a.rank || b.seconds - a.seconds);
+    return best && { clip: best.clip, sample: best.sample };
+}
+
+/** The ranges an answer about the voice decides. A line another rule names by itself keeps its name. */
+function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
+    return items.filter(
+        (item): item is RangeItem =>
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            !item.decision &&
+            item.evidence?.voiceGroup === voice &&
+            item.evidence.mainVoice === undefined &&
+            voiceFindingOf(item.evidence) !== undefined
+    );
+}
+
+function aboutVoice(question: MeetingItem): question is QuestionItem {
+    return question.kind === "question" && voiceFindingOf(question.evidence) !== undefined;
+}
+
+/** The question about one voice, or nothing when no open line of it is left to decide. */
+function questionAbout(
+    voice: NamedVoice,
+    items: readonly MeetingItem[],
+    context: QuestionContext
+): NewQuestion | undefined {
+    const ranges = rangesOf(voice.voice, items);
+    if (ranges.length === 0) {
+        return undefined;
+    }
+
+    const indices = ranges.flatMap((range) =>
+        typeof range.evidence?.transcriptLine === "number" ? [range.evidence.transcriptLine] : []
+    );
+    const asked = soundToAsk(indices, context);
+    const ends = ranges.map((range) => Number(range.evidence?.endSec ?? range.toSec));
+    return {
+        kind: "question",
+        status: "suggested",
+        about: "speaker",
+        group: "rules",
+        fromSec: Math.min(...ranges.map((range) => range.fromSec)),
+        toSec: Math.max(...ends),
+        question: textOf(voice, ranges.length, context.speakers?.microphone?.voices.get(voice.voice)?.voice),
+        choices: choicesOf(voice, context.voiceNames?.people ?? []),
+        decides: ranges.map((range) => range.id),
+        rules: ranges[0]!.rules,
+        priority: 3,
+        ...(asked ? { clip: asked.clip } : {}),
+        evidence: {
+            reason: "voice-names",
+            // Its answer decides many lines and teaches one sound, the one that was heard.
+            cleanWindow: asked?.sample ?? false,
+            voiceGroup: voice.voice,
+            witnesses: voice.finding,
+            reviewOnly: true,
+            // It decides the most lines, so it stands before a question about one line (their rank is under 2).
+            review: {
+                rank: 2 + voice.seconds / (voice.seconds + 60),
+                consequential: false,
+                ...(asked ? { representative: asked.clip } : {}),
+            },
+        },
+    };
+}
+
+/**
+ * Brings the open questions about whole voices to what this run heard: their lines, candidates and text. It closes a
+ * question whose voice is gone, has a sure name now, or has no open line left.
+ */
+export function refreshVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): void {
+    if (!context.voiceNames) {
+        return;
+    }
+
+    for (const question of items) {
+        if (!aboutVoice(question) || question.status !== "suggested" || question.decision) {
+            continue;
+        }
+
+        const voice = context.voiceNames.voices.get(String(question.evidence?.voiceGroup));
+        const now = voice && needsAnswer(voice) ? questionAbout(voice, items, context) : undefined;
+        if (now) {
+            delete question.clip;
+            Object.assign(question, now);
+        } else {
+            question.status = "rejected";
+            question.evidence = { ...question.evidence, retired: "voice-names" };
+        }
+    }
+}
+
+/**
+ * One question for each voice that the sound and the words do not agree on and the sound does not name for sure, the
+ * voice with the most speech first. Its answer decides every line of the voice. An agreed voice and a voice with
+ * little speech ask nothing.
+ */
+export function wholeVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {
+    // An open question still asks; a skipped or answered one was a decision about the voice.
+    const asked = new Set(
+        items.flatMap((item) =>
+            aboutVoice(item) && item.evidence?.retired === undefined ? [item.evidence?.voiceGroup] : []
+        )
+    );
+    return [...(context.voiceNames?.voices.values() ?? [])]
+        .filter((voice) => needsAnswer(voice) && !asked.has(voice.voice))
+        .sort((a, b) => b.seconds - a.seconds)
+        .flatMap((voice) => questionAbout(voice, items, context) ?? []);
+}

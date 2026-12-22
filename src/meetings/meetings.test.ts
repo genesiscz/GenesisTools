@@ -67,6 +67,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { applyCorrections } from "@genesiscz/utils/transcribe/apply";
 import { findReadAloud } from "@genesiscz/utils/transcribe/doc-match";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import { groupTurns } from "@genesiscz/utils/transcribe/render";
 import { sameName, speakerStats } from "@genesiscz/utils/transcribe/speakers";
@@ -108,6 +109,7 @@ import {
 } from "./lib/join-retirements";
 import { joinedTranscript, mergedParticipants } from "./lib/joined-source";
 import { chunkLineTable, type LineTableRow, lineTable, lineTableTsv } from "./lib/line-table";
+import { recordPeople } from "./lib/listen-answers";
 import { localSpeechDuring, localSpeechLines } from "./lib/local-speech";
 import { askProjectAtEnd } from "./lib/meeting-end";
 import { OpenedMeeting } from "./lib/opened-meeting";
@@ -163,7 +165,7 @@ import {
 } from "./lib/speaker-scores";
 import { printSpeakerStats } from "./lib/speakers-view";
 import { suggestItems } from "./lib/suggest";
-import { settledTermItems, spokenOnPurpose, wordFamily } from "./lib/suggest-terms";
+import { restartedWords, settledTermItems, spokenOnPurpose, termWords, wordFamily } from "./lib/suggest-terms";
 import { checkDocumentOutput, checkScreenEffects } from "./lib/testing/document-checks";
 import { correctionsOf } from "./lib/transcript-corrections";
 import { transcriptDocument } from "./lib/transcript-document";
@@ -3423,7 +3425,7 @@ describe("questions (R2.3)", () => {
 });
 
 describe("several voices", () => {
-    test("answering sub-line voices preserves the unresolved range in the rendered transcript", () => {
+    test("the voices of one line keep it unresolved until they are answered, then meet on the line", async () => {
         const draft = meetingRecordSchema.parse({
             ...record,
             items: [
@@ -3461,20 +3463,46 @@ describe("several voices", () => {
             micShare: (from) => (from < 8 ? 0 : 1),
         });
         expect(parts).toHaveLength(2);
-        for (const part of parts) {
-            answerQuestion(draft, part.id, { answer: "Voice A", now: meeting.start });
-        }
         expect(draft.items[0]?.status).toBe("suggested");
-        const corrections = correctionsOf(draft, meetingsConfigSchema.parse({}), {
-            withSuggested: true,
-            format: "txt",
-        });
+        const corrected = () =>
+            correctionsOf(draft, meetingsConfigSchema.parse({}), { withSuggested: true, format: "txt" });
+        const corrections = corrected();
         expect(corrections.unclear?.passages).toContainEqual(
             expect.objectContaining({ speaker: "Speaker 1", fromSec: 0 })
         );
         const rendered = applyCorrections(transcript, corrections);
         expect(rendered.unclear).toBe(1);
         expect(rendered.entries[0]?.speaker).toContain("Speaker 1");
+
+        // w_3cqkmbbf: each part names its own words of the line, never the other part's.
+        const answer = (index: number, name: string) =>
+            answerQuestion(draft, parts[index]!.id, { answer: name, transcript, now: meeting.start });
+        const named = () => draft.items.filter((item) => item.kind === "speaker-range" && item.status === "confirmed");
+        answer(0, "Voice A");
+        expect(named()).toMatchObject([{ speaker: "Voice A", fromSec: 0, toSec: 0 }]);
+        answer(1, "Voice B");
+        expect(named()).toMatchObject([
+            {
+                speaker: "Voice A + Voice B",
+                voices: ["Voice A", "Voice B"],
+                segments: [
+                    { fromWord: 0, speaker: "Voice A" },
+                    { fromWord: 5, speaker: "Voice B" },
+                ],
+            },
+        ]);
+        const { correctTranscript } = await import("./lib/transcript-corrections");
+        const both = correctTranscript({
+            record: draft,
+            transcript,
+            config: meetingsConfigSchema.parse({}),
+            format: "txt",
+        });
+        expect(both.entries.map((entry) => [entry.speaker, entry.text])).toEqual([
+            ["Voice A", "one two three four five"],
+            ["Voice B", "six seven eight nine ten"],
+        ]);
+        expect(() => answer(1, "Voice A, then Voice B")).toThrow("answer it with one person");
     });
 
     const now = "2026-11-02T15:00:00.000Z";
@@ -3526,6 +3554,29 @@ describe("several voices", () => {
             '"dvanáct třináct čtrnáct patnáct šestnáct" (00:11 to 00:16, on your microphone)'
         );
         expect(split.items[0]).toMatchObject({ status: "rejected" });
+    });
+
+    test("the recorder's own words place the cut, and the share of the time only where they do not", () => {
+        const slow = "ano přesně takhle jsme to chtěli.";
+        const quick = "dobře tak já to potom pošlu všem kolegům do konce týdne";
+        const parts = (segments: EvidenceSegment[]) =>
+            splitQuestion(question(0, 16), "i1", {
+                transcript: [line("Alice Example", 0, `${slow} ${quick}`)],
+                now,
+                micShare,
+                segments,
+            }).map((part) => [part.fromSec, part.toSec, part.question.split('"')[1], part.evidence?.lineTurn]);
+
+        expect(
+            parts([
+                { channel: "system", startSec: 0, endSec: 10, text: slow },
+                { channel: "mic", startSec: 11, endSec: 16, text: quick },
+            ])
+        ).toEqual([
+            [0, 11, slow, { transcriptLine: 0, fromWord: 0, splitFrom: "i1" }],
+            [11, 16, quick, { transcriptLine: 0, fromWord: 6, splitFrom: "i1" }],
+        ]);
+        expect(parts([]).map(([, , words]) => words)).not.toContain(slow);
     });
 
     test("a question that decides no range is cut at the lines inside it", () => {
@@ -3608,6 +3659,46 @@ describe("several voices", () => {
         expect(draft.items[0]).toMatchObject({ speaker: "Alice Example", status: "confirmed" });
         expect(draft.items[0]).not.toHaveProperty("voices");
         expect(draft.items[0]).not.toHaveProperty("segments");
+    });
+
+    test("a second several-voices answer never takes the first line's joined name for a third person", () => {
+        const range = (id: string, at: number) => ({
+            id,
+            kind: "speaker-range" as const,
+            status: "suggested" as const,
+            label: "Speaker 1",
+            fromSec: at,
+            toSec: at,
+            rules: [],
+            suggestedAt: now,
+        });
+        const question = (id: string, at: number, decides: string) => ({
+            id,
+            kind: "question" as const,
+            status: "suggested" as const,
+            about: "speaker" as const,
+            fromSec: at,
+            toSec: at + 5,
+            question: "Who speaks?",
+            choices: ["Alice Example", "Bob Example"],
+            decides: [decides],
+            rules: [],
+            suggestedAt: now,
+        });
+        const draft = meetingRecordSchema.parse({
+            ...record,
+            items: [range("i1", 0), question("i2", 0, "i1"), range("i3", 10), question("i4", 10, "i3")],
+        });
+        const transcript = [line("Speaker 1", 0, "First part here."), line("Speaker 1", 10, "Second part here.")];
+
+        answerQuestion(draft, "i2", { answer: "Alice Example + Bob Example", now, transcript });
+        expect(recordPeople(draft)).not.toContain("Alice Example + Bob Example");
+        answerQuestion(draft, "i4", { answer: "Alice Example + Bob Example", now, transcript });
+
+        expect(draft.items[2]).toMatchObject({
+            speaker: "Alice Example + Bob Example",
+            voices: ["Alice Example", "Bob Example"],
+        });
     });
 });
 
@@ -7849,6 +7940,45 @@ describe("suggest: words said on purpose", () => {
             "mobilce",
             "mobilkou",
         ]);
+    });
+
+    test("a word cut and said again in full, and a word of a multi-word term, get no item; a lone misheard word stays", () => {
+        const spoken: SourceMeeting = {
+            ...meeting,
+            transcript: [
+                line("Alice Example", 0, "Ta práce kolem těch zorbovac, zorbování mailů.", 1),
+                line("Carol Example", 20, "Je to kvelbr.", 2),
+                line("Carol Example", 25, "kvelbrion.io.", 2),
+                line("Alice Example", 40, "Nahrávám to přes Plinko Flow a tu přimluhá.", 1),
+            ],
+        };
+        const unknown = ["zorbovac", "kvelbr", "plinko", "přimluhá"];
+        const terms = suggestItems({
+            record,
+            meeting: spoken,
+            rules: ["terms"],
+            dictionary: { abbrExpansion: "every" as const, entries: [{ type: "term", value: "Plinko Flow" }] },
+            sourceWords: [],
+            wordCheck: {
+                provider: "fake",
+                language: "cs",
+                verdict: (word) =>
+                    unknown.includes(word.toLowerCase())
+                        ? { class: "unknown", count: 0 }
+                        : { class: "dictionary", count: 9 },
+                dispose: () => undefined,
+            },
+            now: meeting.start,
+        }).flatMap((item) => (item.kind === "term" ? [item.heard] : []));
+
+        expect(terms).toEqual(["přimluhá"]);
+        expect([...restartedWords(spoken.transcript)]).toEqual(["zorbovac", "kvelbr"]);
+        expect([
+            ...termWords([
+                { term: "Plinko Flow", source: "dictionary" },
+                { term: "Solo", source: "source" },
+            ]),
+        ]).toEqual(["plinko", "flow"]);
     });
 
     test("a repeated unknown word is a question of the group words, most heard first, outside the question budget", () => {

@@ -1,4 +1,5 @@
 import type { LineVoice } from "@genesiscz/utils/meetings/voice-features";
+import { voiceReports } from "./engine/words/report";
 import { localSpeechDuring } from "./local-speech";
 import type { OpenedMeeting } from "./opened-meeting";
 import { rawMeeting } from "./raw";
@@ -79,6 +80,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
         return {
             ...raw,
             voice: voiceReadiness(current),
+            voices: voiceReports(current),
             lines: raw.lines.map((line) =>
                 withDeviceFacts({
                     line,

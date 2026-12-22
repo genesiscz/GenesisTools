@@ -48,6 +48,10 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
+import { doubtfulSamples } from "./engine/learning/doubtful-samples";
+import { answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
+import { samePersonOwner } from "./engine/learning/voice-owners";
+import { resolveMode } from "./engine/modes/resolve";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -76,9 +80,15 @@ export interface VoicesAccess {
 
 export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceSha" | "transferred"> {
     sample: number;
+    /** The journal entry (`token`) and the item or assignment (`item`) its active learn receipt names, when it has one. */
+    decision?: { token: string; item: string };
     words: string;
     title?: string;
     transferred: boolean;
+    /** The other person this sample sounds like (`doubtfulSamples`): it supports no name until a person corrects it. */
+    soundsLike?: string;
+    /** Its answer was about other lines (`answerWasAboutOtherLines`): it supports no name. */
+    otherLine?: true;
     available: boolean;
 }
 export interface VoicePersonRow {
@@ -249,23 +259,53 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             return undefined;
         }
     };
-    const readRecords = new Map<string, MeetingRecord | undefined>();
+    const sources = new Map<string, { record?: MeetingRecord; away?: ReturnType<typeof joinedAway> }>();
+    /** The record that holds a sample's meeting. A sample saved under a later recording's old id is in the joined one. */
+    const sourceOf = (meeting: string) => {
+        let source = sources.get(meeting);
+        if (!source) {
+            const own = listed.get(meeting) ?? readUnlisted(meeting);
+            const away = own ? undefined : joinedAway(options.store, meeting);
+            source = { record: own ?? away?.record, away };
+            sources.set(meeting, source);
+        }
+
+        return source;
+    };
     const openedMeetings = new Map<string, OpenedMeeting>();
     const spokenIn = new Map<string, Promise<SpokenIndex>>();
     const people: VoicePersonRow[] = [];
     const directory = groupedOwners(view);
+    const { library } = view;
+    // Both read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
+    // A sample of another line counts nowhere, so it doubts no other one, as in `RecordingProfiles.read`.
+    const otherLines = new Set(
+        library.samples.flatMap((sample) => {
+            const { record } = sourceOf(sample.meeting);
+            return record && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
+        })
+    );
+    const doubtful = doubtfulSamples(
+        library.samples.filter(
+            (sample) => !otherLines.has(sample.id) && !refused(library, sample.source, sample.owner)
+        ),
+        samePersonOwner(view)
+    );
+    const decisions = new Map(
+        view.library.receipts.flatMap((row) =>
+            row.kind === "learn" && row.active !== false
+                ? [[row.id, { token: row.token, item: row.item }] as const]
+                : []
+        )
+    );
     for (const group of selected) {
         const samples: VoiceSampleRow[] = [];
         for (const [index, { sourceSha: _sha, ...sample }] of group.samples.entries()) {
             let words = "";
             let available = false;
-            if (!readRecords.has(sample.meeting)) {
-                readRecords.set(sample.meeting, listed.get(sample.meeting) ?? readUnlisted(sample.meeting));
-            }
-            // A sample saved under a later recording's old id lists under the joined record, on its clock.
-            const away = readRecords.get(sample.meeting) ? undefined : joinedAway(options.store, sample.meeting);
-            const record = readRecords.get(sample.meeting) ?? away?.record;
+            const { record, away } = sourceOf(sample.meeting);
             if (away) {
+                // Listed under the joined record, on its clock.
                 Object.assign(sample, onRecordClock(sample, away.part.offsetMs), { meeting: away.record.id });
             }
             if (record) {
@@ -284,8 +324,13 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                     log.debug({ error, meeting: sample.meeting }, "voice sample source unavailable");
                 }
             }
+            const decision = decisions.get(sample.id);
+            const soundsLike = doubtful.get(sample.id)?.name;
             samples.push({
                 ...sample,
+                ...(decision ? { decision } : {}),
+                ...(soundsLike ? { soundsLike } : {}),
+                ...(otherLines.has(sample.id) ? { otherLine: true as const } : {}),
                 sample: index + 1,
                 words,
                 available,
@@ -479,10 +524,14 @@ export async function applyVoices(
     options: VoicesAccess & { meeting: string; onProgress?: VoiceProgress; signal?: AbortSignal }
 ): Promise<{ meeting: string; added: number; warnings: string[] }> {
     const record = recordOf(options, options.meeting);
-
-    if (!record.project) {
-        throw new Error("Choose a project before naming voices.");
-    }
+    // Without a project every saved voice is compared, so each name is a guess: the mode that only guesses (ADR 0096).
+    const mode = record.project
+        ? undefined
+        : resolveMode({
+              command: "finish",
+              record,
+              config: await (options.config?.() ?? openedOf(options, record).config()),
+          }).mode;
 
     return withFileLock(
         join(options.store.folder(record.id), NAMING_PASS_LOCK),
@@ -491,6 +540,7 @@ export async function applyVoices(
                 store: options.store,
                 record,
                 rules: ["speakers"],
+                ...(mode ? { mode } : {}),
                 ...(options.onProgress ? { onProgress: options.onProgress } : {}),
                 ...(options.signal ? { signal: options.signal } : {}),
             });

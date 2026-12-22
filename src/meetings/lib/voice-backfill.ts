@@ -1,23 +1,38 @@
 import { isDeepStrictEqual } from "node:util";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { projectNameSchema } from "@genesiscz/utils/meetings/config";
-import { type MeetingRecord, missingMeetingText, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
+import { logger } from "@genesiscz/utils/logger";
+import { MeetingsConfigStore, projectNameSchema, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingRecord,
+    missingMeetingText,
+    type SpeakerAssignment,
+    voiceRootMeeting,
+} from "@genesiscz/utils/meetings/record";
 import { meetingVoiceOwner, readVoiceLibrary, sourceForVoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { DecisionJournal } from "./decision-journal";
+import { admitsGuess, voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
+import { type HeardMeeting, heardMeetingOf, voteOf } from "./engine/learning/heard-voice";
+import { hasHeardVoices, keepHeardVoices, teachesWholeVoice } from "./engine/learning/whole-voices";
+import { resolveMode } from "./engine/modes/resolve";
 import { recordPeople } from "./listen-answers";
 import { OpenedMeeting } from "./opened-meeting";
 import { errorText } from "./shared";
+import { overriddenSince } from "./speaker-assign";
 import {
     answeredVoiceTargets,
+    assignedVoiceTargets,
     journalVoices,
     prepareVoicePrints,
     type VoicePrintChange,
     type VoiceSourceChecks,
     type VoiceTarget,
     voiceLineVersions,
+    voiceOrigin,
 } from "./voice-samples";
 import type { VoicesAccess } from "./voices";
+
+const { log } = logger.scoped("meetings-voice-backfill");
 
 export interface BackfillRow {
     meeting: string;
@@ -67,6 +82,63 @@ export function looksLikeOnePerson(name: string, known: readonly string[] = []):
     return true;
 }
 
+/** Whether an assignment still stands as the entry gave it: not undone, not given to another person, not overridden. */
+function assignmentStands(record: MeetingRecord, entry: BackfillDecision["entry"], id: string): boolean {
+    const after = entry.assignments?.find((row) => row.id === id)?.after;
+    const now: readonly SpeakerAssignment[] = record.speakers.assignments ?? [];
+    return !!after && now.some((row) => isDeepStrictEqual(row, after)) && !overriddenSince(now, after);
+}
+
+/**
+ * What the finish run's recording stage hears in a meeting, as a preview that changes no record. `keep` also keeps its
+ * long voices beside the meeting, where whole voices teach (`meetings.voices.wholeVoices`).
+ */
+async function hearMeeting(input: {
+    access: VoicesAccess;
+    record: MeetingRecord;
+    keep: boolean;
+    signal?: AbortSignal;
+}): Promise<HeardMeeting> {
+    const { access, record, keep, signal } = input;
+    // The finish engine is loaded only for a backfill that needs the voices of the meeting.
+    const [{ previewForFinish }, { MeetingEngine }] = await Promise.all([
+        import("./suggest-run"),
+        import("./engine/MeetingEngine"),
+    ]);
+    const config = await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read());
+    const mode = resolveMode({ command: "finish", record, config });
+    const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), config);
+    const result = await previewForFinish({
+        store: access.store,
+        record,
+        opened,
+        rules: ["speakers"],
+        engine: MeetingEngine.named(mode.mode),
+        signal,
+        ...(keep ? { onVoices: (heard) => keepHeardVoices({ store: access.store, record, config, heard }) } : {}),
+    });
+    if (!result.recording?.hearings.length) {
+        const why = result.recording?.unavailable.join("; ") || "no line has a channel";
+        throw new Error(`the recording could not be heard (${why})`);
+    }
+
+    return heardMeetingOf(result.recording.hearings);
+}
+
+/**
+ * Whether the guard of an answer's samples needs the voices of the meeting: a range that a person decided before ranges
+ * kept their voice says nothing by itself. Only a backfill that a person asked for hears a meeting for that, because it
+ * takes minutes; the learner after a decision and at a service start names its `tokens`.
+ */
+function guardNeedsHearing(record: MeetingRecord, active: readonly BackfillDecision[], job: LearningRun): boolean {
+    return (
+        job.acquiredBy !== "live" &&
+        !job.tokens &&
+        active.some((decision) => !decision.saved?.length) &&
+        record.items.some((item) => voteOf(item) && !item.evidence?.heardVoice)
+    );
+}
+
 async function prepareDecisions(
     access: VoicesAccess,
     journal: DecisionJournal,
@@ -93,12 +165,17 @@ async function prepareDecisions(
         if (entry.meeting !== record.id) {
             throw new Error(`Decision ${entry.token} belongs to ${entry.meeting}, not ${record.id}.`);
         }
-        for (const target of answeredVoiceTargets(entry, people)) {
+        const assigned = job.guessFrom && admitsGuess(job.guessFrom, "assign") ? assignedVoiceTargets(entry) : [];
+        for (const target of [...answeredVoiceTargets(entry, people), ...assigned]) {
             if (!looksLikeOnePerson(target.voice.person, listed)) {
                 decisions.push({ ...target, changes: [], skipped: "the answer is a sentence, not one person" });
                 continue;
             }
-            if (owners.get(target.voice.item) !== entry.token) {
+            const stands =
+                entry.action.kind === "assign"
+                    ? assignmentStands(record, entry, target.voice.item)
+                    : owners.get(target.voice.item) === entry.token;
+            if (!stands) {
                 decisions.push({ ...target, changes: [], skipped: "confirmation undone or replaced" });
                 continue;
             }
@@ -111,13 +188,43 @@ async function prepareDecisions(
         }
     }
     const active = decisions.filter((decision) => !decision.skipped);
-    if (active.length) {
+    // A finish keeps the long voices itself. A meeting finished before the owner turned them on is heard once here.
+    const lacksVoices =
+        !dryRun &&
+        !!job.wholeVoices &&
+        !job.tokens &&
+        !hasHeardVoices(access.store, record.id) &&
+        journal.read(record.id).some(teachesWholeVoice);
+    if (active.length || lacksVoices) {
         const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), await access.config?.());
         try {
+            const byEar = active.some(({ entry, saved }) => entry.action.kind === "assign" && !saved?.length);
+            const heard =
+                byEar || lacksVoices || guardNeedsHearing(record, active, job)
+                    ? await (
+                          job.hear ?? ((one) => hearMeeting({ access, record: one, keep: !dryRun, signal: job.signal }))
+                      )(record).catch((error) => {
+                          job.signal?.throwIfAborted();
+                          if (byEar) {
+                              throw error;
+                          }
+
+                          // The answers still teach, and only the voices that the ranges kept can contradict them.
+                          log.warn({ error, meeting: record.id }, "a voice backfill could not hear the meeting");
+                          return undefined;
+                      })
+                    : undefined;
+            if (heard) {
+                for (const decision of active.filter(({ entry }) => entry.action.kind === "assign")) {
+                    decision.cleanWindows = heard.cleanWindows;
+                }
+            }
+
             for (const prepared of await prepareVoicePrints(opened, active, {
                 dryRun,
                 signal: job.signal,
                 checks,
+                mains: heard?.mains,
                 planned: (count) =>
                     job.progress?.({
                         done: 0,
@@ -154,6 +261,15 @@ export interface LearningRun {
     tokens?: ReadonlySet<string>;
     signal?: AbortSignal;
     acquiredBy?: "live" | "backfill";
+    /**
+     * What the guess tier may learn besides answers (`meetings.voices.guessFrom`). `assignments` adds the lines a person
+     * named by ear; an explicit backfill reads it from the config when the caller gives none.
+     */
+    guessFrom?: VoiceGuessSource;
+    /** Whether whole voices teach in the meeting's project; an explicit backfill reads it from the config. */
+    wholeVoices?: boolean;
+    /** What the recording stage hears in the meeting (default: a finish preview). Tests give their own. */
+    hear?: (record: MeetingRecord) => Promise<HeardMeeting>;
     progress?: (progress: { done: number; total: number; added: number; skipped: number; step: string }) => void;
     publishWhenFree?: (publish: () => Promise<BackfillRow[]>) => Promise<BackfillRow[]>;
 }
@@ -178,7 +294,13 @@ export async function learnMeetingVoices(options: {
     dryRun: boolean;
     job?: LearningRun;
 }): Promise<BackfillRow[]> {
-    const { access, record, project, dryRun, job = {} } = options;
+    const { access, record, project, dryRun } = options;
+    const job: LearningRun = { ...options.job };
+    if (job.acquiredBy !== "live" && (!job.guessFrom || job.wholeVoices === undefined)) {
+        const config = await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read());
+        job.guessFrom ??= voiceGuessSource(config);
+        job.wholeVoices ??= wholeVoicesTeach(config, project);
+    }
     const journal = new DecisionJournal({ store: access.store });
     job.signal?.throwIfAborted();
     const checks: VoiceSourceChecks = new Map();
@@ -235,12 +357,13 @@ export async function learnMeetingVoices(options: {
             if (!reason && current.project !== project) {
                 reason = "meeting project changed";
             }
-            if (
-                !reason &&
-                (item?.status !== "confirmed" ||
-                    item.decision?.token !== entry.token ||
-                    !isDeepStrictEqual(item, original))
-            ) {
+            const stands =
+                entry.action.kind === "assign"
+                    ? assignmentStands(current, entry, voice.item)
+                    : item?.status === "confirmed" &&
+                      item.decision?.token === entry.token &&
+                      isDeepStrictEqual(item, original);
+            if (!reason && !stands) {
                 reason = "confirmation undone or replaced";
             }
             if (!reason && !sameSource) {
@@ -254,7 +377,13 @@ export async function learnMeetingVoices(options: {
                 skip(row, reason, count);
             }
             if (decision.missing) {
-                skip(row, "no complete line with usable channel and voice evidence", decision.missing);
+                skip(
+                    row,
+                    decision.cleanWindows
+                        ? "no clean window of one voice, or no usable channel"
+                        : "no complete line with usable channel and voice evidence",
+                    decision.missing
+                );
             }
             for (const change of decision.changes) {
                 const check = checks.get(change);
@@ -277,7 +406,7 @@ export async function learnMeetingVoices(options: {
                     ...change,
                     project,
                     item: voice.item,
-                    origin: entry.action.kind === "confirm" ? "confirm" : "answer",
+                    origin: voiceOrigin(entry),
                     acquiredBy: job.acquiredBy ?? "backfill",
                     token: entry.token,
                     source: change.source ?? sourceForVoicePrint(change.after, root),

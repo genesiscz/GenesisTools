@@ -6,8 +6,10 @@ import type { LineSpeakers } from "../../speaker-evidence";
 import type { LineLabel } from "../../speaker-labels/types";
 import { speakerScoresOf } from "../../speaker-scores";
 import type { Hearing } from "../input/RecordingObservations";
+import { voiceFindingOf } from "../words/finding";
 import { type AttributionMode, guardSpeakerAttribution } from "./attribution";
 import type { RecordingSupport } from "./RecordingSupport";
+import { microphoneVoiceOf, voiceId } from "./SharedMicrophone";
 
 import { LegacyAgreement } from "./SpeakerAgreement";
 
@@ -117,8 +119,23 @@ export function eligibleRanges(item: NewItem, context: AttributionContext, polic
         const first = part[0]!;
         const last = part.at(-1)!;
         const eligible = speakers.eligibility.get(first.index)!;
+        // The voices of the microphone changed since the run that wrote this: an answer, a seat or a new grouping.
+        const stranger = microphoneVoiceOf(item);
+        const now = stranger && speakers.microphoneLine(first.index);
+        if (stranger && (now?.voice !== stranger.voice || (now.group && voiceId(now.group)) !== stranger.group)) {
+            return [];
+        }
+        // An answer named the voice, took the name back or changed it.
+        const named = stranger?.voice === "other" ? now?.named?.person : item.speaker;
+        if (stranger && named !== item.speaker && !(named && item.speaker && sameName(named, item.speaker))) {
+            return [];
+        }
+
+        const finding = voiceFindingOf(item.evidence);
         const allows = (name: string) =>
-            !speakers.isRoomDevice(name) && eligible.choices.some((other) => sameName(name, other));
+            !speakers.isRoomDevice(name) &&
+            (eligible.choices.some((other) => sameName(name, other)) ||
+                speakers.takesVoiceName(first.index, name, finding));
         const candidates = item.candidates?.filter(allows);
         const scores = speakerScoresOf(item);
         const evidence = {

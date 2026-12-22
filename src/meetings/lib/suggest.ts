@@ -1,7 +1,13 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import { DEFAULT_APPLY_ABOVE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
+import { DEFAULT_APPLY_ABOVE, type SeatRetireMode, type WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import type { RoomDevice } from "@genesiscz/utils/meetings/people";
-import { type MeetingItem, type MeetingRecord, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    meetingItemSchema,
+    speakerVoices,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -21,6 +27,7 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
+import type { TaughtSpelling } from "./dictionary-suggest";
 import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
@@ -29,20 +36,30 @@ import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
+import { type MicrophoneGroup, microphoneVoiceOf, SharedMicrophone } from "./engine/evidence/SharedMicrophone";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
+import type { UnheardSound } from "./engine/input/RecordingInputs";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
+import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
+import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import type { VoiceSearch } from "./engine/words/MeetingVoices";
+import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import {
+    confirmedNames,
     DEFAULT_LISTEN_BELOW,
     DEFAULT_WORD_MIN_OCCURRENCES,
+    doubtsNamedPerson,
     groupSpeakerQuestions,
+    microphoneVoiceQuestion,
+    openQuestions,
     questionFor,
     refreshSpeakerQuestions,
     wordQuestions,
@@ -61,6 +78,7 @@ import type { LineLabel } from "./speaker-labels/types";
 import { type CandidateTallies, lineTallies, rosterTallies, type SamePerson, scoreCandidates } from "./speaker-scores";
 import { knownWord, restoreThresholdRetirements, settledTermItems, type TermThresholds } from "./suggest-terms";
 import { unlabeledStretches, unlabeledView } from "./unlabeled";
+import { retireByVoiceTurns } from "./voice-turn-retirement";
 
 const prof = profiler.scope("meetings-suggest");
 
@@ -316,13 +334,27 @@ export interface SuggestInputs {
     rules: SuggestRule[];
     dictionary: ResolvedDictionary;
     sourceWords: DictionaryCandidate[];
+    /** The fixes the project's ledger teaches that this transcript says (`taughtSpellings`). */
+    taught?: TaughtSpelling[];
     presence?: Presence[];
     evidence?: MeetingEvidence | null;
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    /** Lines whose channel only the sound chose. A guess may read them, and nothing else. */
+    energyHearings?: readonly Hearing[];
+    /** The voices of the microphone against the owner's samples. Without them a microphone line is the owner's. */
+    microphoneGroups?: readonly MicrophoneGroup[];
     /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
     channelAlternatives?: ReadonlyMap<number, Hearing>;
+    /** Each voice of the recording named by its sound and by the words. One question decides a whole voice. */
+    voiceNames?: VoiceNames;
+    /** What the naming of `voiceNames` compared and found. */
+    voiceSearch?: VoiceSearch;
+    /** The witness that read the words for `voiceNames`, and the logged model calls it made. */
+    wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
+    /** The sound of the recording that this run could not hear. */
+    unheard?: readonly UnheardSound[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     voice?: LineVoice[];
@@ -353,6 +385,8 @@ export interface SuggestInputs {
     restatedIdentifiers?: "skip" | "mark";
     /** One person under two names (the people directory): a speaker range scores them as one candidate. */
     samePerson?: SamePerson;
+    /** The people book's merges: two names one merge joins are one candidate of a line (`onePersonNames`). */
+    peopleMerges?: readonly PeopleMerge[];
     now: string;
     quality?: { longStretchWords: number; features?: LineVoice[] };
     retireTerms?: boolean;
@@ -568,14 +602,27 @@ function buildSuggestions(
         };
     }
     const speakers = new LineSpeakers({
+        microphone:
+            options.hearings && options.microphoneGroups && selfNameForDeparture
+                ? SharedMicrophone.of({
+                      record,
+                      hearings: options.hearings,
+                      energyHearings: options.energyHearings,
+                      groups: options.microphoneGroups,
+                      transcript: sourceLines,
+                      selfName: selfNameForDeparture,
+                      merges: options.peopleMerges,
+                  })
+                : undefined,
         hearings: assignment.activity ? options.hearings : undefined,
         devices: options.devices,
+        merges: options.peopleMerges,
         lines: sourceLines,
         record,
         meeting: options.meeting,
         selfName: selfNameForDeparture,
         presence: options.presence,
-        people: options.labels?.flatMap((row) => row.person ?? []),
+        people: options.labels?.flatMap((row) => (row.person ? speakerVoices(row.person) : [])),
     });
     const activity =
         assignment.activity && options.hearings
@@ -751,7 +798,12 @@ function buildSuggestions(
                 agreement: assignment.agreement,
                 labels: options.labels.filter((label) => {
                     const choices = speakers.eligibility.get(label.index)?.choices;
-                    return !choices || !label.person || choices.some((name) => sameName(name, label.person!));
+                    return (
+                        !choices ||
+                        !label.person ||
+                        choices.some((name) => sameName(name, label.person!)) ||
+                        speakers.takesVoiceName(label.index, label.person, label.witnesses)
+                    );
                 }),
                 found,
                 record,
@@ -801,6 +853,7 @@ function buildSuggestions(
         stretchTargets,
         materialReview: policy.material,
         actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
+        voiceNames: options.voiceNames,
         ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
@@ -820,7 +873,23 @@ function buildSuggestions(
     };
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
+        refreshVoiceQuestions(taken, context);
     }
+    // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
+    const contradictions =
+        options.hearings?.length && options.rules.some((rule) => rule !== "terms")
+            ? {
+                  record,
+                  transcript: options.meeting.transcript,
+                  hearings: options.hearings,
+                  voices: options.voiceNames,
+                  merges: options.peopleMerges ?? [],
+              }
+            : undefined;
+    if (contradictions) {
+        refreshContradictions(taken, contradictions);
+    }
+
     // A previous presentation hint must not survive a run that does not compute it again.
     for (const item of taken) {
         if (
@@ -833,11 +902,19 @@ function buildSuggestions(
         }
     }
     const askedItems = policy.asked({ previous: record.items, taken, context, record });
-    const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
-    const candidates = taken
+    // A line with a confirmed name is asked again only when the voice says that this person is not the speaker.
+    const nameOf = confirmedNames(record.items);
+    const unnamed = taken.filter(
+        (item) =>
+            !microphoneVoiceOf(item) &&
+            (item.kind !== "speaker-range" || doubtsNamedPerson(item) || nameOf(item) === undefined)
+    );
+    const voiceQuestions = groupSpeakerQuestions(unnamed, askedItems, context);
+    const candidates = unnamed
         .filter(
             (item) =>
                 !askedItems.has(item.id) &&
+                !ownedByVoice(item, context) &&
                 item.evidence?.reviewOnly !== true &&
                 item.evidence?.strangerStretch === undefined &&
                 item.evidence?.exclusionStretch === undefined
@@ -868,6 +945,7 @@ function buildSuggestions(
     const signatureQuestions = taken
         .filter(
             (item) =>
+                !microphoneVoiceOf(item) &&
                 item.evidence?.reviewOnly !== true &&
                 item.evidence?.strangerStretch === undefined &&
                 item.evidence?.exclusionStretch === undefined
@@ -886,10 +964,16 @@ function buildSuggestions(
 
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
-    const open = record.items.filter(
-        (item) => item.kind === "question" && item.status === "suggested" && (item.group ?? "rules") === "rules"
-    ).length;
-    const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
+    const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
+    // A question about a whole voice decides the most lines, so it takes its place in the budget first.
+    const wholeVoices = wholeVoiceQuestions(taken, context).filter((question) => proposals.ask(question));
+    const contradicted = contradictions
+        ? contradictedAnswers(taken, contradictions).filter((question) => proposals.ask(question))
+        : [];
+    const budget = Math.max(
+        0,
+        (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length - contradicted.length
+    );
     const review = policy.schedule({
         voiceQuestions,
         candidates,
@@ -903,6 +987,10 @@ function buildSuggestions(
                 : [],
         ask: (question, focus) => proposals.ask(question, focus),
     });
+    const atMicrophone = microphoneVoiceQuestion(taken, context);
+    if (atMicrophone) {
+        proposals.ask(atMicrophone);
+    }
     proposals.finish();
     if (!policy.material && options.quality && options.rules.includes("evidence")) {
         addQualityQuestions({
@@ -980,6 +1068,7 @@ export function planSuggestions(
             : undefined;
     const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items, terms);
     occupancy?.finish();
+    retireByVoiceTurns(draft, inputs.now);
     return {
         ...(review ? { review } : {}),
         meeting: source.id,

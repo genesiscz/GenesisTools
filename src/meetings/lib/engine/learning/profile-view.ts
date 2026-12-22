@@ -1,5 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
-import type { MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
+import {
+    joinedAway,
+    type MeetingItem,
+    type MeetingRecord,
+    type MeetingStore,
+    type SpeakerAssignment,
+} from "@genesiscz/utils/meetings/record";
 import {
     copyVoiceView,
     groupedOwners,
@@ -19,6 +27,7 @@ import {
 import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
+import { storedRatifications } from "../../relayed";
 import { sampleVoiceWindows } from "../sampling/registry";
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { channelForSeat } from "../signal/channel";
@@ -103,6 +112,17 @@ interface Selection {
     owners: readonly VoiceOwner[];
     proofs: readonly LearningProof[];
     ratifications?: AuthorityInput["ratifications"];
+    /** Report only: why the caller offered a sample no proof. A missing proof is counted under this reason. */
+    refusals?: ReadonlyMap<SampleId, string>;
+    /**
+     * `guess`: the second library tier, which names nothing and may hold a sample a person saved without an answered
+     * question. Absent: the strict tier, the only one whose samples may apply a name or teach.
+     */
+    tier?: "strict" | "guess";
+    /** Merges for this read alone: the other spellings of the seated people (`seatSpellings`). Nothing saves them. */
+    spellings?: readonly PeopleMerge[];
+    /** The whole voices of other meetings (`wholeVoicesOf`), for the guess tier alone. The library holds none. */
+    voices?: readonly VoiceSample[];
 }
 
 export interface FrozenLearning extends Selection {
@@ -111,6 +131,10 @@ export interface FrozenLearning extends Selection {
     asOf: string;
     journals: readonly JournalEntry[];
     liveItems?: AuthorityInput["liveItems"];
+    /** The speaker assignments of each source meeting now, by id. A sample of an assignment lives only while it does. */
+    liveAssignments?: ReadonlyMap<string, readonly SpeakerAssignment[]>;
+    /** The joined record that holds the journal and the items of a recording now, by the id the recording had. */
+    joinedInto?: ReadonlyMap<string, Pick<MeetingRecord, "id" | "join">>;
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -295,7 +319,8 @@ export function learningSnapshot(input: FrozenLearning) {
             excluded.push({ id: sample.id, reason });
             continue;
         }
-        if (checked) {
+        // The span of a whole voice is only a clip that a person can play, so it overlaps nothing.
+        if (checked && sample.origin !== "voice") {
             const family = families.get(sample.sourceSha) ?? [];
             if (
                 family.some(
@@ -353,14 +378,59 @@ export function learningSnapshot(input: FrozenLearning) {
     });
     support.viewDigest = viewDigest(frozen, support);
     const voiceLibrary = () => copyVoiceView(frozen);
-    return { view: voiceLibrary(), voiceLibrary, support, excluded };
+    return {
+        view: voiceLibrary(),
+        voiceLibrary,
+        support,
+        excluded,
+        exclusions: exclusionCounts(excluded, input.refusals),
+    };
+}
+
+/** Every library sample left out, by reason. A sample outside the scope is counted only when the caller names why. */
+function exclusionCounts(
+    excluded: ReadonlyArray<{ id: SampleId; reason: string }>,
+    refusals: ReadonlyMap<SampleId, string> = new Map()
+): Record<string, number> {
+    const counts: Record<string, number> = {};
+    const seen = new Set<SampleId>();
+    for (const row of excluded) {
+        seen.add(row.id);
+        const reason = row.reason === "missing-proof" ? (refusals.get(row.id) ?? row.reason) : row.reason;
+        counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+
+    for (const [id, reason] of refusals) {
+        if (!seen.has(id)) {
+            counts[reason] = (counts[reason] ?? 0) + 1;
+        }
+    }
+
+    return counts;
+}
+
+/** The library with the whole voices of other meetings beside its samples. An empty library takes their model. */
+export function withWholeVoices(
+    view: VoiceLibrarySnapshot,
+    { model, voices }: { model: string; voices: readonly VoiceSample[] }
+): VoiceLibrarySnapshot {
+    return voices.length
+        ? { ...view, library: { ...view.library, model, samples: [...view.library.samples, ...voices] } }
+        : view;
 }
 
 /** Capture once. A retrospective caller must use an archived snapshot, never give today's directory an old date. */
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
-    const view = readVoiceLibrary();
+    const saved = readVoiceLibrary();
+    const { model, voices = [] } = input;
+    const view = withWholeVoices(
+        { ...saved, merges: [...saved.merges, ...(input.spellings ?? [])] },
+        { model, voices }
+    );
     const journals: JournalEntry[] = [];
     const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
+    const liveAssignments = new Map<string, readonly SpeakerAssignment[]>();
+    const joinedInto = new Map<string, Pick<MeetingRecord, "id" | "join">>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -368,18 +438,36 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             selected({ ...input, view }).filter((s) => requested.has(s.id)),
             (s) => s.meeting
         )) {
-            const record = input.store.read(meeting);
+            const own = input.store.read(meeting);
+            const record = own ?? joinedAway(input.store, meeting)?.record;
             if (!record || !samples.every((sample) => sample.project === record.project)) {
                 continue;
             }
-            const entries = journal.read(meeting);
+
+            if (record.join) {
+                joinedInto.set(meeting, record);
+            }
+
+            if (liveItems.has(record.id)) {
+                continue;
+            }
+
+            const entries = journal.read(record.id);
             const current = new Map(record.items.map((item) => [item.id, item]));
-            liveItems.set(meeting, current);
+            liveItems.set(record.id, current);
+            const assignments = record.speakers.assignments ?? [];
+            liveAssignments.set(record.id, assignments);
             for (const entry of entries) {
                 // A missing / hand-edited current item cannot be resurrected by an old journal line.
                 journals.push({
                     ...entry,
                     voices: entry.voices?.filter((change) => {
+                        if (entry.action.kind === "assign") {
+                            // The validator decides whether the assignment still stands; here only its after-image.
+                            const after = entry.assignments?.find((row) => row.id === change.item)?.after;
+                            return !!after && assignments.some((row) => isDeepStrictEqual(row, after));
+                        }
+
                         const item = change.item ?? change.after.question;
                         const active = item && current.get(item);
                         const after = entry.changes.find((row) => row.id === item)?.after;
@@ -392,5 +480,16 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
             throw new Error("Voice library changed during capture");
         }
     }
-    return learningSnapshot({ ...input, view, journals, liveItems, asOf: new Date().toISOString() });
+    return learningSnapshot({
+        ...input,
+        ratifications:
+            input.ratifications ??
+            storedRatifications(journals.flatMap(({ actor }) => (actor.kind === "request" ? [actor.request] : []))),
+        view,
+        journals,
+        liveItems,
+        liveAssignments,
+        joinedInto,
+        asOf: new Date().toISOString(),
+    });
 }

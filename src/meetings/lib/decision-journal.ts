@@ -31,6 +31,7 @@ import {
     type MeetingStore,
     meetingItemSchema,
     nextId,
+    type SpeakerAssignment,
     type SpellingReach,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule, meetingRuleNames } from "@genesiscz/utils/meetings/rules";
@@ -47,6 +48,7 @@ import {
 import { atomicWriteFileSync, readFileIfExistsSync } from "@genesiscz/utils/storage/atomic-file";
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { DictionaryEntry } from "@genesiscz/utils/transcribe/dictionary";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import { heardIn, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
@@ -73,6 +75,7 @@ import { type Finding, findingItems } from "./findings";
 import { appendLines, parseJsonLine } from "./ndjson-lines";
 import { projectRequired } from "./project";
 import {
+    AnswerWithoutLineError,
     answerQuestion,
     dictionaryQuestion,
     learnedEntry,
@@ -86,6 +89,7 @@ import {
     heardTimes,
     inputNeeded,
     NONE_OF_THESE,
+    namedSinceAskedReason,
     openQuestions,
     type QuestionItem,
     questionIdOf,
@@ -109,7 +113,7 @@ import {
     revertAssignments,
 } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
-import { decisionLedger, ledgerEntryFor, lineOf } from "./transcript-corrections";
+import { decisionLedger, ledgerEntryFor, lineOf, type NameDeciders, renameKey } from "./transcript-corrections";
 import { publishVoiceChanges, transitionAnsweredVoiceSamples, type VoicePrintChange } from "./voice-samples";
 
 const { log } = logger.scoped("meetings-journal");
@@ -148,6 +152,8 @@ export type MicShare = (fromSec: number, toSec: number) => number | undefined;
 export interface SplitInputs {
     transcript(record: MeetingRecord): Promise<TranscriptEntry[]>;
     micShare?(record: MeetingRecord): Promise<MicShare | undefined>;
+    /** What the recorder wrote down on each channel, for the word where the voices change over. */
+    segments?(record: MeetingRecord): Promise<readonly EvidenceSegment[]>;
     people?(record: MeetingRecord): Promise<string[]>;
     /** A person's name as the meeting shows it (`meetingNamer`): an answer may use it, and stores it. */
     names?(record: MeetingRecord): (name: string) => string;
@@ -219,6 +225,7 @@ interface Prepared {
     /** A person's name as the meeting shows it (`SplitInputs.names`). */
     name?: (name: string) => string;
     micShare?: MicShare;
+    segments?: readonly EvidenceSegment[];
     /** An `add`'s term fixes the screen near them spells otherwise, keyed by `termFixKey`. */
     screenWarnings?: Map<string, string>;
 }
@@ -276,6 +283,11 @@ interface ActionContext {
     prepared: Prepared;
     /** A saved entry of this meeting by its token, for reopen and revert. */
     entryOf(token: string | undefined): JournalEntry | undefined;
+    /**
+     * Set when a person decides: whether this saved assignment is not yet a person's own. Giving it again, unchanged,
+     * then makes it the person's (voice seeds and learning read only a person's assignments).
+     */
+    adopts?(assignment: SpeakerAssignment): boolean;
 }
 
 interface ActionHandler<K extends JournalActionKind> {
@@ -395,8 +407,15 @@ function pickItems(record: MeetingRecord, ids: string[], minConfidence?: number)
     return record.items.filter((item) => ids.includes(item.id));
 }
 
-/** The open question a reference names, or a skip that says why it is not one. */
-function openQuestion(record: MeetingRecord, ref: string): { question?: QuestionItem; skip?: DecisionSkip } {
+/**
+ * The open question a reference names, or a skip that says why it is not one. `replaces`: the caller changes an earlier
+ * answer to this question, so a name its lines got meanwhile does not close it.
+ */
+function openQuestion(
+    record: MeetingRecord,
+    ref: string,
+    options: { replaces?: boolean; name?: (name: string) => string } = {}
+): { question?: QuestionItem; skip?: DecisionSkip } {
     const id = itemIdOf(record, ref);
     const item = record.items.find((one) => one.id === id);
 
@@ -404,10 +423,16 @@ function openQuestion(record: MeetingRecord, ref: string): { question?: Question
         throw new Error(`${record.id} has no question ${ref} (${TOOL} items ${record.id} --kind question)`);
     }
 
-    const question = openQuestions(record).find((open) => open.id === id);
-    return question
-        ? { question }
-        : { skip: { id, reason: `${questionLabel(record, id)} is ${item.status} already`, needs: "nothing" } };
+    const named = options.replaces ? undefined : namedSinceAskedReason(record, item.id, options.name);
+    return item.status === "suggested" && !named
+        ? { question: item }
+        : {
+              skip: {
+                  id,
+                  reason: named ?? `${questionLabel(record, id)} is ${item.status} already`,
+                  needs: "nothing",
+              },
+          };
 }
 
 /** A confirm or a reject of items, the CLI's `confirm` and `reject`. */
@@ -963,7 +988,10 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 }
             }
 
-            const { question, skip } = openQuestion(record, action.question);
+            const { question, skip } = openQuestion(record, action.question, {
+                replaces: action.replaces !== undefined,
+                ...(context.prepared.name ? { name: context.prepared.name } : {}),
+            });
             if (!question) {
                 return {
                     history: { command: "listen", change: "" },
@@ -973,18 +1001,32 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const propagationSource = structuredClone(question);
-            const corrections = answerQuestion(record, question.id, {
-                answer: action.answer,
-                knownSpeaker: action.knownAnswer !== undefined,
-                transcript: context.prepared.transcript,
-                people: context.prepared.people,
-                ...(context.prepared.name ? { name: context.prepared.name } : {}),
-                segments: action.segments,
-                ...(action.splitAtWords ? { splitAtWords: action.splitAtWords } : {}),
-                ...(action.comment ? { comment: action.comment } : {}),
-                now,
-                except,
-            });
+            let corrections: Correction[];
+            try {
+                corrections = answerQuestion(record, question.id, {
+                    answer: action.answer,
+                    knownSpeaker: action.knownAnswer !== undefined,
+                    transcript: context.prepared.transcript,
+                    people: context.prepared.people,
+                    ...(context.prepared.name ? { name: context.prepared.name } : {}),
+                    segments: action.segments,
+                    ...(action.splitAtWords ? { splitAtWords: action.splitAtWords } : {}),
+                    ...(action.comment ? { comment: action.comment } : {}),
+                    now,
+                    except,
+                });
+            } catch (error) {
+                // A replacement has undone the earlier answer in this draft: only a throw keeps that answer.
+                if (!(error instanceof AnswerWithoutLineError) || action.replaces) {
+                    throw error;
+                }
+
+                return {
+                    history: { command: "listen", change: "" },
+                    skipped: [...skipped, { id: question.id, reason: error.message, needs: "listen" }],
+                    stamps: true,
+                };
+            }
             const review = question.about === "speaker" ? reviewEvidenceOf(question) : undefined;
             const correctedInput =
                 review?.inputChoices !== undefined && !review.inputChoices.includes(question.answer ?? action.answer);
@@ -1063,7 +1105,12 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const micShare = await inputs.micShare?.(record);
-            return { transcript: await inputs.transcript(record), ...(micShare ? { micShare } : {}) };
+            const segments = micShare && (await inputs.segments?.(record));
+            return {
+                transcript: await inputs.transcript(record),
+                ...(micShare ? { micShare } : {}),
+                ...(segments ? { segments } : {}),
+            };
         },
         mutate: (record, action, { now, prepared }) => {
             const { question, skip } = openQuestion(record, action.question);
@@ -1076,6 +1123,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 transcript: prepared.transcript,
                 now,
                 ...(prepared.micShare ? { micShare: prepared.micShare } : {}),
+                ...(prepared.segments ? { segments: prepared.segments } : {}),
             });
             return {
                 history: { command: "listen", change: `${question.id} split per line and voice` },
@@ -1122,13 +1170,13 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
 
             return { transcript: await inputs.transcript(record) };
         },
-        mutate: (record, action, { now, prepared }) => {
+        mutate: (record, action, { now, prepared, adopts }) => {
             const { assigned, skipped } = assignmentsOf(action, prepared.transcript);
             // Said with the plan and with the saved decision, so no door gives a person's answer away unseen.
             const warnings = assignmentConflicts({ record, transcript: prepared.transcript, assigned }).map(
                 (conflict) => assignConflictText(conflict, action.person)
             );
-            putAssignments(record, assigned, now);
+            putAssignments(record, assigned, now, adopts);
             const change = assigned.map((one) => `${assignmentText(one)} → ${one.person}`).join(", ");
             return {
                 history: { command: "speakers assign", change },
@@ -2234,6 +2282,33 @@ export class DecisionJournal {
         return entry;
     }
 
+    /** Who made the assignments and renames a record holds; reads nothing when it holds neither. */
+    nameDeciders(record: Pick<MeetingRecord, "id" | "speakers">): NameDeciders {
+        const assignments = new Map<string, DecisionActor["kind"]>();
+        const renames = new Map<string, DecisionActor["kind"]>();
+        const wanted = record.speakers.assignments?.length || Object.keys(record.speakers.labels).length;
+        for (const entry of wanted ? this.entries(record.id).toReversed() : []) {
+            // An Undo puts back what an earlier decision made; that decision stays the one behind it.
+            if (entry.action.kind === "revert") {
+                continue;
+            }
+
+            for (const { after } of entry.assignments ?? []) {
+                if (after && !assignments.has(after.at)) {
+                    assignments.set(after.at, entry.actor.kind);
+                }
+            }
+
+            for (const { label, after } of entry.labels) {
+                if (after !== undefined && !renames.has(renameKey(label, after))) {
+                    renames.set(renameKey(label, after), entry.actor.kind);
+                }
+            }
+        }
+
+        return { assignments, renames };
+    }
+
     /** A meeting's entries, newest first; `item`: only those that changed it. */
     read(meeting: string, filter: { item?: string; limit?: number } = {}): JournalReadEntry[] {
         const entries = this.entries(meeting);
@@ -2570,6 +2645,20 @@ export class DecisionJournal {
                 }
                 return entry;
             },
+            ...(action.kind === "assign" && isPersonActor(request.actor.kind)
+                ? {
+                      adopts: (assignment) =>
+                          !this.read(meeting).some(
+                              (entry) =>
+                                  !entry.revertedBy &&
+                                  entry.action.kind === "assign" &&
+                                  isPersonActor(entry.actor.kind) &&
+                                  entry.assignments?.some(
+                                      ({ after }) => after?.id === assignment.id && after?.at === assignment.at
+                                  )
+                          ),
+                  }
+                : {}),
         };
         const plan = DICTIONARY_ACTIONS.has(action.kind)
             ? dictionaryPlan({

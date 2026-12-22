@@ -16,7 +16,10 @@ import { citesPoint, keyWords, type SummaryPoint } from "@genesiscz/utils/transc
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
+import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { actionMentions } from "./engine/review/ActionMentions";
+import { contradictionOf } from "./engine/review/contradiction";
+import type { VoiceNames } from "./engine/words/VoiceNames";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
@@ -75,6 +78,8 @@ export interface QuestionContext {
     transcript: TranscriptEntry[];
     /** The summary's action items and decisions. */
     points: SummaryPoint[];
+    /** The voices both witnesses named: a whole voice asks at most one question, and its lines ask none. */
+    voiceNames?: VoiceNames;
 }
 
 const linesCache = new WeakMap<readonly TranscriptEntry[], TranscriptLines>();
@@ -368,6 +373,8 @@ export function groupSpeakerQuestions(
     context: QuestionContext
 ): NewQuestion[] {
     const groups: RangeItem[][] = [];
+    // The guesses of one voice group are one question for all its lines, wherever they sit in the meeting.
+    const voiceGroups = new Map<string, RangeItem[]>();
     let previousKey: string | undefined;
     for (const item of items) {
         if (item.kind !== "speaker-range" || item.status !== "suggested" || asked.has(item.id)) {
@@ -375,16 +382,38 @@ export function groupSpeakerQuestions(
         }
         const ev = item.evidence;
         const stretch = ev?.strangerStretch ?? ev?.exclusionStretch;
-        if (typeof stretch !== "number" && ev?.reviewOnly !== true) {
+        // A line cut at its voice turns, or named by its main voice, is a guess the transcript shows with its
+        // percentage; it asks nothing.
+        if (
+            (typeof stretch !== "number" && ev?.reviewOnly !== true) ||
+            ev?.voiceTurns !== undefined ||
+            ev?.mainVoice !== undefined ||
+            ev?.witnesses !== undefined
+        ) {
             continue;
         }
         const indices = context.speakers?.linesFor(item).map((line) => line.index) ?? [];
-        const key = [
-            ev?.reason,
-            stretch ?? item.id,
-            ev?.exclusionPerson ?? ev?.seatPerson,
-            ...new Set(indices.map((i) => context.speakers?.key(i))),
-        ].join("|");
+        const lineKeys = [...new Set(indices.map((i) => context.speakers?.key(i)))];
+        if (typeof ev?.voiceGroup === "string") {
+            // The answers in this meeting or samples of the same side name the group, and the name is sure: it is shown
+            // as a guess with its percentage and asks nothing more.
+            if (ev.band === "sure") {
+                continue;
+            }
+
+            const key = [ev.voiceGroup, ev.reason, item.speaker, ...lineKeys].join("|");
+            const group = voiceGroups.get(key);
+            if (group) {
+                group.push(item);
+            } else {
+                voiceGroups.set(key, [item]);
+                groups.push(voiceGroups.get(key)!);
+            }
+            previousKey = undefined;
+            continue;
+        }
+
+        const key = [ev?.reason, stretch ?? item.id, ev?.exclusionPerson ?? ev?.seatPerson, ...lineKeys].join("|");
         if (key !== previousKey) {
             groups.push([]);
         }
@@ -396,6 +425,7 @@ export function groupSpeakerQuestions(
         const owner = first.evidence?.seatPerson;
         const person = first.evidence?.exclusionPerson ?? first.speaker ?? first.candidates?.[0];
         const stranger = first.evidence?.reason === "not-the-seat-person";
+        const voiceGroup = typeof first.evidence?.voiceGroup === "string" ? first.evidence.voiceGroup : undefined;
         let fromSec = first.fromSec;
         let toSec = -Infinity;
         for (const range of ranges) {
@@ -431,9 +461,11 @@ export function groupSpeakerQuestions(
             toSec,
             question: stranger
                 ? `This does not sound like ${owner}. Who is speaking?`
-                : typeof person === "string"
-                  ? `Is ${person} speaking here, or someone else?`
-                  : "Who is speaking here?",
+                : voiceGroup !== undefined && ranges.length > 1 && typeof person === "string"
+                  ? `One voice speaks these ${ranges.length} lines. Is it ${person}, or someone else?`
+                  : typeof person === "string"
+                    ? `Is ${person} speaking here, or someone else?`
+                    : "Who is speaking here?",
             choices,
             decides: ranges.map((r) => r.id),
             rules: first.rules,
@@ -441,6 +473,7 @@ export function groupSpeakerQuestions(
                 reason: first.evidence?.reason,
                 ...(context.materialReview ? { labels: [...new Set(ranges.map((item) => item.label))] } : {}),
                 ...(stranger ? { seatPerson: owner } : { reviewOnly: true, margin: first.evidence?.margin }),
+                ...(voiceGroup === undefined ? {} : { voiceGroup, band: first.evidence?.band }),
             },
         };
     });
@@ -471,11 +504,26 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.about !== "speaker" ||
             question.status !== "suggested" ||
             question.decision ||
+            question.evidence?.witnesses !== undefined ||
+            contradictionOf(question) ||
             question.rules.includes(MeetingRule.Agent) ||
             question.rules.includes(MeetingRule.User)
         ) {
             continue;
         }
+        const voice = microphoneVoiceOf(question);
+        if (voice) {
+            const open = speakers.microphone?.unnamed.some(
+                ({ group }) => voiceId(group) === voice.group && !context.voiceNames?.voices.has(group)
+            );
+            if (!open) {
+                question.status = "rejected";
+                question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
+            }
+
+            continue;
+        }
+
         const ranges = question.decides.flatMap((id) => {
             const target = byId.get(id);
             return target?.kind === "speaker-range" ? [target] : [];
@@ -531,6 +579,71 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.evidence = { ...question.evidence, reviewOnly: true };
         }
     }
+}
+
+/**
+ * The one question about the voices of a microphone that no seat describes (`SharedMicrophone`): one voice at a time,
+ * the one with the most speech first, and never twice about the same voice. Its answer names every line of the voice.
+ * A voice that both witnesses looked at has its own question (`wholeVoiceQuestions`).
+ */
+export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionContext): NewQuestion | undefined {
+    const asked = items.filter(
+        (item) =>
+            item.kind === "question" && microphoneVoiceOf(item) && item.evidence?.retired !== "speaker-eligibility"
+    );
+    if (asked.some((question) => question.status === "suggested")) {
+        return undefined;
+    }
+
+    const nameOf = confirmedNames(items);
+    for (const voice of context.speakers?.microphone?.unnamed ?? []) {
+        if (context.voiceNames?.voices.has(voice.group)) {
+            continue;
+        }
+
+        const group = voiceId(voice.group);
+        const ranges = items.filter(
+            (item): item is RangeItem =>
+                item.kind === "speaker-range" &&
+                item.status === "suggested" &&
+                microphoneVoiceOf(item)?.group === group &&
+                nameOf(item) === undefined
+        );
+        if (!ranges.length || asked.some((question) => microphoneVoiceOf(question)?.group === group)) {
+            continue;
+        }
+
+        const heard = voice.lines.reduce((a, b) => (b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a));
+        const clip = { fromSec: heard.fromSec, toSec: heard.toSec };
+        const people = speakerChoices(context.candidates ?? [], undefined, [], context.speakers);
+        const isOwner = (name: string) => context.speakers?.isOwner(name) ?? false;
+        const { length } = voice.lines;
+        return {
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            group: "rules",
+            fromSec: Math.min(...ranges.map((range) => range.fromSec)),
+            toSec: Math.max(
+                ...ranges.map(({ evidence, toSec }) => (typeof evidence?.endSec === "number" ? evidence.endSec : toSec))
+            ),
+            question: voice.ownerKnown
+                ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
+                : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
+            // The owner stays a choice: the grouping can hear one person as two voices.
+            choices: [...people.filter((name) => !isOwner(name)), ...people.filter(isOwner)],
+            decides: ranges.map((range) => range.id),
+            clip,
+            confidence: ranges[0]!.confidence,
+            rules: ranges[0]!.rules,
+            evidence: {
+                microphoneVoice: { voice: voice.ownerKnown ? "other" : "unknown", group },
+                review: { rank: 2, consequential: true, representative: clip },
+            },
+        };
+    }
+
+    return undefined;
 }
 
 /**
@@ -838,14 +951,100 @@ export function askedRank(question: NewQuestion): number {
     return typeof rank === "number" && Number.isFinite(rank) ? rank : questionRank(question);
 }
 
+/** Whether a question or a range doubts the person a line shows, so a confirmed name on that line does not settle it. */
+export function doubtsNamedPerson(item: Pick<MeetingItem, "evidence">): boolean {
+    return item.evidence?.reason === "not-the-seat-person";
+}
+
 /**
- * The open questions, the most valuable first, then in transcript order. The group `words` comes after every other
+ * The confirmed name of a range's lines: the latest confirmed range of the same label that covers them. Two lines of
+ * one label that start in the same second are told apart by their line address, when both ranges have one.
+ */
+export function confirmedNames(items: readonly MeetingItem[]) {
+    const byLabel = new Map<string, RangeItem[]>();
+
+    for (const item of items) {
+        if (item.kind === "speaker-range" && item.status === "confirmed" && item.speaker) {
+            byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item]);
+        }
+    }
+
+    const oneLine = (range: RangeItem) =>
+        range.fromSec === range.toSec && typeof range.evidence?.transcriptLine === "number"
+            ? range.evidence.transcriptLine
+            : undefined;
+    return (range: RangeItem): { speaker: string; decidedAt?: string } | undefined => {
+        const line = oneLine(range);
+        return (byLabel.get(range.label) ?? [])
+            .filter((named) => {
+                const other = oneLine(named);
+                return (
+                    named.fromSec <= range.fromSec &&
+                    named.toSec >= range.toSec &&
+                    (line === undefined || other === undefined || line === other)
+                );
+            })
+            .flatMap(({ speaker, decidedAt }) => (speaker ? [{ speaker, ...(decidedAt ? { decidedAt } : {}) }] : []))
+            .reduce<{ speaker: string; decidedAt?: string } | undefined>(
+                (latest, named) => (!latest || (named.decidedAt ?? "") > (latest.decidedAt ?? "") ? named : latest),
+                undefined
+            );
+    };
+}
+
+/**
+ * The names that settle an open speaker question without an answer: every line it decides got its confirmed name after
+ * the question was asked. Derived on each read and never stored, so an undo of a name brings the question back. A
+ * question that doubts the shown person stays, and so does one asked about a name that was confirmed already.
+ */
+export function namedSinceAsked(record: MeetingRecord): (question: QuestionItem) => string[] | undefined {
+    const ranges = new Map(record.items.flatMap((item) => (item.kind === "speaker-range" ? [[item.id, item]] : [])));
+    const nameOf = confirmedNames(record.items);
+    return (question) => {
+        // A replaced answer reopens its question with the earlier answer still on it: that answer gave the name.
+        if (
+            question.about !== "speaker" ||
+            question.status !== "suggested" ||
+            question.answer !== undefined ||
+            doubtsNamedPerson(question)
+        ) {
+            return undefined;
+        }
+
+        const targets = question.decides.flatMap((id) => ranges.get(id) ?? []);
+        const named = targets.flatMap((range) => {
+            const name = nameOf(range);
+            return name?.decidedAt && Date.parse(name.decidedAt) > Date.parse(question.suggestedAt)
+                ? [name.speaker]
+                : [];
+        });
+        return targets.length > 0 && named.length === targets.length ? [...new Set(named)] : undefined;
+    };
+}
+
+/** Why a question named by its id takes no answer although nobody answered it, or nothing when it takes one. */
+export function namedSinceAskedReason(
+    record: MeetingRecord,
+    id: string,
+    name: (stored: string) => string = (stored) => stored
+): string | undefined {
+    const question = record.items.find((item): item is QuestionItem => item.kind === "question" && item.id === id);
+    const names = question && namedSinceAsked(record)(question);
+    return names
+        ? `the lines of ${questionLabel(record, id)} already have a confirmed name: ${[...new Set(names.map(name))].join(", ")}`
+        : undefined;
+}
+
+/**
+ * The open questions, the most valuable first, then in transcript order. A question whose lines got a confirmed name
+ * since it was asked is left out (`namedSinceAsked`). The group `words` comes after every other
  * group, the most heard word first.
  */
 export function openQuestions(record: MeetingRecord): QuestionItem[] {
     const words = (item: QuestionItem) => (item.group === "words" ? 1 : 0);
+    const named = namedSinceAsked(record);
     return record.items
-        .filter((item): item is QuestionItem => item.kind === "question" && item.status === "suggested")
+        .filter((item): item is QuestionItem => item.kind === "question" && item.status === "suggested" && !named(item))
         .sort((a, b) => {
             const reviewA = reviewEvidenceOf(a);
             const reviewB = reviewEvidenceOf(b);
@@ -1006,6 +1205,22 @@ function exactClock(seconds: number): string {
     return `${formatClock(Math.floor(ms / 1000))}${suffix ? `.${String(suffix).padStart(3, "0")}` : ""}`;
 }
 
+/** The items a view lists. A question about a whole voice decides hundreds of lines and plays one: it lists that one. */
+function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
+    const items = itemsNamed(record, question.decides);
+    const { clip } = question;
+    if (!clip || (question.evidence?.witnesses === undefined && !contradictionOf(question))) {
+        return items;
+    }
+
+    // The clip can be a part of its line, so the line is the last one that starts before it.
+    const before = items.filter(
+        (item): item is RangeItem => item.kind === "speaker-range" && item.fromSec <= clip.fromSec
+    );
+    const startSec = Math.max(...before.map((item) => item.fromSec));
+    return before.filter((item) => item.fromSec === startSec);
+}
+
 /** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */
 export function questionView(
     record: MeetingRecord,
@@ -1060,7 +1275,7 @@ export function questionView(
             ? {
                   review: {
                       ...review,
-                      targets: itemsNamed(record, question.decides).flatMap((item) => {
+                      targets: reviewedItems(record, question).flatMap((item) => {
                           const range = reviewTargetBounds(item, question);
                           return range
                               ? [
@@ -1109,7 +1324,11 @@ export function questionWarnings(record: MeetingRecord, added: MeetingItem[]): s
         }
 
         if (question.decides.length === 0) {
-            warnings.push(`${label} decides no item: its answer changes nothing in the transcript (--decides <ids>).`);
+            warnings.push(
+                question.about === "speaker"
+                    ? `${label} decides no item: its answer names every line that starts from ${formatClock(question.fromSec)} to ${formatClock(question.toSec)} (--decides <ids> names other lines; --about text asks about something else than who speaks).`
+                    : `${label} decides no item: its answer changes nothing in the transcript (--decides <ids>).`
+            );
         }
 
         if (question.priority === undefined) {

@@ -6,6 +6,9 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
+import { hearsEvery } from "../../voice-turns";
+import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
+import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
 import type { FusionSettings } from "./SpeakerAgreement";
@@ -123,6 +126,9 @@ function automated(item: MeetingItem) {
     );
 }
 
+/** `evidence.retired` of a range that comes back when a later run finds it again. */
+const REVIVED: ReadonlySet<unknown> = new Set(["speaker-eligibility", CHANNEL_CUT_RETIREMENT]);
+
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */
 export class ProposalReconciler {
@@ -202,7 +208,28 @@ export class ProposalReconciler {
         options: { recheck: boolean; applyAbove?: number; fusion?: Partial<FusionSettings> }
     ) {
         const partition = (item: NewItem) => eligibleRanges(item, context, policy);
-        const judge = (item: NewItem) => policy.judge(item, context);
+        const ceilingOf = (item: NewItem) =>
+            item.kind === "speaker-range" ? context.speakers.ownerCeiling(item) : undefined;
+        const judge = (item: NewItem) => {
+            const judged = policy.judge(item, context);
+            const ceiling = ceilingOf(judged);
+            if (ceiling === undefined || judged.kind !== "speaker-range" || (judged.confidence ?? 0) < ceiling) {
+                return judged;
+            }
+
+            const scores = speakerScoresOf(judged);
+            return {
+                ...judged,
+                confidence: ceiling,
+                evidence: {
+                    ...judged.evidence,
+                    microphoneVoice: { voice: "unclear" },
+                    ...(scores.length && judged.speaker
+                        ? { candidateScores: anchorScores(scores, judged.speaker, ceiling) }
+                        : {}),
+                },
+            };
+        };
         const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
         for (const prior of this.existing) {
             if (options.recheck && prior.kind === "speaker-range" && prior.status === "suggested" && automated(prior)) {
@@ -218,6 +245,9 @@ export class ProposalReconciler {
                     }
                     if (part.evidence) {
                         prior.evidence = part.evidence;
+                    }
+                    if (ceilingOf(prior) !== undefined) {
+                        prior.confidence = part.confidence;
                     }
                 }
             }
@@ -237,8 +267,13 @@ export class ProposalReconciler {
         }
     }
 
+    /**
+     * The voice pass's own earlier name on the line, which the new one replaces in place, so the line keeps one entry
+     * and its id. A whole voice brings the name of each of its lines, or none, in every run.
+     */
     private replaceableVoice(item: NewItem, exact: MeetingItem | undefined, applyAbove: number) {
-        if (item.kind !== "speaker-range" || !confidentVoiceName(item, applyAbove)) {
+        const wholeVoice = voiceFindingOf(item.evidence) !== undefined;
+        if (item.kind !== "speaker-range" || !(wholeVoice || confidentVoiceName(item, applyAbove))) {
             return;
         }
         if (exact) {
@@ -269,7 +304,8 @@ export class ProposalReconciler {
                 ? this.prior.get(this.key({ ...item, speaker: undefined }))
                 : undefined);
         // A rule's one-line range never contradicts a line a person or an agent named, whatever its age: it would
-        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one.
+        // only stand beside the stated name as a weaker doubt, and it never updates or reactivates an earlier one. A
+        // line cut at its voice turns agrees with a stated name when it hears each voice of that name.
         if (
             item.kind === "speaker-range" &&
             item.fromSec === item.toSec &&
@@ -277,7 +313,9 @@ export class ProposalReconciler {
         ) {
             const index = typeof item.evidence?.transcriptLine === "number" ? item.evidence.transcriptLine : undefined;
             const speaker = item.speaker;
-            if (this.stated(item.label, item.fromSec, index).some((name) => !speaker || !sameName(name, speaker))) {
+            const voices = item.voices?.length ? item.voices : undefined;
+            const agrees = (name: string) => !!speaker && (voices ? hearsEvery(voices, name) : sameName(name, speaker));
+            if (this.stated(item.label, item.fromSec, index).some((name) => !agrees(name))) {
                 return;
             }
         }
@@ -295,17 +333,14 @@ export class ProposalReconciler {
         ) {
             prior.evidence = { ...prior.evidence, learning: item.evidence.learning };
         }
-        const retiredByEligibility =
-            prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
+        const retiredByRule = prior?.status === "rejected" && REVIVED.has(prior.evidence?.retired) && !prior.decidedAt;
         if (
             prior?.kind === "speaker-range" &&
             item.kind === "speaker-range" &&
             (renamed ||
-                ((prior.status === "suggested" || retiredByEligibility) &&
+                ((prior.status === "suggested" || retiredByRule) &&
                     automated(prior) &&
-                    (retiredByEligibility ||
-                        item.evidence?.reviewOnly === true ||
-                        prior.evidence?.reviewOnly === true)))
+                    (retiredByRule || item.evidence?.reviewOnly === true || prior.evidence?.reviewOnly === true)))
         ) {
             prior.status = "suggested";
             const previousKey = this.key(prior);

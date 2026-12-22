@@ -22,6 +22,7 @@ import {
     JOIN_PART_FILE,
     JOINED_RECORD_VERSION,
     MeetingStore,
+    meetingItemSchema,
     meetingRecordSchema,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -51,6 +52,7 @@ import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
 import { choosePlayer, PLAYERS, pastTheEnd, playbackPlan } from "./players";
+import { type MeetingSearchResult, meetingSearchResultSchema } from "./search-schema";
 import { decisionReachSchema, meetingFinish, voicesList, voicesMove, voicesRemove, voicesRename } from "./service/api";
 import { InProcessMeetingsClient, openMeetingsClient } from "./service/client";
 import { MeetingsServiceError } from "./service/handlers";
@@ -262,7 +264,12 @@ test("an agent sees the original warning and can preview and undo only its journ
     const caller = spyOn(journal, "callerActor").mockReturnValue(actor);
     const connection = spyOn(clients, "withMeetingsClient").mockImplementation(async (use) => use(client));
     const printed = spyOn(out, "result").mockImplementation(() => {});
-    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({ fresh: [], retired: [], warnings: [] });
+    const suggest = spyOn(suggestRun, "runSuggest").mockResolvedValue({
+        fresh: [],
+        retired: [],
+        warnings: [],
+        mode: { command: "suggest", mode: "legacy", from: "default" },
+    });
     try {
         for (const ref of [original.id, copy.id]) {
             await run("suggest", ref, "--rules", "terms", "--json");
@@ -1554,7 +1561,7 @@ test("suggest updates one terminal spinner and keeps piped and JSON results quie
         for (const done of [0, 1, 2]) {
             onProgress?.(done, 2);
         }
-        return { fresh: [], warnings: [], retired: [] };
+        return { fresh: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" }, retired: [] };
     });
     const messages: string[] = [];
     const spinner = spyOn(p, "spinner").mockReturnValue({
@@ -4208,11 +4215,13 @@ describe("listen answers without a service", () => {
                         question: "Choose the answer",
                         about: (i === 2 || i === 3 ? "speaker" : "term") as "speaker" | "term",
                         choices,
-                        decides: i === 0 ? ["i1"] : [],
+                        decides: i === 0 ? ["i1"] : i === 2 ? ["i7"] : i === 3 ? ["i8"] : [],
                         fromSec: i * 5,
                         toSec: i * 5 + 4,
                         ...(i < 2 ? { heard: "cave" } : {}),
                     })),
+                    { ...base, id: "i7", kind: "speaker-range", label: "Voice", fromSec: 10, toSec: 10 },
+                    { ...base, id: "i8", kind: "speaker-range", label: "Voice", fromSec: 15, toSec: 15 },
                 ],
             },
             { command: "test", change: "fixture" }
@@ -5235,6 +5244,7 @@ test("voices apply delegates to the existing speakers pass and never confirms it
         fresh: [],
         retired: [],
         warnings: ["fixture warning"],
+        mode: { command: "suggest", mode: "legacy", from: "default" },
     });
     p6VoiceSpies.push(run);
     expect(await applyVoices({ store, meeting: record.id })).toEqual({
@@ -5262,7 +5272,7 @@ test("a second naming pass on one meeting waits for the running one, then runs",
             await release.promise;
         }
         order.push(`end ${pass}`);
-        return { fresh: [], retired: [], warnings: [] };
+        return { fresh: [], retired: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" } };
     });
     p6VoiceSpies.push(run);
     const first = applyVoices({ store, meeting: record.id });
@@ -5447,6 +5457,144 @@ test("real suggestion JSON agrees with a separate reload and CLI decision", asyn
     }
 });
 
+test("search finds the lines as the transcript shows them, and leaves a copy of a meeting out", async () => {
+    const store = new MeetingStore();
+    const fixture = async (title: string, start: string, project: string) =>
+        store.create(
+            { title, start, createdBy: "new", project, sources: { wisprflow: { meetingId: title } } },
+            { command: "test", change: "fixture" }
+        );
+    const early = await fixture("Planning", "2026-02-02T10:00:00Z", "orchard");
+    const late = await fixture("Review", "2026-03-04T10:00:00Z", "harbor");
+    const copy = await fixture("Planning again", "2026-02-02T11:00:00Z", "orchard");
+    await store.update(copy.id, { command: "test", change: "copy" }, (current) => {
+        current.voiceRootMeeting = early.id;
+    });
+    const transcript = [
+        { speaker: "Speaker 1", startSec: 5, text: "Vypustíme ten blue wick v pátek." },
+        { speaker: "Speaker 2", startSec: 12, text: "Pátek platí." },
+    ];
+    // The store holds the other tests' meetings too: only these three have the words.
+    const ids = new Set([early.id, late.id, copy.id]);
+    const source = spyOn(sourcesModule, "localMeetingTranscript").mockImplementation(async (record) =>
+        ids.has(record.id) ? transcript : []
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const search = async (...argv: string[]) => {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "search" });
+        await program.parseAsync(["search", ...argv, "--json"], { from: "user" });
+        return meetingSearchResultSchema.parse(SafeJSON.parse(String(output.mock.calls.at(-1)![0]), { strict: true }));
+    };
+    const of = (result: MeetingSearchResult) => result.hits.map((hit) => [hit.meeting, hit.at, hit.speaker]);
+    try {
+        // Without accents or case, every word in one line, the newest meeting first.
+        const both = await search("PATEK", "plati");
+        expect(of(both)).toEqual([
+            [late.id, "00:12", "Speaker 2"],
+            [early.id, "00:12", "Speaker 2"],
+        ]);
+        expect(both.total).toBe(2);
+        expect(both.skippedCopies).toBeGreaterThanOrEqual(1);
+        expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);
+        expect((await search("patek", "plati", "--copies")).total).toBe(3);
+        expect((await search("blenwick")).total).toBe(0);
+        // The original lies in another project, so the copy is the only place where this project holds the words.
+        await store.update(copy.id, { command: "test", change: "move" }, (current) => {
+            current.project = "meadow";
+        });
+        expect(of(await search("patek", "plati", "--project", "meadow"))).toEqual([[copy.id, "00:12", "Speaker 2"]]);
+
+        // A confirmed term and a named speaker change what a search finds.
+        await store.update(early.id, { command: "test", change: "correct" }, (current) => {
+            current.speakers.labels = { "Speaker 1": "Alex Elm" };
+            current.items.push(
+                meetingItemSchema.parse({
+                    id: "i1",
+                    kind: "term",
+                    status: "confirmed",
+                    atSec: 5,
+                    heard: "blue wick",
+                    proposed: "Blenwick",
+                    rules: [],
+                    suggestedAt: current.start,
+                })
+            );
+        });
+        expect(of(await search("blenwick", "--person", "alex"))).toEqual([[early.id, "00:05", "Alex Elm"]]);
+        expect((await search("blenwick", "--person", "robin")).total).toBe(0);
+        expect(of(await search("patek", "--project", "harbor", "--limit", "1"))).toEqual([
+            [late.id, "00:05", "Speaker 1"],
+        ]);
+        expect((await search("patek", "--since", "2026-03-01")).hits.map((hit) => hit.meeting)).toEqual([
+            late.id,
+            late.id,
+        ]);
+        expect((await search("patek", "--until", "2026-02-02")).hits.map((hit) => hit.meeting)).toEqual([
+            early.id,
+            early.id,
+        ]);
+    } finally {
+        source.mockRestore();
+        output.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
+test("finish makes its own intent, a refused value is one sentence, and a question shows no rule name", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        { title: "Wording", start: "2026-02-03T10:00:00Z", createdBy: "new" },
+        { command: "test", change: "fixture" }
+    );
+    const output = spyOn(out, "result").mockImplementation(() => {});
+    const dim = spyOn(ui, "dim").mockImplementation(() => {});
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+    const raw = spyOn(ui, "raw").mockImplementation(() => {});
+    const choices = spyOn(out, "printlnErr").mockImplementation(() => {});
+    const run = async (...argv: string[]) => {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: argv[0]! });
+        await program.parseAsync(argv, { from: "user" });
+    };
+    const receipt = (call: number) =>
+        meetingFinish.result.parse(SafeJSON.parse(String(output.mock.calls[call]![0]), { strict: true }));
+    try {
+        await run("finish", record.id, "--json");
+        const { intent } = receipt(0);
+        expect(dim.mock.calls.flat().join("\n")).toContain(`--intent ${intent}`);
+        await run("finish", record.id, "--intent", intent, "--json");
+        expect(receipt(1)).toEqual(receipt(0));
+
+        await run("finish", record.id, "--mode", "fast");
+        expect(String(choices.mock.calls.at(-1)?.[0])).toStartWith(
+            '--mode does not accept "fast". Possible: automatic, three-pass'
+        );
+        await run("decide", record.id, "--action", '{"kind":"name-label"}');
+        expect(String(human.mock.calls.at(-1)?.[0])).toStartWith(
+            '--action: "kind" is "name-label", use one of confirm, reject, respell,'
+        );
+        await run("decide", record.id, "--action", '{"kind":"assign","items":"i1"}', "--plan");
+        expect(String(human.mock.calls.at(-1)?.[0])).toContain('"person" is missing, it takes a string');
+        await run("decide", record.id, "--action", "{nope");
+        expect(String(human.mock.calls.at(-1)?.[0])).toStartWith("--action is not JSON: {nope.");
+
+        // A record written before 2026-12-22 holds the group's name in the text.
+        const old = { kind: "question", id: "i1", about: "speaker", fromSec: 0, toSec: 9, decides: [] };
+        const saved = { ...old, status: "suggested", rules: [], suggestedAt: record.start };
+        expect(meetingItemSchema.parse({ ...saved, question: "Who speaks in this long-stretch?" })).toMatchObject({
+            question: "Who speaks in this long passage?",
+        });
+    } finally {
+        output.mockRestore();
+        dim.mockRestore();
+        human.mockRestore();
+        raw.mockRestore();
+        choices.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
 test("finish reports the same partial and complete receipts from the CLI and the restarted Meetings socket", async () => {
     using _guard = isolatedRoutes();
     const store = new MeetingStore();
@@ -5529,6 +5677,32 @@ test("finish reports the same partial and complete receipts from the CLI and the
             start.service.stop(`finish fixture ${attempt} ended`);
             await start.service.stopped;
         }
+    }
+});
+
+test("finish on a meeting with no project warns once and names the command for one line", async () => {
+    using _guard = isolatedRoutes();
+    const { store, record } = await makeCall({ scenario: ordinary });
+    await store.update(record.id, { command: "test", change: "No project" }, (current) => {
+        delete current.project;
+    });
+    const settings = meetingsConfigSchema.parse({
+        projects: { orchard: { dictionary: { entries: [{ type: "term", value: "Orchard" }] } } },
+    });
+    const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+    const config = spyOn(MeetingsConfigStore.prototype, "read").mockResolvedValue(settings);
+    const warn = spyOn(ui, "warn").mockImplementation(() => {});
+    try {
+        const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+        const receipt = await client.call("meeting.finish", { ref: record.id, intent: "finish-unnamed" });
+        const warned = warn.mock.calls.filter((call) => String(call[0]).includes("has no project"));
+        expect(warned).toHaveLength(1);
+        expect(receipt.reasons).toContain(
+            `To name one line: tools meetings people assign ${record.id} '<person>' --line '<time>'`
+        );
+    } finally {
+        config.mockRestore();
+        warn.mockRestore();
     }
 });
 

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { type MeetingItem, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
@@ -15,6 +15,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
 import { guardSpeakerAttribution } from "./engine/evidence/attribution";
+import { transcriptMarkdown as exportedMarkdown } from "./export";
 import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
 import { speakerRows } from "./polish/rows";
@@ -23,6 +24,7 @@ import { reviewRows } from "./review-rows";
 import { composedMeeting } from "./sources";
 import { LineSpeakers } from "./speaker-evidence";
 import { checkAnchors, correctionsOf, correctTranscript, ledgerEntryFor, outcomeText } from "./transcript-corrections";
+import { retireByVoiceTurns, VOICE_TURNS_RETIREMENT } from "./voice-turn-retirement";
 
 function line(speaker: string, startSec: number, text: string): TranscriptEntry {
     return { speaker, startSec, text };
@@ -146,7 +148,12 @@ describe("the corrections pipeline", () => {
                 dictionary: false,
             });
             expect(result.entries).toEqual([
-                { startSec: 0, text: "One two three", speaker: withLater ? "Later Example" : "Earlier Example" },
+                {
+                    startSec: 0,
+                    text: "One two three",
+                    speaker: withLater ? "Later Example" : "Earlier Example",
+                    authority: "provider",
+                },
             ]);
         }
     });
@@ -927,7 +934,7 @@ describe("question-owned transcript uncertainty", () => {
             expect(transcriptMarkdown(groupTurns(entries), false)).toContain(guess);
             expect(SafeJSON.parse(SafeJSON.stringify(entries))).toEqual(entries);
             expect(source[0]).toEqual(line("Voice", 5, "Raw words."));
-            expect(entries[1]).toEqual(source[1]!);
+            expect(entries[1]).toEqual({ ...source[1]!, authority: "provider" });
             answerQuestion(record, "i2", { answer: "A Example", now: "2026-11-03T10:00:00.000Z" });
             const dir = await mkdtemp(join(tmpdir(), "uncertainty-answer-"));
             const stored = `${dir}/record.json`;
@@ -1668,6 +1675,51 @@ describe("one speaker per line in every view", () => {
             ["Ann Lee", "Ann Lee"],
             ["Bob Roe", "Bob Roe"],
         ]);
+        // The row's own text names the person once too, where it listed the old spelling beside the name.
+        expect(reviewRows(record, { minPriority: 0, name }).rows[0]?.what).toBe("00:10–00:10 Who? (Ann Lee / Bob Roe)");
+        expect(reviewRows(record, { minPriority: 0 }).rows[0]?.what).toBe(
+            "00:10–00:10 Who? (ann.old@example.com / Ann Lee / Bob Roe)"
+        );
+    });
+
+    test("a row and an unclear mark show a merged person's old source label under the merge's name", () => {
+        const merges = [
+            { token: "m1", people: [{ name: "Annie" }, { name: "Ann Lee" }], name: "Ann Lee", at },
+        ] satisfies PeopleMerge[];
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [
+                item({
+                    id: "i1",
+                    kind: "speaker-range",
+                    status: "suggested",
+                    label: "Annie",
+                    fromSec: 5,
+                    toSec: 5,
+                    speaker: "Annie + Bob Roe",
+                    confidence: 0.5,
+                }),
+                item({
+                    id: "i2",
+                    kind: "label",
+                    status: "confirmed",
+                    label: "Annie",
+                    fromSec: 20,
+                    toSec: 20,
+                    meaningless: true,
+                }),
+            ],
+        });
+        const name = meetingNamer(record, merges);
+        const row = reviewRows(record, { minPriority: 0, name }).rows.find((one) => one.id === "i1");
+
+        expect(row?.what).toBe("Ann Lee 00:05 → Ann Lee + Bob Roe");
+        expect(row?.parts.find((part) => part.kind === "who")?.text).toBe("Ann Lee → Ann Lee + Bob Roe");
+
+        const source = [line("Annie", 20, "A line nobody named.")];
+        const marked = correctTranscript({ record, transcript: source, config, format: "json", merges }).entries;
+        expect(marked[0]?.speaker).toContain('"Ann Lee"');
+        expect(marked[0]?.speaker).not.toContain("Annie");
     });
 
     test('an answer "A, then B" with a word split takes the current names, stores two voices and renders two turns', () => {
@@ -1751,6 +1803,99 @@ describe("one speaker per line in every view", () => {
         expect(plain.items[0]?.status).toBe("suggested");
     });
 
+    test("a line cut at its voice turns settles an agent's several-voices question, shows each piece as a guess, and gives it back when the cut goes", () => {
+        const source = [line("Voice", 5, "one two three four five six")];
+        const stated = (speaker: string, rules: string[]) =>
+            item({
+                id: "i1",
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Voice",
+                fromSec: 5,
+                toSec: 5,
+                speaker,
+                confidence: 0.5,
+                rules,
+                evidence: { transcriptLine: 0 },
+            });
+        const question = item({
+            id: "i2",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: 5,
+            toSec: 5,
+            question: "Who speaks, and where do they change?",
+            choices: ["Ann Lee", "Bob Roe"],
+            decides: ["i1"],
+            rules: [MeetingRule.User],
+        });
+        const cut = item({
+            id: "i3",
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Voice",
+            fromSec: 5,
+            toSec: 5,
+            speaker: "Ann Lee + Bob Roe",
+            voices: ["Ann Lee", "Bob Roe"],
+            segments: [
+                { fromWord: 0, speaker: "Ann Lee" },
+                { fromWord: 3, speaker: "Bob Roe" },
+            ],
+            confidence: 0.6,
+            rules: [MeetingRule.VoiceEmbedding],
+            evidence: { transcriptLine: 0, reviewOnly: true, voiceTurns: { placement: "share", scores: [0.72, 0.6] } },
+        });
+        const record = meetingRecordSchema.parse({
+            ...base,
+            items: [stated("Ann Lee", [MeetingRule.Agent]), question, cut],
+        });
+
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+        expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired])).toEqual([
+            ["rejected", VOICE_TURNS_RETIREMENT],
+            ["rejected", VOICE_TURNS_RETIREMENT],
+        ]);
+        const entries = correctTranscript({
+            record,
+            transcript: source,
+            config,
+            format: "json",
+            withSuggested: true,
+        }).entries;
+        expect(entries.map((entry) => [entry.speaker, entry.text, entry.band])).toEqual([
+            ["[Ann Lee: 72 %]", "one two three", "guess"],
+            ["[Bob Roe: 60 %]", "four five six", "guess"],
+        ]);
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: [] });
+
+        // The cut goes: the agent's range and its question are open again, as they were.
+        record.items[2]!.status = "rejected";
+        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: ["i1", "i2"] });
+        expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired, one.decidedAt])).toEqual([
+            ["suggested", undefined, undefined],
+            ["suggested", undefined, undefined],
+        ]);
+
+        // An agent who heard both voices, joined, is settled by a cut that hears them both.
+        const both = meetingRecordSchema.parse({
+            ...base,
+            items: [stated("Ann Lee + Bob Roe", [MeetingRule.Agent]), question, cut],
+        });
+        expect(retireByVoiceTurns(both, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+
+        // A cut that does not hear the agent's person, and a person's own range, stay asked.
+        for (const range of [stated("Cleo Roe", [MeetingRule.Agent]), stated("Ann Lee", [MeetingRule.User])]) {
+            const other = meetingRecordSchema.parse({ ...base, items: [range, question, cut] });
+            expect(retireByVoiceTurns(other, at)).toEqual({ retired: [], reopened: [] });
+        }
+
+        // An agent's name that no question asks about is the line's name, not a doubt: the cut settles nothing.
+        const unasked = meetingRecordSchema.parse({ ...base, items: [stated("Ann Lee", [MeetingRule.Agent]), cut] });
+        expect(retireByVoiceTurns(unasked, at)).toEqual({ retired: [], reopened: [] });
+    });
+
     test("a question's proposed split is the suggested choice first, and picking it splits the line at the given words", () => {
         const source = [line("Voice", 5, "Yes, I agree. But we should wait for the review.")];
         const range = item({
@@ -1830,6 +1975,9 @@ describe("one speaker per line in every view", () => {
             "Ann Lee-Roe",
             "Bob Roe",
         ]);
+        // A value of several people reads each of them the same way and keeps its order.
+        expect(name("A. Lee + Bob Roe")).toBe("Ann Lee-Roe + Bob Roe");
+        expect(name("Bob Roe, then ann@example.com, then Bob Roe")).toBe("Bob Roe, then Ann Lee-Roe, then Bob Roe");
     });
 });
 
@@ -1953,4 +2101,53 @@ test("a deferred guarded guess cannot borrow certainty from the same provider na
     expect(read(held, false).entries[2]?.band).toBe("open");
     expect(read({ ...held, status: "confirmed" }, true).entries[2]).toMatchObject({ speaker: name, band: "confirmed" });
     expect(read({ ...held, status: "rejected" }, true).entries[2]?.band).toBeUndefined();
+});
+
+test("a name no person confirmed is marked in the note and says who stands behind it in JSON", () => {
+    const by = (actor: Record<string, unknown>) => ({ token: "t", previous: { status: "suggested" }, actor });
+    const agent = { kind: "agent", harness: "codex", session: null };
+    const range = (id: string, label: string, atSec: number, speaker: string, actor: Record<string, unknown>) =>
+        item({ id, kind: "speaker-range", label, fromSec: atSec, toSec: atSec, speaker, decision: by(actor) });
+    const record = meetingRecordSchema.parse({
+        ...base,
+        items: [
+            range("i1", "Speaker 5", 0, "Ada Example", { kind: "window" }),
+            range("i2", "Speaker 2", 30, "Ben Example", agent),
+        ],
+        speakers: {
+            labels: {},
+            assignments: [
+                { id: "a1", label: "Carol Example", fromSec: 10, toSec: 10, person: "Dee Example", at: base.createdAt },
+            ],
+        },
+    });
+    const render = (input: { items?: MeetingItem[]; settings?: MeetingsConfig }) =>
+        exportedMarkdown({
+            record: input.items ? { ...record, items: input.items, speakers: { labels: {} } } : record,
+            transcript,
+            config: input.settings ?? config,
+            deciders: { assignments: new Map([[base.createdAt, "agent"]]), renames: new Map() },
+            frontmatter: true,
+            timestamps: false,
+            playLinks: false,
+        });
+    const { markdown, applied } = render({});
+    expect(applied.entries.map((entry) => entry.authority)).toEqual(["direct", "agent", "provider", "agent"]);
+    expect(markdown).toContain("**Ada Example:**");
+    expect(markdown).toContain("**Dee Example°:**");
+    expect(markdown).toContain("**Carol Example°:**");
+    expect(markdown).toContain("**Ben Example°:**");
+    expect(markdown.match(/no person confirmed it/g)).toHaveLength(1);
+
+    const everyNameConfirmed = [
+        range("i1", "Speaker 5", 0, "Ada Example", { kind: "window" }),
+        range("i2", "Speaker 2", 30, "Ben Example", { kind: "listen" }),
+        range("i3", "Carol Example", 10, "Carol Example", { kind: "cli" }),
+        range("i4", "Carol Example", 20, "Carol Example", { kind: "request", request: "r1" }),
+    ];
+    const off = meetingsConfigSchema.parse({ version: 8, global: { export: { markUnconfirmed: false } } });
+    const confirmed = render({ items: everyNameConfirmed }).markdown;
+    expect(confirmed).toBe(render({ items: everyNameConfirmed, settings: off }).markdown);
+    expect(confirmed).not.toContain("°");
+    expect(render({ settings: off }).markdown).not.toContain("°");
 });

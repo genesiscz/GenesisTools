@@ -106,6 +106,16 @@ export class MeetingEngine {
         return this.identity.matcher.match(request);
     }
 
+    /** Whether the voice names each line alone, or the whole voice group first (as guesses for its lines). */
+    /** The mode joins what the words say to each voice group. */
+    get wholeVoices() {
+        return this.identity.kind === "label" && this.identity.words;
+    }
+
+    get labelNaming() {
+        return this.identity.kind === "label" ? this.identity.naming : "line";
+    }
+
     get labelPolicy() {
         if (this.identity.kind !== "label") {
             throw new Error("Anonymous identity trials are unavailable for meeting labels");

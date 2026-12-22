@@ -250,6 +250,21 @@ describe("explicit context revisions", () => {
         });
     });
 
+    gitIt("reads no words from an attached sound clip, and says so once instead of that it changed", async () => {
+        await revisionFixture(async ({ root, id, run }) => {
+            const clip = join(root, "clip.wav");
+            writeFileSync(
+                clip,
+                Buffer.concat([Buffer.from("RIFF\x24\x08\x00\x00WAVEfmt "), Buffer.from("fileName readAloud ")])
+            );
+            await run(clip);
+            const reopened = new MeetingStore().read(id)!;
+            expect(contextEntryText(reopened.context[0]!, reopened)?.text).toBe("");
+            const { contextWarnings } = await import("./suggest-run");
+            expect(contextWarnings(reopened)).toEqual([`${clip} is no text file; no term or quote is read from it`]);
+        });
+    });
+
     gitIt("keeps ordinary disk context as a reference without saved revision data", async () => {
         await revisionFixture(async ({ page, id, run }) => {
             await run(page);

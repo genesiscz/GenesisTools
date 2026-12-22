@@ -6,6 +6,7 @@ import { echoChangesSide } from "../../energy";
 import type { NewItem } from "../../new-item";
 import { speakingStateFor } from "../../speaker-eligibility";
 import type { LineSpeakers } from "../../speaker-evidence";
+import { heardVoiceOf } from "../learning/heard-voice";
 import {
     type AttributionContext,
     type ContinuationRequest,
@@ -91,6 +92,11 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const lines = this.lines(item, speakers);
         const row = lines.length === 1 && item.fromSec === item.toSec ? lines[0] : undefined;
         const clip = row && heard?.get(row.index);
+        const voice = clip && heardVoiceOf(clip);
+        if (voice) {
+            item = { ...item, evidence: { ...item.evidence, heardVoice: voice } };
+        }
+
         const { recordingClip: previous, ...facts } = item.evidence ?? {};
         if (item.rules.includes(MeetingRule.VoiceEmbedding)) {
             facts.cleanWindow = clip?.cleanWindow ?? false;

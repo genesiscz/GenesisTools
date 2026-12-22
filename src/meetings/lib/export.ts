@@ -20,11 +20,12 @@ import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { groupTurns, turnsWithGaps } from "@genesiscz/utils/transcribe/render";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { DecisionJournal } from "./decision-journal";
 import { joinGaps } from "./join-clock";
 import { playLinksFor } from "./link";
 import { OpenedMeeting } from "./opened-meeting";
-import { type CorrectedTranscript, correctTranscript } from "./transcript-corrections";
-import { transcriptDocument } from "./transcript-document";
+import { type CorrectedTranscript, correctTranscript, type NameDeciders } from "./transcript-corrections";
+import { markUnconfirmed, transcriptDocument } from "./transcript-document";
 
 export interface TranscriptMarkdownOptions {
     record: MeetingRecord;
@@ -35,6 +36,8 @@ export interface TranscriptMarkdownOptions {
     dictionary?: boolean;
     /** The people book's merges, so a merged-away name reads as the merge's name (`meetingNamer`). */
     merges?: readonly PeopleMerge[];
+    /** Who made the line assignments and renames (`DecisionJournal.nameDeciders`). */
+    deciders?: NameDeciders;
     frontmatter: boolean;
     timestamps: boolean;
     playLinks: boolean;
@@ -61,15 +64,20 @@ export function transcriptMarkdown(options: TranscriptMarkdownOptions): {
         ...(options.applyAbove !== undefined ? { applyAbove: options.applyAbove } : {}),
         ...(options.dictionary !== undefined ? { dictionary: options.dictionary } : {}),
         ...(options.merges ? { merges: options.merges } : {}),
+        ...(options.deciders ? { deciders: options.deciders } : {}),
     });
+    const { entries, unconfirmed } = options.config.global.export.markUnconfirmed
+        ? markUnconfirmed(applied.entries)
+        : { entries: applied.entries, unconfirmed: [] };
     // The links are written even while the router preset is off; the warning says how to make them open.
     const links = options.playLinks ? playLinksFor(record.id, options.linkGate) : undefined;
     const markdown = transcriptDocument({
         record,
-        turns: turnsWithGaps(groupTurns(applied.entries), joinGaps(record)),
+        turns: turnsWithGaps(groupTurns(entries), joinGaps(record)),
         speakers: applied.speakers,
         guesses: applied.guesses,
         unattributed: applied.unattributed,
+        unconfirmed,
         frontmatter: options.frontmatter,
         timestamps: options.timestamps || options.playLinks,
         ...(links ? { playLink: links.link } : {}),
@@ -258,6 +266,7 @@ export async function exportMeeting(options: {
         record,
         transcript,
         config,
+        deciders: new DecisionJournal({ store }).nameDeciders(record),
         frontmatter: true,
         timestamps: true,
         playLinks: true,

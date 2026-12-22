@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { availableParallelism, loadavg } from "node:os";
 import { join } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { logger } from "@genesiscz/utils/logger";
 import { measureCpuBusyPercent, readPerformanceCores } from "@genesiscz/utils/macos/host-stats";
 import {
     type MeetingsConfig,
@@ -51,7 +52,8 @@ import {
     saveSoundClock,
     type VerifiedSoundSlice,
 } from "../sound";
-import { nameByVoice, type VoiceLine } from "../voice-names";
+import { nameByVoice, type OnGroupNames, type TurnLine, type VoiceGroups, type VoiceLine } from "../voice-names";
+import { voiceTurnAsks } from "../voice-turn-retirement";
 import type { LabelContext, LineLabel, SpeakerLabeler, VoiceSupport } from "./types";
 
 const prof = profiler.scope("meetings-suggest");
@@ -447,6 +449,8 @@ export function meetingPredictionVoices(options: {
     people: readonly string[];
     scope: MeetingsConfig["global"]["speakerLabels"]["voice"]["sampleScope"];
     view?: VoiceLibrarySnapshot;
+    /** The name each person stands under among the candidates of a line (`LabelContext.personName`). */
+    personName?: (name: string) => string;
     /** See `predictionPrints`: without it no sample that may only support a guess names anybody. */
     tier?: Parameters<typeof predictionPrints>[0]["tier"];
 }) {
@@ -456,7 +460,9 @@ export function meetingPredictionVoices(options: {
     const prints = predictionPrints({ project, scope, owners, view, tier });
     const directory = groupedOwners(view);
     // A roster address and a seat name of one person are one voice owner, so they are one person of the pass.
-    const canonical = oneNamePerVoiceOwner(options.record, options.people, directory);
+    const perOwner = oneNamePerVoiceOwner(options.record, options.people, directory);
+    const { personName } = options;
+    const canonical = personName ? (name: string) => personName(perOwner(name)) : perOwner;
     const names = new Map(owners.map((owner) => [directory.select(owner), canonical(owner.name)]));
     const store: VoiceStore = { version: 1, model: prints.model, people: Object.create(null) };
     const sources = new Map<VoicePrint, SampleSource>();
@@ -538,6 +544,12 @@ export function voiceLabeler(options: {
     learningSupport?: LearningSupport | null;
     capturedAt?: string;
     readLines?: (context: LabelContext, model: string) => Promise<SampledVoiceLine[]>;
+    /** Group naming: each line's voice group and each group's vector, from the recording's grouping. */
+    groups?: VoiceGroups;
+    /** Group naming: the second library tier. Its prints may support a guess, never a name by itself. */
+    guessLibrary?: VoiceLibrarySnapshot;
+    /** Group naming: receives the sound's name of every voice group. */
+    onGroupNames?: OnGroupNames;
 }): SpeakerLabeler {
     return {
         id: "voice",
@@ -552,9 +564,33 @@ export function voiceLabeler(options: {
                 scope: options.settings.sampleScope,
                 people: context.attended.map((stay) => stay.person),
                 view: options.voiceLibrary,
+                personName: context.personName,
             });
             const { store, sources, canonical } = prediction;
-            if (!Object.keys(store.people).length && !context.certain?.size) {
+            const guess =
+                options.groups && options.guessLibrary
+                    ? meetingPredictionVoices({
+                          record: options.opened.record,
+                          project: context.project,
+                          scope: "all",
+                          people: context.attended.map((stay) => stay.person),
+                          view: options.guessLibrary,
+                          tier: "guess",
+                          personName: context.personName,
+                      })
+                    : undefined;
+            const grouping = options.groups && Object.keys((guess ?? prediction).store.people).length > 0;
+            if (!Object.keys(store.people).length && !context.certain?.size && !grouping) {
+                if (options.groups) {
+                    logger.debug(
+                        {
+                            meeting: options.opened.record.id,
+                            guessLibrary: options.guessLibrary?.library.samples.length,
+                            guessPeople: guess ? Object.keys(guess.store.people).length : undefined,
+                        },
+                        "voice group naming: no prints for the people of the meeting"
+                    );
+                }
                 return [];
             }
             const collect =
@@ -578,9 +614,55 @@ export function voiceLabeler(options: {
             const root = voiceRootMeeting(options.opened.store, options.opened.record);
             const decisions = localVoiceDecisions({ record: options.opened.record, root, prediction });
             const lineKeys = decisions.any ? voiceLineKeys(await options.opened.meeting()) : undefined;
-            const lines = options.readLines
+            const read = options.readLines
                 ? await options.readLines(context, store.model)
                 : await meetingVoiceLines(options.opened, context);
+            // The source's own labels are a grouping too, read only where a person's answers can confirm them.
+            const spoken =
+                options.groups && (context.answered?.size || options.groups.turns?.size)
+                    ? (await options.opened.meeting()).transcript
+                    : undefined;
+            const contextLines = new Map(context.lines.map((line) => [line.index, line]));
+            const asks = voiceTurnAsks(options.opened.record);
+            const turnLines: TurnLine[] = [...(options.groups?.turns ?? [])].flatMap(([index, turns]) => {
+                const line = contextLines.get(index);
+                const entry = spoken?.[index];
+                const asked = entry?.startSec === undefined ? [] : asks(entry.speaker, entry.startSec, index);
+                return line && entry
+                    ? [
+                          {
+                              index,
+                              seat: line.seat,
+                              ...(line.eligible ? { eligible: line.eligible } : {}),
+                              turns,
+                              text: entry.text,
+                              ...(entry.words ? { words: entry.words } : {}),
+                              ...(asked.length ? { asked } : {}),
+                          },
+                      ]
+                    : [];
+            });
+            const lines = options.groups
+                ? read.map((line) => {
+                      const group = options.groups?.lines.get(line.index);
+                      const main = group === undefined ? options.groups?.mains?.get(line.index) : undefined;
+                      const own = group === undefined ? undefined : options.groups?.own?.get(line.index);
+                      const sourceLabel = context.answered?.size ? spoken?.[line.index]?.speaker : undefined;
+                      return group === undefined && main === undefined && sourceLabel === undefined
+                          ? line
+                          : {
+                                ...line,
+                                ...(group === undefined ? {} : { group }),
+                                ...(own === undefined ? {} : { ownVoice: own }),
+                                ...(main === undefined
+                                    ? {}
+                                    : {
+                                          mainVoice: { ...main, eligible: contextLines.get(line.index)?.guessEligible },
+                                      }),
+                                ...(sourceLabel === undefined ? {} : { sourceLabel }),
+                            };
+                  })
+                : read;
             const inputs = {
                 ...options.settings,
                 attributionMode: context.attributionMode,
@@ -595,6 +677,15 @@ export function voiceLabeler(options: {
                     ? context.neverShownSpeaking?.map(canonical)
                     : undefined,
                 lines,
+                ...(grouping
+                    ? {
+                          naming: "group" as const,
+                          groups: options.groups?.voices,
+                          turnLines,
+                          onGroupNames: options.onGroupNames,
+                          ...(guess ? { guess: { store: guess.store, sources: guess.sources } } : {}),
+                      }
+                    : {}),
             };
             const certain = new Map([...(context.certain ?? [])].map(([index, name]) => [index, canonical(name)]));
             const hashes = new Map<string, string>();
@@ -631,7 +722,8 @@ export function voiceLabeler(options: {
             const checked = new Set([...(context.seatOnlySeeds ?? []), ...(seatOwners?.keys() ?? [])]);
             if (checked.size && Object.keys(store.people).length) {
                 const seatLines = new Map(lines.filter((line) => checked.has(line.index)).map((l) => [l.index, l]));
-                for (const label of nameByVoice({ ...inputs, lines: [...seatLines.values()], exclusion: undefined })) {
+                const seatInputs = { ...inputs, naming: "line" as const, lines: [...seatLines.values()] };
+                for (const label of nameByVoice({ ...seatInputs, exclusion: undefined })) {
                     const owner = seatOwners?.get(label.index);
                     const line = seatLines.get(label.index);
                     if (label.reason === "not-the-seat-person" && context.seatOnlySeeds?.has(label.index)) {
@@ -663,7 +755,43 @@ export function voiceLabeler(options: {
                 }
             }
             const scored = receipt ? new Map(lines.map((line) => [line.index, line])) : undefined;
-            return nameByVoice({ ...inputs, certain, named }).map((label) => {
+            // An answer names its line also where the audio is no training material, so the seed checks above do not
+            // apply to it.
+            const answered = new Map([...(context.answered ?? [])].map(([index, name]) => [index, canonical(name)]));
+            const labelled = nameByVoice({ ...inputs, certain, answered, named });
+            if (options.groups) {
+                logger.debug(
+                    {
+                        meeting: options.opened.record.id,
+                        grouping,
+                        model: store.model,
+                        people: Object.keys(store.people).length,
+                        guessPeople: guess ? Object.keys(guess.store.people).length : undefined,
+                        guessModel: guess?.store.model,
+                        groupVoices: options.groups.voices.size,
+                        groupModels: [...new Set([...options.groups.voices.values()].map((voice) => voice.model))],
+                        lines: lines.length,
+                        groupedLines: lines.filter((line) => line.group !== undefined).length,
+                        mainVoiceLines: lines.filter((line) => line.mainVoice !== undefined).length,
+                        mainVoiceNames: labelled.filter((label) => label.mainVoice !== undefined && label.person)
+                            .length,
+                        labels: labelled.length,
+                        groupLabels: labelled.filter((label) => label.voiceGroup !== undefined).length,
+                        groupNames: labelled.filter((label) => label.voiceGroup !== undefined && label.person).length,
+                        certainLines: certain.size,
+                        answeredLines: answered.size,
+                        answeredGrouped: lines.filter((line) => line.group !== undefined && answered.has(line.index))
+                            .length,
+                        answeredNames: labelled.filter((label) => label.groupBasis === "answered").length,
+                        turnLines: turnLines.length,
+                        turnLabels: labelled.filter((label) => label.turns).length,
+                        turnShare: labelled.filter((label) => label.turns?.placement === "share").length,
+                    },
+                    "voice group naming"
+                );
+            }
+
+            return labelled.map((label) => {
                 const support = supports.get(label.index);
                 const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
                 const line = scored?.get(result.index);
@@ -672,6 +800,7 @@ export function voiceLabeler(options: {
                     !receipt ||
                     !line ||
                     !channel ||
+                    result.voiceGroup !== undefined ||
                     channel.model !== store.model ||
                     result.reason !== "named" ||
                     !result.person

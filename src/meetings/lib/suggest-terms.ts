@@ -13,6 +13,7 @@ import {
     restatesSpokenWords,
 } from "@genesiscz/utils/transcribe/doc-match";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
+import { heardIn } from "@genesiscz/utils/transcribe/lines";
 import {
     acronymStem,
     allowsFuzzyTerm,
@@ -27,7 +28,9 @@ import {
     transcriptWords,
     type VocabTerm,
 } from "@genesiscz/utils/transcribe/terms";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { contextEntryText } from "./context-file";
+import { CORRECTION_REPEATS, type TaughtSpelling } from "./dictionary-suggest";
 import type { NewItem } from "./new-item";
 import { DEFAULT_WORD_MIN_OCCURRENCES, heardTimes } from "./questions";
 
@@ -173,8 +176,55 @@ export function dictionaryKeeps(dictionary: Pick<ResolvedDictionary, "entries">)
     );
 }
 
+/** A word, or a code name with its joints ("rezervine.io", "zorb-fe"), as the restart rule reads the transcript. */
+const TOKEN = /[\p{L}\p{N}]+(?:[.\-_][\p{L}\p{N}]+)*/gu;
+/** A cut word shorter than this is too short to say which word it starts. */
+const RESTART_MIN = 4;
+
+/**
+ * The words a speaker cut off and said again in full right after ("draftovac, draftování", "Je to rezer. rezervine.io"),
+ * lower case: every time the word is heard, the next word is longer and starts with all of it but its last letter.
+ * The transcript holds the full form, so the cut one is no mishearing to ask about.
+ */
+export function restartedWords(entries: TranscriptEntry[]): Set<string> {
+    const tokens = entries.flatMap((entry) => entry.text.match(TOKEN) ?? []);
+    const seen = new Map<string, { heard: number; restarted: number }>();
+
+    for (const [at, token] of tokens.entries()) {
+        const word = folded(token);
+        const next = folded(tokens[at + 1] ?? "");
+        const tally = seen.get(token.toLowerCase()) ?? { heard: 0, restarted: 0 };
+        tally.heard++;
+
+        if (word.length >= RESTART_MIN && next.length > word.length && next.startsWith(word.slice(0, -1))) {
+            tally.restarted++;
+        }
+
+        seen.set(token.toLowerCase(), tally);
+    }
+
+    return new Set([...seen].filter(([, tally]) => tally.restarted === tally.heard).map(([word]) => word));
+}
+
+/** A word of a multi-word term shorter than this ("of", "UI") says nothing about the spelling of a name. */
+const TERM_WORD_MIN = 3;
+
+/** The words of the vocabulary's multi-word terms, lower case: "Wispr" of "Wispr Flow" is spelled as a term spells it. */
+export function termWords(vocab: VocabTerm[]): Set<string> {
+    return new Set(
+        vocab.flatMap((term) => {
+            const words = term.term.toLowerCase().split(/\s+/u);
+            return words.length > 1 ? words.filter((word) => word.length >= TERM_WORD_MIN) : [];
+        })
+    );
+}
+
 /** A word no dictionary layer knows and no term matches: probably misheard, but into what is open. */
 const UNKNOWN_WORD_CONFIDENCE = 0.3;
+/** A taught fix a person gave, or two meetings confirmed: applied where a sure term is. */
+const TAUGHT_SURE_CONFIDENCE = 0.95;
+/** A taught fix confirmed once: proposed, under the default `terms.applyAbove`. */
+const TAUGHT_ONCE_CONFIDENCE = 0.65;
 
 export interface TermSources {
     meeting: SourceMeeting;
@@ -183,6 +233,8 @@ export interface TermSources {
     sourceLabels?: { readAloudLabel: string; lineLabel: string };
     dictionary: ResolvedDictionary;
     sourceWords: DictionaryCandidate[];
+    /** The fixes the project's ledger teaches that this transcript says (`taughtSpellings`). */
+    taught?: TaughtSpelling[];
     /** `global.suggest.restatedIdentifiers`: `skip` (the default) adds no meaning a plain code name only restates. */
     restatedIdentifiers?: "skip" | "mark";
 }
@@ -457,6 +509,91 @@ export interface TermThresholds {
     unknownCandidate: number;
 }
 
+/**
+ * A fix that belongs to the sentence it was made in: one ordinary word for another ("form", "from"), or another form of
+ * the same word. Both spellings are right somewhere, so one earlier meeting does not say which one this meeting means.
+ */
+function fixesOnlyItsSentence(heard: string, fixed: string, wordCheck: WordCheck | undefined): boolean {
+    const inDictionary = (word: string) => wordCheck?.verdict(word).class === "dictionary";
+    if (folded(heard) === folded(fixed) || !inDictionary(heard) || !inDictionary(fixed)) {
+        return false;
+    }
+
+    const lowerCase = heard === heard.toLowerCase() && fixed === fixed.toLowerCase();
+    const acronym = fixed === fixed.toUpperCase();
+    return lowerCase || (!acronym && wordFamily(heard) === wordFamily(fixed));
+}
+
+/**
+ * A spelling fixed in an earlier meeting of the project, proposed again. It is sure (applied where a sure term is) only
+ * when a person gave it or two meetings confirmed it, the ledger does not contradict it, and the old spelling is no
+ * word the word check knows; anything else is a proposal nothing applies by itself.
+ */
+function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set<string>): NewItem[] {
+    const { record, meeting, wordCheck } = options;
+    const known = knownWord(wordCheck);
+    const decided = new Set(
+        record.items.flatMap((item) =>
+            item.kind === "term" && item.status !== "suggested" ? [item.heard.toLowerCase()] : []
+        )
+    );
+    const vocabulary = new Set([
+        ...options.sourceWords.map((word) => word.replacement ?? word.value),
+        ...options.dictionary.entries.flatMap((entry) => (entry.type === "term" ? [entry.value] : [])),
+    ]);
+
+    return (options.taught ?? []).flatMap((spelling): NewItem[] => {
+        const heard = spelling.heard.toLowerCase();
+
+        if (keep.has(heard) || decided.has(heard)) {
+            return [];
+        }
+
+        if (
+            spelling.confirmations < CORRECTION_REPEATS &&
+            fixesOnlyItsSentence(spelling.heard, spelling.fixed, wordCheck)
+        ) {
+            return [];
+        }
+
+        const matches = meeting.transcript.flatMap((entry, line) =>
+            heardIn(entry.text, spelling.heard)
+                .filter((hit) => hit.text !== spelling.fixed)
+                .map(() => ({ atSec: entry.startSec, line }))
+        );
+        const first = matches[0];
+
+        if (!first) {
+            return [];
+        }
+
+        // With no word check nobody can say the old spelling is no word.
+        const ordinary =
+            !wordCheck || vocabulary.has(spelling.heard) || spelling.heard.trim().split(/\s+/).every(known);
+        const sure =
+            !ordinary && !spelling.contested && (spelling.byPerson || spelling.confirmations >= CORRECTION_REPEATS);
+
+        return [
+            {
+                kind: "term",
+                status: "suggested",
+                heard: spelling.heard,
+                proposed: spelling.fixed,
+                ...(first.atSec === undefined ? {} : { atSec: first.atSec }),
+                confidence: sure ? TAUGHT_SURE_CONFIDENCE : TAUGHT_ONCE_CONFIDENCE,
+                rules: [MeetingRule.FixedBefore],
+                evidence: {
+                    transcriptLine: first.line,
+                    occurrences: matches.length,
+                    confirmations: spelling.confirmations,
+                    byPerson: spelling.byPerson,
+                    ...(sure ? {} : { reviewOnly: true }),
+                },
+            },
+        ];
+    });
+}
+
 export function termItems(
     options: TermSources & {
         wordCheck?: WordCheck;
@@ -472,6 +609,13 @@ export function termItems(
     const vocab = proposalVocabulary(options, docs);
     // A word the dictionary keeps, or already replaces (a fix, a term's spoken form), needs no item and no question.
     const keep = dictionaryKeeps(dictionary);
+    // A taught spelling is the proposal for its words: the other term rules leave them alone.
+    const taught = taughtItems(options, keep);
+    for (const item of taught) {
+        if (item.kind === "term") {
+            keep.add(item.heard.toLowerCase());
+        }
+    }
     const context = termsFromText(meeting.title, "title");
     const unknownCandidate = options.termThresholds?.unknownCandidate ?? 0.8;
     const suspects = findSuspectTerms({
@@ -487,7 +631,12 @@ export function termItems(
               vocab,
               wordCheck,
               context,
-              skip: new Set([...keep, ...suspects.map((suspect) => suspect.heard.toLowerCase())]),
+              skip: new Set([
+                  ...keep,
+                  ...suspects.map((suspect) => suspect.heard.toLowerCase()),
+                  ...restartedWords(meeting.transcript),
+                  ...termWords(vocab),
+              ]),
           })
         : [];
     // A keep entry covers the forms of its word ("mokovaný" keeps "mokovanejm" too), and slang is said on purpose,
@@ -561,6 +710,7 @@ export function termItems(
 
     return [
         ...documentItems(options, docs),
+        ...taught,
         ...fuzzyItems,
         ...suspects.flatMap((suspect) => {
             // A code name or another case of the same word keeps the heard words: no replacement to suggest.
