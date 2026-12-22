@@ -28,9 +28,16 @@ interface ConnectorFace {
     urlOf(remoteKey: string): string | undefined;
 }
 
-/** The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. */
+/**
+ * The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. None
+ * while the HTTP API is the way in use: the server's name would name a way the connector does not take.
+ */
 function serverNameOf(settings: unknown): string | undefined {
     if (settings === null || typeof settings !== "object") {
+        return undefined;
+    }
+
+    if ("transport" in settings && settings.transport === "api") {
         return undefined;
     }
 

@@ -6,7 +6,9 @@
 import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
+import { CAPABILITIES } from "./hosting/needs";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
+import { ACCESS_LEVELS } from "./people/types";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
 import {
     MACHINE_SETTING_PATHS,
@@ -475,3 +477,81 @@ export const sessionRowSchema = z.object({
 });
 
 export const sessionsResultSchema = z.object({ sessions: z.array(sessionRowSchema), truncated: z.boolean() });
+
+// Hosted mode (w_ht2rt8jm): the ten methods of people, connections and the host.
+const access = z.enum(ACCESS_LEVELS);
+
+export const personSchema = z.object({
+    id: z.string(),
+    handle: z.string(),
+    name: z.string(),
+    access,
+    createdTs: z.string(),
+    revokedTs: z.string().nullable(),
+});
+
+export const aboutSchema = z.object({
+    api: z.literal(1),
+    store: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("local") }),
+        z.object({ kind: z.literal("server"), url: z.string() }),
+    ]),
+    person: z.object({ id: z.string(), handle: z.string(), name: z.string(), access }).nullable(),
+    /** Each capability the host lacks, with the sentence a client shows. */
+    cannot: z.record(z.string(), z.string()),
+    /** Each method the caller would be refused, with the reason. */
+    refused: z.record(z.string(), z.enum(["NO_CAPABILITY", "NO_ACCESS", "HUMAN_ONLY"])),
+});
+
+export const peopleResultSchema = z.object({ people: z.array(personSchema) });
+export const personResultSchema = z.object({ person: personSchema });
+
+const connectorWaySchema = z.object({
+    id: z.string(),
+    label: z.string(),
+    detail: z.string().optional(),
+    ready: z.boolean(),
+    inUse: z.boolean(),
+    needs: z.array(z.enum(CAPABILITIES)),
+});
+
+export const connectorShownSchema = z.object({
+    enabled: z.boolean(),
+    status: z.string(),
+    ways: z.array(connectorWaySchema),
+    /** The connector's settings; a secure reference is `{ type: "secure", saved }`, never its value. */
+    settings: z.record(z.string(), z.unknown()),
+});
+
+export const connectorCheckSchema = z.object({
+    way: z.string(),
+    enabled: z.boolean(),
+    status: z.string(),
+    reached: z.string().optional(),
+});
+
+const remoteItemSchema = z.object({
+    remoteKey: z.string(),
+    title: z.string().optional(),
+    body: z.string().optional(),
+    type: type.optional(),
+    state: state.optional(),
+    status: z.string().optional(),
+    severity: z.enum(SEVERITIES).optional(),
+    tags: z.array(z.string()).optional(),
+    labels: z.array(z.string()).optional(),
+    parentKey: z.string().nullable().optional(),
+});
+
+export const outsideResultSchema = z.object({
+    pairings: z.array(
+        z.object({
+            connector: z.string(),
+            remoteKey: z.string(),
+            url: z.string().optional(),
+            fetchedTs: z.string(),
+            remote: remoteItemSchema.nullable(),
+            problem: z.string().optional(),
+        })
+    ),
+});

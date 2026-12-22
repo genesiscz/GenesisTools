@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import type { Change } from "./model/change";
+import { identityOf } from "./model/identity";
 import { journalHead, rowToChange } from "./store/rows";
 import type { PairingFace } from "./wire";
 
@@ -126,9 +127,13 @@ export function changeSummary(change: Change): string {
     return typeof title === "string" ? `  ${title}` : "";
 }
 
-/** The name of who made a change. */
+/** The name of who made a change: a person by name, the owner (a store without people), else the session. */
 export function actorLabel(actor: Change["actor"]): string {
-    return actor.kind === "owner" ? "owner" : (actor.sessionTitle ?? actor.sessionId ?? actor.harness);
+    if (identityOf(actor).ownerKind) {
+        return actor.person?.name ?? "owner";
+    }
+
+    return actor.sessionTitle ?? actor.sessionId ?? actor.harness;
 }
 
 type StoredChange = Parameters<typeof rowToChange>[0] & {

@@ -50,13 +50,42 @@ export function isUiStateKey(key: string): boolean {
     return KEY.test(key);
 }
 
+/**
+ * The layer a key lives in: the store's (`ui_state`, every caller of today) or one person's (`person_ui_state`, the
+ * methods myGet and mySet). Both layers have the same keys, readers and revisions.
+ */
+type Layer = { person: null } | { person: string };
+
+const STORE_LAYER: Layer = { person: null };
+
 /** The values of these keys, each read up to its newest shape; null for a key nobody wrote. */
 export function uiGet(db: Database, keys: readonly string[]): Record<string, UiStateEntry | null> {
-    const rows = db
-        .query<{ key: string; value: string; rev: number }, [string]>(
-            "SELECT key, value, rev FROM ui_state WHERE key IN (SELECT value FROM json_each(?))"
-        )
-        .all(SafeJSON.stringify([...new Set(keys)], { strict: true }));
+    return getIn(db, STORE_LAYER, keys);
+}
+
+/** uiGet on the rows of one person. */
+export function personUiGet(
+    db: Database,
+    person: string,
+    keys: readonly string[]
+): Record<string, UiStateEntry | null> {
+    return getIn(db, { person }, keys);
+}
+
+function getIn(db: Database, layer: Layer, keys: readonly string[]): Record<string, UiStateEntry | null> {
+    const wanted = SafeJSON.stringify([...new Set(keys)], { strict: true });
+    const rows =
+        layer.person === null
+            ? db
+                  .query<{ key: string; value: string; rev: number }, [string]>(
+                      "SELECT key, value, rev FROM ui_state WHERE key IN (SELECT value FROM json_each(?))"
+                  )
+                  .all(wanted)
+            : db
+                  .query<{ key: string; value: string; rev: number }, [string, string]>(
+                      "SELECT key, value, rev FROM person_ui_state WHERE person = ? AND key IN (SELECT value FROM json_each(?))"
+                  )
+                  .all(layer.person, wanted);
     const found = new Map(rows.map((row) => [row.key, row]));
     const out: Record<string, UiStateEntry | null> = {};
 
@@ -84,10 +113,24 @@ export type UiSetOutcome =
  * Writes one key under the write lock. `ifRev` is the revision the caller read (0 for a key it found absent); another
  * write since refuses this one and writes nothing. A dry run checks and rolls back.
  */
-export function uiSet(
-    db: Database,
-    input: { key: string; value: unknown; ifRev?: number; now: string; dryRun?: boolean }
-): UiSetOutcome {
+export function uiSet(db: Database, input: UiSetInput): UiSetOutcome {
+    return setIn(db, STORE_LAYER, input);
+}
+
+/** uiSet on the rows of one person. */
+export function personUiSet(db: Database, person: string, input: UiSetInput): UiSetOutcome {
+    return setIn(db, { person }, input);
+}
+
+export interface UiSetInput {
+    key: string;
+    value: unknown;
+    ifRev?: number;
+    now: string;
+    dryRun?: boolean;
+}
+
+function setIn(db: Database, layer: Layer, input: UiSetInput): UiSetOutcome {
     if (!isUiStateKey(input.key)) {
         return {
             ok: false,
@@ -109,9 +152,18 @@ export function uiSet(
     db.run("BEGIN IMMEDIATE");
 
     try {
-        const held = db
-            .query<{ rev: number; updated_ts: string }, [string]>("SELECT rev, updated_ts FROM ui_state WHERE key = ?")
-            .get(input.key);
+        const held =
+            layer.person === null
+                ? db
+                      .query<{ rev: number; updated_ts: string }, [string]>(
+                          "SELECT rev, updated_ts FROM ui_state WHERE key = ?"
+                      )
+                      .get(input.key)
+                : db
+                      .query<{ rev: number; updated_ts: string }, [string, string]>(
+                          "SELECT rev, updated_ts FROM person_ui_state WHERE person = ? AND key = ?"
+                      )
+                      .get(layer.person, input.key);
         const rev = held?.rev ?? 0;
 
         if (input.ifRev !== undefined && input.ifRev !== rev) {
@@ -119,11 +171,20 @@ export function uiSet(
             return { ok: false, code: "REV_CONFLICT", rev, ...(held ? { changedTs: held.updated_ts } : {}) };
         }
 
-        db.run(
-            `INSERT INTO ui_state (key, value, rev, updated_ts) VALUES (?, ?, ?, ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, rev = excluded.rev, updated_ts = excluded.updated_ts`,
-            [input.key, text, rev + 1, input.now]
-        );
+        if (layer.person === null) {
+            db.run(
+                `INSERT INTO ui_state (key, value, rev, updated_ts) VALUES (?, ?, ?, ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, rev = excluded.rev, updated_ts = excluded.updated_ts`,
+                [input.key, text, rev + 1, input.now]
+            );
+        } else {
+            db.run(
+                `INSERT INTO person_ui_state (person, key, value, rev, updated_ts) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(person, key) DO UPDATE SET value = excluded.value, rev = excluded.rev, updated_ts = excluded.updated_ts`,
+                [layer.person, input.key, text, rev + 1, input.now]
+            );
+        }
+
         db.run(input.dryRun === true ? "ROLLBACK" : "COMMIT");
         return { ok: true, rev: rev + 1 };
     } catch (error) {

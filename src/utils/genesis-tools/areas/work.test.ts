@@ -103,7 +103,7 @@ describe("the work area (work-items P7)", () => {
             { refs: ["w_b"], why: "x", call: { project: "App" } },
             deps(undefined, { agent: false })
         );
-        expect(seen).toEqual([{ atSurface: { project: "App" } }]);
+        expect(seen).toEqual([{ caller: { kind: "surface", project: "App", surface: "hub" } }]);
 
         const refused = await runAreaAction(
             AREAS,

@@ -65,6 +65,7 @@ function ctx(sessionId: string, kind: Actor["kind"] = "agent"): WorkContext {
 class FakeConnector implements Connector<unknown> {
     readonly id = "fake";
     readonly settings = z.unknown();
+    readonly needs = [];
     can = { create: true, pull: true, labels: true, comments: false, parents: false, links: false };
     pushed: PushIntent[] = [];
     unavailable = false;
@@ -823,6 +824,19 @@ describe("the connector config", () => {
         expect(connectorConfigOf([], "fake").config).toBeNull();
     });
 
+    test("a pairing shows the name its section gives, else the MCP server's name in either spelling", () => {
+        const nameOf = (section: Record<string, unknown>) =>
+            connectorFace([{ layer: "config.global", rules: { connectors: { tracker: section } } }], "tracker")
+                .displayName;
+
+        expect(nameOf({ name: "Issue desk", settings: { server: "desk-mcp", project: "a" } })).toBe("Issue desk");
+        expect(nameOf({ settings: { mcp: { server: "desk-mcp" }, project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { server: "desk-mcp", project: "a" } })).toBe("desk-mcp");
+        expect(nameOf({ settings: { api: { baseUrl: "https://tracker.example" }, project: "a" } })).toBeUndefined();
+        // The HTTP API in use: the MCP server's name would name a way the connector does not take.
+        expect(nameOf({ settings: { transport: "api", mcp: { server: "desk-mcp" }, project: "a" } })).toBeUndefined();
+    });
+
     test("linkTemplate fills the key and the connector's settings into one web address, or gives none", () => {
         const { config } = connectorConfigOf(
             [
@@ -860,17 +874,6 @@ describe("the connector config", () => {
             connectorConfigOf([{ layer: "config.global", rules: { connectors: { fake: {} } } }], "fake").config
         ).not.toHaveProperty("linkTemplate");
     });
-
-    test("a pairing shows the name its section gives, else the MCP server's name in either spelling", () => {
-        const nameOf = (section: Record<string, unknown>) =>
-            connectorFace([{ layer: "config.global", rules: { connectors: { tracker: section } } }], "tracker")
-                .displayName;
-
-        expect(nameOf({ name: "Issue desk", settings: { server: "desk-mcp", project: "a" } })).toBe("Issue desk");
-        expect(nameOf({ settings: { mcp: { server: "desk-mcp" }, project: "a" } })).toBe("desk-mcp");
-        expect(nameOf({ settings: { server: "desk-mcp", project: "a" } })).toBe("desk-mcp");
-        expect(nameOf({ settings: { api: { baseUrl: "https://tracker.example" }, project: "a" } })).toBeUndefined();
-    });
 });
 
 describe("the connector methods", () => {
@@ -898,10 +901,17 @@ describe("the connector methods", () => {
         expect(selectPairings(db, { item: id })).toEqual([]);
     });
 
+    const notUsed = async (): Promise<never> => {
+        throw new Error("not used");
+    };
+    const setupNotUsed = { show: notUsed, check: notUsed, use: notUsed, outside: notUsed };
+
     function session(withPort: boolean): WorkSession {
         const base = ctx("s1");
         return {
-            ctx: withPort ? { ...base, ports: { ...base.ports, connectors: { syncDeps: () => deps() } } } : base,
+            ctx: withPort
+                ? { ...base, ports: { ...base.ports, connectors: { syncDeps: () => deps(), ...setupNotUsed } } }
+                : base,
             call: {},
             alive: async () => null,
             context: async () => {

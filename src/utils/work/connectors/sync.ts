@@ -15,7 +15,7 @@ import type { EditedPayload, ItemPatch, LinkPayload } from "../model/payloads";
 import type { ItemType, Role } from "../model/vocab";
 import { type LoadProjectRules, loadRulesForItems } from "../rules/load";
 import { allows, defaultWrite, type RuleLayerInput } from "../rules/resolve";
-import { type RoleAsk, rolesOf } from "../rules/roles";
+import { type RoleAsk, roleAskOf, rolesOf } from "../rules/roles";
 import { applyChange } from "../store/apply";
 import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefsFrom } from "../store/rows";
 import { sqlView } from "../store/view";
@@ -43,10 +43,10 @@ export interface ConnectorConfig {
     enabled: boolean;
     settings: unknown;
     labelTemplate: string;
-    /** The web address of one outside item (`pairingLinkFor`); absent when the config gives none. */
-    linkTemplate?: string;
     /** What a person calls the outside system; absent when the config gives no name. */
     name?: string;
+    /** The web address of one outside item (`pairingLinkFor`); absent when the config gives none. */
+    linkTemplate?: string;
     /** The types whose new items are made outside by the push. */
     createTypes: readonly ItemType[];
     /** Which new items of those types are made outside (handoff tasks, a subtree, tags). */
@@ -367,11 +367,7 @@ function planPushes(input: {
                 (actor) =>
                     !allows(
                         rule,
-                        rolesOf(view, item, {
-                            lineage: actor.sessionId !== null ? [actor.sessionId] : [],
-                            ownerKind: actor.kind === "owner",
-                            sessionId: actor.sessionId,
-                        })
+                        rolesOf(view, item, roleAskOf(actor, actor.sessionId !== null ? [actor.sessionId] : []))
                     )
             );
 

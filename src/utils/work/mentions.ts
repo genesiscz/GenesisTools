@@ -52,8 +52,9 @@ export function mentionsOf(markdown: string): string[] {
     return [...names];
 }
 
-export function mentionsOwner(markdown: string): boolean {
-    return mentionsOf(markdown).some((name) => OWNER_NAMES.includes(name));
+/** The text mentions the reader by one of its names (identityOf(...).names); the owner's words when none are given. */
+export function mentionsOwner(markdown: string, names: readonly string[] = OWNER_NAMES): boolean {
+    return mentionsOf(markdown).some((name) => names.includes(name));
 }
 
 /** The item refs a text names, each once, in order. */

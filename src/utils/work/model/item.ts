@@ -167,9 +167,18 @@ export interface Actor {
     repoRoot: string | null;
     branch: string | null;
     commitSha: string | null;
+    /** The person of a store with people. Absent: a store without people (every Mac today). */
+    person?: PersonStamp;
 }
 
-export type WorkerStamp = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle" | "model" | "host">;
+/** What a journal row keeps of a person. */
+export interface PersonStamp {
+    id: string;
+    handle: string;
+    name: string;
+}
+
+export type WorkerStamp = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle" | "model" | "host" | "person">;
 
 export function stampOf(actor: Actor): WorkerStamp {
     return {
@@ -179,6 +188,7 @@ export function stampOf(actor: Actor): WorkerStamp {
         sessionTitle: actor.sessionTitle,
         model: actor.model,
         host: actor.host,
+        ...(actor.person !== undefined ? { person: actor.person } : {}),
     };
 }
 

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import type { Change } from "../model/change";
+import { identityOf } from "../model/identity";
 import type { Item, ItemId } from "../model/item";
 import type { LegacyAction, LegacyWriteResult } from "../ports";
 import { applyChange } from "./apply";
@@ -24,7 +25,7 @@ export interface WriteOutcome {
 const REQUEST_DAYS = 30;
 
 export function principalOf(env: WriteEnv): string {
-    return env.actor.sessionId ?? `${env.actor.kind}:${env.actor.harness}`;
+    return identityOf(env.actor).principal;
 }
 
 export interface PendingWrite {

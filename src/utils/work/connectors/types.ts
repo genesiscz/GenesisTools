@@ -3,6 +3,7 @@
  * no connector at all; a pairing is one row on a local item. A new connector is one folder and one row of the table.
  */
 import type { ZodType } from "zod";
+import type { Capability } from "../hosting/needs";
 import type { Item, ItemId } from "../model/item";
 import type { ItemState, ItemType, LinkKind, Severity } from "../model/vocab";
 
@@ -130,9 +131,55 @@ export interface ConnectorContext<S = unknown> {
     keepAlive?: () => boolean;
 }
 
+/** What `ways` reads besides the settings: the capabilities of the host, and whether the vault holds a path. */
+export interface WaysContext<S = unknown> extends ConnectorContext<S> {
+    has: ReadonlySet<Capability>;
+    /** True when the vault holds a secret at this path; it reads no value. */
+    saved(path: string): boolean;
+}
+
+/** One way a connector reaches its outside system (the tracker: its MCP server, or its HTTP API with a token). */
+export interface ConnectorWay {
+    id: string;
+    label: string;
+    detail?: string;
+    /** Its settings are there, its secret is saved, and the host has what it needs. */
+    ready: boolean;
+    inUse: boolean;
+    needs: readonly Capability[];
+}
+
+/** A connector's setup for a project, each secure reference as `{ type: "secure", saved }`. */
+export interface ConnectorShown {
+    enabled: boolean;
+    status: string;
+    ways: ConnectorWay[];
+    settings: Record<string, unknown>;
+}
+
+export interface ConnectorCheck {
+    way: string;
+    enabled: boolean;
+    status: string;
+    /** What one read of the outside system answered; absent for a connector with no such read. */
+    reached?: string;
+}
+
+/** One pairing of an item as its outside system answers it now. */
+export interface OutsideFacts {
+    connector: string;
+    remoteKey: string;
+    url?: string;
+    fetchedTs: string;
+    remote: RemoteItem | null;
+    problem?: string;
+}
+
 export interface Connector<S = unknown> {
     readonly id: string;
     readonly settings: ZodType<S>;
+    /** What the host must have for the connector to run at all (Reminders needs `reminders`). */
+    readonly needs: readonly Capability[];
     readonly can: {
         create: boolean;
         pull: boolean;
@@ -153,6 +200,11 @@ export interface Connector<S = unknown> {
     pull(ask: { remoteKeys: readonly string[]; tree?: boolean }, ctx: ConnectorContext<S>): Promise<RemoteItem[]>;
     /** Compare a decoded remote state against the representation this connector sends. */
     stateMatches?(remote: RemoteItem, local: ItemState): boolean;
+    /**
+     * The ways to the outside system, when there is more than one. Each way keeps its settings under its own key,
+     * and `settings.transport` names the way in use. It reaches nothing outside.
+     */
+    ways?(ctx: WaysContext<S>): ConnectorWay[];
 }
 
 /** `gt/pm/{machine}{project}/{id}`: what a person in the tracker sees, and how a lost pairing is found again. */

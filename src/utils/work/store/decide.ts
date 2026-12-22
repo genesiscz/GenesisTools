@@ -3,6 +3,7 @@ import type { Diagnostic, NextAction } from "@genesiscz/utils/output/reply";
 import { errorDiagnostic, infoDiagnostic, warningDiagnostic } from "@genesiscz/utils/output/reply";
 import { mentionsOf } from "../mentions";
 import type { Change, ContextStamp, ContextStampFact, NewChange } from "../model/change";
+import { identityOf } from "../model/identity";
 import type {
     Actor,
     CloseCheck,
@@ -32,11 +33,11 @@ import { isDerivedTag, isOpenState, tagsForState } from "../model/vocab";
 import type { DeliveryReceipt, LegacyAction } from "../ports";
 import { RULE_FIELDS, type RuleField, type WriteVerb } from "../rules/config";
 import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
-import { rolesOf } from "../rules/roles";
+import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import type { ReminderId, TriggerDef } from "../triggers/types";
-import type { Membership, Resolved, StoreView } from "./view";
+import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
 export interface WaitPatch {
@@ -195,6 +196,11 @@ export interface WriteEnv {
     stamp?: ContextStamp;
     /** The sessions whose live claims a spotted item may pair with: the caller's own, then its lead's. */
     lineage: string[];
+    /**
+     * True on a host without the old handoff log (a server): a handoff, its members, and their claims, ticks and text
+     * are written into this store. Absent: the old log owns them while shadow mode lasts.
+     */
+    handoffsInStore?: boolean;
     /** A strong inferred handoff of the preflight context, used only when no claim names one. */
     inferred?: { during: string; evidence: string };
     /** The effective rules of the project (P3); the built-in defaults when absent. */
@@ -312,6 +318,33 @@ function slotsOf(view: StoreView, resolved: Resolved): Membership[] {
     return [named, ...all.filter((m) => !(m.handoff === named.handoff && m.slot === named.slot))];
 }
 
+/** The slots whose writes go to the old handoff log: none on a host that keeps its handoffs in the store. */
+function logSlots(view: StoreView, resolved: Resolved, env: WriteEnv): Membership[] {
+    return env.handoffsInStore === true ? [] : slotsOf(view, resolved);
+}
+
+/** True when the old handoff log owns this item's text, claim and close: a handoff, on a host that has the log. */
+function logOwns(env: WriteEnv, item: Item): boolean {
+    return item.type === "handoff" && env.handoffsInStore !== true;
+}
+
+/** The member links that put items into a handoff kept in the store, in the slots after its last one ("t1", "t2", …). */
+function memberLinks(env: WriteEnv, view: StoreView, handoff: ItemId, items: readonly ItemId[]): NewChange[] {
+    const last = view
+        .refsFrom(handoff)
+        .filter((ref) => ref.kind === "member")
+        .reduce((max, ref) => {
+            const n = Number.parseInt(ref.slot?.replace(/^\D+/, "") ?? "", 10);
+            return Number.isFinite(n) && n > max ? n : max;
+        }, 0);
+
+    return items.map((item, index) => ({
+        ...base(env, handoff),
+        kind: "linked",
+        payload: { kind: "member", to: item, slot: `t${last + index + 1}` },
+    }));
+}
+
 function move(
     env: WriteEnv,
     item: Item,
@@ -359,7 +392,8 @@ function pairSpot(
         return { to: resolved.item.id, diagnostics: [], next: [] };
     }
 
-    for (const session of env.lineage) {
+    // The claims are stored under their keys (claimKeyOf): an actor of a person keys its lineage with its person.
+    for (const session of roleAskOf(env.actor, env.lineage).lineage) {
         const live = view
             .claims({ sessionIds: [session], active: true })
             .map((claim) => view.item(claim.item))
@@ -699,7 +733,9 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
         return closeCheck.refused;
     }
 
-    const id = env.newId();
+    // A handoff kept in the store has the handoff prefix, so a slot reference ("h_x:t1") names its members.
+    const id =
+        env.handoffsInStore === true && cmd.type === "handoff" ? asItemId(`h_${env.newId().slice(2)}`) : env.newId();
     const payload: CreatedPayload = {
         type: cmd.type,
         state: "open",
@@ -764,6 +800,11 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
             return fail("NOT_A_HANDOFF", `${cmd.under} is a ${handoff.item.type}, not a handoff.`, "under");
         }
 
+        if (env.handoffsInStore === true) {
+            changes.push(...memberLinks(env, view, handoff.item.id, [id]));
+            return { ok: true, changes, legacy, items: [id], diagnostics: [], next: [] };
+        }
+
         // The old log holds a handoff's tasks while shadow mode lasts; its event carries the item id, so the hook
         // adds the member reference and never makes a second item.
         legacy.push({
@@ -815,7 +856,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
     const set: ItemPatch = {};
     const changes: NewChange[] = [];
     const legacy: LegacyAction[] = [];
-    const slots = slotsOf(view, resolved);
+    const slots = logSlots(view, resolved, env);
 
     if (cmd.type !== undefined && cmd.type !== item.type) {
         if (item.type === "handoff" || cmd.type === "handoff") {
@@ -883,7 +924,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
                     text: cmd.title.trim(),
                 });
             }
-        } else if (item.type === "handoff") {
+        } else if (logOwns(env, item)) {
             return fail(
                 "LEGACY_OWNED",
                 "The title of a handoff changes through handoff_action modify_handoff until the switch (P6).",
@@ -907,7 +948,7 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
             continue;
         }
 
-        if (item.type === "handoff") {
+        if (logOwns(env, item)) {
             return fail(
                 "LEGACY_OWNED",
                 "The text of a handoff changes through handoff_action modify_handoff until the switch (P6).",
@@ -1463,7 +1504,7 @@ function decideDrop(cmd: Extract<WorkCommand, { verb: "drop" }>, view: StoreView
             continue;
         }
 
-        const slots = slotsOf(view, resolved);
+        const slots = logSlots(view, resolved, env);
 
         if (slots.length > 0) {
             for (const slot of slots) {
@@ -1473,7 +1514,7 @@ function decideDrop(cmd: Extract<WorkCommand, { verb: "drop" }>, view: StoreView
             continue;
         }
 
-        if (item.type === "handoff") {
+        if (logOwns(env, item)) {
             return fail(
                 "LEGACY_OWNED",
                 "A handoff is cancelled through handoff_action cancel_handoff until the switch (P6)."
@@ -1549,7 +1590,7 @@ function decideFinish(cmd: Extract<WorkCommand, { verb: "finish" }>, view: Store
         });
     }
 
-    const slots = slotsOf(view, resolved);
+    const slots = logSlots(view, resolved, env);
 
     if (slots.length > 0) {
         for (const slot of slots) {
@@ -1560,7 +1601,7 @@ function decideFinish(cmd: Extract<WorkCommand, { verb: "finish" }>, view: Store
                 proof: { answer: cmd.proof, ...(cmd.commits?.length ? { commitIds: cmd.commits } : {}) },
             });
         }
-    } else if (item.type === "handoff") {
+    } else if (logOwns(env, item)) {
         return fail(
             "LEGACY_OWNED",
             "A handoff is finished through handoff_action finish_handoff until the switch (P6)."
@@ -1686,13 +1727,16 @@ function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, 
     return { ok: true, changes, legacy: [], items: [resolved.item.id], diagnostics, next: [] };
 }
 
-/** The same writer: the owner on any surface, else the same session (and the same subagent of it). */
+/** The same writer: the owner (or the same person) on any surface, else the same keyed session and subagent. */
 function sameAuthor(a: Actor, b: Actor): boolean {
-    if (a.kind === "owner" || b.kind === "owner") {
-        return a.kind === b.kind;
+    const left = identityOf(a);
+    const right = identityOf(b);
+
+    if (left.ownerKind || right.ownerKind) {
+        return left.ownerKind && right.ownerKind && a.person?.id === b.person?.id;
     }
 
-    return a.sessionId !== null && a.sessionId === b.sessionId && a.subagentId === b.subagentId;
+    return left.session !== null && left.session === right.session && a.subagentId === b.subagentId;
 }
 
 /**
@@ -1739,7 +1783,7 @@ function decideCommentEdit(
         }
     }
 
-    if (env.actor.kind !== "owner" && !sameAuthor(comment.actor, env.actor)) {
+    if (!identityOf(env.actor).ownerKind && !sameAuthor(comment.actor, env.actor)) {
         return fail(
             "NOT_YOUR_COMMENT",
             `Comment ${cmd.comment} on ${id} is another writer's; only its writer or the owner may change it.`,
@@ -1804,7 +1848,7 @@ function decideProofEdit(cmd: Extract<WorkCommand, { verb: "proof-edit" }>, view
         return fail("NO_PROOF", `${id} has no proof to edit: nobody finished it in the store yet.`, "ref");
     }
 
-    if (env.actor.kind !== "owner" && !sameAuthor(finish.actor, env.actor)) {
+    if (!identityOf(env.actor).ownerKind && !sameAuthor(finish.actor, env.actor)) {
         return fail(
             "NOT_YOUR_PROOF",
             `The proof of ${id} is another writer's; only the session that finished it or the owner may change it.`,
@@ -1841,7 +1885,7 @@ function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: Sto
         return notFound(cmd.ref);
     }
 
-    const slots = slotsOf(view, resolved);
+    const slots = logSlots(view, resolved, env);
 
     if (slots.length > 0) {
         const slot = slots[0];
@@ -1855,7 +1899,7 @@ function decideComment(cmd: Extract<WorkCommand, { verb: "comment" }>, view: Sto
         };
     }
 
-    if (resolved.item.type === "handoff") {
+    if (logOwns(env, resolved.item)) {
         return {
             ok: true,
             changes: [],
@@ -1897,10 +1941,11 @@ function decideClaim(
     }
 
     const item = resolved.item;
-    const slots = slotsOf(view, resolved);
-    const handoff = slots[0]?.handoff ?? (item.type === "handoff" ? item.id : null);
+    const slots = logSlots(view, resolved, env);
+    const handoff = slots[0]?.handoff ?? (logOwns(env, item) ? item.id : null);
 
-    // A handoff's claim lives in the old log while shadow mode lasts; a member's claim is its handoff's.
+    // A handoff's claim lives in the old log while shadow mode lasts; a member's claim is its handoff's. A host
+    // without the log claims the item itself, a member or a handoff alike.
     if (handoff !== null) {
         return {
             ok: true,
@@ -1915,14 +1960,14 @@ function decideClaim(
     let to = TRANSITIONS[cmd.verb][item.state];
 
     if (cmd.verb === "release") {
-        const session = env.actor.sessionId ?? `${env.actor.harness}:unknown`;
+        const session = claimKeyOf(env.actor);
         const own = view.claims({ item: item.id, sessionIds: [session], active: true });
         const held = view.claims({ item: item.id, active: true });
 
         // The owner frees an item other sessions hold (a gone session's claim, M3-11): every claim ends, the item is open.
-        if (own.length === 0 && env.actor.kind === "owner" && held.length > 0) {
+        if (own.length === 0 && identityOf(env.actor).ownerKind && held.length > 0) {
             const payload: ReleasedPayload = {
-                sessions: held.map((claim) => claim.by.sessionId ?? `${claim.by.harness}:unknown`),
+                sessions: held.map((claim) => claimKeyOf(claim.by)),
             };
             const freed: NewChange[] = [{ ...base(env, item.id), kind: "released", payload }];
             const back = TRANSITIONS.release[item.state];
@@ -1986,7 +2031,7 @@ function decideReopen(cmd: Extract<WorkCommand, { verb: "reopen" }>, view: Store
         };
     }
 
-    const slots = slotsOf(view, resolved);
+    const slots = logSlots(view, resolved, env);
 
     if (slots.length > 0) {
         const legacy: LegacyAction[] = [];
@@ -2003,7 +2048,7 @@ function decideReopen(cmd: Extract<WorkCommand, { verb: "reopen" }>, view: Store
         return { ok: true, changes: [], legacy, items: [item.id], diagnostics: [], next: [] };
     }
 
-    if (item.type === "handoff") {
+    if (logOwns(env, item)) {
         return fail("LEGACY_OWNED", "A handoff reopens through handoff_action reopen_handoff until the switch (P6).");
     }
 
@@ -2178,6 +2223,11 @@ function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view
         return { ok: true, changes: [], legacy: [], items: [handoff.id], diagnostics: [], next: [] };
     }
 
+    if (env.handoffsInStore === true) {
+        changes.push(...memberLinks(env, view, handoff.id, items));
+        return { ok: true, changes, legacy: [], items: [handoff.id, ...items], diagnostics: [], next: [] };
+    }
+
     return {
         ok: true,
         changes,
@@ -2186,7 +2236,7 @@ function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view
                 action: "add_tasks",
                 handoff: handoff.id,
                 tasks,
-                ...(env.actor.kind === "owner" ? { asOwner: true } : {}),
+                ...(identityOf(env.actor).ownerKind ? { asOwner: true } : {}),
             },
         ],
         items: [handoff.id, ...items],
@@ -2258,6 +2308,37 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
     }
 
     const project = projects.size === 1 ? [...projects][0] : env.project;
+
+    if (env.handoffsInStore === true) {
+        // A handoff kept in the store: its id has the handoff prefix, so a slot reference ("h_x:t1") names a member.
+        const handoffId = asItemId(`h_${env.newId().slice(2)}`);
+        const payload: CreatedPayload = {
+            type: "handoff",
+            state: "open",
+            project,
+            title,
+            tags: [],
+            fields: {},
+            ...(cmd.body !== undefined ? { body: cmd.body } : {}),
+        };
+        const unused =
+            cmd.target === undefined
+                ? []
+                : [infoDiagnostic("TARGET_UNUSED", "This host reaches no agent session; the handoff has no target.")];
+        return {
+            ok: true,
+            changes: [
+                { ...base(env, handoffId), kind: "created", payload },
+                ...changes,
+                ...memberLinks(env, view, handoffId, items),
+            ],
+            legacy: [],
+            items: [handoffId, ...items],
+            diagnostics: [...diagnostics, ...unused],
+            next: [],
+        };
+    }
+
     const legacy: LegacyAction[] = [
         {
             action: "post",
@@ -2383,7 +2464,7 @@ function guardRoles(input: {
     waits: OwnerWait[];
 }): Decision | null {
     const { command, view, env, uses, waits } = input;
-    const ask = { lineage: env.lineage, ownerKind: env.actor.kind === "owner", sessionId: env.actor.sessionId };
+    const ask = roleAskOf(env.actor, env.lineage);
     const why = env.override?.trim() ?? "";
     const check = (
         ref: string,
@@ -2676,8 +2757,8 @@ function revConflict(command: WorkCommand, view: StoreView): Decision | null {
     const by =
         last === undefined
             ? undefined
-            : last.actor.kind === "owner"
-              ? "the owner"
+            : identityOf(last.actor).ownerKind
+              ? (last.actor.person?.name ?? "the owner")
               : (last.actor.sessionTitle ?? last.actor.harness);
     const data = {
         rev: item.rev,

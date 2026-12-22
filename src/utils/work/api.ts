@@ -7,12 +7,16 @@ import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work"
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
+import { ACCESS_LEVELS } from "./people/types";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
 import {
+    aboutSchema,
     changesResultSchema,
     configResultSchema,
     configSetResultSchema,
+    connectorCheckSchema,
+    connectorShownSchema,
     countResultSchema,
     facetsSchema,
     listRowSchema,
@@ -20,6 +24,9 @@ import {
     machineSettingValueSchema,
     openersResultSchema,
     outlineResultSchema,
+    outsideResultSchema,
+    peopleResultSchema,
+    personResultSchema,
     sessionsResultSchema,
     sprintDeleteResultSchema,
     sprintSetResultSchema,
@@ -1183,6 +1190,122 @@ export const workMethods = {
         reaches: ["user"],
         doc: 'Run several writes in order; it stops at the first one that fails. A ref param of "$<n>" names the item call n made, so one batch builds a tree (a dry run cannot follow such a ref, because the earlier item is not kept).',
     }),
+    // Hosted mode (w_ht2rt8jm): the store's host, its people, its connections and the caller's own UI state.
+    about: defineMethod({
+        name: "about",
+        params: z.object({}),
+        result: aboutSchema,
+        resultName: `${reply}, data: { api, store, person, cannot, refused }`,
+        effect: "read",
+        doc: "What this store is and what the caller may do here: local or a server, the calling person and access (null without people), each capability the host lacks with its sentence, and each method the caller would be refused (NO_CAPABILITY, NO_ACCESS, HUMAN_ONLY).",
+    }),
+    people: defineMethod({
+        name: "people",
+        params: z.object({}),
+        result: peopleResultSchema,
+        resultName: `${reply}, data: { people: Person[] }`,
+        effect: "read",
+        doc: "The people of this store, revoked ones too. A store without people answers PEOPLE_MISSING.",
+    }),
+    peopleAdd: defineMethod({
+        name: "peopleAdd",
+        params: z.object({
+            handle: z.string().min(1).describe("the name mentions and assignees use, unique without case"),
+            name: z.string().min(1).optional().describe("the full name; default the handle"),
+            access: z.enum(ACCESS_LEVELS).optional().describe("reader, member (default) or admin"),
+        }),
+        result: personResultSchema,
+        resultName: `${reply}, data: { person }`,
+        effect: "reversible",
+        doc: "Add a person to this store (an admin, in person). They join with an invite code the server makes; no code is in this reply.",
+    }),
+    peopleSet: defineMethod({
+        name: "peopleSet",
+        params: z.object({
+            person: z.string().min(1).describe("the person's id (p_…) or handle"),
+            name: z.string().min(1).optional(),
+            access: z.enum(ACCESS_LEVELS).optional().describe("reader, member or admin"),
+            revoked: z.boolean().optional().describe("true revokes the person and ends every device of theirs"),
+        }),
+        result: personResultSchema,
+        resultName: `${reply}, data: { person }`,
+        effect: "reversible",
+        doc: "Change a person's name or access, or revoke them (an admin, in person). The last admin cannot be lowered or revoked (LAST_ADMIN).",
+    }),
+    connectorShow: defineMethod({
+        name: "connectorShow",
+        params: z.object({
+            connector: z.string().min(1).describe("a connector id: reminders, tracker"),
+            project: z.string().min(1),
+        }),
+        result: connectorShownSchema,
+        resultName: `${reply}, data: { enabled, status, ways, settings }`,
+        effect: "read",
+        doc: 'A connector\'s setup for a project: on or off, where its calls go, its ways with ready and in use, and its settings; a secret is { type: "secure", saved }, never its value.',
+    }),
+    connectorCheck: defineMethod({
+        name: "connectorCheck",
+        params: z.object({
+            connector: z.string().min(1).describe("a connector id: reminders, tracker"),
+            project: z.string().min(1),
+        }),
+        result: connectorCheckSchema,
+        resultName: `${reply}, data: { way, enabled, status, reached? }`,
+        effect: "read",
+        mcp: { openWorld: true },
+        doc: "Make one read of the connector's outside system from the machine that runs the store, and say what it answered. Writes nothing.",
+    }),
+    connectorUse: defineMethod({
+        name: "connectorUse",
+        params: z.object({
+            connector: z.string().min(1).describe("a connector id: reminders, tracker"),
+            project: z.string().min(1),
+            way: z.string().min(1).optional().describe("the way to use, as connectorShow lists it"),
+            enabled: z.boolean().optional().describe("turn the connector on or off for the project"),
+        }),
+        result: connectorShownSchema,
+        resultName: `${reply}, data: { enabled, status, ways, settings }`,
+        effect: "reversible",
+        doc: "Switch a connector's way or turn it on or off for a project (an admin). The API way without a saved token is refused with NO_TOKEN; the token enters through a deposit, never a param.",
+    }),
+    outside: defineMethod({
+        name: "outside",
+        params: z.object({ ref }),
+        result: outsideResultSchema,
+        resultName: `${reply}, data: { pairings: { connector, remoteKey, url, fetchedTs, remote, problem? }[] }`,
+        effect: "read",
+        mcp: { openWorld: true },
+        doc: "Read each pairing of an item in its outside system now (the tracker's item as it is there). Writes nothing.",
+    }),
+    myGet: defineMethod({
+        name: "myGet",
+        params: z.object({
+            keys: z.array(z.string().min(1)).min(1).max(50).describe("namespaced keys: web.settings, web.views, …"),
+        }),
+        result: uiGetResultSchema,
+        resultName: `${reply}, data: { values: Record<key, { value, rev } | null> }`,
+        effect: "read",
+        doc: "uiGet on the calling person's own rows. A store without people answers PEOPLE_MISSING.",
+    }),
+    mySet: defineMethod({
+        name: "mySet",
+        params: z.object({
+            key: z.string().min(1).describe("a namespaced key: web.settings, …"),
+            value: z.unknown().describe("the whole value as JSON; it carries its own v"),
+            ifRev: z
+                .number()
+                .int()
+                .nonnegative()
+                .optional()
+                .describe(
+                    "the revision you read (0: you found none); another write since refuses it with REV_CONFLICT"
+                ),
+        }),
+        result: uiSetResultSchema,
+        resultName: `${reply}, data: { rev }`,
+        effect: "reversible",
+        doc: "uiSet on the calling person's own rows. It makes no journal entry. A store without people answers PEOPLE_MISSING.",
+    }),
 } as const;
 
 export type WorkMethodName = keyof typeof workMethods;
@@ -1248,4 +1371,9 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     sprintSet: ["name"],
     sprintDelete: ["sprint"],
     machineSet: ["path", "value"],
+    peopleAdd: ["handle"],
+    peopleSet: ["person"],
+    outside: ["ref"],
+    myGet: ["keys"],
+    mySet: ["key", "value"],
 };
