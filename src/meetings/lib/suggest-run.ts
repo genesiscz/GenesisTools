@@ -24,7 +24,7 @@ import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import { collectVoiceFrames } from "@genesiscz/utils/meetings/voice-frame-cache";
-import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
+import { readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { SharedReads } from "@genesiscz/utils/shared-reads";
 import { mergeDictionaries } from "@genesiscz/utils/transcribe/dictionary";
@@ -43,14 +43,15 @@ import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
+import { voiceGuessSource, wholeVoiceTeachers } from "./engine/learning/guess-sources";
+import { samePerson } from "./engine/learning/heard-voice";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
-import { type HeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
+import { type HeardVoices, keepHeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import { type ModeCommand, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
-import { nameMeetingVoices } from "./engine/words/MeetingVoices";
+import { nameMeetingVoices, type WitnessedVoice } from "./engine/words/MeetingVoices";
 import { wordProfiles } from "./engine/words/ProfileCache";
 import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
@@ -302,7 +303,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         record: snapshot,
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory,
-        wholeVoices: (project) => wholeVoicesTeach(config, project),
+        wholeVoices: (project) => wholeVoiceTeachers(config, project),
     });
     const warnings: string[] = [];
     let ranVoicePass = false;
@@ -330,11 +331,20 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             return { fresh: [], retired: [], warnings, config, mode, unheard };
         }
     }
+    let heard: HeardVoices | undefined;
     const { inputs, features } = await readSuggestInputs(
         opened,
         snapshot,
         config,
-        { ...options, engine, localRecording: engine.needsRecording, heardOnly: options.keptVoicesOnly },
+        {
+            ...options,
+            engine,
+            localRecording: engine.needsRecording,
+            heardOnly: options.keptVoicesOnly,
+            onVoices: (voices) => {
+                heard = voices;
+            },
+        },
         warnings,
         false
     );
@@ -375,6 +385,9 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             );
             return suggestionChangesEmpty(changes) && said ? MEETING_UNCHANGED : undefined;
         });
+        if (heard) {
+            keepHeardVoices({ store: options.store, record: snapshot, config, heard });
+        }
     } finally {
         inputs.wordCheck?.dispose();
     }
@@ -749,12 +762,21 @@ function voiceTiers(opened: OpenedMeeting, engine: MeetingEngine, config: Meetin
     const source = voiceGuessSource(config);
     return {
         own: lazy(() =>
-            RecordingProfiles.read(store, record, learn, source, (project) => wholeVoicesTeach(config, project))
+            RecordingProfiles.read(store, record, learn, source, (project) => wholeVoiceTeachers(config, project))
         ),
         everybody: lazy(() => RecordingProfiles.everybody(store, record, learn, source)),
         library: lazy(() => readVoiceLibrary()),
         profiles: lazy(() => wordProfiles({ store, record, personName: meetingNamer(record, opened.peopleMerges) })),
     };
+}
+
+/** Whether a person has a voice to compare with: a saved sample, or a whole voice of another meeting. */
+function sampledPeople(options: {
+    views: readonly VoiceLibrarySnapshot[];
+    same: ReturnType<typeof samePerson>;
+}): (person: string) => boolean {
+    const names = new Set(options.views.flatMap((view) => view.library.samples.map((sample) => sample.owner.name)));
+    return (person) => [...names].some((name) => options.same(name, person));
 }
 
 /**
@@ -816,16 +838,6 @@ async function nameHeardVoices(options: {
     inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
     inputs.hearings = recording.report.hearings;
     inputs.energyHearings = recording.report.energyHearings;
-    if (inputs.hearings.length) {
-        options.onVoices?.(
-            longVoicesOf({
-                voices: recording.voiceGroups().voices.values(),
-                hearings: inputs.hearings,
-                transcript: meeting.transcript,
-            })
-        );
-    }
-
     const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
     inputs.microphoneGroups =
         selfName === undefined
@@ -837,6 +849,7 @@ async function nameHeardVoices(options: {
                   view: options.learning ? profiles?.view : enabled ? tiers.library() : undefined,
               });
     let whole: VoiceNames | undefined;
+    let witnessed: readonly WitnessedVoice[] = [];
     const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
     if (engine.wholeVoices && grouped.groups && enabled && words !== "off") {
         const witness = askModel ? words : "rules";
@@ -865,16 +878,39 @@ async function nameHeardVoices(options: {
                 selfName: evidence?.selfName,
                 library: () => (options.learning ? undefined : tiers.everybody()?.voiceLibrary()),
                 profiles: tiers.profiles,
+                witnesses: {
+                    use: config.meetings.voices.witnesses,
+                    hearings: inputs.hearings ?? [],
+                    marks: evidence?.speaking ?? [],
+                    mutedCarrySec: evidence?.mutedCarrySec,
+                    stays: inputs.presence,
+                    sampled: sampledPeople({
+                        views: [tiers.library(), ...(read?.guess ? [read.guess.voiceLibrary()] : [])],
+                        same: samePerson(opened.peopleMerges),
+                    }),
+                },
                 signal: options.signal,
             })
         );
         whole = named.names;
+        witnessed = named.taught;
         inputs.voiceNames = whole;
         inputs.voiceSearch = named.search;
         inputs.wordsWitness = { witness, calls: named.calls };
         inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
         warnings.push(...named.notes);
     }
+    if (inputs.hearings.length) {
+        options.onVoices?.(
+            longVoicesOf({
+                voices: recording.voiceGroups().voices.values(),
+                hearings: inputs.hearings,
+                transcript: meeting.transcript,
+                witnessed: { record, voices: witnessed },
+            })
+        );
+    }
+
     const cuts = recording.channelCuts();
     if (cuts.size > 0) {
         const heard = new Map(sound.map((name) => [name.group, name]));
@@ -983,7 +1019,7 @@ function previewKey(opened: OpenedMeeting, config: MeetingsConfig, engine: Meeti
             record,
             settings: false,
             profileHistory: engine.requiresProfileHistory,
-            wholeVoices: (project) => wholeVoicesTeach(config, project),
+            wholeVoices: (project) => wholeVoiceTeachers(config, project),
         }).digest,
         fileIdentity(KeptDetections.of(store.folder(record.id)).file),
         fileIdentity(new PeopleBook({ storage: store.storage }).path),
@@ -1287,7 +1323,7 @@ export async function previewComparison({
         ...options,
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory && !resources.learning,
-        wholeVoices: (project) => wholeVoicesTeach(config, project),
+        wholeVoices: (project) => wholeVoiceTeachers(config, project),
     });
     const result = await previewWithInputs({ options: { ...options, opened }, engine, resources, trial: true });
     revision();

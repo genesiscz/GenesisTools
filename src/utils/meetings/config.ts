@@ -140,6 +140,16 @@ const engineRunSchema = z.object({
 export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
 export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
 
+/**
+ * What the facts of a meeting itself may do with a voice (`meetings.voices.witnesses`): who the call window marks, who was
+ * there, who sits at the microphone.
+ * - `off`: they name nobody. The call's display and the transcript's own names still give guesses that ask.
+ * - `name`: they name voices of their own meeting.
+ * - `teach`: such a voice also helps to guess in the other meetings.
+ */
+export const VOICE_WITNESS_USES = ["off", "name", "teach"] as const;
+export type VoiceWitnessUse = (typeof VOICE_WITNESS_USES)[number];
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
     /** This project's own answer to `global.engine`; a key left out follows the global one. */
@@ -1014,6 +1024,8 @@ const storedConfigSchema = z
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
                         /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
                         wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
+                        /** What the facts of a meeting may do with its voices. See `VOICE_WITNESS_USES`. */
+                        witnesses: z.enum(VOICE_WITNESS_USES).default("teach"),
                     })
                     .prefault({}),
             })

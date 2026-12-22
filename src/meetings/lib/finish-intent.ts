@@ -25,7 +25,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { wholeVoicesTeach } from "./engine/learning/guess-sources";
+import { wholeVoiceTeachers } from "./engine/learning/guess-sources";
 import { keepHeardVoices } from "./engine/learning/whole-voices";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
@@ -320,7 +320,7 @@ export async function runFinishIntent(
             record,
             screen: engine.observation.screen,
             profileHistory: engine.requiresProfileHistory,
-            wholeVoices: (project) => wholeVoicesTeach(settings, project),
+            wholeVoices: (project) => wholeVoiceTeachers(settings, project),
         });
         const source = await sourceSnapshot(store, record);
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;

@@ -1,7 +1,8 @@
 import { isAnonymousSpeaker } from "@genesiscz/utils/transcribe/apply";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { VoiceGroups } from "../../voice-names";
-import type { GroupName } from "./GroupNaming";
+import type { VoiceGroups } from "../../../voice-names";
+import type { GroupName } from "../GroupNaming";
+import type { VoiceWitness } from "./types";
 
 /**
  * When a source's name names a whole voice (ADR 0088, item 12). In 26 meetings the source's name was the right one for
@@ -86,6 +87,22 @@ export function nameGroupsByTranscript(options: {
 /** A source's draft calls whoever speaks at the microphone this. */
 const DRAFT_SELF = /^me$/iu;
 
+/** Whether the source calls the owner on this line. */
+export function ownerLabelOf(options: {
+    labels: Readonly<Record<string, string>>;
+    selfName?: string;
+    personName: (name: string) => string;
+}): (label: string) => boolean {
+    const { labels, selfName, personName } = options;
+    const self = selfName === undefined ? undefined : personName(selfName);
+    return (label) => {
+        const written = Object.hasOwn(labels, label) ? labels[label]! : label.trim();
+        return (
+            DRAFT_SELF.test(written) || (self !== undefined && written !== "" && sameName(personName(written), self))
+        );
+    };
+}
+
 /** Reads a source's label as a person: a label the record renamed is that person, and the owner is nobody here. */
 export function transcriptPerson(options: {
     labels: Readonly<Record<string, string>>;
@@ -105,3 +122,15 @@ export function transcriptPerson(options: {
         return self !== undefined && sameName(person, self) ? undefined : person;
     };
 }
+
+/** The name that the source program wrote on the lines of one voice, and on no other voice. */
+export const transcript: VoiceWitness = {
+    testify({ groups, transcript, labelPerson }) {
+        return nameGroupsByTranscript({
+            groups,
+            transcript,
+            open: new Set(groups.voices.keys()),
+            personOf: labelPerson,
+        }).map(({ group, person, confidence }) => ({ voice: group, person: person!, says: "is", confidence }));
+    },
+};

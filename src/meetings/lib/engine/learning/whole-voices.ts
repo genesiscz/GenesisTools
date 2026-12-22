@@ -24,7 +24,8 @@ import { lineOf } from "../../transcript-corrections";
 import { confirmedVoices, singleSpeaker } from "../../voice-samples";
 import { lendsItsName } from "../identity/MainVoice";
 import type { GroupVoiceRow, Hearing } from "../input/RecordingObservations";
-import { wholeVoicesTeach } from "./guess-sources";
+import type { WitnessedVoice } from "../words/MeetingVoices";
+import { FACT_VOICE_KEY, type WholeVoiceTeachers, wholeVoiceTeachers } from "./guess-sources";
 import { samePerson, voteOf } from "./heard-voice";
 
 const { log } = logger.scoped("meetings-whole-voices");
@@ -59,11 +60,18 @@ const heardVoicesSchema = z.object({
             seconds: z.number().nonnegative(),
         })
     ),
+    /** The voices that the facts of the meeting name (`witnesses/registry.ts`), and the digest of those facts. */
+    witnessed: z
+        .object({
+            facts: z.string(),
+            voices: z.array(z.object({ group: z.string().min(1), person: z.string().min(1) })),
+        })
+        .optional(),
 });
 
 /**
- * The long voices that a run of the recording stage heard in one meeting, with the lines each one leads. They name
- * nobody: the record's answers do, each time the file is read.
+ * The long voices that a run of the recording stage heard in one meeting, with the lines each one leads. The names are
+ * worked out each time the file is read: from the record's answers, and from the facts while the record still holds them.
  */
 export type HeardVoices = z.infer<typeof heardVoicesSchema>;
 
@@ -75,6 +83,8 @@ export function longVoicesOf(input: {
     voices: Iterable<GroupVoiceRow>;
     hearings: readonly Pick<Hearing, "index" | "main" | "fromSec" | "toSec">[];
     transcript: readonly Pick<TranscriptEntry, "speaker" | "startSec">[];
+    /** The voices that the facts of this record name. */
+    witnessed?: { record: MeetingRecord; voices: readonly WitnessedVoice[] };
 }): HeardVoices {
     const voices = [...input.voices].flatMap(({ group, vector, seconds, seat, track, model, sourceSha }) =>
         model && sourceSha && seconds >= LEAST_SECONDS
@@ -100,7 +110,22 @@ export function longVoicesOf(input: {
                   ]
                 : [];
         }),
+        ...(input.witnessed?.voices.length
+            ? {
+                  witnessed: {
+                      facts: factsDigest(input.witnessed.record),
+                      voices: input.witnessed.voices.flatMap(({ voice, person }) =>
+                          long.has(voice) ? [{ group: voice, person }] : []
+                      ),
+                  },
+              }
+            : {}),
     };
+}
+
+/** What a person can change under the witnesses: who sat where, and who was there. Another list is another fact. */
+function factsDigest({ seats, participants, attendance }: MeetingRecord): string {
+    return sha256Json([seats ?? null, participants.map(({ name, self }) => [name, self ?? false]), attendance ?? null]);
 }
 
 /** Keeps the long voices beside the meeting, only where whole voices teach. A failed write loses a sample, never the run. */
@@ -111,7 +136,8 @@ export function keepHeardVoices(input: {
     heard: HeardVoices;
 }): void {
     const { store, record, config, heard } = input;
-    if (!record.project || !wholeVoicesTeach(config, record.project)) {
+    const teach = wholeVoiceTeachers(config, record.project);
+    if (!record.project || !(teach.answers || teach.facts)) {
         return;
     }
 
@@ -266,72 +292,97 @@ export interface WholeVoice {
 
 /**
  * One sample of the origin `voice` for each person and side of a meeting: the whole voice group that a person's answer
- * names, 30 seconds of speech or more. It is worked out from the record as it is now and is never saved in the voice
- * library, so an Undo, or an answer that gives the group to another person, retires it at once.
+ * or a fact of the meeting names, 30 seconds of speech or more. It is worked out from the record as it is now and is
+ * never saved in the voice library, so an Undo, an answer that gives the group to another person, or other seats retire
+ * it at once. An answer comes before a fact.
  */
-export function wholeVoicesOf(store: MeetingStore, record: MeetingRecord): WholeVoice[] {
-    const heard = record.project ? readHeardVoices(store, record.id) : undefined;
-    if (!heard || !record.project) {
+export function wholeVoicesOf(
+    store: MeetingStore,
+    record: MeetingRecord,
+    teach: WholeVoiceTeachers = { answers: true, facts: false }
+): WholeVoice[] {
+    const { project } = record;
+    const heard = project ? readHeardVoices(store, record.id) : undefined;
+    if (!heard || !project) {
         return [];
     }
 
     const same = samePerson(new PeopleBook({ storage: store.storage }).read().merges);
-    const people = recordPeople(record);
     const claims = claimsOf(record, heard);
-    const items = new Map(record.items.map((item) => [item.id, item]));
     const taught: WholeVoice[] = [];
-    for (const entry of new DecisionJournal({ store }).read(record.id).filter(teachesWholeVoice)) {
-        for (const { item, person } of confirmedVoices(entry, people)) {
-            const question = items.get(item);
-            if (
-                question?.kind !== "question" ||
-                question.status !== "confirmed" ||
-                question.decision?.token !== entry.token
-            ) {
-                continue;
-            }
+    const add = (
+        group: string | undefined,
+        person: string,
+        origin: { key: string; confirmedAt: string; question?: string; token: string }
+    ) => {
+        const voice = heard.voices.find((one) => one.group === group);
+        // The longest line of the voice is what `voices` plays.
+        const [clip] = heard.lines
+            .filter((line) => line.group === group)
+            .sort((a, b) => b.toSec - b.fromSec - (a.toSec - a.fromSec));
+        if (!voice || !clip || claims.get(voice.group)?.some((name) => !same(name, person))) {
+            return;
+        }
 
-            const group = answeredGroup(record, question, heard);
-            const voice = heard.voices.find((one) => one.group === group);
-            // The longest line of the voice is what `voices` plays.
-            const [clip] = heard.lines
-                .filter((line) => line.group === group)
-                .sort((a, b) => b.toSec - b.fromSec - (a.toSec - a.fromSec));
-            if (!voice || !clip || claims.get(voice.group)?.some((name) => !same(name, person))) {
-                continue;
-            }
+        const known = taught.findIndex(({ sample }) => sample.seat === voice.seat && same(sample.owner.name, person));
+        if (known >= 0 && (taught[known]!.seconds >= voice.seconds || origin.key === FACT_VOICE_KEY)) {
+            return;
+        }
 
-            const known = taught.findIndex(
-                ({ sample }) => sample.seat === voice.seat && same(sample.owner.name, person)
-            );
-            if (known >= 0 && taught[known]!.seconds >= voice.seconds) {
-                continue;
-            }
+        const { sourceSha, seat, track } = voice;
+        const sample: VoiceSample = {
+            id: `vs_voice_${sha256Json([record.id, voice.group, origin.token]).slice(0, 32)}`,
+            origin: "voice",
+            owner: meetingVoiceOwner(record, person),
+            project,
+            acquiredBy: "live",
+            meeting: record.id,
+            sourceSha,
+            seat,
+            track,
+            fromSec: clip.fromSec,
+            toSec: clip.toSec,
+            embedding: voice.vector,
+            confirmedAt: origin.confirmedAt,
+            ...(origin.question === undefined ? {} : { question: origin.question }),
+            source: {
+                rootMeeting: voiceRootMeeting(store, record),
+                lineKey: SafeJSON.stringify([origin.key, voice.group]),
+                recordingKey: SafeJSON.stringify([sourceSha, seat, track]),
+            },
+        };
+        taught.splice(known >= 0 ? known : taught.length, 1, { sample, model: voice.model, seconds: voice.seconds });
+    };
 
-            const { sourceSha, seat, track } = voice;
-            const sample: VoiceSample = {
-                id: `vs_voice_${sha256Json([record.id, voice.group, entry.token]).slice(0, 32)}`,
-                origin: "voice",
-                owner: meetingVoiceOwner(record, person),
-                project: record.project,
-                acquiredBy: "live",
-                meeting: record.id,
-                sourceSha,
-                seat,
-                track,
-                fromSec: clip.fromSec,
-                toSec: clip.toSec,
-                embedding: voice.vector,
-                confirmedAt: entry.at,
-                question: item,
-                source: {
-                    rootMeeting: voiceRootMeeting(store, record),
-                    lineKey: SafeJSON.stringify(["voice-v1", voice.group]),
-                    recordingKey: SafeJSON.stringify([sourceSha, seat, track]),
-                },
-            };
-            const { model, seconds } = voice;
-            taught.splice(known >= 0 ? known : taught.length, 1, { sample, model, seconds });
+    if (teach.answers) {
+        const people = recordPeople(record);
+        const items = new Map(record.items.map((item) => [item.id, item]));
+        for (const entry of new DecisionJournal({ store }).read(record.id).filter(teachesWholeVoice)) {
+            for (const { item, person } of confirmedVoices(entry, people)) {
+                const question = items.get(item);
+                if (
+                    question?.kind === "question" &&
+                    question.status === "confirmed" &&
+                    question.decision?.token === entry.token
+                ) {
+                    add(answeredGroup(record, question, heard), person, {
+                        key: "voice-v1",
+                        confirmedAt: entry.at,
+                        question: item,
+                        token: entry.token,
+                    });
+                }
+            }
+        }
+    }
+
+    if (teach.facts && heard.witnessed?.facts === factsDigest(record)) {
+        // The longest voice of a person first: the first one stands.
+        const seconds = new Map(heard.voices.map((voice) => [voice.group, voice.seconds]));
+        for (const { group, person } of heard.witnessed.voices.toSorted(
+            (a, b) => (seconds.get(b.group) ?? 0) - (seconds.get(a.group) ?? 0)
+        )) {
+            add(group, person, { key: FACT_VOICE_KEY, confirmedAt: record.end ?? record.start, token: person });
         }
     }
 

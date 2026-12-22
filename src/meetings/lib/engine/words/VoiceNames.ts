@@ -6,6 +6,7 @@ import type { VoiceGroups } from "../../voice-names";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
+import type { Said } from "../identity/witnesses/verdict";
 import { type JoinedName, joinWitnesses, soundName } from "./agreement";
 import { type VoiceFinding, voiceFinding } from "./finding";
 import type { PossiblePeople } from "./people";
@@ -21,6 +22,8 @@ export interface NamedVoice {
     readonly seconds: number;
     /** What the voice is called when nothing decided in this meeting counts, and whether that name is sure. */
     readonly withoutAnswers?: { readonly name: JoinedName; readonly sure: boolean };
+    /** Only the facts of the meeting name the person, and no saved voice is theirs yet: one answer gives the first. */
+    readonly firstSample?: boolean;
 }
 
 export interface VoiceNames {
@@ -29,6 +32,8 @@ export interface VoiceNames {
     readonly lines: ReadonlyMap<number, string>;
     /** Everybody who may be in the meeting: the other choices of a question. */
     readonly people: readonly string[];
+    /** The person who recorded the meeting. */
+    readonly self?: string;
 }
 
 export interface NameVoicesInput {
@@ -43,13 +48,26 @@ export interface NameVoicesInput {
     readonly withoutAnswers?: readonly GroupName[];
     /** Whose each voice at the microphone is, while no seat says who sits there. */
     readonly microphone?: ReadonlyMap<string, MicrophoneVoice>;
+    /** What the facts of the meeting say of each voice, already joined into `sound`. */
+    readonly said?: readonly Said[];
+    /** Whether a saved voice of the person exists. Absent: nobody asks for a first one. */
+    readonly sampled?: (person: string) => boolean;
     readonly scope: ModelScope;
     /** Asked after the rules, and only when `witness` is `model`. */
     readonly model: () => WordsWitness;
 }
 
+/** The bases of a name that only a fact of the meeting gives, without a saved voice. */
+const FACT_BASES: ReadonlySet<GroupName["basis"]> = new Set([
+    "call",
+    "alone",
+    "call-of-two",
+    "owner-label",
+    "transcript",
+    "left-over",
+]);
 /** Witnesses that name a voice after the microphone rule left it without a name. */
-const AFTER_MICROPHONE: ReadonlySet<GroupName["basis"]> = new Set(["everybody", "transcript"]);
+const AFTER_MICROPHONE: ReadonlySet<GroupName["basis"]> = new Set(["everybody", "transcript", "owner-label"]);
 
 /**
  * The sound's name of a voice at a microphone without seats is the one the microphone rule gives. A voice it leaves
@@ -153,19 +171,37 @@ export async function nameVoices(
             (name?.agreement === "voice-only" && own !== undefined && groupBand(own) === "sure");
         return name ? { withoutAnswers: { name, sure } } : {};
     };
+    const facts = Map.groupBy(input.said ?? [], (one) => one.voice);
     const voices = new Map<string, NamedVoice>();
     let unnamed = 0;
     for (const voice of order) {
         const name = result.get(voice) ?? { voice, agreement: "neither" as const, confidence: 0 };
         const shownAs = name.person === undefined ? `Person ${++unnamed}` : undefined;
+        const own = heard.get(voice);
+        const candidates = [own?.person, said.get(voice)?.person];
+        const first =
+            own?.witnessed === true &&
+            own.basis !== undefined &&
+            FACT_BASES.has(own.basis) &&
+            name.agreement === "voice-only" &&
+            input.sampled?.(own.person!) === false;
         voices.set(voice, {
             voice,
             name,
             seconds: groups.voices.get(voice)?.seconds ?? 0,
             ...withoutAnswers(voice),
+            ...(first ? { firstSample: true } : {}),
             finding: voiceFinding({
                 joined: name,
-                sound: heard.get(voice),
+                sound: own,
+                // Who it is not matters only where somebody was named: a long meeting rules many people out.
+                said: facts
+                    .get(voice)
+                    ?.filter(
+                        (one) =>
+                            one.says === "is" ||
+                            candidates.some((person) => person !== undefined && sameName(person, one.person))
+                    ),
                 words: said.get(voice),
                 by: by.get(voice) ?? "rules",
                 people: people.from,
@@ -183,7 +219,17 @@ export async function nameVoices(
         lines.set(line, voice);
     }
 
-    return { names: { voices, lines, people: people.people.map((person) => person.name) }, notes, calls };
+    const self = people.people.find((person) => person.self)?.name;
+    return {
+        names: {
+            voices,
+            lines,
+            people: people.people.map((person) => person.name),
+            ...(self === undefined ? {} : { self }),
+        },
+        notes,
+        calls,
+    };
 }
 
 /** Samples of the same side or answers in this meeting name the voice for sure, and the words do not contradict them. */

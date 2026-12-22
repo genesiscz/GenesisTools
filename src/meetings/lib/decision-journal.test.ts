@@ -1303,7 +1303,8 @@ describe("speaker answers and their project voice prints", () => {
                 });
             const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
             const guess = (on: boolean) =>
-                RecordingProfiles.read(fx.store, next, "verified", "answers", () => on)?.guess;
+                RecordingProfiles.read(fx.store, next, "verified", "answers", () => ({ answers: on, facts: false }))
+                    ?.guess;
             const origins = (on: boolean) =>
                 guess(on)
                     ?.voiceLibrary()
@@ -2123,7 +2124,7 @@ describe("speaker answers and their project voice prints", () => {
         const sourceSha = "c".repeat(64);
         const config = (wholeVoices: "off" | "answers", own?: "off" | "answers") =>
             meetingsConfigSchema.parse({
-                meetings: { voices: { wholeVoices } },
+                meetings: { voices: { wholeVoices, witnesses: "off" } },
                 ...(own ? { projects: { [fx.project]: { voices: { wholeVoices: own } } } } : {}),
             });
         // Lines 0, 1 and 2 are led by one voice of `seconds`, and no line of it is a clean window.
@@ -2150,7 +2151,10 @@ describe("speaker answers and their project voice prints", () => {
         };
         const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
         const read = (record: MeetingRecord = next, on = config("answers")) =>
-            RecordingProfiles.read(fx.store, record, "verified", "answers", (project) => wholeVoicesTeach(on, project));
+            RecordingProfiles.read(fx.store, record, "verified", "answers", (project) => ({
+                answers: wholeVoicesTeach(on, project),
+                facts: false,
+            }));
         const taught = () => read()?.guess?.voiceLibrary().library.samples ?? [];
         const answer = (actor: DecisionActor, question: string, person: string) =>
             fx.journal.apply({
@@ -2216,11 +2220,83 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a voice that a fact of its meeting names teaches guesses while the fact and nobody's answer stands against it", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { hasHeardVoices, keepHeardVoices, longVoicesOf } = await import("./engine/learning/whole-voices");
+        const { staysOnItsSide, wholeVoiceTeachers } = await import("./engine/learning/guess-sources");
+        const fx = await voiceAnswerFixture();
+        const config = (witnesses: "name" | "teach") =>
+            meetingsConfigSchema.parse({ meetings: { voices: { witnesses } } });
+        const keep = (use: "name" | "teach") => {
+            const record = fx.store.read(fx.meeting.id)!;
+            const heard = longVoicesOf({
+                voices: [
+                    {
+                        group: "voice-a",
+                        vector: [1, 0],
+                        seconds: 60,
+                        seat: "mic",
+                        track: "source-mic",
+                        model: "fixture-model",
+                        sourceSha: "c".repeat(64),
+                    },
+                ],
+                hearings: [{ index: 0, fromSec: 0, toSec: 5, main: { group: "voice-a", share: 0.8, seconds: 4 } }],
+                transcript: [{ speaker: "Voice", startSec: 0 }],
+                witnessed: { record, voices: [{ voice: "voice-a", person: "Alice Example", witnesses: ["alone"] }] },
+            });
+            keepHeardVoices({ store: fx.store, record, config: config(use), heard });
+        };
+        const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+        const read = (use: "name" | "teach" = "teach") =>
+            RecordingProfiles.read(fx.store, next, "verified", "answers", (project) =>
+                wholeVoiceTeachers(config(use), project)
+            );
+        const taught = () => read()?.guess?.voiceLibrary().library.samples ?? [];
+        try {
+            keep("name");
+            expect(hasHeardVoices(fx.store, fx.meeting.id)).toBe(false);
+            keep("teach");
+            expect(taught()).toMatchObject([
+                { origin: "voice", owner: { name: "Alice Example" }, seat: "mic", embedding: [1, 0] },
+            ]);
+            expect(taught()[0]!.question).toBeUndefined();
+            expect(staysOnItsSide(taught()[0]!.source)).toBe(true);
+            // Guesses only, never saved, and only where the setting says so.
+            expect(read()?.view.library.samples).toEqual([]);
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+            expect(read("name")?.guess).toBeUndefined();
+
+            // Other seats are another fact, and the run that read the old ones says nothing about them.
+            const seats = (room: string[]) =>
+                fx.store.update(fx.meeting.id, { command: "test", change: "seats" }, (draft) => {
+                    draft.seats = { room, remote: [] };
+                });
+            await seats(["Bob Example"]);
+            expect(taught()).toEqual([]);
+            keep("teach");
+            expect(taught()).toHaveLength(1);
+            const token = (
+                await fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    actor: { kind: "listen" },
+                    action: { kind: "answer", question: "i2", answer: "Bob Example" },
+                })
+            ).entry!.token;
+            expect(taught()).toEqual([]);
+            await fx.journal.revert({ meeting: fx.meeting.id, token, actor: person });
+            expect(taught()).toHaveLength(1);
+        } finally {
+            fx.restore();
+        }
+    });
+
     test("an answer about one line teaches that line's voice, never the voice of another line of the same second", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const { heardVoicesFile, keepHeardVoices } = await import("./engine/learning/whole-voices");
         const { captureSuggestionRevision } = await import("./engine/input/snapshot");
         const config = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
+        const answers = () => ({ answers: true, facts: false });
         // Two lines start at second 0. The voice of line 0 is too short to keep, so only line 1 has one.
         for (const [transcriptLine, samples] of [
             [0, 0],
@@ -2251,14 +2327,14 @@ describe("speaker answers and their project voice prints", () => {
                 });
                 const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
                 const taught = () =>
-                    RecordingProfiles.read(fx.store, next, "verified", "answers", () => true)?.guess?.voiceLibrary()
+                    RecordingProfiles.read(fx.store, next, "verified", "answers", answers)?.guess?.voiceLibrary()
                         .library.samples.length ?? 0;
                 const guard = () =>
                     captureSuggestionRevision({
                         store: fx.store,
                         record: next,
                         profileHistory: true,
-                        wholeVoices: () => true,
+                        wholeVoices: answers,
                     });
                 const beforeAnswer = guard();
                 expect(beforeAnswer).not.toThrow();
@@ -2327,7 +2403,11 @@ describe("speaker answers and their project voice prints", () => {
             expect(hear).toHaveBeenCalledTimes(2);
 
             const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
-            const read = () => RecordingProfiles.read(fx.store, next, "verified", "enrolments", () => true)?.guess;
+            const read = () =>
+                RecordingProfiles.read(fx.store, next, "verified", "enrolments", () => ({
+                    answers: true,
+                    facts: false,
+                }))?.guess;
             expect(read()?.eligible).toBe(1);
             // Alice's own sample is far from the voice, and five samples of Bob are close to it.
             const others = [

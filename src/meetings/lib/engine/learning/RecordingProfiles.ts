@@ -28,7 +28,7 @@ import { recordPeople } from "../../listen-answers";
 import { copiedTranscript } from "../../sources";
 import { standingAssignment } from "../../speaker-assign";
 import { judgeSamples } from "./doubtful-samples";
-import { admitsGuess, isPersonOrigin } from "./guess-sources";
+import { admitsGuess, isPersonOrigin, type WholeVoiceTeachers } from "./guess-sources";
 import { heardSamples } from "./heard-samples";
 import { contradictingPerson, linesOfRange, samePerson, stretchLeavesLead } from "./heard-voice";
 import { learningMaterialDigest, provesCut, stretchOf } from "./material";
@@ -40,8 +40,17 @@ function safeId(id: string) {
     return /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(id);
 }
 
-/** Whether the whole voices of a project teach guesses (`wholeVoicesTeach`). */
-export type TeachesWholeVoices = (project: string | undefined) => boolean;
+/** Which whole voices of a project teach guesses, and its meetings guess from (`wholeVoiceTeachers`). */
+export type TeachesWholeVoices = (project: string | undefined) => WholeVoiceTeachers;
+
+const NOBODY_TEACHES: WholeVoiceTeachers = { answers: false, facts: false };
+
+/** What a meeting of one project learns from the whole voices of a meeting of another: each side has to agree. */
+function taughtBy(there: WholeVoiceTeachers, here: WholeVoiceTeachers): WholeVoiceTeachers {
+    return { answers: here.answers && there.answers, facts: here.facts && there.facts };
+}
+
+const teaches = ({ answers, facts }: WholeVoiceTeachers) => answers || facts;
 
 /** Read only existing decisions and their local receipts. No old audio is opened or reprocessed.
  * The actual matcher receives only the frozen profile subset. */
@@ -50,14 +59,15 @@ export class RecordingProfiles {
      * The files that `read` rests on, so that a run whose guesses come from them can see that one changed. With
      * `wholeVoices` (as `read` takes it) these are also the voices and the answers of every meeting that teaches one.
      */
-    static sources(store: MeetingStore, record: MeetingRecord, wholeVoices: TeachesWholeVoices = () => false) {
+    static sources(store: MeetingStore, record: MeetingRecord, wholeVoices: TeachesWholeVoices = () => NOBODY_TEACHES) {
         if (!record.project) {
             return [];
         }
-        const heard = wholeVoices(record.project)
+        const here = wholeVoices(record.project);
+        const heard = teaches(here)
             ? store
                   .list()
-                  .filter((one) => one.id !== record.id && wholeVoices(one.project))
+                  .filter((one) => one.id !== record.id && teaches(taughtBy(wholeVoices(one.project), here)))
                   .map((one) => one.id)
                   .sort()
                   .flatMap((id) => [
@@ -90,15 +100,14 @@ export class RecordingProfiles {
 
     /**
      * `guessFrom`: what the guess tier may learn besides answers (`meetings.voices.guessFrom`, `voiceGuessSource`).
-     * `wholeVoices`: the projects whose whole voices teach guesses, and whose meetings guess from them
-     * (`meetings.voices.wholeVoices`, `wholeVoicesTeach`).
+     * `wholeVoices`: which whole voices of a project teach guesses, and its meetings guess from (`wholeVoiceTeachers`).
      */
     static read(
         store: MeetingStore,
         record: MeetingRecord,
         policy: LearningSupport["policy"],
         guessFrom: VoiceGuessSource = "answers",
-        wholeVoices: TeachesWholeVoices = () => false
+        wholeVoices: TeachesWholeVoices = () => NOBODY_TEACHES
     ) {
         const { project } = record;
         if (!project) {
@@ -180,10 +189,11 @@ export class RecordingProfiles {
         }
 
         const usable = compared.filter((sample) => !withheld.has(sample.id));
-        const heard = wholeVoices(project)
+        const here = wholeVoices(project);
+        const heard = teaches(here)
             ? store
                   .list()
-                  .flatMap((one) => (wholeVoices(one.project) ? wholeVoicesOf(store, one) : []))
+                  .flatMap((one) => wholeVoicesOf(store, one, taughtBy(wholeVoices(one.project), here)))
                   .filter(({ sample }) => !refusal(sample))
             : [];
         const model = view.library.samples.length ? view.library.model : (heard[0]?.model ?? view.library.model);

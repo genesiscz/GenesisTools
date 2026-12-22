@@ -31,9 +31,11 @@ export interface GroupName {
      * saved voices, because nothing says who was there (`LibraryNames`); `answered` comes from lines
      * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
      * its lines (`CallGroupNames`); `channel` is the owner, as the only voice at the owner's microphone that nobody
-     * else has (`SharedMicrophone`). Absent: that match.
+     * else has (`SharedMicrophone`); the last five come from a fact of the meeting itself (`witnesses/registry.ts`). Absent: that match.
      */
     readonly basis?: GroupBasis;
+    /** Facts of the meeting itself name this person for sure (`withWitnesses`), so nobody has to be asked. */
+    readonly witnessed?: boolean;
 }
 
 export const GROUP_BASES = [
@@ -44,6 +46,10 @@ export const GROUP_BASES = [
     "channel",
     "everybody",
     "transcript",
+    "alone",
+    "call-of-two",
+    "owner-label",
+    "left-over",
 ] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
@@ -57,10 +63,12 @@ export const SURE_CONFIDENCE = 0.8;
  * The band shown beside the number. A guess with a `basis` has no same-track match behind it (P6 measured guesses from
  * prints of any seat 69 % right on the owner's lines), so it is always `check`. A group named from a person's own
  * answers in this meeting has stronger evidence than prints, so its confidence decides. So does that of the only voice
- * at the owner's microphone: every other rule gives such a line to the owner too.
+ * at the owner's microphone: every other rule gives such a line to the owner too. So does that of a name that the facts
+ * of the meeting settle (`witnessed`).
  */
-export function groupBand(name: Pick<GroupName, "confidence" | "basis">): GroupBand {
-    const matched = name.basis === undefined || name.basis === "answered" || name.basis === "channel";
+export function groupBand(name: Pick<GroupName, "confidence" | "basis" | "witnessed">): GroupBand {
+    const matched =
+        name.witnessed === true || name.basis === undefined || name.basis === "answered" || name.basis === "channel";
     return matched && name.confidence >= SURE_CONFIDENCE ? "sure" : "check";
 }
 

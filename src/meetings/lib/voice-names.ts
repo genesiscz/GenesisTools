@@ -25,6 +25,7 @@ import {
 } from "./engine/identity/GroupNaming";
 import { type LentVoice, type MainVoice, mainVoiceConfidence } from "./engine/identity/MainVoice";
 import type { HeardTurn } from "./engine/input/RecordingObservations";
+import { staysOnItsSide } from "./engine/learning/guess-sources";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
 import { hearsEvery, marksSentences, segmentLine, type TurnName, type TurnRefusal } from "./voice-turns";
@@ -162,6 +163,8 @@ interface Profile {
     spans: Set<string>;
     keylessSpans: Set<string>;
     external: number[][];
+    /** The prints of `external` that a voice of another seat may not use (`staysOnItsSide`). */
+    ownSeat: Set<number[]>;
 }
 
 function audioKey(voice: ReadyVoice): string {
@@ -186,8 +189,13 @@ function profilesOf(input: {
     }
 
     return [...profiles].flatMap(([key, profile]) => {
-        const [owner, , , model, length] = key.split("\0");
-        return owner === person && model === sample.model && length === String(sample.vector.length) ? [profile] : [];
+        const [owner, seat, , model, length] = key.split("\0");
+        if (owner !== person || model !== sample.model || length !== String(sample.vector.length)) {
+            return [];
+        }
+
+        const own = seat === sample.seat || profile.ownSeat.size === 0;
+        return [own ? profile : { ...profile, external: profile.external.filter((row) => !profile.ownSeat.has(row)) }];
     });
 }
 
@@ -196,7 +204,7 @@ function voiceProfiles(options: NamingInputs, people: string[]) {
     const profiles = new Map<string, Profile>();
     const enrolled = new Set<string>();
     const canonical = new Map<string, string | undefined>();
-    function add(name: string, sample: VoiceVector & { window?: WindowPrint }) {
+    function add(name: string, sample: VoiceVector & { window?: WindowPrint; ownSeat?: boolean }) {
         if (!canonical.has(name)) {
             canonical.set(
                 name,
@@ -220,6 +228,7 @@ function voiceProfiles(options: NamingInputs, people: string[]) {
             spans: new Set(),
             keylessSpans: new Set(),
             external: [],
+            ownSeat: new Set(),
         };
         if (window) {
             const span = `${window.fromSec}:${window.toSec}`;
@@ -247,6 +256,9 @@ function voiceProfiles(options: NamingInputs, people: string[]) {
             }
         } else {
             profile.external.push(vector);
+            if (sample.ownSeat) {
+                profile.ownSeat.add(vector);
+            }
         }
         addVector(profile.sum, vector, 1);
         profile.count++;
@@ -271,6 +283,7 @@ function voiceProfiles(options: NamingInputs, people: string[]) {
                 track: sample.track,
                 model: options.store.model,
                 vector,
+                ownSeat: staysOnItsSide(source),
                 window: ownWindow({
                     meeting: source?.rootMeeting ?? sample.meeting,
                     lineKey: source?.lineKey,
