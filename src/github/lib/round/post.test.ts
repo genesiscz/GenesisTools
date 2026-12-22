@@ -407,6 +407,16 @@ describe("postRound after things changed", () => {
         expect((await postRound(args([item("PRRT_a")]), other.io)).posted).toEqual(["PRRT_a"]);
     });
 
+    test("a fix answered with the words of its deferral is posted, and the same deferral is not posted twice", async () => {
+        const github = fakeGithub([thread("PRRT_a")]);
+        await postRound(args([deferred]), github.io);
+
+        expect((await postRound(args([deferred]), github.io)).posted).toEqual([]);
+        expect((await postRound(args([item("PRRT_a", { reply: deferred.reply })]), github.io)).posted).toEqual([
+            "PRRT_a",
+        ]);
+    });
+
     test("a resolved thread that was reopened is left open, not reported done", async () => {
         const github = fakeGithub([thread("PRRT_a")]);
         const run = args([item("PRRT_a")]);

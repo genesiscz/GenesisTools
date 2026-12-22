@@ -59,7 +59,8 @@ const FENCE = /^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,}
 /** The quote, heading and list marks before the words of a line. */
 const LINE_PREFIX = /^(?:[\s>#]|(?:[-*+]|\d{1,9}[.)])[ \t]+)+/;
 /** A line that starts a block of its own, so a code span opened above it cannot go on. */
-const BLOCK_START = /^(?:(?:`{3,}|~{3,})|#{1,6}[ \t]|(?:[-*+]|\d{1,9}[.)])[ \t]|\||<\/?(?:details|summary)\b)/i;
+const BLOCK_START =
+    /^(?:(?:`{3,}|~{3,})|#{1,6}[ \t]|(?:[-*+]|\d{1,9}[.)])[ \t]|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$|\||<!--|<\/?(?:details|summary)\b)/i;
 const NEXT_TOKEN = /\n|<!--|`+|<pre\b/gi;
 const ICON_SIDE = 32;
 /** An SVG is a badge or an icon. Its file name (`severity-high.svg`) is what is left when it has no alt text. */
