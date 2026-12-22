@@ -34,9 +34,19 @@ func parseOptions() -> Options {
         case "--label":
             options.label = value
         case "--fps":
-            options.fps = max(1, Int(value) ?? 5)
+            guard let fps = Int(value), fps >= 1, fps <= Int(CMTimeScale.max) else {
+                FileHandle.standardError.write(Data("--fps needs a whole number from 1 to \(CMTimeScale.max)\n".utf8))
+                exit(64)
+            }
+
+            options.fps = fps
         case "--seconds":
-            options.seconds = Double(value)
+            guard let seconds = Double(value), seconds >= 0, seconds <= 86_400 else {
+                FileHandle.standardError.write(Data("--seconds needs a number from 0 to 86400\n".utf8))
+                exit(64)
+            }
+
+            options.seconds = seconds
         default:
             FileHandle.standardError.write(Data("unknown option \(flag)\n".utf8))
             exit(64)
@@ -174,7 +184,11 @@ final class Victim: NSObject, SCStreamDelegate, SCStreamOutput {
         let failure = error as NSError
         let fields: [String: Any] = ["code": failure.code, "domain": failure.domain, "message": failure.localizedDescription]
 
-        if ending {
+        lock.lock()
+        let isEnding = ending
+        lock.unlock()
+
+        if isEnding {
             emit("stopped-while-ending", fields)
             return
         }
@@ -183,12 +197,24 @@ final class Victim: NSObject, SCStreamDelegate, SCStreamOutput {
         exit(3)
     }
 
-    func end(reason: String) async {
-        guard !ending else {
-            return
+    private func claimEnding() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if ending {
+            return false
         }
 
         ending = true
+        return true
+    }
+
+    func end(reason: String) async {
+        // SIGTERM, SIGINT and --seconds can arrive together on separate tasks: one of them claims the shutdown.
+        guard claimEnding() else {
+            return
+        }
+
         ticker?.cancel()
         emit("ending", ["reason": reason])
 
