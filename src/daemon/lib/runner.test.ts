@@ -286,7 +286,8 @@ describe("run log meta", () => {
         expect(childCpuMs).toBeGreaterThanOrEqual(200);
         expect(exit.usage.cpuMs).toBeGreaterThanOrEqual(childCpuMs - 5);
         expect(exit.usage.wallMs).toBeGreaterThan(0);
-        expect(exit.usage.wallMs).toBeLessThanOrEqual(result.duration_ms);
+        // duration_ms is rounded to a whole millisecond, wallMs is not.
+        expect(exit.usage.wallMs).toBeLessThan(result.duration_ms + 1);
         expect(exit.usage.cpuMs).toBeCloseTo(exit.usage.userMs + exit.usage.systemMs, 3);
         expect(exit.usage.maxRssMb).toBeGreaterThan(0);
         expect(result.usage).toEqual(exit.usage);
