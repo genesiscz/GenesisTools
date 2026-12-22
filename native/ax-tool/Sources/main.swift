@@ -121,6 +121,12 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
                       the default) or only the selected windows' apps (app); ScreenCaptureKit filters sound per app
       ax-tool screens                                         Displays in NSScreen order: index, name, displayID, scale, position, resolution
       ax-tool audio-devices                                   Audio inputs and outputs: id (UID), name, channels, default
+      ax-tool audio-inputs                                    The processes that use a microphone now, each with its app (no permission needed)
+      ax-tool call-tree --pid N [--web-url REGEX] [--max-nodes 6000] [--max-depth 80] [--timeout-ms 800]
+                      An app's windows as plain nodes: role, label, value, DOM id, DOM classes, frame. complete:false
+                      when a limit cut the tree. windowStates: visible, covered (other windows hide it) or hidden.
+                      --web-url: only the browser page whose address matches the expression. It writes nothing to the app.
+                      --serve: one JSON answer for each JSON line on stdin: {"cmd":"tree","pid":N,...} | {"cmd":"inputs"}
       ax-tool capture-blockers                                The apps that keep a never-capture window on a display (pid, name, bundleId, displays)
       ax-tool audio-record --sources mic,system [--without-screen | --prefer-tap] [--mic-device UID] [--muted mic,system] [--paused] (--out DIR [--segment-sec 60] | --monitor) [--levels]
                       --levels streams 100 ms RMS samples on stderr for audio-record and capture; --monitor saves no sound.
@@ -228,7 +234,9 @@ if command == "quit-app" {
 // The exceptions read no AX state: `screens` (NSScreen), `capture` (ScreenCaptureKit, gated
 // on Screen Recording inside Record.swift), `capture-blockers` (the window list) and `ocr --image`
 // (a file on disk).
-let axFreeCommands: Set<String> = ["screens", "capture", "capture-blockers", "audio-devices", "audio-record"]
+// `call-tree` asks for the grant itself, for each read: `--serve` also answers `inputs`, which needs none.
+let axFreeCommands: Set<String> = ["screens", "capture", "capture-blockers", "audio-devices", "audio-record",
+                                   "audio-inputs", "call-tree"]
 if !axFreeCommands.contains(command) && !(command == "ocr" && argValue("--image") != nil) {
     // NSWorkspace answers without Accessibility, so a typo in --app is reported as a typo rather
     // than hidden behind the missing grant. `resolveAppPid` never touches the target.
@@ -279,6 +287,14 @@ if command == "screens" {
 }
 if command == "audio-devices" {
     cmdAudioDevices()
+    exit(0)
+}
+if command == "audio-inputs" {
+    cmdAudioInputs()
+    exit(0)
+}
+if command == "call-tree" {
+    cmdCallTree()
     exit(0)
 }
 if command == "capture-blockers" {
