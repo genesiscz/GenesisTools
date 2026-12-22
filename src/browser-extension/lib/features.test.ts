@@ -440,6 +440,12 @@ describe("open in GenesisTools", () => {
             expect(result.detail).toContain("commit 7b8f8c38 is not in it, even after git fetch origin");
         });
 
+        it("says the fetch failed instead of claiming origin lacks the commit", async () => {
+            const { deps } = fakeDeps({ run: git({ known: [], fetchCodes: [1] }) });
+            const result = await openInHub(deps, { url: commitPage });
+            expect(result.detail).toContain("is not in it, and git fetch origin failed");
+        });
+
         it("never fetches for a preview, even when the commit is missing", async () => {
             const { deps, calls } = fakeDeps({ run: git({ known: [] }) });
             const target = await hubTarget(deps, { url: commitPage });

@@ -51,14 +51,15 @@ async function commitForPrefix(deps: Deps, root: string, prefix: string): Promis
     return commits.length === 1 ? commits[0] : undefined;
 }
 
-type CommitState = { state: "present" | "fetched"; sha: string } | { state: "missing" };
+type CommitState = { state: "present" | "fetched"; sha: string } | { state: "missing"; fetchFailed: boolean };
 
 /**
  * The hub shows only a commit that is in the checkout, and a commit page often names one this Mac has not fetched
  * yet (a teammate's push), so a miss fetches from origin: the commit itself when the page gave a full id (a
  * single-branch checkout does not track the branch that holds it), then every branch as a bounded fallback.
- * `missing` when even that did not bring it: a commit on no branch of origin, or fetches that failed (logged with
- * their stderr). A failed fetch can still have downloaded the commit, so every attempt is followed by a new lookup.
+ * `missing` when even that did not bring it: a commit on no branch of origin, or, with `fetchFailed`, the fetch of
+ * every branch did not succeed (logged with its stderr). A failed fetch can still have downloaded the commit, so
+ * every attempt is followed by a new lookup.
  */
 async function ensureCommit(deps: Deps, root: string, sha: string): Promise<CommitState> {
     const present = await commitForPrefix(deps, root, sha);
@@ -69,6 +70,7 @@ async function ensureCommit(deps: Deps, root: string, sha: string): Promise<Comm
 
     const attempts = FULL_SHA.test(sha) ? [["origin", sha], ["origin"]] : [["origin"]];
     const deadline = Date.now() + FETCH_TIMEOUT_MS;
+    let allBranchesFetched = false;
 
     for (const refs of attempts) {
         const timeoutMs = deadline - Date.now();
@@ -80,6 +82,9 @@ async function ensureCommit(deps: Deps, root: string, sha: string): Promise<Comm
         const fetch = await deps.run(["git", "-C", root, "fetch", "--quiet", "--no-write-fetch-head", ...refs], {
             timeoutMs,
         });
+
+        // The last attempt is the fetch of every branch: only its success says origin was really asked.
+        allBranchesFetched = fetch.code === 0;
 
         if (fetch.code !== 0) {
             log.warn(
@@ -95,7 +100,7 @@ async function ensureCommit(deps: Deps, root: string, sha: string): Promise<Comm
         }
     }
 
-    return { state: "missing" };
+    return { state: "missing", fetchFailed: !allBranchesFetched };
 }
 
 /**
@@ -153,7 +158,9 @@ export async function hubTarget(
         return {
             options: { mode: "worktrees", worktree: checkout.root },
             root: checkout.root,
-            summary: `${worktree}: commit ${short} is not in it, even after git fetch origin`,
+            summary: found.fetchFailed
+                ? `${worktree}: commit ${short} is not in it, and git fetch origin failed (see the log)`
+                : `${worktree}: commit ${short} is not in it, even after git fetch origin`,
         };
     }
 
