@@ -27,6 +27,11 @@ describe("youtube download plan", () => {
         expect(() => parseMeta("nonsense")).toThrow("no video details");
     });
 
+    it("refuses a video id that would leave the output folder", () => {
+        expect(() => parseMeta("../../elsewhere\tnot_live\tNews\tTitle")).toThrow("no file name");
+        expect(() => parseMeta("..\tnot_live\tNews\tTitle")).toThrow("no file name");
+    });
+
     it("takes a live stream and its replay from the start, nothing else", () => {
         expect(["is_live", "post_live"].every((status) => canStartFromBeginning(status as never))).toBe(true);
         expect(["not_live", "was_live", "is_upcoming", "unknown"].some((s) => canStartFromBeginning(s as never))).toBe(

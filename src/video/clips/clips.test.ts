@@ -10,6 +10,7 @@ import { redactUrlQueries } from "@genesiscz/utils/video/process";
 import { fetchKickText, kickTimeSchema, listKickVods, parseKickTarget, retryAfterMs, siteOffset } from "../kick/api";
 import { fitVodStart, kickProvider, placeBySpan } from "../kick/provider";
 import { listTwitchVods, parseTwitchTarget } from "../twitch/api";
+import { unresolvedLine } from "./command";
 import { clipFileName, downloadClip } from "./download";
 import { requireProviderMediaUrl, requireRemoteHttpsUrl, validateProviderPlaylist, writeThenPublish } from "./files";
 import { type FetchText, readVodPlayback, spanOf, variantName } from "./hls";
@@ -460,6 +461,14 @@ describe("media URLs and logs", () => {
     it("shows a URL without its query in logs and errors", () => {
         expect(redactUrlQueries("ffmpeg -i https://cdn.example.com/a.mp4?sig=abc&token=xyz -c copy")).toBe(
             "ffmpeg -i https://cdn.example.com/a.mp4?[redacted] -c copy"
+        );
+    });
+});
+
+describe("clip fetch failures", () => {
+    it("shows terminal controls in the input and the site's message instead of sending them", () => {
+        expect(unresolvedLine({ input: "clip\u001b[2J", error: "gone\r\nsaved" })).toBe(
+            "clip\\u001b[2J: gone\\u000d\\u000asaved"
         );
     });
 });

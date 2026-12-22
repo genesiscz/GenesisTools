@@ -148,6 +148,11 @@ function parseSinceFlag(value: string): Date | null {
     return ms > 0 && Number.isFinite(since.getTime()) ? since : null;
 }
 
+/** A clip that could not be fetched, as one terminal line: the input and the site's message are not ours. */
+export function unresolvedLine({ input, error }: { input: string; error: string }): string {
+    return escapeTerminalControls(`${input}: ${error}`);
+}
+
 function renderClipTable(clips: Clip[]): void {
     const table = createBoxTable(["#", "CLIP", "TITLE", "LENGTH", "VIEWS", "AGE", "CLIPPED BY"]);
 
@@ -351,7 +356,7 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
 
                 if (!flags.json) {
                     for (const { input, error } of unresolved) {
-                        out.log.error(`${input}: ${error}`);
+                        out.log.error(unresolvedLine({ input, error }));
                     }
                 }
             }
@@ -467,7 +472,8 @@ async function rowsFromFiles({
             } catch (error) {
                 signal.throwIfAborted();
                 logger.warn({ error, provider: provider.id, file: name }, "Clip of a file is not readable");
-                out.log.warn(`${name}: ${error instanceof Error ? error.message : String(error)}; left out`);
+                const reason = error instanceof Error ? error.message : String(error);
+                out.log.warn(`${unresolvedLine({ input: name, error: reason })}; left out`);
             }
         },
     });

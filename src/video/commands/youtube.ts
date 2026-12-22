@@ -3,6 +3,7 @@ import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { formatBytes } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import type { Command } from "commander";
 import { downloadYoutube, type YoutubeDownloadEvent } from "../lib/youtube/download";
 import type { TrackKind, TrackProgress } from "../lib/youtube/plan";
@@ -38,7 +39,9 @@ function eventPrinter(spinner: Spinner | null): (event: YoutubeDownloadEvent) =>
         if (event.kind === "started") {
             const { meta, fromStart } = event;
             const start = fromStart ? ", taken from its start" : "";
-            out.log.info(`${meta.channel}: ${meta.title} [${meta.id}] is ${meta.liveStatus}${start}`);
+            out.log.info(
+                escapeTerminalControls(`${meta.channel}: ${meta.title} [${meta.id}] is ${meta.liveStatus}${start}`)
+            );
             out.log.info(`Saving to ${event.file}`);
             spinner?.start("Starting the video and the audio download");
         } else if (event.kind === "already-downloaded") {
@@ -103,7 +106,7 @@ export function registerYoutubeCommands(program: Command): void {
                     } catch (error) {
                         spinner?.stop("Failed.");
                         logger.debug({ error }, "YouTube download failed");
-                        out.log.error(error instanceof Error ? error.message : String(error));
+                        out.log.error(escapeTerminalControls(error instanceof Error ? error.message : String(error)));
                         process.exitCode = 1;
                     }
                 },
