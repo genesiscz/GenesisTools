@@ -11,7 +11,7 @@ import { recordingSummary } from "./screen";
 import { TOOL } from "./shared";
 import type { ShowFacts } from "./show-json";
 import { present } from "./source-audio";
-import { assignmentText } from "./speaker-assign";
+import { assignedTo, assignmentText } from "./speaker-assign";
 
 /** A source block as a person reads it: the source meeting and its folders, not the raw JSON (MC24). */
 function sourceLine(block: Record<string, unknown>): string {
@@ -112,7 +112,7 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
     if (assignments.length > 0) {
         blocks.push(
             { h2: "Speaker assignments" },
-            { ul: assignments.map((assignment) => `${assignmentText(assignment)} → ${assignment.person}`) }
+            { ul: assignments.map((assignment) => `${assignmentText(assignment)} → ${assignedTo(assignment)}`) }
         );
     }
 

@@ -1,6 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, SEVERAL_VOICES } from "@genesiscz/utils/meetings/record";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
@@ -16,6 +16,10 @@ export function renderLook(answer: Awaited<ReturnType<typeof lookMeeting>>): str
         const details = [`mic ${mic ?? "unmeasured"}`];
         if (line.suggestedName) {
             details.push(`suggested ${line.suggestedName}`);
+        }
+
+        if (line.severalVoices) {
+            details.push(SEVERAL_VOICES);
         }
 
         if (line.confirmedName || line.confirmedVoices?.length) {

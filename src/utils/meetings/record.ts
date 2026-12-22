@@ -296,16 +296,32 @@ const itemBase = {
  * meeting (R21, R44): the corrected transcript, its speaker list and the speaker stats show them as `person`. A later
  * assignment over the same lines wins; the decision journal keeps each one's before and after, so its Undo removes it.
  */
-export const speakerAssignmentSchema = z.object({
+const assignmentBase = z.object({
     id: z.string().regex(/^a\d+$/),
     label: z.string().min(1),
     fromSec: z.number().min(0),
     toSec: z.number().min(0),
-    person: z.string().trim().min(1),
-    email: z.string().trim().min(1).optional(),
     at: isoTime,
 });
+export const speakerAssignmentSchema = z.union([
+    assignmentBase.extend({
+        person: z.string().trim().min(1),
+        email: z.string().trim().min(1).optional(),
+        several: z.never().optional(),
+        transcriptLine: z.never().optional(),
+    }),
+    /** One line that several people speak, and nobody said who (ADR 0115). `transcriptLine`: its source line index. */
+    assignmentBase.extend({
+        several: z.literal(true),
+        transcriptLine: z.number().int().nonnegative().optional(),
+        person: z.never().optional(),
+        email: z.never().optional(),
+    }),
+]);
 export type SpeakerAssignment = z.infer<typeof speakerAssignmentSchema>;
+
+/** What a line shows when a person said that several people speak on it, and nobody named them. */
+export const SEVERAL_VOICES = "several voices";
 
 /** A line that several people speak stores them in order, joined like this, as its `speaker` and its question's answer. */
 export const VOICE_JOIN = " + ";

@@ -17,7 +17,7 @@ export const channelLevels = z.array(
 function segment(entry: TranscriptEntry) {
     return {
         speaker: entry.speaker,
-        band: entry.voices?.length ? "mixed" : (entry.band ?? "source"),
+        band: entry.voices?.length || entry.several ? "mixed" : (entry.band ?? "source"),
         suggestedSpeaker: entry.suggestedSpeaker ?? null,
         text: entry.text,
     };

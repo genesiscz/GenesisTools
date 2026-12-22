@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
 import { recordPeople } from "../../listen-answers";
+import { standingAssignment } from "../../speaker-assign";
 import { confirmedVoices, singleSpeaker } from "../../voice-samples";
 import { lendsItsName } from "../identity/MainVoice";
 import type { GroupVoiceRow, Hearing } from "../input/RecordingObservations";
@@ -193,7 +194,12 @@ function stretchOf(item: MeetingItem): Stretch | undefined {
 function claimsOf(record: MeetingRecord, heard: HeardVoices): Map<string, string[]> {
     const claims = new Map<string, string[]>();
     const claim = (person: string, stretch: Stretch | undefined) => {
-        for (const { group } of stretch ? linesIn(heard, stretch) : []) {
+        for (const { group, label, fromSec, index } of stretch ? linesIn(heard, stretch) : []) {
+            // A line of several voices says about none of them whose voice it is.
+            if (standingAssignment(record.speakers.assignments, { label, atSec: fromSec, index })?.several) {
+                continue;
+            }
+
             claims.set(group, [...(claims.get(group) ?? []), person]);
         }
     };
@@ -217,7 +223,9 @@ function claimsOf(record: MeetingRecord, heard: HeardVoices): Map<string, string
     }
 
     for (const one of record.speakers.assignments ?? []) {
-        claim(one.person, { ...one, labels: [one.label] });
+        if (one.person) {
+            claim(one.person, { ...one, labels: [one.label] });
+        }
     }
 
     return claims;

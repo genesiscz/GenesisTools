@@ -106,6 +106,21 @@ const answeredTurnsSchema = z.object({
     turns: z.array(z.object({ fromWord: z.number().int().nonnegative(), speaker: z.string().min(1) })),
 });
 
+/** Whether another part of the line that this question plays a part of still waits for its answer (`splitQuestion`). */
+export function otherPartWaits(record: MeetingRecord, question: QuestionItem): boolean {
+    const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
+    return (
+        turn !== undefined &&
+        record.items.some((item) => {
+            const other =
+                item.kind === "question" && item.id !== question.id && item.status === "suggested"
+                    ? lineTurnSchema.safeParse(item.evidence?.lineTurn).data
+                    : undefined;
+            return other?.splitFrom === turn.splitFrom && other.transcriptLine === turn.transcriptLine;
+        })
+    );
+}
+
 /** The speaker, and the voices with their segments when they differ, that the answered parts of one line give it. */
 function namedByTurns(turns: ReadonlyArray<{ fromWord: number; speaker: string }>) {
     const segments = turns.filter((turn, index) => index === 0 || turn.speaker !== turns[index - 1]!.speaker);

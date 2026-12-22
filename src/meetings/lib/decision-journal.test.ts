@@ -84,6 +84,7 @@ import {
     thresholdProbe,
     uncertainSharedCallRanges,
 } from "./listen-quality";
+import { lineSpeakerFacts } from "./look";
 import { meetingFieldsChange } from "./meeting-fields";
 import { planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
@@ -780,6 +781,47 @@ describe("speaker answers and their project voice prints", () => {
             correctVoiceSample({ kind: "move", id: other!.id, to: { name: "Bob Example" } });
             expect(await marked()).toHaveLength(1);
             expect(read()?.guess?.eligible).toBe(1);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a line of several voices teaches nothing, and a sample that it gave before counts nowhere", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            const { entry } = await fx.answer();
+            await fx.learn(entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            expect(read()?.guess?.eligible).toBe(2);
+            const journal = withTranscript(fx, () => new Date(Date.parse(now) + 1000));
+            const said = await journal.apply({
+                meeting: fx.meeting.id,
+                action: { kind: "assign", several: true, lines: [{ atSec: 5 }] },
+                actor: person,
+            });
+            expect(read()?.guess?.eligible).toBe(1);
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, "clean-window-false": 1 });
+            const { people } = await listProjectVoices({ store: fx.store, project: fx.project });
+            expect(
+                people.flatMap((row) => row.samples.map((one) => [one.fromSec, one.severalVoices ?? false]))
+            ).toEqual([
+                [0, false],
+                [5, true],
+            ]);
+
+            const library = readVoiceLibrary().library.samples.map((one) => one.id);
+            for (const id of library) {
+                correctVoiceSample({ kind: "remove", ids: [id] });
+            }
+            fx.embed.mockClear();
+            await fx.learn(entry!.token);
+            expect(fx.embed.mock.calls.flatMap(([{ lines }]) => lines.map(({ index }) => index))).not.toContain(1);
+
+            await journal.revert({ meeting: fx.meeting.id, token: said.entry!.token, actor: person });
+            expect(fx.store.read(fx.meeting.id)?.speakers).not.toHaveProperty("assignments");
         } finally {
             fx.restore();
         }
@@ -5042,6 +5084,134 @@ describe("speaker assignments (assign)", () => {
         expect(planned.warnings).toEqual(said);
         expect(fx.record().speakers.assignments ?? []).toEqual([]);
         expect((await fx.journal.apply({ meeting: fx.meeting.id, action, actor: person })).warnings).toEqual(said);
+    });
+
+    /** The lines as every transcript shows them, with the suggestions that a reader applies. */
+    const shown = (record: MeetingRecord, lines = transcript) =>
+        correctTranscript({
+            record,
+            transcript: lines,
+            config: meetingsConfigSchema.parse({}),
+            format: "json",
+            withSuggested: true,
+        }).entries.map((line) => line.speaker);
+    const SEVERAL = expect.stringMatching(/^\[.+: several voices\]$/);
+    const range = (id: string, fromSec: number, more: Record<string, unknown> = {}) =>
+        speakerRange(id, fromSec, { label: "S1", speaker: "Lee Example", toSec: fromSec, ...more });
+
+    /** S1 speaks at 10, 30 and 70 s. One answer named all three. Each decision is a later act. */
+    async function answeredLines(items = [range("i1", 10, { toSec: 70 })]) {
+        const fx = await fixture(items);
+        let tick = 0;
+        const journal = new DecisionJournal({
+            store: fx.store,
+            ledger: () => undefined,
+            split: { transcript: async () => transcript },
+            now: () => new Date(Date.parse(now) + 1000 * tick++),
+        });
+        const record = () => fx.store.read(fx.meeting.id)!;
+        const decide = (action: DecisionAction, actor: DecisionActor = person) =>
+            journal.apply({ meeting: fx.meeting.id, action, actor });
+        await decide({ kind: "confirm", items: ["i1"] });
+        const undo = (token: string) => journal.revert({ meeting: fx.meeting.id, token, actor: person });
+        return { ...fx, journal, record, decide, undo };
+    }
+
+    test("several voices on an answered line: that line alone loses the name, and the Undo gives it back", async () => {
+        const fx = await answeredLines();
+        expect(shown(fx.record())).toEqual(["Lee Example", "S2", "Lee Example", "Lee Example", "S3"]);
+
+        const said = await fx.decide({ kind: "assign", several: true, lines: [{ atSec: 30, line: 2 }] });
+
+        expect(fx.record().speakers.assignments).toMatchObject([
+            { id: "a1", label: "S1", fromSec: 30, toSec: 30, several: true, transcriptLine: 2 },
+        ]);
+        expect(shown(fx.record())).toEqual(["Lee Example", "S2", SEVERAL, "Lee Example", "S3"]);
+        expect(said.entry).toMatchObject({ actor: person, action: { several: true } });
+        expect(said.warnings).toEqual([
+            "S1 00:10–01:10 is Lee Example by a person's answer (i1): this says that several voices speak there",
+        ]);
+        const facts = lineSpeakerFacts(fx.record(), { fromSec: 0, toSec: 100 });
+        expect(facts({ index: 2, label: "S1", startSec: 30 }).assigned).toMatchObject({ several: true });
+
+        // Said again, it changes nothing.
+        expect(
+            (await fx.decide({ kind: "assign", several: true, lines: [{ atSec: 30, line: 2 }] })).entry
+        ).toBeUndefined();
+        await fx.undo(said.entry!.token);
+        expect(shown(fx.record())[2]).toBe("Lee Example");
+    });
+
+    test("several voices stand against a confirm by an agent and a confirm of many lines, and not against a person's answer about the line", async () => {
+        const fx = await answeredLines([
+            range("i1", 10),
+            range("i2", 30, { rules: ["voice-embedding"], confidence: 0.9 }),
+            range("i3", 70),
+        ]);
+        await fx.decide({ kind: "assign", several: true, stretches: [{ label: "S1", fromSec: 25, toSec: 35 }] });
+        expect(shown(fx.record())[2]).toEqual(SEVERAL);
+
+        const agent = { kind: "agent", harness: "fixture", session: null } as const;
+        const confirmed = await fx.decide({ kind: "confirm", items: ["i2"] }, agent);
+        expect(shown(fx.record())[2]).toEqual(SEVERAL);
+        await fx.undo(confirmed.entry!.token);
+        const many = await fx.decide({ kind: "confirm", items: ["i2", "i3"] });
+        expect(shown(fx.record()).slice(2, 4)).toEqual([SEVERAL, "Lee Example"]);
+        await fx.undo(many.entry!.token);
+
+        const own = await fx.decide({ kind: "confirm", items: ["i2"] });
+        expect(fx.record().speakers).not.toHaveProperty("assignments");
+        expect(shown(fx.record())[2]).toBe("Lee Example");
+        await fx.undo(own.entry!.token);
+        expect(shown(fx.record())[2]).toEqual(SEVERAL);
+        await fx.decide({ kind: "assign", person: "Dana Example", lines: [{ atSec: 30, line: 2 }] });
+        expect(shown(fx.record())[2]).toBe("Dana Example");
+    });
+
+    test("of two lines of one label in one second, only the line that was heard says several voices", async () => {
+        const lines: TranscriptEntry[] = [
+            { startSec: 10, speaker: "S1", text: "We start." },
+            { startSec: 10, speaker: "S1", text: "With the harbor." },
+        ];
+        const fx = await fixture([range("i1", 10, { status: "confirmed" })]);
+        const journal = new DecisionJournal({ store: fx.store, split: { transcript: async () => lines } });
+        await journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "assign", several: true, lines: [{ atSec: 10, line: 1 }] },
+            actor: person,
+        });
+        expect(shown(fx.store.read(fx.meeting.id)!, lines)).toEqual(["Lee Example", SEVERAL]);
+    });
+
+    test("the parts of a split line take the statement back with the last answer, so one part never names the line", async () => {
+        const part = (id: string, fromWord: number, answer?: string) =>
+            question(id, {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 30,
+                toSec: 31,
+                choices: ["Lee Example", "Dana Example"],
+                decides: [],
+                evidence: { lineTurn: { transcriptLine: 2, fromWord, splitFrom: "i9" } },
+                ...(answer ? { answer } : {}),
+            });
+        const fx = await answeredLines([range("i1", 10), part("i2", 0), part("i3", 1)]);
+        await fx.decide({ kind: "assign", several: true, lines: [{ atSec: 30, line: 2 }] });
+        await fx.decide({ kind: "answer", question: "i2", answer: "Lee Example" });
+        expect(shown(fx.record())[2]).toEqual(SEVERAL);
+        await fx.decide({ kind: "answer", question: "i3", answer: "Dana Example" });
+        expect(fx.record().speakers).not.toHaveProperty("assignments");
+        expect(shown(fx.record()).slice(2, 4)).toEqual(["Lee Example", "Dana Example"]);
+    });
+
+    test("an assign names one person or says several voices, never both and never neither", () => {
+        const lines = [{ atSec: 30 }];
+        const valid = (action: object) => decisionActionSchema.safeParse({ kind: "assign", lines, ...action }).success;
+        expect(valid({ several: true })).toBe(true);
+        expect(valid({ person: "Lee Example" })).toBe(true);
+        expect(valid({})).toBe(false);
+        expect(valid({ person: "Lee Example", several: true })).toBe(false);
+        expect(valid({ several: true, samples: ["vs_1"] })).toBe(false);
     });
 
     test("no conflict for the answered person, for an agent's confirmation, or for another label", async () => {

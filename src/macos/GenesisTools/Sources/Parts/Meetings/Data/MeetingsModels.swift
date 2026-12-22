@@ -344,12 +344,15 @@ struct TranscriptLine: Decodable, Equatable, Hashable, Identifiable {
     var unclear: Unclear? = nil
     /// The voices a confirmed answer heard together on the line ("several voices").
     var voices: [String]? = nil
+    /// A person said that several people speak on this line, and nobody named them.
+    var several: Bool? = nil
     var rowID: String { id ?? "\(startSec ?? -1)-\(speaker)-\(text.prefix(24))" }
 
     /// Who said the line, as the window draws it (window audit H2a): a name, a guess with its percent, or an open
     /// question with the answers on offer. Read from the typed fields, never from the marks in `speaker`.
     var who: TranscriptSpeaker {
         if let voices, !voices.isEmpty { return .name(voices.joined(separator: " + ")) }
+        if several == true { return .name("Several voices") }
         // The source of a score cannot turn a tentative result into a named line.
         if band != "confirmed", guess == true || band == "guess" || speakerReviewOnly == true, let name = suggestedSpeaker {
             return .guess(name, percent: confidence.map { Int(($0 * 100).rounded()) })

@@ -35,6 +35,7 @@ import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { NONE_OF_THESE } from "./questions";
 import type { Seat } from "./sound";
+import { standingAssignment } from "./speaker-assign";
 import type { LabelContext } from "./speaker-labels/types";
 import { embedSeatLines } from "./speaker-labels/voice";
 import type { VoiceLine } from "./voice-names";
@@ -282,6 +283,7 @@ export type VoiceSourceChecks = Map<VoicePrintChange, (versions: ReadonlyMap<str
 
 const CONTRADICTED = "other answers or lines named by ear give this voice to another person";
 const OTHER_VOICE = "the clean part of this line belongs to another voice than the line";
+const SEVERAL = "a person said that several voices speak on this line";
 const NO_EVIDENCE = "no complete line with usable channel and voice evidence";
 
 /**
@@ -408,6 +410,12 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
                   line.endSec <= voice.endSec &&
                   (!voice.labelOnly || !!voice.labels?.includes(meeting.transcript[line.index]?.speaker ?? ""));
             if (!inside || line.endSec <= line.startSec || taught?.has(line.index) === false) {
+                return [];
+            }
+
+            const address = { label: transcript.entries[line.index]!.speaker, atSec: line.startSec, index: line.index };
+            if (standingAssignment(opened.record.speakers.assignments, address)?.several) {
+                skipped[i]!.set(SEVERAL, (skipped[i]!.get(SEVERAL) ?? 0) + 1);
                 return [];
             }
 

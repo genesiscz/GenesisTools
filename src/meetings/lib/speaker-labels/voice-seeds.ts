@@ -142,7 +142,7 @@ export function meetingVoiceSeeds(options: {
         if (assignment) {
             // An assignment gives every line that starts in its stretch to the person, whole: a line named by its
             // start alone (a stretch of one second) is as much the person's as a long stretch.
-            if (assignedByPerson.has(`${assignment.id}|${assignment.at}`)) {
+            if (assignment.person && assignedByPerson.has(`${assignment.id}|${assignment.at}`)) {
                 certain.set(line.index, assignment.person);
                 answered.set(line.index, assignment.person);
             }

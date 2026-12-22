@@ -89,7 +89,7 @@ export function earNamedVoices(input: {
 
         const label = input.transcript[index]?.speaker;
         for (const one of input.assignments ?? []) {
-            if (one.label === label && one.fromSec <= fromSec && one.toSec >= fromSec) {
+            if (one.person && one.label === label && one.fromSec <= fromSec && one.toSec >= fromSec) {
                 votes.set(main.group, [...(votes.get(main.group) ?? []), { person: one.person, act: one.id }]);
             }
         }

@@ -514,6 +514,18 @@ export const assignLines = defineMethod({
         toolCommand("meetings people assign") +
         " <meeting> <person> --line <time> [--reason <text>] --json.",
 });
+export const severalVoices = defineMethod({
+    name: "speakers.several",
+    params: assignLines.params.omit({ person: true }).strict(),
+    positional: ["lines"],
+    result: z.unknown(),
+    resultName: "{ entry?, skipped, warnings? }",
+    effect: "reversible",
+    doc:
+        'Say that several people speak on single transcript lines, by their start times (`speakers.several(["12:34"])`). Each line then shows "several voices" instead of one name, and teaches no voice. A later answer about that line takes it back. `entry.token` undoes it with items.reopen. CLI twin: ' +
+        toolCommand("meetings people assign") +
+        " <meeting> --several --line <time> [--reason <text>] --json.",
+});
 export const set = defineMethod({
     name: "set",
     params: z
@@ -1431,6 +1443,7 @@ export const meetingsToolsetApi = defineApi({
                 speakers,
                 rename,
                 assignLines,
+                severalVoices,
                 set,
                 meetingModeMethod,
                 recordingSettings,

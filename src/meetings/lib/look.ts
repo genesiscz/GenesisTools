@@ -22,6 +22,7 @@ import { itemMomentSpot } from "./moment";
 import { meetingTimeRangeSchema } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";
 import { openQuestions } from "./questions";
+import { standingAssignment } from "./speaker-assign";
 import { inStretch, unlabeledStretches } from "./unlabeled";
 
 // A pairing finding carries its call line in evidence.transcriptLine and its measured microphone partner here.
@@ -81,8 +82,6 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
             item.fromSec <= window.toSec
     );
     const unlabeled = unlabeledStretches(record.items).filter((item) => item.status === "confirmed");
-    const assignments = [...(record.speakers.assignments ?? [])].sort((a, b) => a.at.localeCompare(b.at));
-
     return (line: Pick<LineEvidence, "index" | "label" | "startSec">) => {
         const covering = ranges.filter(
             (item) =>
@@ -100,12 +99,11 @@ export function lineSpeakerFacts(record: MeetingRecord, window: { fromSec: numbe
                 covering.filter((item) => item.status === "suggested" && item.speaker && !guardedSpeakerReview(item))
             ),
             confirmed,
-            assigned: assignments.findLast(
-                (assignment) =>
-                    assignment.label === line.label &&
-                    line.startSec >= assignment.fromSec - LINE_AT_TOLERANCE_SEC &&
-                    line.startSec <= assignment.toSec + LINE_AT_TOLERANCE_SEC
-            ),
+            assigned: standingAssignment(record.speakers.assignments, {
+                label: line.label,
+                atSec: line.startSec,
+                index: line.index,
+            }),
             multiple: Boolean(confirmed?.voices?.length || confirmed?.segments?.length),
             globalName: inStretch(unlabeled, line.label, line.startSec)
                 ? null
@@ -135,10 +133,15 @@ function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: numb
         const voice = voicePrediction(found, covering);
         return {
             // A line cut at its voice turns suggests its voices, each under the name the meeting shows.
-            suggestedName: suggested?.voices?.length
-                ? suggested.voices.map(shown).join(VOICE_JOIN)
-                : person(suggested?.speaker),
-            confirmedName: person(assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName))),
+            suggestedName: assigned?.several
+                ? null
+                : suggested?.voices?.length
+                  ? suggested.voices.map(shown).join(VOICE_JOIN)
+                  : person(suggested?.speaker),
+            confirmedName: assigned?.several
+                ? null
+                : person(assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName))),
+            ...(assigned?.several ? { severalVoices: true as const } : {}),
             ...(multiple && !assigned
                 ? {
                       confirmedVoices: (confirmed?.voices ?? confirmed?.segments?.map((part) => part.speaker))?.map(

@@ -18,6 +18,7 @@ import {
     isPersonActor,
     type MeetingItem,
     type MeetingRecord,
+    SEVERAL_VOICES,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
@@ -44,6 +45,7 @@ import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
+import { standingAssignment } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
 
@@ -264,6 +266,10 @@ export function rangeLineWarnings(items: readonly MeetingItem[]): string[] {
     });
 }
 
+function severalMark(unclearLabel: string): string {
+    return `[${unclearLabel}: ${SEVERAL_VOICES}]`;
+}
+
 /**
  * What a transcript applies: renames, then the confirmed items, then the dictionary. With `withSuggested` a suggested
  * item is applied too when its confidence reaches `global.suggest.applyAbove` (one with no confidence, a person's
@@ -375,8 +381,9 @@ export function correctionsOf(
         label: assignment.label,
         fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
         toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
-        speaker: name(assignment.person),
+        speaker: assignment.person ? name(assignment.person) : severalMark(unclearLabel),
         overrideJoin: true,
+        ...(assignment.transcriptLine === undefined ? {} : { line: assignment.transcriptLine }),
     }));
     const ranges = [...itemRanges, ...assignmentRanges];
     // A joined word makes the two lines one voice: the line before the cut takes the voice a range gives the line
@@ -597,6 +604,37 @@ export function correctTranscript(options: {
                     ? { ...rawEntry, sourceIndex }
                     : rawEntry;
             const atSec = entry.startSec;
+            const questioned =
+                atSec !== undefined &&
+                speakerQuestions.some(({ question, targets }) =>
+                    targets.length
+                        ? targets.some((target) => covers(target, { atSec, sourceIndex }))
+                        : atSec >= question.fromSec &&
+                          atSec <= question.toSec &&
+                          (lineOf(question) === undefined || lineOf(question) === sourceIndex)
+                );
+            const assignment =
+                atSec === undefined || sourceIndex === undefined
+                    ? undefined
+                    : standingAssignment(record.speakers.assignments, {
+                          label: transcript[sourceIndex].speaker,
+                          atSec,
+                          index: sourceIndex,
+                      });
+            if (assignment?.several) {
+                // Whatever an earlier answer, a confirm or a guess names here is one person, so none of it is shown.
+                const { unclear: _open, guess: _guess, ...said } = entry;
+                return [
+                    {
+                        ...said,
+                        speaker: severalMark(unclearLabel),
+                        band: "open",
+                        guess: false,
+                        several: true,
+                        ...(questioned ? { questioned: true } : {}),
+                    },
+                ];
+            }
             const finding = speakerRanges.findLast(
                 (item) => item.status === "confirmed" && item.voices && covers(item, { atSec, sourceIndex })
             );
@@ -625,19 +663,6 @@ export function correctTranscript(options: {
             );
             const proposal = strongestRange(proposals);
             const confidence = proposal?.confidence;
-            const assignment = record.speakers.assignments
-                ?.filter((assignment) =>
-                    covers(
-                        {
-                            ...assignment,
-                            fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
-                            toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
-                        },
-                        { atSec, sourceIndex }
-                    )
-                )
-                .sort((a, b) => a.at.localeCompare(b.at))
-                .at(-1);
             const assigned = assignment !== undefined;
             // A reviewed point may overlap an earlier, higher-scoring automatic range.
             // Keep the hold on the exact address even when that other range wins the normal ranking.
@@ -732,16 +757,7 @@ export function correctTranscript(options: {
                 speaker: entry.speaker.startsWith("[")
                     ? entry.speaker.normalize("NFC")
                     : nameOf(entry.speaker.normalize("NFC")),
-                ...(atSec !== undefined &&
-                speakerQuestions.some(({ question, targets }) =>
-                    targets.length
-                        ? targets.some((target) => covers(target, { atSec, sourceIndex }))
-                        : atSec >= question.fromSec &&
-                          atSec <= question.toSec &&
-                          (lineOf(question) === undefined || lineOf(question) === sourceIndex)
-                )
-                    ? { questioned: true }
-                    : {}),
+                ...(questioned ? { questioned: true } : {}),
                 ...(proposal && !assigned
                     ? {
                           ...(confidence === undefined || linkedGuess ? {} : { confidence }),

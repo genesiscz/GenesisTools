@@ -52,4 +52,6 @@ export interface TranscriptEntry {
     unclear?: { label: string; readings: string[] };
     /** The voices a confirmed answer heard together on this line; `speaker` keeps the export's mark. */
     voices?: string[];
+    /** A person said that several people speak on this line, and nobody named them. */
+    several?: true;
 }

@@ -179,6 +179,8 @@ export const transcriptLineSchema = z.object({
     unclear: z.object({ label: z.string(), readings: z.array(z.string()) }).optional(),
     /** The voices a confirmed answer heard together on this line. */
     voices: z.array(z.string()).optional(),
+    /** A person said that several people speak on this line, and nobody named them. */
+    several: z.literal(true).optional(),
     id: z.string().optional(),
     startSec: z.number().optional(),
     endSec: z.number().optional(),
@@ -1777,6 +1779,8 @@ const voiceSampleRowSchema = z.object({
     soundsLike: z.string().optional(),
     /** Its answer was about other lines: it supports no name. */
     otherLine: z.literal(true).optional(),
+    /** A person heard several voices on the sample's line, so it is not used for names. */
+    severalVoices: z.literal(true).optional(),
     /** A person played it and named its owner. */
     heard: z.literal(true).optional(),
     sample: z.number().int().positive(),

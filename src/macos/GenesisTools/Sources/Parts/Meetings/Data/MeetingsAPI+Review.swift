@@ -94,6 +94,8 @@ struct DecisionAction: Codable, Equatable, Hashable {
     var token: String?
     /// assign (b-people): the person a stretch or lines are given to, their address, and what is given.
     var person: String?
+    /// assign: several people speak on the lines, so no person is named.
+    var several: Bool?
     var email: String?
     var stretches: [Stretch]?
     var lines: [LinePoint]?
@@ -215,7 +217,9 @@ struct AssignmentChange: Decodable, Equatable {
         let label: String
         let fromSec: Double
         let toSec: Double
-        let person: String
+        /// Nil when a person said that several people speak on the line (`several`).
+        let person: String?
+        var several: Bool? = nil
         let email: String?
         let at: String
     }

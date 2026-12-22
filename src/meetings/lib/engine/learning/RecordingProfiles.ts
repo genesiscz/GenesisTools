@@ -22,6 +22,7 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC } from "@genesiscz/utils/transcribe/lines";
 import { recordPeople } from "../../listen-answers";
+import { standingAssignment } from "../../speaker-assign";
 import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
 import { heardSamples } from "./heard-samples";
@@ -336,6 +337,34 @@ export function answerWasAboutOtherLines(record: MeetingRecord, sample: SampleSo
     return target?.status === "confirmed" && ofAnotherLine({ record, items }, { sample, target });
 }
 
+/**
+ * Whether a person said that several voices speak on the line that this sample holds from end to end. A part of the
+ * line was cut where one voice speaks alone, so the statement about the line says nothing against it.
+ */
+function ofSeveralVoices(
+    { record, items }: { record: MeetingRecord; items: ReadonlyMap<string, MeetingItem> },
+    { sample, target }: { sample: SampleSource; target: MeetingItem }
+): boolean {
+    if (stretchOf(target)) {
+        return false;
+    }
+
+    const atSec = toJoinedSec(sample.fromSec, joinAliases(record).get(sample.meeting) ?? 0);
+    const ranges = target.kind === "question" ? target.decides.flatMap((id) => items.get(id) ?? []) : [target];
+    const labels = new Set(ranges.flatMap((item) => (item.kind === "speaker-range" ? [item.label] : [])));
+    return [...labels].some(
+        (label) => standingAssignment(record.speakers.assignments, { label, atSec })?.several === true
+    );
+}
+
+/** Whether a sample of this record counts nowhere because a person heard several voices on its line. */
+export function answerLineHasSeveralVoices(record: MeetingRecord, sample: SampleSource): boolean {
+    const items = new Map(record.items.map((item) => [item.id, item]));
+    const address = sample.question ? sampleItemIn(record, sample, sample.question) : undefined;
+    const target = address && items.get(address.item);
+    return target !== undefined && ofSeveralVoices({ record, items }, { sample, target });
+}
+
 function provenBy(target: MeetingItem, sample: SampleSource): boolean {
     const { lineKey } = sample.source;
     return ([0, 1] as const).some((channel) => provesCut(target, { cut: sample, lineKey, channel }));
@@ -453,6 +482,10 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
         const proven = provenBy(target, sample);
         if ((!proven && clean !== undefined) || stretchLeavesLead(source.record.items, target.id)) {
             return clean === false ? "clean-window-false" : "clean-window-other";
+        }
+
+        if (ofSeveralVoices({ record: source.record, items: source.items }, { sample, target })) {
+            return "clean-window-false";
         }
 
         if (ofAnotherLine({ record: source.record, items: source.items }, { sample, target })) {
