@@ -356,7 +356,7 @@ public struct WorkItemsView: View, Equatable {
             // A read that failed after an earlier one keeps its rows: one line over them says so, from when and why.
             if let staleRead { staleLine(staleRead) }
             VStack(alignment: .leading, spacing: 22) {
-                if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
+                if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil && items.outlineFailure == nil {
                     // A ref names one item in the whole store, so the empty list of this project says where it is.
                     if let found = foundElsewhere, let home = found.item.project {
                         EmptyState(symbol: "arrow.turn.up.right", text: Self.foundElsewhereWords(found.item, home: home), detail: found.item.id,
@@ -368,7 +368,15 @@ public struct WorkItemsView: View, Equatable {
                                    actionTitle: "Clear filters", action: clearFilters)
                             .accessibilityIdentifier("work-clear-empty-filters")
                     }
-                } else { sections(items) }
+                } else {
+                    // A match in this project's text does not stand for the item the full ref names, which is elsewhere.
+                    if let found = foundElsewhere, let home = found.item.project {
+                        InfoStrip(Self.foundElsewhereWords(found.item, home: home), symbol: "arrow.turn.up.right",
+                                  action: { openElsewhere(found.item.id) }, actionTooltip: "Open it in \(home)")
+                            .accessibilityIdentifier("work-found-elsewhere")
+                    }
+                    sections(items)
+                }
             }
             .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         }
@@ -561,7 +569,8 @@ public struct WorkItemsView: View, Equatable {
                                    dropping: outlineDrag.ref != nil,
                                    drafts: drafts ?? localDrafts, select: select,
                                    toggle: { open in toggleExpansion?(row.id, open) },
-                                   beginDrag: { outlineDrag.begin($0) }, perform: perform, looks: looks)
+                                   beginDrag: { outlineDrag.begin($0); return outlineDrag.provider() }, perform: perform,
+                                   looks: looks)
                         .equatable()
                 }
                 if items.outlineDepthCut {

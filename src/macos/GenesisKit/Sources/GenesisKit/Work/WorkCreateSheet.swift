@@ -44,6 +44,11 @@ public struct WorkCreateSheet: View {
         self.close = close
     }
 
+    /// The read parents of the sheet's project. A row without a project is one of the screen's own project.
+    static func parentChoices(_ targets: [WorkMoveTarget], screen: String?, sheet: String) -> [WorkMoveTarget] {
+        targets.filter { ($0.project ?? screen) == sheet }
+    }
+
     /// The fields a sheet opens with: the kept ones when an earlier sheet closed with typed words, else `item`'s. The
     /// place the sheet opens for wins over the kept one: a sheet opened in another project, or under another parent,
     /// keeps the typed words but takes its project and parent from `item`, so Add never files them where the person
@@ -201,6 +206,8 @@ public struct WorkCreateSheet: View {
                 KitButton("Cancel", kind: .ghost, identifier: "work.create.cancel", action: discard)
                     .instantTooltip("Close and throw the typed fields away. Esc closes and keeps them for the next new item.")
                     .frameProbe("work.create.cancel")
+                    // The item is on its way to the store; only Esc leaves the sheet until the answer.
+                    .disabled(submitting)
                 KitButton("Add item", kind: .primary, identifier: "work.create.add") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(title.isEmpty || !estimateReadable || submitting)

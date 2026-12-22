@@ -225,7 +225,9 @@ function loadGraph(db: Database): Graph {
 
         // A member that is also a child of its handoff hangs there once, in its slot. A membership without a slot (an
         // epic's) orders nothing, so the child edge stays and the row keeps its place in the manual order.
-        if (twin === -1) {
+        if (twin === undefined) {
+            place.set(edge.below, siblings.length);
+            places.set(edge.above, place);
             siblings.push(edge);
         } else if (edge.via === "member" && edge.slot !== null) {
             siblings[twin] = edge;

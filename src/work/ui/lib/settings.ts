@@ -464,11 +464,19 @@ export function patchDoc(
     scope: SettingsScope,
     project?: string
 ): WebSettingsDoc {
-    const projectScope = scope === "project" && project !== undefined;
-    const fields = typeof patch === "function" ? patch(projectScope ? settingsFor(doc, project) : doc.global) : patch;
+    const fields =
+        typeof patch === "function"
+            ? patch(scope === "project" && project !== undefined ? settingsFor(doc, project) : doc.global)
+            : patch;
 
-    if (projectScope) {
-        return { ...doc, projects: { ...doc.projects, [project]: { ...doc.projects[project], ...fields } } };
+    if (scope === "project" && project !== undefined) {
+        // A key patched to undefined is no override any more; a project with none leaves the document.
+        const overrides = Object.fromEntries(
+            Object.entries({ ...doc.projects[project], ...fields }).filter(([, value]) => value !== undefined)
+        );
+        const { [project]: _, ...others } = doc.projects;
+        const projects = Object.keys(overrides).length === 0 ? others : { ...others, [project]: overrides };
+        return { ...doc, projects };
     }
 
     return { ...doc, global: parseSettings({ ...doc.global, ...fields }) };
@@ -492,7 +500,8 @@ export interface WorkSettingsStore {
     subscribe(listener: () => void): () => void;
     /** Reads the server once; later calls return the same promise. */
     start(): Promise<void>;
-    update(patch: SettingsPatch, scope: SettingsScope, project?: string): Promise<void>;
+    /** False when the server did not take the change; this browser keeps it either way. */
+    update(patch: SettingsPatch, scope: SettingsScope, project?: string): Promise<boolean>;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -523,7 +532,7 @@ function readLocal(storage: SettingsStorage): WebSettingsDoc {
 }
 
 interface SettingsChange {
-    patch: Partial<WebSettings>;
+    patch: SettingsPatch;
     scope: SettingsScope;
     project?: string;
 }
@@ -537,9 +546,11 @@ export function createWorkSettingsStore(options: {
     /** The server's revision of "web.settings"; undefined while the server has none. */
     let rev: number | undefined;
     let started: Promise<void> | undefined;
-    /** The changes made while the server's document was being read: they go on top of it when it comes. */
-    let early: { patch: SettingsPatch; scope: SettingsScope; project?: string }[] | undefined = [];
-    let writes: Promise<void> = Promise.resolve();
+    let writes: Promise<unknown> = Promise.resolve();
+    /** The last read of the server failed, so nothing can be written to it. */
+    let unread = false;
+    /** The changes whose write has not ended: they go on top of every document that replaces ours meanwhile. */
+    let pending: SettingsChange[] = [];
     const listeners = new Set<() => void>();
 
     const replay = (base: WebSettingsDoc): WebSettingsDoc =>
@@ -580,7 +591,8 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
-    const writeServer = async (doc: WebSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
+    const writeServer = async (doc: WebSettingsDoc) => {
+        // Revision 0 says the key was read as absent, so a second tab's first write is a conflict, not an overwrite.
         const send = (value: WebSettingsDoc) =>
             options.call("uiSet", { key: WEB_SETTINGS_KEY, value, ifRev: rev ?? 0 });
         let reply = await send(doc);
@@ -610,22 +622,13 @@ export function createWorkSettingsStore(options: {
                     unread = false;
 
                     if (server === undefined) {
-                        early = undefined;
                         return;
                     }
 
                     rev = server.rev;
-                    // An empty server keeps this browser's values; the first write copies them up. A change made
-                    // while the read ran goes on top of the server's values, so the write it queued sends it.
-                    const changes = early ?? [];
-                    early = undefined;
-                    const doc =
-                        server.doc === undefined
-                            ? state.doc
-                            : changes.reduce(
-                                  (base, change) => patchDoc(base, change.patch, change.scope, change.project),
-                                  server.doc
-                              );
+                    // An empty server keeps this browser's values; the first write copies them up.
+                    // A change made while the read ran goes on top of the server's values.
+                    const doc = server.doc === undefined ? state.doc : replay(server.doc);
                     set({ doc, source: "server" });
 
                     if (server.doc !== undefined) {
@@ -633,7 +636,9 @@ export function createWorkSettingsStore(options: {
                     }
                 },
                 (error: unknown) => {
-                    early = undefined;
+                    // The next call reads again.
+                    unread = true;
+                    started = undefined;
                     console.debug("[work] the server settings could not be read; local ones stay", error);
                 }
             );
@@ -649,7 +654,8 @@ export function createWorkSettingsStore(options: {
             set({ ...state, doc: next });
         },
         update(patch, scope, project) {
-            early?.push({ patch, scope, project });
+            const change: SettingsChange = { patch, scope, project };
+            pending.push(change);
             const doc = patchDoc(state.doc, patch, scope, project);
             set({ ...state, doc });
             keepLocal(doc);
