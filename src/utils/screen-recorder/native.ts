@@ -517,6 +517,16 @@ const controlEvent = z.discriminatedUnion("event", [
     z.object({ event: z.literal("settings") }).loose(),
 ]);
 
+/** One stderr line as JSON; undefined for a line that is no event. */
+function eventOf(line: string): unknown {
+    try {
+        return SafeJSON.parse(line, { strict: true });
+    } catch (error) {
+        log.debug({ error }, "recorder stderr line is not an event");
+        return undefined;
+    }
+}
+
 const SETTINGS_TIMEOUT_MS = 5_000;
 
 /**
@@ -660,16 +670,7 @@ export class NativeLiveCapture implements LiveCapture {
             return;
         }
 
-        let raw: unknown;
-
-        try {
-            raw = SafeJSON.parse(line, { strict: true });
-        } catch (error) {
-            log.debug({ error }, "recorder stderr line is not an event");
-            return;
-        }
-
-        const parsed = controlEvent.safeParse(raw);
+        const parsed = controlEvent.safeParse(eventOf(line));
 
         if (!parsed.success) {
             return;
@@ -764,6 +765,12 @@ export class NativeLiveCapture implements LiveCapture {
 }
 
 const pieceEvent = z.object({ event: z.literal("piece"), out: z.string(), result: z.unknown() });
+/** ax-tool's answer to a rotate it does not take (`rotateTargetProblem` in Record.swift). The open piece goes on. */
+const rotateRefusal = z.object({
+    event: z.literal("error"),
+    code: z.literal("invalid-argument"),
+    message: z.string().startsWith("rotate "),
+});
 
 /** After its stop command, a long capture still running is interrupted as an aborted piece's process is. */
 const LONG_STOP_GRACE_MS = 10_000;
@@ -814,7 +821,7 @@ export class NativeLongCapture implements LongCapture {
     private durationSec: number;
     private rotating?: {
         outDir: string;
-        resolve: (result: CaptureResult) => void;
+        resolve: (result: CaptureResult | Promise<CaptureResult>) => void;
         reject: (error: unknown) => void;
         timer: ReturnType<typeof setTimeout>;
     };
@@ -882,7 +889,7 @@ export class NativeLongCapture implements LongCapture {
                 this.write = write;
             },
             onStderrLine: (line) => {
-                if (!this.closedPiece(line)) {
+                if (!this.closedPiece(line) && !this.refusedRotate(line)) {
                     channel.receive(line);
                 }
             },
@@ -1023,22 +1030,40 @@ export class NativeLongCapture implements LongCapture {
         }
     }
 
+    /**
+     * ax-tool did not take the next piece's folder, so no `piece` event comes. The capture stops, and the rotate gets the
+     * open piece's result with all its frames; the next piece starts a new process.
+     */
+    private refusedRotate(line: string): boolean {
+        const pending = this.rotating;
+
+        if (!pending || !line.includes('"rotate ')) {
+            return false;
+        }
+
+        const event = rotateRefusal.safeParse(eventOf(line));
+
+        if (!event.success) {
+            return false;
+        }
+
+        log.warn(
+            { outDir: this.folder, next: pending.outDir, reason: event.data.message },
+            "ax-tool refused the next piece's folder; the long capture stops"
+        );
+        this.rotating = undefined;
+        clearTimeout(pending.timer);
+        pending.resolve(this.stop());
+        return true;
+    }
+
     /** A `piece` event: the waiting rotate gets the closed piece's result, and the next piece is open. */
     private closedPiece(line: string): boolean {
         if (!line.includes('"piece"')) {
             return false;
         }
 
-        let raw: unknown;
-
-        try {
-            raw = SafeJSON.parse(line, { strict: true });
-        } catch (error) {
-            log.debug({ error }, "recorder stderr line is not an event");
-            return false;
-        }
-
-        const event = pieceEvent.safeParse(raw);
+        const event = pieceEvent.safeParse(eventOf(line));
 
         if (!event.success) {
             return false;
