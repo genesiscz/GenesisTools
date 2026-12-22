@@ -723,7 +723,10 @@ describe.concurrent("4 tiers, the ledger, gates and exit codes", () => {
         });
         const before = await doc(fx.repo, verifyArgs(fx));
         const file = await log(fx.repo);
-        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file]);
+        const ack = ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file];
+        expect((await run(fx.repo, ack)).exitCode).toBe(0);
+        // The receipt closes the gate for its own command; without this the last line would pass with no receipt.
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).not.toBe("REVIEW");
         updateLedger(join(fx.repo.dir, ".git", "gt-semantics", fx.B), (ledger) => {
             for (const gate of ledger.gates) {
                 gate.cmd = "another command";
