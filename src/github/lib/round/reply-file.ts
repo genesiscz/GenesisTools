@@ -261,6 +261,12 @@ function itemOf(raw: unknown, at: string, problems: string[]): ReplyItem | undef
         problems.push(`${at}.confidence: expected an integer 0-100, got ${show(confidence)}`);
     }
 
+    for (const field of ["reason", "howFixed", "verdictNote", "model"] as const) {
+        if (raw[field] !== undefined && typeof raw[field] !== "string") {
+            problems.push(`${at}.${field}: expected a string, got ${show(raw[field])}`);
+        }
+    }
+
     const needsFix = verdict === "fixed" || verdict === "partly-fixed";
 
     if (needsFix && !text(raw.howFixed)?.trim()) {
@@ -273,7 +279,7 @@ function itemOf(raw: unknown, at: string, problems: string[]): ReplyItem | undef
 
     const codeBefore = excerptOf(raw.codeBefore, `${at}.codeBefore`, problems);
     const codeAfter = excerptOf(raw.codeAfter, `${at}.codeAfter`, problems);
-    const listed = raw.commits ?? [];
+    const listed = raw.commits === undefined ? [] : raw.commits;
     const commits = Array.isArray(listed)
         ? listed.filter((sha): sha is string => typeof sha === "string" && /^[0-9a-f]{7,40}$/.test(sha))
         : [];

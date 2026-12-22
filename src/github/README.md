@@ -288,8 +288,9 @@ tools github review sessions                         # every saved session, newe
   to rerun the batch and to check the pending review on GitHub. It exits 1 when any reply failed.
 - `respond` posts one reply per thread (each is a review of its own on GitHub's conversation tab). Use
   `respond-batch` to list many replies as one entry.
-- `respond-batch` checks all threads in one request and sends the replies with one aliased mutation. A batch of
-  threads is resolved the same way, up to 20 per request. A thread that fails does not stop the others.
+- `respond-batch` checks the threads up to 100 per ownership request and sends up to 20 replies per mutation, all
+  into one review. Threads are resolved the same way, up to 20 per mutation. A thread that fails does not stop the
+  others.
 
 ### `round`: one review round from a reply file
 
@@ -316,8 +317,11 @@ tools github round audit 42 43                                     # exit 1 whil
 - `post` flags: `--no-resolve`, `--only <refs or ids>`, `--dry-run`, `--resolve-after-s <n>` (final phase, default
   60), `-s <session>` for an item that names its thread by `t<N>` only. Every verb takes `--json`; `summary`,
   `post` and `audit` take `--repo`.
-- A file under `~/.genesis-tools/github/rounds/` remembers which verdict each thread was told. It only saves reads:
-  deleting it cannot cause a second reply. The summary comment carries a hidden marker per round and `--part`.
+- A rerun after a review failed to submit finishes your pending review, but only when every draft in it is a reply
+  this file is about to post, word for word. With any other draft it posts nothing: submit or discard the review on
+  GitHub first.
+- A file under `~/.genesis-tools/github/rounds/` remembers which verdict each thread was told. It is only a hint:
+  every run reads GitHub, and a resolved thread that somebody reopened is reported as left open. The summary comment carries a hidden marker per round and `--part`.
 - Exit codes: `check` 2 for a bad file; `post` 1 when a thread failed (run it again); `audit` 1 for an unanswered
   thread and 2 when it could not read.
 

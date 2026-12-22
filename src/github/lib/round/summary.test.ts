@@ -50,7 +50,7 @@ describe("renderRoundSummary", () => {
         );
         expect(text).toContain("## A silent one (CR)");
         expect(text).toContain("- **Commit(s)**: [abc1234de](https://github.com/acme/web/commit/abc1234def)");
-        expect(text).toContain("- **Reply** (thread resolved, no thread reply): Fixed.");
+        expect(text).toContain("- **Reply** (summary only): Fixed.");
         expect(text).toContain("## No thread (carol, no thread)");
         expect(text).toContain("- **Deferred because**: waits for the parser");
         expect(text).toContain("## Commits this round\n- [abc1234de](");

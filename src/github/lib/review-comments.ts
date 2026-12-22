@@ -389,6 +389,57 @@ async function foreignComments(
     return Math.max(listed, comments.totalCount - posted.length);
 }
 
+const PENDING_DRAFTS = `
+query pendingDrafts($reviewId: ID!) {
+  node(id: $reviewId) {
+    ... on PullRequestReview { body comments(first: 100) { totalCount nodes { id url body } } }
+  }
+}`;
+
+const sameDraft = (text: string) => text.replace(/\r\n/g, "\n").trim();
+
+/**
+ * The batch's replies that the viewer's pending review already holds, or undefined when the review holds anything
+ * else: a text of its own, a comment on another thread, another wording, or a second copy.
+ */
+async function ownDrafts(
+    client: GraphqlOnly,
+    reviewId: string,
+    replies: ThreadReply[],
+    threadOfDraft: ReadonlyMap<string, string>
+): Promise<OneReviewRepliesResult["posted"] | undefined> {
+    const data = await client.graphql<{
+        node: {
+            body?: string;
+            comments?: { totalCount: number; nodes: Array<{ id: string; url: string; body: string }> };
+        } | null;
+    }>(PENDING_DRAFTS, { reviewId });
+    const comments = data.node?.comments;
+
+    if (!comments || data.node?.body?.trim() || comments.totalCount > comments.nodes.length) {
+        return undefined;
+    }
+
+    const found: OneReviewRepliesResult["posted"] = [];
+
+    for (const draft of comments.nodes) {
+        const threadId = threadOfDraft.get(draft.id);
+        const reply = replies.find((each) => each.threadId === threadId);
+
+        if (
+            !reply ||
+            sameDraft(reply.body) !== sameDraft(draft.body) ||
+            found.some((each) => each.threadId === reply.threadId)
+        ) {
+            return undefined;
+        }
+
+        found.push({ threadId: reply.threadId, commentId: draft.id, url: draft.url });
+    }
+
+    return found;
+}
+
 function replyCommentOf(data: unknown): { id: string; url: string } | undefined {
     if (!isObject(data) || !isObject(data.comment)) {
         return undefined;
@@ -475,6 +526,8 @@ export function batchOutcome(
  * it too (one pending review per person), so the review is read back before the submit, and one that holds a comment
  * the batch did not write is left pending (`submitFailed`). Only a draft in the moment between that read and the
  * submit can still slip through.
+ * With `resume`, a pending review holding only drafts of these very replies (a batch whose submit failed) is finished
+ * instead of refused.
  */
 export async function postRepliesAsOneReview(
     input: {
@@ -484,6 +537,8 @@ export async function postRepliesAsOneReview(
         replies: ThreadReply[];
         /** The caller has just read these threads from this PR, so they are not asked about again. */
         threadsVerified?: boolean;
+        /** The thread of each draft reply the caller read. */
+        resume?: { threadOfDraft: ReadonlyMap<string, string> };
     },
     client: Pick<ReviewCommentClient, "graphql"> = defaultReviewCommentClient()
 ): Promise<OneReviewRepliesResult> {
@@ -505,7 +560,10 @@ export async function postRepliesAsOneReview(
         publish: false,
     };
     const { pr, mine } = await viewersPendingReview(client, target);
-    if (mine) {
+    const drafted =
+        mine && input.resume ? await ownDrafts(client, mine.id, replies, input.resume.threadOfDraft) : undefined;
+
+    if (mine && !drafted) {
         throw new Error(
             `you have a pending review on ${input.owner}/${input.repo}#${input.number}: submit or discard it on GitHub first, because submitting these replies would publish its drafts too`
         );
@@ -519,15 +577,16 @@ export async function postRepliesAsOneReview(
         );
     }
 
-    const started = await client.graphql<{ addPullRequestReview: { pullRequestReview: { id: string } } }>(
-        START_REVIEW,
-        {
-            pullRequestId: pr.id,
-            commitOID: pr.headRefOid,
-        }
-    );
-    const reviewId = started.addPullRequestReview.pullRequestReview.id;
-    const result: OneReviewRepliesResult = { posted: [], failed: [] };
+    const reviewId =
+        mine?.id ??
+        (
+            await client.graphql<{ addPullRequestReview: { pullRequestReview: { id: string } } }>(START_REVIEW, {
+                pullRequestId: pr.id,
+                commitOID: pr.headRefOid,
+            })
+        ).addPullRequestReview.pullRequestReview.id;
+    const result: OneReviewRepliesResult = { posted: [...(drafted ?? [])], failed: [] };
+    const unwritten = replies.filter((reply) => !result.posted.some((done) => done.threadId === reply.threadId));
 
     const outcomes = await aliasedMutation({
         client,
@@ -536,10 +595,10 @@ export async function postRepliesAsOneReview(
         shared: { reviewId: { type: "ID!", value: reviewId } },
         field: (v) =>
             `addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: ${v("threadId")}, body: ${v("body")}, pullRequestReviewId: ${v("reviewId")}}) { comment { id url } }`,
-        subjects: replies.map((reply) => ({ threadId: reply.threadId, body: reply.body })),
+        subjects: unwritten.map((reply) => ({ threadId: reply.threadId, body: reply.body })),
     });
 
-    for (const [i, reply] of replies.entries()) {
+    for (const [i, reply] of unwritten.entries()) {
         const { data, error } = outcomes[i];
         const comment = replyCommentOf(data);
 
