@@ -1361,7 +1361,7 @@ test("whole-recording comparisons change one binding only and refuse ordinary ho
     const trial = choose("clean-interior");
     expect(trial?.parts).toEqual({ ...modes.automatic.parts, sample: "clean-interior" });
     expect(Object.isFrozen(trial?.parts)).toBe(true);
-    expect(modes.automatic.parts.sample).toBe("exclusive-turn");
+    expect(modes.automatic.parts.sample).toBe("dominant-stretch");
     expect(choose("no-screen")?.parts).toEqual({ ...modes.automatic.parts, observe: "metadata-only" });
     expect(() => choose("toString")).toThrow();
     expect(() => choose("clean-interior", "/ordinary-home")).toThrow();

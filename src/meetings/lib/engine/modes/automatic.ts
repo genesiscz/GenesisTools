@@ -8,7 +8,7 @@ export const automatic = defineMeetingsMode({
         speech: "global",
         diarize: "global",
         identity: "whole-voice",
-        sample: "exclusive-turn",
+        sample: "dominant-stretch",
         assign: "isolated",
         observe: "stored-ocr",
         terms: "contextual",

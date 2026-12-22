@@ -127,3 +127,8 @@ The rule stays off for two other reasons.
   (`windows.ts --labels a-ds --samples`). The guard of ADR 0091 leaves 0 wrong where the ear-named lines vote in it.
   Those same lines are the judge, so that 0 proves little. When only the answers vote, as in a meeting that nobody
   checked by ear, 6 of 46 samples are wrong. The gate is 0.
+
+## Note, 2026-12-22 05:18: the rule is on
+
+[ADR 0100](0100-meetings-sample-from-the-clean-part.md) cuts the sample from the offered part and turns
+`dominant-stretch` on in the automatic mode. It replaces decision 4 here. A sample of a part supports guesses only.

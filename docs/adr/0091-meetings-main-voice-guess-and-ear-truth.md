@@ -107,3 +107,8 @@ All runs on the Mac, in the worktree of this change, with the ledger of 2026-12-
 - What is left between `dominant-stretch` and the default is the answer that names many lines, and the voice library,
   which still embeds the whole line and not the offered stretch.
 - A meeting without lines named by ear has only its answers to contradict a wrong one. There the guard is weaker.
+
+## Note, 2026-12-22 05:18: the rule is on
+
+[ADR 0100](0100-meetings-sample-from-the-clean-part.md) cuts the sample from the offered part and turns
+`dominant-stretch` on in the automatic mode. It replaces decision 7 here. A sample of a part supports guesses only.

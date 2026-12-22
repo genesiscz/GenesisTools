@@ -747,7 +747,7 @@ test("mode inheritance selects the implementation, keeps the control and refuses
     const control = modes.automatic;
     const variant = defineMeetingsMode({ extends: control, parts: { sample: "bounded-window" } });
     expect(modes.guarded.parts.sample).toBe("whole-line");
-    expect(control.parts.sample).toBe("exclusive-turn");
+    expect(control.parts.sample).toBe("dominant-stretch");
     expect(Object.isFrozen(variant.parts)).toBe(true);
     expect(
         samplers

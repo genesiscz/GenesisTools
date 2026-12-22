@@ -1035,14 +1035,20 @@ range that was decided before the engine wrote its voice into the record says no
 such ranges the backfill first hears the whole recording (minutes per meeting, also with `--dry-run`). It changes no
 decided item.
 
+The answer of a speaker question teaches the sound of its line. When a second voice or a silent edge is in the line, the
+sample is cut from the longest clean part of the voice that leads the line, 1.5 seconds or more, and `voices` plays and
+lists the seconds of that part. Such a sample helps guesses only and never applies a name. When nobody clearly leads
+the line, or the clean part belongs to another voice, the answer teaches nothing. The decision is in
+`docs/adr/0100-meetings-sample-from-the-clean-part.md`.
+
 A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without
 an answered question. `meetings.voices.guessFrom` chooses which ones, for the whole library:
 
 - `answers` (the default): none. Only answered questions and confirmations teach, as before the key existed.
 - `enrolments`: also the samples a person enrolled by hand (`voices add --confirmed`).
 - `assignments`: also the lines a person named by ear (a line assignment). `voices backfill` cuts such a line into a
-  sample only where a finish run's sampler hears one whole voice in it (it runs the finish's recording stage, which
-  takes minutes per meeting). The sample's origin is `assign`; its learn receipt names the assignment (`a<n>`) and the
+  sample only where a finish run's sampler hears one voice in it, or in its clean part (it runs the finish's recording
+  stage, which takes minutes per meeting). The sample's origin is `assign`; its learn receipt names the assignment (`a<n>`) and the
   journal entry that gave it. An agent's assignment gives no sample.
 
 These samples never give an applied name and never enter the strict library tier, and a meeting never learns from its

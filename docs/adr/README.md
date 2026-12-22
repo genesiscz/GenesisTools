@@ -170,6 +170,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0097 | [The voices found in a recording are kept beside it, and a later run listens again only when something changed](0097-meetings-kept-detections.md) | Accepted | 2026-12-22 | Finding the voices was 89 to 97 % of the time of a run, and `finish` and every answer did it again |
 | 0098 | [Lines that an old answer gave to the wrong voice ask one question for each pair of people](0098-meetings-contradicted-answers-ask-once.md) | Accepted | 2026-12-22 | One answer can confirm a wrong name on many lines, and nothing questioned a confirmed line. |
 | 0099 | [The meetings engine asks a language model through one door, on subscription accounts unless the owner allows more](0099-meetings-model-door.md) | Accepted | 2026-12-21 | The words of a meeting name its voices, and the engine had no way to ask a model with an account policy and a log |
+| 0100 | [The sample of a line with a second voice is cut from its clean part, it supports guesses only, and the automatic mode offers such parts](0100-meetings-sample-from-the-clean-part.md) | Accepted | 2026-12-22 | 0 of 70 answers were about a line that is one clean voice from end to end, so no answer taught a voice |
 
 ## Live computer use
 
