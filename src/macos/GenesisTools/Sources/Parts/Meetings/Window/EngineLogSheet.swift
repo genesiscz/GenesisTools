@@ -92,9 +92,7 @@ struct EngineLogSheet: View {
                 }
             }
             if let failure = log.lines.failure {
-                NoticePill(text: "The log did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { log.readLines() },
-                                   failure.detailsFix { log.readLines() }])
+                failure.inline("The log did not load") { log.readLines() }
             }
             if log.job == nil {
                 quiet("The engine did not run on this meeting yet.")
@@ -121,9 +119,7 @@ struct EngineLogSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             title("Model calls of this meeting")
             if let failure = log.calls.failure {
-                NoticePill(text: "The model calls did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { log.readCalls() },
-                                   failure.detailsFix { log.readCalls() }])
+                failure.inline("The model calls did not load") { log.readCalls() }
             }
             if let answer = log.calls.value {
                 if answer.calls.isEmpty { quiet("No language model was asked about this meeting.") }
@@ -158,6 +154,7 @@ private struct ModelCallRow: View {
     let toggle: () -> Void
     let retry: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -181,12 +178,13 @@ private struct ModelCallRow: View {
             }
             .padding(.vertical, 5).padding(.horizontal, 6)
             .contentShape(Rectangle())
-            .rowButton(cornerRadius: 6, toggle)
+            .rowButton(cornerRadius: 6) { GenMotion.perform(expanding: !isOpen, reduceMotion: reduceMotion, toggle) }
             .instantTooltip(isOpen ? "Hide the texts of this call" : "Show the whole system text, prompt and answer")
             .accessibilityValue(isOpen ? "Open" : "Closed")
             .accessibilityIdentifier("meetings.engine.call.\(call.id)")
-            if isOpen { opened.padding(.leading, 26) }
+            if isOpen { opened.padding(.leading, 26).transition(.genReveal) }
         }
+        .clipped()
         .liveRow(selected: isOpen)
     }
 
@@ -208,8 +206,7 @@ private struct ModelCallRow: View {
     @ViewBuilder
     private var opened: some View {
         if let failure = texts?.failure {
-            NoticePill(text: "The call did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                       fixes: [.button("Retry", symbol: "arrow.clockwise") { retry() }, failure.detailsFix(retry: retry)])
+            failure.inline("The call did not load", retry: retry)
         } else if let whole = texts?.value {
             if let kept = whole.texts {
                 ModelCallTexts(texts: kept)

@@ -270,7 +270,8 @@ final class MeetingsWindow: NSObject, NSWindowDelegate {
         if let place = request.place { model.go(place) }
         if request.sidePanel { model.sidePanelOpen = true }
         if let meeting = request.meeting {
-            model.select(meeting, tab: request.tab)
+            // A named place is the request's own choice (a picture of the people); without one the meeting must show.
+            if request.place == nil { model.open(meeting: meeting, tab: request.tab) } else { model.select(meeting, tab: request.tab) }
             model.detail?.restoreRowsForReopen()
         } else if let tab = request.tab {
             model.detail?.show(tab)

@@ -1,6 +1,8 @@
 import AppKit
 import GenesisKit
+import GenesisKitTestSupport
 import SwiftUI
+import Vision
 import XCTest
 @testable import GenesisToolsMeetings
 
@@ -353,11 +355,95 @@ final class MeetingsEngineJobsTests: XCTestCase {
         hello["methods"] = methods.filter { !$0.hasPrefix("jobs.") }
         fake.helloAnswer = ["result": hello]
         try await fake.withVoiceWindow { window in
+            // A run known from the service before it: this one never says that the run ended.
+            window.jobs.show([try self.job(EngineJSON.running)])
+            let detail = MeetingDetailModel(id: "weekly-planning", window: window)
+            XCTAssertTrue(detail.engineBlocks())
             window.jobs.load()
             let settled = await waitUntil(5) { !window.jobs.isSupported }
             XCTAssertTrue(settled)
             XCTAssertEqual(MeetingDetailView.engineItems(jobs: window.jobs, meeting: "weekly-planning").count, 0)
             XCTAssertNil(window.jobs.failure)
+            XCTAssertFalse(detail.engineBlocks(), "a run nobody can follow blocks no write")
+            XCTAssertNil(window.jobs.strip(of: "weekly-planning", showsResult: true))
+            XCTAssertEqual(window.jobs.activeMeetings, [])
+            XCTAssertFalse(window.jobs.showsToolbarItem)
+        }
+    }
+
+    /// The toolbar's list is the only place that shows why the runs did not load, so its item stays until a read works.
+    func testAFailedReadOfTheRunsKeepsTheToolbarItem() async throws {
+        let fake = try FakeMeetingsService()
+        fake.fixtureMethods = Self.methods
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        hello["methods"] = Array(Self.methods.union(hello["methods"] as? [String] ?? []))
+        fake.helloAnswer = ["result": hello]
+        fake.answers["subscribe"] = ["result": ["events": MeetingsAPI.windowEvents]]
+        var fails = true
+        fake.fixtureReply = { _, _ in
+            if fails { throw CocoaError(.fileReadUnknown) }
+            return [Any]()
+        }
+        try await fake.withVoiceWindow { window in
+            window.jobs.load()
+            let failed = await waitUntil(5) { window.jobs.failure != nil }
+            XCTAssertTrue(failed)
+            XCTAssertTrue(window.jobs.showsToolbarItem)
+            XCTAssertEqual(window.jobs.summary.words, "Engine runs did not load")
+            XCTAssertEqual(window.jobs.summary.phase, .failed)
+            fails = false
+            window.jobs.load()
+            let read = await waitUntil(5) { window.jobs.failure == nil }
+            XCTAssertTrue(read)
+            XCTAssertFalse(window.jobs.showsToolbarItem, "an empty list that was read needs no item")
+        }
+    }
+
+    func testARunOpensItsMeetingFromThePlacesThatShowNone() throws {
+        let window = try window()
+        for place in [MeetingsWindowModel.Place.contacts, .projectVoices("orchard")] {
+            window.place = place
+            window.open(meeting: "weekly-planning")
+            XCTAssertEqual(window.place, .all, "\(place) shows no meeting")
+            XCTAssertEqual(window.detail?.id, "weekly-planning")
+            window.place = place
+            MeetingsWindow(primary: false).apply(MeetingsRequest.parse(["--meeting", "design-sync"]), to: window)
+            XCTAssertEqual(window.place, .all, "a link to a meeting shows it too")
+            window.place = place
+            window.showSummary(of: "weekly-planning")
+            XCTAssertEqual(window.place, .all, "and so does the notice of a summary")
+        }
+        for place in [MeetingsWindowModel.Place.all, .needs, .project("orchard")] {
+            window.place = place
+            window.open(meeting: "design-sync")
+            XCTAssertEqual(window.place, place)
+            XCTAssertEqual(window.detail?.id, "design-sync")
+        }
+    }
+
+    /// A failed read stands where its data should be, with the whole set of ways on.
+    func testAFailedReadIsDrawnWithItsWaysOn() async throws {
+        let failure = MeetingsCLI.Failure(sentence: "The service did not answer.", detail: "timeout")
+        let broken = EngineSettingsModel(project: nil, read: { _, _ in throw failure }, write: { _, _ in throw failure })
+        await broken.load()
+        let mode = EngineModeModel { _, _ in throw failure }
+        await mode.load(.project("orchard"))
+        let views: [(String, AnyView)] = [
+            ("The runs did not load", AnyView(EngineJobsList(active: [], recent: [], failure: failure, title: { _ in "" }, open: { _ in }, cancel: { _ in }))),
+            ("These settings did not load", AnyView(EngineSettingRows(model: broken, source: .jobs))),
+            ("The mode did not load", AnyView(EngineModePicker(model: mode, title: "Engine mode", identifier: "mode", retry: {}))),
+        ]
+        for (what, view) in views {
+            let renderer = ImageRenderer(content: view.frame(width: 640).padding(12).background(Color(white: 0.12)).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try recognizeText(in: try XCTUnwrap(renderer.cgImage), with: request)
+            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            for word in [what, "The service did not answer", "Try again", "Details", "Report a bug"] {
+                XCTAssertTrue(text.contains(word), "drawn: \(word) in \(text)")
+            }
         }
     }
 
@@ -416,12 +502,64 @@ final class MeetingsEngineJobsTests: XCTestCase {
                        ["jobs", "set", "engine.onBattery", "--clear", "--json"])
     }
 
-    func testOnlyTheSwitchToApiAccountsAsksAboutMoney() throws {
-        let rows = try EngineJSON.decode(EngineSettingsReport.self, EngineJSON.modelsSettings()).settings
-        XCTAssertTrue(EngineSettingsModel.costsMoney(rows[1], "all"))
-        XCTAssertFalse(EngineSettingsModel.costsMoney(rows[1], "subscriptions"))
-        XCTAssertFalse(EngineSettingsModel.costsMoney(rows[1], nil))
-        XCTAssertFalse(EngineSettingsModel.costsMoney(rows[0], "all"))
+    /// The page enables the rows of one report while the other is still read, so a save can end first.
+    func testASaveOfOneReportKeepsTheReadOfTheOther() async throws {
+        var answer: CheckedContinuation<Void, Never>?
+        let model = EngineSettingsModel(project: nil, read: { source, _ in
+            if source == .models { await withCheckedContinuation { answer = $0 } }
+            return try EngineJSON.decode(EngineSettingsReport.self, source == .jobs ? EngineJSON.jobsSettings() : EngineJSON.modelsSettings())
+        }, write: { _, _ in try EngineJSON.decode(EngineSettingsReport.self, EngineJSON.jobsSettings(project: true)) })
+        let load = Task { await model.load() }
+        let waits = await waitUntil(5) { answer != nil }
+        XCTAssertTrue(waits)
+        await model.save(try XCTUnwrap(model.rows(.jobs).first), "off", in: .jobs)
+        try XCTUnwrap(answer).resume()
+        await load.value
+        XCTAssertTrue(model.isSettled, "the models report is no longer being read")
+        XCTAssertFalse(model.rows(.models).isEmpty)
+        XCTAssertEqual(model.rows(.jobs).first?.value, "off", "the saved report stays")
+    }
+
+    func testOnlyTheSwitchToApiAccountsAsksAboutMoney() async throws {
+        let model = settings(project: nil, jobs: EngineJSON.jobsSettings(), models: EngineJSON.modelsSettings())
+        await model.load()
+        let rows = model.rows(.models)
+        XCTAssertTrue(model.costsMoney(rows[1], "all"))
+        XCTAssertFalse(model.costsMoney(rows[1], "subscriptions"))
+        XCTAssertFalse(model.costsMoney(rows[1], nil), "the default is subscriptions only")
+        XCTAssertFalse(model.costsMoney(rows[0], "all"))
+    }
+
+    /// A project that clears its own value runs the value of every project: when that is "all", the clear asks first.
+    func testAClearThatInheritsApiAccountsAsksAboutMoney() async throws {
+        func models(global: String) -> String {
+            EngineJSON.modelsSettings().replacingOccurrences(
+                of: #""value":"subscriptions","from":"default","saved":{}"#,
+                with: #""value":"off","from":"project","saved":{"global":"\#(global)","project":"off"}"#)
+        }
+        var written: [EngineSettingChange] = []
+        func project(global: String) async throws -> (EngineSettingsModel, EngineSettingRow) {
+            let model = settings(project: "orchard", jobs: EngineJSON.jobsSettings(project: true), models: models(global: global)) { _, change in
+                written.append(change)
+                return try EngineJSON.decode(EngineSettingsReport.self, EngineJSON.modelsSettings())
+            }
+            await model.load()
+            return (model, try XCTUnwrap(model.rows(.models).first { $0.key == "models.access" }))
+        }
+        let clear = EngineSettingChange(key: "models.access", value: nil, clear: true, project: "orchard")
+
+        let (open, row) = try await project(global: "all")
+        await open.pick(row, nil, in: .models)
+        XCTAssertEqual(written, [], "nothing is saved before the yes")
+        let question = try XCTUnwrap(open.costQuestion)
+        XCTAssertNil(question.value)
+        await open.save(question.row, question.value, in: question.source)
+        XCTAssertEqual(written, [clear], "the yes clears the level; it saves no value of its own")
+
+        let (closed, other) = try await project(global: "subscriptions")
+        await closed.pick(other, nil, in: .models)
+        XCTAssertNil(closed.costQuestion)
+        XCTAssertEqual(written, [clear, clear], "a clear to subscriptions saves at once")
     }
 
     // MARK: Names nobody checked
@@ -902,6 +1040,24 @@ final class MeetingsEnginePictures: XCTestCase {
         try picture("log-open-call", width: 680, height: 560) {
             EngineLogSheet(log: log, runs: runs, meetingTitle: "Weekly planning", close: {})
         }
+    }
+
+    /// The failed reads at the widths of their places: the toolbar's list, a settings card, the project summary.
+    func testFailedReads() async throws {
+        _ = try folder()
+        let failure = MeetingsCLI.Failure(sentence: "The service did not answer.", detail: "timeout")
+        let broken = EngineSettingsModel(project: nil, read: { _, _ in throw failure }, write: { _, _ in throw failure })
+        await broken.load()
+        let mode = EngineModeModel { _, _ in throw failure }
+        await mode.load(.project("orchard"))
+        try picture("failed-jobs-list", width: 400) {
+            VStack(alignment: .leading, spacing: 0) {
+                EngineJobsLabel(summary: .init(unread: true)).padding(8)
+                EngineJobsList(active: [], recent: [], failure: failure, title: { _ in "" }, open: { _ in }, cancel: { _ in })
+            }
+        }
+        try picture("failed-settings", width: 700) { MeetingsEngineCards(settings: broken).padding(20).environment(\.nativeSettingsTheme, .solid) }
+        try picture("failed-mode", width: 300) { EngineModePicker(model: mode, title: "Engine mode", identifier: "mode", retry: {}).padding(12) }
     }
 
     func testAGatedAction() throws {

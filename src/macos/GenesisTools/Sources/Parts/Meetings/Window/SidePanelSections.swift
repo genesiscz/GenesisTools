@@ -776,7 +776,8 @@ struct SidePanelSections: View {
             Spacer(minLength: 4)
             if let anchor = section.settingsAnchor, let openSettings {
                 Button("Settings…") { openSettings(anchor) }
-                    .buttonStyle(.link)
+                    .buttonStyle(.genHoverPlain())
+                    .foregroundStyle(Color(nsColor: .linkColor))
                     .font(.system(size: 11))
                     .accessibilityIdentifier("meetings.sidePanel.\(section.id).settings")
             }

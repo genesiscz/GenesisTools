@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The engine mode of a project or a meeting as one labelled line of its pane: a menu with "save none" and each mode
 /// the service lists, the mode that runs and why under it, and what a pick does. The project summary and the meeting's
-/// Context tab use it, so both read the same. A failed read or save shows its sentence here, its detail behind the pill's
-/// disclosure, and the menu stays on the saved value.
+/// Context tab use it, so both read the same. A failed read or save shows its sentence here, its detail behind
+/// Details, and the menu stays on the saved value.
 struct EngineModePicker: View {
     @Bindable var model: EngineModeModel
     /// The line's label, which the menu's accessibility label repeats ("Engine mode", "Mode for this meeting").
@@ -35,8 +35,7 @@ struct EngineModePicker: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let failure = model.state.failure {
-                NoticePill(text: "The mode did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { retry() }, failure.detailsFix(retry: retry)])
+                failure.inline("The mode did not load", retry: retry)
             }
             if let failure = model.saveFailure {
                 NoticePill(text: "The mode was not saved: \(failure.sentence)", more: failure.detail, tone: .error,

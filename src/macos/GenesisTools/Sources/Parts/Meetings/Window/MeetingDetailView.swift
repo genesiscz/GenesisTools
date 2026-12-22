@@ -231,7 +231,8 @@ struct MeetingDetailView: View {
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .accessibilityIdentifier("meetings.detail.lastRead")
                     }
-                    Button("Reload") { window.reloadAll() }.buttonStyle(.link).font(.system(size: 12))
+                    Button("Reload") { window.reloadAll() }.buttonStyle(.genHoverPlain())
+                        .foregroundStyle(Color(nsColor: .linkColor)).font(.system(size: 12))
                         .accessibilityIdentifier("meetings.detail.reload")
                 }
             }
@@ -261,19 +262,14 @@ struct MeetingDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let failure = detail.record.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { detail.reloadRecord() },
-                                   failure.detailsFix { detail.reloadRecord() }])
+                failure.inline("The meeting did not load") { detail.reloadRecord() }
             }
             // The picker lists the proposals and the known projects; a failed read of either says so here, so a short
             // list is never mistaken for the whole one.
             ForEach(MeetingsUnread.of([(.proposals, detail.proposals.failure), (.projects, window.settings.failure)]), id: \.source) { unread in
-                NoticePill(text: unread.text, more: unread.failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") {
-                               if unread.source == .proposals { detail.loadProposals() } else { window.loadSettings() }
-                           }, unread.failure.detailsFix {
-                               if unread.source == .proposals { detail.loadProposals() } else { window.loadSettings() }
-                           }])
+                unread.failure.inline(unread.what) {
+                    if unread.source == .proposals { detail.loadProposals() } else { window.loadSettings() }
+                }
             }
             GenSegmentedTabs("Meeting tab", items: MeetingDetailModel.Tab.allCases.map { tabItem($0, record) },
                              selection: Binding(get: { detail.tab }, set: { detail.show($0) }), minSegmentWidth: narrow ? 0 : 84,
@@ -580,9 +576,7 @@ struct LoadablePane<Value: Equatable, Content: View>: View {
     private var pane: some View {
         VStack(spacing: 0) {
             if let failure = state.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise", perform: retry), failure.detailsFix(retry: retry)])
-                    .padding(12)
+                failure.inline(form: state.value == nil ? .pane : .compact, retry: retry).padding(12)
             }
             if let value = state.value {
                 content(value)
