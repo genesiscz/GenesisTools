@@ -133,42 +133,45 @@ export function workServerClient(options: { base: string; auth: ClientAuth; fetc
         return headers;
     }
 
-    async function attempt(ask: Ask, headers: Record<string, string>): Promise<Response> {
-        return fetchFn(`${base}${ask.path}`, {
+    /**
+     * One bounded attempt, its body included: fetch hands over the response before the body is read, so a connection
+     * that breaks after the headers counts as no answer, as one that breaks before them does.
+     */
+    async function attempt(ask: Ask, headers: Record<string, string>): Promise<{ response: Response; text: string }> {
+        const response = await fetchFn(`${base}${ask.path}`, {
             method: ask.verb,
             headers,
             body: ask.body,
             credentials: auth.kind === "cookie" ? "include" : "same-origin",
             signal: AbortSignal.timeout(DEADLINE_MS),
         });
+        return { response, text: await response.text() };
     }
 
     /** The body text of a 2xx answer. A refusal throws a WorkCallError, no answer a WorkOfflineError. */
     async function send(ask: Ask): Promise<string> {
         const headers = await headersOf(ask.headers);
-        let response: Response;
+        let answer: { response: Response; text: string };
 
         try {
-            response = await attempt(ask, headers);
+            answer = await attempt(ask, headers);
         } catch (first) {
             if (ask.retry !== true) {
                 throw new WorkOfflineError(ask.name, ask.kind, first);
             }
 
             try {
-                response = await attempt(ask, headers);
+                answer = await attempt(ask, headers);
             } catch (second) {
                 throw new WorkOfflineError(ask.name, ask.kind, second);
             }
         }
 
-        const text = await response.text();
-
-        if (!response.ok) {
-            throw refusalOf(ask.name, response.status, text);
+        if (!answer.response.ok) {
+            throw refusalOf(ask.name, answer.response.status, answer.text);
         }
 
-        return text;
+        return answer.text;
     }
 
     function parsed(name: string, text: string): unknown {

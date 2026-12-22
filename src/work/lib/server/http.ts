@@ -25,7 +25,8 @@ import { secretRoute } from "./secret";
 const log = logger.child({ component: "work:http" });
 
 const MAX_BODY_BYTES = 1_000_000;
-const PING_MS = 25_000;
+/** A quiet events stream sends a ping this often; the server's idle timeout stays above it (`serve.ts`). */
+export const EVENTS_PING_MS = 25_000;
 /** Stored files a browser shows without running anything of theirs; every other one is saved, never rendered here. */
 const INLINE_TYPES = /^(image\/(png|jpeg|gif|webp|avif|bmp)|video\/|audio\/|application\/pdf|text\/plain)/;
 
@@ -52,11 +53,27 @@ function isMethod(name: string): name is WorkMethodName {
     return Object.hasOwn(workMethods, name);
 }
 
-function events(request: Request, feed: WorkFeed): Response {
+/**
+ * The change stream of an admitted caller. Admission is asked again before each change and each ping, so a person or a
+ * device revoked while the stream is open gets nothing more: the stream ends instead.
+ */
+function events(request: Request, feed: WorkFeed, stillAdmitted: () => Promise<boolean>): Response {
     const encoder = new TextEncoder();
     let stop = (): void => {};
     const stream = new ReadableStream<Uint8Array>({
         start(controller) {
+            let open = true;
+            // One check at a time, in order, so a change is never sent after the check that ended the stream.
+            let queue = Promise.resolve();
+            const close = (): void => {
+                stop();
+
+                try {
+                    controller.close();
+                } catch (error) {
+                    log.debug({ err: error }, "work events: the stream was closed already");
+                }
+            };
             const send = (text: string): void => {
                 try {
                     controller.enqueue(encoder.encode(text));
@@ -65,29 +82,46 @@ function events(request: Request, feed: WorkFeed): Response {
                     stop();
                 }
             };
-            const event = (name: string, data: unknown): void =>
-                send(`event: ${name}\ndata: ${SafeJSON.stringify(data, { strict: true })}\n\n`);
+            const sendAdmitted = (text: string): void => {
+                queue = queue.then(async () => {
+                    if (!open) {
+                        return;
+                    }
 
-            event("hello", { seq: feed.head() });
-            const unsubscribe = feed.subscribe((change) => event("changed", change));
-            const ping = setInterval(() => send(": ping\n\n"), PING_MS);
+                    let admitted: boolean;
+
+                    try {
+                        admitted = await stillAdmitted();
+                    } catch (error) {
+                        log.warn({ err: error }, "work events: the admission check failed; the stream ends");
+                        admitted = false;
+                    }
+
+                    if (!open) {
+                        return;
+                    }
+
+                    if (!admitted) {
+                        log.info("work events: the caller lost admission; the stream ends");
+                        close();
+                        return;
+                    }
+
+                    send(text);
+                });
+            };
+            const event = (name: string, data: unknown): string =>
+                `event: ${name}\ndata: ${SafeJSON.stringify(data, { strict: true })}\n\n`;
+
+            send(event("hello", { seq: feed.head() }));
+            const unsubscribe = feed.subscribe((change) => sendAdmitted(event("changed", change)));
+            const ping = setInterval(() => sendAdmitted(": ping\n\n"), EVENTS_PING_MS);
             stop = () => {
+                open = false;
                 clearInterval(ping);
                 unsubscribe();
             };
-            request.signal.addEventListener(
-                "abort",
-                () => {
-                    stop();
-
-                    try {
-                        controller.close();
-                    } catch (error) {
-                        log.debug({ err: error }, "work events: the stream was closed already");
-                    }
-                },
-                { once: true }
-            );
+            request.signal.addEventListener("abort", close, { once: true });
         },
         cancel() {
             stop();
@@ -229,7 +263,8 @@ export function createWorkHttpHandler(options: {
         }
 
         if (path === "/events") {
-            return events(request, feed());
+            const stillAdmitted = async () => !((await entry.admit(request, { write: false })) instanceof Response);
+            return events(request, feed(), stillAdmitted);
         }
 
         if (kept !== null) {

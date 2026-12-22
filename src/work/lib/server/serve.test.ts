@@ -7,10 +7,12 @@ import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ClientAuth, workServerClient } from "@genesiscz/utils/work/remote/client";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { selectChanges } from "@genesiscz/utils/work/store/rows";
+import { holdUntilStopped } from "../../commands/serve";
 import { WORK_DEVICE_TOKEN_PREFIX } from "../../hosts/server";
 import { defaultWorkServerConfig, migrateWorkServerConfig, type WorkServerConfig } from "./config";
+import { EVENTS_PING_MS } from "./http";
 import { deviceCookieAttributes } from "./people-entry";
-import { startWorkServer, type WorkServer } from "./serve";
+import { startWorkServer, WORK_SERVER_IDLE_TIMEOUT_S, type WorkServer } from "./serve";
 
 const PROJECT = "ServeTest";
 
@@ -71,6 +73,13 @@ describe("tools work serve", () => {
         dana = { ...joined, token: joined.token ?? "" };
     });
 
+    test("a restart before the first admin used the device prints a new code, so a lost answer locks nobody out", async () => {
+        await server.stop();
+        server = await startWorkServer(configOf(), { vault: false });
+
+        expect(server.firstAdminCode).not.toBeNull();
+    });
+
     test("an add through the server records the person in the change row, and about names the server", async () => {
         const client = clientOf(server.url, { kind: "bearer", token: async () => dana.token });
         const added = await client.call("add", { title: "Served item", type: "task" }, { call: { project: PROJECT } });
@@ -124,7 +133,7 @@ describe("tools work serve", () => {
         expect(await answer.json()).toEqual({ server: server.url });
     });
 
-    test("a restart with an admin who has a device prints no code, and serves the client build", async () => {
+    test("a restart with an admin who signed in with a device prints no code, and serves the client build", async () => {
         await server.stop();
         server = await startWorkServer(configOf({ client: { dir: clientDir } }), { vault: false });
 
@@ -141,6 +150,46 @@ describe("tools work serve", () => {
 
         const health = await clientOf(server.url).healthz();
         expect(health.entry).toBe("people");
+    });
+
+    test("a quiet events stream outlives the idle timeout: its ping comes before Bun closes the connection", () => {
+        expect(WORK_SERVER_IDLE_TIMEOUT_S * 1000).toBeGreaterThan(EVENTS_PING_MS);
+        // Bun refuses an idle timeout above 255 seconds.
+        expect(WORK_SERVER_IDLE_TIMEOUT_S).toBeLessThanOrEqual(255);
+    });
+
+    test("serve stops on Ctrl-C and keeps its handler while it stops, so a forwarded copy ends nothing; SIGTERM stops it too", async () => {
+        const before = process.listenerCount("SIGINT");
+        let stops = 0;
+        let finish = (): void => {};
+        const stopping = new Promise<void>((resolve) => {
+            finish = resolve;
+        });
+        const held = holdUntilStopped({
+            stop: async () => {
+                stops += 1;
+                await stopping;
+            },
+        });
+
+        process.emit("SIGINT");
+        await Bun.sleep(0);
+        expect(stops).toBe(1);
+        // The launcher's copy of the same Ctrl-C finds a listener, so it never takes the default action.
+        expect(process.listenerCount("SIGINT")).toBeGreaterThan(before);
+        process.emit("SIGINT");
+        finish();
+        await held;
+        expect(stops).toBe(1);
+
+        const termed = holdUntilStopped({
+            stop: async () => {
+                stops += 1;
+            },
+        });
+        process.emit("SIGTERM");
+        await termed;
+        expect(stops).toBe(2);
     });
 
     test("the saved config fills its defaults, and keeps the client origins it names", () => {

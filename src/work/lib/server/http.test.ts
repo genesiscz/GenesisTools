@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withTimeout } from "@genesiscz/utils/async";
-import { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
+import type { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { okReply, type Reply } from "@genesiscz/utils/output/reply";
 import type { ActorClaims, Caller, SecretSlot, WorkDoor } from "@genesiscz/utils/work/door";
@@ -17,12 +17,12 @@ import { selectChanges } from "@genesiscz/utils/work/store/rows";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import { z } from "zod";
 import { depositWorkHere } from "../../doors/service";
-import { serverHost } from "../../hosts/server";
+import { serverHost, workServerDeviceStore } from "../../hosts/server";
 import { loopbackEntry } from "./entry";
 import { createWorkHttpHandler } from "./http";
 import { type InviteProvider, inviteProvider } from "./identity/invite";
 import { authRefuse, type IdentityProvider, readAuthBody, stepOf } from "./identity/types";
-import { peopleEntry } from "./people-entry";
+import { peopleEntry, UNKNOWN_ADDRESS_CODE_TRIES } from "./people-entry";
 
 const ORIGIN = "http://127.0.0.1:3078";
 const PROJECT = "WebDoorTest";
@@ -386,13 +386,14 @@ describe("the people entry", () => {
     beforeEach(() => {
         db = openWorkDb(":memory:");
         dir = mkdtempSync(join(tmpdir(), "work-entry-"));
-        devices = new DeviceStore({ file: join(dir, "devices.json"), tokenPrefix: "gtwork_" });
+        devices = workServerDeviceStore(join(dir, "devices.json"));
         invite = inviteProvider({ ttlMinutes: 10 }, { devices });
         dana = addPerson(db, { handle: "dana", name: "Dana", access: "admin", now: NOW });
         alice = addPerson(db, { handle: "alice", name: "Alice", access: "member", now: NOW });
         calls = [];
         deposits = [];
-        const host = serverHost({ devices, url: PUBLIC });
+        // A host with a vault key, so a member meets the slot's own gate and not the missing capability.
+        const host = serverHost({ devices, url: PUBLIC, vault: true });
         const door: WorkDoor = {
             async call(method, _params, options) {
                 calls.push({ method, caller: options?.caller });
@@ -561,7 +562,10 @@ describe("the people entry", () => {
         expect(caller.claims).toMatchObject({ kind: "owner", harness: "web" });
         expect(caller.project).toBe(PROJECT);
 
-        expect((await redeem(invite.codeFor(dana.id).code.replace(/./, "Z"), "cookie")).status).toBe(401);
+        const { code } = invite.codeFor(dana.id);
+        // Another first letter of the code's own alphabet, so the code is wrong whatever letter it began with.
+        const wrong = `${code[0] === "Z" ? "Y" : "Z"}${code.slice(1)}`;
+        expect((await redeem(wrong, "cookie")).status).toBe(401);
     });
 
     test("a cookie write without the header is 403, so is one from another origin or with none", async () => {
@@ -698,6 +702,59 @@ describe("the people entry", () => {
         const bearer = await tokenOf(alice);
         const response = await send("/api/work/auth/mine/device/%E0%A4%A", { method: "DELETE", bearer, origin: null });
         expect(response.status).toBe(404);
+    });
+
+    test("an open stream ends when its person is revoked, before it reports another change", async () => {
+        const token = await tokenOf(alice);
+        const abort = new AbortController();
+        const response = await people(
+            new Request(`${PUBLIC}/api/work/events`, {
+                headers: { authorization: `Bearer ${token}` },
+                signal: abort.signal,
+            })
+        );
+        expect(response?.status).toBe(200);
+        const reader = response?.body?.getReader();
+        const decoder = new TextDecoder();
+        const next = async (wanted: string) => {
+            const read = reader?.read() ?? Promise.reject(new Error("the events response has no body"));
+            return withTimeout(read, 3000, new Error(`no ${wanted} within 3 seconds`));
+        };
+
+        try {
+            expect(decoder.decode((await next("hello")).value)).toStartWith("event: hello");
+            await data(await post("add", { title: "seen while alice has access", type: "task" }));
+            feed.check();
+            expect(decoder.decode((await next("changed")).value)).toStartWith("event: changed");
+
+            setPerson(db, alice.id, { revoked: true, now: NOW });
+            await data(await post("add", { title: "not for alice", type: "task" }));
+            feed.check();
+            expect((await next("the end of the stream")).done).toBe(true);
+        } finally {
+            abort.abort();
+        }
+    });
+
+    test("wrong invite codes keep every pending code valid, and tries without a known address stay bounded", async () => {
+        const { code } = invite.codeFor(alice.id);
+        const wrong = `${code[0] === "Z" ? "Y" : "Z"}${code.slice(1)}`;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+            expect((await redeem(wrong, "token")).status).toBe(401);
+        }
+
+        expect((await redeem(code, "token")).status).toBe(200);
+
+        const statuses: number[] = [];
+
+        // Six tries are spent; the shared budget lets the rest through, then refuses the next one, a right code too.
+        for (let tried = 6; tried < UNKNOWN_ADDRESS_CODE_TRIES; tried++) {
+            statuses.push((await redeem(wrong, "token")).status);
+        }
+
+        expect(new Set(statuses)).toEqual(new Set([401]));
+        expect((await redeem(invite.codeFor(dana.id).code, "token")).status).toBe(429);
     });
 
     test("a revoked person is 401", async () => {

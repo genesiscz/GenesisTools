@@ -6,19 +6,18 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
-import { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
+import type { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { envKeyProvider, fileKeyProvider } from "@genesiscz/utils/security/keyring/headless";
 import type { WorkDoor } from "@genesiscz/utils/work/door";
 import { addPerson, listPeople, PeopleError } from "@genesiscz/utils/work/people/store";
 import type { Person } from "@genesiscz/utils/work/people/types";
 import { WORK_API_PREFIX } from "@genesiscz/utils/work/remote/routes";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { callWorkHere, depositWorkHere } from "../../doors/service";
-import { serverHost, WORK_DEVICE_TOKEN_PREFIX, workServerDevicesPath } from "../../hosts/server";
+import { serverHost, workServerDeviceStore } from "../../hosts/server";
 import { publicUrlOf, type WorkServerConfig } from "./config";
-import { createWorkHttpHandler } from "./http";
+import { createWorkHttpHandler, EVENTS_PING_MS } from "./http";
 import { IDENTITY_PROVIDER_IDS, IDENTITY_PROVIDERS, type IdentityProvider, type IdentityProviderId } from "./identity";
 import type { InviteProvider } from "./identity/invite";
 import { peopleEntry } from "./people-entry";
@@ -30,11 +29,16 @@ const log = logger.child({ component: "work:serve" });
 /** The file of a client build that names its server; a build without one gets the answer of this server. */
 const CLIENT_FILE = "/work-client.json";
 const FIRST_ADMIN_HANDLES = ["admin", "admin-1", "admin-2", "admin-3"];
+/**
+ * Seconds a connection may send nothing before Bun closes it (its default is 10). A quiet events stream sends only its
+ * ping, so the limit is twice the ping; it holds for an idle keep-alive connection of every route too.
+ */
+export const WORK_SERVER_IDLE_TIMEOUT_S = Math.ceil((EVENTS_PING_MS * 2) / 1000);
 
 export interface WorkServer {
     /** The address people reach the server at (the public address, else the listen address). */
     url: string;
-    /** A one-time code bound to the first admin, while no admin has a device; never logged. */
+    /** A one-time code bound to the first admin, while no admin has used a device; never logged. */
     firstAdminCode: string | null;
     stop(): Promise<void>;
 }
@@ -42,19 +46,6 @@ export interface WorkServer {
 export interface WorkServerDeps {
     /** Whether this host can open its vault; read from the environment variable and the opt-in key file when absent. */
     vault?: boolean;
-}
-
-/**
- * The vault key of a host comes from the environment variable or the opt-in key file; a server has no keychain and no
- * window to approve one. Reading either never prompts.
- */
-function vaultKeyHere(): boolean {
-    try {
-        return envKeyProvider.getSync?.() !== undefined || fileKeyProvider.getSync?.() !== undefined;
-    } catch (error) {
-        log.warn({ err: error }, "work serve: the vault key does not read; the host has no vault");
-        return false;
-    }
 }
 
 function providerOf<K extends IdentityProviderId>(
@@ -102,7 +93,10 @@ function firstAdmin(db: Database): Person {
     );
 }
 
-/** A code bound to the first admin while no admin has a device; null once one has. */
+/**
+ * A code bound to the first admin while no admin has used a device; null once one has. A device the enrollment made
+ * but whose answer never arrived has no use yet, so a restart prints a new code instead of locking the admin out.
+ */
 async function firstAdminCode(
     db: Database,
     devices: DeviceStore,
@@ -115,7 +109,7 @@ async function firstAdminCode(
             .map((person) => person.id)
     );
     const signedIn = (await devices.list()).some(
-        (device) => device.subject !== undefined && admins.has(device.subject)
+        (device) => device.subject !== undefined && admins.has(device.subject) && device.lastUsedAt !== undefined
     );
 
     if (signedIn) {
@@ -123,7 +117,7 @@ async function firstAdminCode(
     }
 
     if (invite === null) {
-        log.warn("work serve: no admin has a device and the invite provider is off; nobody can join");
+        log.warn("work serve: no admin has used a device and the invite provider is off; nobody can join");
         return null;
     }
 
@@ -189,6 +183,7 @@ export async function startWorkServer(config: WorkServerConfig, deps: WorkServer
     const server = Bun.serve({
         hostname: config.listen.host,
         port: config.listen.port,
+        idleTimeout: WORK_SERVER_IDLE_TIMEOUT_S,
         fetch: (request) => (handle === null ? new Response("Starting", { status: 503 }) : handle(request)),
     });
     let db: Database | null = null;
@@ -196,8 +191,8 @@ export async function startWorkServer(config: WorkServerConfig, deps: WorkServer
     try {
         const port = server.port ?? config.listen.port;
         const url = publicUrlOf(config, { host: config.listen.host, port });
-        const devices = new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: WORK_DEVICE_TOKEN_PREFIX });
-        const host = serverHost({ devices, url, vault: deps.vault ?? vaultKeyHere() });
+        const devices = workServerDeviceStore();
+        const host = serverHost({ devices, url, ...(deps.vault !== undefined ? { vault: deps.vault } : {}) });
         const store = openWorkDb();
         db = store;
         const providers = IDENTITY_PROVIDER_IDS.map((id) => providerOf(id, config, devices)).filter(

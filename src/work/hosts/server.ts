@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { envKeyProvider, fileKeyProvider } from "@genesiscz/utils/security/keyring/headless";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { CANNOT, type Capability, type HostFacts } from "@genesiscz/utils/work/hosting/needs";
 import type { LegacyHandoffs, SessionDelivery } from "@genesiscz/utils/work/ports";
@@ -31,6 +32,14 @@ export function workServerDevicesPath(): string {
 /** The prefix of a device token of a work server, so a leaked token names what it opens. */
 export const WORK_DEVICE_TOKEN_PREFIX = "gtwork_";
 
+/**
+ * The device store of a work server. A wrong invite code never drops the pending codes of other people: the people
+ * entry bounds code tries itself (`people-entry.ts`), for a request with a known address and for one without.
+ */
+export function workServerDeviceStore(file: string = workServerDevicesPath()): DeviceStore {
+    return new DeviceStore({ file, tokenPrefix: WORK_DEVICE_TOKEN_PREFIX, invalidateCodesAfterFailures: false });
+}
+
 const SERVER_HAS: readonly Capability[] = ["people", "vault"];
 
 /**
@@ -47,6 +56,19 @@ export const NO_DELIVERY: SessionDelivery = {
     place: async () => null,
     deliver: async () => ({ outcome: "nobody-alive", to: null, route: "none", at: new Date().toISOString() }),
 };
+
+/**
+ * The vault key of a server comes from the environment variable or the opt-in key file; a server has no keychain and
+ * no window to approve one. Reading either never prompts.
+ */
+export function vaultKeyHere(): boolean {
+    try {
+        return envKeyProvider.getSync?.() !== undefined || fileKeyProvider.getSync?.() !== undefined;
+    } catch (error) {
+        log.warn({ err: error }, "work host: the vault key does not read; the host has no vault");
+        return false;
+    }
+}
 
 /** The public address in the server config, when the file names one; a broken file names none. */
 function publicUrlOf(path: string): string | undefined {
@@ -72,11 +94,11 @@ export function serverHost(
     deps: { devices?: Pick<DeviceStore, "revokeSubject">; url?: string; vault?: boolean } = {}
 ): StoreHost {
     const url = deps.url ?? publicUrlOf(workServerConfigPath());
-    const devices =
-        deps.devices ?? new DeviceStore({ file: workServerDevicesPath(), tokenPrefix: WORK_DEVICE_TOKEN_PREFIX });
+    const devices = deps.devices ?? workServerDeviceStore();
     // Without a vault key (no environment variable, no opt-in key file) the host lacks the capability, so `about`
-    // and the gate say so and the API way of a connector is not offered.
-    const has = new Set(SERVER_HAS.filter((capability) => deps.vault !== false || capability !== "vault"));
+    // and the gate say so and the API way of a connector is not offered. A caller that knows the answer passes it.
+    const vault = deps.vault ?? vaultKeyHere();
+    const has = new Set(SERVER_HAS.filter((capability) => vault || capability !== "vault"));
     const facts: HostFacts = { kind: "server", has, ...(url !== undefined ? { url } : {}) };
 
     return {

@@ -121,12 +121,23 @@ interface Site {
     rpID: string;
 }
 
+/** An IPv4 or IPv6 literal; the URL parser has already written every IPv4 form as four decimal parts. */
+function isIpLiteral(hostname: string): boolean {
+    return hostname.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
+}
+
+/** A host a browser runs a passkey ceremony for: a domain name over HTTPS, or localhost. WebAuthn refuses an IP. */
 function isSecureOrigin(url: URL): boolean {
     const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost");
+
+    if (isIpLiteral(url.hostname)) {
+        return false;
+    }
+
     return url.protocol === "https:" || (url.protocol === "http:" && local);
 }
 
-/** WebAuthn needs a secure context: HTTPS, or localhost. The RP ID is the host of the public address. */
+/** WebAuthn needs a secure context: HTTPS, or localhost, on a domain name. The RP ID is the host of the public address. */
 function siteOf(publicUrl: string, clientOrigins: readonly string[] = []): Site | Response {
     let url: URL;
 
@@ -138,7 +149,11 @@ function siteOf(publicUrl: string, clientOrigins: readonly string[] = []): Site 
     }
 
     if (!isSecureOrigin(url)) {
-        return authRefuse(400, "PASSKEY_NEEDS_HTTPS", "Passkeys need an HTTPS address (or localhost).");
+        return authRefuse(
+            400,
+            "PASSKEY_NEEDS_HTTPS",
+            "Passkeys need an HTTPS address with a domain name (or localhost), not an IP address."
+        );
     }
 
     // WebAuthn lets a page use a passkey of an RP ID only when the page's host is that host or one under it.
