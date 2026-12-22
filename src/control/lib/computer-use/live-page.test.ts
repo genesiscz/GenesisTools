@@ -145,3 +145,19 @@ test("words that only the picture shows become controls, clicked by their place"
     ]);
     expect(controls[1].row.bounds).toEqual({ x: 100, y: 200, width: 50, height: 20 });
 });
+
+test("the small model reads actions in words, and only equal names say where they are", async () => {
+    const state = windowOf([{ label: "Edit" }, { label: "Edit" }, { label: "Sound\noutput" }]);
+    const plan = readDrive({ goal: "Open the sound output", allow_points: false });
+    const { spoken, codes } = await groundWindow(state, new Uint8Array(), plan, ["Click Settings at 100 200"]);
+    expect(spoken?.prompt.split("\n")).toEqual([
+        "Goal: Open the sound output",
+        "Done so far: Click Settings",
+        "Actions:",
+        "- Click Edit at 50 15",
+        "- Click Edit at 50 16",
+        "- Click Sound output",
+    ]);
+    expect(spoken?.answers["Click Sound output"]).toBe("A3");
+    expect(Object.values(spoken?.answers ?? {})).toEqual(codes);
+});
