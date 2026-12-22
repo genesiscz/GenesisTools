@@ -260,7 +260,8 @@ export function findReadAloud(options: {
     minShared?: number;
     minDensity?: number;
 }): ReadAloudMatch[] {
-    const minShared = options.minShared ?? 5;
+    // At least one word: a passage that shares nothing has no first and last word to cut it by.
+    const minShared = Math.max(1, options.minShared ?? 5);
     const minDensity = options.minDensity ?? 0.55;
     const vocabulary = new WrittenWords();
     const docs = options.lines.map((line) => {

@@ -251,6 +251,8 @@ if (args[0] === "audio-record") {
         // Exit only once the event line has left for the pipe. An exit with the write still queued drops the line, and
         // the supervisor then never writes the sidecar the salvage test reads (it failed 1 run in about 5 under load).
         const line = `${SafeJSON.stringify({ event: "segment-started", file, source: "system", zeroAt: new Date(start + 700).toISOString() })}\n`;
+        // A reader that stopped draining never calls back: give up with a code no test expects.
+        setTimeout(() => process.exit(2), 5000);
         await new Promise<void>((resolve) => process.stdout.write(line, () => resolve()));
         process.exit(1);
     }
