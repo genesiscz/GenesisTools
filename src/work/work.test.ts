@@ -310,16 +310,23 @@ describe("doors", () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();
         expect(Object.keys(group.entries).sort()).toEqual([
+            // Hosted mode (w_ht2rt8jm): the reads of the store's host, its people and its connections.
+            "work_about",
             "work_changes",
             "work_config",
+            "work_connectorCheck",
+            "work_connectorShow",
             "work_context",
             // w_5spr2xrb: how many items match the filters of list, a read and so its own tool.
             "work_count",
             "work_facets",
             "work_list",
+            "work_myGet",
             // How a path of this Mac opens from a link (ADR 0061): a read and so its own tool.
             "work_openers",
             "work_outline",
+            "work_outside",
+            "work_people",
             "work_projects",
             "work_reopen",
             // Round 4 (point 12): the sessions by name, a read and so its own tool.

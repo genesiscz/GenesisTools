@@ -1,17 +1,11 @@
 /**
- * The parts of a connector that belong to this machine: its HTTP API door (an address, and a token kept in the
- * vault) and a check that it reaches the outside system. They are not methods of the table, because a method's
- * parameters reach logs and transcripts, and a token must not.
+ * The part of a connector that belongs to the machine that runs the store: its HTTP API door (an address, and a token
+ * kept in the vault). It is not a method of the table, because a method's parameters reach logs and transcripts, and
+ * a token must not; the token enters through a deposit (`src/work/doors/deposit.ts`).
  */
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import { secrets } from "@genesiscz/utils/security";
-import { connectorConfigOf } from "@genesiscz/utils/work/connectors/config";
-import {
-    type LoadProjectRules,
-    readWorkConfig,
-    setWorkConfigValue,
-    workConfigPath,
-} from "@genesiscz/utils/work/rules/load";
+import { setWorkConfigValue, workConfigPath } from "@genesiscz/utils/work/rules/load";
 import { CONNECTORS } from "../connectors";
 import { carriesTokenSafely } from "../connectors/tracker/vitrinka-api";
 
@@ -153,67 +147,5 @@ export async function saveApiDoor({
         tokenSaved,
         inUse: transport === "api",
         file: configPath,
-    });
-}
-
-export interface ConnectorCheck {
-    connector: string;
-    project: string;
-    enabled: boolean;
-    /** Where the connector's calls go, by its settings. */
-    status: string;
-    /** What one read of the outside system answered; absent for a connector with no such read. */
-    reached?: string;
-}
-
-/** Reads a connector's settings for a project and, when the connector can, makes one read of the outside system. */
-export async function checkConnector({
-    connector,
-    project,
-    loadRules,
-}: {
-    connector: string;
-    project: string;
-    loadRules: LoadProjectRules;
-}): Promise<Reply<ConnectorCheck>> {
-    const fail = (code: string, message: string) => failReply("connector check", [errorDiagnostic(code, message)]);
-    const found = Object.hasOwn(CONNECTORS, connector) ? CONNECTORS[connector] : undefined;
-
-    if (found === undefined) {
-        return fail(
-            "NO_CONNECTOR",
-            `No connector is named ${connector}. The connectors: ${Object.keys(CONNECTORS).join(", ")}.`
-        );
-    }
-
-    const loaded = await loadRules({ project });
-    const { config, problems } = connectorConfigOf(loaded.rules.layers, connector);
-
-    if (config === null) {
-        return fail(
-            "NOT_CONFIGURED",
-            problems.length > 0 ? problems.join(" ") : `The project ${project} has no connectors.${connector} section.`
-        );
-    }
-
-    const ctx = { settings: config.settings, project, machinePrefix: readWorkConfig().value.machine?.prefix ?? "" };
-    const status = await found.status(ctx);
-
-    if (!status.ok) {
-        return fail("BAD_SETTINGS", status.detail);
-    }
-
-    const reached = await found.reach?.(ctx);
-
-    if (reached !== undefined && !reached.ok) {
-        return fail("NOT_REACHED", `${status.detail}: ${reached.detail}`);
-    }
-
-    return okReply("connector check", {
-        connector,
-        project,
-        enabled: config.enabled,
-        status: status.detail,
-        ...(reached !== undefined ? { reached: reached.detail } : {}),
     });
 }

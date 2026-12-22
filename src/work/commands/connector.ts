@@ -1,80 +1,141 @@
 /**
- * `tools work connector`: a connector's own door on this machine. `api` saves the address and the token of its HTTP
- * API; `check` proves that the connector reaches the outside system. The token comes from standard input or a hidden
- * prompt, never from a flag, so it reaches no shell history and no log.
+ * `tools work connector`: a connector's setup through the method table. `show`, `check` and `use` are the methods
+ * `connectorShow`, `connectorCheck` and `connectorUse`; `api` deposits the token of the HTTP API way. The token
+ * comes from standard input or a hidden prompt, never from a flag, so it reaches no shell history and no log.
  */
 import { isInteractive } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { defineFormatter, emit } from "@genesiscz/utils/output/formatter";
-import { errorDiagnostic, failReply } from "@genesiscz/utils/output/reply";
+import { errorDiagnostic, failReply, type Reply } from "@genesiscz/utils/output/reply";
 import * as p from "@genesiscz/utils/prompts/p";
-import { connectorConfigOf } from "@genesiscz/utils/work/connectors/config";
-import { projectRuleLoader } from "@genesiscz/utils/work/rules/load";
+import { workMethods } from "@genesiscz/utils/work/api";
+import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { Command } from "commander";
+import type { ZodType } from "zod";
 import { actorHere } from "../adapters/actor";
-import {
-    type ApiDoorSaved,
-    type ConnectorCheck,
-    checkConnector,
-    hasApiToken,
-    saveApiDoor,
-} from "../lib/connector-setup";
+import { callWorkHere, depositWorkHere } from "../doors/service";
+import { hasApiToken } from "../lib/connector-setup";
 import { cliDoor } from "./emit";
 
-const savedFormatter = defineFormatter<ApiDoorSaved>({
+interface ApiDeposited {
+    connector: string;
+    project: string;
+    baseUrl: string;
+    saved: boolean;
+    use: boolean;
+}
+
+const depositFormatter = defineFormatter<ApiDeposited>({
     text: (d) => [
-        d.tokenSaved
-            ? `saved the token of ${d.connector} in the vault (${d.secret})`
-            : `kept the token in the vault (${d.secret})`,
-        `set the API door of ${d.connector} for ${d.project} in ${d.file}: ${d.baseUrl}`,
-        d.inUse
+        d.saved ? `saved the token of ${d.connector} in the vault` : `kept the saved token of ${d.connector}`,
+        `set the API door of ${d.connector} for ${d.project}: ${d.baseUrl}`,
+        d.use
             ? "the API is now the way in use"
-            : `the way in use did not change; ${toolCommand("work connector api", d.connector, "--project", d.project, "--use")} switches to the API`,
+            : `the way in use did not change; ${toolCommand("work connector use", d.connector, "--project", d.project, "--way", "api")} switches to the API`,
     ],
 });
 
-const checkFormatter = defineFormatter<ConnectorCheck>({
-    text: (d) => [
-        `${d.connector} for ${d.project}: ${d.enabled ? "on" : "off"}, ${d.status}`,
-        ...(d.reached !== undefined ? [d.reached] : []),
-    ],
-});
+/** A method's reply, its data checked against the method's own result schema. */
+function typed<T>(reply: Reply<unknown>, schema: ZodType<T>): Reply<T> {
+    return reply.ok ? { ...reply, data: schema.parse(reply.data) } : reply;
+}
 
-/** The token: standard input when it is piped, else a hidden prompt. An empty answer is no token. */
-async function readToken(saved: boolean): Promise<string | undefined> {
+/** The token: standard input when it is piped, else a hidden prompt. An empty answer keeps the saved one. */
+async function readToken(saved: boolean): Promise<string> {
     if (!isInteractive()) {
-        const piped = (await Bun.stdin.text()).trim();
-        return piped === "" ? undefined : piped;
+        return (await Bun.stdin.text()).trim();
     }
 
     const typed = await p.password({
         message: saved ? "The API token (Enter keeps the saved one)" : "The API token",
     });
 
-    return typeof typed === "string" && typed.trim() !== "" ? typed.trim() : undefined;
+    return typeof typed === "string" ? typed.trim() : "";
 }
 
-function hereLoader() {
-    const here = actorHere({ model: false });
-    return { project: here.project, load: projectRuleLoader({ project: here.project, repoRoot: here.actor.repoRoot }) };
+function projectOf(opts: { project?: string }): string {
+    return opts.project ?? actorHere({ model: false }).project;
 }
 
-/** The address a connector's section already names for its API door. */
-function savedAddressOf(settings: unknown): string | undefined {
-    if (settings === null || typeof settings !== "object" || !("api" in settings)) {
-        return undefined;
+/** The address and the saved state of the token of a connector's API way, from `connectorShow`. */
+function savedApiOf(settings: Record<string, unknown>): { baseUrl?: string; saved: boolean } {
+    const api = settings.api;
+
+    if (api === null || typeof api !== "object") {
+        return { saved: false };
     }
 
-    const api = settings.api;
-    return api !== null && typeof api === "object" && "baseUrl" in api && typeof api.baseUrl === "string"
-        ? api.baseUrl
-        : undefined;
+    const baseUrl = "baseUrl" in api && typeof api.baseUrl === "string" ? api.baseUrl : undefined;
+    const token = "token" in api ? api.token : undefined;
+    const saved = token !== null && typeof token === "object" && "saved" in token && token.saved === true;
+    return { ...(baseUrl !== undefined ? { baseUrl } : {}), saved };
 }
 
 export function registerConnectorCommand(program: Command): void {
     const connector = program
         .command("connector")
-        .description("A connector's own door on this machine: its API address and token, and a check that it answers");
+        .description("A connector's setup for a project: show it, check it, switch its way, and save its API token");
+
+    connector
+        .command("show")
+        .description(
+            "Show a connector's setup for a project: on or off, its ways, and its settings (a secret only says saved)"
+        )
+        .argument("<connector>", "the connector's id, e.g. tracker")
+        .option("--project <name>", "the project (default: the project here)")
+        .option("--json", "print the reply object as JSON")
+        .action(async (id: string, opts: { project?: string; json?: boolean }) => {
+            const reply = await callWorkHere("connectorShow", { connector: id, project: projectOf(opts) });
+            emit(typed(reply, workMethods.connectorShow.result), workFormatters().connectorShow, opts, cliDoor);
+        });
+
+    connector
+        .command("check")
+        .description(
+            "Make one read of the connector's outside system from the machine that runs the store; it changes nothing"
+        )
+        .argument("<connector>", "the connector's id, e.g. tracker")
+        .option("--project <name>", "the project to check (default: the project here)")
+        .option("--json", "print the reply object as JSON")
+        .action(async (id: string, opts: { project?: string; json?: boolean }) => {
+            const reply = await callWorkHere("connectorCheck", { connector: id, project: projectOf(opts) });
+            emit(typed(reply, workMethods.connectorCheck.result), workFormatters().connectorCheck, opts, cliDoor);
+        });
+
+    connector
+        .command("use")
+        .description("Switch a connector's way, or turn it on or off for a project")
+        .argument("<connector>", "the connector's id, e.g. tracker")
+        .option("--project <name>", "the project (default: the project here)")
+        .option("--way <id>", "the way to use, as connector show lists it (tracker: mcp or api)")
+        .option("--on", "turn the connector on for the project")
+        .option("--off", "turn the connector off for the project")
+        .option("--json", "print the reply object as JSON")
+        .action(
+            async (
+                id: string,
+                opts: { project?: string; way?: string; on?: boolean; off?: boolean; json?: boolean }
+            ) => {
+                if (opts.on === true && opts.off === true) {
+                    emit(
+                        failReply("connectorUse", [errorDiagnostic("BAD_FLAGS", "Give --on or --off, not both.")]),
+                        workFormatters().connectorUse,
+                        opts,
+                        cliDoor
+                    );
+                    return;
+                }
+
+                const enabled = opts.on === true ? true : opts.off === true ? false : undefined;
+                const reply = await callWorkHere("connectorUse", {
+                    connector: id,
+                    project: projectOf(opts),
+                    ...(opts.way !== undefined ? { way: opts.way } : {}),
+                    ...(enabled !== undefined ? { enabled } : {}),
+                });
+                emit(typed(reply, workMethods.connectorUse.result), workFormatters().connectorUse, opts, cliDoor);
+            }
+        );
 
     connector
         .command("api")
@@ -87,11 +148,19 @@ export function registerConnectorCommand(program: Command): void {
         .option("--use", "also make the API the way in use (settings.transport)")
         .option("--json", "print the reply object as JSON")
         .action(async (id: string, opts: { baseUrl?: string; project?: string; use?: boolean; json?: boolean }) => {
-            const here = hereLoader();
-            const project = opts.project ?? here.project;
-            const loaded = await here.load({ project });
-            const saved = savedAddressOf(connectorConfigOf(loaded.rules.layers, id).config?.settings);
-            const baseUrl = opts.baseUrl ?? saved;
+            const project = projectOf(opts);
+            const shown = typed(
+                await callWorkHere("connectorShow", { connector: id, project }),
+                workMethods.connectorShow.result
+            );
+
+            if (!shown.ok) {
+                emit(shown, depositFormatter, opts, cliDoor);
+                return;
+            }
+
+            const savedApi = savedApiOf(shown.data.settings);
+            const baseUrl = opts.baseUrl ?? savedApi.baseUrl;
 
             if (baseUrl === undefined) {
                 emit(
@@ -101,42 +170,25 @@ export function registerConnectorCommand(program: Command): void {
                             `No address is saved for ${id} in ${project}. Give one: ${toolCommand("work connector api", id, "--base-url", "https://tracker.example")}`
                         ),
                     ]),
-                    savedFormatter,
+                    depositFormatter,
                     opts,
                     cliDoor
                 );
                 return;
             }
 
+            const use = opts.use === true;
             // Enter keeps a token only when the vault has one for this address; another host has its own.
             const token = await readToken(await hasApiToken(id, baseUrl));
-            emit(
-                await saveApiDoor({
-                    connector: id,
-                    project,
-                    baseUrl,
-                    use: opts.use === true,
-                    ...(token !== undefined ? { token } : {}),
-                }),
-                savedFormatter,
-                opts,
-                cliDoor
+            const deposited = await depositWorkHere(
+                { kind: "connector-api-token", connector: id, project, baseUrl, use },
+                token
             );
-        });
-
-    connector
-        .command("check")
-        .description(
-            "Read a connector's settings for a project and make one read of the outside system; it changes nothing"
-        )
-        .argument("<connector>", "the connector's id, e.g. tracker")
-        .option("--project <name>", "the project to check (default: the project here)")
-        .option("--json", "print the reply object as JSON")
-        .action(async (id: string, opts: { project?: string; json?: boolean }) => {
-            const here = hereLoader();
             emit(
-                await checkConnector({ connector: id, project: opts.project ?? here.project, loadRules: here.load }),
-                checkFormatter,
+                deposited.ok
+                    ? { ...deposited, data: { connector: id, project, baseUrl, saved: deposited.data.saved, use } }
+                    : deposited,
+                depositFormatter,
                 opts,
                 cliDoor
             );

@@ -11,12 +11,14 @@ import { parentsFirst } from "@genesiscz/utils/work/connectors/order";
 import { judgeFacts } from "@genesiscz/utils/work/connectors/three-way";
 import type {
     Connector,
+    ConnectorWay,
     FactChangedOutside,
     PushIntent,
     PushResult,
     RemoteItem,
     SentFacts,
     SyncedFact,
+    WaysContext,
 } from "@genesiscz/utils/work/connectors/types";
 import type { Item, ItemFields } from "@genesiscz/utils/work/model/item";
 import { ITEM_TYPES, type ItemState, type ItemType, type LinkKind } from "@genesiscz/utils/work/model/vocab";
@@ -86,6 +88,44 @@ export const trackerSettings = z.preprocess(
 /** The way in use: the one `transport` names, else `mcp` when it has settings, else `api`. */
 function transportKindOf(settings: { transport?: TransportKind; mcp?: unknown; api?: unknown }): TransportKind {
     return settings.transport ?? (settings.mcp !== undefined || settings.api === undefined ? "mcp" : "api");
+}
+
+/**
+ * The ways as `connectorShow` lists them. Each way's own settings are read alone, so a section whose `transport`
+ * names a way without settings still lists the other way as ready.
+ */
+function trackerWays(ctx: WaysContext<unknown>): ConnectorWay[] {
+    const raw = withOldServer(ctx.settings);
+    const section = raw !== null && typeof raw === "object" ? new Map<string, unknown>(Object.entries(raw)) : new Map();
+    const mcp = mcpTransport.settings.safeParse(section.get("mcp"));
+    const api = apiTransport.settings.safeParse(section.get("api"));
+    const transport = z.enum(TRANSPORT_KINDS).safeParse(section.get("transport"));
+    const inUse = transportKindOf({
+        ...(transport.success ? { transport: transport.data } : {}),
+        ...(mcp.success ? { mcp: mcp.data } : {}),
+        ...(api.success ? { api: api.data } : {}),
+    });
+    const tokenSaved = api.success && ctx.saved(api.data.token.path);
+    return [
+        {
+            id: "mcp",
+            label: "MCP server",
+            detail: mcp.success ? `the MCP server ${mcp.data.server}` : "no MCP server is named",
+            ready: mcp.success && ctx.has.has("mcp"),
+            inUse: inUse === "mcp",
+            needs: ["mcp"],
+        },
+        {
+            id: "api",
+            label: "HTTP API",
+            detail: !api.success
+                ? "no API address is saved"
+                : `${new URL(api.data.baseUrl).origin}, ${tokenSaved ? "token saved" : "no token saved"}`,
+            ready: tokenSaved && ctx.has.has("vault"),
+            inUse: inUse === "api",
+            needs: ["vault"],
+        },
+    ];
 }
 
 /** The title limit of the tracker this connector was first written for. */
@@ -711,7 +751,9 @@ export async function readTasks(
 export const trackerConnector: Connector<unknown> = {
     id: "tracker",
     settings: trackerSettings,
+    needs: [],
     can: { create: true, pull: true, labels: true, comments: false, parents: true, links: true },
+    ways: trackerWays,
 
     stateMatches: (remote, local) => remote.status === STATUS_OF[local],
 
