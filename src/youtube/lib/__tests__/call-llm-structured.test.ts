@@ -88,6 +88,62 @@ describe("callLLMStructured", () => {
         expect(booked()).toBe(2);
     });
 
+    it("books a stream that gave no object beside the call that replaced it, each at the provider's own charge", async () => {
+        const { callLLMStructured } = await import("@genesiscz/utils/ai/core/call");
+        const usage = toLanguageModelUsage({ inputTokens: 1000, outputTokens: 100, totalTokens: 1100 });
+        const charge = (cost: number) => ({ openrouter: { usage: { cost } } });
+        const noObject = () =>
+            new realAi.NoObjectGeneratedError({
+                text: "no JSON here",
+                usage,
+                finishReason: "stop",
+                response: { id: "r", timestamp: new Date(), modelId: "fake-model" },
+            });
+        const failed = (...partials: unknown[]) => {
+            const object = Promise.reject(noObject());
+            object.catch(() => {});
+            return {
+                partialObjectStream: partialsOf(...partials),
+                object,
+                usage: Promise.resolve(usage),
+                providerMetadata: Promise.resolve(charge(0.25)),
+            };
+        };
+        const options = {
+            systemPrompt: "s",
+            userPrompt: "u",
+            schema: z.object({ a: z.string() }),
+            app: "structured-stream-ledger-fixture",
+            providerChoice: fakeProviderChoice,
+            onPartial: () => {},
+        };
+        const from = new Date(Date.now() - 60_000).toISOString();
+        const booked = () => {
+            const to = new Date(Date.now() + 60_000).toISOString();
+            const { events, costUsd } = queryUsage({ from, to, app: options.app }).total;
+            return { events, costUsd };
+        };
+
+        streamObjectMock.mockReturnValueOnce(failed());
+        generateObjectMock.mockResolvedValueOnce({ object: { a: "b" }, usage, providerMetadata: charge(0.5) });
+        expect(await callLLMStructured(options)).toMatchObject({ object: { a: "b" }, costUsd: 0.75 });
+        expect(booked()).toEqual({ events: 2, costUsd: 0.75 });
+
+        streamObjectMock.mockReturnValueOnce({
+            partialObjectStream: partialsOf({ a: "b" }),
+            object: Promise.resolve({ a: "b" }),
+            usage: Promise.resolve(usage),
+            providerMetadata: Promise.resolve(charge(1)),
+        });
+        expect((await callLLMStructured(options)).costUsd).toBe(1);
+        expect(booked()).toEqual({ events: 3, costUsd: 1.75 });
+
+        // After the first chunk nothing replaces the call, and its one row is booked once.
+        streamObjectMock.mockReturnValueOnce(failed({ a: 1 }));
+        await expect(callLLMStructured(options)).rejects.toThrow();
+        expect(booked()).toEqual({ events: 4, costUsd: 2 });
+    });
+
     it("returns the typed object, JSON-stringified content, and usage", async () => {
         const { callLLMStructured } = await import("@genesiscz/utils/ai/core/call");
         const fakeUsage = toLanguageModelUsage({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });

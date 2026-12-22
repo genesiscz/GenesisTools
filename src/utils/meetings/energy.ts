@@ -388,9 +388,11 @@ export function calibrateRange(
 ): ChannelCalibration {
     const from = Math.max(0, Math.floor(range.fromSec * ENERGY_BLOCKS_PER_SEC));
     const to = Math.min(energy.left.length, energy.right.length, Math.ceil(range.toSec * ENERGY_BLOCKS_PER_SEC));
+    // The slice starts on a whole block, so the tags count from that block and not from `fromSec` inside it.
+    const originSec = from / ENERGY_BLOCKS_PER_SEC;
     const inside = segments
         .filter((span) => span.startSec >= range.fromSec && span.endSec <= range.toSec)
-        .map((span) => ({ ...span, startSec: span.startSec - range.fromSec, endSec: span.endSec - range.fromSec }));
+        .map((span) => ({ ...span, startSec: span.startSec - originSec, endSec: span.endSec - originSec }));
     return calibrateChannels(
         {
             left: energy.left.subarray(from, Math.max(from, to)),

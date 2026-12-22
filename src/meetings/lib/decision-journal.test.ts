@@ -2172,6 +2172,25 @@ describe("speaker answers and their project voice prints", () => {
             expect(before.excluded).toContainEqual({ id: mixed!.id, reason: "mixed" });
             expect(readLearningSnapshot({ ...options, policy: "meeting-only" }).view.library.samples).toEqual([]);
             expect(readLearningSnapshot({ ...options, policy: "current" }).view.library.samples).toHaveLength(2);
+            // The same samples as lines a person named by ear: no library policy offers one for a name.
+            const byEar = readVoiceLibrary();
+            byEar.library.samples = byEar.library.samples.map((sample) => ({ ...sample, origin: "assign" }));
+            for (const policy of ["current", "verified"] as const) {
+                const offered = { ...options, policy, view: byEar, asOf: now, journals: [] };
+                expect(learningSnapshot(offered).view.library.samples).toEqual([]);
+            }
+
+            const heard = (tier?: "guess") =>
+                voiceLabeler.meetingPredictionVoices({
+                    record: fx.meeting,
+                    project: fx.project,
+                    scope: "project",
+                    people: ["Alice Example"],
+                    view: byEar,
+                    tier,
+                }).samples;
+            expect(heard()).toEqual([]);
+            expect(heard("guess")).toHaveLength(2);
             expect(readLearningSnapshot({ ...options, proofs: [] }).view.library.samples).toEqual([]);
             expect(readLearningSnapshot({ ...options, model: "other" }).view.library.samples).toEqual([]);
             expect(

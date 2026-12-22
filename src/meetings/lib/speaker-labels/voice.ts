@@ -451,10 +451,13 @@ export function meetingPredictionVoices(options: {
     view?: VoiceLibrarySnapshot;
     /** The name each person stands under among the candidates of a line (`LabelContext.personName`). */
     personName?: (name: string) => string;
+    /** See `predictionPrints`: without it no sample that may only support a guess names anybody. */
+    tier?: Parameters<typeof predictionPrints>[0]["tier"];
 }) {
     const view = options.view ?? readVoiceLibrary();
     const owners = options.people.map((name) => meetingVoiceOwner(options.record, name));
-    const prints = predictionPrints({ project: options.project, scope: options.scope, owners, view });
+    const { project, scope, tier } = options;
+    const prints = predictionPrints({ project, scope, owners, view, tier });
     const directory = groupedOwners(view);
     // A roster address and a seat name of one person are one voice owner, so they are one person of the pass.
     const perOwner = oneNamePerVoiceOwner(options.record, options.people, directory);
@@ -572,6 +575,7 @@ export function voiceLabeler(options: {
                           scope: "all",
                           people: context.attended.map((stay) => stay.person),
                           view: options.guessLibrary,
+                          tier: "guess",
                           personName: context.personName,
                       })
                     : undefined;

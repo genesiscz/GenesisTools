@@ -261,6 +261,26 @@ describe("proposals", () => {
         expect([word.projects.length, word.likely]).toEqual([1, undefined]);
     });
 
+    test("a paired person written another way earns no second reason from the earlier meetings", () => {
+        const config = meetingsConfigSchema.parse({
+            projects: {
+                offers: { match: { people: [{ ...ALICE, pairedBy: [{ kind: "manual", at: "2026-11-01" }] }] } },
+            },
+        });
+        const history = [
+            { id: "old", title: "Kite", project: "offers", labels: [], people: [{ name: "alice novak" }, BOB] },
+        ];
+        const reasons = (people: Pick<Parameters<typeof proposeProjects>[1], "participants" | "recognised">) =>
+            proposeProjects(config, { title: "Untitled", calendars: [], history, ...people }).projects.map((one) => [
+                one.score,
+                ...one.reasons.map((reason) => reason.kind),
+            ]);
+        expect(reasons({ participants: [{ name: "alice novak" }] })).toEqual([[15, "people"]]);
+        expect(reasons({ participants: [], recognised: [{ name: "Novak Alice" }] })).toEqual([[15, "people"]]);
+        // Somebody the project does not list still counts.
+        expect(reasons({ participants: [{ name: "alice novak" }, BOB] })).toEqual([[25, "people", "people-history"]]);
+    });
+
     test("one entry in two calendars merges: the source's people and Apple's calendar name", () => {
         const start = "2026-11-04T14:00:00.000Z";
         const end = "2026-11-04T15:00:00.000Z";

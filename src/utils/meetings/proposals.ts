@@ -265,12 +265,15 @@ function add(scores: Map<string, ProjectProposal>, project: string, points: numb
     scores.set(project, current);
 }
 
-/** The best people match of one project: over each overlapping entry's attendees, then the record's own people. */
+/**
+ * The best people match of one project: over each overlapping entry's attendees, then the record's own people.
+ * `matched` holds the people it counts, with their emails, so a later signal can tell who is counted already.
+ */
 function peopleReason(
     config: MeetingsConfig,
     project: string,
     facts: MeetingFacts
-): Extract<ProposalReason, { kind: "people" }> | undefined {
+): { reason: Extract<ProposalReason, { kind: "people" }>; matched: PersonRef[] } | undefined {
     const list = config.projects[project]?.match?.people ?? [];
 
     if (list.length === 0) {
@@ -282,18 +285,21 @@ function peopleReason(
         { people: facts.participants },
         { people: facts.recognised ?? [], recognised: true },
     ];
-    let best: Extract<ProposalReason, { kind: "people" }> | undefined;
+    let best: ReturnType<typeof peopleReason>;
 
     for (const group of groups) {
         const matched = pairedAmong(list, group.people);
 
-        if (matched.length > (best?.people.length ?? 0)) {
+        if (matched.length > (best?.matched.length ?? 0)) {
             best = {
-                kind: "people",
-                people: matched.map((person) => person.name),
-                of: withoutSelf(group.people).length,
-                ...(group.entry ? { entry: { title: group.entry.title, entryId: group.entry.entryId } } : {}),
-                ...(group.recognised ? { recognised: true } : {}),
+                matched,
+                reason: {
+                    kind: "people",
+                    people: matched.map((person) => person.name),
+                    of: withoutSelf(group.people).length,
+                    ...(group.entry ? { entry: { title: group.entry.title, entryId: group.entry.entryId } } : {}),
+                    ...(group.recognised ? { recognised: true } : {}),
+                },
             };
         }
     }
@@ -305,7 +311,7 @@ function peopleReason(
  * The project each person of this meeting was in most, by the earlier meetings. A person who was in two projects
  * equally often points to neither, and nor does the owner, who is in every meeting.
  */
-function projectsOfPeople(facts: MeetingFacts): Map<string, { people: string[]; meetings: number }> {
+function projectsOfPeople(facts: MeetingFacts): Map<string, { people: PersonRef[]; meetings: number }> {
     const here = [
         ...facts.participants,
         ...(facts.recognised ?? []),
@@ -319,7 +325,7 @@ function projectsOfPeople(facts: MeetingFacts): Map<string, { people: string[]; 
             here.findIndex((other) => samePerson(other, person)) === at
     );
     const rows = facts.history.flatMap(({ project, people: named }) => (project && named ? [{ project, named }] : []));
-    const found = new Map<string, { people: string[]; meetings: number }>();
+    const found = new Map<string, { people: PersonRef[]; meetings: number }>();
     for (const person of people) {
         const counts = new Map<string, number>();
         for (const { project, named } of rows) {
@@ -335,7 +341,7 @@ function projectsOfPeople(facts: MeetingFacts): Map<string, { people: string[]; 
 
         const known = found.get(first[0]) ?? { people: [], meetings: 0 };
         found.set(first[0], {
-            people: [...known.people, person.name],
+            people: [...known.people, person],
             meetings: Math.max(known.meetings, first[1]),
         });
     }
@@ -409,20 +415,21 @@ export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Pr
             add(
                 scores,
                 project,
-                Math.min(REASON_WEIGHT.peopleCap, people.people.length * REASON_WEIGHT.person),
-                people
+                Math.min(REASON_WEIGHT.peopleCap, people.matched.length * REASON_WEIGHT.person),
+                people.reason
             );
         }
 
         const seen = earlierPeople.get(project);
-        const unpaired = seen?.people.filter((name) => !people?.people.includes(name)) ?? [];
+        const unpaired =
+            seen?.people.filter((person) => !people?.matched.some((counted) => samePerson(counted, person))) ?? [];
 
         if (seen && unpaired.length > 0) {
             add(
                 scores,
                 project,
                 Math.min(REASON_WEIGHT.earlierPeopleCap, unpaired.length * REASON_WEIGHT.earlierPerson),
-                { kind: "people-history", people: unpaired, meetings: seen.meetings }
+                { kind: "people-history", people: unpaired.map((person) => person.name), meetings: seen.meetings }
             );
         }
 

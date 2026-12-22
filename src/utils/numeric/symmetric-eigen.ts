@@ -15,7 +15,8 @@ export function symmetricEigen(matrix: ArrayLike<number>, n: number): SymmetricE
         throw new RangeError("A symmetric matrix needs n * n entries");
     }
 
-    const v = Float64Array.from(matrix);
+    const scale = magnitude(matrix);
+    const v = Float64Array.from(matrix, (value) => value / scale);
     const d = new Float64Array(n);
     const e = new Float64Array(n);
     if (n === 0) {
@@ -28,13 +29,26 @@ export function symmetricEigen(matrix: ArrayLike<number>, n: number): SymmetricE
     const values = new Float64Array(n);
     const vectors = new Float64Array(n * n);
     for (const [to, from] of order.entries()) {
-        values[to] = d[from]!;
+        values[to] = d[from]! * scale;
         for (let i = 0; i < n; i++) {
             vectors[i * n + to] = v[i * n + from]!;
         }
     }
 
     return { values, vectors };
+}
+
+/**
+ * The power of two at or under the largest entry. Entries divided by it stay near 1, so no product on the way overflows,
+ * and a power of two costs no digits. 1 for a matrix of zeros or one with an entry that is not finite.
+ */
+function magnitude(matrix: ArrayLike<number>): number {
+    let largest = 0;
+    for (let i = 0; i < matrix.length; i++) {
+        largest = Math.max(largest, Math.abs(matrix[i]!));
+    }
+
+    return largest > 0 && Number.isFinite(largest) ? 2 ** Math.floor(Math.log2(largest)) : 1;
 }
 
 function tridiagonalise(v: Float64Array, d: Float64Array, e: Float64Array, n: number): void {

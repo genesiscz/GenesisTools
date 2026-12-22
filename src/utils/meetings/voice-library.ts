@@ -984,6 +984,13 @@ export function predictionScope(): VoiceScopeSettings["sampleScope"] {
         .speakerLabels.voice.sampleScope;
 }
 
+/**
+ * The samples that never give a name, whatever the settings say: a line a person named by ear (`assign`, the
+ * `assignments` of `meetings.voices.guessFrom`) and a whole voice worked out from answers (`voice`). An enrolment by
+ * hand (`enrol`, the `enrolments` of that key) is not one of them: `voices add --confirmed` saves it to name lines.
+ */
+const GUESS_ONLY: ReadonlySet<Origin> = new Set<Origin>(["assign", "voice"]);
+
 export function predictionPrints(input: {
     /** Without a project only the scope `all` has samples to give. */
     project?: string;
@@ -991,6 +998,11 @@ export function predictionPrints(input: {
     target?: TargetSource;
     owners?: readonly VoiceOwner[];
     view?: VoiceLibrarySnapshot;
+    /**
+     * `strict`, the default: only samples that may give a name. `guess` also takes the ones that may only support a
+     * guess, for a caller whose view holds what `meetings.voices.guessFrom` admits.
+     */
+    tier?: "strict" | "guess";
 }): PredictionPrints {
     if (input.project !== undefined) {
         projectNameSchema.parse(input.project);
@@ -1001,7 +1013,10 @@ export function predictionPrints(input: {
     const directory = groupedOwners(view);
     const eligible = input.owners && new Set(input.owners.map(directory.select));
     const scope = input.scope ?? predictionScope();
-    const samples = oneSamplePerLine(library.samples).filter(
+    // Before one sample is kept per line: a line named by ear must not stand in for the answer about the same line.
+    const usable =
+        input.tier === "guess" ? library.samples : library.samples.filter((sample) => !GUESS_ONLY.has(sample.origin));
+    const samples = oneSamplePerLine(usable).filter(
         (sample) =>
             (scope === "all" || sample.project === input.project) &&
             (!eligible || eligible.has(directory.binding(sample.owner))) &&

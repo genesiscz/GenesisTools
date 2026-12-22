@@ -5,6 +5,7 @@ import { applyDictionary, dictionaryLevelSchema, fuzzyMatches, mergeDictionaries
 import { labelIdentityTable, lineEvidence, SELF } from "./evidence";
 import { importanceOf } from "./importance";
 import { stemOf } from "./languages/cs";
+import { givenNameOf, NameListener, nameGender } from "./languages/cs-names";
 import { formatClock, groupTurns, parseClock, suspectsCallout, transcriptMarkdown } from "./render";
 import { LEAVE_PHRASES, type Presence, presenceSections, speakerStats } from "./speakers";
 import { citesPoint, keyWords, summaryPoints } from "./summary";
@@ -943,6 +944,42 @@ describe("mute state", () => {
             [],
         ]);
         expect(lines[2]?.speakingUnknown).toBe(true);
+    });
+});
+
+describe("given names in a full name", () => {
+    const read = (name: string) => [givenNameOf(name)?.given, nameGender(name)];
+
+    test("a surname that is also a Czech given name is not taken for the given name", () => {
+        for (const surname of ["Martin", "Adam", "Daniel", "David", "Oliver", "Samuel", "Michael", "Peter"]) {
+            expect(read(`Jessica ${surname}`)).toEqual(["Jessica", "unknown"]);
+        }
+
+        // Endings and accents that English and French given names share with Czech surnames.
+        expect(["Derek Martin", "Becky Martin", "José Martin", "Jessica Martin (Guest)"].map(nameGender)).toEqual(
+            Array(4).fill("unknown")
+        );
+        const heard = new NameListener(["Jessica Martin"]);
+        expect(heard.hear("Martin to pošle.")).toEqual([]);
+        expect(heard.hear("Jessica to pošle.")).toHaveLength(1);
+    });
+
+    test("the surname can stand first", () => {
+        for (const surname of ["Novák", "Novak", "Dvořák", "Hájek", "Novotný", "Svoboda"]) {
+            expect(read(`${surname} Jan`)).toEqual(["Jan", "male"]);
+            expect(read(`${surname} Martin`)).toEqual(["Martin", "male"]);
+        }
+
+        expect(read("Example Martin (QT)")).toEqual(["Martin", "male"]);
+        expect(read("Example, Martin")).toEqual(["Martin", "male"]);
+        expect(read("Martin Novák")).toEqual(["Martin", "male"]);
+    });
+
+    test("a woman's surname is read from the words of the name only", () => {
+        expect(["bob@innova.com", "Bob Sova"].map(nameGender)).toEqual(["unknown", "unknown"]);
+        expect(
+            ["Qiu Vzorová", "Qiu Vzorova", "Qiu Nová", "Vzorová-Malá Qiu", "Qiu Vzorová (QT)"].map(nameGender)
+        ).toEqual(Array(5).fill("female"));
     });
 });
 

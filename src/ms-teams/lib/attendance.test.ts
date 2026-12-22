@@ -5,7 +5,13 @@ import { out } from "@genesiscz/utils/logger";
 import { formatAttendanceCandidates } from "@genesiscz/utils/meetings/attendance-candidates";
 import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
-import { buildMeetingAttendance, intervalsFromEvents, observerFromEvents, parseCallEndedMessage } from "./attendance";
+import {
+    buildMeetingAttendance,
+    intervalsFromEvents,
+    meetingCallsNear,
+    observerFromEvents,
+    parseCallEndedMessage,
+} from "./attendance";
 import * as cacheModule from "./cache";
 import * as callLogModule from "./call-log";
 import { parseCallLogFile, parseCallLogMessage } from "./call-log";
@@ -210,6 +216,53 @@ describe("w_kq5d83cz: attendance --at finds a call by its start time", () => {
         expect(answer).toMatchObject([
             { meeting: { id: "chat-one", callId: "call-a" }, attendance: [{ name: "Ada Lovelace" }, { name: "Bob" }] },
         ]);
+    });
+
+    test("a call of 25 hours is found by its end message, and the lookup reads no older message of its chat", () => {
+        const cache = new TeamsCache(":memory:");
+        const day = 24 * 3_600_000;
+        const at = t("10:00:00");
+        const older = Array.from({ length: 30 }, (_, i) => [
+            [
+                `text-${i}`,
+                { id: `text-${i}`, messageType: "Text", originalArrivalTime: at - (i + 1) * day, content: "Hello" },
+            ],
+            [
+                `call-${i}`,
+                {
+                    ...ended({ callId: `old-${i}`, start: "10:00:00", end: "10:30:00", people: [ADA, BOB] }),
+                    originalArrivalTime: at - (i + 1) * day,
+                },
+            ],
+        ]).flat();
+        const long = {
+            ...ended({ callId: CALL, start: "10:00:00", end: "11:00:00", people: [ADA, BOB] }),
+            originalArrivalTime: t("11:00:00") + day,
+        };
+        cache.ingestDump({
+            conversations: [chatOf(THREAD, "Paper Kite")],
+            profiles: [],
+            calls: [],
+            replychains: [{ conversationId: THREAD, messageMap: { ...Object.fromEntries(older), long } }],
+            activity: [],
+        });
+        cache.ingestCallLogEvents([
+            { kind: "thread-link", callId: "old-3", at: at - 4 * day, threadId: THREAD },
+            { kind: "thread-link", callId: CALL, at, threadId: THREAD },
+            { kind: "self-state", callId: CALL, at, state: "Connected" },
+            { kind: "participant-added", callId: CALL, at: at + 60_000, mri: ADA },
+        ]);
+        const read = spyOn(cache, "listMessages");
+        const calls = meetingCallsNear({ cache, liveEvents: [], atMs: at, withinMs: 600_000 });
+        const messages = read.mock.results.flatMap(({ value }) => (Array.isArray(value) ? value : []));
+        const whole = buildMeetingAttendance({ cache, conversation: cache.getConversation(THREAD)!, liveEvents: [] });
+        cache.close();
+
+        expect(calls.map((call) => call.meeting.callId)).toEqual([CALL]);
+        expect(messages.map((message) => message.id)).toEqual([`end-${CALL}`]);
+        expect(calls[0]!.attendance.find((row) => row.id === ADA)).toMatchObject({ joinedAtExact: true });
+        // Without a range every call of the chat is still there.
+        expect(whole).toHaveLength(31);
     });
 
     test("several calls are the candidates answer, nearest first, and none is status none", () => {

@@ -48,6 +48,17 @@ describe("symmetricEigen", () => {
         expect(symmetricEigen([], 0).values).toHaveLength(0);
         expect(() => symmetricEigen([1, 2, 3], 2)).toThrow(RangeError);
     });
+
+    test("keeps finite eigenvalues of entries near the ends of the number range", () => {
+        for (const unit of [1e307, 1e-307]) {
+            const { values, vectors } = symmetricEigen([9 * unit, unit, unit, -9 * unit], 2);
+            expect(values[0]! / unit).toBeCloseTo(-Math.sqrt(82), 9);
+            expect(values[1]! / unit).toBeCloseTo(Math.sqrt(82), 9);
+            expect(Math.hypot(vectors[1]!, vectors[3]!)).toBeCloseTo(1, 12);
+        }
+
+        expect([...symmetricEigen([0, 0, 0, 0], 2).values]).toEqual([0, 0]);
+    });
 });
 
 describe("kMeans and averageLinkage", () => {
@@ -62,6 +73,19 @@ describe("kMeans and averageLinkage", () => {
         expect([...kMeans({ points, count: 7, dimension: 2, clusters: 3 }).labels]).toEqual([...labels]);
         expect(new Set(kMeans({ points, count: 7, dimension: 2, clusters: 20 }).labels).size).toBe(7);
         expect(() => kMeans({ points, count: 0, dimension: 2, clusters: 1 })).toThrow(RangeError);
+    });
+
+    test("k-means refuses a budget that gives no answer, and scores the centres it ends with", () => {
+        const line = { points: Float64Array.of(0, 2), count: 2, dimension: 1, clusters: 1 };
+        for (const bad of [0, -1, 1.5, Number.NaN]) {
+            expect(() => kMeans({ ...line, restarts: bad })).toThrow(RangeError);
+            expect(() => kMeans({ ...line, iterations: bad })).toThrow(RangeError);
+            expect(() => kMeans({ ...line, clusters: bad })).toThrow(RangeError);
+        }
+
+        // One round gives the labels and then moves the centre to 1: each point is 1 away from it.
+        expect(kMeans({ ...line, iterations: 1 }).inertia).toBe(2);
+        expect(kMeans(line).inertia).toBe(2);
     });
 
     test("average linkage joins the nearest clusters until the stop rule holds", () => {
