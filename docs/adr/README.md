@@ -168,6 +168,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0095 | [Suggest reads the ledger of fixed spellings, and one confirmation only proposes](0095-meetings-suggest-reads-the-ledger-of-fixed-spellings.md) | Accepted | 2026-12-22 | A spelling fixed everywhere in one meeting came back wrong in the next one. Suggest proposes it now, and applies it only where a sure term would. |
 | 0096 | [A recording without a project is compared with every saved voice, and it asks which project it looks like](0096-meetings-recording-without-a-project.md) | Accepted | 2026-12-22 | 26 of 96 recordings have no project, and the engine compared no saved voice in them |
 | 0097 | [The voices found in a recording are kept beside it, and a later run listens again only when something changed](0097-meetings-kept-detections.md) | Accepted | 2026-12-22 | Finding the voices was 89 to 97 % of the time of a run, and `finish` and every answer did it again |
+| 0098 | [Lines that an old answer gave to the wrong voice ask one question for each pair of people](0098-meetings-contradicted-answers-ask-once.md) | Accepted | 2026-12-22 | One answer can confirm a wrong name on many lines, and nothing questioned a confirmed line. |
 
 ## Live computer use
 

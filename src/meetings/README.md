@@ -245,6 +245,14 @@ needs 65 % and 30 seconds of speech; under that the voice keeps its number. When
 meeting has no project, only those people compete. The engine job's notes say which of the two ran. These names are
 guesses too, and no sample is added ([ADR 0096](../../docs/adr/0096-meetings-recording-without-a-project.md)).
 
+One old answer can name many lines at once, and some of them can hold another voice. When the voice of such lines has
+another name, one question asks about all of them together ("You gave 12 lines to Alice, and the voice in them is Bob's.
+Who speaks there?"). The name must come from evidence that the answer did not make: a line you named by ear, the samples of
+other meetings with the call and the words, or most of your other answers about the same voice. Another person takes
+exactly these lines, the first person keeps them, and so does a skip. The question comes once for each pair of people in
+a meeting, and Undo restores the lines and their voice samples. It takes one person, never "none of these" or a split.
+The conditions and the counts are in [ADR 0098](../../docs/adr/0098-meetings-contradicted-answers-ask-once.md).
+
 `evidence <meeting> --raw` prints the voices with their state, both witnesses, the rules and the quoted lines (`voices`).
 `transcript --format json` carries each line's `voiceGroup`. REPL: `await meetings.open(id).lines({ withSuggested: true })`
 returns the same `voices`. Turn the words off with `tools meetings models set witness off`. The numbers are in

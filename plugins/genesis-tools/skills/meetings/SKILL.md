@@ -98,6 +98,10 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   answer names every line that holds this voice alone; a line it shares with others follows as a guess at the next
   `suggest`. A voice with too little speech asks nothing. Read the quoted lines before you answer
   such a question yourself, and never answer it from the percentage.
+- A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
+  while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
+  the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
+  <meeting> --item Q3`, or the window. `rows` and `await meetings.open(id).items.rows()` list it like any question.
 - `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
 - `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
   asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
