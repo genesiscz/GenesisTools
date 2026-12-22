@@ -14,6 +14,7 @@ import { DECODE_RATE, noise, writePcm16 } from "../testing/signals";
 import { prepareOwnRecording } from "./after-recording";
 import { measureOwnChannels, readOwnChannels } from "./channels";
 import { ECHO_CELL_SEC, ECHO_RATE, echoShares } from "./echo-path";
+import { withoutEcho } from "./echo-words";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
 import { ownRecordingSource } from "./source";
@@ -324,6 +325,30 @@ describe("speech in clips", () => {
     });
 });
 
+describe("an echo that only the words show", () => {
+    const line = (side: "mic" | "system", startSec: number, endSec: number, text: string) => ({
+        side,
+        startSec,
+        endSec,
+        text,
+    });
+    const call = line("system", 10, 15, "Možná že bychom poslali krátkou zprávu zítra ráno.");
+
+    test("the call's words at the call's time are taken from the microphone, also with a wrong word", () => {
+        const echo = line("mic", 10.3, 14, "Mozna bychom poslali kratkou spravu zitra");
+        expect(withoutEcho([call, echo])).toEqual([call]);
+    });
+
+    test("a repeat after the line, own words over it and a short answer stay", () => {
+        const stay = [
+            line("mic", 15.2, 18, "Možná bychom poslali krátkou zprávu, ano."),
+            line("mic", 11, 14, "Poslali zprávu zítra, jenže včera všechno Danovi nikdo neodpověděl."),
+            line("mic", 12, 13, "Zítra ráno."),
+        ];
+        expect(withoutEcho([call, ...stay])).toEqual([call, ...stay]);
+    });
+});
+
 let stores = 0;
 
 describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
@@ -418,6 +443,18 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(readOwnWords(folder)?.transcript).toHaveLength(3);
     });
 
+    test("an echo that the sound did not show goes away by its words", async () => {
+        const both = (hz: number) => tones(12, [[2, 7, hz, 0.3]]);
+        const { opened } = await recorded({ mic: both(ROOM_HZ), call: both(CALL_HZ) });
+        const write = async () => [{ text: "Pošleme krátkou zprávu zítra.", fromSec: 0, toSec: 4 }];
+        const { transcript } = await transcribeOwnRecording({
+            opened: opened(),
+            listener: new ToneListener(),
+            openWriter: () => ({ write, close: () => undefined }),
+        });
+        expect(transcript.map(({ speaker }) => speaker)).toEqual(["Speaker 2"]);
+    });
+
     test("another source keeps its lines: our words are saved beside them and the record does not change", async () => {
         const { store, id, folder, run } = await recorded({
             mic: mic(),
@@ -471,8 +508,8 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
             record.speakers.labels["Speaker 2"] = "Bob Example";
         });
         const words = readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8");
-        expect((await planOwnWords({ opened: opened() })).refusal).toContain("1 answer stands on them");
-        await expect(run(toneWriter().open)).rejects.toThrow("1 answer stands on them");
+        expect((await planOwnWords({ opened: opened() })).refusal).toContain("already answered");
+        await expect(run(toneWriter().open)).rejects.toThrow("already answered");
         expect(readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8")).toBe(words);
         expect(store.read(id)?.speakers.labels).toEqual({ "Speaker 2": "Bob Example" });
     });

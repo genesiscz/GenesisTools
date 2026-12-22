@@ -779,12 +779,17 @@ tools meetings transcribe last
 
 - Each track is written down alone, and only where somebody speaks. So the side of each line is known: `Speaker 1` is
   the microphone and `Speaker 2` is the call. The engine separates and names the voices after that, as in every meeting.
-- Where the microphone only hears the loudspeakers, it gives no words. The call's own track has them.
+- Where the microphone only hears the loudspeakers, it gives no words. The call's own track has them. The sound shows most
+  of that echo. A microphone line that says the call's words while the call says them is the rest, and it goes too.
 - The words become the lines only when no other source owns them. Else they are kept in `own-transcript.json` for
   comparison, and nothing in the meeting changes.
 - The model is the local default of `tools transcribe` (`onnx-community/whisper-large-v3-turbo`). It needs the `local-hf`
   account (`tools ai config account add --provider local-hf --name local-hf`), and the first run downloads the model. A
   provider that costs money runs only when you name it with `--provider`, and the command asks first.
+- Expect readable Czech with mistakes in names, terms and quick speech. On three recordings, ten minutes each, 35% to 39% of
+  the words differ from what Wispr Flow wrote. Part of that is style: Wispr Flow writes `nějaký` where a person says
+  `nějakej`. An hour of a meeting took 23 to 61 minutes on an M4 Max that
+  was busy with other work (2026-12-22).
 - A run that stopped goes on where it was: the finished pieces are in `evidence/own-words.json`.
 - Lines with an answer, a name or a comment on them are never replaced by a new run.
 - The two tracks are also saved as one file in `audio/` (`two-channels-*.ogg`), because the voice comparison reads that

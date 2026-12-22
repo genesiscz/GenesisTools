@@ -20,6 +20,7 @@ import type { SoundPiece, SoundTrack } from "../sound";
 import { recordSourceAudio } from "../source-audio";
 import { sourceRefOf } from "../sources";
 import { measureOwnChannels, type OwnChannels, readOwnChannels } from "./channels";
+import { withoutEcho } from "./echo-words";
 import { OWN_TRANSCRIPT_FILE } from "./files";
 import { type Listener, SPEECH_RATE } from "./listen";
 import { recorderTracksOf } from "./recorder-tracks";
@@ -201,26 +202,27 @@ function saveClips(folder: string, clips: Record<string, Said[]>): void {
     atomicWriteFileSync(join(folder, CLIPS_FILE), SafeJSON.stringify({ version: 1, clips }));
 }
 
-function linesOf(clip: Clip, key: string, said: readonly Said[]): Array<z.infer<typeof entrySchema>> {
+function linesOf(clip: Clip, key: string, said: readonly Said[]) {
     return said
         .filter(({ text }) => /[\p{L}\p{N}]/u.test(text))
-        .map(({ text, fromSec }, index) => ({
+        .map(({ text, fromSec, toSec }, index) => ({
             // The id names the sound and the model, so a voice that was saved for a line never reads as another line's.
             id: `own-${key.slice(0, 16)}-${index + 1}`,
             startSec: Math.round(toTranscript(clip, fromSec) * 100) / 100,
-            ...LABELS[clip.side],
+            endSec: toTranscript(clip, toSec),
+            side: clip.side,
             text,
         }));
 }
 
-/** What a person decided or wrote on the lines of the record. The lines must stay as they are for it. */
-function answersOn(record: MeetingRecord, folder: string): number {
+/** Whether somebody decided or wrote something on the lines of the record. The lines must stay as they are for it. */
+function hasAnswers(record: MeetingRecord, folder: string): boolean {
     const comments = join(folder, COMMENTS_FILE);
     return (
-        record.items.filter((item) => item.status !== "suggested").length +
-        (record.speakers.assignments?.length ?? 0) +
-        Object.keys(record.speakers.labels).length +
-        (existsSync(comments) ? new MeetingComments(comments).list().length : 0)
+        record.items.some((item) => item.status !== "suggested") ||
+        (record.speakers.assignments?.length ?? 0) > 0 ||
+        Object.keys(record.speakers.labels).length > 0 ||
+        (existsSync(comments) && new MeetingComments(comments).list().length > 0)
     );
 }
 
@@ -235,9 +237,8 @@ function refusalOf(record: MeetingRecord, folder: string, tracks: readonly Sound
         return `${record.id} has no sound of our own recorder.`;
     }
 
-    const answers = sourceRefOf(record)?.sourceId === "recorder" ? answersOn(record, folder) : 0;
-    return answers > 0
-        ? `The lines of ${record.id} come from our own recording, and ${answers} ${answers === 1 ? "answer stands" : "answers and comments stand"} on them. New words would move the lines, so they stay.`
+    return sourceRefOf(record)?.sourceId === "recorder" && hasAnswers(record, folder)
+        ? `Somebody already answered or commented on the lines of ${record.id}, and new words would move them. So they stay.`
         : undefined;
 }
 
@@ -392,7 +393,7 @@ async function writeDown(
     const writer = lazy(() =>
         (options.openWriter ?? openModelWriter)({ provider, model, language, ...(signal ? { signal } : {}) })
     );
-    const lines: Array<z.infer<typeof entrySchema>> = [];
+    const lines: ReturnType<typeof linesOf> = [];
     let doneSec = 0;
     let readSec = 0;
 
@@ -419,9 +420,19 @@ async function writeDown(
     }
 
     const madeAt = new Date().toISOString();
-    const transcript = lines.sort((a, b) => a.startSec - b.startSec || a.speakerId - b.speakerId);
+    const transcript = withoutEcho(lines)
+        .map(({ id, startSec, side, text }) => ({ id, startSec, ...LABELS[side], text }))
+        .sort((a, b) => a.startSec - b.startSec || a.speakerId - b.speakerId);
     log.info(
-        { meeting: record.id, provider, model, lines: lines.length, totalSec, readSec },
+        {
+            meeting: record.id,
+            provider,
+            model,
+            lines: transcript.length,
+            echo: lines.length - transcript.length,
+            totalSec,
+            readSec,
+        },
         "own recording written down"
     );
 

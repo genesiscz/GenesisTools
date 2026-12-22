@@ -121,13 +121,13 @@ async function transcribe(ref: string, opts: TranscribeOptions): Promise<void> {
                 return;
             }
 
-            for (const row of planRows(plan)) {
-                ui.info(row);
-            }
-
             if (plan.refusal) {
                 fail(plan.refusal);
                 return;
+            }
+
+            for (const row of planRows(plan)) {
+                ui.info(row);
             }
 
             if (opts.dryRun || !(await agreed(plan, opts))) {
