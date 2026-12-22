@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { rollback } from "../backup-and-rollback";
 import { FableReplaceError } from "../internal";
 import { run } from "../sweep-many-files";
 import type { FileEdit, RunReport } from "../types";
@@ -146,6 +147,49 @@ describe("check: fast", () => {
             'import { one, two } from "../numbers";\n\nexport const keep = 0;\nexport const sum = one + two;\n'
         );
     });
+});
+
+describe("the checks and what the edit asked for", () => {
+    test("a check that would break a condition of the edit is left out, and its notes with it", async () => {
+        put("numbers.ts", "export const one = 1;\n");
+        put("use.ts", "export const keep = 0;\n");
+        const report = await sweep([
+            { file: "use.ts", ops: [{ find: "keep = 0", replace: "keep = one" }], absentAfter: ["import"] },
+        ]);
+
+        expect(report.ok).toBe(true);
+        expect(read("use.ts")).toBe("export const keep = one;\n");
+        expect(report.changes).toEqual([]);
+        expect(report.warnings?.join()).toContain("was left out");
+    });
+
+    test("a renamed module runs the test that still imports the old path", async () => {
+        put("package.json", '{"packageManager":"bun@1.0.0","scripts":{"test":"bun test"}}\n');
+        put("a.ts", "export const a = 1;\n");
+        put(
+            "user.test.ts",
+            'import { expect, test } from "bun:test";\nimport { a } from "./a";\ntest("a", () => expect(a).toBe(1));\n'
+        );
+        const report = await refusedReport([{ file: "a.ts", renameTo: "b.ts" }], { check: "full" });
+
+        expect(report.checks?.tests.files).toEqual(["user.test.ts"]);
+        expect(report.checks?.tests.failed.length).toBeGreaterThan(0);
+    }, 60_000);
+
+    test("the undo keeps an edit made to a swept file while the linked tests ran", async () => {
+        put("package.json", '{"packageManager":"bun@1.0.0","scripts":{"test":"bun test"}}\n');
+        put("a.ts", "export const a = 1;\n");
+        put(
+            "a.test.ts",
+            'import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("w", () => writeFileSync(`${import.meta.dir}/a.ts`, "by hand\\n"));\n'
+        );
+        const backupDir = path.join(dir, "backup");
+        await sweep([{ file: "a.ts", ops: [{ find: "a = 1", replace: "a = 2" }] }], { check: "full", backupDir });
+        const undo = rollback({ backupDir });
+
+        expect(undo.drifted).toEqual([path.join(dir, "a.ts")]);
+        expect(read("a.ts")).toBe("by hand\n");
+    }, 60_000);
 });
 
 describe("one op", () => {

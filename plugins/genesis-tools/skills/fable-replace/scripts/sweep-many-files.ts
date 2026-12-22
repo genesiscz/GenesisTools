@@ -456,6 +456,31 @@ const loaderFor = (file: string): "ts" | "tsx" | "js" | "jsx" | null => {
     return match[2] === "x" ? "tsx" : "ts";
 };
 
+/** The post-conditions of an edit that `after` does not meet; empty when it meets them all. */
+const unmetConditions = ({ edit, after, hunks }: { edit: FileEdit; after: string; hunks: Hunk[] }): string[] => {
+    const unmet: string[] = [];
+    for (const expected of edit.expectAfter ?? []) {
+        if (!after.includes(expected)) {
+            unmet.push(`expectAfter not satisfied: "${preview(expected)}"`);
+        }
+    }
+
+    for (const absent of edit.absentAfter ?? []) {
+        if (after.includes(absent)) {
+            unmet.push(`absentAfter violated, still present: "${preview(absent)}"`);
+        }
+    }
+
+    for (const text of edit.absentInChange ?? []) {
+        const line = changedLineHolding(hunks, after, text);
+        if (line !== null) {
+            unmet.push(`absentInChange violated at line ${line}, a line the ops added or changed: "${preview(text)}"`);
+        }
+    }
+
+    return unmet;
+};
+
 /**
  * Did the ops turn parseable source into unparseable source? A post-condition is a
  * substring test and cannot see structure, so a dropped brace passes `expectAfter`
@@ -1005,24 +1030,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             fileResult.changedLines = changedLinesOf(hunks);
         }
 
-        for (const expected of edit.expectAfter ?? []) {
-            if (!after.includes(expected)) {
-                fileResult.postConditionFailures.push(`expectAfter not satisfied: "${preview(expected)}"`);
-            }
-        }
-        for (const absent of edit.absentAfter ?? []) {
-            if (after.includes(absent)) {
-                fileResult.postConditionFailures.push(`absentAfter violated, still present: "${preview(absent)}"`);
-            }
-        }
-        for (const text of edit.absentInChange ?? []) {
-            const line = changedLineHolding(hunks, after, text);
-            if (line !== null) {
-                fileResult.postConditionFailures.push(
-                    `absentInChange violated at line ${line}, a line the ops added or changed: "${preview(text)}"`
-                );
-            }
-        }
+        fileResult.postConditionFailures.push(...unmetConditions({ edit, after, hunks }));
         if (opts.syntaxCheck !== false) {
             // A created file has no "before" on disk: its baseline is the empty file, or the
             // check would compare the new content against itself and never run. A rename is
@@ -1080,6 +1088,8 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             plan?.result.postConditionFailures.push(refusal.text);
         }
 
+        /** Files whose checked content was dropped, so the notes about it say nothing true. */
+        const dropped = new Set<string>();
         for (const [abs, content] of checked.contents) {
             const plan = byTarget.get(abs);
             if (plan === undefined || plan.after === null) {
@@ -1088,20 +1098,23 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
 
             // The checks work on the caller's text; one that breaks it is dropped, and the caller's text lands.
             const broke = opts.syntaxCheck === false ? null : brokeSyntax(abs, plan.after, content);
-            if (broke !== null) {
-                warn(
-                    `${plan.edit.file}: the import or format check gave content that does not parse, so it was left out: ${broke}`
-                );
+            const hunks = diffHunks(plan.before ?? "", content);
+            // The conditions of the edit speak about what lands, so a check may not undo one.
+            const unmet = broke === null ? unmetConditions({ edit: plan.edit, after: content, hunks }) : [];
+            if (broke !== null || unmet.length > 0) {
+                const why = broke === null ? unmet[0] : `content that does not parse: ${broke}`;
+                dropped.add(plan.edit.renameTo ?? plan.edit.file);
+                warn(`${plan.edit.file}: the import or format check was left out, it gave ${why}`);
                 continue;
             }
 
             plan.after = content;
-            plan.hunks = diffHunks(plan.before ?? "", content);
+            plan.hunks = hunks;
             plan.result.diffStat = diffStatOf(plan.hunks);
             plan.result.changedLines = changedLinesOf(plan.hunks);
         }
 
-        changes.push(...checked.changes);
+        changes.push(...checked.changes.filter((note) => !dropped.has(note.file)));
         for (const note of checked.warnings) {
             warn(noteText(note));
         }
@@ -1444,9 +1457,13 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
 
         if (opts.check === "full" && written.length > 0 && !failed) {
-            checks = await afterWriteChecks({ cwd, written: writtenPaths.map(resolve) });
-            // The test runner may have written files too (a snapshot): the undo compares with what is there now.
-            recordHashesOrBail();
+            // The old path of a rename counts too: a test that still imports it is the one that breaks.
+            const renamedFrom = writable.flatMap(({ abs, edit }) =>
+                edit.renameTo !== undefined && resolve(edit.renameTo) !== abs ? [abs] : []
+            );
+            // No new hashes after the checks: a swept file that changes while they run is someone's edit, and the undo
+            // must keep it. A test that rewrites a swept file is reported as changed too.
+            checks = await afterWriteChecks({ cwd, written: [...writtenPaths.map(resolve), ...renamedFrom] });
             for (const { file, line, code, text } of checks.typeErrors) {
                 console.error(paint(COLORS.miss, `  TYPE ${file}:${line}: ${code} ${text}`));
             }
