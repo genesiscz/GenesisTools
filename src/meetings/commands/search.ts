@@ -38,8 +38,13 @@ function print(result: MeetingSearchResult): void {
     }
 
     const more = result.total > result.hits.length ? `, the newest ${result.hits.length} shown (--limit for more)` : "";
-    const copies = result.skippedCopies ? `; ${result.skippedCopies} copies left out (--copies)` : "";
-    ui.dim(`${result.total} lines in ${result.searched} meetings searched${more}${copies}`);
+    const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+    const copies = result.skippedCopies
+        ? `; ${counted(result.skippedCopies, "copy", "copies")} left out (--copies)`
+        : "";
+    ui.dim(
+        `${counted(result.total, "line", "lines")} in ${counted(result.searched, "meeting", "meetings")} searched${more}${copies}`
+    );
 
     for (const { meeting: id, reason } of result.unreadable) {
         ui.warn(`${id} was not searched: ${reason}`);
