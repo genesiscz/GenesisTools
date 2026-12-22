@@ -436,7 +436,9 @@ Pass an AbortSignal as the last argument to cancel a live operation.
 - `get_menu({app, query?, top_menu?, limit?})`: top-level menu-bar items, or one exact `top_menu` subtree, with
   separately scoped menu refs in a 30-second menu snapshot. `limit` defaults to 200.
 - `find({app, query, role?, limit?, window_id?})`: local search over the full retained observation; no AI and no
-  native call. `limit` defaults to 30.
+  native call. `limit` defaults to 30. A list or table with more than 40 rows is observed by its visible rows only.
+  Then the result has `notSearched`, which names the list and the number of missing rows. Scroll the list, or observe
+  again with `query`, which walks every row.
 - `get_elements({app, offset?, limit?, text_limit?})`: pages through retained rows without another native call.
 - `read_image(app)`: the last screenshot's PNG bytes (REPL and Bun only). Pass them to `show()` to see the image.
 - `close_session({app?})`: discards cached state for one app or all apps, without quitting anything.
