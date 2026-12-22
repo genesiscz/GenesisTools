@@ -240,6 +240,13 @@ const usedAsValue = (tools: Tools, text: string, file: string, name: string): bo
     return tools.reader.uses(`namespace __fableReplace {\ntype ${name} = 0;\n${body}\n}`, file)(name);
 };
 
+/** The first line that uses `name` outside its comments and imports, 1-based. */
+const lineUsing = (text: string, name: string): number => {
+    const word = new RegExp(identifierPattern(name), "u");
+    const lines = text.split(/\r?\n/);
+    return lines.findIndex((line) => !/^\s*(\/\/|\/?\*|import\b)/.test(line) && word.test(line)) + 1 || 1;
+};
+
 const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
     const { after, abs } = file;
     const before = file.before ?? "";
@@ -262,7 +269,10 @@ const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
     // A CommonJS script takes no `import` line.
     const commonJs =
         /\.jsx?$/i.test(abs) && statements.length === 0 && /\brequire\s*\(|\bmodule\.exports\b/.test(after);
+    const oldParses = file.before !== null && parseProblem(abs, before) === null;
     const missing = new Map<string, Missing>();
+    const isTypeOnly = (name: string): boolean =>
+        /\.(?:[mc]?ts|tsx)$/i.test(abs) && !usedAsValue(tools, after, abs, name);
     for (const added of commonJs ? [] : addedLines(before, after)) {
         for (const [name] of added.text.matchAll(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) {
             if (missing.has(name) || NOT_NAMES.has(name) || boundAfter.all.has(name) || !usesAfter(name)) {
@@ -279,14 +289,19 @@ const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
                 continue;
             }
 
-            const typeOnly = /\.(?:[mc]?ts|tsx)$/i.test(abs) && !usedAsValue(tools, after, abs, name);
-            missing.set(name, { name, line: added.line, typeOnly });
+            missing.set(name, { name, line: added.line, typeOnly: isTypeOnly(name) });
+        }
+    }
+
+    // A name whose import this run removed while the file still uses it: no added line has to name it.
+    for (const name of commonJs || !oldParses ? [] : boundBefore.imported) {
+        if (!missing.has(name) && !boundAfter.all.has(name) && usesAfter(name) && !isGlobal(name)) {
+            missing.set(name, { name, line: lineUsing(after, name), typeOnly: isTypeOnly(name) });
         }
     }
 
     const unused = new Set<string>();
     const upgraded = new Set<string>();
-    const oldParses = file.before !== null && parseProblem(abs, before) === null;
     if (file.before !== null && !oldParses && statements.length > 0) {
         tools.warnings.push({
             file: file.file,
@@ -352,7 +367,12 @@ const neighbours = (tools: Tools, dir: string, near: string[] = []): string[] =>
     return [...new Set([...onDisk, ...planned, ...near])].filter((abs) => CODE_FILE.test(abs));
 };
 
-/** The files that can know one of `names`, or the reason why the repository could not be searched. */
+/** What is searched without the repository: the folder, the files of this run and `near`. */
+const closeBy = (tools: Tools, dir: string, near: string[]): string[] => [
+    ...new Set([...neighbours(tools, dir, near), ...[...tools.planned.keys()].filter((abs) => CODE_FILE.test(abs))]),
+];
+
+/** The files that can know one of `names`; `failed` says why the repository itself could not be searched. */
 const searchFiles = (
     tools: Tools,
     {
@@ -362,9 +382,9 @@ const searchFiles = (
         names,
         near,
     }: { root: string | null; dir: string; asked: string; names: string[]; near: string[] }
-): string[] | { failed: string } => {
+): { files: string[]; failed?: string } => {
     if (root === null) {
-        return neighbours(tools, dir, near);
+        return { files: closeBy(tools, dir, near) };
     }
 
     const result = spawnSync(
@@ -391,18 +411,18 @@ const searchFiles = (
     );
     if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
         tools.warnings.push({ file: asked, text: "git was not found: only the same folder was searched for imports" });
-        return neighbours(tools, dir, near);
+        return { files: closeBy(tools, dir, near) };
     }
 
     // 1 is "no line matched".
     if (result.status !== 0 && result.status !== 1) {
         const reason = result.error?.message ?? result.stderr.trim().split("\n")[0];
-        return { failed: `git grep: ${reason || "no exit code"}` };
+        return { files: closeBy(tools, dir, near), failed: `git grep: ${reason || "no exit code"}` };
     }
 
     const listed = result.stdout.split("\0").filter((name) => name.length > 0);
     const planned = [...tools.planned.keys()].filter((abs) => abs.startsWith(`${root}${sep}`) && CODE_FILE.test(abs));
-    return [...new Set([...listed.map((name) => join(root, name)), ...planned])];
+    return { files: [...new Set([...listed.map((name) => join(root, name)), ...planned])] };
 };
 
 const moduleOf = (tools: Tools, from: string, specifier: string): { module: string; abs: string | null } | null => {
@@ -843,7 +863,12 @@ const newStatements = (
 ): { specifier: string; text: string }[] => {
     const groups = new Map<string, Addition[]>();
     for (const addition of additions) {
-        const key = addition.kind === "namespace" ? `*${addition.name}` : addition.module;
+        let key = addition.kind === "namespace" ? `*${addition.name}` : addition.module;
+        // One import clause holds one default binding: a second one needs a statement of its own.
+        if (addition.kind === "default" && groups.get(key)?.some((other) => other.kind === "default")) {
+            key = `${key}\0${addition.name}`;
+        }
+
         groups.set(key, [...(groups.get(key) ?? []), addition]);
     }
 
@@ -1113,41 +1138,32 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
         places.set(key, place);
     }
 
-    type Known =
-        | { failed: string }
-        | {
-              /** The files that name one of the names, or null when only a folder was searched. */
-              files: string[] | null;
-              importers: Map<string, (Source & { from: string })[]>;
-              exporters: Map<string, Source[]>;
-          };
+    interface Known {
+        /** The files that name one of the names, or null when the repository was not searched. */
+        files: string[] | null;
+        failed?: string;
+        importers: Map<string, (Source & { from: string })[]>;
+        exporters: Map<string, Source[]>;
+    }
     const knowledge = new Map(
         [...places].map(([key, place]): [string, Known] => {
             const names = [...place.names];
-            const files = searchFiles(tools, { ...place, names });
-            if (!Array.isArray(files)) {
-                return [key, files];
-            }
-
+            const { files, failed } = searchFiles(tools, { ...place, names });
             const importers = importersOf(tools, files, names);
             const unimported = names.filter((name) => !importers.has(name));
             const exporters = exportersOf(tools, files, unimported);
-            return [key, { files: place.root === null ? null : files, importers, exporters }];
+            const whole = place.root !== null && failed === undefined;
+            return [key, { files: whole ? files : null, failed, importers, exporters }];
         })
     );
 
     for (const analysis of analyses) {
         const known = analysis.missing.length === 0 ? undefined : knowledge.get(placeOf(analysis).key);
         const additions: Addition[] = [];
-        if (known !== undefined && "failed" in known) {
-            const names = analysis.missing.map((missing) => missing.name).join(", ");
-            result.warnings.push({
-                file: analysis.file.file,
-                line: analysis.missing[0].line,
-                text: `${names} not imported: the repository was not searched (${known.failed})`,
-            });
-        } else if (known !== undefined) {
+        if (known !== undefined) {
+            const unsearched: Missing[] = [];
             for (const missing of analysis.missing) {
+                const warned = result.warnings.length;
                 const addition = chooseSource(
                     tools,
                     analysis,
@@ -1157,6 +1173,11 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
                 );
                 if (addition !== null) {
                     additions.push(addition);
+                } else if (known.failed !== undefined) {
+                    // A name that got its own warning above is told already.
+                    if (result.warnings.length === warned) {
+                        unsearched.push(missing);
+                    }
                 } else if (
                     known.files !== null &&
                     !known.files.some(
@@ -1170,6 +1191,15 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
                         text: `${missing.name} is not declared or imported, and no other file of the repository has it`,
                     });
                 }
+            }
+
+            if (unsearched.length > 0) {
+                const names = unsearched.map((missing) => missing.name).join(", ");
+                result.warnings.push({
+                    file: analysis.file.file,
+                    line: unsearched[0].line,
+                    text: `${names} not imported: the repository was not searched (${known.failed}), only the same folder, the files of this run and the modules this file imports`,
+                });
             }
         }
 

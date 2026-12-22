@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { fixImports } from "./imports";
 import type { CheckInput } from "./types";
 
@@ -310,6 +311,41 @@ describe("adding an import", () => {
     });
 });
 
+describe("an import the edit removed", () => {
+    const FILES = {
+        "lib.ts": "export const a = 1;\nexport const b = 2;\n",
+        "u.ts": 'import { a, b } from "./lib";\n\nexport const x = a + b;\n',
+    };
+
+    test("comes back while the file still uses the name", async () => {
+        const result = await run(repo(FILES), "u.ts", 'import { b } from "./lib";\n\nexport const x = a + b;\n');
+
+        expect(result.content).toBe(FILES["u.ts"]);
+    });
+
+    test("is told when nothing exports the name any more", async () => {
+        const root = repo({ ...FILES, "lib.ts": "export const b = 2;\n" });
+        const result = await run(root, "u.ts", 'import { b } from "./lib";\n\nexport const x = a + b;\n');
+
+        expect(result.size).toBe(0);
+        expect(result.warnings.join()).toContain("a is not declared or imported");
+        expect(result.lines).toEqual([]);
+    });
+});
+
+test("two defaults of one module each get their own statement", async () => {
+    const root = repo({
+        "one.ts": 'import First from "@acme/widgets";\nFirst();\n',
+        "two.ts": 'import Second from "@acme/widgets";\nSecond();\n',
+        "u.ts": "1;\n",
+    });
+    const result = await run(root, "u.ts", "First();\nSecond();\n");
+
+    expect(result.content).toContain('import First from "@acme/widgets";');
+    expect(result.content).toContain('import Second from "@acme/widgets";');
+    expect(result.warnings).toEqual([]);
+});
+
 describe("removing an import", () => {
     const LIB = { "lib.ts": "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n" };
 
@@ -420,11 +456,24 @@ describe("when something is unknown", () => {
     });
 
     test("says so when the repository search fails", async () => {
-        const root = folder({ "lib.ts": "export const a = 1;\n", "u.ts": "1;\n", ".git": "gitdir: /nowhere-at-all\n" });
+        const root = folder({ "far/lib.ts": "export const a = 1;\n", "u.ts": "1;\n", ".git": "gitdir: /nowhere\n" });
         const result = await run(root, "u.ts", "export const x = a;\n");
 
         expect(result.size).toBe(0);
+        expect(result.warnings).toHaveLength(1);
         expect(result.warnings[0]).toContain("not searched");
+    });
+
+    test("still takes a name from the folder and from the files of the run when the search fails", async () => {
+        const root = folder({ "lib.ts": "export const a = 1;\n", "u.ts": "1;\n", ".git": "gitdir: /nowhere\n" });
+        const made = join(root, "far", "made.ts");
+        const input = plan(root, "u.ts", "export const x = a + b;\n");
+        input.files.push({ file: "far/made.ts", abs: made, before: null, after: "export const b = 2;\n" });
+        const result = await fixImports(input);
+
+        expect(result.contents.get(join(root, "u.ts"))).toContain('import { b } from "./far/made";');
+        expect(result.contents.get(join(root, "u.ts"))).toContain('import { a } from "./lib";');
+        expect(result.warnings).toEqual([]);
     });
 
     test("says so when no compiler is found, and changes nothing", () => {
@@ -458,16 +507,12 @@ console.log(JSON.stringify([r.contents.size, r.warnings.map((w) => w.text)]));`;
 
     test("looks only at neighbours when there is no git binary", async () => {
         const root = repo({ "dir/lib.ts": "export const near = 1;\n", "dir/u.ts": "1;\n" });
-        const path = process.env.PATH;
-        process.env.PATH = join(root, "empty-bin");
-        try {
+        await env.testing.withOverrides({ PATH: join(root, "empty-bin") }, async () => {
             const result = await run(root, "dir/u.ts", "export const x = near;\n");
 
             expect(result.content).toContain('import { near } from "./lib";');
             expect(result.warnings[0]).toContain("git was not found");
-        } finally {
-            process.env.PATH = path;
-        }
+        });
     });
 });
 
@@ -483,8 +528,7 @@ describe("what it leaves alone", () => {
         const file = join(import.meta.dir, "..", "move-imports-ts.ts");
         const before = readFileSync(file, "utf8");
         const trace = join(folder({}), "git-trace.log");
-        process.env.GIT_TRACE = trace;
-        try {
+        await env.testing.withOverrides({ GIT_TRACE: trace }, async () => {
             const result = await fixImports({
                 cwd: import.meta.dir,
                 files: [
@@ -499,9 +543,7 @@ describe("what it leaves alone", () => {
 
             expect(result.contents.size).toBe(0);
             expect(existsSync(trace)).toBe(false);
-        } finally {
-            delete process.env.GIT_TRACE;
-        }
+        });
     });
 });
 
