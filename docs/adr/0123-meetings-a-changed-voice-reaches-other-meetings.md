@@ -131,8 +131,10 @@ hundreds of lines without a name. The gain of one more sample is small once the 
   them changed a name, because the lines read that name from other evidence. The comparison with the lines is from there.
 - The look places a voice on the lines by the time of its own recording. In a meeting joined from several recordings the
   later ones have another start, so there the look can ask for a run that changes nothing, or miss one.
-- The look does not know the rule for the owner's own microphone, which hears whether a voice there is the owner's. So a new
-  sample of the owner can ask for a run that changes nothing.
+- The look knows two rules that name the owner without the library (added 2026-12-22, before that a new sample of the owner
+  could ask for a run that changed nothing). A label of the source, or the channel, that names a person of the meeting
+  counts as the name that the line shows, and it stays when the library names nobody. At a microphone that no seat
+  describes only the voice nearest to the owner's samples is the owner's.
 - When only one channel of a recording is kept, the run writes nothing and says that the voices are not saved.
 - Somebody with three or more answers in a meeting can have a second voice there (a phone, a cold). The engine names that
   one from the answers too when it is close to them, so the look does not count it. It can miss a second voice that is not.

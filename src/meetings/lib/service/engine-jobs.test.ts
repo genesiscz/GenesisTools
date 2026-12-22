@@ -1799,6 +1799,67 @@ describe("a changed voice", () => {
             expect((await look(both)).runs).toEqual([alice, plain].sort());
         });
 
+        test("a sample of the owner starts no run where the source or the microphone names the owner already", async () => {
+            const { store, create, teach, config } = await library();
+            const owner = { participants: [{ name: "Alice Example", from: ["fixture"], self: true }] };
+            const free = { people: [], items: [], ...owner };
+            // The source writes the owner's name on the owner's lines.
+            const labelled = await create("Labelled", free);
+            // Two voices of the microphone are near the owner's samples, and only the nearest one can be the owner's.
+            const two = await create("Two voices", {
+                ...free,
+                items: [0, 10, 20, 30, 40].map((sec, n) => ({
+                    ...guessed,
+                    id: `i${n + 1}`,
+                    fromSec: sec,
+                    toSec: sec,
+                    speaker: "Alice Example",
+                    confidence: 0.95,
+                    rules: ["voice-embedding", "E1"],
+                })),
+            });
+            const unknown = await create("Nobody knows yet", free);
+            // Far from the saved voice of Bob.
+            const own = [0, 0, 1, 0];
+            const [kept] = voice(own);
+            const near = {
+                ...kept!,
+                voices: [...kept!.voices, { group: "1", vector: [0, 0.31, 0.95, 0], seconds: 60 }],
+                turns: [...kept!.turns, { group: "1", fromSec: 100, toSec: 160 }],
+            };
+            const heard = new Map([
+                [labelled, [kept!]],
+                [two, [near]],
+                [unknown, [kept!]],
+            ]);
+            const look = async (known: UsableRow[]) => {
+                const plan = await planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: {} },
+                    known,
+                    heard: async ({ id }) => heard.get(id) ?? [],
+                    source: async ({ id }) => {
+                        const speaker = id === labelled ? "Alice Example" : "Room";
+                        const lines = [0, 10, 20, 30, 40, 100, 110, 120, 130];
+                        return {
+                            participants: [],
+                            transcript: lines
+                                .slice(0, id === two ? 9 : 5)
+                                .map((startSec) => ({ speaker, startSec, text: "Fine." })),
+                        };
+                    },
+                });
+                return { usable: plan.usable, runs: plan.meetings.map((row) => row.meeting) };
+            };
+            const sample = teach(own);
+            const { usable, runs } = await look([]);
+            expect(runs).toEqual([unknown]);
+            // The names of the source and of the microphone also outlive the sample.
+            correctVoiceSample({ kind: "reject", id: sample!, reason: "wrong-person" });
+            expect((await look(usable)).runs).toEqual([]);
+        });
+
         test("a meeting that lost its guesses to a correction runs, also when no name would change", async () => {
             const { store, create, config } = await library();
             const lines = [{ ...guessed, status: "confirmed", speaker: "Cyril Example" }];

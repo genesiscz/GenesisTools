@@ -14,9 +14,10 @@ import {
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { KeptDetections, type KeptVoices } from "../engine/diarization/KeptDetections";
-import { automated } from "../engine/evidence/ProposalReconciler";
+import { automated, VOICE_RULES } from "../engine/evidence/ProposalReconciler";
 import { groupAnchors } from "../engine/identity/GroupAnchors";
 import { SURE_CONFIDENCE } from "../engine/identity/GroupNaming";
 import { nameGroupsByLibrary, openList } from "../engine/identity/LibraryNames";
@@ -74,7 +75,8 @@ interface SourceLines {
 interface OpenLine {
     fromSec: number;
     toSec: number;
-    now?: Named;
+    /** `held`: the source's label or the channel gives the name too, so it stays when the library gives none. */
+    now?: Named & { held: boolean };
 }
 
 /** A voice with fewer lines to name than this is not worth a run, which decodes the whole sound. */
@@ -192,16 +194,25 @@ function guessedPeople(record: MeetingRecord): string[] {
     );
 }
 
+/**
+ * The owner of a microphone that no seat describes. There a run compares its voices with the owner's samples first: the
+ * nearest one is the owner, and no other voice takes that name (`SharedMicrophone`).
+ */
+function microphoneOwner({ seats, participants }: MeetingRecord): string | undefined {
+    const seated = seats?.room.length || seats?.microphones?.length;
+    return seated ? undefined : participants.find((person) => person.self)?.name;
+}
+
 /** The person of each kept voice and whether the name would show plain. Neither changes: a run changes no name. */
 function namesOf(
     recordings: readonly KeptVoices[],
-    options: { view: VoiceLibrarySnapshot; listed: readonly string[] | undefined }
+    options: { view: VoiceLibrarySnapshot; listed: readonly string[] | undefined; owner: string | undefined }
 ): Map<string, Named> {
-    const { view, listed } = options;
+    const { view, listed, owner } = options;
     const { model } = view.library;
     return new Map(
-        recordings.flatMap(({ encoder, voices }, recording) =>
-            nameGroupsByLibrary({
+        recordings.flatMap(({ encoder, voices }, recording) => {
+            const names = nameGroupsByLibrary({
                 groups: voices
                     .filter(({ seconds }) => seconds >= openList.minSeconds)
                     .map((voice) => ({
@@ -212,10 +223,16 @@ function namesOf(
                 view,
                 ...(listed ? { listed } : {}),
                 personName: (name) => name,
-            }).flatMap(({ group, person, confidence }) =>
-                person === undefined ? [] : [[group, { person, sure: confidence >= SURE_CONFIDENCE }] as const]
-            )
-        )
+            });
+            const isOwner = (person: string | undefined) =>
+                owner !== undefined && person !== undefined && sameName(person, owner);
+            const nearest = names.filter(({ person }) => isOwner(person)).sort((a, b) => b.cosine - a.cosine)[0];
+            return names.flatMap((name) =>
+                name.person === undefined || (isOwner(name.person) && name !== nearest)
+                    ? []
+                    : [[name.group, { person: name.person, sure: name.confidence >= SURE_CONFIDENCE }] as const]
+            );
+        })
     );
 }
 
@@ -224,14 +241,16 @@ function renamedVoices(options: {
     recordings: readonly KeptVoices[];
     change: VoiceChange;
     listed: readonly string[] | undefined;
+    owner: string | undefined;
     /** Whether a sample is of this same recording. It never names its own meeting. */
     own: (sample: VoiceSample) => boolean;
 }): RenamedVoice[] {
-    const { recordings, change, listed, own } = options;
+    const { recordings, change, listed, owner, own } = options;
     const [before, after] = [change.before, change.after].map((view) =>
         namesOf(recordings, {
             view: { ...view, library: { ...view.library, samples: view.library.samples.filter((one) => !own(one)) } },
             listed,
+            owner,
         })
     );
     return recordings.flatMap(({ voices }, recording) =>
@@ -244,9 +263,11 @@ function renamedVoices(options: {
 
 /**
  * The lines that a run may name: nobody decided them, and no agent or person wrote their guess. The rest keeps its name
- * whatever the library says.
+ * whatever the library says. A label of the source that names somebody of the meeting is the name of its line, and a run
+ * takes it away only for the voice of somebody else.
  */
-function openLines(record: MeetingRecord, transcript: readonly TranscriptEntry[]): OpenLine[] {
+function openLines(record: MeetingRecord, { transcript, participants }: SourceLines): OpenLine[] {
+    const people = [...record.participants, ...participants];
     const lines = new TranscriptLines(transcript);
     const ranges = record.items.filter((item) => item.kind === "speaker-range" && item.status !== "rejected");
     return transcript.flatMap(({ speaker, startSec }, index): OpenLine[] => {
@@ -268,7 +289,16 @@ function openLines(record: MeetingRecord, transcript: readonly TranscriptEntry[]
         const best = here
             .flatMap((item) => (item.kind === "speaker-range" && item.speaker ? [item] : []))
             .sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0];
-        const now = best?.speaker && { person: best.speaker, sure: (best.confidence ?? 0) >= SURE_CONFIDENCE };
+        const label = record.speakers.labels[speaker] ?? speaker;
+        const now = best?.speaker
+            ? {
+                  person: best.speaker,
+                  sure: (best.confidence ?? 0) >= SURE_CONFIDENCE,
+                  held: best.rules.some((rule) => !VOICE_RULES.has(rule)),
+              }
+            : people.some(({ name }) => sameName(name, label))
+              ? { person: label, sure: true, held: true }
+              : undefined;
         return [{ fromSec: startSec, toSec, ...(now ? { now } : {}) }];
     });
 }
@@ -289,7 +319,9 @@ function shownBy(voice: RenamedVoice, options: { recordings: readonly KeptVoices
 
     const names = Map.groupBy(said, ({ now }) => now?.person);
     const [person, own] = [...names].sort((a, b) => b[1].length - a[1].length)[0]!;
-    return { person, sure: own.filter(({ now }) => now?.sure).length > own.length / 2 };
+    const most = (has: (now: OpenLine["now"]) => boolean | undefined) =>
+        own.filter(({ now }) => has(now)).length > own.length / 2;
+    return { person, sure: most((now) => now?.sure), held: most((now) => now?.held) };
 }
 
 /**
@@ -318,8 +350,8 @@ function namesThatChange(
 
         const stays = voice.is
             ? is(voice.is.person, shown.person) &&
-              (voice.is.sure === shown.sure || !is(voice.was?.person, voice.is.person))
-            : !is(voice.was?.person, shown.person);
+              (voice.is.sure === shown.sure || (shown.held && shown.sure) || !is(voice.was?.person, voice.is.person))
+            : shown.held || !is(voice.was?.person, shown.person);
         return stays ? [] : names;
     });
 }
@@ -458,7 +490,7 @@ async function runsAgain(options: {
     let lines: OpenLine[] = [];
     try {
         const { transcript, participants } = await source(record);
-        lines = openLines(record, transcript);
+        lines = openLines(record, { transcript, participants });
         found = whoChangedHere(record, { change, same, emptied, participants });
     } catch (error) {
         log.debug({ error, meeting: record.id }, "the lines of a meeting do not read, so no voice is looked at");
@@ -475,7 +507,7 @@ async function runsAgain(options: {
     const own = (sample: VoiceSample) => sample.meeting === record.id || sample.source.rootMeeting === root;
     const settled = answeredPeople(record);
     const answered = (name: string) => settled.some((one) => same({ name: one }, { name }));
-    const voices = renamedVoices({ recordings, change, listed, own });
+    const voices = renamedVoices({ recordings, change, listed, owner: microphoneOwner(record), own });
     const hidden = here.filter(
         ({ owner, lostSound }) => lostSound && !answered(owner.name) && guessed.some((name) => same({ name }, owner))
     );
