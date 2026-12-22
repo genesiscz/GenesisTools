@@ -13,7 +13,13 @@ import type { AzureConfig } from "@app/azure-devops/types";
 import { concurrentMap } from "@genesiscz/utils/async";
 import { renderUnifiedDiff } from "@genesiscz/utils/diff";
 import { logger } from "@genesiscz/utils/logger";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { slugify } from "@genesiscz/utils/string";
+
+/** The arguments of `wiki get` for one page in a command a person copies: both values come from the server. */
+export function wikiGetArgs(page: { pagePath: string; wiki: string }): string {
+    return `${shellWord(page.pagePath)} --wiki ${shellWord(page.wiki)}`;
+}
 
 /** What the user named: a page id, a page path, or both via a URL, optionally with the wiki. */
 export interface WikiPageRef {

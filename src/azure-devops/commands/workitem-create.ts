@@ -35,6 +35,7 @@ import {
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { ExitPromptError } from "@inquirer/core";
 import { confirm, editor, input, select } from "@inquirer/prompts";
 import type { Command } from "commander";
@@ -788,7 +789,7 @@ Examples:
         }
 
         out.println(`\n💡 Fill the template and run:`);
-        out.println(`   ${toolCommand("azure-devops workitem-create")} --from-file "${filePath}"`);
+        out.println(`   ${toolCommand("azure-devops workitem-create")} --from-file ${shellWord(filePath)}`);
         return;
     }
 
@@ -830,7 +831,7 @@ Examples:
         }
 
         out.println(`\n💡 Fill the template and run:`);
-        out.println(`   ${toolCommand("azure-devops workitem-create")} --from-file "${filePath}"`);
+        out.println(`   ${toolCommand("azure-devops workitem-create")} --from-file ${shellWord(filePath)}`);
         return;
     }
 

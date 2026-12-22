@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { projectOfUrl, projectScopedKey, scopeConfigToProject } from "@app/azure-devops/lib/project-scope";
+import {
+    projectFlagHint,
+    projectOfUrl,
+    projectScopedKey,
+    scopeConfigToProject,
+} from "@app/azure-devops/lib/project-scope";
 import type { AzureConfig } from "@app/azure-devops/types";
 import { extractTeamFromUrl } from "@app/azure-devops/url-parser";
 
@@ -122,4 +127,15 @@ describe("scopeConfigToProject", () => {
             scopeConfigToProject(config, { input: "https://dev.azure.com/fabrikam/Project_B/_wiki/wikis/x/1" })
         ).toThrow("organization 'fabrikam'");
     });
+});
+
+test("a copied --project hint keeps a project name with shell syntax as one literal word", () => {
+    const configured: AzureConfig = {
+        org: "https://dev.azure.com/acme",
+        project: "Home",
+        projectId: "p1",
+        apiResource: "resource",
+    };
+    const scoped = { ...configured, project: "A $(id) B's" };
+    expect(projectFlagHint(scoped, configured)).toBe(" --project 'A $(id) B'\\''s'");
 });
