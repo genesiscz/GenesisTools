@@ -260,6 +260,19 @@ In the mode `automatic`, each anonymous voice of the recording gets one guess fo
 here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
 else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
 
+**The percentage belongs to the line, not only to the voice.** It starts from what the voice's name is worth and gets
+lower for each other voice in the line and for a short sound. A voice named at 97 % that speaks alone for four seconds
+shows 97 %. Alone for half a second it shows 52 %. With a fifth of the line spoken by somebody else it shows 70 % after
+three seconds.
+
+**A name that the recorder or the meeting app wrote is one witness, not a fact**, because it writes the owner's name on
+every line that it takes for the microphone. After the engine has read the voices, such a name is plain when the voice of
+the line agrees, or when one person sits at that microphone and nothing speaks against it. When the voice is somebody
+else's, the line shows that person as a guess. When several people use the microphone and the voice of the line is short,
+mixed or unknown, the name itself shows as a guess (50 % without any known voice). A name that you gave or confirmed
+always stays plain, and a meeting that the engine has not read keeps the names of its source. The numbers of both rules
+are in [ADR 0121](../../docs/adr/0121-meetings-a-percentage-counts-the-line.md).
+
 A meeting without a project, or without a list of its people, compares each voice with every saved voice. Such a name
 needs 65 % and 30 seconds of speech; under that the voice keeps its number. When the call showed its people but the
 meeting has no project, only those people compete. The engine job's notes say which of the two ran. These names are

@@ -24,7 +24,8 @@ answers name 416 lines. Against the person whom the ear-named lines give the voi
    a guest of the group: it is no member, gives no vector and no anchor, and no attendee is found through it. A line
    that a person decided, or that already has a certain name, is not touched.
 3. **The share lowers the confidence** by the factor `(1 + share) / 2`. So the guess never shows more certainty than
-   the group's own name.
+   the group's own name. (Replaced on 2026-12-22 by [0121](0121-meetings-a-percentage-counts-the-line.md): the factor
+   lowered too little, and the seconds count too.)
 4. **The guess asks nothing.** `evidence.mainVoice` holds the share, and the group question leaves such a line out,
    as the cuts of [0078](0078-meetings-voice-turns-cut-a-line.md) are left out. When the group's question is answered,
    the next finish renames the guess with the group. An answer about the voice therefore never confirms a line where a

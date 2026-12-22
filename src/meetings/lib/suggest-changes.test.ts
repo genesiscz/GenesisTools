@@ -424,6 +424,7 @@ test("a range split by line proposals leaves no piece on a line a person already
                 reviewOnly: true,
                 band: "sure",
                 voiceGroup: "g1",
+                voiceConfidence: 0.97,
                 groupBasis: "answered",
             },
         ],
@@ -437,6 +438,11 @@ test("a range split by line proposals leaves no piece on a line a person already
         [2, people],
         [0, "Bob Example"],
     ]);
+    // The range has the line's percentage, and keeps the voice's own for a report about the voice.
+    expect(items.find((item) => item.evidence?.transcriptLine === 0)).toMatchObject({
+        confidence: 0.9,
+        evidence: { voiceConfidence: 0.97 },
+    });
 });
 
 test("a line cut at its voice turns is proposed only where an open question asks who speaks it", () => {
@@ -3180,6 +3186,14 @@ describe("a name that the source program wrote is one witness", () => {
         const second = run(first);
         expect(shown(second)).toEqual(guesses);
         expect(second.items.length).toBe(first.items.length);
+        // A person confirms the guess of line 2: the name is plain, also after the next run.
+        const confirmed = structuredClone(first);
+        for (const item of confirmed.items.filter((one) => one.kind === "speaker-range" && one.fromSec === 20)) {
+            item.status = "confirmed";
+            item.decidedAt = now;
+        }
+        expect(shown(confirmed)[2]).toBe(alice);
+        expect(shown(run(confirmed))).toEqual(guesses.with(2, alice));
         // Before the engine reads the voices, the source's names stand.
         expect(shown(run(planned([alice, bob]), { voiceNames: undefined }))).toEqual([alice, alice, alice, alice]);
 

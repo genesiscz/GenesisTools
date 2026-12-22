@@ -65,7 +65,7 @@ export interface LineVoiceRule {
 }
 
 /**
- * Fitted on 194 guesses of seven meetings that a person judged by ear (ADR 0120). A line of several people counts as
+ * Fitted on 194 guesses of seven meetings that a person judged by ear (ADR 0121). A line of several people counts as
  * wrong. Without the lines of any one meeting the fit gives 1.0 to 1.8 and 0.60 to 0.75 s.
  */
 export const lineVoiceRule: LineVoiceRule = Object.freeze({ share: 1.4, seconds: 0.65 });
