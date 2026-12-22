@@ -638,6 +638,7 @@ const KNOWN_RUN_KEYS = [
     "throwOnFailure",
     "verifyCommand",
     "verifyTimeoutMs",
+    "deadline",
     "onWritten",
     "leftoversCheck",
     "diff",
@@ -1472,7 +1473,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
             // No new hashes after the checks: a swept file that changes while they run is someone's edit, and the undo
             // must keep it. A test that rewrites a swept file is reported as changed too.
-            checks = await afterWriteChecks({ cwd, written: [...writtenPaths.map(resolve), ...renamedFrom] });
+            checks = await afterWriteChecks({
+                cwd,
+                written: [...writtenPaths.map(resolve), ...renamedFrom],
+                deadline: opts.deadline,
+            });
             for (const { file, line, code, text } of checks.typeErrors) {
                 console.error(paint(COLORS.miss, `  TYPE ${file}:${line}: ${code} ${text}`));
             }

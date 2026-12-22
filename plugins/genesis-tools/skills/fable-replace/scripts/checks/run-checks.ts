@@ -108,11 +108,17 @@ export interface AfterWriteChecks {
     failed: boolean;
 }
 
-export const afterWriteChecks = async (input: AfterWriteInput): Promise<AfterWriteChecks> => {
-    const types = await checkTypes(input).catch(
+/** With a `deadline` (epoch ms) both checks share the time that is left; the one it cuts short answers `unknown`. */
+export const afterWriteChecks = async ({
+    deadline,
+    ...input
+}: AfterWriteInput & { deadline?: number }): Promise<AfterWriteChecks> => {
+    const limit = (): { timeoutMs?: number } =>
+        deadline === undefined ? {} : { timeoutMs: Math.max(0, deadline - Date.now()) };
+    const types = await checkTypes({ ...input, ...limit() }).catch(
         (err): TypeCheckResult => ({ ran: [], added: [], known: 0, unknown: errorText(err) })
     );
-    const tests = await runLinkedTests(input).catch(
+    const tests = await runLinkedTests({ ...input, ...limit() }).catch(
         (err): TestCheckResult => ({ files: [], failed: [], unknown: errorText(err) })
     );
     const written = new Set(input.written.map(realPath));

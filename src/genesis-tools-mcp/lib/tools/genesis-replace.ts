@@ -34,6 +34,12 @@ export const FABLE_REPLACE_CLI_PATH = join(
 
 /** One minute over the engine's own 15-minute verify backstop, so the engine reports its timeout first. */
 const CHILD_DEADLINE_MS = 16 * 60_000;
+/**
+ * When a run with `check: "full"` answers, whatever its checks still do. A client that stops waiting loses the undo id
+ * of a write that landed (2026-12-22: a type check on a loaded Mac outlived a 120 s call limit), so this stays below
+ * that limit with room for the start of the CLI and its answer.
+ */
+const CHECKS_TIME_LIMIT_MS = 90_000;
 /** How long the CLI's process group has after SIGTERM before it gets SIGKILL. */
 const KILL_GRACE_MS = 5_000;
 const STDERR_TAIL_LINES = 60;
@@ -767,6 +773,7 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
         "--report",
         optionalChoice(tool, args, "report", REPORT_SIZES) ?? "short",
         ...(check ? ["--check", check] : []),
+        ...(check === "full" ? ["--time-limit-ms", String(CHECKS_TIME_LIMIT_MS)] : []),
         ...temporaryRun(tool, args),
         ...(verify ? ["--verify", verify] : []),
         ...(verifyControl ? ["--verify-control", verifyControl] : []),
