@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
+    chmodSync,
+    copyFileSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -24,6 +27,7 @@ import { stripAnsi } from "@genesiscz/utils/string";
 import { buildReceiptsPath } from "../lib/share/build-receipts";
 import * as snapshot from "../lib/share/snapshot";
 import { syncShares } from "../lib/share/targets";
+import { vaultShareSource } from "../lib/share/vault-source";
 import { resolveShareTargetFlags, runShare, runShareSync } from "./share";
 
 let dir: string;
@@ -180,10 +184,62 @@ test("a pass over notes whose inputs did not change builds no snapshot, and ever
         writeFileSync(buildReceiptsPath(), SafeJSON.stringify(saved, { strict: true }));
         expect(await pass()).toEqual({ built: 2, sent: [] });
         expect(await pass()).toEqual(quiet);
+
+        // Another checkout's receipts, whose files did not change, prove that checkout's code and not this one's.
+        const foreign = SafeJSON.parse(readFileSync(buildReceiptsPath(), "utf8"), { strict: true });
+        const copy = join(dir, "build-receipts.ts");
+        copyFileSync(join(import.meta.dir, "../lib/share/build-receipts.ts"), copy);
+        const sha256 = createHash("sha256").update(readFileSync(copy)).digest("hex");
+        foreign.code.files = { [copy]: { identity: "from the other checkout", sha256 } };
+        writeFileSync(buildReceiptsPath(), SafeJSON.stringify(foreign, { strict: true }));
+        expect(await pass()).toEqual({ built: 2, sent: [] });
+        expect(await pass()).toEqual(quiet);
     } finally {
         build.mockRestore();
     }
 });
+
+test.skipIf(process.platform === "win32")(
+    "a build that could not read a picture leaves no receipt, so the next pass tries again",
+    async () => {
+        await updateShareConfig((config) => ({ ...config, defaults: { target: "desk" } }));
+        const vault = join(dir, "vault");
+        const picture = join(vault, "pic.png");
+        writeFileSync(picture, "a picture");
+        writeFileSync(join(vault, "Alpha.md"), "# Alpha\n\n![[pic.png]]\n");
+        const build = spyOn(snapshot, "writeShareSnapshot");
+        const pass = async () => {
+            build.mockClear();
+            await syncShares({ all: true, slugs: [], targetNames: [], changedOnly: true });
+            return build.mock.calls.length;
+        };
+
+        try {
+            expect([await pass(), await pass()]).toEqual([2, 0]);
+            chmodSync(picture, 0);
+            expect([await pass(), await pass()]).toEqual([1, 1]);
+            chmodSync(picture, 0o600);
+            expect([await pass(), await pass()]).toEqual([1, 0]);
+        } finally {
+            build.mockRestore();
+        }
+
+        // The read of the picture's body, after the index already found it.
+        const failed: string[] = [];
+        const reads = { file: () => {}, search: () => {}, failed: (path: string) => failed.push(path) };
+        const source = vaultShareSource({ reads });
+        const note = { slug: "Alpha", vaultPath: "Alpha.md", publishedAt: "2026-01-01T00:00:00.000Z" };
+        const index = await source.assetIndex({ note, markdown: "![[pic.png]]" });
+        const [asset] = index.byTarget.values();
+        const read = await source.assetReader(note);
+        expect((await read(asset))?.toString()).toBe("a picture");
+        expect(failed).toEqual([]);
+        chmodSync(picture, 0);
+        expect(await read(asset)).toBeNull();
+        expect(failed).toContain("pic.png");
+        chmodSync(picture, 0o600);
+    }
+);
 
 test("non-interactive sync without a default suggests one command with both targets", async () => {
     const print = spyOn(out, "printlnErr");

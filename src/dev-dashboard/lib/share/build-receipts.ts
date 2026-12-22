@@ -76,7 +76,14 @@ function vaultFileState(path: string): string | null {
     }
 }
 
-function loadReceipts(path: string): { code: CodeProof; receipts: Map<string, Receipt>; codeMoved: boolean } | null {
+/**
+ * The saved receipts, or null to start empty. `builder` is this process's own copy of this module: every worktree shares
+ * the file, and the receipts of another checkout prove only that checkout's code.
+ */
+function loadReceipts(
+    path: string,
+    builder: string
+): { code: CodeProof; receipts: Map<string, Receipt>; codeMoved: boolean } | null {
     let raw: string;
 
     try {
@@ -97,6 +104,11 @@ function loadReceipts(path: string): { code: CodeProof; receipts: Map<string, Re
             return null;
         }
 
+        if (!Object.hasOwn(saved.data.code.files, builder)) {
+            log.debug({ path, builder }, "share receipts: another checkout wrote them, starting empty");
+            return null;
+        }
+
         const code = recheckLoadedCode(saved.data.code);
 
         return code
@@ -111,7 +123,10 @@ function loadReceipts(path: string): { code: CodeProof; receipts: Map<string, Re
 export interface BuildReceipts {
     /** The version of the note's last build when everything that build read is the same now; null asks for a build. */
     unchanged(note: PublishedNote): Promise<NoteVersion | null>;
-    /** The source to build `note` from; `keep` saves the version the build gave with what it read. */
+    /**
+     * The source to build `note` from; `keep` saves the version the build gave with what it read, unless a read
+     * failed in a way that may pass.
+     */
     recordBuild(note: PublishedNote): { source: ShareSource; keep(version: NoteVersion): void };
     /** Writes the receipts when one changed. */
     save(): void;
@@ -129,10 +144,12 @@ export function openBuildReceipts(options: {
     path?: string;
     /** Tests: when this process started, and the proof of its code. */
     prove?: () => CodeProof | null;
+    /** Tests: the module that stands for this checkout's builder. */
+    builder?: string;
 }): BuildReceipts {
     const { vaultRoot, published } = options;
     const path = options.path ?? buildReceiptsPath();
-    const saved = loadReceipts(path);
+    const saved = loadReceipts(path, options.builder ?? import.meta.path);
     const receipts = saved?.receipts ?? new Map<string, Receipt>();
     const prove = options.prove ?? (() => proveLoadedCode({ mustHold: BUILDER_MODULES }));
     let changed = saved?.codeMoved ?? false;
@@ -175,6 +192,7 @@ export function openBuildReceipts(options: {
         recordBuild: (note) => {
             const files = new Map<string, string | null>();
             const searches: VaultSearch[] = [];
+            let incomplete = false;
             const reads: VaultReadLog = {
                 file: (vaultPath) => {
                     // The first state counts: the build read the file after it, never before.
@@ -185,11 +203,24 @@ export function openBuildReceipts(options: {
                 search: (search) => {
                     searches.push(search);
                 },
+                failed: (vaultPath) => {
+                    log.debug(
+                        { slug: note.slug, vaultPath },
+                        "share receipts: a read failed, so this build is not kept"
+                    );
+                    incomplete = true;
+                },
             };
 
             return {
                 source: vaultShareSource({ vaultFiles, reads }),
                 keep: (version) => {
+                    // The snapshot lacks what the failed read would have given, while no file state changed.
+                    if (incomplete) {
+                        changed = receipts.delete(note.slug) || changed;
+                        return;
+                    }
+
                     receipts.set(note.slug, {
                         ...version,
                         context: contextOf(note),
