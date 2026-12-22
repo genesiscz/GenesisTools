@@ -345,7 +345,7 @@ export function VideoDetailTabs({
                 <TabsList
                     className={
                         chromeless
-                            ? "sticky top-0 z-10 -mx-4 -mt-4 flex-nowrap justify-between gap-0.5 rounded-none border-x-0 border-t-0 bg-card px-2 py-1.5"
+                            ? "sticky top-0 z-10 -mx-4 -mt-4 flex-nowrap justify-start gap-0.5 rounded-none border-x-0 border-t-0 bg-card px-2 py-1.5"
                             : "grid grid-cols-3 gap-2 lg:grid-cols-5"
                     }
                 >
@@ -361,7 +361,13 @@ export function VideoDetailTabs({
                         <TabsTrigger
                             key={value}
                             value={value}
-                            className={chromeless ? "shrink-0 whitespace-nowrap px-1.5 py-1.5 text-xs" : undefined}
+                            title={label}
+                            // One even strip: equal shares in a narrow panel, never spread across a wide one.
+                            className={
+                                chromeless
+                                    ? "min-h-7 max-w-24 flex-auto whitespace-nowrap px-1.5 py-1.5 text-xs"
+                                    : undefined
+                            }
                         >
                             {label}
                         </TabsTrigger>

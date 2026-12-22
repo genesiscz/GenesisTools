@@ -316,9 +316,8 @@ export function SummaryTab({
                     data-testid="summary-empty"
                     className="rounded-xl border border-dashed border-primary/25 p-4 text-sm text-muted-foreground"
                 >
-                    No summary yet. Click <span className="font-semibold text-foreground/95">Generate summary</span> to
-                    get a quick TL;DR, the key points, lessons worth keeping, chapters, and a verdict — all from what's
-                    said in the video.
+                    A quick TL;DR, the key points, lessons worth keeping, chapters and a verdict, all from what is said
+                    in the video.
                 </p>
             ) : (
                 <>
