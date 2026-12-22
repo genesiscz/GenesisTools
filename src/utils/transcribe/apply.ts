@@ -53,6 +53,8 @@ export interface UnclearPassage {
     fromSec: number;
     toSec: number;
     speaker?: string;
+    /** The label as the mark shows it, where it differs from the source's own (a merged person's present name). */
+    shownSpeaker?: string;
     /** The source line's index when the passage is one line of two that start in its second. */
     line?: number;
     heard?: string;
@@ -95,6 +97,13 @@ function writtenMark(mark: TranscriptMark, notes: DictionaryNotes): string {
 }
 
 /** A complete unclear mark supplied as the final reading, on the configured language's label. */
+const ANONYMOUS_SPEAKER = /^(?:speaker|unknown|mluvčí|rečník|hovoriaci|neznámý|neznámy)(?:[\s_:-]*\d+)?$/iu;
+
+/** A source's label for nobody in particular (`Speaker 5`): not a name. */
+export function isAnonymousSpeaker(label: string): boolean {
+    return ANONYMOUS_SPEAKER.test(label);
+}
+
 export function isUnclearMarker(text: string, label: string): boolean {
     return text.startsWith(`[${label}:`) && text.endsWith("]");
 }
@@ -541,7 +550,7 @@ export function applyCorrections(entries: TranscriptEntry[], corrections: Transc
                     continue;
                 }
 
-                line.speaker = passageMarker(unclearLabel, passage.speaker!, passage);
+                line.speaker = passageMarker(unclearLabel, passage.shownSpeaker ?? passage.speaker!, passage);
                 if (passage.guess) {
                     line.guess = true;
                     guessed.set(line, passage.guess.name);

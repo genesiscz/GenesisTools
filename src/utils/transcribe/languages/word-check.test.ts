@@ -132,6 +132,79 @@ describe("word check", () => {
         ).toEqual(["ZZkovejma"]);
     });
 
+    test("right Czech forms by class pass, and misheard words of the same shape stay unknown", () => {
+        const words = createWordCheck({
+            provider: "test",
+            language: "cs",
+            rules: CZECH,
+            engine: engine([
+                "kliknout",
+                "otazník",
+                "nástěnka",
+                "agenty",
+                "obraz",
+                "video",
+                "kalibrovat",
+                "nešlo",
+                "ívat",
+            ]),
+            loanEngine: engine(["hate", "physio", "brand", "men", "nape", "ace"]),
+            counts: new Map(),
+            loanWords: new Set(),
+        });
+        const verdict = (word: string) => {
+            const { class: kind, via } = words.verdict(word);
+            return via ? `${kind} ${via}` : kind;
+        };
+
+        // A Czech prefix on a participle, an international prefix, a joined combining form.
+        expect(verdict("předkliknutý")).toBe("derived kliknout");
+        expect(verdict("subagenty")).toBe("derived agenty");
+        expect(verdict("videoobraz")).toBe("derived obraz");
+        // A diminutive and a noun of action on their base.
+        expect(verdict("otazníčkem")).toBe("derived otazník");
+        expect(verdict("nástěnečku")).toBe("derived nástěnka");
+        expect(verdict("videjka")).toBe("derived video");
+        expect(verdict("kalibraci")).toBe("derived kalibrovat");
+        // A spoken compound demonstrative.
+        expect(verdict("tydlencto")).toBe("spoken");
+        expect(verdict("těhlectěch")).toBe("spoken");
+        // An English word in Czech spelling, and the loan prefix "o".
+        expect(verdict("hejtili")).toBe("loan hate");
+        expect(verdict("fyzio")).toBe("loan physio");
+        expect(verdict("obrandované")).toBe("loan brand");
+        // The same shapes on a misheard word stay unknown.
+        expect(verdict("vznešlo")).toBe("unknown");
+        expect(verdict("zaobívat")).toBe("unknown");
+        expect(verdict("menil")).toBe("unknown");
+        expect(verdict("nejpe")).toBe("unknown");
+        expect(verdict("ejce")).toBe("unknown");
+        expect(verdict("přimluhá")).toBe("unknown");
+        expect(verdict("těhlemka")).toBe("unknown");
+        words.dispose();
+    });
+
+    test("a name written as one word passes when its parts are known and it is no plain pair of words", () => {
+        const words = createWordCheck({
+            provider: "test",
+            language: "cs",
+            rules: CZECH,
+            engine: engine([]),
+            loanEngine: engine(["Chat", "go", "high", "level", "AI", "blue", "cup", "ZQ"]),
+            counts: new Map(),
+            loanWords: new Set(["gpt", "crm"]),
+        });
+
+        expect(words.verdict("ChatGPT")).toMatchObject({ class: "loan", via: "Chat GPT" });
+        expect(words.verdict("GoHighLevel")).toMatchObject({ class: "loan", via: "Go High Level" });
+        expect(words.verdict("AICRM")).toMatchObject({ class: "loan", via: "AI CRM" });
+        // A pair of plain words can be a misheard name; two acronyms need a known one.
+        expect(words.verdict("BlueCup").class).toBe("unknown");
+        expect(words.verdict("AIZQ").class).toBe("unknown");
+        expect(words.verdict("ChatGPX").class).toBe("unknown");
+        words.dispose();
+    });
+
     test("the transcript's words go to the spell checker in one call", () => {
         const calls: string[][] = [];
         const words = createWordCheck({

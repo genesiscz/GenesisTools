@@ -880,7 +880,7 @@ export function findSuspectTerms(options: {
         .sort((a, b) => b.candidates[0]!.confidence - a.candidates[0]!.confidence || b.occurrences - a.occurrences);
 }
 
-function foldWord(word: string): string {
+export function foldWord(word: string): string {
     return word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 

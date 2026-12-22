@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyCorrections } from "./apply";
+import { channelWords } from "./channel-words";
 import { applyDictionary, dictionaryLevelSchema, fuzzyMatches, mergeDictionaries } from "./dictionary";
 import { labelIdentityTable, lineEvidence, SELF } from "./evidence";
 import { importanceOf } from "./importance";
@@ -924,4 +925,25 @@ describe("mute state", () => {
         ]);
         expect(lines[2]?.speakingUnknown).toBe(true);
     });
+});
+
+test("channelWords compares a line with what each channel's own segments wrote down near it", () => {
+    const segment = (channel: "mic" | "system", startSec: number, text: string) => ({
+        channel,
+        startSec,
+        endSec: startSec + 4,
+        text,
+    });
+    const spoken = { startSec: 100, endSec: 106, text: "Dáme to příští týden, ano?" };
+    const segments = [
+        // The words run over two segments of the call, and accents and marks do not count.
+        segment("system", 97, "takže dame to"),
+        segment("system", 101, "pristi tyden ano jasne"),
+        segment("mic", 101, "to ne"),
+        // The same words much later are another moment.
+        segment("mic", 140, "dáme to příští týden ano"),
+    ];
+    expect(channelWords(spoken, segments)).toEqual({ words: 5, mic: 0.2, call: 1 });
+    expect(channelWords({ ...spoken, text: "..." }, segments)).toBeUndefined();
+    expect(channelWords(spoken, [])).toEqual({ words: 5, mic: 0, call: 0 });
 });

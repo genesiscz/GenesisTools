@@ -7,6 +7,12 @@ export interface Participant {
     isSelf?: boolean;
 }
 
+/**
+ * Who stands behind the name a corrected line shows: a person (`direct`), an agent, a decision made before decisions
+ * kept their actor (`derived`), the engine's own rules (`automatic`), or only the source's label (`provider`).
+ */
+export type NameAuthority = "direct" | "agent" | "derived" | "automatic" | "provider";
+
 /** One line of a transcript, whatever source recorded it. */
 export interface TranscriptEntry {
     id?: string;
@@ -33,8 +39,12 @@ export interface TranscriptEntry {
     questioned?: boolean;
     /** A display threshold alone cannot turn this evidence into a supported name. */
     speakerReviewOnly?: boolean;
+    /** The anonymous voice an open guess names the line by; the reader of the record says why (`voiceReports`). */
+    voiceGroup?: string;
     guess?: boolean;
     band?: "confirmed" | "applied" | "guess" | "open";
+    /** Set on a corrected line that shows a plain name; absent on a guess, a mark and an anonymous label. */
+    authority?: NameAuthority;
     /**
      * The open speaker question on this line, for a reader that draws it (the Meetings window): the source label it is
      * about and the answers on offer. `speaker` keeps the export's mark (`[unclear: "<label>"; 1) … 2) …]`).
