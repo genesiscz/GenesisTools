@@ -98,7 +98,10 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
     child.stdin.on("error", (error) => log.debug({ error }, "speech recognizer took no more sound"));
     child.stderr.on("data", (chunk) => log.debug({ stderr: String(chunk).slice(0, 2000) }, "speech recognizer"));
     signal?.addEventListener("abort", stop, { once: true });
-    child.once("exit", () => signal?.removeEventListener("abort", stop));
+    child.once("exit", (code, exitSignal) => {
+        signal?.removeEventListener("abort", stop);
+        log.debug({ code, signal: exitSignal }, "speech recognizer ended");
+    });
     read().catch((error: unknown) => finish(error instanceof Error ? error.message : "The speech recognizer failed"));
 
     return {
