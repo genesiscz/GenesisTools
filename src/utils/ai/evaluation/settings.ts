@@ -25,9 +25,24 @@ export const DEFAULT_CONTROL_MODELS: ControlModelMode = "subscriptions";
 export const CONTROL_STATUS_PLACES = ["top", "bottom", "off"] as const;
 export type ControlStatusPlace = (typeof CONTROL_STATUS_PLACES)[number];
 export const DEFAULT_CONTROL_STATUS: ControlStatusPlace = "top";
+/** How long that window stays after the run. */
+export const CONTROL_STATUS_STAYS = ["short", "long"] as const;
+export type ControlStatusStay = (typeof CONTROL_STATUS_STAYS)[number];
+export const DEFAULT_CONTROL_STATUS_STAY: ControlStatusStay = "short";
 /** Whether a run of `control` keeps the steps of a goal and does the same goal again without a model. */
 export const CONTROL_MEMORY_MODES = ["on", "off"] as const;
 export const DEFAULT_CONTROL_MEMORY: (typeof CONTROL_MEMORY_MODES)[number] = "on";
+
+const controlSettingsSchema = z
+    .object({
+        models: z.enum(CONTROL_MODEL_MODES),
+        privateApps: z.array(z.string().min(1).max(300)).max(200),
+        status: z.enum(CONTROL_STATUS_PLACES),
+        statusStay: z.enum(CONTROL_STATUS_STAYS),
+        memory: z.enum(CONTROL_MEMORY_MODES),
+    })
+    .partial();
+type ControlKey = `control.${keyof z.infer<typeof controlSettingsSchema>}`;
 
 export const jevSettingsSchema = z
     .object({
@@ -45,26 +60,13 @@ export const jevSettingsSchema = z
         speak: z.enum(["off", "decisions", "all"]),
         historyDepth: z.number().int().nonnegative(),
         browser: z.object({ port: z.number().int().positive() }).partial(),
-        control: z
-            .object({
-                models: z.enum(CONTROL_MODEL_MODES),
-                privateApps: z.array(z.string().min(1).max(300)).max(200),
-                status: z.enum(CONTROL_STATUS_PLACES),
-                memory: z.enum(CONTROL_MEMORY_MODES),
-            })
-            .partial(),
+        control: controlSettingsSchema,
     })
     .partial();
 
 export type JevSettings = z.infer<typeof jevSettingsSchema>;
 /** A settable path. Nested groups are addressed with a dot, as in `browser.port`. */
-export type JevSettingKey =
-    | Exclude<keyof JevSettings, "browser" | "control">
-    | "browser.port"
-    | "control.models"
-    | "control.privateApps"
-    | "control.status"
-    | "control.memory";
+export type JevSettingKey = Exclude<keyof JevSettings, "browser" | "control"> | "browser.port" | ControlKey;
 
 export interface SettingSpec {
     key: JevSettingKey;
@@ -138,6 +140,12 @@ export const JEV_SETTINGS: readonly SettingSpec[] = [
         fallback: DEFAULT_CONTROL_STATUS,
     },
     {
+        key: "control.statusStay",
+        describe: "how long that window stays: short is 1.5 s, and 4 s after a problem; long is 5 s and 15 s",
+        values: CONTROL_STATUS_STAYS,
+        fallback: DEFAULT_CONTROL_STATUS_STAY,
+    },
+    {
         key: "control.memory",
         describe: "keep the steps of a goal and do it again without a model; off also deletes what was kept",
         values: CONTROL_MEMORY_MODES,
@@ -167,26 +175,20 @@ const NUMERIC: ReadonlySet<JevSettingKey> = new Set<JevSettingKey>([
     "browser.port",
 ]);
 
+const isControlKey = (key: JevSettingKey): key is ControlKey => key.startsWith("control.");
+const controlFields = controlSettingsSchema.keyof();
+const controlField = (key: ControlKey) => controlFields.parse(key.slice("control.".length));
+
 /** Reads a dotted path out of the settings object; `undefined` when nothing is saved there. */
 export function settingAt(settings: JevSettings, key: JevSettingKey): string | number | undefined {
     if (key === "browser.port") {
         return settings.browser?.port;
     }
 
-    if (key === "control.models") {
-        return settings.control?.models;
-    }
-
-    if (key === "control.privateApps") {
-        return settings.control?.privateApps?.join(", ");
-    }
-
-    if (key === "control.status") {
-        return settings.control?.status;
-    }
-
-    if (key === "control.memory") {
-        return settings.control?.memory;
+    if (isControlKey(key)) {
+        const field = controlField(key);
+        const value = settings.control?.[field];
+        return Array.isArray(value) ? value.join(", ") : value;
     }
     return settings[key];
 }
@@ -196,24 +198,15 @@ function withSetting(settings: JevSettings, key: JevSettingKey, value: string | 
         return { ...settings, browser: { ...settings.browser, port: Number(value) } };
     }
 
-    if (key === "control.models") {
-        return { ...settings, control: { ...settings.control, models: z.enum(CONTROL_MODEL_MODES).parse(value) } };
-    }
-
-    if (key === "control.privateApps") {
-        const privateApps = String(value)
-            .split(",")
-            .map((app) => app.trim())
-            .filter(Boolean);
-        return { ...settings, control: { ...settings.control, privateApps } };
-    }
-
-    if (key === "control.status") {
-        return { ...settings, control: { ...settings.control, status: z.enum(CONTROL_STATUS_PLACES).parse(value) } };
-    }
-
-    if (key === "control.memory") {
-        return { ...settings, control: { ...settings.control, memory: z.enum(CONTROL_MEMORY_MODES).parse(value) } };
+    if (isControlKey(key)) {
+        const field = controlField(key);
+        const list = () =>
+            String(value)
+                .split(",")
+                .map((entry) => entry.trim())
+                .filter(Boolean);
+        const saved = controlSettingsSchema.parse({ [field]: field === "privateApps" ? list() : value });
+        return { ...settings, control: { ...settings.control, ...saved } };
     }
     return { ...settings, [key]: value };
 }
@@ -225,20 +218,10 @@ function withoutSetting(settings: JevSettings, key: JevSettingKey): JevSettings 
         return Object.keys(browser).length === 0 ? omit(settings, "browser") : { ...settings, browser };
     }
 
-    if (
-        key === "control.models" ||
-        key === "control.privateApps" ||
-        key === "control.status" ||
-        key === "control.memory"
-    ) {
+    if (isControlKey(key)) {
+        const field = controlField(key);
         const control = { ...settings.control };
-        const field = {
-            "control.models": "models",
-            "control.privateApps": "privateApps",
-            "control.status": "status",
-            "control.memory": "memory",
-        } as const;
-        delete control[field[key]];
+        delete control[field];
         return Object.keys(control).length === 0 ? omit(settings, "control") : { ...settings, control };
     }
     return omit(settings, key);

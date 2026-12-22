@@ -1,5 +1,10 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { DEFAULT_CONTROL_STATUS, loadJevSettings } from "@genesiscz/utils/ai/evaluation/settings";
+import {
+    type ControlStatusStay,
+    DEFAULT_CONTROL_STATUS,
+    DEFAULT_CONTROL_STATUS_STAY,
+    loadJevSettings,
+} from "@genesiscz/utils/ai/evaluation/settings";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { ensureBinaryAsync } from "../runner";
@@ -11,8 +16,10 @@ export const STOPPED_ON_SCREEN = "You stopped this run.";
 
 /** A shorter run is over before a person can read about it. */
 const QUIET_MS = 700;
-const DONE_MS = 1500;
-const FAILED_MS = 4000;
+const STAY_MS: Record<ControlStatusStay, { ok: number; failed: number }> = {
+    short: { ok: 1500, failed: 4000 },
+    long: { ok: 5000, failed: 15_000 },
+};
 
 export interface StatusLine {
     title: string;
@@ -24,6 +31,8 @@ export interface StatusLine {
 
 /** The window. It ends by itself after its last line, so nobody waits for it. */
 export interface StatusScreen {
+    /** After the last line. */
+    stay: ControlStatusStay;
     write(line: StatusLine): void;
     close(): void;
 }
@@ -99,10 +108,11 @@ export function createStatus(open: OpenStatus, quietMs = QUIET_MS): StatusAdapte
                 end({ ok, text }) {
                     over = true;
                     clearTimeout(timer);
+                    const stay = STAY_MS[screen?.stay ?? DEFAULT_CONTROL_STATUS_STAY];
                     show(
                         ok
-                            ? { title: text || "Done", detail: goal, mark: "ok", lingerMs: DONE_MS }
-                            : { title: text || "Not done", detail: goal, mark: "failed", lingerMs: FAILED_MS }
+                            ? { title: text || "Done", detail: goal, mark: "ok", lingerMs: stay.ok }
+                            : { title: text || "Not done", detail: goal, mark: "failed", lingerMs: stay.failed }
                     );
                     screen?.close();
                 },
@@ -111,7 +121,11 @@ export function createStatus(open: OpenStatus, quietMs = QUIET_MS): StatusAdapte
     };
 }
 
-export function statusScreen(child: ChildProcessWithoutNullStreams, stop: () => void): StatusScreen {
+export function statusScreen(
+    child: ChildProcessWithoutNullStreams,
+    stop: () => void,
+    stay = DEFAULT_CONTROL_STATUS_STAY
+): StatusScreen {
     const gone = (error: Error) => log.debug({ error }, "the status window is gone");
     child.on("error", gone);
     child.stdin.on("error", gone);
@@ -122,6 +136,7 @@ export function statusScreen(child: ChildProcessWithoutNullStreams, stop: () => 
         }
     });
     return {
+        stay,
         write(line) {
             if (child.stdin.writable) {
                 child.stdin.write(`${SafeJSON.stringify(line, { strict: true })}\n`);
@@ -139,10 +154,14 @@ export function statusScreen(child: ChildProcessWithoutNullStreams, stop: () => 
 
 /** The window of `ax-tool live-status`, where the setting `control.status` puts it. */
 export const nativeStatus: StatusAdapter = createStatus(async (stop) => {
-    const place = (await loadJevSettings()).control?.status ?? DEFAULT_CONTROL_STATUS;
+    const { status: place = DEFAULT_CONTROL_STATUS, statusStay } = (await loadJevSettings()).control ?? {};
     if (place === "off") {
         return undefined;
     }
     const binary = await ensureBinaryAsync({ trigger: "live-status" });
-    return statusScreen(spawn(binary, ["live-status", "--place", place], { stdio: "pipe", detached: true }), stop);
+    return statusScreen(
+        spawn(binary, ["live-status", "--place", place], { stdio: "pipe", detached: true }),
+        stop,
+        statusStay
+    );
 });
