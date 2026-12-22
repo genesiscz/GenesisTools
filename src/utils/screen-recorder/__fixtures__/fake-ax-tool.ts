@@ -7,7 +7,8 @@
  * `--fixture-until-stop` names `--until-stop` in its help and takes `rotate`: the open piece closes with a `piece` event
  * on stderr and the same capture goes on in the new folder, as `ax-tool capture --until-stop` does;
  * `--fixture-until-stop-dies` exits at the rotate without a result, as a process whose stream failed does;
- * `--fixture-until-stop-hangs` never answers a rotate, as a process whose stream stalled does, and stops at SIGINT.
+ * `--fixture-until-stop-hangs` never answers a rotate, as a process whose stream stalled does, and stops at SIGINT;
+ * `--fixture-until-stop-refuses` answers a rotate with ax-tool's refusal, and the open piece goes on.
  */
 import { appendFileSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -468,6 +469,12 @@ process.stdin.on("data", (chunk) => {
         } else if (command.cmd === "rotate" && command.out && fixtureMode !== "--fixture-until-stop-hangs") {
             if (fixtureMode === "--fixture-until-stop-dies") {
                 process.exit(1);
+            }
+
+            if (fixtureMode === "--fixture-until-stop-refuses") {
+                const message = `rotate refused: ${command.out} already holds a recording`;
+                print({ event: "error", code: "invalid-argument", message }, "stderr");
+                continue;
             }
 
             // As ax-tool --until-stop does: the open piece closes with its result, and the same capture goes on.
