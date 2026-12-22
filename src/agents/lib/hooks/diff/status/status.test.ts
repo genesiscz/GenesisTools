@@ -409,6 +409,7 @@ describe("parity and eligibility", () => {
         expect(causeOf([entry("dir/a.txt", "M")], [untracked("dir/")])).toBeNull();
         expect(causeOf([], [untracked(".watchman-cookie-host-1-2")])).toBe("watchman-cookie");
         expect(causeOf([entry(".watchman-cookie-host-1-2", "M")], [])).toBeNull();
+        expect(causeOf([], [untracked(".watchman-cookie-archive/report.txt")])).toBeNull();
     });
 
     it("a background job, a detached writer and a test process use Git only", () => {

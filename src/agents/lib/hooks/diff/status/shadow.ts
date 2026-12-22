@@ -130,7 +130,8 @@ const CAUSES: ReadonlyArray<{ id: string; explains(differences: readonly ParityD
         id: "watchman-cookie",
         explains: (differences) =>
             differences.every(
-                (difference) => isUntrackedOnOneSide(difference) && /(^|\/)\.watchman-cookie-/.test(difference.path)
+                (difference) =>
+                    isUntrackedOnOneSide(difference) && /(^|\/)\.watchman-cookie-[^/]*$/.test(difference.path)
             ),
     },
     {
