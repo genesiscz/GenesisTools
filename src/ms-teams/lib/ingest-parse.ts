@@ -18,6 +18,8 @@ export interface ParsedMessage {
     id: string;
     conversationId: string;
     sequenceId: number | null;
+    /** The id the sending client gave the message: its pending local copy and the delivered one share it. */
+    clientMessageId: string | null;
     version: number;
     originalArrivalTime: number;
     fromMri: string | null;
@@ -210,6 +212,7 @@ export function parseMessage(raw: unknown, conversationId: string, meMri: string
         id,
         conversationId: decodeTeamsString(rec.conversationId) || conversationId,
         sequenceId: numberish(rec.sequenceId),
+        clientMessageId: decodeTeamsString(rec.clientMessageId) || null,
         version: numberish(rec.version) ?? originalArrivalTime,
         originalArrivalTime,
         fromMri,

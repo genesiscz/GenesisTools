@@ -296,6 +296,44 @@ describe("TeamsCache retained history", () => {
         cache.close();
     });
 
+    test("a store from before client message ids still drops a confirmed pending copy after the next sync", () => {
+        const dir = mkdtempSync(join(tmpdir(), "teams-store-"));
+        const path = join(dir, "cache.db");
+        const sent = { conversationId: ADA_ID, creator: "8:orgid:me", messageType: "Text", content: "see you" };
+        const dump: TeamsDump = {
+            ...sampleDump(),
+            replychains: [
+                {
+                    conversationId: ADA_ID,
+                    messageMap: {
+                        pending: { ...sent, id: "local", originalArrivalTime: ADA_AUG6, clientMessageId: "77" },
+                        delivered: {
+                            ...sent,
+                            id: "server",
+                            originalArrivalTime: ADA_AUG6 + 65,
+                            sequenceId: 9,
+                            clientMessageId: "77",
+                        },
+                    },
+                },
+            ],
+        };
+
+        try {
+            new TeamsCache(path).close();
+            const legacy = new Database(path);
+            legacy.run("ALTER TABLE messages DROP COLUMN client_message_id");
+            legacy.close();
+
+            const cache = new TeamsCache(path);
+            cache.ingestDump(dump);
+            expect(exportThread(cache, ADA_ID).messages.map((message) => message.id)).toEqual(["server"]);
+            cache.close();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test("migrates a store from before retention without losing rows or search", async () => {
         const dir = mkdtempSync(join(tmpdir(), "ms-teams-store-"));
 

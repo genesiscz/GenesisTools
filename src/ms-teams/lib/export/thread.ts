@@ -129,6 +129,7 @@ export function replyFromHtml(row: Pick<MessageRow, "html" | "replyToId">): Expo
 
 function plainText(html: string): string {
     return html
+        .replace(/<br\s*\/?>|<\/(?:p|div|li)>/gi, " ")
         .replace(/<[^>]+>/g, "")
         .replace(/&nbsp;/gi, " ")
         .replace(/&quot;/gi, '"')
@@ -138,29 +139,19 @@ function plainText(html: string): string {
         .trim();
 }
 
-const PENDING_COPY_WINDOW_MS = 2 * 60 * 1000;
-
 /**
  * While a message is being sent, the Teams client keeps a local copy with no sequence number.
  * It stays in the cache next to the delivered message, so the export showed the message twice.
+ * Only the shared client message id proves a copy: two pictures sent a second apart have the same sender and no text.
  */
-export function dropPendingCopies<
-    T extends Pick<MessageRow, "sequenceId" | "fromMri" | "text" | "originalArrivalTime">,
->(messages: T[]): T[] {
-    const delivered = messages.filter((message) => (message.sequenceId ?? 0) > 0);
+export function dropPendingCopies<T extends Pick<MessageRow, "sequenceId" | "clientMessageId" | "fromMri">>(
+    messages: T[]
+): T[] {
+    const key = (message: T) => `${message.fromMri}\n${message.clientMessageId}`;
+    const isDelivered = (message: T) => (message.sequenceId ?? 0) > 0;
+    const delivered = new Set(messages.filter((message) => isDelivered(message) && message.clientMessageId).map(key));
 
-    return messages.filter((message) => {
-        if ((message.sequenceId ?? 0) > 0) {
-            return true;
-        }
-
-        return !delivered.some(
-            (other) =>
-                other.fromMri === message.fromMri &&
-                other.text.replace(/\s+/g, " ").trim() === message.text.replace(/\s+/g, " ").trim() &&
-                Math.abs(other.originalArrivalTime - message.originalArrivalTime) < PENDING_COPY_WINDOW_MS
-        );
-    });
+    return messages.filter((message) => isDelivered(message) || !delivered.has(key(message)));
 }
 
 export function messageCountLabel(conversation: ThreadExport["conversation"]): string {

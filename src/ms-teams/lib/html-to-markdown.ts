@@ -90,6 +90,7 @@ const LINE_BREAK = "<br data-teams-line>";
  */
 function paragraphsAsLines(html: string): string {
     return html
+        .replace(/<pre\b[\s\S]*?<\/pre>/gi, (block) => block.replace(/<br\s*\/?>(?:\r?\n)?/gi, "\n"))
         .replace(/<br\s*\/?>\r?\n?/gi, LINE_BREAK)
         .replace(/<\/p>\s*<p\b[^>]*>/gi, LINE_BREAK)
         .replace(/(?:<br data-teams-line>\s*){2,}/gi, "</p><p>")
@@ -152,16 +153,30 @@ function findImageAttachment(attachments: Attachment[], src: string, itemId: str
     });
 }
 
+/** A fenced block (from its fence, so a list marker before it is still tidied) or an inline code span. */
+const MARKDOWN_CODE =
+    /(?<=^[ \t>]*(?:(?:[-*+]|\d+\.)[ \t]+)?)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t>]*\1[ \t]*$|(?<![\\`])(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/gm;
+
+/** Tidies the prose only: code goes out as Turndown wrote it, with its backslashes and blank lines. */
 function tidyMarkdown(markdown: string): string {
-    return markdown
-        .replace(/\\([#[\]_\\-])/g, "$1")
-        .replace(/\u00a0/g, " ")
-        .replace(/^(\s*)\\\*(?= )/gm, "$1*")
-        .replace(/^(\s*)-(\s{2,})/gm, "$1- ")
-        .replace(/^(\s*)(\d+)\.(\s{2,})/gm, "$1$2. ")
-        .replace(/[ \t]+\n/g, "\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+    const code: string[] = [];
+    const prose = markdown.replace(MARKDOWN_CODE, (block) => `\uE000${code.push(block) - 1}\uE000`);
+
+    return (
+        prose
+            .replace(/\\([#[\]_\\-])/g, "$1")
+            .replace(/\u00a0/g, " ")
+            .replace(/^(\s*)\\\*(?= )/gm, "$1*")
+            .replace(/^(\s*)-(\s{2,})/gm, "$1- ")
+            .replace(/^(\s*)(\d+)\.(\s{2,})/gm, "$1$2. ")
+            // Two trailing spaces before another line of text are a hard break: without them both lines render as one.
+            .replace(/(?<![ \t\n])[ \t]{2,}\n(?![ \t]*\n)/g, "\uE001")
+            .replace(/[ \t]+\n/g, "\n")
+            .replaceAll("\uE001", "  \n")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim()
+            .replace(/\uE000(\d+)\uE000/g, (_match, index: string) => code[Number(index)])
+    );
 }
 
 function htmlAttr(tag: string, name: string): string | null {

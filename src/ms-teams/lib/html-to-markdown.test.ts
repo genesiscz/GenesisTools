@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { marked } from "marked";
 import { teamsHtmlToMarkdown } from "./html-to-markdown";
 
 const FLOW_SUMMARY_HTML = `<p>A tady ještě summary </p>
@@ -146,7 +147,7 @@ describe("teamsHtmlToMarkdown", () => {
             "<p>* first:</p>\r\n<p>    * nested one</p>\r\n<p>    * nested two</p>\r\n<p>* second</p>" +
             "<p>&nbsp;</p><p>call(</p><p>  arg,</p><p>)</p>";
         expect(teamsHtmlToMarkdown(html)).toBe(
-            "* first:\n    * nested one\n    * nested two\n* second\n\ncall(\n  arg,\n)"
+            "* first:  \n    * nested one  \n    * nested two  \n* second\n\ncall(  \n  arg,  \n)"
         );
     });
 });
@@ -162,6 +163,28 @@ describe("a line break typed inside one paragraph", () => {
         expect(lines.some((line) => /^[\u00a0 ]{4}◦ First question\?$/.test(line))).toBe(true);
         expect(lines.some((line) => /^[\u00a0 ]{4}◦ Second question\?$/.test(line))).toBe(true);
         expect(md).toContain("\n\n▶ Next");
+    });
+});
+
+describe("what a markdown viewer renders", () => {
+    test("two Teams paragraphs and a typed break stay separate lines", () => {
+        const md = teamsHtmlToMarkdown("<p>▶ Owner</p><p>• ❌ Topic<br>end</p>");
+
+        expect(marked.parse(md, { breaks: false, async: false })).toBe("<p>▶ Owner<br>• ❌ Topic<br>end</p>\n");
+    });
+});
+
+describe("code", () => {
+    test("keeps its backslashes and blank lines, in a block and inline", () => {
+        const code = "\\* literal\n\\_name\n\n\n\\# end";
+        const md = teamsHtmlToMarkdown(`<pre><code>${code}</code></pre><p>use <code>a\\_b</code> [x]</p>`);
+
+        expect(md).toContain(code);
+        expect(md).toContain("use `a\\_b` [x]");
+    });
+
+    test("keeps a line break written as a tag inside a code block", () => {
+        expect(teamsHtmlToMarkdown("<pre><code>one<br>two<br>\r\nthree</code></pre>")).toContain("one\ntwo\nthree");
     });
 });
 

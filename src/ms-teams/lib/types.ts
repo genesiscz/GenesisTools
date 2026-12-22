@@ -76,6 +76,7 @@ export interface MessageRow {
     id: string;
     conversationId: string;
     sequenceId: number | null;
+    clientMessageId: string | null;
     version: number | null;
     originalArrivalTime: number;
     fromMri: string | null;
