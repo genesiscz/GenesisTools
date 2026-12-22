@@ -450,7 +450,7 @@ export class OpenedMeeting {
         return this.ownerEvidenceOnce;
     }
 
-    private async calibrationOptions(): Promise<ChannelCalibrationOptions> {
+    async calibrationOptions(): Promise<ChannelCalibrationOptions> {
         const { global } = await this.config();
         const { source } = await this.linked();
         const writtenLayout = writtenLayoutOf(recordSourceAudio(this.current)?.path);

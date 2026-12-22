@@ -13,6 +13,8 @@ type OwnedSpan = EvidenceSpan & { source: MeetingSourceId };
 const WHOLE: EvidenceSpan = { fromSec: Number.NEGATIVE_INFINITY, toSec: Number.POSITIVE_INFINITY };
 /** How long a reading without its own end counts (`lineEvidence` in transcribe/evidence.ts). */
 const READING_VALID_SEC = 10;
+/** A source that saves only changes can be silent while one person speaks. This long is no speech, it is a hole. */
+const LONG_SILENCE_SEC = 600;
 
 /** The spans in time order, with those that touch or overlap made one. */
 export function united(spans: readonly EvidenceSpan[]): EvidenceSpan[] {
@@ -64,17 +66,40 @@ export function byTime(readings: readonly SpeakingObservation[]): SpeakingObserv
 }
 
 /**
- * Where a source answers a fact; the whole of time for a source that covers the meeting by its nature. A source with
- * none of the fact answers nowhere.
+ * Where a source that saves only changes saved none for so long that nothing is known, up to `endSec`, the end of the
+ * meeting. A failed read is no silence.
  */
-export function answered(evidence: MeetingEvidence, fact: SpanFact): EvidenceSpan[] {
+export function longSilences(evidence: MeetingEvidence, endSec: number): EvidenceSpan[] {
+    if (evidence.coverage?.speaking) {
+        return [];
+    }
+
+    const readings = byTime(evidence.speaking);
+    return [
+        { fromSec: 0, toSec: readings[0]?.tSec ?? endSec },
+        ...readings.flatMap((reading, index) =>
+            reading.speakingUnknown
+                ? []
+                : [{ fromSec: validUntil(reading), toSec: readings[index + 1]?.tSec ?? endSec }]
+        ),
+    ].filter(({ fromSec, toSec }) => toSec - fromSec >= LONG_SILENCE_SEC);
+}
+
+/**
+ * Where a source answers a fact of a meeting that ends at `endSec`; the whole of time for a source that covers the
+ * meeting by its nature, without the holes it left. A source with none of the fact answers nowhere.
+ */
+export function answered(evidence: MeetingEvidence, fact: SpanFact, endSec: number): EvidenceSpan[] {
     const stated = evidence.coverage?.[fact];
 
     if (fact === "channels") {
         return united(stated ?? (evidence.segments.length > 0 ? [WHOLE] : []));
     }
 
-    return without(stated ?? (evidence.speaking.length > 0 ? [WHOLE] : []), failedSpans(byTime(evidence.speaking)));
+    return without(stated ?? (evidence.speaking.length > 0 ? [WHOLE] : []), [
+        ...failedSpans(byTime(evidence.speaking)),
+        ...longSilences(evidence, endSec),
+    ]);
 }
 
 /** The parts of a fact in the order they are asked; a source the setting does not name comes last. */
@@ -89,11 +114,12 @@ function ranked(parts: readonly SourceEvidence[], prefer: readonly MeetingSource
 /** Which source answers when: each one takes what its predecessors left open. */
 function shared(
     parts: readonly SourceEvidence[],
-    fact: SpanFact
+    fact: SpanFact,
+    endSec: number
 ): Array<{ part: SourceEvidence; spans: EvidenceSpan[] }> {
     const taken: EvidenceSpan[] = [];
     return parts.map((part) => {
-        const spans = without(answered(part.evidence, fact), taken);
+        const spans = without(answered(part.evidence, fact, endSec), taken);
         taken.push(...spans);
         return { part, spans };
     });
@@ -232,9 +258,10 @@ export function combinedEvidence(
         return null;
     }
 
-    const channels = shared(ranked(parts, prefer.channels), "channels");
+    const bounds = boundsOf(parts);
+    const channels = shared(ranked(parts, prefer.channels), "channels", bounds.toSec);
     const speakers = ranked(parts, prefer.speaking);
-    const speaking = shared(speakers, "speaking");
+    const speaking = shared(speakers, "speaking", bounds.toSec);
     const participants = parts.find((part) => part.evidence.participants?.length);
     const platform = parts.find((part) => part.evidence.platform);
     const selfName = parts.find((part) => part.evidence.selfName);
@@ -248,7 +275,6 @@ export function combinedEvidence(
         return owner.evidence;
     }
 
-    const bounds = boundsOf(parts);
     const answers = speaking.flatMap(({ part, spans }) => readingsIn(part.evidence.speaking, spans));
     const first = speakers.find((part) => part.evidence.speaking.length > 0)?.evidence.speaking ?? [];
     const open = without(

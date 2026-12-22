@@ -23,8 +23,9 @@ met the same wall.
 4. **The list is read in one place**, `OpenedMeeting.sourceEvidence()`. It asks every source, moves each answer to the
    clock of the lines, and gives the rules one piece of evidence, as before.
 5. **Facts are combined by gap, never by sum** (`combinedEvidence`). The preferred source answers where it listened. The next
-   one fills what is left. A failed read is a gap, because "nobody speaks" and "nothing was read" are two facts. The
-   order is a setting per fact (`global.sources.prefer`).
+   one fills what is left. A failed read is a gap, because "nobody speaks" and "nothing was read" are two facts. Ten
+   minutes without a new mark are a gap too, for a source that saves only changes (`longSilences`). The order is a
+   setting per fact (`global.sources.prefer`).
 6. **One source gives back the same object.** A meeting with one source keeps its evidence byte for byte.
 7. **A second source that fails never breaks a meeting.** It is logged and left out, and `evidenceParts()` names the reason.
 

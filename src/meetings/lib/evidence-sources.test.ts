@@ -125,6 +125,29 @@ describe("combinedEvidence", () => {
         expect(both?.origins?.speaking?.map(({ source }) => source)).toEqual(["wisprflow", "recorder", "wisprflow"]);
     });
 
+    test("ten minutes without a new mark are a gap: the other source answers them, and a shorter silence stays", () => {
+        const wispr = part("wisprflow", {
+            speaking: [0, 300, 1000].map((tSec) => ({ tSec, speaking: ["Alice Example"] })),
+        });
+        const own = part("recorder", {
+            speaking: [100, 500, 1005].map((tSec) => ({ tSec, speaking: ["Bob Example"] })),
+            coverage: { speaking: [{ fromSec: 0, toSec: 1200 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.speaking.map(({ tSec, speaking }) => [tSec, ...speaking])).toEqual([
+            [0, "Alice Example"],
+            [300, "Alice Example"],
+            [500, "Bob Example"],
+            [1000, "Alice Example"],
+        ]);
+        expect(both?.origins?.speaking).toEqual([
+            { fromSec: 0, toSec: 310, source: "wisprflow" },
+            { fromSec: 310, toSec: 1000, source: "recorder" },
+            { fromSec: 1000, toSec: 1200, source: "wisprflow" },
+        ]);
+    });
+
     test("where no source read the call, the failed reading and its reason stay", () => {
         const wispr = part("wisprflow", {
             speaking: [

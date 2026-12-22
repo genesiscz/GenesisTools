@@ -6,7 +6,7 @@ import {
     type TranscriptSource,
 } from "@genesiscz/utils/meetings/sources";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
-import { answered, byTime, united, validUntil, without } from "./evidence-sources";
+import { answered, byTime, longSilences, united, validUntil } from "./evidence-sources";
 import { pieceSpan, type Seat, type SoundTrack } from "./sound";
 import type { MeetingSourcesReport, SourceFactReport, SourceReport } from "./source-report-schema";
 
@@ -65,8 +65,6 @@ const NOT_READ = "Nothing was read";
 /** Up to this share of the meeting may lack before a fact counts as incomplete: a start and an end are rarely exact. */
 const TOLERATED_SHARE = 0.02;
 const TOLERATED_SEC = 5;
-/** A source that saves only changes can be silent while one person speaks. This long is no speech, it is a hole. */
-const LONG_SILENCE_SEC = 600;
 /** Under this length minutes say too little. */
 const SECONDS_BELOW_SEC = 300;
 
@@ -146,21 +144,6 @@ function readGaps(evidence: MeetingEvidence, lengthSec: number): Array<{ reason:
         .sort((a, b) => b.sec - a.sec);
 }
 
-/** Where a source that saves only changes saved none for so long that nothing is known. A failed read is no silence. */
-function longSilences(evidence: MeetingEvidence, lengthSec: number): EvidenceSpan[] {
-    if (evidence.coverage?.speaking) {
-        return [];
-    }
-
-    const readings = byTime(evidence.speaking);
-    return [
-        { fromSec: 0, toSec: readings[0]?.tSec ?? lengthSec },
-        ...readings.flatMap((reading, index) =>
-            reading.speakingUnknown ? [] : [{ fromSec: reading.tSec, toSec: readings[index + 1]?.tSec ?? lengthSec }]
-        ),
-    ].filter(({ fromSec, toSec }) => toSec - fromSec >= LONG_SILENCE_SEC);
-}
-
 const READERS: Record<ReportedFact, FactReader> = {
     words: ({ ownsWords }, { lines, sources }, { lengthSec }) => {
         if ("missing" in lines) {
@@ -183,7 +166,7 @@ const READERS: Record<ReportedFact, FactReader> = {
               };
     },
     channels: ({ evidence }, _input, amounts) => {
-        const spans = evidence ? answered(evidence, "channels") : [];
+        const spans = evidence ? answered(evidence, "channels", amounts.lengthSec) : [];
         const coveredSec = lengthOf(spans, amounts.lengthSec);
         return coveredSec === 0
             ? none("Not measured for this meeting.")
@@ -202,7 +185,7 @@ const READERS: Record<ReportedFact, FactReader> = {
         }
 
         const silences = longSilences(evidence, lengthSec);
-        const spans = without(answered(evidence, "speaking"), silences);
+        const spans = answered(evidence, "speaking", lengthSec);
         const coveredSec = lengthOf(spans, lengthSec);
         const known = [
             ...readGaps(evidence, lengthSec),
