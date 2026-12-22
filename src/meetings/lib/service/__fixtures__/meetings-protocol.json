@@ -6954,6 +6954,7 @@
             "dictionary-fuzzy": "The spelling is close to a dictionary term.",
             "summary-name": "The meeting summary mentions this name.",
             "unknown-word": "The word is missing from the known vocabulary.",
+            "fixed-before": "This spelling was fixed in an earlier meeting of the project.",
             "read-aloud": "These words match a passage in a document.",
             "spoken-identifier": "The spoken words match a name or path in a document.",
             "agent": "An agent suggested this after reviewing the meeting.",

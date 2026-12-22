@@ -135,6 +135,32 @@ interface RerunState {
     delayMs: number;
 }
 
+/** Runs one piece of work after the other, in the order they came, whoever asked for each. */
+export class SerialLane {
+    private tail: Promise<unknown> = Promise.resolve();
+    private waiting = 0;
+
+    /** Something runs or waits for its turn. */
+    get busy(): boolean {
+        return this.waiting > 0;
+    }
+
+    /** Starts `work` once everything before it has ended. A failure reaches its own caller only. */
+    run<T>(work: () => Promise<T>): Promise<T> {
+        this.waiting++;
+        const done = this.tail.then(work).finally(() => {
+            this.waiting--;
+        });
+        this.tail = done.catch(() => {});
+        return done;
+    }
+
+    /** Resolves once the work that is in the lane now has ended. */
+    async idle(): Promise<void> {
+        await this.tail;
+    }
+}
+
 /**
  * Calls `run(key)` `delayMs` after the last `trigger(key)`, and never twice at once for one key. A trigger while a call
  * runs marks the key dirty, and exactly one more call follows that one (after the delay again, so triggers that keep

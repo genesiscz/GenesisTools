@@ -95,7 +95,32 @@ export const meetingSeatsSchema = storedMeetingSeatsSchema.superRefine((seats, c
     }
 });
 
-export function roomSeatNames(seats: MeetingSeats | undefined): string[] {
+/** Tells whether two seat names are one person: the people book's merges, where the caller has them. */
+export type SameSeatPerson = (a: string, b: string) => boolean;
+
+/** Each person once, in the order the names first appear. A joined label ("A,B") of people who hold a seat of their
+ * own is no person, so it takes no seat. */
+function seatedOnce(names: readonly string[], same: SameSeatPerson): string[] {
+    const people: string[] = [];
+    for (const name of names) {
+        if (!people.some((other) => same(other, name))) {
+            people.push(name);
+        }
+    }
+    const holds = (part: string, joined: string) =>
+        people.some((other) => other !== joined && (nameKey(other) === nameKey(part) || same(other, part)));
+    return people.filter((name) => {
+        const parts = name.split(",").map((part) => part.trim());
+        return !(parts.length > 1 && parts.every((part) => part && holds(part, name)));
+    });
+}
+
+/**
+ * The people at the room microphone. With `same` (the people book's merges), one person the record seats under two
+ * spellings (a name and an e-mail form, a name and a nickname) counts once: a merge made after the seats were saved
+ * must not add a voice to the room.
+ */
+export function roomSeatNames(seats: MeetingSeats | undefined, same?: SameSeatPerson): string[] {
     const names = new Map<string, string>();
     for (const row of seats?.room ?? []) {
         const { name } = seatSpan(row);
@@ -104,7 +129,13 @@ export function roomSeatNames(seats: MeetingSeats | undefined): string[] {
             names.set(key, name);
         }
     }
-    return [...names.values()];
+    return same ? seatedOnce([...names.values()], same) : [...names.values()];
+}
+
+/** The people on the call side, each once (see `roomSeatNames`). */
+export function remoteSeatNames(seats: MeetingSeats | undefined, same?: SameSeatPerson): string[] {
+    const names = [...new Set((seats?.remote ?? []).map((row) => row.name))];
+    return same ? seatedOnce(names, same) : names;
 }
 
 /** A meeting-wide exclusion can only use seats known to cover the entire meeting. */
@@ -150,6 +181,83 @@ export function microphoneSide(seats: MeetingSeats, group: MicrophoneGroup): "ro
     }
     const remote = new Set(seats.remote.map((row) => nameKey(row.name)));
     return group.people.every((person) => remote.has(nameKey(person))) ? "remote" : "room";
+}
+
+const seatStart = (seat: SeatSpan) => seat.fromSec ?? 0;
+const seatEnd = (seat: SeatSpan) => seat.toSec ?? Infinity;
+
+/** One seat for the overlapping seats of one person, at the place of the first. */
+function joinSeats<Seat extends SeatSpan>(rows: readonly Seat[]): Seat[] {
+    const joined: Seat[] = [];
+    for (const row of rows) {
+        const same = joined.filter(
+            (seat) =>
+                nameKey(seat.name) === nameKey(row.name) &&
+                seatStart(seat) < seatEnd(row) &&
+                seatEnd(seat) > seatStart(row)
+        );
+        const [first] = same;
+        if (!first) {
+            joined.push(row);
+            continue;
+        }
+
+        const { fromSec: _from, toSec: _to, ...seat } = { ...row, ...first };
+        const fromSec = Math.min(...[...same, row].map(seatStart));
+        const toSec = Math.max(...[...same, row].map(seatEnd));
+        joined[joined.indexOf(first)] = {
+            ...seat,
+            ...(fromSec > 0 ? { fromSec } : {}),
+            ...(toSec < Infinity ? { toSec } : {}),
+        } as Seat;
+        for (const other of same.slice(1)) {
+            joined.splice(joined.indexOf(other), 1);
+        }
+    }
+
+    return joined;
+}
+
+/**
+ * The seats after names became other names, as when two names of one person are joined. One person cannot sit twice at
+ * one time, so overlapping seats of one side become one. A seat on the call loses the time in which the same person sits
+ * in the room: the second name is then the account of a device in that room.
+ */
+export function renameSeats(seats: MeetingSeats, personName: (name: string) => string): MeetingSeats {
+    const room = joinSeats(seats.room.map((row) => ({ ...seatSpan(row), name: personName(seatSpan(row).name) })));
+    const remote = joinSeats(seats.remote.map((row) => ({ ...row, name: personName(row.name) }))).flatMap((row) =>
+        room
+            .filter((seat) => nameKey(seat.name) === nameKey(row.name))
+            .reduce<RemoteSeat[]>(
+                (left, seat) =>
+                    left.flatMap((part) =>
+                        seatStart(seat) >= seatEnd(part) || seatEnd(seat) <= seatStart(part)
+                            ? [part]
+                            : [
+                                  ...(seatStart(seat) > seatStart(part) ? [{ ...part, toSec: seatStart(seat) }] : []),
+                                  ...(seatEnd(seat) < seatEnd(part) ? [{ ...part, fromSec: seatEnd(seat) }] : []),
+                              ]
+                    ),
+                [row]
+            )
+    );
+    const seated = {
+        room: new Set(room.map((seat) => nameKey(seat.name))),
+        remote: new Set(remote.map((seat) => nameKey(seat.name))),
+    };
+    const microphones = seats.microphones
+        ?.map((group) => {
+            const here = seated[microphoneSide(seats, group)];
+            const people = new Map(group.people.map(personName).map((person) => [nameKey(person), person]));
+            return { ...group, people: [...people].filter(([key]) => here.has(key)).map(([, person]) => person) };
+        })
+        .filter((group) => group.people.length > 0);
+    return {
+        ...seats,
+        room: room.map((seat) => (seat.fromSec === undefined && seat.toSec === undefined ? seat.name : seat)),
+        remote,
+        ...(microphones ? { microphones } : {}),
+    };
 }
 
 export function activeSeatPeople(options: { seats: MeetingSeats; atSec: number }): {

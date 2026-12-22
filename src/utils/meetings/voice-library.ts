@@ -64,7 +64,12 @@ const sampleSchema = voicePrintSchema
         id: idSchema,
         owner: ownerSchema,
         project: projectNameSchema,
-        origin: z.enum(["answer", "confirm", "enrol", "legacy"]),
+        /**
+         * How a person named the voice: an answered question, a confirm, a hand enrolment, a line assignment by ear
+         * (`assign`, its learn receipt names the assignment and its journal entry), or the old store (`legacy`).
+         * `voice` is a whole voice of a meeting, worked out from its answers while it is read. The file never holds one.
+         */
+        origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy", "voice"]),
         source: sourceSchema,
         acquiredBy: z.enum(["live", "backfill", "migration", "manual"]),
         /** A human transfer takes ownership from the original confirmation. Undo restores the previous snapshot. */
@@ -149,6 +154,12 @@ export const voiceLibrarySchema = z
         }
         if (new Set(doc.imports.map((m) => m.project)).size !== doc.imports.length) {
             ctx.addIssue({ code: "custom", message: "Duplicate project in voice import manifest" });
+        }
+        if (doc.samples.some((sample) => sample.origin === "voice")) {
+            ctx.addIssue({
+                code: "custom",
+                message: "A whole voice belongs to its meeting, never to the voice library",
+            });
         }
         if (samples.size && !doc.model.trim()) {
             ctx.addIssue({ code: "custom", message: "A nonempty voice library needs a model" });
@@ -967,13 +978,17 @@ export function predictionScope(): VoiceScopeSettings["sampleScope"] {
 }
 
 export function predictionPrints(input: {
-    project: string;
+    /** Without a project only the scope `all` has samples to give. */
+    project?: string;
     scope?: VoiceScopeSettings["sampleScope"];
     target?: TargetSource;
     owners?: readonly VoiceOwner[];
     view?: VoiceLibrarySnapshot;
 }): PredictionPrints {
-    projectNameSchema.parse(input.project);
+    if (input.project !== undefined) {
+        projectNameSchema.parse(input.project);
+    }
+
     const view = input.view ?? readVoiceLibrary();
     const { library, conflicts } = view;
     const directory = groupedOwners(view);

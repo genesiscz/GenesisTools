@@ -11,7 +11,7 @@ const { log } = logger.scoped("meetings-energy");
 const RATE = 2000;
 const BLOCK = 200;
 /** Below this mean RMS on both channels together the line is near silence, and their ratio means nothing. */
-const QUIET = 60;
+export const QUIET = 60;
 export const ENERGY_BLOCKS_PER_SEC = RATE / BLOCK;
 
 /**
@@ -251,7 +251,36 @@ export interface ChannelCalibrationOptions {
     minSourceWindows?: number;
 }
 
-/** Tags establish the order in either direction. Without usable tags, separated audio can verify a source's order. */
+/** How much of a side's tagged speech must lie on its declared channel, when only one side has enough tags. */
+const DECLARED_SIDE_SHARE = 0.9;
+
+interface ReadableSide {
+    name: "microphone" | "call";
+    left: number;
+    onDeclared: boolean;
+}
+
+/** The sides with enough tagged passages to read, and whether each lies on the channel that the source declares. */
+function readableSides(
+    sourceLayout: Exclude<ChannelLayout, "unknown">,
+    counted: ChannelCalibration["segments"],
+    medians: { mic?: number; system?: number }
+): ReadableSide[] {
+    return (["mic", "system"] as const).flatMap((side) => {
+        const left = medians[side];
+        if (counted[side] < CALIBRATION_MIN_SEGMENTS || left === undefined) {
+            return [];
+        }
+
+        const share = (side === "mic") === (sourceLayout === "left-mic") ? left : 1 - left;
+        return [{ name: side === "mic" ? "microphone" : "call", left, onDeclared: share >= DECLARED_SIDE_SHARE }];
+    });
+}
+
+/**
+ * Tags of both sides establish the order in either direction. With fewer tags, separated audio or one readable side
+ * can verify the order that the source declares, never another one.
+ */
 export function calibrateChannels(
     energy: ChannelEnergy,
     segments: TaggedSpan[],
@@ -273,6 +302,10 @@ export function calibrateChannels(
 
     if (counted.mic < CALIBRATION_MIN_SEGMENTS || counted.system < CALIBRATION_MIN_SEGMENTS) {
         let sourceMicShare: number | undefined;
+        const sides = sourceLayout
+            ? readableSides(sourceLayout, counted, { mic: micMedian, system: systemMedian })
+            : [];
+        const said = sides.map(({ name, left }) => `${name}, median left share ${left.toFixed(3)}`).join("; ");
         if (sourceLayout) {
             const { share: left, count: leftCount } = loudWindowShare(energy.left, energy);
             const { share: right, count: rightCount } = loudWindowShare(energy.right, energy);
@@ -281,6 +314,7 @@ export function calibrateChannels(
                 sourceMicShare = sourceLayout === "left-mic" ? left : right === undefined ? undefined : 1 - right;
             }
             if (
+                sides.every((side) => side.onDeclared) &&
                 leftCount >= required &&
                 rightCount >= required &&
                 left !== undefined &&
@@ -298,12 +332,24 @@ export function calibrateChannels(
                 };
             }
         }
+        if (sourceLayout && sides.length && sides.every((side) => side.onDeclared)) {
+            return {
+                layout: sourceLayout,
+                ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),
+                ...medians,
+                segments: counted,
+                reason: `declared channel order: the one side with enough tags lies on its declared channel (${said})`,
+            };
+        }
+
         return {
             layout: "unknown",
             ...(sourceMicShare !== undefined ? { sourceMicShare } : {}),
             ...medians,
             segments: counted,
-            reason: `too few tagged segments (${counted.mic} mic, ${counted.system} call; ${CALIBRATION_MIN_SEGMENTS} of each needed)`,
+            reason: sides.length
+                ? `the one side with enough tags does not lie on its declared channel (${said})`
+                : `too few tagged segments (${counted.mic} mic, ${counted.system} call; ${CALIBRATION_MIN_SEGMENTS} of each needed)`,
         };
     }
 
@@ -318,6 +364,29 @@ export function calibrateChannels(
         segments: counted,
         reason: `the channels do not separate the voices (mic median ${medians.micMedian}, call median ${medians.systemMedian})`,
     };
+}
+
+/** The calibration of one stretch of a recording (a piece of a joined recording): its own energy blocks and the tags
+ * that lie inside it, in the stretch's own time. */
+export function calibrateRange(
+    energy: ChannelEnergy,
+    segments: TaggedSpan[],
+    range: { fromSec: number; toSec: number },
+    options: ChannelCalibrationOptions = {}
+): ChannelCalibration {
+    const from = Math.max(0, Math.floor(range.fromSec * ENERGY_BLOCKS_PER_SEC));
+    const to = Math.min(energy.left.length, energy.right.length, Math.ceil(range.toSec * ENERGY_BLOCKS_PER_SEC));
+    const inside = segments
+        .filter((span) => span.startSec >= range.fromSec && span.endSec <= range.toSec)
+        .map((span) => ({ ...span, startSec: span.startSec - range.fromSec, endSec: span.endSec - range.fromSec }));
+    return calibrateChannels(
+        {
+            left: energy.left.subarray(from, Math.max(from, to)),
+            right: energy.right.subarray(from, Math.max(from, to)),
+        },
+        inside,
+        options
+    );
 }
 
 /** The microphone channel's share of the energy over a range, by the calibrated layout; undefined when unknown or quiet. */

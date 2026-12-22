@@ -1,3 +1,4 @@
+import { type DictionaryEntry, dictionaryWordsIn } from "../transcribe/dictionary";
 import type { CalendarEntry } from "./calendar-entry";
 import type { MeetingsConfig } from "./config";
 import { nameKey, type PersonRef, pairedAmong, samePerson, withoutSelf } from "./people";
@@ -20,6 +21,8 @@ export interface MeetingHistoryRow {
     title: string;
     project?: string;
     labels: string[];
+    /** Everybody the meeting names. */
+    people?: PersonRef[];
 }
 
 /** What a meeting offers to find its project by. */
@@ -31,6 +34,10 @@ export interface MeetingFacts {
     calendars: CalendarCandidate[];
     /** The people the record names (the source's speakers). */
     participants: PersonRef[];
+    /** The people whose voice the engine recognised, or whom a person gave to a voice. */
+    recognised?: PersonRef[];
+    /** Everything that was said, for the words of a project's dictionary. */
+    text?: string;
     /** Earlier meetings, newest first. */
     history: MeetingHistoryRow[];
 }
@@ -40,7 +47,16 @@ export type ProposalReason =
     | { kind: "folder"; source: MeetingSourceId; folder: string }
     | { kind: "calendar-name"; calendar: string }
     | { kind: "title-rule"; word: string }
-    | { kind: "people"; people: string[]; of: number; entry?: { title: string; entryId: string } }
+    | {
+          kind: "people";
+          people: string[];
+          of: number;
+          entry?: { title: string; entryId: string };
+          /** The people are the recognised voices of the recording. */
+          recognised?: true;
+      }
+    | { kind: "people-history"; people: string[]; meetings: number }
+    | { kind: "dictionary"; words: string[] }
     | { kind: "title-history"; words: string[]; meetings: number };
 
 export interface ProjectProposal {
@@ -65,6 +81,8 @@ export type FolderAdvice =
 
 export interface Proposals {
     projects: ProjectProposal[];
+    /** The project the reasons point to clearly. It is a guess: only a person sets a project. */
+    likely?: string;
     labels: LabelProposal[];
     calendars: CalendarCandidate[];
     folder?: FolderAdvice;
@@ -79,7 +97,21 @@ const REASON_WEIGHT = {
     peopleCap: 60,
     historyWord: 8,
     historyCap: 24,
+    earlierPerson: 10,
+    earlierPeopleCap: 30,
+    dictionaryWord: 5,
+    dictionaryCap: 30,
 } as const;
+
+/**
+ * How far the best project must lead the next one before the question says the meeting looks like it. On 66 meetings
+ * with their project hidden no lead of 20 or more pointed to a wrong one (ADR 0096).
+ */
+const CLEAR_LEAD = 20;
+
+function likelyProject([first, second]: readonly ProjectProposal[]): string | undefined {
+    return first && first.score - (second?.score ?? 0) >= CLEAR_LEAD ? first.project : undefined;
+}
 
 /** Words that say nothing about a project, in the meeting languages (cs, en). */
 const STOP_WORDS = new Set([
@@ -245,9 +277,10 @@ function peopleReason(
         return undefined;
     }
 
-    const groups: Array<{ people: PersonRef[]; entry?: CalendarEntry }> = [
+    const groups: Array<{ people: PersonRef[]; entry?: CalendarEntry; recognised?: true }> = [
         ...facts.calendars.map((candidate) => ({ people: candidate.entry.people, entry: candidate.entry })),
         { people: facts.participants },
+        { people: facts.recognised ?? [], recognised: true },
     ];
     let best: Extract<ProposalReason, { kind: "people" }> | undefined;
 
@@ -260,6 +293,7 @@ function peopleReason(
                 people: matched.map((person) => person.name),
                 of: withoutSelf(group.people).length,
                 ...(group.entry ? { entry: { title: group.entry.title, entryId: group.entry.entryId } } : {}),
+                ...(group.recognised ? { recognised: true } : {}),
             };
         }
     }
@@ -268,9 +302,71 @@ function peopleReason(
 }
 
 /**
+ * The project each person of this meeting was in most, by the earlier meetings. A person who was in two projects
+ * equally often points to neither, and nor does the owner, who is in every meeting.
+ */
+function projectsOfPeople(facts: MeetingFacts): Map<string, { people: string[]; meetings: number }> {
+    const here = [
+        ...facts.participants,
+        ...(facts.recognised ?? []),
+        ...facts.calendars.flatMap((candidate) => candidate.entry.people),
+    ];
+    const selves = [...here, ...facts.history.flatMap((row) => row.people ?? [])].filter((person) => person.self);
+    const people = here.filter(
+        (person, at) =>
+            nameKey(person.name) !== "" &&
+            !selves.some((self) => samePerson(self, person)) &&
+            here.findIndex((other) => samePerson(other, person)) === at
+    );
+    const rows = facts.history.flatMap(({ project, people: named }) => (project && named ? [{ project, named }] : []));
+    const found = new Map<string, { people: string[]; meetings: number }>();
+    for (const person of people) {
+        const counts = new Map<string, number>();
+        for (const { project, named } of rows) {
+            if (named.some((other) => samePerson(other, person))) {
+                counts.set(project, (counts.get(project) ?? 0) + 1);
+            }
+        }
+
+        const [first, second] = [...counts].sort(([, a], [, b]) => b - a);
+        if (!first || first[1] === second?.[1]) {
+            continue;
+        }
+
+        const known = found.get(first[0]) ?? { people: [], meetings: 0 };
+        found.set(first[0], {
+            people: [...known.people, person.name],
+            meetings: Math.max(known.meetings, first[1]),
+        });
+    }
+
+    return found;
+}
+
+/** The words of each project's own dictionary that were said. A word two projects or everybody share says nothing. */
+function dictionaryWords(config: MeetingsConfig, text: string): Map<string, string[]> {
+    const wordsOf = (entries: readonly DictionaryEntry[]) => dictionaryWordsIn(text, entries);
+    const shared = new Set(wordsOf(config.global.dictionary.entries).map(fold));
+    const said = Object.entries(config.projects).map(([project, settings]) => ({
+        project,
+        words: wordsOf(settings.dictionary?.entries ?? []),
+    }));
+    return new Map(
+        said.map(({ project, words }) => [
+            project,
+            words.filter(
+                (word) =>
+                    !shared.has(fold(word)) &&
+                    !said.some((other) => other.project !== project && other.words.map(fold).includes(fold(word)))
+            ),
+        ])
+    );
+}
+
+/**
  * The known projects this meeting may belong to, ranked, each with its reasons: the source's folder rule, the
- * calendar name rule, the title rules, the paired people among the attendees, and words the project's earlier
- * meetings shared with this title. Plus the labels to propose, the overlapping calendar entries and the folder step.
+ * calendar name rule, the title rules, the paired people among the attendees and the recognised voices, the people and
+ * the title words of the project's earlier meetings, and the words of its dictionary that were said. Plus the labels to propose, the overlapping calendar entries and the folder step.
  */
 export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Proposals {
     const scores = new Map<string, ProjectProposal>();
@@ -285,6 +381,8 @@ export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Pr
         )
     );
     const words = titleWords(facts.title);
+    const earlierPeople = projectsOfPeople(facts);
+    const said = dictionaryWords(config, facts.text ?? "");
 
     for (const [project, settings] of Object.entries(config.projects)) {
         for (const folder of sourceMatch[project]?.folders ?? []) {
@@ -316,6 +414,27 @@ export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Pr
             );
         }
 
+        const seen = earlierPeople.get(project);
+        const unpaired = seen?.people.filter((name) => !people?.people.includes(name)) ?? [];
+
+        if (seen && unpaired.length > 0) {
+            add(
+                scores,
+                project,
+                Math.min(REASON_WEIGHT.earlierPeopleCap, unpaired.length * REASON_WEIGHT.earlierPerson),
+                { kind: "people-history", people: unpaired, meetings: seen.meetings }
+            );
+        }
+
+        const terms = said.get(project) ?? [];
+
+        if (terms.length > 0) {
+            add(scores, project, Math.min(REASON_WEIGHT.dictionaryCap, terms.length * REASON_WEIGHT.dictionaryWord), {
+                kind: "dictionary",
+                words: terms,
+            });
+        }
+
         const earlier = facts.history.filter((row) => row.project === project);
         const shared = words.filter((word) => earlier.some((row) => titleWords(row.title).includes(word)));
 
@@ -329,12 +448,13 @@ export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Pr
         }
     }
 
-    const projects = [...scores.values()]
-        .sort((a, b) => b.score - a.score || a.project.localeCompare(b.project))
-        .slice(0, config.global.assign.maxProposals);
+    const ranked = [...scores.values()].sort((a, b) => b.score - a.score || a.project.localeCompare(b.project));
+    const projects = ranked.slice(0, config.global.assign.maxProposals);
+    const likely = likelyProject(ranked);
 
     return {
         projects,
+        ...(likely ? { likely } : {}),
         labels: proposeLabels(config, facts, projects),
         calendars: facts.calendars,
         folder: folderAdvice(config, facts, projects),
@@ -407,8 +527,19 @@ export function reasonText(reason: ProposalReason): string {
         case "title-rule":
             return `title has "${reason.word}"`;
         case "people": {
-            const where = reason.entry ? ` of "${reason.entry.title}"` : " of the transcript";
+            const where = reason.entry
+                ? ` of "${reason.entry.title}"`
+                : reason.recognised
+                  ? " whose voice was recognised"
+                  : " of the transcript";
             return `${reason.people.length} of ${reason.of} people${where} paired: ${reason.people.join(", ")}`;
+        }
+        case "people-history":
+            return `${reason.people.join(", ")} ${reason.people.length === 1 ? "was" : "were"} in up to ${reason.meetings} earlier meeting(s)`;
+        case "dictionary": {
+            const shown = reason.words.slice(0, 5).map((word) => `"${word}"`);
+            const more = reason.words.length - shown.length;
+            return `${reason.words.length} word(s) of its dictionary were said: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
         }
         case "title-history":
             return `title words ${reason.words.map((word) => `"${word}"`).join(", ")} as in ${reason.meetings} earlier meeting(s)`;

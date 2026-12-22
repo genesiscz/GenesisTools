@@ -65,13 +65,25 @@ export async function toFloat32AudioWindow(
     return decodeFloat32(inputPath, options, duration, tracks);
 }
 
-/** One physical channel at the container origin. Refuse an over-budget file instead of truncating it. */
+/** The decoder gave no sound for this long, so it was stopped. The file itself may be good. */
+export class AudioDecodeStalledError extends Error {
+    constructor(stallMs: number) {
+        super(`Audio decode stopped: no sound came for ${stallMs / 1000} s`);
+        this.name = "AudioDecodeStalledError";
+    }
+}
+
+/**
+ * One physical channel at the container origin. Refuse an over-budget file instead of truncating it. The limit is on
+ * the silence of the decoder and not on its whole time: on a busy Mac a track of two hours is slow, not stuck.
+ */
 export async function toFloat32AudioTrack(
     inputPath: string,
     options: {
         channel: 0 | 1;
         maxSec: number;
         signal?: AbortSignal;
+        stallMs?: number;
     }
 ): Promise<Float32Array> {
     if (
@@ -84,7 +96,7 @@ export async function toFloat32AudioTrack(
     }
     return decodeFloat32(
         inputPath,
-        { channel: options.channel, signal: options.signal, decoderThreads: 1, timeoutMs: 180000 },
+        { channel: options.channel, signal: options.signal, decoderThreads: 1, stallMs: options.stallMs ?? 180_000 },
         options.maxSec,
         1
     );
@@ -98,6 +110,8 @@ async function decodeFloat32(
         signal?: AbortSignal;
         decoderThreads?: number;
         timeoutMs?: number;
+        /** Instead of `timeoutMs`: the longest wait for the next sound. */
+        stallMs?: number;
     },
     duration: number,
     tracks: number
@@ -109,6 +123,7 @@ async function decodeFloat32(
             (tracks === 1 ? "anull" : `amix=inputs=${tracks}:duration=longest:normalize=0`) +
             (options.channel === undefined ? "[out]" : `[mixed];[mixed]pan=mono|c0=c${options.channel}[out]`)
     );
+    const { stallMs } = options;
     const proc = Bun.spawn(
         [
             "ffmpeg",
@@ -142,11 +157,19 @@ async function decodeFloat32(
             stdin: "ignore",
             stdout: "pipe",
             stderr: "pipe",
-            timeout: options.timeoutMs ?? 30_000,
+            ...(stallMs === undefined ? { timeout: options.timeoutMs ?? 30_000 } : {}),
             killSignal: "SIGKILL",
             ...(options.signal ? { signal: options.signal } : {}),
         }
     );
+    let stalled = false;
+    const stall =
+        stallMs === undefined
+            ? undefined
+            : setTimeout(() => {
+                  stalled = true;
+                  proc.kill("SIGKILL");
+              }, stallMs);
     // ffmpeg has an output duration cap; also cap retained output independently.
     const maxBytes = Math.ceil(duration * 16_000) * 4;
     const read = async () => {
@@ -156,6 +179,7 @@ async function decodeFloat32(
         const track = duration > 60 ? new ArrayBuffer(0, { maxByteLength: maxBytes }) : undefined;
         let total = 0;
         for await (const chunk of proc.stdout) {
+            stall?.refresh();
             total += chunk.byteLength;
             if (total > maxBytes) {
                 proc.kill("SIGKILL");
@@ -176,8 +200,14 @@ async function decodeFloat32(
         track.resize(total);
         return Buffer.from(track);
     };
-    const [bytes, stderr, code] = await Promise.all([read(), new Response(proc.stderr).text(), proc.exited]);
+    const [bytes, stderr, code] = await Promise.all([read(), new Response(proc.stderr).text(), proc.exited]).finally(
+        () => clearTimeout(stall)
+    );
     options.signal?.throwIfAborted();
+    if (stalled) {
+        throw new AudioDecodeStalledError(stallMs!);
+    }
+
     if (code !== 0 || bytes.byteLength % 4 !== 0) {
         throw new Error(`Audio window decode failed (exit ${code}): ${stderr.slice(-1500)}`);
     }

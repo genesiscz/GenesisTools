@@ -3,6 +3,7 @@ import type { Participant, TranscriptEntry } from "@genesiscz/utils/transcribe/t
 import type { CalendarLookup } from "./calendar-entry";
 import type { ChannelLayout } from "./energy";
 import type { MeetingCalendar, MeetingParticipant } from "./record";
+import type { SegmentClockShift } from "./segment-clock";
 
 /** The sources a meeting's transcript can come from. A new source is one entry here and one implementation. */
 export const MEETING_SOURCE_IDS = ["wisprflow"] as const;
@@ -61,6 +62,8 @@ export interface MeetingEvidence {
     /** The call platform, in the source's own words (Wispr: `teams`, `google_meet`); `MeetingPlatform.sourceNames` maps it. */
     platform?: string;
     segments: EvidenceSegment[];
+    /** Where the opened meeting moved `segments` back to the clock of the sound. Absent when the clock is right. */
+    segmentShifts?: SegmentClockShift[];
     speaking: SpeakingObservation[];
     /** Applied by the opened meeting when its rules read the source observations. */
     mutedCarrySec?: number;

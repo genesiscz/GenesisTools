@@ -67,9 +67,80 @@ const projectMatchSchema = z.object({
     people: z.array(pairedPersonSchema).default([]),
 });
 
+/**
+ * The engine modes of `tools meetings` (`src/meetings/lib/engine/modes/`, whose table must name each one). A project
+ * or a meeting may save one, and every command that plans a meeting resolves it the same way.
+ */
+export const MEETINGS_MODES = ["legacy", "guarded", "automatic", "three-pass"] as const;
+export type MeetingsModeName = (typeof MEETINGS_MODES)[number];
+export const meetingsModeSchema = z.enum(MEETINGS_MODES);
+
+/** Which witness names voices from the words that were said: none, local rules, or the rules and then a model. */
+export const WORDS_WITNESSES = ["off", "rules", "model"] as const;
+export type WordsWitnessName = (typeof WORDS_WITNESSES)[number];
+/** Whether a line that a room speaker and a call speaker share is shown cut in two. */
+export const CUT_LINES = ["on", "off"] as const;
+export type CutLines = (typeof CUT_LINES)[number];
+/** Where a model call of meetings runs: in this process on the owner's accounts, or on a server. */
+export const MODEL_RUNS = ["here", "server"] as const;
+export type ModelRuns = (typeof MODEL_RUNS)[number];
+/** What the file of a model call keeps: every text, or only the facts around them. */
+export const MODEL_LOGS = ["full", "off"] as const;
+export type ModelLog = (typeof MODEL_LOGS)[number];
+
+/**
+ * Saved as text and read by the resolvers (`src/meetings/lib/models/settings.ts`), which know each value, its default
+ * and what an unknown one means. An enum here would refuse the whole config over a value a newer build wrote.
+ */
+const savedChoice = z.string().trim().min(1).optional();
+/** `global.words` and `projects.<name>.words`: which witness runs, and whether the recorder's words cut a line. */
+const wordsSchema = z.object({ witness: savedChoice, cutLines: savedChoice });
+/** `global.models` and `projects.<name>.models`: what any model call of meetings needs. A project overrides each key alone. */
+const modelsSchema = z.object({
+    access: savedChoice,
+    /** `auto`, or the id of an account in the AI config. */
+    account: savedChoice,
+    /** A model id; unset, the account's own default. */
+    name: savedChoice,
+    runs: savedChoice,
+    log: savedChoice,
+});
+
+/** What the engine does by itself once a recording ended: `guess` writes suggested items, `off` does nothing. */
+export const ENGINE_AFTER_RECORDING = ["guess", "off"] as const;
+/** Whether that run waits for the power adapter (`wait`) or also runs on battery (`run`). */
+export const ENGINE_ON_BATTERY = ["wait", "run"] as const;
+
+/**
+ * The engine's own run after a recording. `global.engine` and `projects.<name>.engine` hold the same keys, every one
+ * optional: `resolveEngineRun` (src/meetings/lib/engine-jobs/setting.ts) holds the defaults and the order. Saved as
+ * text, because an enum here would refuse the whole config over a value a newer build wrote.
+ */
+const engineRunSchema = z.object({
+    afterRecording: z.string().trim().min(1).optional(),
+    onBattery: z.string().trim().min(1).optional(),
+});
+
+/**
+ * Whether a meeting's whole voices teach a voice guess in other meetings (`meetings.voices.wholeVoices`, a project's own
+ * value in `projects.<name>.voices.wholeVoices`):
+ * - `off`: never (the default, and the only behaviour before the key existed);
+ * - `answers`: the voice group that a person's answer names, 30 seconds of speech or more.
+ */
+export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
+export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
+    /** This project's own answer to `global.engine`; a key left out follows the global one. */
+    engine: engineRunSchema.optional(),
+    /** The engine mode of this project's meetings. A meeting's own `mode` wins; unset, each command keeps its default. */
+    mode: meetingsModeSchema.optional(),
+    words: wordsSchema.optional(),
+    models: modelsSchema.optional(),
     match: projectMatchSchema.optional(),
+    /** This project's own answer to `meetings.voices.wholeVoices`; unset follows the one for every project. */
+    voices: z.object({ wholeVoices: z.enum(WHOLE_VOICE_SOURCES).optional() }).optional(),
     /** Labels a meeting of this project can carry, to group meetings finer than a project (shop: "Checkout 2.0"). */
     labels: strings,
     /** Where `meetings export` writes this project's polished meeting notes (a vault folder). Unset: it asks. */
@@ -442,7 +513,8 @@ const listenSchema = z.object({
         .prefault({}),
     /**
      * The longest stretch a Moment of an item or a speaker's turn plays: a longer one plays its first this many seconds
-     * and its label says so. A range or a selection the caller bounds itself is not capped.
+     * and its label says so. A longer speaker question plays a part this long around the line it asks about. A range or
+     * a selection the caller bounds itself is not capped.
      */
     longestClipSec: z.number().min(1).max(600).default(30),
 });
@@ -825,6 +897,17 @@ const assignSchema = z.object({
         .default(10),
 });
 
+/**
+ * What a voice guess may learn from besides answered questions and confirmations (`meetings.voices.guessFrom`). Each
+ * value takes what the one before it takes:
+ * - `answers`: nothing more (the default, and the only behaviour before the key existed);
+ * - `enrolments`: also the samples a person enrolled by hand (`voices add --confirmed`);
+ * - `assignments`: also the lines a person named by ear (a line assignment), each one a sample after `voices backfill`
+ *   cut it from a clean window of one voice.
+ */
+export const VOICE_GUESS_SOURCES = ["answers", "enrolments", "assignments"] as const;
+export type VoiceGuessSource = (typeof VOICE_GUESS_SOURCES)[number];
+
 /** What an export does with a note that holds edits: see `global.export.ifEdited`. */
 export const EXPORT_IF_EDITED = ["beside", "refuse", "replace"] as const;
 export type ExportIfEdited = (typeof EXPORT_IF_EDITED)[number];
@@ -843,6 +926,15 @@ const storedConfigSchema = z
                          * during a pass brings exactly one more pass.
                          */
                         reproposeDelaySec: z.number().min(0).max(2_147_483).default(1),
+                        /**
+                         * Which samples a person named outside an answered question may support a voice guess. They
+                         * never give an applied name and never enter the strict library tier. One key for the whole
+                         * library, because the guess tier reads the samples of every project. See
+                         * `VOICE_GUESS_SOURCES`.
+                         */
+                        guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
+                        /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
+                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
                     })
                     .prefault({}),
             })
@@ -870,6 +962,8 @@ const storedConfigSchema = z
                         questionCap: z.number().int().min(1).max(500).default(12),
                         /** `skip`: no meaning after words a plain code name only restates ("entity data" `EntityData`). */
                         restatedIdentifiers: z.enum(["skip", "mark"]).default("skip"),
+                        /** Propose the spellings fixed "everywhere" in earlier meetings of the project again. */
+                        fixedBefore: z.boolean().default(true),
                         terms: z
                             .object({
                                 /** With suggestions included, apply a proposed term at this confidence. */
@@ -897,7 +991,10 @@ const storedConfigSchema = z
                             .prefault({}),
                     })
                     .prefault({}),
+                engine: engineRunSchema.prefault({}),
                 speakerLabels: speakerLabelsSchema.prefault({}),
+                words: wordsSchema.optional(),
+                models: modelsSchema.optional(),
                 assign: assignSchema.prefault({}),
                 people: z
                     .object({
@@ -921,6 +1018,11 @@ const storedConfigSchema = z
                          * overwrites the edits.
                          */
                         ifEdited: z.enum(EXPORT_IF_EDITED).default("beside"),
+                        /**
+                         * Whether a transcript's Markdown and text forms mark a name no person confirmed (the source's
+                         * own label, an agent's confirmation) with `°`, and explain the mark once.
+                         */
+                        markUnconfirmed: z.boolean().default(true),
                     })
                     .prefault({}),
             })
@@ -1509,6 +1611,28 @@ export class MeetingsConfigStore {
         });
 
         return config.projects[project]?.labels ?? [];
+    }
+
+    /** Saves the engine mode of a known project, or removes it (`undefined`). An unknown project is refused. */
+    async setProjectMode(project: string, mode: MeetingsModeName | undefined): Promise<MeetingsConfig> {
+        projectNameSchema.parse(project);
+        return this.update((raw) => {
+            const settings = objectAt(raw, "projects")[project];
+
+            if (!isObject(settings)) {
+                const known = Object.keys(objectAt(raw, "projects"));
+                throw new UnknownProjectError(
+                    project,
+                    `No project ${project}. The known ones: ${known.join(", ") || "none"}`
+                );
+            }
+
+            if (mode) {
+                settings.mode = mode;
+            } else {
+                delete settings.mode;
+            }
+        });
     }
 
     async setPersonDetails(options: {

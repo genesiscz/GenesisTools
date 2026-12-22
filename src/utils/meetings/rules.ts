@@ -140,6 +140,12 @@ export enum MeetingRule {
      */
     UnknownWord = "unknown-word",
     /**
+     * Fixed before. The old spelling of a fix an earlier meeting of the project confirmed "everywhere" (the corrections
+     * ledger) is said again. `proposed` is that fix; the evidence says how often it was confirmed and whether by a
+     * person. Owned by the term rules (src/meetings/lib/suggest-terms.ts).
+     */
+    FixedBefore = "fixed-before",
+    /**
      * Read aloud. A passage says a line of a context document in order, densely on both sides (the reader may skip
      * its code spans). The item carries the line as `quote`: the transcript shows the exact text with its source
      * (`@genesiscz/utils/transcribe/doc-match`).
@@ -188,6 +194,7 @@ const RULE_NAMES: Readonly<Record<MeetingRule, string>> = {
     [MeetingRule.DictionaryFuzzy]: "The spelling is close to a dictionary term.",
     [MeetingRule.SummaryName]: "The meeting summary mentions this name.",
     [MeetingRule.UnknownWord]: "The word is missing from the known vocabulary.",
+    [MeetingRule.FixedBefore]: "This spelling was fixed in an earlier meeting of the project.",
     [MeetingRule.ReadAloud]: "These words match a passage in a document.",
     [MeetingRule.SpokenIdentifier]: "The spoken words match a name or path in a document.",
     [MeetingRule.Agent]: "An agent suggested this after reviewing the meeting.",

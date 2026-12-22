@@ -34,6 +34,34 @@ export function teachesDictionary(correction: Correction): boolean {
     return correction.kind === "term" && (correction.learn ?? correction.scope === "everywhere");
 }
 
+/**
+ * The teaching rows that still stand, of one project when given. One per meeting item: confirming the same item again
+ * is not a second, independent sighting. The ledger is read in order, so an Undo's retraction withdraws the item's
+ * confirmation until a later line confirms it.
+ */
+export function liveTeachings(corrections: readonly Correction[], project?: string): Correction[] {
+    const evidence = new Map<string, Correction>();
+
+    for (const correction of corrections) {
+        // Explicit teaching is independent of line selection; older fixes retain their saved scope rule.
+        if (!teachesDictionary(correction) || (project && correction.project !== project)) {
+            continue;
+        }
+
+        const identity = [correction.meeting, correction.item, correction.heard, correction.fixed]
+            .map((part) => `${part.length}:${part}`)
+            .join("");
+
+        if (correction.retracted) {
+            evidence.delete(identity);
+        } else if (!evidence.has(identity)) {
+            evidence.set(identity, correction);
+        }
+    }
+
+    return [...evidence.values()];
+}
+
 export function correctionsPath(): string {
     return join(toolDataDir("meetings"), "corrections.jsonl");
 }

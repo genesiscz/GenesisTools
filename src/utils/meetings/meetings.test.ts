@@ -10,6 +10,7 @@ import { FILLER_WORDS } from "@genesiscz/utils/recording-editor/transcript-cuts"
 import * as atomicFile from "@genesiscz/utils/storage/atomic-file";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
+import { channelCut } from "./channel-cut";
 import {
     fillerListsOf,
     languageSettings,
@@ -27,7 +28,7 @@ import {
     voiceWorkerCount,
 } from "./config";
 import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo";
-import { calibrateChannels, channelEnergy, micShare } from "./energy";
+import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
 import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -56,6 +57,8 @@ import {
     titleSlug,
     toJoinedSec,
 } from "./record";
+import { renameSeats, storedMeetingSeatsSchema } from "./seats";
+import { alignSegments } from "./segment-clock";
 import { readVoiceSamples, saveVoiceSample, scoreVoice } from "./voice";
 import { inScope } from "./voice-library";
 
@@ -1037,6 +1040,53 @@ describe("meeting records", () => {
         expect(new MeetingStore(store.storage).read(created.id)?.sources).toEqual(fields.sources);
     });
 
+    test("a read counts each voice of a doubled several-voices name once", async () => {
+        stores += 1;
+        const store = new MeetingStore(new Storage(`meetings-joined-voices-${stores}`));
+        const created = await store.create(
+            { title: "Planning", start: "2026-11-12T14:00:00.000Z", createdBy: "new" as const },
+            { command: "test", change: "create" }
+        );
+        const doubled = "Alice Example + Bob Example + Alice Example + Bob Example";
+        const raw = SafeJSON.parse(fs.readFileSync(store.path(created.id), "utf8"));
+        raw.items = [
+            {
+                id: "i1",
+                kind: "speaker-range",
+                status: "confirmed",
+                label: "Speaker 1",
+                fromSec: 0,
+                toSec: 0,
+                speaker: doubled,
+                voices: ["Alice Example", "Bob Example", "Alice Example + Bob Example"],
+                rules: [],
+                suggestedAt: "2026-11-12T14:00:00.000Z",
+            },
+            {
+                id: "i2",
+                kind: "question",
+                status: "confirmed",
+                about: "speaker",
+                fromSec: 0,
+                toSec: 5,
+                question: "Who speaks?",
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i1"],
+                answer: doubled,
+                rules: [],
+                suggestedAt: "2026-11-12T14:00:00.000Z",
+            },
+        ];
+        fs.writeFileSync(store.path(created.id), SafeJSON.stringify(raw));
+
+        const items = new MeetingStore(store.storage).read(created.id)?.items;
+        expect(items?.[0]).toMatchObject({
+            speaker: "Alice Example + Bob Example",
+            voices: ["Alice Example", "Bob Example"],
+        });
+        expect(items?.[1]).toMatchObject({ answer: "Alice Example + Bob Example" });
+    });
+
     test("preserved source-audio metadata validates its source identity, digest and size", () => {
         const base = {
             id: "fixture",
@@ -1359,6 +1409,70 @@ describe("meeting records", () => {
     });
 });
 
+describe("alignSegments", () => {
+    /** Turns of 4 s without a period, so no second offset fits as well. */
+    const onMic = (i: number) => {
+        const mixed = Math.imul(i + 1, 374761393);
+        return (Math.imul(mixed ^ (mixed >>> 13), 1274126177) >>> 16) % 5 < 2;
+    };
+    const turns = Array.from({ length: 600 }, (_, i) => ({
+        startSec: i * 4,
+        endSec: i * 4 + 4,
+        channel: onMic(i) ? "mic" : "system",
+    }));
+    const sound = (side: "left" | "right" = "left") => {
+        const loud = new Float32Array(24_000).fill(10);
+        const other = new Float32Array(24_000).fill(10);
+        for (const { startSec, endSec, channel } of turns) {
+            (channel === "mic" ? loud : other).fill(500, startSec * 10, endSec * 10);
+        }
+
+        return side === "left" ? { left: loud, right: other } : { left: other, right: loud };
+    };
+    type Turn = (typeof turns)[number];
+    const early = (sec: number, when: (turn: Turn) => boolean) =>
+        turns.map((turn) =>
+            when(turn) ? { ...turn, startSec: turn.startSec - sec, endSec: turn.endSec - sec } : { ...turn }
+        );
+
+    test("segments that run 14 s early from the middle on go back to the clock of the sound", () => {
+        const saved = early(14, (turn) => turn.startSec >= 1200);
+        const { segments, shifts } = alignSegments(saved, sound(), "left-mic");
+        expect(shifts).toHaveLength(1);
+        expect(shifts[0]).toMatchObject({ channel: "both", shiftSec: 14, agreementAfter: 1 });
+        expect(Math.abs(shifts[0]!.fromSec - 1186)).toBeLessThan(40);
+        expect(segments.slice(320)).toEqual(turns.slice(320));
+        expect(segments.slice(0, 290)).toEqual(turns.slice(0, 290));
+    });
+
+    test("one channel that left its clock moves alone, and the other keeps its times", () => {
+        const saved = early(24, (turn) => turn.channel === "mic" && turn.startSec >= 300);
+        const { segments, shifts } = alignSegments(saved, sound("right"), "right-mic");
+        expect(shifts).toMatchObject([{ channel: "mic", shiftSec: 24 }]);
+        expect(segments.filter((turn) => turn.channel === "system")).toEqual(
+            turns.filter((turn) => turn.channel === "system")
+        );
+        expect(segments.slice(100)).toEqual(turns.slice(100));
+    });
+
+    test("without a certain offset the segments stay the same array", () => {
+        const right = early(0, () => false);
+        expect(alignSegments(right, sound(), "left-mic").segments).toBe(right);
+        const lagging = early(1.5, () => true);
+        expect(alignSegments(lagging, sound(), "left-mic").segments).toBe(lagging);
+        const shifted = early(14, () => true);
+        expect(alignSegments(shifted, sound(), "unknown").segments).toBe(shifted);
+        // Tags that no offset explains, as while the clock slides.
+        const wrong = turns.map((turn, i) => ({ ...turn, channel: (i * 7919) % 13 < 6 ? "mic" : "system" }));
+        expect(alignSegments(wrong, sound(), "left-mic").segments).toBe(wrong);
+        // One side talks alone for the whole time but a few turns: many offsets fit, so none is certain.
+        const alone = { left: new Float32Array(24_000).fill(500), right: new Float32Array(24_000).fill(10) };
+        const few = turns.map((turn, i) => ({ ...turn, channel: i % 6 ? "mic" : "system" }));
+        expect(alignSegments(few, alone, "left-mic").segments).toBe(few);
+        expect(alignSegments([], sound(), "left-mic").shifts).toEqual([]);
+    });
+});
+
 describe("calibrateChannels", () => {
     test("live stereo levels use dBFS, RMS share and the last minute of source calibration", async () => {
         const { MeetingLevels } = await import("./levels");
@@ -1422,6 +1536,24 @@ describe("calibrateChannels", () => {
 
         return { left, right };
     };
+
+    test("one stretch is calibrated on its own blocks and the tags inside it, in its own time", () => {
+        // The first 60 s hold only the microphone tags: one-sided, no call tag to compare with.
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: 60 })).toMatchObject({
+            layout: "unknown",
+            micMedian: 0.99,
+            segments: { mic: 30, system: 0 },
+        });
+        // A joined piece like that takes the order its source declares.
+        const declared = { sourceLayout: "left-mic" } as const;
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: 60 }, declared).layout).toBe("left-mic");
+        expect(calibrateRange(energyOf("right"), segments, { fromSec: 0, toSec: 60 }, declared).layout).toBe("unknown");
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 0, toSec: Infinity }).layout).toBe("left-mic");
+        expect(calibrateRange(energyOf("left"), segments, { fromSec: 60, toSec: 120 }).segments).toEqual({
+            mic: 0,
+            system: 30,
+        });
+    });
 
     test("the side the tagged microphone segments are loud on is the microphone", () => {
         expect(calibrateChannels(energyOf("left"), segments).layout).toBe("left-mic");
@@ -1501,6 +1633,61 @@ describe("calibrateChannels", () => {
             );
         }
         expect(calibrateChannels(energy, []).layout).toBe("unknown");
+    });
+
+    /** `mic` microphone and `call` call passages of 5 s, each side loud on the channel its own share names. */
+    function passages({
+        mic,
+        call,
+        micLeft = 1,
+        callLeft = 0,
+    }: Record<"mic" | "call", number> & Partial<Record<"micLeft" | "callLeft", number>>) {
+        const sides = [...Array<string>(mic).fill("mic"), ...Array<string>(call).fill("system")];
+        const tags = sides.map((channel, i) => ({ startSec: 8 * i, endSec: 8 * i + 5, channel }));
+        const share = (i: number) => (sides[Math.floor(i / 80)] === "mic" ? micLeft : callLeft);
+        const left = Float32Array.from({ length: sides.length * 80 }, (_, i) => (i % 80 < 50 ? 1000 * share(i) : 1));
+        const right = left.map((_, i) => (i % 80 < 50 ? 1000 * (1 - share(i)) : 1));
+        return [{ left, right }, tags] as const;
+    }
+
+    test("one readable side on its declared channel keeps the declared order, and says why", () => {
+        const left = { sourceLayout: "left-mic" } as const;
+        const right = { sourceLayout: "right-mic" } as const;
+        const micOnly = calibrateChannels(...passages({ mic: 40, call: 0 }), left);
+        expect(micOnly).toMatchObject({ layout: "left-mic", segments: { mic: 40, system: 0 } });
+        expect(micOnly.reason).toContain("declared channel order");
+        expect(calibrateChannels(...passages({ mic: 40, call: 2 }), left).layout).toBe("left-mic");
+        expect(calibrateChannels(...passages({ mic: 0, call: 40 }), left).layout).toBe("left-mic");
+        expect(calibrateChannels(...passages({ mic: 0, call: 40, callLeft: 1 }), right).layout).toBe("right-mic");
+        expect(calibrateChannels(...passages({ mic: 40, call: 2, micLeft: 0, callLeft: 1 }), right).layout).toBe(
+            "right-mic"
+        );
+    });
+
+    test("one side that is on the wrong channel, between the channels or too short leaves the order unknown", () => {
+        const left = { sourceLayout: "left-mic" } as const;
+        for (const side of [
+            { mic: 40, call: 2, micLeft: 0, callLeft: 1 },
+            { mic: 0, call: 40, callLeft: 1 },
+            { mic: 40, call: 0, micLeft: 0.8 },
+            { mic: 0, call: 40, callLeft: 0.2 },
+            { mic: 19, call: 0 },
+        ]) {
+            expect(calibrateChannels(...passages(side), left).layout).toBe("unknown");
+        }
+
+        expect(calibrateChannels(...passages({ mic: 40, call: 0 })).layout).toBe("unknown");
+        // Loud windows alone verify the order, and they cannot see that a readable side is on the other channel.
+        const [energy, tags] = passages({ mic: 60, call: 60, micLeft: 0, callLeft: 1 });
+        expect(calibrateChannels(energy, [], left).layout).toBe("left-mic");
+        expect(calibrateChannels(energy, tags.slice(0, 60), left)).toMatchObject({
+            layout: "unknown",
+            reason: expect.stringContaining("does not lie on its declared channel"),
+        });
+        // Two readable sides decide by themselves, whatever the source declares.
+        expect(calibrateChannels(...passages({ mic: 20, call: 20, micLeft: 0, callLeft: 1 }), left).layout).toBe(
+            "right-mic"
+        );
     });
 
     test("a mono recording, or too few tagged segments, leaves the layout unknown and the share out", () => {
@@ -2059,6 +2246,54 @@ describe("one participant per person", () => {
         expect(unifyParticipants([roster("Jan Novák", { self: true })], "Speaker 2")).toBeUndefined();
     });
 
+    test("two names of one person who sat in the room become one seat, and the record stays valid", () => {
+        const names = (name: string) => (name === "ann.lee@example.com" ? "Lee Ann" : name);
+        const whole = renameSeats(
+            {
+                room: ["Lee Ann", "Bob Example", { name: "ann.lee@example.com", fromSec: 654 }],
+                remote: [{ name: "Jan Novák" }],
+                microphones: [{ id: "self", people: ["ann.lee@example.com", "Lee Ann", "Bob Example"] }],
+            },
+            names
+        );
+        expect(whole.room).toEqual(["Lee Ann", "Bob Example"]);
+        expect(whole.microphones).toEqual([{ id: "self", people: ["Lee Ann", "Bob Example"] }]);
+        expect(storedMeetingSeatsSchema.safeParse(whole).success).toBe(true);
+
+        const parts = renameSeats(
+            {
+                room: [
+                    { name: "Lee Ann", fromSec: 0, toSec: 100 },
+                    { name: "Lee Ann", fromSec: 300, toSec: 400 },
+                    { name: "ann.lee@example.com", fromSec: 50, toSec: 200 },
+                ],
+                remote: [],
+            },
+            names
+        );
+        expect(parts.room).toEqual([
+            { name: "Lee Ann", toSec: 200 },
+            { name: "Lee Ann", fromSec: 300, toSec: 400 },
+        ]);
+    });
+
+    test("a person in the room whose second name is on the call sits on the call only for the rest of the time", () => {
+        const seats = renameSeats(
+            {
+                room: [{ name: "Lee Ann", fromSec: 100, toSec: 200 }],
+                remote: [{ name: "ann.lee@example.com", label: "Laptop" }, { name: "Jan Novák" }],
+                microphones: [{ id: "laptop", people: ["ann.lee@example.com"] }],
+            },
+            (name) => (name === "ann.lee@example.com" ? "Lee Ann" : name)
+        );
+        expect(seats.remote).toEqual([
+            { name: "Lee Ann", label: "Laptop", toSec: 100 },
+            { name: "Lee Ann", label: "Laptop", fromSec: 200 },
+            { name: "Jan Novák" },
+        ]);
+        expect(storedMeetingSeatsSchema.safeParse(seats).success).toBe(true);
+    });
+
     test("every name of a person resolves to the person, and an unknown name stays", () => {
         const stored = [{ ...roster("Jan Novák", { self: true }), aliases: ["user@example.com"] }, roster("Ann Lee")];
         const name = participantNamer(stored);
@@ -2074,4 +2309,29 @@ describe("one participant per person", () => {
         expect(live("user@example.com")).toBe("Jan Novák");
         expect(live("Jan Novák")).toBe("Jan Novák");
     });
+});
+
+test("channelCut cuts a line where the recorder's channels and the sound both change", () => {
+    const segment = (channel: "mic" | "system", startSec: number, text: string) => ({
+        channel,
+        startSec,
+        endSec: startSec + 4,
+        text,
+    });
+    const line = { fromSec: 100, toSec: 110, text: "Tak to pošlete v pátek. Hm, dobře, já to v pátek otestuju." };
+    const call = segment("system", 99, "tak to pošlete v pátek");
+    const room = segment("mic", 105, "dobře já to v pátek otestuji");
+    const share = (fromSec: number) => (fromSec < 105.5 ? 0.1 : 0.9);
+    // The word that neither channel wrote down goes to the second part, because a sentence ends before it.
+    expect(channelCut(line, [call, room], share)).toEqual({ fromWord: 5, atSec: 105.5, sides: ["call", "mic"] });
+    // A long segment that began well before the line still holds its words.
+    expect(channelCut(line, [{ ...call, startSec: 80, endSec: 104 }, room], share)?.fromWord).toBe(5);
+    expect(channelCut(line, [call, room], (from) => 1 - share(from))).toBeUndefined();
+    expect(channelCut(line, [call, room], () => 0.9)).toBeUndefined();
+    expect(channelCut(line, [call, room], () => undefined)).toBeUndefined();
+    // One channel holds the whole line, or the other side has too few words of its own.
+    expect(channelCut(line, [segment("system", 99, line.text), room], share)).toBeUndefined();
+    expect(channelCut(line, [call, segment("mic", 105, "já to")], share)).toBeUndefined();
+    // The same words in another minute are another moment.
+    expect(channelCut(line, [call, { ...room, startSec: 200, endSec: 204 }], share)).toBeUndefined();
 });

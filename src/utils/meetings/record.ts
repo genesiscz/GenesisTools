@@ -10,8 +10,9 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { dictionaryLevelSchema } from "@genesiscz/utils/transcribe/dictionary";
 import { z } from "zod";
 import { calendarEntrySchema, calendarPersonSchema } from "./calendar-entry";
-import { projectNameSchema } from "./config";
+import { meetingsModeSchema, projectNameSchema } from "./config";
 import { CHANNEL_LAYOUTS } from "./energy";
+import { restoreItemIds } from "./join-items";
 import { MEETING_PLATFORM_IDS } from "./platform";
 import { storedMeetingSeatsSchema } from "./seats";
 import { voiceEvidenceSchema } from "./voice";
@@ -155,6 +156,18 @@ export type QuestionTopic = (typeof QUESTION_TOPICS)[number];
 export const QUESTION_GROUPS = ["rules", "spot-check", "long-stretch", "words"] as const;
 export type QuestionGroup = (typeof QUESTION_GROUPS)[number];
 
+/** What a person reads for a question of the two quality groups. The group's name is a rule name, never the text. */
+export const QUALITY_QUESTION_TEXT = {
+    "spot-check": "Who speaks in this line? It is a random check.",
+    "long-stretch": "Who speaks in this long passage?",
+} as const satisfies Partial<Record<QuestionGroup, string>>;
+
+/** Records written before 2026-12-22 hold the group's name in the text; it reads as the sentence above. */
+function plainQuestion(text: string): string {
+    const group = (["spot-check", "long-stretch"] as const).find((name) => text === `Who speaks in this ${name}?`);
+    return group ? QUALITY_QUESTION_TEXT[group] : text;
+}
+
 const itemIdSchema = z.string().regex(/^i\d+$/);
 
 /**
@@ -294,6 +307,21 @@ export const speakerAssignmentSchema = z.object({
 });
 export type SpeakerAssignment = z.infer<typeof speakerAssignmentSchema>;
 
+/** A line that several people speak stores them in order, joined like this, as its `speaker` and its question's answer. */
+export const VOICE_JOIN = " + ";
+
+/** The people a stored speaker value names: the one person, or each voice of a joined value once, in order. */
+export function speakerVoices(name: string): string[] {
+    return [
+        ...new Set(
+            name
+                .split(VOICE_JOIN)
+                .map((part) => part.trim())
+                .filter(Boolean)
+        ),
+    ];
+}
+
 /** A suggestion a rule made and a person decides: confirm or reject. */
 export const meetingItemSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("removal"), fromSec: z.number(), toSec: z.number(), heard: z.string(), ...itemBase }),
@@ -361,7 +389,7 @@ export const meetingItemSchema = z.discriminatedUnion("kind", [
         about: z.enum(QUESTION_TOPICS),
         fromSec: z.number(),
         toSec: z.number(),
-        question: z.string().min(1),
+        question: z.string().min(1).overwrite(plainQuestion),
         /** `words`: a repeated unknown word or its dictionary question, asked after every other group. */
         group: z.enum(QUESTION_GROUPS).optional(),
         /** The words in question (about a term or text), as the transcript shows them; marked until answered. */
@@ -581,6 +609,12 @@ export const joinPartSchema = z.object({
      * joined one (`Speaker 1` to `Speaker 1 (2)`): the earlier recording used the same label, maybe for another person.
      */
     speakerLabels: z.record(z.string().min(1), z.string().min(1)).optional(),
+    /**
+     * The ids this part's items and line assignments had to the ids the join gave them (`i3` to `i1470`), on the one
+     * part that was renumbered. A voice sample keeps the old id of its question. A record joined before 2026-12-22 gets
+     * the map from the join's backup when it is read (`restoreItemIds`).
+     */
+    itemIds: z.record(z.string().min(1), z.string().min(1)).optional(),
 });
 export type JoinPart = z.infer<typeof joinPartSchema>;
 
@@ -640,11 +674,39 @@ export function joinAliases(record: Pick<MeetingRecord, "id" | "join">): Map<str
     );
 }
 
+/**
+ * Until 2026-12-20 an answer that named several voices took the joined name of an earlier such line for one more
+ * person. Each new answer then held every earlier one, and the stored names doubled with each line (megabytes in one
+ * item). A read counts each voice once; the next write of the record stores the repaired values.
+ */
+function repairJoinedVoices(record: { items: MeetingItem[] }): void {
+    const once = (value: string) => {
+        const voices = speakerVoices(value).join(VOICE_JOIN);
+        return voices.length < value.length ? voices : value;
+    };
+
+    for (const item of record.items) {
+        if (item.kind === "speaker-range") {
+            if (item.voices?.some((voice) => voice.includes(VOICE_JOIN))) {
+                item.voices = [...new Set(item.voices.flatMap(speakerVoices))];
+            }
+
+            if (item.speaker?.includes(VOICE_JOIN)) {
+                item.speaker = once(item.speaker);
+            }
+        } else if (item.kind === "question" && item.about === "speaker" && item.answer?.includes(VOICE_JOIN)) {
+            item.answer = once(item.answer);
+        }
+    }
+}
+
 export const meetingRecordSchema = z.object({
     version: z.union([z.literal(1), z.literal(JOINED_RECORD_VERSION)]).default(1),
     id: z.string().min(1),
     title: z.string(),
     project: projectNameSchema.optional(),
+    /** The engine mode saved for this meeting. It wins over the project's mode; a call's own flag wins over both. */
+    mode: meetingsModeSchema.optional(),
     /** Root record whose recording this duplicate shares, retained even when journal items are omitted. */
     voiceRootMeeting: z.string().min(1).optional(),
     /** Labels inside the project ("Checkout 2.0"): a meeting has one project and any labels. */
@@ -1055,6 +1117,11 @@ export class MeetingStore {
         if ((parsed.data.version === JOINED_RECORD_VERSION) !== (parsed.data.join !== undefined)) {
             log.warn({ path, version: parsed.data.version }, "meeting record's version and join disagree; left out");
             return undefined;
+        }
+
+        repairJoinedVoices(parsed.data);
+        if (parsed.data.join) {
+            restoreItemIds(parsed.data.join);
         }
 
         return parsed.data;
