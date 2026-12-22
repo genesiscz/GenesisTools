@@ -43,6 +43,16 @@ export interface RmPlanItem {
 }
 
 /**
+ * Whether a pass that carries out a retention setting may move a path it planned. For a folder that no rule names, the
+ * answer is the last rule, `default`: ask the owner. The setting (which folder, how old) is that answer already, and
+ * nobody is there to ask. Every rule that found something (git tracks it, a repository is inside, only an administrator
+ * may move it, a live cache) still keeps the path. Only for paths the pass itself selected by the owner's setting.
+ */
+export function retentionMayMove({ verdict }: RmPlanItem): boolean {
+    return verdict.kind === "allow" || (verdict.kind === "ask" && verdict.rule === "default" && !verdict.stayInPlace);
+}
+
+/**
  * The caller, stamped the way the question log stamps an answer (the agent identity with the stamp facets, plus its
  * transcript anchor): agent, session and title, project, checkout, branch and commit. The model comes from the
  * identity's `model` facet, the session's transcript, as the failures log reads it, and the operating-system user

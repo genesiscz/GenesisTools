@@ -14,7 +14,7 @@ import {
     loadRmConfig,
     moveToTrash,
     planRemoval,
-    type RmPlanItem,
+    retentionMayMove,
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
@@ -231,21 +231,14 @@ function picturesWithText(folder: string, pictures: string[]): string[] {
 }
 
 /**
- * Whether the pass may move a path it planned. For a path in the meetings store no rule of `tools rm` says yes, so each
- * one ends at the last rule, `default`: ask the owner. For these paths the owner answered already, with
- * `capture.retentionDays` and `capture.audioRetentionDays`; without that answer no picture ever went. Every rule that
- * found something (git tracks it, a repository is inside, only an administrator may move it) still keeps the path.
+ * The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. The owner's answer is
+ * `capture.retentionDays` and `capture.audioRetentionDays`; without `retentionMayMove` no picture ever went.
  */
-function mayGo({ verdict }: RmPlanItem): boolean {
-    return verdict.kind === "allow" || (verdict.kind === "ask" && verdict.rule === "default" && !verdict.stayInPlace);
-}
-
-/** The repository's delete helper: the `tools rm` rules and trash, never a plain unlink. */
 export const trashWithRm: TrashPaths = (paths) => {
     const config = loadRmConfig();
     const caller = rmCallerFromRuntime();
     const ctx = defaultRuleContext(config, caller, process.cwd());
-    const plan = planRemoval(paths, ctx).filter(mayGo);
+    const plan = planRemoval(paths, ctx).filter(retentionMayMove);
 
     if (plan.length === 0) {
         return null;
