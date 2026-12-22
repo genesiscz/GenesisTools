@@ -227,6 +227,7 @@ export const datart = defineSource({
                     attribute: TILE_ATTRIBUTE,
                     schema: datartTileSchema,
                     key: (tile) => tile.item_id,
+                    refusedId: (value) => value.match(TILE_ID)?.[1],
                 })
             )
             .normalize(tileToListing),
