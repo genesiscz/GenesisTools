@@ -1,9 +1,14 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { Drive } from "./live-contract";
+import { relevant } from "./live-page";
+import { hideText } from "./live-privacy";
 import { goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
 import { landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
+
+/** Actions that one prompt offers. A model reads a short list better and faster. */
+const TARGET_LIMIT = 64;
 
 type Target =
     | { op: "press"; row: ComputerElement }
@@ -14,7 +19,7 @@ type Target =
 export type Grounded = Target & { description: string };
 type Decision = Grounded | { op: "wait" | "done" | "stop" } | { op: "answer"; answer: string };
 
-const nameOf = (row: ComputerElement) => (row.label || row.identifier || row.role).slice(0, 120);
+const nameOf = (row: ComputerElement) => hideText(row.label || row.identifier || row.role).slice(0, 120);
 
 function position(x: number, y: number) {
     return [Math.floor(x * 1000), Math.floor(y * 1000)].join(" ");
@@ -34,7 +39,7 @@ function guarded(row: ComputerElement) {
     return !row.enabled || row.truncated?.includes("label") || riskyText([row.label, row.identifier].join(" "));
 }
 
-function assertPoint(state: ComputerState, x: number, y: number) {
+export function assertPoint(state: ComputerState, x: number, y: number) {
     if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) {
         throw new Error("Point outside the current window");
     }
@@ -69,7 +74,7 @@ export function statusText(state: ComputerState) {
 }
 
 export function finishText(plan: Drive) {
-    return plan.until || !plan.max_actions ? undefined : goalFinishText(plan.goal);
+    return plan.until || plan.check || !plan.max_actions ? undefined : goalFinishText(plan.goal);
 }
 
 export interface GroundingHints {
@@ -105,11 +110,11 @@ export async function groundWindow(
             },
         };
     }
-    const targets = new Map<string, Grounded>();
+    const found: Grounded[] = [];
     const literals = goalLiterals(plan.goal);
     function add(target: Grounded) {
-        if (targets.size < 64 && !tried?.has(target.description)) {
-            targets.set(`A${targets.size + 1}`, target);
+        if (!tried?.has(target.description)) {
+            found.push(target);
         }
     }
 
@@ -138,7 +143,13 @@ export async function groundWindow(
 
     if (plan.allow_points && state.screenshot) {
         for (const region of state.visual?.regions ?? []) {
-            if (region.element_ref || riskyText(region.text) || region.confidence < 0.7) {
+            // Two dots are what the reader makes of two circles. A name has a letter or a digit.
+            if (
+                region.element_ref ||
+                riskyText(region.text) ||
+                region.confidence < 0.7 ||
+                !/[\p{L}\p{N}]/u.test(region.text)
+            ) {
                 continue;
             }
             const { x, y, width, height } = region.source;
@@ -146,10 +157,10 @@ export async function groundWindow(
                 op: "point",
                 x: (x + width / 2) / state.screenshot.width,
                 y: (y + height / 2) / state.screenshot.height,
-                description: `Click text ${region.text.slice(0, 100)}`,
+                description: `Click text ${hideText(region.text).slice(0, 100)}`,
             });
         }
-        if (!targets.size) {
+        if (!found.length) {
             const objects = await landmarks(bytes, state.screenshot);
             for (const { x, y, patch } of objects) {
                 const horizontal = x < 1 / 3 ? "left" : x < 2 / 3 ? "center" : "right";
@@ -164,12 +175,18 @@ export async function groundWindow(
             }
         }
     }
+    const targets = new Map(
+        relevant(found, plan.goal, TARGET_LIMIT, ({ description }) => description).map((target, index) => [
+            `A${index + 1}`,
+            target,
+        ])
+    );
     const prompt = SafeJSON.stringify({
         goal: plan.goal,
         previous: history.slice(-6),
         visibleText: statusText(state)
             .slice(0, 20)
-            .map((text) => text.slice(0, 100)),
+            .map((text) => hideText(text).slice(0, 100)),
         actions: Object.fromEntries(Array.from(targets, ([id, t]) => [id, t.description])),
         pointing: plan.allow_points,
         ...(note ? { note } : {}),

@@ -38,6 +38,9 @@ export const observationSchema = z
     .object({
         ok: z.literal(true),
         app: z.string(),
+        /** What macOS calls the process. `app` is what the caller typed. */
+        appName: z.string().optional(),
+        bundleId: z.string().optional(),
         pid: z.number().int().positive(),
         processLaunch: z.number().positive().optional(),
         snapshot: z.string().min(1),

@@ -1,0 +1,147 @@
+import { expect, test } from "bun:test";
+import { readDrive } from "./live-contract";
+import { groundWindow } from "./live-grounding";
+import { findControl, pagePrompt, readPage, showsText } from "./live-page";
+import type { ComputerElement, ComputerState } from "./session";
+
+function windowOf(rows: Array<Partial<ComputerElement> & { label: string }>): ComputerState {
+    const elements = rows.map(
+        (row, index): ComputerElement => ({
+            ref: `r:${index}`,
+            index,
+            depth: 1,
+            role: "AXButton",
+            enabled: true,
+            focused: false,
+            actions: row.role && row.role !== "AXButton" ? [] : [{ raw: "AXPress", name: "press" }],
+            bounds: { x: 10, y: 10 + index, width: 80, height: 10 },
+            ...row,
+        })
+    );
+    return {
+        app: "Fixture",
+        revision: "r",
+        pid: 1,
+        window: { id: 1, title: "Fixture", x: 0, y: 0, width: 1000, height: 1000 },
+        scope: "window",
+        document: null,
+        text: "",
+        elements,
+        page: { offset: 0, limit: 4000, total: elements.length, nextOffset: null },
+        screenshot: null,
+        observedAt: "2026-12-22T00:00:00.000Z",
+    };
+}
+
+test("the control the goal names is offered, however late it comes in the window", async () => {
+    const state = windowOf(Array.from({ length: 400 }, (_, i) => ({ label: i === 380 ? "Faktura 2026" : `Row ${i}` })));
+    const goal = "Otevři poslední faktury";
+    const plan = readDrive({ goal, allow_points: false });
+    const { prompt, codes } = await groundWindow(state, new Uint8Array(), plan, []);
+    expect(prompt).toContain("Faktura 2026");
+    expect(codes.filter((code) => /^A\d/.test(code))).toHaveLength(64);
+    const text = pagePrompt({ goal, page: readPage(state), done: [], picture: false });
+    expect(text).toContain('button "Faktura 2026"');
+    expect(text).toContain("and 280 more");
+});
+
+test("with 300 controls the wanted one is offered for each of 20 goals", async () => {
+    const goals = [
+        ["Open the monthly report", "Report for March"],
+        ["Click the export button", "Export as PDF"],
+        ["Turn on dark mode", "Dark appearance"],
+        ["Show my invoices", "Invoice list"],
+        ["Go to the settings", "Settings…"],
+        ["Rename the folder", "Rename"],
+        ["Add a new contact", "New Contact"],
+        ["Search for the meeting notes", "Search notes"],
+        ["Filter by the last week", "Last 7 days, week view"],
+        ["Zoom in on the map", "Zoom In"],
+        ["Otevři poslední faktury", "Faktura 2026"],
+        ["Přepni na tmavý vzhled", "Tmavý režim"],
+        ["Ukaž mi rezervace na zítra", "Rezervace"],
+        ["Přidej nového zákazníka", "Nový zákazník"],
+        ["Přejdi do nastavení účtu", "Nastavení"],
+        ["Seřaď tabulku podle ceny", "Cena bez DPH"],
+        ["Stáhni přílohu z mailu", "Příloha.pdf"],
+        ["Najdi smlouvu s dodavatelem", "Smlouvy a dodatky"],
+        ["Vyplň adresu firmy", "Adresa sídla"],
+        ["Zobraz kalendář na příští týden", "Kalendář"],
+    ];
+    const missed: string[] = [];
+    for (const [goal, label] of goals) {
+        const state = windowOf(Array.from({ length: 300 }, (_, i) => ({ label: i === 290 ? label : `Item ${i}` })));
+        const { prompt } = await groundWindow(state, new Uint8Array(), readDrive({ goal, allow_points: false }), []);
+        if (
+            !prompt.includes(label) ||
+            !pagePrompt({ goal, page: readPage(state), done: [], picture: false }).includes(label)
+        ) {
+            missed.push(goal);
+        }
+    }
+    expect(missed).toEqual([]);
+});
+
+test("the prompt says what a person sees and holds no reference", () => {
+    const page = readPage(
+        windowOf([
+            { label: "Edit" },
+            { label: "Edit" },
+            { label: "Send" },
+            { label: "Name", role: "AXTextField", value: "Q3", focused: true },
+            { label: "Off", enabled: false },
+            { label: "Hidden", visible: false },
+            { label: "Wi-Fi", role: "AXCheckBox", value: "1", actions: [{ raw: "AXPress", name: "press" }] },
+            { label: "Budget", role: "AXStaticText" },
+        ])
+    );
+    const prompt = pagePrompt({ goal: "Go", page, done: ['click "Edit" #1'], problem: "It failed.", picture: false });
+    expect(prompt.split("\n")).toEqual([
+        "GOAL: Go",
+        "APP: Fixture",
+        "CONTROLS:",
+        'button "Edit" #1 at 50 15',
+        'button "Edit" #2 at 50 16',
+        'button "Send" (the user is asked first)',
+        'field "Name" = "Q3" (focused)',
+        'checkbox "Wi-Fi" (on)',
+        "VISIBLE TEXT:",
+        '"Budget"',
+        "STEPS THAT RAN:",
+        'click "Edit" #1',
+        "PROBLEM: It failed. Continue from the window as it is now. Do not repeat a step that ran.",
+    ]);
+});
+
+test("a name is found without its accents and case, and a near miss is only a hint", () => {
+    const page = readPage(windowOf([{ label: "Uložit jako" }, { label: "Uložit" }]));
+    const any = () => true;
+    expect(findControl(page, { name: "ulozit" }, any)).toMatchObject({ control: { name: "Uložit" } });
+    expect(findControl(page, { name: "Uloz" }, any)).toMatchObject({ missing: true });
+    expect(showsText(page, "ulozit JAKO")).toBe(true);
+    expect(showsText(page, "Hotovo")).toBe(false);
+});
+
+test("words that only the picture shows become controls, clicked by their place", () => {
+    const state: ComputerState = {
+        ...windowOf([{ label: "Close" }]),
+        screenshot: { url: "file:///x.png", width: 2000, height: 2000, coordinateSpace: "image", scaleX: 2, scaleY: 2 },
+        visual: {
+            method: "vision-ocr",
+            expiresAt: 0,
+            regions: [
+                { text: "Start", confidence: 0.9, ref: "r:visual:1" },
+                { text: "Smazat", confidence: 0.9, ref: "r:visual:2" },
+                { text: "Blurry", confidence: 0.3, ref: "r:visual:3" },
+                { text: "Close", confidence: 0.9, ref: "r:visual:4", element_ref: "r:0" },
+            ].map((region, id) => ({ ...region, id, source: { x: 200, y: 400, width: 100, height: 40 } })) as never,
+        },
+    };
+    const { controls } = readPage(state);
+    expect(controls.map(({ name, region, risky }) => [name, region, risky])).toEqual([
+        ["Close", undefined, true],
+        ["Start", "r:visual:1", false],
+        ["Smazat", "r:visual:2", true],
+    ]);
+    expect(controls[1].row.bounds).toEqual({ x: 100, y: 200, width: 50, height: 20 });
+});

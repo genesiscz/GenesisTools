@@ -138,3 +138,33 @@ export function goalFirstClick(goal: string) {
 export function goalLiterals(goal: string, limit = 4) {
     return Array.from(goal.matchAll(/["„“”]([^"„“”\r\n]{1,256})["“”]/gu), (match) => match[1]).slice(0, limit);
 }
+
+const secrets =
+    /(?<![\p{L}\d])(?:pass(?:word|code|phrase)|hesl[oaeu]|passwort|kennwort|haslo|contrasena|mot de passe|pin|otp|cvv|cvc|card number|cislo karty|api key|token|secret)(?![\p{L}\d])/u;
+
+/** A field that a person fills in, never a model. */
+export function secretText(label: string) {
+    return secrets.test(foldText(label));
+}
+
+const harmlessKeys =
+    /^(?:(?:shift\+)?(?:tab|up|down|left|right|home|end|pageup|pagedown)|escape|f\d{1,2}|cmd\+(?:[flntcapos0]|z|shift\+z|plus|minus|up|down|left|right)|cmd\+shift\+(?:z|f|p))$/;
+const searchField =
+    /(?<!\p{L})(?:search|find|filter|hled\p{L}*|najit|vyhled\p{L}*|such\p{L}*|szukaj|buscar|recherch\p{L}*)(?!\p{L})/u;
+
+/**
+ * A key or a chord that a person must allow first. Return sends a message in one app and a search in another, so
+ * it is free only in a field that says it searches. A chord this list does not know counts as risky.
+ */
+export function riskyKey(key: string, focusedLabel?: string) {
+    const chord = key
+        .toLowerCase()
+        .replace(/\s+/g, "")
+        .replace(/command|meta|super/g, "cmd")
+        .replace(/^esc$/, "escape");
+    if (/^(?:return|enter)$/.test(chord)) {
+        return !(focusedLabel && searchField.test(foldText(focusedLabel)));
+    }
+
+    return !harmlessKeys.test(chord);
+}

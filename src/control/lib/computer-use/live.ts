@@ -1,28 +1,38 @@
+import { AsyncQueue } from "@genesiscz/utils/agent-harness/async-queue";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
 import { abortableSleep } from "@genesiscz/utils/async";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import { controlChatAccount, requireControlModels } from "../model-policy";
 import { type LiveBridge, windowMissing } from "./live-bridge";
+import { type ConfirmAdapter, nativeConfirm } from "./live-confirm";
 import {
     appSchema,
     batch,
+    type Change,
     type Condition,
+    changesSchema,
     condition,
-    driveSchema,
+    type driveSchema,
     framesSchema,
     type LiveStep,
     type liveOptions,
     name,
     predictionSchema,
+    readDrive,
     type selector,
     stepSchema,
 } from "./live-contract";
 import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
 import { driveWindow } from "./live-drive";
+import type { HandsDriver } from "./live-hands";
 import { nativeStep } from "./live-native";
+import { livePlanner, type PlannerFactory } from "./live-planner";
 import { predictContinuation, type ScheduledStep } from "./live-prediction";
+import { requireOpenApp } from "./live-privacy";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
+import { runQueue } from "./live-queue";
+import { undoChanges } from "./live-undo";
 import { type VisionFactory, visionAdapter } from "./live-vision";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
@@ -42,6 +52,12 @@ const streamingPlan = z
         (plan) => new Set(plan.choices.map((choice) => choice.id)).size === plan.choices.length,
         "Duplicate choice ID"
     );
+
+type DriveInput = z.input<typeof driveSchema>;
+/** One model call for each action. */
+export type StepResult = Awaited<ReturnType<typeof driveWindow>>;
+/** One model call for a list of steps. */
+export type QueueResult = Awaited<ReturnType<typeof runQueue>>;
 
 const routineSchema = z.object({ version: z.literal(1), app: appSchema, steps: batch }).strict();
 type LiveRoutine = z.infer<typeof routineSchema>;
@@ -128,8 +144,11 @@ export class LiveSession {
     private readonly decision: LiveDecision;
     private windowId?: number;
     private pid?: number;
+    /** The process that `open` has let pass. */
+    private opened?: number;
     private disposed = false;
     private history: z.output<typeof framesSchema> = [];
+    private steering?: AsyncQueue<string>;
 
     get frames() {
         return structuredClone(this.history);
@@ -148,7 +167,9 @@ export class LiveSession {
         private readonly evaluate: Evaluator,
         private readonly provider: ChoiceProvider = streamChoices,
         apple?: () => LiveDecisionAdapter,
-        private readonly vision: VisionFactory = visionAdapter
+        private readonly vision: VisionFactory = visionAdapter,
+        private readonly planner: PlannerFactory = livePlanner,
+        private readonly confirm: ConfirmAdapter = nativeConfirm
     ) {
         this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
             evaluate,
@@ -176,23 +197,28 @@ export class LiveSession {
         return state;
     }
 
-    private async read(budget: OperationBudget, visual = true, drive = false) {
-        const perception = visual ? this.options.perception : undefined;
-        const state = this.accept(
+    /** One checked observation, with the pixels and the words in them when the caller asks for them. */
+    private async look(budget: OperationBudget, { picture, words }: { picture: boolean; words: boolean }) {
+        return this.accept(
             await untilWindow(budget, () =>
                 this.computer.get_app_state({
                     app: this.options.app,
                     window_id: this.windowId,
                     window_index: this.windowId === undefined ? this.options.window_index : undefined,
-                    image: drive || perception === "ocr",
-                    perception,
+                    image: picture,
+                    perception: words ? "ocr" : undefined,
                     element_limit: 4000,
                     signal: budget.signal,
                     timeout_ms: budget.remaining(),
                 })
             )
         );
-        if (perception && !state.visual) {
+    }
+
+    private async read(budget: OperationBudget, visual = true, drive = false) {
+        const words = visual && this.options.perception === "ocr";
+        const state = await this.look(budget, { picture: drive || words, words });
+        if (words && !state.visual) {
             throw new Error("OCR evidence unavailable");
         }
         if (this.options.frame_rate && !drive) {
@@ -324,12 +350,35 @@ export class LiveSession {
         return this.execute(plan, () => plan, signal);
     }
 
-    async drive(input: z.input<typeof driveSchema>, signal?: AbortSignal) {
-        const plan = driveSchema.parse(input);
+    drive(input: DriveInput & { model?: { kind: "apple" }; pace?: "step" }, signal?: AbortSignal): Promise<StepResult>;
+    drive(input: DriveInput, signal?: AbortSignal): Promise<StepResult | QueueResult>;
+    async drive(input: DriveInput, signal?: AbortSignal): Promise<StepResult | QueueResult> {
+        const plan = readDrive(input);
         if (this.options.planner || this.options.jev) {
             throw new Error("Specify drive.model for vision. Session planners only select text choices.");
         }
         this.checkVision(plan.until ? [plan.until] : []);
+        if (plan.pace === "queue") {
+            const steering = new AsyncQueue<string>();
+            return this.exclusive(
+                async (budget) => {
+                    this.steering = steering;
+                    return runQueue(plan, {
+                        ...this.hands(budget),
+                        observe: async (picture) => this.open(await this.look(budget, { picture, words: picture })),
+                        steering,
+                        planner: await this.planner(plan.model),
+                        satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
+                    });
+                },
+                signal,
+                plan.max_actions
+            ).finally(() => {
+                if (this.steering === steering) {
+                    this.steering = undefined;
+                }
+            });
+        }
         if (plan.model.kind === "chat") {
             await controlChatAccount(plan.model.model);
         } else {
@@ -342,7 +391,10 @@ export class LiveSession {
                     model: this.vision(plan.model),
                     computer: this.computer,
                     bridge: this.bridge,
-                    read: () => this.read(budget, true, true),
+                    read: async () => {
+                        const state = await this.read(budget, true, true);
+                        return plan.model.kind === "apple" ? state : this.open(state);
+                    },
                     accept: (state) => this.accept(state),
                     satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
                     startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 30),
@@ -359,6 +411,45 @@ export class LiveSession {
             signal,
             plan.max_actions
         );
+    }
+
+    /** A model outside this Mac reads this window from here on, so its app must not be a private one. */
+    private async open(state: ComputerState) {
+        if (this.opened !== state.pid) {
+            await requireOpenApp(this.options.app, state.appName, state.bundleId);
+            this.opened = state.pid;
+        }
+
+        return state;
+    }
+
+    private hands(budget: OperationBudget): Omit<HandsDriver, "satisfied"> {
+        return {
+            budget,
+            confirm: this.confirm,
+            computer: this.computer,
+            bridge: this.bridge,
+            observe: (picture) => this.look(budget, { picture, words: picture }),
+            accept: (state) => this.accept(state),
+        };
+    }
+
+    /** Takes back the `changes` of a drive, newest first. Each row says if the old state is there again. */
+    undo(changes: Change[], signal?: AbortSignal) {
+        const list = changesSchema.parse(changes);
+        return this.exclusive((budget) => undoChanges(list, { ...this.hands(budget), satisfied: () => false }), signal);
+    }
+
+    /**
+     * New words of the user for the drive that runs now: a correction, an addition, or "stop". The step under way
+     * ends, the rest of the list is dropped, and the planner writes a new one.
+     */
+    steer(words: string) {
+        const text = z.string().trim().min(1).max(4000).parse(words);
+        if (!this.steering) {
+            throw new Error('Nothing to steer. Only a drive at pace "queue" takes new words while it runs.');
+        }
+        this.steering.push(text);
     }
 
     async predict(input: z.input<typeof predictionSchema>, signal?: AbortSignal) {

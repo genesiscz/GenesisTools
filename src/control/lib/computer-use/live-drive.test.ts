@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { LiveBridge } from "./live-bridge";
-import { driveSchema } from "./live-contract";
+import { readDrive, type StepPlan } from "./live-contract";
 import { type Driver, driveWindow } from "./live-drive";
 import type { VisionAdapter } from "./live-vision";
 import type { ComputerElement, ComputerState } from "./session";
@@ -79,6 +79,7 @@ function world(options: {
             verification: { status: "unverified" },
             error: undefined,
             state: state(),
+            refusal: undefined,
             clipboardRestore: undefined,
             recovery: undefined,
             note: undefined,
@@ -130,7 +131,7 @@ function world(options: {
 }
 
 const until = { target: { label: "Finished" } };
-const plan = driveSchema.parse({ goal: "Finish the wizard", until, allow_points: false });
+const plan = readDrive({ goal: "Finish the wizard", until, allow_points: false }) as StepPlan;
 
 test("a wrong WAIT on a still window asks again, without WAIT and with the reason", async () => {
     const w = world({
