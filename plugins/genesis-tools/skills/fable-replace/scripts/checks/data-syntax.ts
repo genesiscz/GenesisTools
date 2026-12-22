@@ -55,6 +55,20 @@ const yamlError = (file: string, content: string): string | null => {
     }
 };
 
+const tomlError = (file: string, content: string): string | null => {
+    // A Bun without a TOML parser cannot judge: no answer, the caller compares nothing.
+    if (typeof Bun === "undefined" || Bun.TOML?.parse === undefined) {
+        return null;
+    }
+
+    try {
+        Bun.TOML.parse(content);
+        return null;
+    } catch (error) {
+        return `${file}: ${reason(error)}`;
+    }
+};
+
 /** Only the structure: braces, strings and comments. */
 const cssError = (file: string, content: string): string | null => {
     let line = 1;
@@ -134,6 +148,8 @@ export const dataSyntaxError = (file: string, content: string): string | null =>
         case ".yaml":
         case ".yml":
             return yamlError(file, text);
+        case ".toml":
+            return tomlError(file, text);
         case ".css":
             return cssError(file, text);
         default:
