@@ -21,6 +21,7 @@ public struct NativeKeyChord {
                     throw WorkflowArgumentError.invalid("key requires exactly one supported key with optional modifiers; use named punctuation keys")
                 }
                 resolved = code
+                if key == "plus" { flags.insert(.maskShift) }
             }
         }
         guard let code = resolved else {
@@ -35,16 +36,17 @@ public struct NativeKeyChord {
     /// shortcut layer (for layouts that deliberately use different positions with Command held).
     public init(_ raw: String, characterForKey: (CGKeyCode, CGEventFlags) -> String?) throws {
         let parsed = try Self(raw)
-        self.flags = parsed.flags
         guard let character = Self.parts(raw).compactMap(Self.printableCharacter).first else {
-            self.code = parsed.code
+            self = parsed
             return
         }
         let layoutFlags = parsed.flags.intersection(.maskCommand)
         let candidates = [parsed.code] + Self.printableCodes.filter { $0 != parsed.code }
-        self.code = candidates.first {
-            characterForKey($0, layoutFlags)?.lowercased() == character
-        } ?? parsed.code
+        let plain = candidates.first { characterForKey($0, layoutFlags)?.lowercased() == character }
+        self.code = plain ?? parsed.code
+        // "+" is Shift and "=" on an American keyboard. A Czech one has a key of its own for it, and Shift there types "1".
+        let isOwnKey = plain != nil && character == "+" && !Self.parts(raw).contains("shift")
+        self.flags = isOwnKey ? parsed.flags.subtracting(.maskShift) : parsed.flags
     }
 
     public static func forCurrentKeyboardLayout(_ raw: String) throws -> Self {
@@ -139,7 +141,7 @@ public struct NativeKeyChord {
 
     private static func printableCharacter(_ key: String) -> String? {
         if key.count == 1, codes[key] != nil { return key }
-        return ["space": " ", "minus": "-", "dash": "-", "equal": "=", "equals": "=",
+        return ["space": " ", "plus": "+", "minus": "-", "dash": "-", "equal": "=", "equals": "=",
                 "bracketleft": "[", "leftbracket": "[", "bracketright": "]", "rightbracket": "]",
                 "backslash": "\\", "semicolon": ";", "apostrophe": "'", "quote": "'", "comma": ",",
                 "period": ".", "dot": ".", "slash": "/", "grave": "`", "backtick": "`"] [key]
@@ -202,7 +204,7 @@ public struct NativeKeyChord {
         "f1":122, "f2":120, "f3":99, "f4":118, "f5":96, "f6":97, "f7":98, "f8":100, "f9":101,
         "f10":109, "f11":103, "f12":111, "f13":105, "f14":107, "f15":113, "f16":106,
         "f17":64, "f18":79, "f19":80, "f20":90,
-        "minus":27, "-":27, "equal":24, "=":24, "bracketleft":33, "[":33, "bracketright":30, "]":30,
+        "minus":27, "-":27, "equal":24, "=":24, "plus":24, "bracketleft":33, "[":33, "bracketright":30, "]":30,
         "backslash":42, "\\":42, "semicolon":41, ";":41, "apostrophe":39, "'":39,
         "comma":43, "period":47, ".":47, "slash":44, "/":44, "grave":50, "`":50,
         "dot":47, "quote":39, "dash":27, "equals":24, "leftbracket":33, "rightbracket":30, "backtick":50,

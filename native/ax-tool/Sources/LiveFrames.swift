@@ -16,11 +16,28 @@ final class LiveFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         self.wake = wake
     }
 
+    /// The capture service can drop a new helper while an older one ends (see `windowImage`). It then says that the
+    /// user declined, or nothing at all, and asking again within the next second does not help.
     func start(pid: pid_t, id: CGWindowID, fps: Int) throws {
         guard #available(macOS 14, *), CGPreflightScreenCaptureAccess() else {
             throw ObservedTreeError("Live frames need macOS 14 and Screen Recording access")
         }
-        let content = try awaitResult { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
+        do {
+            try open(pid: pid, id: id, fps: fps)
+        } catch let missing as ObservedTreeError {
+            throw missing
+        } catch {
+            throw ObservedTreeError(
+                "macOS did not start the window capture, although Screen Recording is allowed. "
+                    + "Another control session may still be ending. Try again in a second.")
+        }
+    }
+
+    @available(macOS 14, *)
+    private func open(pid: pid_t, id: CGWindowID, fps: Int) throws {
+        let content = try awaitResult(timeoutSeconds: 1) {
+            try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        }
         guard let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid }) else {
             throw ObservedTreeError("Live window unavailable for capture")
         }
@@ -29,12 +46,22 @@ final class LiveFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         let configuration = isolatedStreamConfiguration(size: size, fps: Double(fps))
         let capture = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: self)
         try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try awaitResult { try await capture.startCapture() }
+        do {
+            try awaitResult(timeoutSeconds: 1) { try await capture.startCapture() }
+        } catch {
+            capture.stopCapture(completionHandler: nil)
+            throw error
+        }
         stream = capture
     }
 
+    /// Waits for the end, so that the next helper does not meet a connection that is still going away.
     func stop() {
-        stream?.stopCapture(completionHandler: nil)
+        guard let stream else { return }
+        self.stream = nil
+        let stopped = DispatchSemaphore(value: 0)
+        stream.stopCapture { _ in stopped.signal() }
+        _ = stopped.wait(timeout: .now() + 1)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {

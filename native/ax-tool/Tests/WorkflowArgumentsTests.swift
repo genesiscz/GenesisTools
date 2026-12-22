@@ -371,6 +371,15 @@ extension WorkflowArgumentsTests {
         XCTAssertEqual(withoutCommand.flags, .maskShift)
     }
 
+    func testPlusTakesShiftOnlyWhereTheLayoutNeedsIt() throws {
+        let american = try NativeKeyChord("cmd+plus", characterForKey: { code, _ in code == 24 ? "=" : nil })
+        XCTAssertEqual(american.code, 24)
+        XCTAssertEqual(american.flags, [.maskCommand, .maskShift])
+        let czech = try NativeKeyChord("cmd+plus", characterForKey: { code, _ in code == 18 ? "+" : nil })
+        XCTAssertEqual(czech.code, 18)
+        XCTAssertEqual(czech.flags, .maskCommand)
+    }
+
     func testLayoutResolutionKeepsSpecialKeysAndUnresolvedPrintableKeys() throws {
         for key in ["left", "return", "tab", "f1", "f20", "kp_0", "kp_add", "kp_enter"] {
             let chord = try NativeKeyChord("cmd+" + key, characterForKey: { _, _ in

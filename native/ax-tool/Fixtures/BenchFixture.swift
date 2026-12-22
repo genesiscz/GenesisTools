@@ -390,6 +390,7 @@ final class BenchFixture: NSObject, NSApplicationDelegate {
         case "files": return files()
         case "ledger": return ledger()
         case "dialog": return dialog()
+        case "phrases": return phrases()
         default: return nil
         }
     }
@@ -587,6 +588,60 @@ final class BenchFixture: NSObject, NSApplicationDelegate {
         item.submenu = menu
         NSApp.mainMenu?.addItem(item)
         return { ["chosen": chosen] }
+    }
+
+    /// Writes down every input, in order and with its time. A key is swallowed, so nothing beeps.
+    private func phrases() -> ReadState {
+        let (_, content) = window("Phrases")
+        var events: [String] = []
+        var at = 0.0
+        func note(_ event: String? = nil) {
+            at = Date().timeIntervalSince1970 * 1000
+            if let event { events.append(event) }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = [(NSEvent.ModifierFlags.command, "cmd"), (.control, "ctrl"), (.option, "alt"), (.shift, "shift")]
+            // The character, not the key: another keyboard layout has it in another place. A Czech one types "é" with
+            // the key that says 0, and shortcuts still mean that key.
+            let names: [UInt16: String] = [29: "0", 48: "tab", 53: "escape", 115: "home", 119: "end"]
+            let key = names[event.keyCode] ?? (event.charactersIgnoringModifiers ?? "?").lowercased()
+            let held = flags.filter { event.modifierFlags.contains($0.0) && !(key == "+" && $0.1 == "shift") }.map(\.1)
+            note("key " + (held + [key]).joined(separator: "-"))
+            return nil
+        }
+        for (index, title) in ["Save", "New York", "Uložit", "Příští týden"].enumerated() {
+            place(ActionButton(title) { note("press \(title)") }, 20 + CGFloat(index) * 145, 8, 140, 28, in: content)
+        }
+        let fields = [field("Subject", id: "subject", y: 44, in: content), field("Předmět", id: "predmet", y: 76, in: content)]
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 112, width: size.width - 40, height: size.height - 130))
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.setAccessibilityLabel("Lines")
+        let document = Flipped(frame: NSRect(x: 0, y: 0, width: 2400, height: 6000))
+        for line in 0..<40 { place(label("Line \(line)"), 8, CGFloat(line) * 150, 300, 20, in: document) }
+        scroll.documentView = document
+        content.addSubview(scroll)
+        document.scroll(NSPoint(x: 800, y: 3000))
+        var texts = fields.map(\.stringValue)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { _ in
+            // A smooth scroll moves many times. Its first move is the input.
+            if Date().timeIntervalSince1970 * 1000 - at > 400 { note() }
+        }
+        let watch = Timer(timeInterval: 0.004, repeats: true) { _ in
+            let now = fields.map(\.stringValue)
+            if now != texts { texts = now; note() }
+        }
+        RunLoop.main.add(watch, forMode: .common)
+        let file = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: "File")
+        for title in ["Export as PDF…", "Exportovat jako PDF…"] { menu.addItem(ActionMenuItem(title) { note("menu \(title)") }) }
+        file.submenu = menu
+        NSApp.mainMenu?.addItem(file)
+        return {
+            let place = scroll.contentView.bounds.origin
+            return ["events": events, "at": at, "texts": fields.map(\.stringValue), "x": Int(place.x), "y": Int(place.y)]
+        }
     }
 
     private func scrolling(_ rows: [NSView], rowHeight: CGFloat, in content: NSView) {

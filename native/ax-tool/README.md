@@ -150,6 +150,10 @@ it and recovery never tries a remedy for it. `GENESIS_CONTROL_ABORT_CORNER=0` tu
 (it is read once per process). A command that itself aims into that square (`click --coords 1,1`)
 leaves the pointer there, so the next command refuses until the pointer moves.
 
+A live session listens to more. Physical input in the window it works in closes the gate too, with the same refusal, and
+the session stays open: its caller waits with `quiet` and observes again. Two presses of Esc within half a second give
+`user_stop`, and only a new run goes on after it.
+
 ## Extended snapshot actions
 
 `drag` uses the left mouse button, `--to X,Y`, optional `--duration 0.1..5`, `--coords` and `--background`. Only `click` accepts `--button left|right|middle`.
