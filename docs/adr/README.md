@@ -179,6 +179,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0116 | [A speaker answer names the lines that its clip plays, and no other line](0116-meetings-an-answer-names-what-was-played.md) | Accepted | 2026-12-22 | One answer confirmed 8 lines on average, and 1 of them was played |
 | 0117 | [The samples that a person heard judge the samples that nobody heard](0117-meetings-heard-samples-judge-the-others.md) | Accepted | 2026-12-22 | The two checks doubted 23 of 37 right samples; compared with the samples a person played, 32 of 37 are trusted and 54 of 55 wrong ones are doubted |
 | 0118 | [A name that an agent confirmed from the voice is open again when a sample behind it is lost](0118-meetings-agent-confirm-rests-on-samples.md) | Accepted | 2026-12-22 | 680 names of four people stayed facts after most of their samples were found to be wrong |
+| 0119 | [After a round of answers the engine guesses again by itself](0119-meetings-the-engine-guesses-again-after-answers.md) | Accepted | 2026-12-22 | An answer names only what was played, and nothing started the run that names the other lines |
 
 ## Live computer use
 

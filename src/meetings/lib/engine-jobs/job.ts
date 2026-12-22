@@ -14,15 +14,16 @@ export const ENGINE_STEP_ORDER = Object.keys(ENGINE_STEPS) as EngineStep[];
 
 export const ENGINE_JOB_STATES = ["waiting", "queued", "running", "done", "cancelled", "failed"] as const;
 export type EngineJobState = (typeof ENGINE_JOB_STATES)[number];
-export const ENGINE_JOB_TRIGGERS = ["recording-end", "project-set", "person", "agent"] as const;
+export const ENGINE_JOB_TRIGGERS = ["recording-end", "project-set", "answers", "person", "agent"] as const;
 export type EngineJobTrigger = (typeof ENGINE_JOB_TRIGGERS)[number];
-/** Nobody asked for these runs by name, so they wait for power and follow the setting for a run after a recording. */
-export const AUTOMATIC_TRIGGERS: ReadonlySet<EngineJobTrigger> = new Set(["recording-end", "project-set"]);
-export const ENGINE_WAIT_CODES = ["recording", "battery", "transcript", "project", "other-job"] as const;
+/** Nobody asked for these runs by name, so they wait for power and follow the settings for what the engine does by itself. */
+export const AUTOMATIC_TRIGGERS: ReadonlySet<EngineJobTrigger> = new Set(["recording-end", "project-set", "answers"]);
+export const ENGINE_WAIT_CODES = ["answers", "recording", "battery", "transcript", "project", "other-job"] as const;
 export type EngineWaitCode = (typeof ENGINE_WAIT_CODES)[number];
 
 /** What each reason says to a person. `project` is reserved: a meeting without a project runs and says so in its notes. */
 export const ENGINE_WAIT_TEXT: Record<EngineWaitCode, string> = {
+    answers: "It waits until your answers stop for a minute, or until the round ends.",
     recording: "It waits until the running recording ends.",
     battery: "It waits until the Mac is on power.",
     transcript: "It waits for the transcript of the meeting.",
@@ -42,6 +43,8 @@ export const engineJobSchema = z.object({
     /** `done` steps of `total` are finished; `step` is the one that runs now, or what the job did last. */
     progress: z.object({ done: count, total: count, step: z.string() }),
     queuedAt: z.string(),
+    /** An automatic run starts no earlier: each new answer about a speaker moves it (ADR 0119). */
+    quietUntil: z.string().optional(),
     startedAt: z.string().optional(),
     endedAt: z.string().optional(),
     result: z
@@ -75,6 +78,13 @@ export function isActive(job: Pick<EngineJob, "state">): boolean {
     return ACTIVE.has(job.state);
 }
 
+/** How long the job still waits for one more answer. A run that somebody asked for does not wait. */
+export function quietMs(job: Pick<EngineJob, "trigger" | "quietUntil">, now: Date): number {
+    return job.quietUntil && AUTOMATIC_TRIGGERS.has(job.trigger)
+        ? Math.max(0, Date.parse(job.quietUntil) - now.getTime())
+        : 0;
+}
+
 export function followCommand(job: Pick<EngineJob, "id">): string {
     return toolCommand("meetings jobs follow", job.id);
 }
@@ -103,6 +113,8 @@ export function jobLine(job: EngineJob): string {
     const now =
         job.state === "running"
             ? "The engine still works on this meeting."
-            : "The engine has yet to work on this meeting.";
+            : job.trigger === "answers"
+              ? "The engine will guess again with the new answers."
+              : "The engine has yet to work on this meeting.";
     return `${now} ${describeJob(job)} Follow it: ${followCommand(job)}`;
 }

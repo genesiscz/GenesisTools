@@ -54,7 +54,7 @@ For `--mode three-pass`, a `review` receipt provides a blind packet. Collect obs
 `{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
 fresh intent for the submission. Request a fresh packet if its source changed.
 
-## The engine's own guesses after a recording
+## The engine's own guesses after a recording and after answers
 
 After each recording the engine runs `suggest` by itself and leaves suggested items; it applies none. Before you work on a
 recent meeting, check whether that run is over: `tools meetings jobs --meeting <meeting>` or
@@ -67,12 +67,18 @@ recent meeting, check whether that run is over: `tools meetings jobs --meeting <
 | `jobs start <meeting>` | `meetings.jobs.start({ meeting })` |
 | `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
 | `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
+| `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
 | `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
 command. Never cancel a job the user did not ask you to cancel. A read (`show`, `items`, `transcript`, `export`) works, but
 its answer lacks the new guesses; the line on stderr and `job` in `--json` say so. Change these settings only when the
 user asks for it.
+
+A minute after the user's last statement about who speaks, or when their `listen` round ends, a job with the trigger
+`answers` guesses the other lines again. It uses the voices an earlier run saved and asks no model, so do not run
+`suggest` for that: wait for the job. Your own decisions start no job. When its `notes` say that the voices are not saved,
+`jobs start <meeting>` hears the recording once; ask the user first, because it takes minutes of processor time.
 
 ## Engine mode per project and meeting
 

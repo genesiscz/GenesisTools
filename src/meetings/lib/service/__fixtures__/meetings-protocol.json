@@ -9035,6 +9035,27 @@
               ]
             },
             {
+              "key": "engine.afterAnswers",
+              "title": "After your answers",
+              "description": "What the engine does by itself after you say who speaks.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess the other lines again",
+                  "description": "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
               "key": "engine.onBattery",
               "title": "On battery",
               "description": "Whether that work waits for the power adapter. Work you start yourself never waits.",
@@ -9115,6 +9136,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "engine.afterAnswers",
+              "title": "After your answers",
+              "description": "What the engine does by itself after you say who speaks.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess the other lines again",
+                  "description": "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The other lines keep their guess until you ask for a run."
                 }
               ]
             },
@@ -9201,6 +9243,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "engine.afterAnswers",
+              "title": "After your answers",
+              "description": "What the engine does by itself after you say who speaks.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess the other lines again",
+                  "description": "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The other lines keep their guess until you ask for a run."
                 }
               ]
             },

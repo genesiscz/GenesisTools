@@ -112,6 +112,7 @@ import {
 import { reviewRow } from "./review-rows";
 import { MEETINGS_PROTOCOL, meetingsMethod } from "./service/api";
 import { InProcessMeetingsClient, type MeetingsClient, SocketMeetingsClient } from "./service/client";
+import { meetingsServiceDir } from "./service/launch";
 import { startMeetingsService } from "./service/service";
 import type { MeetingVoiceJobs } from "./service/voice-jobs";
 import { saveSourceCopy } from "./source-copy";
@@ -2834,6 +2835,8 @@ describe("speaker answers and their project voice prints", () => {
             ]);
             expect({ exitCode, errors: exitCode ? errors : "" }).toEqual({ exitCode: 0, errors: "" });
             expect(output).toContain('"token"');
+            // The confirm asks for a run of the engine, and a test's child starts no service for it.
+            expect(existsSync(join(meetingsServiceDir(), "service.json"))).toBe(false);
             expect(new DecisionJournal({ store: new MeetingStore() }).read(meeting)[0]).toMatchObject({
                 actor: { kind: "cli" },
             });

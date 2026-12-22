@@ -53,6 +53,7 @@ import { nameMeetingVoices } from "./engine/words/MeetingVoices";
 import { wordProfiles } from "./engine/words/ProfileCache";
 import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
+import { holdOpenQuestions } from "./held-questions";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
 import { resolveCutLines, resolveWords } from "./models/settings";
@@ -175,6 +176,13 @@ export interface RunSuggestOptions {
     actor?: DecisionActor;
     /** The person area; tests pass a fake. */
     gt?: MeetingReviewDoor;
+    /**
+     * A run that must cost nothing: it reads what earlier runs collected and heard, never starts the detector, and asks
+     * no model. When a voice of the recording is not kept, it writes nothing and `unheard` says why.
+     */
+    keptVoicesOnly?: boolean;
+    /** Whether somebody may look at an open question now, asked under the record's lock (`holdOpenQuestions`). */
+    questionsInUse?: () => boolean;
 }
 
 /**
@@ -200,6 +208,8 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     unheard?: SuggestInputs["unheard"];
     /** What the naming of whole voices did. Absent when no voice was compared or grouped. */
     voices?: SuggestInputs["voiceSearch"];
+    /** How many open questions the run would have changed or closed, and left alone (`questionsInUse`). */
+    held?: number;
 }> {
     const { store, record } = options;
     using _run = prof.section("run");
@@ -207,13 +217,15 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     options.signal?.throwIfAborted();
     const source = prof.measure("open", () => OpenedMeeting.of(store, store.read(record.id) ?? record));
     const collectedFrom = captureSuggestionRevision({ store, record: source.record });
-    const collected = await prof.measureAsync("collectForSuggest", () =>
-        collectForSuggest(
-            source,
-            warnings,
-            options.attendance ? { spec: options.attendance, id: options.attendanceId } : undefined
-        )
-    );
+    const collected = options.keptVoicesOnly
+        ? source.record
+        : await prof.measureAsync("collectForSuggest", () =>
+              collectForSuggest(
+                  source,
+                  warnings,
+                  options.attendance ? { spec: options.attendance, id: options.attendanceId } : undefined
+              )
+          );
 
     for (let attempt = 1; ; attempt++) {
         options.signal?.throwIfAborted();
@@ -267,6 +279,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
             ...(saved.words ? { words: saved.words } : {}),
             ...(saved.unheard ? { unheard: saved.unheard } : {}),
             ...(saved.voices ? { voices: saved.voices } : {}),
+            ...(saved.held ? { held: saved.held } : {}),
         };
     }
 }
@@ -311,25 +324,35 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         opened,
         snapshot,
         config,
-        { ...options, engine, localRecording: engine.needsRecording },
+        { ...options, engine, localRecording: engine.needsRecording, heardOnly: options.keptVoicesOnly },
         warnings,
         false
     );
     let fresh: MeetingItem[] = [];
     let retired: string[] = [];
+    let held = 0;
     try {
         options.signal?.throwIfAborted();
+
+        // A plan without the voices would replace names that rest on them.
+        if (options.keptVoicesOnly && inputs.unheard?.length) {
+            return { fresh, retired, warnings, config, mode, unheard: inputs.unheard };
+        }
+
         using _save = prof.section("save");
         const history = {
             command: "suggest",
             change: ranVoicePass ? VOICE_PASS_HISTORY : "suggest findings and questions",
         };
         options.onStep?.("write");
-        const changes = configuredPlan(inputs, config, features, engine);
+        const planned = configuredPlan(inputs, config, features, engine);
         await options.store.update(options.record.id, history, (current) => {
             options.signal?.throwIfAborted();
             using _mutate = prof.section("save.compute");
             verify();
+            const kept = options.questionsInUse?.() ? holdOpenQuestions(current, planned) : undefined;
+            const changes = kept?.changes ?? planned;
+            held = kept?.held ?? 0;
             applySuggestionChanges(current, changes);
             // Quality questions are visible results. Their private per-line decision targets stay in the record.
             fresh = changes.fresh.filter((item) => item.kind !== "speaker-range" || !item.evidence?.qualitySource);
@@ -355,6 +378,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         words: inputs.wordsWitness,
         unheard: inputs.unheard,
         voices: inputs.voiceSearch,
+        held,
     };
 }
 
@@ -675,7 +699,8 @@ async function readSuggestInputs(
             engine: options.engine,
             inputs,
             recording,
-            preview,
+            // A preview changes nothing and spends nothing, and neither does a run on the kept voices.
+            askModel: !preview && options.heardOnly !== true,
             warnings,
             learning: options.learning,
             signal: options.signal,
@@ -732,7 +757,8 @@ async function nameHeardVoices(options: {
     engine: MeetingEngine;
     inputs: SuggestInputs;
     recording: RecordingInputs;
-    preview: boolean;
+    /** False: rules read the words whatever `words.witness` says. */
+    askModel: boolean;
     warnings: string[];
     readVoiceLines?: VoiceLineReader;
     tiers?: ReturnType<typeof voiceTiers>;
@@ -740,7 +766,7 @@ async function nameHeardVoices(options: {
     signal?: AbortSignal;
     onVoices?: PreviewOptions["onVoices"];
 }) {
-    const { opened, config, engine, inputs, recording, preview, warnings } = options;
+    const { opened, config, engine, inputs, recording, askModel, warnings } = options;
     const { meeting, evidence } = inputs;
     const { record } = opened;
     const tiers = options.tiers ?? voiceTiers(opened, engine, config);
@@ -803,8 +829,7 @@ async function nameHeardVoices(options: {
     let whole: VoiceNames | undefined;
     const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
     if (engine.wholeVoices && grouped.groups && enabled && words !== "off") {
-        // A preview changes nothing and spends nothing, so it never asks a model.
-        const witness = preview ? "rules" : words;
+        const witness = askModel ? words : "rules";
         const named = await prof.measureAsync("speakers.words-witness", () =>
             nameMeetingVoices({
                 witness,
@@ -1053,7 +1078,7 @@ async function openPreview(
                 engine,
                 inputs: named,
                 recording,
-                preview: true,
+                askModel: false,
                 warnings: notes,
                 readVoiceLines,
                 tiers,

@@ -38,6 +38,7 @@ import { MeetingComments } from "../lib/comments";
 import type { JournalEntry } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
 import { contradictionOf } from "../lib/engine/review/contradiction";
+import { endAnswerWait } from "../lib/engine-jobs/request";
 import type { Finding } from "../lib/findings";
 import { personKey, personPresent, typedChoice } from "../lib/listen-answers";
 import {
@@ -1322,6 +1323,11 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
 
         try {
             await session.run();
+
+            // One `--answer` of several is no round: the wait after it joins them into one run.
+            if (opts.answer === undefined) {
+                await endAnswerWait(meeting.id);
+            }
 
             if (opts.spotCheck) {
                 const result = session.spotCheckResult();

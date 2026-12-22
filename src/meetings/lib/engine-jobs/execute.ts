@@ -4,6 +4,7 @@ import { splitLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { GuessEvent, GuessResult } from "./guess";
+import type { EngineJobTrigger } from "./job";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -24,6 +25,10 @@ function jsonOrText(line: string): unknown {
 
 export type ExecuteGuess = (options: {
     meeting: string;
+    /** Who asked for the run, which decides what it may do (`runGuess`). */
+    trigger: EngineJobTrigger;
+    /** A Meetings window may show an open question of the meeting now. */
+    windowOpen: boolean;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
 }) => Promise<GuessResult>;
@@ -33,10 +38,12 @@ export type ExecuteGuess = (options: {
  * answering, and a kill frees every buffer. `worker.ts` sets its own priority.
  * It answers after the process is gone, so nothing heavy runs on when a recording took its place.
  */
-export const executeGuess: ExecuteGuess = async ({ meeting, signal, tell }) => {
+export const executeGuess: ExecuteGuess = async ({ meeting, trigger, windowOpen, signal, tell }) => {
     signal.throwIfAborted();
-    const { guessEventSchema } = await import("./guess");
-    const child = Bun.spawn([process.execPath, fileURLToPath(new URL("./worker.ts", import.meta.url)), meeting], {
+    const { guessEventSchema, WINDOW_OPEN } = await import("./guess");
+    const worker = fileURLToPath(new URL("./worker.ts", import.meta.url));
+    const args = [meeting, trigger, ...(windowOpen ? [WINDOW_OPEN] : [])];
+    const child = Bun.spawn([process.execPath, worker, ...args], {
         env: env.getProcessEnv(),
         stdin: "pipe",
         stdout: "pipe",

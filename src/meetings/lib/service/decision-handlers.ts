@@ -17,6 +17,7 @@ import {
     type SplitInputs,
 } from "../decision-journal";
 import { CORRECTION_REPEATS } from "../dictionary-suggest";
+import { requestAfterDecision } from "../engine-jobs/request";
 import { meetingFieldsChange, setMeetingFields } from "../meeting-fields";
 import { reviewRow, reviewRowsPatch } from "../review-rows";
 import { type AssignReachStretch, assignmentReach } from "../speaker-assign";
@@ -102,6 +103,7 @@ export async function applyDecision(
     if (decided.entry) {
         context.emit?.("decision.applied", { meeting: record.id, entry: decided.entry });
         scheduleLearning(deps, store, decided.entry);
+        await guessAgain(deps, store, decided.entry);
     }
 
     return {
@@ -140,9 +142,19 @@ export async function revertDecision(
     if (decided.entry) {
         context.emit?.("decision.reverted", { meeting: record.id, token: params.token, entry: decided.entry });
         scheduleLearning(deps, store, decided.entry);
+        await guessAgain(deps, store, decided.entry);
     }
 
     return decided;
+}
+
+/** Asks for the engine's run after the answers. The service that owns the queue looks at it at once. */
+export async function guessAgain(deps: MeetingsHandlerDeps, store: MeetingStore, entry: JournalEntry): Promise<void> {
+    const { engineJobs } = deps;
+
+    if (await requestAfterDecision(store, entry, engineJobs ? { launch: false } : {})) {
+        void engineJobs?.wake();
+    }
 }
 
 function scheduleLearning(deps: MeetingsHandlerDeps, store: MeetingStore, entry: JournalEntry): void {

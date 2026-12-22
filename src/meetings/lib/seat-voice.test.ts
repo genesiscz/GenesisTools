@@ -1747,6 +1747,43 @@ withFfprobe("a threshold preview plans what suggest writes, and hears the record
     expect(await written()).toEqual(timeless(before.items));
 });
 
+withFfprobe(
+    "a run after answers reads only the kept voices, asks no model, and writes nothing without them",
+    async () => {
+        const { runSuggest } = await import("./suggest-run");
+        const model = await import("./engine/words/model");
+        const { store, record, kept, detect } = await heardMeeting();
+        const ask = spyOn(model, "modelWitness").mockImplementation(() => {
+            throw new Error("a run after answers asks no model");
+        });
+        restore.push(() => ask.mockRestore());
+        await new MeetingsConfigStore().update((raw) => {
+            raw.global = { words: { witness: "model" } };
+        });
+        const run = () =>
+            runSuggest({
+                store,
+                record: store.read(record.id)!,
+                rules: ["speakers", "evidence"],
+                keptVoicesOnly: true,
+            });
+        const untouched = readFileSync(store.path(record.id));
+        expect((await run()).unheard).toMatchObject([{ reason: "not heard yet" }]);
+        expect(readFileSync(store.path(record.id))).toEqual(untouched);
+        expect(detect).not.toHaveBeenCalled();
+
+        writeFileSync(kept.file, SafeJSON.stringify({ version: 1, rows: [] }));
+        const heard = await run();
+        expect(heard.unheard ?? []).toEqual([]);
+        expect(heard.words).toEqual({ witness: "rules", calls: [] });
+        expect(heard.voices).toMatchObject({ people: 1, numbers: 0 });
+        expect(heard.fresh.some((item) => item.kind === "speaker-range" && item.speaker === finch)).toBe(true);
+        expect(ask).not.toHaveBeenCalled();
+        // The real detector gets the order to look the voices up and never to listen.
+        expect(detect.mock.calls.map(([request]) => request.heardOnly)).toEqual([true, true]);
+    }
+);
+
 test("a threshold preview of a recording that nobody heard says how to hear it, and never hears it", async () => {
     const { previewSuggestionRuns } = await import("./suggest-run");
     const { store, record, detect, decode } = await heardMeeting();

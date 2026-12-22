@@ -21,6 +21,15 @@ import {
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
+/** Who asked decides what a run may do: one after answers hears nothing new, and one somebody asked for never waits. */
+function rank(trigger: EngineJobTrigger): number {
+    if (trigger === "answers") {
+        return 0;
+    }
+
+    return AUTOMATIC_TRIGGERS.has(trigger) ? 1 : 2;
+}
+
 /** Finished jobs kept for `jobs list`; an active job is never dropped. */
 const KEEP_FINISHED = 50;
 const LOCK_WAIT_MS = 10_000;
@@ -133,20 +142,29 @@ export class EngineJobStore {
         return (this.file(id)?.log ?? []).filter((line) => line.n > after);
     }
 
-    /** A second request for a meeting joins its active job. One that a person or an agent asks for is no longer automatic. */
+    /**
+     * A second request for a meeting joins its active job. The job takes the stronger trigger (`rank`): one that a person
+     * or an agent asks for is no longer automatic, and one after answers becomes a full run when a recording or a project
+     * asks. `quietUntil` moves with each request that brings one, also on a job that runs: its owner sees it there.
+     */
     async request(input: {
         meeting: string;
         project?: string;
         trigger: EngineJobTrigger;
+        quietUntil?: string;
     }): Promise<{ job: EngineJob; joined: boolean }> {
         return this.locked(() => {
             const active = this.activeFor(input.meeting);
 
             if (active) {
-                const upgrade = AUTOMATIC_TRIGGERS.has(active.trigger) && !AUTOMATIC_TRIGGERS.has(input.trigger);
+                const again = active.trigger === "answers" && input.trigger === "answers";
                 const job = this.apply(active.id, {
-                    ...(upgrade ? { set: { trigger: input.trigger } } : {}),
-                    line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.`,
+                    set: {
+                        ...(rank(input.trigger) > rank(active.trigger) ? { trigger: input.trigger } : {}),
+                        ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
+                    },
+                    // Forty answers of a round are one request, not forty lines.
+                    ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),
                 });
                 return { job: job ?? active, joined: true };
             }
@@ -161,6 +179,7 @@ export class EngineJobStore {
                 state: "waiting",
                 progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
                 queuedAt: at,
+                ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
             };
             this.write({ version: 1, job, log: [{ n: 1, at, text: `Asked for by ${ASKED_BY[input.trigger]}.` }] });
             this.dropOld();
@@ -310,6 +329,7 @@ export class EngineJobStore {
 export const ASKED_BY: Record<EngineJobTrigger, string> = {
     "recording-end": "the end of the recording",
     "project-set": "the project the meeting got",
+    answers: "the new answers about who speaks",
     person: "a person",
     agent: "an agent",
 };

@@ -15,6 +15,7 @@ import { labeledItems } from "./engine/evidence/label-proposals";
 import { LegacyAgreement } from "./engine/evidence/SpeakerAgreement";
 import { channelCutLabels, type HeardPart, undoneCuts } from "./engine/identity/ChannelCuts";
 import { selectReviewQuestions } from "./engine/review/material-questions";
+import { holdOpenQuestions } from "./held-questions";
 import { addQualityQuestions } from "./listen-quality";
 import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
@@ -76,6 +77,53 @@ test("a retired speaker range retires its question when no line choices can be r
         points: [],
     });
     expect(record.items[1]).toMatchObject({ status: "rejected", evidence: { retired: "speaker-eligibility" } });
+});
+
+test("a held question keeps the stretch it plays, and nothing the run made in its place appears beside it", () => {
+    const base = { status: "suggested", rules: [], suggestedAt: "2026-11-01T09:00:00Z" };
+    const range = (id: string, fromSec: number, toSec: number, more: object = {}) =>
+        meetingItemSchema.parse({ ...base, id, kind: "speaker-range", label: "Room", fromSec, toSec, ...more });
+    const question = (id: string, fromSec: number, toSec: number, decides: string[], more: object = {}) =>
+        meetingItemSchema.parse({
+            ...base,
+            id,
+            kind: "question",
+            about: "speaker",
+            question: `Who speaks (${id})?`,
+            choices: ["Alice Example"],
+            fromSec,
+            toSec,
+            decides,
+            ...more,
+        });
+    const change = (before: MeetingItem, more: object) => ({
+        id: before.id,
+        before,
+        after: meetingItemSchema.parse({ ...before, ...more }),
+    });
+    const retired = { status: "rejected", evidence: { retired: "speaker-eligibility" } };
+    const cut = range("i1", 0, 20);
+    const guessed = range("i2", 30, 30, { speaker: "Bob Example", confidence: 0.45 });
+    const loose = range("i3", 40, 40);
+    const asked = question("i4", 0, 20, ["i1"]);
+    const reworded = question("i5", 30, 34, ["i2"]);
+    const answered = question("i6", 40, 44, ["i3"], { status: "confirmed", answer: "Alice Example" });
+    const named = change(guessed, { speaker: "Alice Example", confidence: 0.8 });
+    const gone = change(loose, retired);
+    const elsewhere = [range("i9", 60, 60), question("i10", 60, 64, ["i9"])];
+    const { changes, held } = holdOpenQuestions(
+        { items: [cut, guessed, loose, asked, reworded, answered] },
+        {
+            meeting: "fixture",
+            expected: "",
+            stays: [],
+            updated: [change(cut, retired), named, gone, change(asked, retired), change(reworded, { choices: [] })],
+            fresh: [range("i7", 0, 8), question("i8", 0, 8, ["i7"]), ...elsewhere],
+        }
+    );
+    expect(held).toBe(2);
+    expect(changes.updated).toEqual([named, gone]);
+    expect(changes.fresh).toEqual(elsewhere);
 });
 
 test("a long imported stretch has one question with the full span", () => {
