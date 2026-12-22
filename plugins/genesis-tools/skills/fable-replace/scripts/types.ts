@@ -1,8 +1,11 @@
 /**
  * fable-replace — the vocabulary. Every op shape, edit shape and result shape.
- * Pure types, zero imports, zero behaviour. Read this first to learn what can be
+ * Pure types, type imports only, zero behaviour. Read this first to learn what can be
  * declared; read the module that owns each behaviour to learn what it does.
  */
+
+import type { AfterWriteChecks, CheckLevel } from "./checks/run-checks";
+import type { CheckNote } from "./checks/types";
 
 /**
  * Literal find/replace. The workhorse — behaves like the Edit tool:
@@ -17,6 +20,8 @@ export interface LiteralOp {
     replace: string;
     /** Occurrence contract. Default 1 = "exactly once". */
     count?: number | "all";
+    /** The 1-based line on which the one occurrence to change starts, when the needle occurs more than once. */
+    atLine?: number;
     /** Match only where the needle STARTS a line, what `<<< delete` compiles to: "foo" never matches inside "notfoo". */
     wholeLines?: boolean;
     /** If true, a non-match is reported as SKIP instead of MISS and doesn't fail the run. */
@@ -238,6 +243,13 @@ export interface RunOptions {
     /** Parse every edited .ts/.tsx/.js/.jsx after the ops and fail the file if the sweep broke it. Default on. */
     syntaxCheck?: boolean;
     /**
+     * `fast`: before the write, add or drop the import lines the change needs, format the files that were clean, and
+     * refuse a data file the ops broke. `full`: after the write, also the type errors this run added and the tests
+     * linked to its files; a defect there ends the run with code 3 and the files stay. Default `none`; the CLI and the
+     * MCP tool pass `fast`.
+     */
+    check?: CheckLevel;
+    /**
      * Default true: every failure throws a `FableReplaceError` whose `code` is the exit
      * code (1 misses/verify/partial, 2 pre-flight), so a script can catch it and read
      * the report. `false` calls `process.exit(code)` instead; the CLI does that.
@@ -319,6 +331,8 @@ export interface FileResult {
     changed: boolean;
     /** Lines added and removed, on every changed file. */
     diffStat?: { added: number; removed: number };
+    /** Where the change is in the new content, as "12,40-44"; a pure removal names the line after it. */
+    changedLines?: string;
     /** The printed diff, at the "full" level only. */
     diff?: string;
 }
@@ -337,6 +351,10 @@ export interface RunReport {
     verify?: VerifyResult;
     /** Every WARNING the run printed, so a caller that prints nothing (--json) still reads them. */
     warnings?: string[];
+    /** What the checks did to the content beyond the ops: an import line added, a file formatted. */
+    changes?: CheckNote[];
+    /** The verdict of the type check and the linked tests of `check: "full"`. */
+    checks?: AfterWriteChecks;
 }
 
 /** One file of a recon: how often the pattern occurs there, and whether the file declares it. */
@@ -377,6 +395,8 @@ export interface RunReportJson {
         reason?: string;
         sha256Before?: string;
         diffStat?: { added: number; removed: number };
+        /** Where the change is in the new content, as "12,40-44". Added in place in v1, optional. */
+        changedLines?: string;
         diff?: string;
         ops: Array<{
             status: "OK" | "MISS" | "SKIP";
@@ -400,13 +420,19 @@ export interface RunReportJson {
         shown: string[];
         outputFile?: string;
     };
-    /** The WARNING lines of the run (a spec's, a verify command's, a git move that fell back). */
+    /** The WARNING lines of the run (a spec's, a verify command's, a git move that fell back, a check's). */
     warnings?: string[];
+    /** What the checks changed beyond the ops. Added in place in v1, optional. */
+    changes?: CheckNote[];
+    /** The verdict of `check: "full"`. Added in place in v1, optional. */
+    checks?: AfterWriteChecks;
     /**
      * Set when a run wrote nothing (a MISS, a refusal, a spec error): the input to fix for the next call. Input from
      * stdin is saved 1:1 in the session scratch folder; input from a file is that file. `next` is the command to run.
      */
-    retry?: { file: string; door: "spec" | "edits" | "rename-module"; next: string };
+    retry?: { file: string; door: "spec" | "edits" | "rename-module" | "resolve"; next: string };
+    /** Of a run that answered merge conflicts: the lines of a side that no answer kept, and the ids still open. */
+    conflicts?: { lost: { id: string; side: "ours" | "theirs"; lines: string[] }[]; open: string[] };
     /**
      * The thrown message: a refusal before any report exists (code 2), or the reason beside a report
      * run() threw (a stale prose mention after a green sweep, exit 3, has no other trace here).

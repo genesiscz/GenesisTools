@@ -1,0 +1,178 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { FableReplaceError } from "../internal";
+import { run } from "../sweep-many-files";
+import type { FileEdit, RunReport } from "../types";
+
+// The checks as run() uses them: what they add lands with the ops, a broken data file stops the batch, and nothing
+// runs for a batch that writes nothing. Each check has its own tests beside it.
+
+let base = "";
+let dir = "";
+let count = 0;
+let home: string | undefined;
+
+const put = (rel: string, content: string): void => {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+};
+
+const read = (rel: string): string => fs.readFileSync(path.join(dir, rel), "utf8");
+
+const sweep = (edits: FileEdit[], options: Partial<Parameters<typeof run>[0]> = {}): Promise<RunReport> =>
+    run({ edits, cwd: dir, check: "fast", ...options });
+
+const refusedReport = async (
+    edits: FileEdit[],
+    options: Partial<Parameters<typeof run>[0]> = {}
+): Promise<RunReport> => {
+    const err: unknown = await sweep(edits, options).catch((thrown: unknown) => thrown);
+    if (err instanceof FableReplaceError && err.report !== undefined) {
+        return err.report;
+    }
+
+    throw new Error(`the run did not fail with a report: ${String(err)}`);
+};
+
+beforeAll(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "fr checks ů-"));
+    home = process.env.FABLE_REPLACE_HOME;
+    process.env.FABLE_REPLACE_HOME = path.join(base, "home");
+});
+
+beforeEach(() => {
+    count += 1;
+    dir = path.join(base, `case ${count}`);
+    fs.mkdirSync(dir, { recursive: true });
+});
+
+afterAll(() => {
+    if (home === undefined) {
+        delete process.env.FABLE_REPLACE_HOME;
+    } else {
+        process.env.FABLE_REPLACE_HOME = home;
+    }
+
+    fs.rmSync(base, { recursive: true, force: true });
+});
+
+describe("check: fast", () => {
+    const USE = 'import { one } from "./numbers";\n\nexport const keep = 0;\nexport const sum = one;\n';
+
+    test("the import line of a new name lands with the edit, and the changed lines name it", async () => {
+        put("numbers.ts", "export const one = 1;\nexport const two = 2;\n");
+        put("use.ts", USE);
+        const report = await sweep([{ file: "use.ts", ops: [{ find: "sum = one;", replace: "sum = one + two;" }] }]);
+
+        expect(read("use.ts")).toBe(
+            'import { one, two } from "./numbers";\n\nexport const keep = 0;\nexport const sum = one + two;\n'
+        );
+        expect(report.changes?.map(({ file }) => file)).toEqual(["use.ts"]);
+        expect(report.files[0].changedLines).toBe("1,4");
+        expect(report.files[0].diffStat).toEqual({ added: 2, removed: 2 });
+    });
+
+    test("without check, only the ops land", async () => {
+        put("numbers.ts", "export const one = 1;\nexport const two = 2;\n");
+        put("use.ts", USE);
+        const report = await sweep([{ file: "use.ts", ops: [{ find: "sum = one;", replace: "sum = one + two;" }] }], {
+            check: undefined,
+        });
+
+        expect(read("use.ts")).toBe(
+            'import { one } from "./numbers";\n\nexport const keep = 0;\nexport const sum = one + two;\n'
+        );
+        expect(report.changes).toEqual([]);
+    });
+
+    test("a dry run tells the same change and writes nothing", async () => {
+        put("numbers.ts", "export const one = 1;\nexport const two = 2;\n");
+        put("use.ts", USE);
+        const report = await sweep([{ file: "use.ts", ops: [{ find: "sum = one;", replace: "sum = one + two;" }] }], {
+            dryRun: true,
+        });
+
+        expect(report.changes).toHaveLength(1);
+        expect(report.files[0].changedLines).toBe("1,4");
+        expect(read("use.ts")).toBe(USE);
+    });
+
+    test("a JSON file the ops broke stops the whole batch", async () => {
+        put("data.json", '{\n    "a": 1\n}\n');
+        put("other.txt", "old\n");
+        const report = await refusedReport([
+            { file: "other.txt", ops: [{ find: "old", replace: "new" }] },
+            { file: "data.json", ops: [{ find: '"a": 1', replace: '"a": 1 "b": 2' }] },
+        ]);
+
+        expect(report.written).toEqual([]);
+        expect(report.files[1].postConditionFailures[0]).toContain("does not parse after it");
+        expect(read("other.txt")).toBe("old\n");
+        expect(read("data.json")).toBe('{\n    "a": 1\n}\n');
+    });
+
+    test("a data file that was broken before stays editable", async () => {
+        put("data.json", '{ "a": 1, }}\n');
+        const report = await sweep([{ file: "data.json", ops: [{ find: '"a": 1', replace: '"a": 2' }] }]);
+        expect(report.ok).toBe(true);
+        expect(read("data.json")).toBe('{ "a": 2, }}\n');
+    });
+
+    test("a leftover on a changed line is a warning with its line", async () => {
+        put("a.test.ts", 'test("one", () => {});\n');
+        const report = await sweep([{ file: "a.test.ts", ops: [{ find: "test(", replace: "test.only(" }] }]);
+        expect(report.ok).toBe(true);
+        expect(report.warnings?.join()).toContain("a.test.ts:1");
+    });
+
+    test("a renamed file is checked under its new name", async () => {
+        put("numbers.ts", "export const one = 1;\nexport const two = 2;\n");
+        put("use.ts", USE);
+        const report = await sweep([
+            {
+                file: "use.ts",
+                renameTo: "lib/use.ts",
+                ops: [
+                    { find: "./numbers", replace: "../numbers" },
+                    { find: "sum = one;", replace: "sum = one + two;" },
+                ],
+            },
+        ]);
+        expect(report.warnings).toEqual([]);
+        expect(read("lib/use.ts")).toBe(
+            'import { one, two } from "../numbers";\n\nexport const keep = 0;\nexport const sum = one + two;\n'
+        );
+    });
+});
+
+describe("one op", () => {
+    test("atLine changes the occurrence on that line only, and a wrong line names the right ones", async () => {
+        put("a.txt", "x\ny\nx\n");
+        await sweep([{ file: "a.txt", ops: [{ find: "x", replace: "z", atLine: 3 }] }]);
+        expect(read("a.txt")).toBe("x\ny\nz\n");
+
+        put("a.txt", "x\ny\nx\n");
+        const report = await refusedReport([{ file: "a.txt", ops: [{ find: "x", replace: "z", atLine: 2 }] }]);
+        expect(report.files[0].ops[0].reason).toContain("no occurrence starts at line 2; found 2 at line(s) 1, 3");
+        expect(read("a.txt")).toBe("x\ny\nx\n");
+    });
+
+    test("an op that equals its text is named and stops nothing", async () => {
+        put("a.txt", "one\ntwo\n");
+        const report = await sweep([
+            {
+                file: "a.txt",
+                ops: [
+                    { find: "one", replace: "one" },
+                    { find: "two", replace: "2" },
+                ],
+            },
+        ]);
+        expect(report.missCount).toBe(0);
+        expect(report.warnings?.[0]).toContain("this op changed nothing");
+        expect(read("a.txt")).toBe("one\n2\n");
+    });
+});

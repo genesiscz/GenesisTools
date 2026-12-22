@@ -1,0 +1,123 @@
+/**
+ * The checks of one run, in the order that makes each one see what the next one needs: the data syntax of what the ops
+ * wrote, then the import lines the new text needs, then the format, and last the leftovers on the lines that will land.
+ * A check that breaks never stops the run and never reads as a clean one: it becomes a warning that names it.
+ */
+
+import * as path from "node:path";
+import { findAccidents } from "./accidents";
+import { dataSyntaxError } from "./data-syntax";
+import { formatFiles } from "./format";
+import { fixImports } from "./imports";
+import { runLinkedTests } from "./linked-tests";
+import { checkTypes, realPath } from "./type-errors";
+import type {
+    AfterWriteInput,
+    CheckInput,
+    CheckNote,
+    PlannedFile,
+    TestCheckResult,
+    TypeCheckResult,
+    TypeProblem,
+} from "./types";
+
+/** `fast` runs before the write only; `full` adds the type check and the linked tests after it. */
+export type CheckLevel = "none" | "fast" | "full";
+
+export interface PrewriteChecks {
+    /** New content by absolute path, only for a file that a check changed. */
+    contents: Map<string, string>;
+    changes: CheckNote[];
+    warnings: CheckNote[];
+    /** A data file that parsed before the ops and does not parse after them: the run must not write. */
+    refusals: CheckNote[];
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Why a data file may not be written, or null. A file that was already broken is not this run's fault. */
+const brokenData = (planned: PlannedFile): string | null => {
+    const after = dataSyntaxError(planned.abs, planned.after);
+    if (after === null || (planned.before !== null && dataSyntaxError(planned.abs, planned.before) !== null)) {
+        return null;
+    }
+
+    return planned.before === null
+        ? `the created content does not parse: ${after}`
+        : `it parsed before this run and does not parse after it: ${after}`;
+};
+
+export const prewriteChecks = async (input: CheckInput): Promise<PrewriteChecks> => {
+    const result: PrewriteChecks = { contents: new Map(), changes: [], warnings: [], refusals: [] };
+    let files = input.files;
+    const unchecked = (what: string, err: unknown): void => {
+        result.warnings.push({ file: files[0]?.file ?? input.cwd, text: `${what} not checked: ${errorText(err)}` });
+    };
+
+    for (const planned of files) {
+        try {
+            const reason = brokenData(planned);
+            if (reason !== null) {
+                result.refusals.push({ file: planned.file, text: reason });
+            }
+        } catch (err) {
+            unchecked("data syntax", err);
+        }
+    }
+
+    if (result.refusals.length > 0) {
+        return result;
+    }
+
+    for (const { what, check } of [
+        { what: "imports", check: fixImports },
+        { what: "format", check: formatFiles },
+    ]) {
+        try {
+            const outcome = await check({ cwd: input.cwd, files });
+            result.changes.push(...outcome.changes);
+            result.warnings.push(...outcome.warnings);
+            for (const [abs, content] of outcome.contents) {
+                result.contents.set(abs, content);
+            }
+
+            files = files.map((planned) => ({ ...planned, after: outcome.contents.get(planned.abs) ?? planned.after }));
+        } catch (err) {
+            unchecked(what, err);
+        }
+    }
+
+    try {
+        result.warnings.push(...findAccidents({ cwd: input.cwd, files }));
+    } catch (err) {
+        unchecked("leftovers", err);
+    }
+
+    return result;
+};
+
+export interface AfterWriteChecks {
+    types: TypeCheckResult;
+    tests: TestCheckResult;
+    /**
+     * The type errors this run answers for: every added one, and on the first check of a tsconfig, where nothing tells
+     * an old error from a new one, only those in a file the run wrote.
+     */
+    typeErrors: TypeProblem[];
+    /** True when one of the two found a defect. A check without a verdict is none, and its `unknown` says so. */
+    failed: boolean;
+}
+
+export const afterWriteChecks = async (input: AfterWriteInput): Promise<AfterWriteChecks> => {
+    const types = await checkTypes(input).catch(
+        (err): TypeCheckResult => ({ ran: [], added: [], known: 0, unknown: errorText(err) })
+    );
+    const tests = await runLinkedTests(input).catch(
+        (err): TestCheckResult => ({ files: [], failed: [], unknown: errorText(err) })
+    );
+    const written = new Set(input.written.map(realPath));
+    const typeErrors = types.first
+        ? types.added.filter((problem) => written.has(realPath(path.resolve(input.cwd, problem.file))))
+        : types.added;
+    return { types, tests, typeErrors, failed: typeErrors.length > 0 || tests.failed.length > 0 };
+};

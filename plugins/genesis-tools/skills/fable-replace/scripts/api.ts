@@ -10,6 +10,9 @@ import * as path from "node:path";
 
 const MODULES = [
     "types.ts",
+    "answer.ts",
+    "temporary.ts",
+    "conflicts.ts",
     "move-blocks.ts",
     "spec.ts",
     "report-json.ts",

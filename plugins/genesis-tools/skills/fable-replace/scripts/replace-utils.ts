@@ -23,8 +23,15 @@
  *                          returns the files that name a symbol as one report.
  *   rename-module.ts       renameModuleSymbol: a symbol, its module file and every
  *                          import of it as one set of edits (git mv, full diffs).
- *   report-json.ts         the JSON doors: editsFromJson (FileEdit[] from data)
- *                          and reportToJson (one RunReportJson for a caller).
+ *   report-json.ts         the JSON doors: editsFromJson (FileEdit[] from data, the
+ *                          short form of request.ts included) and reportToJson
+ *                          (one RunReportJson for a caller).
+ *   answer.ts              shortAnswer: a run report as the few lines a caller needs.
+ *   checks/                what `check` runs: import lines, format, data syntax and
+ *                          leftovers before the write; types and tests after it.
+ *   temporary.ts           runTemporarily (edit, run, put back) and prove (a test
+ *                          fails without the change and passes with it).
+ *   conflicts.ts           listConflicts and resolveConflicts for an open merge.
  *   internal.ts            private helpers. Nothing to see.
  *
  * Design contract (the reason this exists instead of sed):
@@ -42,6 +49,8 @@
  * Runtime: bun (TypeScript directly). No dependencies outside node builtins.
  */
 
+export type { ShortAnswer } from "./answer";
+export { shortAnswer, undoId } from "./answer";
 export type { ScratchContext } from "./backup-and-rollback";
 export {
     backupDirInUse,
@@ -58,7 +67,11 @@ export {
     sessionScratchRoot,
     writeBackup,
 } from "./backup-and-rollback";
+export type { AfterWriteChecks, CheckLevel } from "./checks/run-checks";
+export type { CheckNote } from "./checks/types";
 export { applyDeleteLines, applyDropComments, deleteLines, dropComments, removeSpans, scanComments } from "./comments";
+export type { Conflict, ConflictChoice, ConflictList } from "./conflicts";
+export { listConflicts, resolveConflicts } from "./conflicts";
 export { all, applyOps, drop, dropJsdocStarting, fuzzyWhitespaceRegex, maybe, nearestHint } from "./edit-one-file";
 export { changedOnDisk, countOccurrences, FableReplaceError, nthIndexOf } from "./internal";
 export type { ExpandMovesOptions, LocatedBlock, MoveAnchor, MoveSpec } from "./move-blocks";
@@ -87,6 +100,8 @@ export {
     run,
     simpleDiff,
 } from "./sweep-many-files";
+export type { BlockedFile, ProofResult, TemporaryResult } from "./temporary";
+export { prove, restorePending, runTemporarily } from "./temporary";
 export * from "./types";
 export type { RunVerifyControlParams, VerifyControlRun } from "./verify-command";
 export {

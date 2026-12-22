@@ -2750,6 +2750,7 @@ check(
             fs.copyFileSync(path.join(here, name), path.join(spaced, name));
         }
     }
+    fs.cpSync(path.join(here, "checks"), path.join(spaced, "checks"), { recursive: true });
     for (const shared of ["hooks", "lib"]) {
         fs.symlinkSync(path.resolve(here, "..", "..", "..", shared), path.join(spacedPlugin, shared));
     }

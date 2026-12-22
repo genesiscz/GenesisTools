@@ -268,6 +268,7 @@ interface ConfigCheck {
     ran: string;
     added: TypeProblem[];
     known: number;
+    first?: true;
     unknown?: string;
 }
 
@@ -376,6 +377,7 @@ const checkConfig = async ({
         ran: notes.length === 0 ? ran : `${ran} (${notes.join("; ")})`,
         added,
         known: earlier !== null && typeof earlier !== "string" ? earlier.errors.length : 0,
+        ...(earlier === null || typeof earlier === "string" ? { first: true as const } : {}),
     };
 };
 
@@ -418,6 +420,10 @@ export const checkTypes = async ({
 
         result.added.push(...check.added);
         result.known += check.known;
+        if (check.first) {
+            result.first = true;
+        }
+
         if (check.unknown !== undefined) {
             unknown.push(check.unknown);
         }

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { shortAnswer } from "./answer";
 import { FableReplaceError } from "./internal";
 import { editsFromJson, reportToJson } from "./report-json";
-import type { FileEdit, RunReport } from "./types";
+import type { FileEdit, RunReport, RunReportJson } from "./types";
 
 // The JSON doors are a contract for code mode, the CLI's --edits and the MCP tool. These tests pin the round trip of
 // every RegExp-bearing op, the refusal of a bad or unknown field by its path, and the report shape a caller parses.
@@ -82,8 +83,8 @@ describe("editsFromJson", () => {
 
     test("a bad op field names the op's path", () => {
         const fine = { file: "a", ops: [{ find: "x", replace: "y" }] };
-        const regexAsText = refusal([fine, fine, { file: "c", ops: [{ kind: "regex", find: "x", replace: "y" }] }]);
-        expect(regexAsText.message).toContain("[2].ops[0].find");
+        const badPattern = refusal([fine, fine, { file: "c", ops: [{ kind: "regex", find: "(", replace: "y" }] }]);
+        expect(badPattern.message).toContain("[2].ops[0].find is not a valid regex");
         expect(
             refusal([{ file: "a", ops: [{ kind: "regex", find: { source: "(" }, replace: "" }] }]).message
         ).toContain("[0].ops[0].find is not a valid regex");
@@ -94,7 +95,7 @@ describe("editsFromJson", () => {
         expect(refusal([{ file: "a", ops: [{ find: "x", replace: "y", cuont: 2 }] }]).message).toContain(
             "[0].ops[0].cuont"
         );
-        expect(refusal({ file: "a" }).message).toContain("array");
+        expect(refusal("a").message).toContain("array");
     });
 });
 
@@ -209,5 +210,149 @@ describe("reportToJson", () => {
         expect("error" in json).toBe(false);
         expect("verify" in json).toBe(false);
         expect(json.backupDir).toBe("/tmp/backup");
+    });
+});
+
+describe("the short form of an edit", () => {
+    const cases: [string, unknown, unknown][] = [
+        ["one literal", { file: "a", find: "x", replace: "y" }, { find: "x", replace: "y" }],
+        ["every match", { file: "a", find: "x", replace: "y", all: true }, { find: "x", replace: "y", count: "all" }],
+        ["expect is count", { file: "a", find: "x", replace: "y", expect: 3 }, { find: "x", replace: "y", count: 3 }],
+        ["one of several", { file: "a", find: "x", replace: "y", at: 12 }, { find: "x", replace: "y", atLine: 12 }],
+        [
+            "a regex by its shape",
+            { file: "a", find: { source: "x+", flags: "gi" }, replace: "y", count: 2 },
+            { kind: "regex", find: /x+/gi, replace: "y", expect: 2 },
+        ],
+        [
+            "a regex as text",
+            { file: "a", kind: "regex", find: "x+", flags: "g", replace: "y", all: true },
+            { kind: "regex", find: /x+/g, replace: "y" },
+        ],
+        [
+            "whole lines after an anchor",
+            { file: "a", insertAfter: "// here", text: "one\n" },
+            { kind: "insertLinesAfter", anchor: "// here", text: "one\n" },
+        ],
+        [
+            "whole lines before an anchor",
+            { file: "a", insertBefore: "// here", text: "one\n" },
+            { kind: "insertLinesBefore", anchor: "// here", text: "one\n" },
+        ],
+        ["the end of a file", { file: "a", append: "last\n" }, { kind: "append", text: "last\n" }],
+    ];
+
+    test.each(cases)("%s", (_name, item, op) => {
+        const [edit] = editsFromJson(item);
+        expect(edit).toEqual({ file: "a", ops: [op] } as FileEdit);
+        // The same op inside ops, without its file.
+        const { file: _file, ...inner } = item as Record<string, unknown>;
+        expect(editsFromJson([{ file: "a", ops: [inner] }])).toEqual([edit]);
+    });
+
+    test("the keys of the file stay beside the op", () => {
+        expect(editsFromJson({ file: "a", find: "x", replace: "y", renameTo: "b", absentAfter: ["x"] })).toEqual([
+            { file: "a", renameTo: "b", absentAfter: ["x"], ops: [{ find: "x", replace: "y" }] },
+        ]);
+    });
+
+    test("two meanings in one op are refused, never guessed", () => {
+        const refused: [unknown, string][] = [
+            [{ file: "a", find: "x", replace: "y", insertAfter: "z" }, "[0] mixes insertAfter"],
+            [{ file: "a", insertAfter: "x", insertBefore: "z", text: "t" }, "[0] mixes insertBefore"],
+            [{ file: "a", append: "x", find: "x", replace: "" }, "[0] mixes append"],
+            [{ file: "a", find: "x", replace: "y", count: 2, expect: 3 }, "both count (2) and expect (3)"],
+            [{ file: "a", find: "x", replace: "y", ops: [] }, "has ops and also find, replace"],
+            [{ file: "a", find: "x", replace: "y", count: 2, at: 4 }, "cannot stand beside count"],
+        ];
+        for (const [value, message] of refused) {
+            expect(refusal(value).message).toContain(message);
+        }
+    });
+
+    test("a key of another editor is refused with the key that is meant", () => {
+        const meant: [string, string][] = [
+            ["old_string", "find"],
+            ["new", "replace"],
+            ["path", "file"],
+            ["op", "ops"],
+        ];
+        for (const [wrong, right] of meant) {
+            const { message } = refusal({ file: "a", find: "x", replace: "y", [wrong]: "z" });
+            expect(message).toContain(`[0].${wrong}`);
+            expect(message).toContain(`did you mean "${right}"`);
+        }
+    });
+});
+
+describe("shortAnswer", () => {
+    const op = { desc: '"const a"', expected: 1, lines: [12], found: 1 };
+    const landed: RunReportJson = {
+        v: 1,
+        ok: true,
+        exitCode: 0,
+        dryRun: false,
+        missCount: 0,
+        written: ["src/utils/some/deep/folder/a.ts"],
+        backupDir: "/tmp/cc/Project/0b5c/fable-replace/cli-61234-AbCdEf",
+        files: [
+            {
+                file: "src/utils/some/deep/folder/a.ts",
+                action: "edited",
+                sha256Before: "0".repeat(64),
+                diffStat: { added: 6, removed: 2 },
+                changedLines: "12,40-44",
+                ops: [{ ...op, status: "OK" }],
+                postConditionFailures: [],
+            },
+        ],
+    };
+
+    test("one edit that landed is under 300 characters and names the lines and the undo id", () => {
+        const answer = shortAnswer(landed);
+        expect(answer).toEqual({
+            v: 1,
+            ok: true,
+            wrote: ["src/utils/some/deep/folder/a.ts:12,40-44 +6 -2"],
+            undo: "cli-61234-AbCdEf",
+        });
+        expect(JSON.stringify(answer).length).toBeLessThan(300);
+    });
+
+    test("a miss names the file, the op and the reason, and where the saved input is", () => {
+        const answer = shortAnswer({
+            ...landed,
+            ok: false,
+            exitCode: 1,
+            missCount: 1,
+            written: [],
+            backupDir: undefined,
+            files: [{ ...landed.files[0], ops: [{ ...op, status: "MISS", reason: "needle not found" }] }],
+            retry: { file: "/tmp/edits.json", door: "edits", next: "bun cli.ts" },
+            error: "fable-replace: 1 MISS(es) — nothing written",
+        });
+        expect(answer).toEqual({
+            v: 1,
+            ok: false,
+            exitCode: 1,
+            missed: ['src/utils/some/deep/folder/a.ts: "const a": needle not found'],
+            retry: "/tmp/edits.json",
+        });
+    });
+
+    test("a check without a verdict reads as unknown, never as clean", () => {
+        const tests = { files: [], failed: [], unknown: "timed out" };
+        const types = { ran: [], added: [], known: 0, unknown: "no tsconfig.json above a.ts" };
+        const answer = shortAnswer({ ...landed, checks: { types, tests, typeErrors: [], failed: false } });
+        expect(answer.types).toBe("unknown: no tsconfig.json above a.ts");
+        expect(answer.tests).toBe("unknown: timed out");
+    });
+
+    test("a long sweep is cut with its count, so no file is missing without a word", () => {
+        const names = Array.from({ length: 60 }, (_, index) => `f${index}.ts`);
+        const files = names.map((file) => ({ ...landed.files[0], file }));
+        const { wrote } = shortAnswer({ ...landed, written: names, files });
+        expect(wrote).toHaveLength(41);
+        expect(wrote?.at(-1)).toBe("and 20 more");
     });
 });

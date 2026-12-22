@@ -343,19 +343,26 @@ const repositoryOf = (dir: string): string | null => {
     }
 };
 
-const neighbours = (tools: Tools, dir: string): string[] => {
+/** Without a repository to search: the files of the folder, and `near`, the modules the asking files import. */
+const neighbours = (tools: Tools, dir: string, near: string[] = []): string[] => {
     const onDisk = existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [];
     const planned = [...tools.planned.keys()].filter((abs) => dirname(abs) === dir);
-    return [...new Set([...onDisk, ...planned])].filter((abs) => CODE_FILE.test(abs));
+    return [...new Set([...onDisk, ...planned, ...near])].filter((abs) => CODE_FILE.test(abs));
 };
 
 /** The files that can know one of `names`, or the reason why the repository could not be searched. */
 const searchFiles = (
     tools: Tools,
-    { root, dir, asked, names }: { root: string | null; dir: string; asked: string; names: string[] }
+    {
+        root,
+        dir,
+        asked,
+        names,
+        near,
+    }: { root: string | null; dir: string; asked: string; names: string[]; near: string[] }
 ): string[] | { failed: string } => {
     if (root === null) {
-        return neighbours(tools, dir);
+        return neighbours(tools, dir, near);
     }
 
     const result = spawnSync(
@@ -382,7 +389,7 @@ const searchFiles = (
     );
     if (result.error !== undefined && "code" in result.error && result.error.code === "ENOENT") {
         tools.warnings.push({ file: asked, text: "git was not found: only the same folder was searched for imports" });
-        return neighbours(tools, dir);
+        return neighbours(tools, dir, near);
     }
 
     // 1 is "no line matched".
@@ -1063,7 +1070,10 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
     }
 
     // One search per repository for all the names together.
-    const places = new Map<string, { root: string | null; dir: string; asked: string; names: Set<string> }>();
+    const places = new Map<
+        string,
+        { root: string | null; dir: string; asked: string; names: Set<string>; near: string[] }
+    >();
     const placeOf = (analysis: Analysis): { root: string | null; dir: string; key: string } => {
         const dir = dirname(analysis.file.abs);
         const root = repositoryOf(dir);
@@ -1075,17 +1085,26 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
         }
 
         const { root, dir, key } = placeOf(analysis);
-        const place = places.get(key) ?? { root, dir, asked: analysis.file.file, names: new Set<string>() };
+        const place = places.get(key) ?? { root, dir, asked: analysis.file.file, names: new Set<string>(), near: [] };
         for (const { name } of analysis.missing) {
             place.names.add(name);
         }
+
+        place.near.push(
+            ...analysis.statements.flatMap(({ specifier }) => moduleOf(tools, analysis.file.abs, specifier)?.abs ?? [])
+        );
 
         places.set(key, place);
     }
 
     type Known =
         | { failed: string }
-        | { importers: Map<string, (Source & { from: string })[]>; exporters: Map<string, Source[]> };
+        | {
+              /** The files that name one of the names, or null when only a folder was searched. */
+              files: string[] | null;
+              importers: Map<string, (Source & { from: string })[]>;
+              exporters: Map<string, Source[]>;
+          };
     const knowledge = new Map(
         [...places].map(([key, place]): [string, Known] => {
             const names = [...place.names];
@@ -1096,7 +1115,8 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
 
             const importers = importersOf(tools, files, names);
             const unimported = names.filter((name) => !importers.has(name));
-            return [key, { importers, exporters: exportersOf(tools, files, unimported) }];
+            const exporters = exportersOf(tools, files, unimported);
+            return [key, { files: place.root === null ? null : files, importers, exporters }];
         })
     );
 
@@ -1121,6 +1141,18 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
                 );
                 if (addition !== null) {
                     additions.push(addition);
+                } else if (
+                    known.files !== null &&
+                    !known.files.some(
+                        (abs) => abs !== analysis.file.abs && readSource(tools, abs)?.includes(missing.name) === true
+                    )
+                ) {
+                    // A name that another file has can be an ambient one, so only a name nobody has is told.
+                    result.warnings.push({
+                        file: analysis.file.file,
+                        line: missing.line,
+                        text: `${missing.name} is not declared or imported, and no other file of the repository has it`,
+                    });
                 }
             }
         }

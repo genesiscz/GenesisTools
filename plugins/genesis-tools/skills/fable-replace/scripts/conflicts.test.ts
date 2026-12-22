@@ -356,6 +356,16 @@ describe("the working file decides what is open", () => {
 describe("resolving", () => {
     const one = (ours = OURS, theirs = THEIRS): Repo => merged({ "a.ts": BASE }, { "a.ts": ours }, { "a.ts": theirs });
 
+    test("a choice that leaves code that does not parse is refused, although the file with markers never parsed", async () => {
+        const r = one();
+        const before = r.read("a.ts");
+        const [c] = listConflicts({ cwd: r.dir }).conflicts;
+        const { edits } = resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours-then-theirs" } });
+        const refused = await run({ edits, cwd: r.dir }).catch((err) => err);
+        expect(refused.report.files[0].postConditionFailures[0]).toContain("already been declared");
+        expect(r.read("a.ts")).toBe(before);
+    });
+
     test("each choice writes exactly its lines, and nothing is staged", async () => {
         const wanted: [Parameters<typeof resolveConflicts>[0]["resolve"][string], string][] = [
             ["ours", OURS],
@@ -366,12 +376,12 @@ describe("resolving", () => {
             [{ text: "" }, lines("const a = 1;", "const c = 3;")],
         ];
         for (const [choice, expected] of wanted) {
-            const r = one();
+            const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
             const [c] = listConflicts({ cwd: r.dir }).conflicts;
             const plan = resolveConflicts({ cwd: r.dir, resolve: { [c.id]: choice } });
             expect(plan.open).toEqual([]);
             await write(r.dir, plan.edits);
-            expect(r.read("a.ts")).toBe(expected);
+            expect(r.read("a.txt")).toBe(expected);
             expect(r.git("diff", "--name-only", "--diff-filter=U", "--exit-code")).not.toBe(0);
         }
     });
