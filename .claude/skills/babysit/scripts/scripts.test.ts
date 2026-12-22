@@ -2,12 +2,14 @@ import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { REPLY_SEVERITIES } from "@app/github/lib/round/reply-file";
 import type { execTool } from "@genesiscz/utils/cli";
 import { toolsEntrypoint } from "@genesiscz/utils/cli/tools";
 import { env } from "@genesiscz/utils/env";
 import { waitForPath } from "@genesiscz/utils/fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { declaredReviewClass } from "@genesiscz/utils/review-text/declared-class";
 import { pendingAsideDirs, type RmRequest, saveRmRequest } from "@genesiscz/utils/rm";
 import { chainSegments, listPending, type RunEntry, ritualCommand, watchApprovals } from "./approve-codex";
 import { auditPr } from "./audit-reviews";
@@ -4703,6 +4705,20 @@ describe("round 32 policy and landing routing", () => {
         expect(shouldFixFinding(roundPolicy({ round: 32, changedFiles: 120, dedicatedReview: true }), "Low")).toBe(
             true
         );
+
+        // Critical, Major and High are one level under three names, in every rule that reads a severity.
+        for (const label of ["Critical", "Major", "High"]) {
+            const header = `_⚠️ Potential issue_ | _🟠 ${label}_`;
+            expect([label, declaredReviewClass(header)?.severity]).toEqual([label, "high"]);
+            expect([label, blockingLabel(header)]).toEqual([label, "high"]);
+            expect([label, blockingLabel(`**${label}:** the lock is never freed`)]).toEqual([
+                label,
+                label.toLowerCase(),
+            ]);
+            expect([label, shouldFixFinding(late, label)]).toEqual([label, true]);
+            expect([label, REPLY_SEVERITIES.some((entry) => entry === label.toLowerCase())]).toEqual([label, true]);
+        }
+
         expect(roundPolicy({ round: 3, changedFiles: 100 }).fixAll).toBe(false);
         // One rule for every size since 2026-10-18: a PR over 100 files no longer gets a third fix-everything round.
         expect(roundPolicy({ round: 3, changedFiles: 101 }).fixAll).toBe(false);

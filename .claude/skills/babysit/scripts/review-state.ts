@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { declaredReviewClass } from "@app/github/lib/review-threads";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { HIGH_SEVERITY_LABELS } from "@genesiscz/utils/review-text/declared-class";
 
 export type Gh = (args: string[]) => Promise<string>;
 
@@ -623,8 +624,12 @@ export function settled(reviewers: readonly Reviewer[]): boolean {
 }
 
 const FINDING_START = /^(?:\s|<[^>]*>|[*_>#]|\p{Extended_Pictographic}|\u{FE0F})*/u;
-const BLOCKING_WORD = /^(critical|blocker|high|major|security|p0|p1)\s*(?:<|\*|_|:|\||·|\)|\]|$)/i;
-const BLOCKING_BADGE = /!\[(p0|p1|critical|high|major|security)\b[^\]]*\]/i;
+const BLOCKING = [...HIGH_SEVERITY_LABELS, "security"];
+const BLOCKING_WORD = new RegExp(
+    String.raw`^(${[...BLOCKING, "blocker", "p0", "p1"].join("|")})\s*(?:<|\*|_|:|\||·|\)|\]|$)`,
+    "i"
+);
+const BLOCKING_BADGE = new RegExp(String.raw`!\[(${[...BLOCKING, "p0", "p1"].join("|")})\b[^\]]*\]`, "i");
 const CONVENTIONAL = /^[a-z]+\s*\(([^)]*)\)\s*:/i;
 
 /**
@@ -644,7 +649,7 @@ export function blockingLabel(body: string): string | null {
     const label = BLOCKING_BADGE.exec(line)?.[1] ?? BLOCKING_WORD.exec(text)?.[1];
     const listed = CONVENTIONAL.exec(text)?.[1].split(/[,\s]+/) ?? [];
     return (
-        (label ?? listed.find((entry) => /^(critical|blocking|high|major|security)$/i.test(entry)))?.toLowerCase() ??
+        (label ?? listed.find((entry) => [...BLOCKING, "blocking"].includes(entry.toLowerCase())))?.toLowerCase() ??
         null
     );
 }

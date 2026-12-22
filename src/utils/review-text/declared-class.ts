@@ -8,9 +8,9 @@ export interface ReviewCommentClass {
 }
 
 /**
- * Severity labels that reviewers declare, mapped to the three-level scale. CodeRabbit has no High: its Major sits above
- * Minor and is fixed together with Critical and High (babysit `scripts/policy.ts`), and its colours match eve's
- * (🟠 Major = 🟠 High, 🟡 Minor = 🟡 Medium, 🔵 Trivial = 🔵 Low).
+ * Severity labels that reviewers declare, mapped to the three-level scale. Critical, Major and High are three names of
+ * one level: every rule about one of them is about all three. This table is the only place that says so. The colours
+ * match too (🟠 Major = 🟠 High, 🟡 Minor = 🟡 Medium, 🔵 Trivial = 🔵 Low).
  */
 const DECLARED_SEVERITY = new Map<string, ReviewSeverity>([
     ["critical", "high"],
@@ -22,6 +22,11 @@ const DECLARED_SEVERITY = new Map<string, ReviewSeverity>([
     ["trivial", "low"],
     ["info", "low"],
 ]);
+
+/** The words for the top level: "critical", "high" and "major". */
+export const HIGH_SEVERITY_LABELS: readonly string[] = [...DECLARED_SEVERITY].flatMap(([label, severity]) =>
+    severity === "high" ? [label] : []
+);
 
 /** True for a word reviewers use as a severity, such as "major". */
 export function isSeverityLabel(word: string): boolean {
