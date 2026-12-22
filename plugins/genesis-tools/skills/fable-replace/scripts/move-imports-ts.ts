@@ -426,9 +426,10 @@ const classRunsAtLoad = (statement: string): boolean => {
  * `export default make()`, a top-level `await`, and a variable whose initializer calls something
  * (`export const installed = registry.set("ready", true);`); a literal or a function written inline does not. A
  * statement starts at depth 0, at column 0 or after a line that ended one (`;` or `}`), so an indented `.chain()`
- * belongs to the statement above it. Comments and literals are masked first.
+ * belongs to the statement above it. Comments and literals are masked first. `initializers: false` leaves out what a
+ * declaration runs to build its own value. `if (import.meta.main)` never runs for an importer.
  */
-export const runsAtLoadText = (text: string): boolean => {
+export const runsAtLoadText = (text: string, { initializers = true }: { initializers?: boolean } = {}): boolean => {
     const masked = maskNonCode(text);
     const body = blankStatements(masked, parseImports(text, masked));
     const statements: string[][] = [];
@@ -459,11 +460,16 @@ export const runsAtLoadText = (text: string): boolean => {
 
     return statements.some((lines) => {
         const code = lines[0].trim();
+        if (/^if\s*\(\s*import\.meta\.main\s*\)/.test(code)) {
+            return false;
+        }
+
         return (
             !LOAD_FREE_LINE.test(code) ||
-            /\bawait\b/.test(code) ||
-            (VARIABLE.test(code) && initializerRuns(lines.join("\n"))) ||
-            ((VARIABLE.test(code) || CLASS_STATEMENT.test(code)) && classRunsAtLoad(lines.join("\n")))
+            (initializers &&
+                (/\bawait\b/.test(code) ||
+                    (VARIABLE.test(code) && initializerRuns(lines.join("\n"))) ||
+                    ((VARIABLE.test(code) || CLASS_STATEMENT.test(code)) && classRunsAtLoad(lines.join("\n")))))
         );
     });
 };

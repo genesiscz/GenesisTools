@@ -35,7 +35,8 @@ await replace({ file: "src/a.ts", find: "limit = 10", replace: "limit = 20" });
 // { v: 1, ok: true, wrote: ["src/a.ts:12 +1 -1"], undo: "cli-61234-AbCdEf" }
 ```
 
-- `find` must occur exactly once. More than one: `count: 3`, `all: true`, or `at: 12` (the one that starts on line 12).
+- `find` must occur exactly once. More than one: `count: 3`, `all: true`, or `at: 12` (the one that starts on line 12 of
+  the file as it was before the call).
 - `find: { source: "foo(\\d+)", flags: "g" }` is a regex; `replace` may use `$1` (`$$` is a literal dollar).
 - `{ file, insertAfter: "<text of a line>", text: "whole lines\n" }`, the same with `insertBefore`, and
   `{ file, append: "lines\n" }`. The anchor line stays; never repeat it in `text`.
@@ -43,7 +44,8 @@ await replace({ file: "src/a.ts", find: "limit = 10", replace: "limit = 20" });
 ## A batch
 
 `edits` is an array of such edits, or of `{ file, ops: [<edits without file>] }` when one file gets several. The batch is
-one transaction. Items of the same file are joined, and each op sees the text the op before it left.
+one transaction. Items of the same file are joined, and each op sees the text the op before it left. A `find` that was
+unique in the file still means that place when an op above it writes a copy of the text.
 
 - On the file item: `createWith: "<content>"` (a new file, never over an existing one), `delete: true`, `renameTo`,
   `expectAfter: ["text"]`, `absentAfter: ["text"]`, `absentInChange: ["text"]` (not in a line this run wrote).

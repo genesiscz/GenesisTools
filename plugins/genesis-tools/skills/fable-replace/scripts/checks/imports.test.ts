@@ -327,6 +327,18 @@ describe("removing an import", () => {
         expect(result.content).toBe('import "./boot";\nexport const x = 1;\n');
     });
 
+    test("removes the whole import of a module that only builds its own values", async () => {
+        const root = repo({
+            "log.ts":
+                'import { a } from "./boot";\nconst log = make(a);\nexport { log };\n\nif (import.meta.main) {\n    run();\n}\n',
+            "boot.ts": "console.log('booted');\nexport const a = 1;\n",
+            "u.ts": 'import { log } from "./log";\nexport const x = log;\n',
+        });
+        const result = await run(root, "u.ts", 'import { log } from "./log";\nexport const x = 1;\n');
+
+        expect(result.content).toBe("export const x = 1;\n");
+    });
+
     test("keeps an export-list use and a classic JSX React import", async () => {
         const root = repo({
             ...LIB,
@@ -484,6 +496,19 @@ describe("shapes that are easy to get wrong", () => {
         const result = await run(root, "b.tsx", "export const x = <span><Button /></span>;\n");
 
         expect(result.content).toBe('import { Button } from "./ui";\n\nexport const x = <span><Button /></span>;\n');
+    });
+
+    test("an element of the page is no use of a name that another word of the line spells", async () => {
+        const root = repo({
+            "kit.ts": "export const label = 1;\nexport const p = 2;\n",
+            "b.tsx": "export const x = 1;\n",
+        });
+        const after =
+            'export const x = (\n    <label aria-label="p">\n        <p className="p-4 label">\n            p label\n        </p>\n    </label>\n);\n';
+        const result = await run(root, "b.tsx", after);
+
+        expect(result.size).toBe(0);
+        expect(result.warnings).toEqual([]);
     });
 
     test("finds a name with a dollar sign", async () => {

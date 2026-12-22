@@ -23,8 +23,6 @@ import {
     occurrenceOffsets,
     opDesc,
     preview,
-    replaceAllLiteral,
-    replaceNLiteral,
 } from "./internal";
 import type {
     AppendOp,
@@ -43,13 +41,113 @@ import type {
     RegexOp,
     ReplaceBlockOp,
     RewriteOp,
+    Splice,
 } from "./types";
 
 /** What the ops before this one did to the buffer, so a MISS can tell "re-run" from "consumed". */
 interface BatchContext {
     original: string;
     producedBy?: { index: number; desc: string };
+    /** Null once an op changed the text without saying where. */
+    kept: Kept[] | null;
 }
+
+/** A stretch of the original file that no op has touched: `length` characters at `orig` that now stand at `cur`. */
+interface Kept {
+    cur: number;
+    orig: number;
+    length: number;
+}
+
+/** `kept` after the cuts of one op. Both lists ascend, so one pass does it: a sweep can cut at thousands of places. */
+const cutKept = (kept: Kept[], splices: Splice[]): Kept[] => {
+    const next: Kept[] = [];
+    const keep = (cur: number, orig: number, length: number): void => {
+        const last = next.at(-1);
+        if (last !== undefined && last.cur + last.length === cur && last.orig + last.length === orig) {
+            last.length += length;
+        } else if (length > 0) {
+            next.push({ cur, orig, length });
+        }
+    };
+    let shift = 0;
+    let index = 0;
+    for (const part of kept) {
+        const end = part.cur + part.length;
+        let from = part.cur;
+        while (index < splices.length && splices[index].at + splices[index].removed <= from) {
+            shift += splices[index].added - splices[index].removed;
+            index += 1;
+        }
+
+        while (index < splices.length && splices[index].at < end) {
+            const { at, removed, added } = splices[index];
+            if (at > from) {
+                keep(from + shift, part.orig + from - part.cur, at - from);
+            }
+
+            from = Math.min(at + removed, end);
+            if (at + removed >= end) {
+                // It can reach into the next stretch, so that one consumes it.
+                break;
+            }
+
+            shift += added - removed;
+            index += 1;
+        }
+
+        if (from < end) {
+            keep(from + shift, part.orig + from - part.cur, end - from);
+        }
+    }
+
+    return next;
+};
+
+/**
+ * The caller writes all ops of a file from the text it read, so a needle that is unique there means that place, also
+ * when an op above wrote a second copy. Answers the offsets that are the file's own, each with its line in the file
+ * before the run; null when the ops above left no doubt or no trace.
+ */
+const ownPlaces = (offsets: number[], length: number, batch?: BatchContext): { at: number; line: number }[] | null => {
+    if (batch === undefined || batch.kept === null || batch.producedBy === undefined) {
+        return null;
+    }
+
+    const { kept, original } = batch;
+    const own: number[] = [];
+    const origins: number[] = [];
+    let index = 0;
+    for (const at of offsets) {
+        while (index < kept.length && kept[index].cur + kept[index].length < at + length) {
+            index += 1;
+        }
+
+        if (index < kept.length && kept[index].cur <= at) {
+            own.push(at);
+            origins.push(kept[index].orig + at - kept[index].cur);
+        }
+    }
+
+    const lines = linesAt(original, origins);
+    return own.map((at, place) => ({ at, line: lines[place] }));
+};
+
+/** Where an op's text was found, for a miss: in the file as the caller read it, apart from what this run wrote. */
+const foundWhere = (found: number, lines: number[], own: { line: number }[] | null): string => {
+    if (own === null || own.length === found) {
+        return `found ${found} at line(s) ${lineList(own === null ? lines : own.map(({ line }) => line))}`;
+    }
+
+    const mine =
+        own.length === 0
+            ? "none in the file"
+            : `${own.length} in the file at line(s) ${lineList(own.map(({ line }) => line))}`;
+    return `found ${found}: ${mine}, ${found - own.length} in text that the ops above it wrote`;
+};
+
+const ownPlaceNote = (desc: string, lines: number[]): string =>
+    `${desc}: took the text the file had at line ${lineList(lines)}, not the copy that an op above it wrote`;
 
 /** Splice `replacement` over `length` characters at each offset, from the end so offsets stay valid. */
 const replaceAtOffsets = ({
@@ -79,23 +177,23 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
     const found = offsets.length;
     const lines = linesAt(content, offsets);
     const want = op.count ?? 1;
+    const own = ownPlaces(offsets, op.find.length, batch);
+    /** Replace at these offsets of `offsets` and say where. */
+    const replaceAt = (at: number[], where: number[], note?: string): AppliedOp => ({
+        content: replaceAtOffsets({ content, offsets: at, length: op.find.length, replacement: op.replace }),
+        result: { status: "OK", desc, found: at.length, lines: where, ...(note === undefined ? {} : { note }) },
+        splices: at.map((offset) => ({ at: offset, removed: op.find.length, added: op.replace.length })),
+    });
     if (op.atLine !== undefined && op.find !== op.replace && found > 0) {
-        const here = offsets.filter((_, index) => lines[index] === op.atLine);
+        const places = own ?? offsets.map((at, index) => ({ at, line: lines[index] }));
+        const here = places.filter(({ line }) => line === op.atLine);
         if (here.length === 1) {
-            return {
-                content: replaceAtOffsets({
-                    content,
-                    offsets: here,
-                    length: op.find.length,
-                    replacement: op.replace,
-                }),
-                result: { status: "OK", desc, found: 1, lines: [op.atLine] },
-            };
+            return replaceAt([here[0].at], [op.atLine]);
         }
 
         const reason =
             here.length === 0
-                ? `no occurrence starts at line ${op.atLine}; found ${found} at line(s) ${lineList(lines)}`
+                ? `no occurrence starts at line ${op.atLine}; ${foundWhere(found, lines, own)}`
                 : `${here.length} occurrences start at line ${op.atLine} — add surrounding context to disambiguate`;
         return { content, result: { status: op.optional ? "SKIP" : "MISS", desc, reason, found, lines } };
     }
@@ -121,39 +219,28 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
         return { content, result: { status: op.optional ? "SKIP" : "MISS", desc, reason: where, found, lines } };
     }
 
-    if (want === "all") {
-        return {
-            content: atLineStarts
-                ? replaceAtOffsets({ content, offsets, length: op.find.length, replacement: op.replace })
-                : replaceAllLiteral(content, op.find, op.replace),
-            result: { status: "OK", desc, found, lines },
-        };
+    if (want === "all" || found === want) {
+        return replaceAt(offsets, lines);
     }
 
-    if (found !== want) {
-        const where = lineList(lines);
-        return {
-            content,
-            result: {
-                status: op.optional ? "SKIP" : "MISS",
-                desc,
-                reason: `expected exactly ${want} occurrence(s), found ${found} at line(s) ${where} — add surrounding context to disambiguate, or set count to ${found}`,
-                found,
-                lines,
-            },
-        };
+    if (own !== null && own.length === want) {
+        const where = own.map(({ line }) => line);
+        return replaceAt(
+            own.map(({ at }) => at),
+            where,
+            ownPlaceNote(desc, where)
+        );
     }
 
     return {
-        content: atLineStarts
-            ? replaceAtOffsets({
-                  content,
-                  offsets: offsets.slice(0, want),
-                  length: op.find.length,
-                  replacement: op.replace,
-              })
-            : replaceNLiteral(content, op.find, op.replace, want),
-        result: { status: "OK", desc, found, lines },
+        content,
+        result: {
+            status: op.optional ? "SKIP" : "MISS",
+            desc,
+            reason: `expected exactly ${want} occurrence(s), ${foundWhere(found, lines, own)} — add surrounding context to disambiguate, or set count to ${found}`,
+            found,
+            lines,
+        },
     };
 };
 
@@ -261,6 +348,7 @@ const applyBlock = (content: string, op: DeleteBlockOp | ReplaceBlockOp): Applie
     return {
         content: content.slice(0, loc.start) + substitute + content.slice(loc.end),
         result: { status: "OK", desc, lines: loc.lines },
+        splices: [{ at: loc.start, removed: loc.end - loc.start, added: substitute.length }],
     };
 };
 
@@ -282,6 +370,7 @@ const applyInsert = (content: string, op: InsertOp): AppliedOp => {
     return {
         content: content.slice(0, at) + op.text + content.slice(at),
         result: { status: "OK", desc, lines: linesAt(content, [idx]) },
+        splices: [{ at, removed: 0, added: op.text.length }],
     };
 };
 
@@ -440,7 +529,7 @@ const anchorOffsets = ({ content, anchor }: { content: string; anchor: string })
     return offsets;
 };
 
-const applyInsertLines = (content: string, op: InsertLinesOp): AppliedOp => {
+const applyInsertLines = (content: string, op: InsertLinesOp, batch?: BatchContext): AppliedOp => {
     const offsets = anchorOffsets({ content, anchor: op.anchor });
     const found = offsets.length;
     const lines = linesAt(content, offsets);
@@ -452,7 +541,8 @@ const applyInsertLines = (content: string, op: InsertLinesOp): AppliedOp => {
     const desc = repeatsAnchor
         ? `${opDesc(op)} ! the inserted text starts or ends with the anchor line; before/after KEEP the anchor, so it will appear twice`
         : opDesc(op);
-    if (found !== 1) {
+    const own = found > 1 ? ownPlaces(offsets, op.anchor.length, batch) : null;
+    if (found !== 1 && own?.length !== 1) {
         const reason =
             found === 0 && raw > 0
                 ? `anchor occurs ${raw}× but never at the start of a line: its indentation is wrong. Re-read line ${matchLines({ content, needle: op.anchor })} and copy the leading whitespace exactly`
@@ -473,7 +563,7 @@ const applyInsertLines = (content: string, op: InsertLinesOp): AppliedOp => {
     // the line where it STARTS, "after" goes below the line where it ENDS. Inserting
     // after the first line of a two-line anchor once nested a new object key inside
     // the previous one, and the result still parsed.
-    const anchorAt = offsets[0];
+    const anchorAt = own === null ? offsets[0] : own[0].at;
     const { start } = lineBounds(content, anchorAt);
     const bounds = lineBounds(content, anchorAt + op.anchor.length - 1);
     // lineBounds stops before the "\n" but AFTER a "\r", so on a CRLF file inserting at
@@ -483,7 +573,13 @@ const applyInsertLines = (content: string, op: InsertLinesOp): AppliedOp => {
         op.kind === "insertLinesBefore"
             ? `${content.slice(0, start)}${text}${eol}${content.slice(start)}`
             : `${content.slice(0, end)}${eol}${text}${content.slice(end)}`;
-    return { content: next, result: { status: "OK", desc, found, lines } };
+    const at = op.kind === "insertLinesBefore" ? start : end;
+    const where = own === null ? {} : { found: 1, lines: [own[0].line], note: ownPlaceNote(desc, [own[0].line]) };
+    return {
+        content: next,
+        result: { status: "OK", desc, found, lines, ...where },
+        splices: [{ at, removed: 0, added: text.length + eol.length }],
+    };
 };
 
 const applyAppend = (content: string, op: AppendOp): AppliedOp => {
@@ -494,7 +590,11 @@ const applyAppend = (content: string, op: AppendOp): AppliedOp => {
     const body = op.text.replace(/\r?\n/g, eol);
     const text = body.endsWith(eol) ? body : `${body}${eol}`;
     const glue = content.length === 0 || content.endsWith("\n") ? "" : eol;
-    return { content: `${content}${glue}${text}`, result: { status: "OK", desc, lines: [] } };
+    return {
+        content: `${content}${glue}${text}`,
+        result: { status: "OK", desc, lines: [] },
+        splices: [{ at: content.length, removed: 0, added: glue.length + text.length }],
+    };
 };
 
 const applyFuzzy = (content: string, op: FuzzyOp): AppliedOp => {
@@ -649,6 +749,7 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
     let current = content;
     const results: OpResult[] = [];
     let producedBy: BatchContext["producedBy"];
+    let kept: BatchContext["kept"] = [{ cur: 0, orig: 0, length: content.length }];
     for (const op of ops) {
         let outcome: AppliedOp;
         const empty = emptyNeedle(op);
@@ -678,7 +779,7 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                 break;
             case "insertLinesBefore":
             case "insertLinesAfter":
-                outcome = applyInsertLines(current, op);
+                outcome = applyInsertLines(current, op, { original: content, producedBy, kept });
                 break;
             case "append":
                 outcome = applyAppend(current, op);
@@ -706,12 +807,13 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                     break;
                 }
 
-                outcome = applyLiteral(current, op as LiteralOp, { original: content, producedBy });
+                outcome = applyLiteral(current, op as LiteralOp, { original: content, producedBy, kept });
                 break;
             }
         }
         if (outcome.result.status === "OK" && outcome.content !== current) {
             producedBy = { index: results.length, desc: outcome.result.desc };
+            kept = kept === null || outcome.splices === undefined ? null : cutKept(kept, outcome.splices);
         }
 
         current = outcome.content;

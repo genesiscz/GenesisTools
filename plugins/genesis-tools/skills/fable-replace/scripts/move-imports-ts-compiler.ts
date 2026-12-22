@@ -182,6 +182,15 @@ const isReference = (ts: typeof TS, id: TS.Identifier): boolean => {
         return false;
     }
 
+    // `<label>` is an element of the page; only a capital letter or a dotted name refers to a binding.
+    if (
+        (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent) || ts.isJsxClosingElement(parent)) &&
+        parent.tagName === id &&
+        /^[a-z]/.test(id.text)
+    ) {
+        return false;
+    }
+
     if (ts.isBindingElement(parent) && parent.propertyName === id) {
         return false;
     }

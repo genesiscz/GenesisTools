@@ -160,30 +160,6 @@ export const nthIndexOf = ({ haystack, needle, n }: NthIndexOfParams): number =>
     return idx;
 };
 
-export const replaceAllLiteral = (haystack: string, needle: string, replacement: string): string =>
-    haystack.split(needle).join(replacement);
-
-export const replaceNLiteral = (haystack: string, needle: string, replacement: string, n: number): string => {
-    // The offsets are collected against the ORIGINAL string, non-overlapping (the same
-    // walk `countOccurrences` does), and spliced in from the END. Searching the MUTATED
-    // string on each pass meant a replacement that CONTAINS the needle re-matched itself:
-    // count=2 of "oldName" → "wrapper(oldName)" wrapped the first call site twice, never
-    // touched the second, and still reported "OK ×2 of 2 declared".
-    const offsets: number[] = [];
-    let idx = haystack.indexOf(needle);
-    while (idx !== -1 && offsets.length < n) {
-        offsets.push(idx);
-        idx = haystack.indexOf(needle, idx + needle.length);
-    }
-
-    let out = haystack;
-    for (const at of offsets.reverse()) {
-        out = out.slice(0, at) + replacement + out.slice(at + needle.length);
-    }
-
-    return out;
-};
-
 export const opDesc = (op: Op): string => {
     if (op.label) {
         return op.label;

@@ -1052,7 +1052,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
     const isClean = ({ result }: Planned): boolean =>
         result.ops.every((op) => op.status !== "MISS") && result.postConditionFailures.length === 0;
     const isWritable = (plan: Planned): boolean => plan.result.changed && isClean(plan);
-    const changes: CheckNote[] = [];
+    const changes: CheckNote[] = planned.flatMap(({ edit, result }) =>
+        result.ops.flatMap(({ note, status }) =>
+            note === undefined || status !== "OK" ? [] : [{ file: edit.renameTo ?? edit.file, text: note }]
+        )
+    );
     // A transactional batch with a miss writes nothing, so nothing needs a check.
     if (opts.check !== undefined && opts.check !== "none" && (opts.partial || planned.every(isClean))) {
         const byTarget = new Map<string, Planned>();
