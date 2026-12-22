@@ -51,6 +51,7 @@ import { liveOptions } from "./live-contract";
 import type { LiveDecisionAdapter } from "./live-decision";
 import type { PlannerFactory } from "./live-planner";
 import type { ChoiceProvider } from "./live-provider";
+import type { StatusAdapter } from "./live-status";
 import type { VisionFactory } from "./live-vision";
 import { NativeMenuSession } from "./menu";
 import { type ComputerArgs, type ComputerCall, type ComputerMethod, computerSchemas } from "./schemas";
@@ -443,6 +444,7 @@ export class ComputerUse {
     private readonly liveVision?: VisionFactory;
     private readonly livePlanner?: PlannerFactory;
     private readonly liveConfirm?: ConfirmAdapter;
+    private readonly liveStatus?: StatusAdapter;
     private readonly liveApple?: () => LiveDecisionAdapter;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
@@ -499,7 +501,8 @@ export class ComputerUse {
             this.liveApple,
             this.liveVision,
             this.livePlanner,
-            this.liveConfirm
+            this.liveConfirm,
+            this.liveStatus
         );
         this.liveSessions.set(options.app, session);
         return session;
@@ -520,6 +523,8 @@ export class ComputerUse {
             liveVision?: VisionFactory;
             livePlanner?: PlannerFactory;
             liveConfirm?: ConfirmAdapter;
+            /** Shows each drive on the screen. The programs of the user pass it, and tests and measurements do not. */
+            liveStatus?: StatusAdapter;
             liveApple?: () => LiveDecisionAdapter;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
@@ -533,6 +538,7 @@ export class ComputerUse {
         this.liveApple = options.liveApple;
         this.liveVision = options.liveVision;
         this.livePlanner = options.livePlanner;
+        this.liveStatus = options.liveStatus;
         this.liveConfirm = options.liveConfirm;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate = options.evaluate ?? evaluateControl;

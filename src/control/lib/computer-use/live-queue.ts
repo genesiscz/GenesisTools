@@ -143,7 +143,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             default: {
                 const trace: StepTrace = { line, round, startMs: clock(), endMs: 0, effect: "none" };
                 steps.push(trace);
-                driver.onStep?.(line);
+                driver.onProgress?.({ kind: "step", step: line });
                 try {
                     await hands.run(step, trace);
                 } catch (error) {
@@ -219,6 +219,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             kept,
         });
         budget.take("request");
+        driver.onProgress?.({ kind: "wait", for: "model" });
         hands.show();
         const index = rounds.length;
         const trace: RoundTrace = {
@@ -230,7 +231,19 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         };
         rounds.push(trace);
         const lines = new AsyncQueue<ScriptLine>();
+        const waiting: string[] = [];
+        const queued = () => driver.onProgress?.({ kind: "queue", steps: [...waiting] });
         const reader = new ScriptReader();
+        const write = (written: ScriptLine[]) => {
+            for (const line of written) {
+                trace.firstLineMs ??= clock() - trace.startMs;
+                lines.push(line);
+                waiting.push(line.line);
+            }
+            if (written.length) {
+                queued();
+            }
+        };
         const turn = new AbortController();
         let failure: unknown;
         const planning = planner
@@ -240,19 +253,13 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 signal: AbortSignal.any([signal, turn.signal]),
                 timeoutMs: budget.remaining(),
                 onText(chunk) {
-                    for (const line of reader.push(chunk)) {
-                        trace.firstLineMs ??= clock() - trace.startMs;
-                        lines.push(line);
-                    }
+                    write(reader.push(chunk));
                 },
             })
             .then(
                 (receipt: PlanReceipt) => {
                     trace.sentBytes = receipt.sentBytes;
-                    for (const line of reader.end()) {
-                        trace.firstLineMs ??= clock() - trace.startMs;
-                        lines.push(line);
-                    }
+                    write(reader.end());
                 },
                 (error: unknown) => {
                     failure = error;
@@ -273,7 +280,9 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
 
                     return {};
                 }
+                waiting.shift();
                 const ending = await perform(line, index);
+                queued();
                 if (ending) {
                     return { ending };
                 }

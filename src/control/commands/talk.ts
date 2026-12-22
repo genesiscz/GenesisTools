@@ -45,13 +45,12 @@ function sentence(status: TalkStatus): string {
     }
 }
 
+/** The capsule shows the words and the state. The steps are in the status window of the run. */
 function show(status: TalkStatus, capsule: VoiceCapsuleHandle | null) {
     if (status.kind === "draft") {
         capsule?.send({ kind: "state", state: "thinking" });
     } else if (status.kind === "start" || status.kind === "steer") {
         capsule?.send({ kind: "state", state: "acting" });
-    } else if (status.kind === "step") {
-        capsule?.send({ kind: "decision", status: "act", label: status.step.trim() });
     } else if (status.kind === "end") {
         const { ok, answer, needs } = status.result;
         if (ok && answer) {
@@ -69,6 +68,7 @@ async function talk(flags: TalkFlags) {
     const [
         { ComputerUse },
         { PlannerKeeper },
+        { nativeStatus },
         { LiveTalkHost },
         { Talk },
         { ensureBinaryAsync, axCommandLine },
@@ -77,6 +77,7 @@ async function talk(flags: TalkFlags) {
     ] = await Promise.all([
         import("../lib/computer-use/session"),
         import("../lib/computer-use/live-planner-kept"),
+        import("../lib/computer-use/live-status"),
         import("../lib/talk-host"),
         import("../lib/computer-use/live-talk"),
         import("../lib/runner"),
@@ -85,7 +86,7 @@ async function talk(flags: TalkFlags) {
     ]);
     const model = modelFor({ ...flags, warm: flags.warm && flags.model.startsWith("openai-sub/") });
     const planners = new PlannerKeeper();
-    const computer = new ComputerUse({ livePlanner: planners.lease });
+    const computer = new ComputerUse({ livePlanner: planners.lease, liveStatus: nativeStatus });
     if (model.kind !== "apple") {
         planners.warm(model);
     }

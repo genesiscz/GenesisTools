@@ -11,6 +11,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { computerApi } from "../lib/computer-use/descriptor";
+import { nativeStatus } from "../lib/computer-use/live-status";
 import { type ComputerMethod, computerSchemas } from "../lib/computer-use/schemas";
 import { ComputerUse, ComputerUseError } from "../lib/computer-use/session";
 
@@ -85,7 +86,7 @@ export async function invokeComputerTool(options: {
 }
 
 export function createComputerMcpServer(options: { computer?: ComputerUse } = {}): Server {
-    const computer = options.computer ?? new ComputerUse();
+    const computer = options.computer ?? new ComputerUse({ liveStatus: nativeStatus });
     const server = new Server({ name: "genesis-computer-use", version: "1.0.0" }, { capabilities: { tools: {} } });
     // Built once: the descriptor is a module constant, so re-deriving the JSON Schemas per `tools/list` buys nothing.
     const tools = toMcpTools(computerApi) as ListToolsResult["tools"];

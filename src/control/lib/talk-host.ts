@@ -102,7 +102,7 @@ export class LiveTalkHost implements TalkHost {
             const next = step?.op === "open" ? apps.find(({ app }) => app === step.app) : undefined;
             if (next) {
                 await untilAborted(Promise.resolve(hooks.cleared), signal);
-                hooks.onStep?.(`open ${next.app}`);
+                hooks.onProgress?.({ kind: "step", step: `open ${next.app}` });
                 const { ok, error } = await this.desktop.activate(next.pid);
                 return { ok, error };
             }

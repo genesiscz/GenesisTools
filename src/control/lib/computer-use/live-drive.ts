@@ -231,6 +231,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 const open = plan.model.kind === "apple" ? undefined : await hidePicture(frame, state);
                 turn.hidden = open?.hidden;
                 budget.take("request");
+                driver.onProgress?.({ kind: "wait", for: "model" });
                 const cancel = new AbortController();
                 const modelSignal = AbortSignal.any([signal, cancel.signal]);
                 const modelStart = performance.now();
@@ -335,7 +336,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 tried.add(decision.description);
                 sent.set(frame.pngHash, tried);
                 budget.take("action");
-                driver.onStep?.(decision.description);
+                driver.onProgress?.({ kind: "step", step: decision.description });
                 const before = performance.now();
                 turn.effect = "unknown";
                 const result = await dispatchVisual(decision, state, computer, budget);
