@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { collectTruth } from "../truth";
@@ -16,7 +17,7 @@ import {
     personConfirmed,
     rulesKey,
 } from "./rehearsal";
-import { settleReplayCopy } from "./replay-copy";
+import { bareSource, settleReplayCopy } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
 import { aucOf, eerOf, pairScores, separationOf } from "./separation";
 import type { DerOptions, LineTruth, PersonTruth, SpeakerTurn } from "./types";
@@ -281,6 +282,44 @@ describe("truth by origin", () => {
         const found = collectTruth({ record, lines, relayed: new Set() }).truth;
         expect(found.get(0)).toMatchObject({ speaker: "Alice Example", answer: "1", answerLines: 2 });
         expect(found.get(1)).toMatchObject({ speaker: "Bob Example", answer: "2", answerLines: 1 });
+    });
+});
+
+describe("a bare source copy", () => {
+    it("keeps the user's own name and the words, and gives everybody else a number", () => {
+        const { meeting, evidence } = bareSource({
+            meeting: {
+                sourceMeetingId: "s1",
+                title: "Weekly",
+                start: "2026-01-01T10:00:00.000Z",
+                participants: [
+                    { name: "Alice Doe", self: true, from: ["source"] },
+                    { name: "Bob Stone", from: ["source"] },
+                ],
+                speakers: [{ speakerId: 2, name: "Bob Stone" }],
+                transcript: [
+                    { startSec: 1, speaker: "Bob Stone", text: "Hello." },
+                    { startSec: 2, speaker: "Alice Doe", text: "Hi." },
+                    { startSec: 3, speaker: "Bob Stone", text: "Bye." },
+                ],
+                calendar: { from: "source", title: "Weekly", attendees: ["Bob Stone"] },
+                folders: [],
+            },
+            evidence: {
+                selfName: "Alice Doe",
+                segments: [],
+                speaking: [{ tSec: 1, speaking: ["Bob Stone"] }],
+                participants: [{ name: "Bob Stone", from: ["source"] }],
+                files: [],
+            },
+        });
+        expect(meeting.transcript.map((line) => [line.speaker, line.text])).toEqual([
+            ["Speaker 1", "Hello."],
+            ["Alice Doe", "Hi."],
+            ["Speaker 1", "Bye."],
+        ]);
+        expect(SafeJSON.stringify({ meeting, evidence })).not.toContain("Bob");
+        expect(evidence?.selfName).toBe("Alice Doe");
     });
 });
 
