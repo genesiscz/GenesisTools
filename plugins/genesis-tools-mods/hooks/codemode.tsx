@@ -557,7 +557,8 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
     const events: SpoolEvent[] = [];
 
     if (code.repeatAt > 0 && held.count === code.repeatAt) {
-        events.push(eventOf(loop, { kind: "repeat", tool: e.tool, detail: label, value: held.count }));
+        // No label: it holds the command, path or URL of the call, which can carry a credential.
+        events.push(eventOf(loop, { kind: "repeat", tool: e.tool, detail: null, value: held.count }));
     }
 
     if (code.fold === "auto" && part?.total === code.foldAt) {
