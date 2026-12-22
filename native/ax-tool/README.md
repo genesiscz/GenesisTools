@@ -47,10 +47,11 @@ Needs **Accessibility** access for the calling process (System Settings > Privac
 | Interaction | `press`, `perform`, `set`, `click`, `scroll`, `focus`, `type`, `hotkey`, `screenshot` |
 | Vision | `ocr` |
 | Speech | `live-speech` |
+| On the screen | `confirm`, `live-status` |
 | State | `snapshot`, `restore`, `record` |
 
 `hittest` takes screen coordinates and no `--app`. `apps`, `hotkey`, `snapshot`, `restore`,
-`record`, `live-speech` and `ocr --image` also run without one.
+`record`, `live-speech`, `live-status`, `confirm` and `ocr --image` also run without one.
 
 `live-speech` prints one JSON line for each event, not one result: `ready`, `start`, `partial`, `pause` (a quick guess
 after `--pause-ms` of silence), `final` (the careful text after `--end-ms`) and `error`. It needs no permission: the

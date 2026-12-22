@@ -40,6 +40,10 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
       ax-tool live-speech --languages en-US,cs-CZ [--rate 16000] [--pause-ms 130] [--end-ms 450] [--verbose]
                       Speech on stdin (16-bit mono PCM) to JSON lines on stdout: ready, start, partial, pause, final, error.
                       On-device (macOS 26 or later). pause is a quick guess after a short silence, final is the careful text.
+      ax-tool live-status [--place top|bottom]
+                      A small window with a Stop button. One JSON line on stdin for each change: {"title","detail",
+                      "mark":"busy|wait|ok|failed","lingerMs"?}. A press of Stop prints {"kind":"stop"}. It ends after the
+                      line with lingerMs, or when stdin closes.
       ax-tool preflight --app <name> [--depth <n>] [--wanted g1,g2]  Discover everything (see above)
                         --wanted groups: screens,frontmost,windows,elements,browser,plan
                         (elements truncated 15/role; --wanted elements:<Role> = full one role)
@@ -186,6 +190,7 @@ if command == "cursor-feedback" {
     exit(0)
 }
 if command == "confirm" { cmdConfirm() }
+if command == "live-status" { cmdLiveStatus() }
 if command == "permissions" {
     cmdPermissions()
     exit(0)
