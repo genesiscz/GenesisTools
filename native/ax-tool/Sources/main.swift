@@ -181,6 +181,7 @@ if command == "cursor-feedback" {
     runCursorFeedbackCommand()
     exit(0)
 }
+if command == "confirm" { cmdConfirm() }
 if command == "permissions" {
     cmdPermissions()
     exit(0)
