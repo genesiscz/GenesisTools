@@ -143,7 +143,7 @@ public enum ShowMenuOutcome: Equatable {
     case failed(Int32)
 }
 
-private final class AXResultBox {
+final class AXResultBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: AXError?
     func set(_ result: AXError) { lock.lock(); value = result; lock.unlock() }

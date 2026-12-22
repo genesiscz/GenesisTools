@@ -47,11 +47,11 @@ private struct MenuBarHierarchy: HierarchySource {
 /// answers or refuses well inside the wrapper's 30 s timeout (review of #530).
 /// One menu read's budget: discovery and hydration share it, and every read gets a fresh one, so the
 /// act-time revalidation is not starved by the observation that came before it.
-private func menuReadSource() -> DeadlineHierarchySource {
+func menuReadSource() -> DeadlineHierarchySource {
     DeadlineHierarchySource(LiveHierarchySource(), deadline: ProcessInfo.processInfo.systemUptime + 3)
 }
 
-private func openContextMenu(_ pid: pid_t, source: DeadlineHierarchySource) -> AXUIElement? {
+func openContextMenu(_ pid: pid_t, source: DeadlineHierarchySource) -> AXUIElement? {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     guard !menuWindowIDs(in: windows, pid: pid).isEmpty else { return nil }
 
