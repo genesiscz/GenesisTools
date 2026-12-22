@@ -612,9 +612,15 @@ can tolerate. The stronger side needs at least two independent matches. At the d
 match and ten call matches suggest a remote seat. The range is 0 to 0.5, inclusive. Set it to 0 to require
 every match to be on the same side.
 
-Set `global.capture.recorders.native.audio.mode` to `session` for continuous sound in 60-second files; the default
-`pieces` records the sound inside the screen pieces, where sound between two pieces can be missing, and `record status`
+The sound is continuous in 60-second files (`global.capture.recorders.native.audio.mode` `session`, the default);
+`pieces` records it inside the screen pieces, where sound between two pieces can be missing, and `record status`
 explains a fall back.
+
+The recorder's microphone follows the call (`global.capture.recorders.native.audio.follow`: `call`, `system`, `off`).
+Before you explain a far or missing voice, read which microphone was used: `sources <meeting>` (REPL
+`meetings.sources({ meeting })`) and `show <meeting>` name each one with its reason and the stretches where it heard the
+person very quietly (`recording.microphones`, `recording.quietSpans`). On a running recording: `r.audio.microphone()` and
+`r.on("microphone", callback)`. `global.capture.quietMicrophone` is `notify`, `store` or `off`.
 
 A display with a never-capture window (HazeOver) slows the whole screen for every capture stream on it. `record status`
 names such apps and says whether the frames come by screenshot and the system sound through the audio tap; `record cost`

@@ -696,7 +696,8 @@ While it runs, the recorder is a live recording (`<genesis-tools root>/recording
 with a JSON-RPC socket beside it. The socket serves the recorder's `RecorderControl`
 (`src/utils/screen-recorder/control.ts`), the one method set of every recorder kind: `status`, `pause`, `resume`,
 `stop {wait}`, `displays.list|add|remove|switch|mode`, `jobs.list`, `audio.list|mute|setInput`,
-`settings.get|set`, and `subscribe` (events `state`, `frame`, `displays`, `warning`, `progress`, `ended`).
+`settings.get|set`, and `subscribe` (events `state`, `frame`, `displays`, `warning`,
+`microphone`, `progress`, `ended`).
 `RecorderClient` is the same interface over the socket, and the `record` commands use it. With ax-tool's
 `--control-stdin`, a pause, a display switch, a settings change, a mute and a microphone switch go to the running
 capture without a restart, and frames reach the socket as they land. A recorder without the command restarts that
@@ -708,9 +709,27 @@ sound files alongside the screen recording, so sound continues when a frame piec
 and `micDevice` under `capture.recorders.native.audio` to choose the inputs, or use `record start --audio`
 to override the sources for one recording.
 
+The microphone follows the call while the recording runs (`capture.recorders.native.audio.follow`, also in the Meetings
+settings under Recording):
+
+- `call` (the default): the microphone that Teams or a browser has open, else the default input of the Mac.
+- `system`: the default input. `off`: the one the recording started with.
+- `micDevice` wins while that device is connected. A device that goes away is replaced at once in each case.
+- A Bluetooth microphone is used only while another app uses it. Opening it makes the headphones sound worse, so a
+  recording never does that first.
+
+`show`, `sources` and `record status` name the microphones and why each one was used. The record keeps them as
+`recording.microphones`. In the node REPL, a recording's handle has `audio.microphone()` and `on("microphone", ...)`.
+
+When your voice stays 20 dB or more under its usual level for two minutes, the recording marks the stretch
+(`recording.quietSpans`) and one silent notification says so. `capture.quietMicrophone` takes `notify`, `store` (mark
+only) or `off`. A microphone that is quiet from the start is not found. The reasons and the numbers are in
+[ADR 0124](../../docs/adr/0124-meetings-the-microphone-follows-the-call.md).
+
 Set `capture.recorders.native.audio.mode` to `pieces` to save the fallback choice. In this mode one screen
 capture per piece records the sound. The recorder also falls back to pieces if the sound session cannot
 start, or if it fails again within a minute of a restart. Both modes keep their `.m4a` files in `audio/`.
+With `pieces` the microphone does not follow the call.
 In `audio.jsonl`, `mutedSpans` marks intentional mutes and `lostSpans` marks gaps in the captured samples.
 
 Peekaboo records one display at a time (its ScreenCaptureKit lock), so `displays: "all"` falls back to the main

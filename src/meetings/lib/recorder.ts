@@ -176,6 +176,9 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                 },
                 onSoundPath: (sound) => {
                     state.sound = sound;
+                    if (sound.path === "pieces") {
+                        state.microphone = undefined;
+                    }
                     run.saveState();
                 },
                 onCaptureBlockers: (status) => run.noteCaptureBlockers(status),

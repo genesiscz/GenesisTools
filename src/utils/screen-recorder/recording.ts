@@ -1351,6 +1351,8 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         const now = new Date();
         const time = clockTime(now);
         this.currentSoundPath = { path: "pieces", since: now.toISOString(), reason };
+        // Each piece opens a microphone of its own and does not say which.
+        this.sound = { ...this.sound, microphone: undefined };
         if (this.phase === "recording" && this.captures.running.size > 0) {
             this.capturesReplacedForSound = new Set(this.captures.running.values());
             this.captures.abortAll();

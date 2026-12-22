@@ -183,6 +183,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0120 | [The clock of our own tracks has a step where the source stopped and went on](0120-meetings-the-clock-of-our-tracks-has-steps.md) | Accepted | 2026-12-22 | One source closed a hole of 15.8 seconds, and our tracks played the wrong seconds for the 54 minutes after it |
 | 0121 | [The percentage of a line counts how its voice speaks there, and a name of the source is one witness](0121-meetings-a-percentage-counts-the-line.md) | Accepted | 2026-12-22 | Guesses between 80 and 89 % were right on 68 %, and the source's name was right on 3 of 144 lines with another person's voice |
 | 0122 | [The engine waits for the final lines of a source, and a finish reads them](0122-meetings-the-engine-waits-for-the-final-lines.md) | Accepted | 2026-12-22 | 16 of 73 meetings kept the app's draft, with "Me" on every line, and the run after a recording could name lines that were gone a minute later |
+| 0124 | [The microphone of a recording follows the call](0124-meetings-the-microphone-follows-the-call.md) | Accepted | 2026-12-22 | Headphones put on during a call were recorded by the Mac's microphone. The call app's device, never the first to open a Bluetooth one, both open at a change, one row for each microphone, a notice for a quiet one. |
 
 ## Live computer use
 
