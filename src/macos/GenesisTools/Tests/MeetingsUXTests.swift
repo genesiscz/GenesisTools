@@ -131,6 +131,20 @@ final class MeetingsUXTests: XCTestCase {
         XCTAssertEqual(model.place, .needs)
     }
 
+    // MARK: a test never asks the user's own tools
+
+    func testAModelInATestStartsNoCommandOfTheUser() async {
+        XCTAssertFalse(MeetingsCLI.mayRun(environment: [:], inTest: true))
+        XCTAssertTrue(MeetingsCLI.mayRun(environment: ["GENESIS_TOOLS_BIN": "/tmp/tools"], inTest: true))
+        XCTAssertTrue(MeetingsCLI.mayRun(environment: [:], inTest: false))
+        do {
+            _ = try await MeetingsCLI.run(["rows", "a", "--json"])
+            XCTFail("the command ran")
+        } catch {
+            XCTAssertEqual((error as? MeetingsCLI.Failure)?.sentence, "The meetings command did not start.")
+        }
+    }
+
     // MARK: MU2 nothing is cut off at the smallest size
 
     /// At the window's minimum size the detail column got about 438 pt and its header and tabs needed 464 or more:
