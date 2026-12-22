@@ -174,7 +174,8 @@ export class SerialLane {
             this.waiting--;
         });
         // Whoever comes next waits for `before` too: a caller that gave up must not let a second piece of work start.
-        this.tail = Promise.allSettled([before, done]);
+        // It keeps no result, or a lane that lives long would hold every one of them.
+        this.tail = Promise.allSettled([before, done]).then(() => undefined);
         return done;
     }
 

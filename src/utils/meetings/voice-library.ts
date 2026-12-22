@@ -1014,8 +1014,11 @@ export function predictionPrints(input: {
     const eligible = input.owners && new Set(input.owners.map(directory.select));
     const scope = input.scope ?? predictionScope();
     // Before one sample is kept per line: a line named by ear must not stand in for the answer about the same line.
+    const named = library.samples.filter((sample) => !GUESS_ONLY.has(sample.origin));
     const usable =
-        input.tier === "guess" ? library.samples : library.samples.filter((sample) => !GUESS_ONLY.has(sample.origin));
+        input.tier === "guess"
+            ? [...named, ...library.samples.filter((sample) => GUESS_ONLY.has(sample.origin))]
+            : named;
     const samples = oneSamplePerLine(usable).filter(
         (sample) =>
             (scope === "all" || sample.project === input.project) &&

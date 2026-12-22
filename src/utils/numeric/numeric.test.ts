@@ -58,6 +58,7 @@ describe("symmetricEigen", () => {
         }
 
         expect([...symmetricEigen([0, 0, 0, 0], 2).values]).toEqual([0, 0]);
+        expect([...symmetricEigen([Number.MAX_VALUE], 1).values]).toEqual([Number.MAX_VALUE]);
     });
 });
 

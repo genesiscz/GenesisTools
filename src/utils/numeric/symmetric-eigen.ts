@@ -38,6 +38,9 @@ export function symmetricEigen(matrix: ArrayLike<number>, n: number): SymmetricE
     return { values, vectors };
 }
 
+/** The exponent of the largest finite double. The logarithm of an entry just under the next power rounds up to that one. */
+const MOST_EXPONENT = 1023;
+
 /**
  * The power of two at or under the largest entry. Entries divided by it stay near 1, so no product on the way overflows,
  * and a power of two costs no digits. 1 for a matrix of zeros or one with an entry that is not finite.
@@ -48,7 +51,7 @@ function magnitude(matrix: ArrayLike<number>): number {
         largest = Math.max(largest, Math.abs(matrix[i]!));
     }
 
-    return largest > 0 && Number.isFinite(largest) ? 2 ** Math.floor(Math.log2(largest)) : 1;
+    return largest > 0 && Number.isFinite(largest) ? 2 ** Math.min(MOST_EXPONENT, Math.floor(Math.log2(largest))) : 1;
 }
 
 function tridiagonalise(v: Float64Array, d: Float64Array, e: Float64Array, n: number): void {
