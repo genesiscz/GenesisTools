@@ -135,6 +135,8 @@ export const parseJsonc = (text: string): unknown => {
 
         if (c === "/" && text[i + 1] === "*") {
             const end = text.indexOf("*/", i + 2);
+            // A comment separates tokens: dropping it whole would glue `1/*x*/2` into a valid `12`.
+            out += " ";
             i = end === -1 ? text.length : end + 2;
             continue;
         }

@@ -71,6 +71,17 @@ describe("dataSyntaxError: css", () => {
     });
 });
 
+test("a block comment does not glue the values around it into one", () => {
+    expect(dataSyntaxError("a.jsonc", '{"n":1/*note*/2}')).not.toBeNull();
+    expect(dataSyntaxError("tsconfig.json", '{"n":1/*note*/}')).toBeNull();
+});
+
+test("TOML is read: broken is named, valid and empty pass", () => {
+    expect(dataSyntaxError("a.toml", "count = [\n")).toContain("a.toml");
+    expect(dataSyntaxError("a.toml", 'count = 1\n[t]\nname = "x"\n')).toBeNull();
+    expect(dataSyntaxError("a.toml", "")).toBeNull();
+});
+
 test("other file types are not judged", () => {
     expect(dataSyntaxError("a.ts", "{{{")).toBeNull();
     expect(dataSyntaxError("a.scss", "{")).toBeNull();
