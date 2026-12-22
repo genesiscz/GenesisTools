@@ -230,6 +230,11 @@ describe("the short form of an edit", () => {
             { kind: "regex", find: /x+/g, replace: "y" },
         ],
         [
+            "a regex that says all and how many",
+            { file: "a", kind: "regex", find: "x+", flags: "g", replace: "y", all: true, count: 2 },
+            { kind: "regex", find: /x+/g, replace: "y", expect: 2 },
+        ],
+        [
             "whole lines after an anchor",
             { file: "a", insertAfter: "// here", text: "one\n" },
             { kind: "insertLinesAfter", anchor: "// here", text: "one\n" },
