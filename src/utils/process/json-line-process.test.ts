@@ -38,6 +38,21 @@ test("a cancelled request with a cancel line keeps the child, and its late answe
     }
 });
 
+test("an answer may be longer than one million characters when the caller says so, and a longer one ends the child", async () => {
+    const talker = `for await (const line of console) console.log(JSON.stringify("x".repeat(JSON.parse(line).size)));`;
+    const command = [process.execPath, "-e", talker];
+    const large = new JsonLineProcess({ command, maxAnswer: 3_000_000 });
+    const small = new JsonLineProcess({ command });
+    try {
+        expect(await large.request({ input: { size: 2_000_000 } })).toHaveLength(2_000_000);
+        expect(await large.request({ input: { size: 3 } })).toBe("xxx");
+        await expect(small.request({ input: { size: 2_000_000 } })).rejects.toThrow("more than 1000000 characters");
+    } finally {
+        large.close();
+        small.close();
+    }
+});
+
 test("a closed child is known to be gone only when it has ended", async () => {
     const lingers = `for await (const _ of console) {} await Bun.sleep(150);`;
     const child = new JsonLineProcess({ command: [process.execPath, "-e", lingers] });

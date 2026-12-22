@@ -2,6 +2,7 @@ import { assertGenesisAppNotUpdating } from "@genesiscz/utils/macos/genesis-app"
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
 import { observedWindowsSchema } from "../decision/observation";
+import { OBSERVATION_LIMIT } from "../native-protocol";
 import { axCommandLine, ensureBinaryAsync, withNativeBudget } from "../runner";
 import type { NativeBridge } from "./session";
 
@@ -40,7 +41,10 @@ type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;
 async function startLiveProcess(app: string, signal?: AbortSignal): Promise<JsonLineTransport> {
     // Asynchronous, so a missing or stale binary never blocks the calling server while it builds.
     const binary = await ensureBinaryAsync({ signal, trigger: "live-session" });
-    return new JsonLineProcess({ command: axCommandLine(binary, ["live-session", "--app", app]) });
+    return new JsonLineProcess({
+        command: axCommandLine(binary, ["live-session", "--app", app]),
+        maxAnswer: OBSERVATION_LIMIT,
+    });
 }
 
 /** A single app, one outstanding operation, no reconnect after uncertain input. */
