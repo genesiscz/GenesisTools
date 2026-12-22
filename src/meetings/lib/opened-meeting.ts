@@ -117,7 +117,7 @@ export interface EvidencePart {
     linked: LinkedSource;
     /** Null: the source keeps no evidence of this meeting. */
     evidence: MeetingEvidence | null;
-    /** Why a source beside the owner of the lines is left out. */
+    /** Why nothing of this source could be read. A source beside the owner of the lines is left out then. */
     failure?: string;
 }
 
@@ -374,31 +374,36 @@ export class OpenedMeeting {
         return combined === own.evidence ? owner : combined;
     }
 
-    /** What each source of the meeting answered, the owner of the lines first, before they are read as one. */
+    /**
+     * What each source of the meeting answered, the owner of the lines first, before they are read as one. A recording
+     * that nobody wrote down has no owner: its sources stand alone.
+     */
     async evidenceParts(): Promise<EvidencePart[]> {
-        const [linked, evidence, others] = await Promise.all([this.linked(), this.ownerEvidence(), this.otherParts()]);
-        return [{ linked, evidence }, ...others];
+        if (!this.hasLines) {
+            return this.otherParts();
+        }
+
+        const owner = this.linked().then((linked) => this.partOf(linked, () => this.ownerEvidence()));
+        return (await Promise.all([owner, this.otherParts()])).flat();
+    }
+
+    /** Whether a source owns the lines of this meeting. */
+    get hasLines(): boolean {
+        return this.linkedOnce !== undefined || this.sourceRef !== undefined;
+    }
+
+    private async partOf(linked: LinkedSource, read: () => Promise<MeetingEvidence | null>): Promise<EvidencePart> {
+        try {
+            return { linked, evidence: await read() };
+        } catch (error) {
+            log.warn({ error, meeting: this.current.id, source: linked.source.id }, "a source cannot be read");
+            return { linked, evidence: null, failure: error instanceof Error ? error.message : String(error) };
+        }
     }
 
     private otherParts(): Promise<EvidencePart[]> {
         this.otherPartsOnce ??= this.openOthers().then((others) =>
-            Promise.all(
-                others.map(async (linked): Promise<EvidencePart> => {
-                    try {
-                        return { linked, evidence: await this.onTranscriptClock(linked) };
-                    } catch (error) {
-                        log.warn(
-                            { error, meeting: this.current.id, source: linked.source.id },
-                            "a second source cannot be read; the meeting is read without it"
-                        );
-                        return {
-                            linked,
-                            evidence: null,
-                            failure: error instanceof Error ? error.message : String(error),
-                        };
-                    }
-                })
-            )
+            Promise.all(others.map((linked) => this.partOf(linked, () => this.onTranscriptClock(linked))))
         );
         return this.otherPartsOnce;
     }
@@ -417,7 +422,8 @@ export class OpenedMeeting {
             throw new Error(`${source.label} keeps no clock, so its evidence has no place on the transcript.`);
         }
 
-        const offsetMs = Date.parse(clock.startedAt) - (await this.timeline()).zeroMs;
+        const { zeroMs } = this.hasLines ? await this.timeline() : CallTimeline.stored(this.current);
+        const offsetMs = Date.parse(clock.startedAt) - zeroMs;
         return offsetMs === 0 ? evidence : movedValue(evidence, clockMove(offsetMs));
     }
 

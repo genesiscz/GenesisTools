@@ -70,6 +70,7 @@ import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../rev
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
+import { meetingSourcesReportSchema } from "../source-report-schema";
 import { summaryMadeSchema, summaryPreviewSchema, summaryReadSchema } from "../summary-schema";
 import { thresholdsResultSchema, thresholdValuesSchema } from "../threshold-schema";
 import { learntVoiceSchema } from "../voice-quality";
@@ -261,6 +262,16 @@ export const meetingSummaryMake = defineMethod({
     doc: "Send the meeting's transcript to the model that the meetings model settings allow, and save its summary. Call it only when the user asked for a summary. Without replace: true a saved summary stays and nothing is sent. A refusal is a value with its code. CLI twin: meetings summary --make.",
     effect: "destructive",
     mcp: { openWorld: true },
+});
+
+export const meetingSourcesRead = defineMethod({
+    name: "meeting.sources",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: meetingSourcesReportSchema,
+    resultName:
+        "{ meeting, lengthSec, sources: { id, label, ownsWords, facts: { fact, label, state, coveredSec?, count?, text }[] }[], incomplete, summary }",
+    doc: "What each source of a meeting gave: which one gave the words (ownsWords), and per fact (words, channels, speaking, participants, sound) how much of the meeting it covers, or why it covers nothing. incomplete names the facts that all sources together do not cover. It measures nothing and writes nothing. CLI twin: meetings sources.",
+    effect: "read",
 });
 
 export const meetingTranscribePreview = defineMethod({
@@ -2366,6 +2377,7 @@ export const meetingsApi = defineApi({
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,
+        meetingSourcesRead,
         meetingTranscribePreview,
         meetingTranscribeMake,
         wordTimingsGenerate,

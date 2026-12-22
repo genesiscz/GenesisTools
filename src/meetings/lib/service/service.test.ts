@@ -4354,6 +4354,12 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "meeting.summary.make", { meeting: "nope" });
     await ask(
         window,
+        "meeting.sources",
+        { meeting: REVIEW.id },
+        "What each source gave: the words' owner, how much each one covers, and one line for a closed block."
+    );
+    await ask(
+        window,
         "meeting.transcribe.preview",
         { meeting: REVIEW.id },
         "What writing our own recording down would do; this meeting has none, and refusal says so."

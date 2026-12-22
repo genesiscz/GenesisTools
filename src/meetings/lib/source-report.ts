@@ -1,0 +1,309 @@
+import {
+    type EvidenceSpan,
+    type MeetingEvidence,
+    SOURCE_FACTS,
+    type SourceFact,
+    type TranscriptSource,
+} from "@genesiscz/utils/meetings/sources";
+import { formatClock } from "@genesiscz/utils/transcribe/render";
+import { answered, byTime, united, validUntil, without } from "./evidence-sources";
+import { pieceSpan, type Seat, type SoundTrack } from "./sound";
+import type { MeetingSourcesReport, SourceFactReport, SourceReport } from "./source-report-schema";
+
+/** What a report tells of each source. `live` is about a running call, so a saved meeting has nothing to say of it. */
+export const REPORTED_FACTS = SOURCE_FACTS.filter((fact) => fact !== "live");
+type ReportedFact = Exclude<SourceFact, "live">;
+
+export interface ReportedSource {
+    source: { id: string } & Pick<TranscriptSource, "label" | "facts">;
+    ownsWords: boolean;
+    evidence: MeetingEvidence | null;
+    /** Why nothing of it could be read. */
+    failure?: string;
+    /** Its own tracks whose files are there. */
+    tracks: readonly SoundTrack[];
+}
+
+export interface SourceReportInput {
+    meeting: string;
+    lengthSec: number;
+    /** The lines of the meeting; a text says why there are none. */
+    lines: { count: number; fromSec: number; toSec: number } | { missing: string };
+    /** Why the call shows nobody as speaking and lists nobody; absent when it can. */
+    noCallWindow?: string;
+    sources: readonly ReportedSource[];
+}
+
+const LABELS: Record<ReportedFact, string> = {
+    words: "Words",
+    channels: "Microphone or call",
+    speaking: "Speaking marks",
+    participants: "People in the call",
+    sound: "Sound",
+};
+
+/**
+ * What a source writes as the reason of a failed read, in words. Each source keeps its own codes, and a code that is not
+ * here reads as a read that failed, so a new source needs no entry.
+ */
+const READ_GAPS: Readonly<Record<string, string>> = {
+    covered: "The call window was covered",
+    source_occluded: "The call window was covered",
+    hidden: "The call window was minimized or on another Space",
+    source_hidden: "The call window was minimized or on another Space",
+    "no-window": "The call window was not found",
+    source_missing: "The call window was not found",
+    "partial-tree": "The call window showed only a part of the call",
+    partial_tree: "The call window showed only a part of the call",
+    partial_coverage: "The call window showed only a part of the call",
+    "no-marker": "The app marked nobody in a way that is known",
+    indicator_unavailable: "The app marked nobody in a way that is known",
+};
+const READ_FAILED = "The read of the call window failed";
+const NOT_READ = "Nothing was read";
+
+/** Up to this share of the meeting may lack before a fact counts as incomplete: a start and an end are rarely exact. */
+const TOLERATED_SHARE = 0.02;
+const TOLERATED_SEC = 5;
+/** A source that saves only changes can be silent while one person speaks. This long is no speech, it is a hole. */
+const LONG_SILENCE_SEC = 600;
+/** Under this length minutes say too little. */
+const SECONDS_BELOW_SEC = 300;
+
+function lengthOf(spans: readonly EvidenceSpan[], lengthSec: number): number {
+    const inside = spans.map(({ fromSec, toSec }) => ({
+        fromSec: Math.max(0, fromSec),
+        toSec: Math.min(lengthSec, toSec),
+    }));
+    return united(inside).reduce((sum, { fromSec, toSec }) => sum + toSec - fromSec, 0);
+}
+
+/** How the times of one meeting are said: a short one in seconds, every other in minutes. */
+class Amounts {
+    private readonly unit: { sec: number; name: string };
+
+    constructor(readonly lengthSec: number) {
+        this.unit = lengthSec < SECONDS_BELOW_SEC ? { sec: 1, name: "second" } : { sec: 60, name: "minute" };
+    }
+
+    private count(sec: number): number {
+        return Math.round(sec / this.unit.sec);
+    }
+
+    /** "9 minutes". */
+    of(sec: number): string {
+        const count = this.count(sec);
+        return count === 0 ? `less than 1 ${this.unit.name}` : `${count} ${this.unit.name}${count === 1 ? "" : "s"}`;
+    }
+
+    /** "41 of 58 minutes", or "all 58 minutes". */
+    share(sec: number): string {
+        const [part, all] = [this.count(sec), this.count(this.lengthSec)];
+
+        if (part >= all && this.isWhole(sec)) {
+            return `all ${this.of(this.lengthSec)}`;
+        }
+
+        return `${part === 0 ? "less than 1" : part} of ${this.of(this.lengthSec)}`;
+    }
+
+    isWhole(sec: number): boolean {
+        return this.lengthSec - sec <= Math.max(TOLERATED_SEC, this.lengthSec * TOLERATED_SHARE);
+    }
+
+    /** Whether a time is long enough for a sentence of its own. */
+    tells(sec: number): boolean {
+        return this.count(sec) > 0;
+    }
+}
+
+/** `spans`: where the source has the fact, so that two sources that fill each other's holes count as complete. */
+type FactBody = Omit<SourceFactReport, "fact" | "label"> & { spans?: readonly EvidenceSpan[] };
+type FactReader = (one: ReportedSource, input: SourceReportInput, amounts: Amounts) => FactBody;
+
+const none = (text: string): FactBody => ({ state: "none", text });
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** How long each reason kept the speakers from being read, the longest first. */
+function readGaps(evidence: MeetingEvidence, lengthSec: number): Array<{ reason: string; sec: number }> {
+    const readings = byTime(evidence.speaking);
+    const gaps = new Map<string, EvidenceSpan[]>();
+
+    for (const [index, reading] of readings.entries()) {
+        if (!reading.speakingUnknown) {
+            continue;
+        }
+
+        const next = readings[index + 1]?.tSec ?? Number.POSITIVE_INFINITY;
+        // A source that says where it read says also where its row ends; the others save changes, so a row holds on.
+        const toSec = evidence.coverage?.speaking ? Math.min(next, validUntil(reading)) : next;
+        const reason = reading.reason ? (READ_GAPS[reading.reason] ?? READ_FAILED) : NOT_READ;
+        gaps.set(reason, [...(gaps.get(reason) ?? []), { fromSec: reading.tSec, toSec }]);
+    }
+
+    return [...gaps]
+        .map(([reason, spans]) => ({ reason, sec: lengthOf(spans, lengthSec) }))
+        .sort((a, b) => b.sec - a.sec);
+}
+
+/** Where a source that saves only changes saved none for so long that nothing is known. A failed read is no silence. */
+function longSilences(evidence: MeetingEvidence, lengthSec: number): EvidenceSpan[] {
+    if (evidence.coverage?.speaking) {
+        return [];
+    }
+
+    const readings = byTime(evidence.speaking);
+    return [
+        { fromSec: 0, toSec: readings[0]?.tSec ?? lengthSec },
+        ...readings.flatMap((reading, index) =>
+            reading.speakingUnknown ? [] : [{ fromSec: reading.tSec, toSec: readings[index + 1]?.tSec ?? lengthSec }]
+        ),
+    ].filter(({ fromSec, toSec }) => toSec - fromSec >= LONG_SILENCE_SEC);
+}
+
+const READERS: Record<ReportedFact, FactReader> = {
+    words: ({ ownsWords }, { lines, sources }, { lengthSec }) => {
+        if ("missing" in lines) {
+            return none(lines.missing);
+        }
+
+        if (!ownsWords) {
+            const owner = sources.find((one) => one.ownsWords)?.source.label;
+            return none(owner ? `The transcript has the words of ${owner}.` : "It gave no words.");
+        }
+
+        const { count, fromSec, toSec } = lines;
+        return count === 0
+            ? { ...none("The transcript is empty."), count }
+            : {
+                  state: "whole",
+                  count,
+                  coveredSec: lengthOf([{ fromSec, toSec }], lengthSec),
+                  text: `${count} ${count === 1 ? "line" : "lines"}, from ${formatClock(Math.max(0, fromSec))} to ${formatClock(toSec)}.`,
+              };
+    },
+    channels: ({ evidence }, _input, amounts) => {
+        const spans = evidence ? answered(evidence, "channels") : [];
+        const coveredSec = lengthOf(spans, amounts.lengthSec);
+        return coveredSec === 0
+            ? none("Not measured for this meeting.")
+            : {
+                  state: amounts.isWhole(coveredSec) ? "whole" : "part",
+                  coveredSec,
+                  spans,
+                  text: `Known for ${amounts.share(coveredSec)}.`,
+              };
+    },
+    speaking: ({ evidence }, { noCallWindow }, amounts) => {
+        const { lengthSec } = amounts;
+
+        if (!evidence?.speaking.length) {
+            return none(noCallWindow ?? "Not read in this meeting.");
+        }
+
+        const silences = longSilences(evidence, lengthSec);
+        const spans = without(answered(evidence, "speaking"), silences);
+        const coveredSec = lengthOf(spans, lengthSec);
+        const known = [
+            ...readGaps(evidence, lengthSec),
+            { reason: "No new mark was saved", sec: lengthOf(silences, lengthSec) },
+        ];
+        const rest = lengthSec - coveredSec - known.reduce((sum, { sec }) => sum + sec, 0);
+        const gaps = [...known, { reason: "Nobody looked at the call window", sec: rest }]
+            .filter(({ sec }) => amounts.tells(sec))
+            .sort((a, b) => b.sec - a.sec);
+        const isWhole = amounts.isWhole(coveredSec);
+        return {
+            state: coveredSec === 0 ? "none" : isWhole ? "whole" : "part",
+            coveredSec,
+            spans,
+            text: [
+                coveredSec > 0 ? `Read for ${amounts.share(coveredSec)}.` : "Never read.",
+                ...(isWhole ? [] : gaps.map(({ reason, sec }) => `${reason} for ${amounts.of(sec)}.`)),
+            ].join(" "),
+        };
+    },
+    participants: ({ evidence }, { noCallWindow }) => {
+        const count = evidence?.participants?.length ?? 0;
+        return count === 0
+            ? none(noCallWindow ?? "Nobody was read from the call.")
+            : { state: "whole", count, text: `${count} ${count === 1 ? "person" : "people"}.` };
+    },
+    sound: ({ tracks }, _input, amounts) => {
+        const spans = (seat: Seat) =>
+            tracks.filter((track) => track.seat === seat).flatMap((track) => track.pieces.map(pieceSpan));
+        const sides = [
+            { name: "the microphone", sec: lengthOf(spans("mic"), amounts.lengthSec) },
+            { name: "the call", sec: lengthOf(spans("call"), amounts.lengthSec) },
+        ];
+        const [mic, call] = sides.map(({ sec }) => amounts.share(sec));
+        const kept = sides.filter(({ sec }) => sec > 0);
+        const coveredSec = Math.min(...sides.map(({ sec }) => sec));
+
+        if (kept.length === 0) {
+            return none("None on this Mac.");
+        }
+
+        const text =
+            kept.length === 1
+                ? `Only ${kept[0]!.name}, for ${amounts.share(kept[0]!.sec)}.`
+                : mic === call
+                  ? `The microphone and the call, for ${mic}.`
+                  : `The microphone for ${mic}, the call for ${call}.`;
+        return {
+            state: amounts.isWhole(coveredSec) ? "whole" : "part",
+            coveredSec: kept.length === 1 ? kept[0]!.sec : coveredSec,
+            text,
+        };
+    },
+};
+
+/** A fact that a meeting without a call window cannot have, so its absence is no hole. */
+const NEEDS_CALL_WINDOW: ReadonlySet<SourceFact> = new Set(["speaking", "participants"]);
+
+function summaryOf(sources: readonly SourceReport[], incomplete: readonly ReportedFact[]): string {
+    const owner = sources.find((one) => one.ownsWords);
+    const others = sources.filter((one) => one !== owner).map((one) => one.label);
+    return [
+        owner ? `Words from ${owner.label}.` : "No words yet.",
+        ...(others.length > 0 ? [`${owner ? "Also" : "There is"}: ${others.join(", ")}.`] : []),
+        ...(incomplete.length > 0
+            ? [`Not complete: ${incomplete.map((fact) => LABELS[fact].toLowerCase()).join(", ")}.`]
+            : []),
+    ].join(" ");
+}
+
+/**
+ * Which sources a meeting has, which one gave the words, and how much of the meeting each one saw, in words for a
+ * person. Every text comes from the source's own label and facts, so a new source is told without a change here. It
+ * reads what was saved and measures nothing.
+ */
+export function describeSources(input: SourceReportInput): MeetingSourcesReport {
+    const amounts = new Amounts(input.lengthSec);
+    const covered = new Map<ReportedFact, EvidenceSpan[]>();
+    const sources = input.sources.map((one): SourceReport => {
+        const facts = REPORTED_FACTS.map((fact): SourceFactReport => {
+            const { spans, ...body }: FactBody = one.failure
+                ? none(sentence(`Not read: ${one.failure}`))
+                : one.source.facts.includes(fact)
+                  ? READERS[fact](one, input, amounts)
+                  : none(`${one.source.label} cannot tell this.`);
+            covered.set(fact, [...(covered.get(fact) ?? []), ...(spans ?? [])]);
+            return { fact, label: LABELS[fact], ...body };
+        });
+        return { id: one.source.id, label: one.source.label, ownsWords: one.ownsWords, facts };
+    });
+    const incomplete = REPORTED_FACTS.filter(
+        (fact) =>
+            !(input.noCallWindow && NEEDS_CALL_WINDOW.has(fact)) &&
+            !sources.some((one) => one.facts.some((row) => row.fact === fact && row.state === "whole")) &&
+            !amounts.isWhole(lengthOf(covered.get(fact) ?? [], input.lengthSec))
+    );
+    return {
+        meeting: input.meeting,
+        lengthSec: Math.round(input.lengthSec),
+        sources,
+        incomplete,
+        summary: summaryOf(sources, incomplete),
+    };
+}

@@ -27,6 +27,13 @@ hold all the words, without case or accents, with names and terms corrected. Nar
 `--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
 `tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
 
+## What each source of a meeting gave
+
+`tools meetings sources <meeting>` (REPL: `meetings.sources({ meeting })`) says which source gave the words, and how much of
+the meeting each one saw and heard: words, channels, speaking marks, people and sound, with the reason for what is missing.
+Read it before you explain why a meeting has few names: "Speaking marks: Read for 7 of 178 minutes" is the answer. It only
+reads. `incomplete` names what all sources together do not cover.
+
 ## A recording without a transcript
 
 `tools meetings transcribe <meeting>` (REPL: `meetings.transcribe({ meeting })`) writes our own recorder's sound down with

@@ -15,7 +15,7 @@ const WHOLE: EvidenceSpan = { fromSec: Number.NEGATIVE_INFINITY, toSec: Number.P
 const READING_VALID_SEC = 10;
 
 /** The spans in time order, with those that touch or overlap made one. */
-function united(spans: readonly EvidenceSpan[]): EvidenceSpan[] {
+export function united(spans: readonly EvidenceSpan[]): EvidenceSpan[] {
     const out: EvidenceSpan[] = [];
 
     for (const span of spans.filter((one) => one.toSec > one.fromSec).toSorted((a, b) => a.fromSec - b.fromSec)) {
@@ -32,7 +32,7 @@ function united(spans: readonly EvidenceSpan[]): EvidenceSpan[] {
 }
 
 /** What `spans` hold outside `taken`; both in any order. */
-function without(spans: readonly EvidenceSpan[], taken: readonly EvidenceSpan[]): EvidenceSpan[] {
+export function without(spans: readonly EvidenceSpan[], taken: readonly EvidenceSpan[]): EvidenceSpan[] {
     let left = united(spans);
 
     for (const cut of united(taken)) {
@@ -59,12 +59,15 @@ function failedSpans(readings: readonly SpeakingObservation[]): EvidenceSpan[] {
     });
 }
 
-function byTime(readings: readonly SpeakingObservation[]): SpeakingObservation[] {
+export function byTime(readings: readonly SpeakingObservation[]): SpeakingObservation[] {
     return readings.toSorted((a, b) => a.tSec - b.tSec);
 }
 
-/** Where a source answers a fact. A source with none of it answers nowhere, whatever it covers by its nature. */
-function answered(evidence: MeetingEvidence, fact: SpanFact): EvidenceSpan[] {
+/**
+ * Where a source answers a fact; the whole of time for a source that covers the meeting by its nature. A source with
+ * none of the fact answers nowhere.
+ */
+export function answered(evidence: MeetingEvidence, fact: SpanFact): EvidenceSpan[] {
     const stated = evidence.coverage?.[fact];
 
     if (fact === "channels") {
@@ -111,7 +114,7 @@ function segmentsIn(segments: readonly EvidenceSegment[], spans: readonly Eviden
     );
 }
 
-function validUntil(reading: SpeakingObservation): number {
+export function validUntil(reading: SpeakingObservation): number {
     return reading.validUntilSec ?? reading.tSec + READING_VALID_SEC;
 }
 

@@ -389,6 +389,14 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(context.signal ? { signal: context.signal } : {}),
             });
         },
+        "meeting.sources": async ({ meeting }) => {
+            const store = storeOf();
+            const record = recordOf(store, meeting);
+            const { meetingSources } = await import("../source-report-read");
+            const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+            const linked = deps.linkedSource?.(record);
+            return meetingSources({ store, record, config, ...(linked ? { linked } : {}) });
+        },
         "meeting.transcribe.preview": async (params) => {
             const { planOwnWords } = await import("../own-recording/words");
             return planOwnWords(await ownWordsInput(params));

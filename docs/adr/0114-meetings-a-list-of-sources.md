@@ -56,6 +56,16 @@ Added with `tools meetings transcribe`, which writes a recording down that no ot
 - **The list:** the evidence of the rules, the finish (from this Mac only), and the revision that tells the window to read
   again.
 
+## What a person sees
+
+- **One report for every door** (`describeSources`): the command, the service, the REPL and the window show the same texts.
+  A text comes from the source's own label and facts and from the reason that it saved, never from a check of its name.
+- **The report is stricter than the combination.** A source that saves only changes states no coverage, and the
+  combination takes that as the whole meeting (see Rejected, the last point). In the report ten minutes without a new
+  mark count as not read, because one recording had 161 readings in three hours and would have said "read for all".
+- **The channel order of our own file is a fact** (`writtenLayout`). The check by tagged passages needs 20 on a side,
+  so a short recording had no microphone although our own code wrote it to the left channel.
+
 ## Autostart
 
 - **Each source has its own switch, and the watcher asks every source that is on.** The first one that sees a meeting

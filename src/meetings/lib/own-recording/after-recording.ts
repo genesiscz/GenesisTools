@@ -53,7 +53,7 @@ export async function prepareOwnRecording(
         const [owner] = await opened.evidenceParts();
         const tracks = recorderTracksOf(store.folder(record.id), (await opened.timeline()).zeroMs);
 
-        if (owner && !owner.evidence?.segments.length && tracks.length > 0) {
+        if (owner && !owner.failure && !owner.evidence?.segments.length && tracks.length > 0) {
             const channels = await (options.measure ?? measureOwnChannels)({
                 folder: store.folder(record.id),
                 tracks,

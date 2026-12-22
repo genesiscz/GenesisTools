@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
@@ -17,6 +17,8 @@ import * as ownReadings from "./own-recording/readings";
 import { ownRecordingSource } from "./own-recording/source";
 import { saveSoundClock } from "./sound";
 import { readSourceCopy } from "./source-copy";
+import { describeSources, type ReportedSource } from "./source-report";
+import { meetingSources } from "./source-report-read";
 import { type LinkedSource, linkedSource, linkedSources, sourceRefOf, sourceRefsOf } from "./sources";
 import { hasSourceAudioToWatch } from "./watch";
 
@@ -188,6 +190,148 @@ describe("combinedEvidence", () => {
         expect(both?.participants?.map(({ name }) => name)).toEqual(["Bob Example"]);
         expect(both?.origins?.participants).toEqual([{ fromSec: 0, toSec: 5, source: "recorder" }]);
         expect(both?.files).toHaveLength(2);
+    });
+});
+
+describe("what each source of a meeting gave", () => {
+    const MINUTE = 60;
+    const LENGTH = 58 * MINUTE;
+    const reported = (options: Partial<ReportedSource> & { id: string; label: string }): ReportedSource => ({
+        source: {
+            id: options.id,
+            label: options.label,
+            facts: ["words", "channels", "speaking", "participants", "sound"],
+        },
+        ownsWords: false,
+        evidence: null,
+        tracks: [],
+        ...options,
+    });
+    const describeOf = (sources: ReportedSource[], noCallWindow?: string) =>
+        describeSources({
+            meeting: "m",
+            lengthSec: LENGTH,
+            lines: { count: 412, fromSec: 3, toSec: 3460 },
+            sources,
+            ...(noCallWindow ? { noCallWindow } : {}),
+        });
+    const textsOf = (sources: ReportedSource[], index = 0) =>
+        Object.fromEntries(describeOf(sources).sources[index]!.facts.map(({ fact, text }) => [fact, text]));
+
+    test("a source this code never heard of is told by its own label and facts", () => {
+        const orchard = reported({
+            id: "orchard-notes",
+            label: "Orchard Notes",
+            ownsWords: true,
+            source: { id: "orchard-notes", label: "Orchard Notes", facts: ["words", "speaking"] },
+            evidence: part("wisprflow", {
+                speaking: [
+                    { tSec: 0, speaking: ["Alice"], validUntilSec: 30 * MINUTE },
+                    { tSec: 30 * MINUTE, speaking: [], speakingUnknown: true, reason: "orchard-frost" },
+                ],
+                coverage: { speaking: [{ fromSec: 0, toSec: 30 * MINUTE }] },
+            }).evidence,
+        });
+        const report = describeOf([orchard]);
+
+        expect(report.sources[0]).toMatchObject({ id: "orchard-notes", label: "Orchard Notes", ownsWords: true });
+        expect(report.summary).toStartWith("Words from Orchard Notes.");
+        expect(textsOf([orchard])).toEqual({
+            words: "412 lines, from 00:03 to 57:40.",
+            channels: "Orchard Notes cannot tell this.",
+            // The code of another source reads as a read that failed; after its last row nobody looked.
+            speaking: "Read for 30 of 58 minutes. Nobody looked at the call window for 28 minutes.",
+            participants: "Orchard Notes cannot tell this.",
+            sound: "Orchard Notes cannot tell this.",
+        });
+    });
+
+    test("the speaking marks say how long they were read and what kept the rest from it", () => {
+        const speaking = [
+            ...Array.from({ length: 41 }, (_, minute) => ({ tSec: minute * MINUTE, speaking: ["Bob"] })),
+            { tSec: 41 * MINUTE, speaking: [], speakingUnknown: true, reason: "source_occluded" },
+            { tSec: 50 * MINUTE, speaking: [], speakingUnknown: true, reason: "covered" },
+            { tSec: 52 * MINUTE, speaking: [], speakingUnknown: true, reason: "made-up" },
+            { tSec: 57 * MINUTE, speaking: [], speakingUnknown: true },
+        ];
+        const wispr = reported({
+            id: "wisprflow",
+            label: "Wispr Flow",
+            ownsWords: true,
+            evidence: part("wisprflow", { speaking }).evidence,
+        });
+
+        expect(textsOf([wispr]).speaking).toBe(
+            "Read for 41 of 58 minutes. The call window was covered for 11 minutes. The read of the call window failed for 5 minutes. Nothing was read for 1 minute."
+        );
+    });
+
+    test("a source that saves only changes and saved none for ten minutes did not read them", () => {
+        const speaking = [0, 5, 10, 12, 30, 35, 40, 45, 50, 55].map((minute) => ({
+            tSec: minute * MINUTE,
+            speaking: ["Bob"],
+        }));
+        const wispr = reported({
+            id: "wisprflow",
+            label: "Wispr Flow",
+            evidence: part("wisprflow", { speaking }).evidence,
+        });
+
+        expect(textsOf([wispr]).speaking).toBe("Read for 40 of 58 minutes. No new mark was saved for 18 minutes.");
+    });
+
+    test("two sources that fill each other's holes leave nothing incomplete, and a failed one says why", () => {
+        const span = (fromMin: number, toMin: number) => ({
+            channels: [{ fromSec: fromMin * MINUTE, toSec: toMin * MINUTE }],
+        });
+        const first = reported({
+            id: "a",
+            label: "First",
+            ownsWords: true,
+            evidence: part("wisprflow", { segments: [heard(0, 5, "mic")], coverage: span(0, 30) }).evidence,
+        });
+        const second = reported({
+            id: "b",
+            label: "Second",
+            evidence: part("recorder", { segments: [heard(1800, 1805, "mic")], coverage: span(30, 58) }).evidence,
+        });
+        const broken = reported({ id: "c", label: "Third", failure: "unreadable" });
+
+        expect(textsOf([first, second]).channels).toBe("Known for 30 of 58 minutes.");
+        expect(describeOf([first, second]).incomplete).toEqual(["speaking", "participants", "sound"]);
+        expect(describeOf([first]).incomplete).toContain("channels");
+        expect(textsOf([first, broken], 1).channels).toBe("Not read: unreadable.");
+        // Without a call window nobody can be read from it, so that is no hole.
+        expect(describeOf([first, second], "No call app is known for this meeting.").incomplete).toEqual(["sound"]);
+    });
+
+    test("a recording that nobody wrote down has its source and no owner, and the read writes nothing", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+        const folder = store.folder(record.id);
+        const filesIn = () => readdirSync(folder, { recursive: true, encoding: "utf8" }).toSorted();
+        const before = filesIn();
+        const config = await new MeetingsConfigStore(store.storage).read();
+        writeFileSync(join(folder, ownReadings.CALL_READINGS_FILE), "{}\n");
+        const read = spyOn(ownReadings, "readOwnReadings").mockReturnValue({
+            speaking: [{ tSec: 0, speaking: ["Bob Example"], validUntilSec: 20 }],
+            coverage: [{ fromSec: 0, toSec: 20 }],
+            people: ["Bob Example"],
+        });
+
+        try {
+            const report = await meetingSources({ store, record: { ...record, platform: "teams" }, config });
+
+            expect(report.sources).toMatchObject([{ id: "recorder", ownsWords: false }]);
+            expect(report.sources[0]?.facts.find(({ fact }) => fact === "words")?.text).toContain("has no words yet");
+            expect(report.sources[0]?.facts.find(({ fact }) => fact === "speaking")?.text).toBe(
+                "Read for all 20 seconds."
+            );
+            expect(report.summary).toStartWith("No words yet. There is: Our own recording.");
+        } finally {
+            read.mockRestore();
+        }
+
+        expect(filesIn()).toEqual([...before, ownReadings.CALL_READINGS_FILE].toSorted());
     });
 });
 

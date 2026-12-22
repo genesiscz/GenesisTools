@@ -462,6 +462,7 @@ export class MeetingsToolset extends ReplToolset {
                 summaryPreview: serviceCall("meeting.summary.preview"),
                 summaryMake: async (params: MeetingsParams<"meeting.summary.make">) =>
                     withMeetingsClient((client) => client.call("meeting.summary.make", params), { role: "agent" }),
+                sources: serviceCall("meeting.sources"),
                 transcribePreview: serviceCall("meeting.transcribe.preview"),
                 transcribe: async (params: MeetingsParams<"meeting.transcribe">) =>
                     withMeetingsClient((client) => client.call("meeting.transcribe", params), { role: "agent" }),

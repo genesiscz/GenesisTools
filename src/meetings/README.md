@@ -14,6 +14,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `new --source wisprflow:<id>` | Create it from a source's meeting: title, times, people, the calendar entry |
 | `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `show` also says how many seconds of sound the recorder lost, per source (`lostSound` in the JSON; a muted or paused stretch is no loss), and which exported and polished files are older than the last change of a speaker's name (`olderExports`): such a file can still show a name that was corrected. REPL: `meetings.show({ meeting })`. `--limit` keeps the newest n, after `--project` |
 | `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`. REPL: `meetings.search(words)` |
+| `sources <meeting> [--json]` | What each source of the meeting gave: which one gave the words, and for the words, the channels, the speaking marks, the people and the sound how much of the meeting it covers, or why it covers nothing. It measures nothing and writes nothing. See [What each source gave](#what-each-source-gave) |
 | `transcribe <meeting> [--dry-run] [--language <code>] [--provider <name>] [--model <model>] [-y] [--json]` | Write our own recorder's sound down: the transcript of a recording that no other source has. The local model is the default and free. `--dry-run` prints the model, the minutes and the price. See [Our own words](#our-own-words). REPL: `meetings.transcribePreview({ meeting })`, `meetings.transcribe({ meeting })` |
 | `summary <meeting> [--json]`, `summary <meeting> --make [-y]` | The saved summary: decisions, asks with their owner, open questions, each with the lines that show it. `--make` asks a model for a new one, after a preview of the cost. See [A summary of a meeting](#a-summary-of-a-meeting). REPL: `meetings.summary({ meeting })`, `.summaryPreview`, `.summaryMake` |
 | `set <meeting> --project <name> \| --title <text>` | Change a field |
@@ -781,6 +782,34 @@ Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class na
   first and ours fill the gaps it left (`global.sources.prefer.speaking`).
 
 `tools meetings call-window` shows the same reading now; in the node REPL it is `meetings.callWindow()`.
+
+### What each source gave
+
+A meeting can have several sources: Wispr Flow, our own recording, and others later. One of them gave the words. Every
+other source fills what the first one did not see.
+
+```bash
+tools meetings sources last
+```
+
+```text
+Words from Wispr Flow. Also: Our own recording. Not complete: speaking marks.
+
+Wispr Flow (gave the words)
+  Words: 412 lines, from 00:03 to 57:40.
+  Microphone or call: Known for all 58 minutes.
+  Speaking marks: Read for 41 of 58 minutes. The call window was covered for 9 minutes. No new mark was saved for 8 minutes.
+  People in the call: 4 people.
+  Sound: The microphone and the call, for all 58 minutes.
+```
+
+- The Meetings window shows the same on the Context tab, under "Sources". The block opens by itself when there are several
+  sources or something is missing; the window setting "Open the sources of a meeting" changes that.
+- A source that saves only changes can be silent while one person speaks. Ten minutes without a new mark count as not read.
+- "Not complete" names what all sources together do not cover. A meeting without a known call app has no window to read, so
+  its missing marks are not named there.
+- In the node REPL it is `meetings.sources({ meeting })`. The text of a source comes from its own name and facts, so a new
+  source shows up without a change here.
 
 ### Our own words
 

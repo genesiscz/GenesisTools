@@ -42,6 +42,7 @@ import {
     listenPrepare,
     meetingFinish,
     meetingPeopleEdit,
+    meetingSourcesRead,
     meetingSummaryMake,
     meetingSummaryPreview,
     meetingSummaryRead,
@@ -135,6 +136,11 @@ export const summaryMake = defineMethod({
     ...meetingSummaryMake,
     name: "summaryMake",
     doc: `Send a meeting's transcript to the model that the meetings model settings allow and save the summary, meetings.summaryMake({ meeting, replace? }). Only when the user asked for a summary; read summaryPreview first. Without replace: true a saved summary stays and nothing is sent. { made: false, code, text } says why there is none. CLI twin: ${toolCommand("meetings", "summary")} <meeting> --make --yes.`,
+});
+export const sources = defineMethod({
+    ...meetingSourcesRead,
+    name: "sources",
+    doc: `What each source of a meeting gave, meetings.sources({ meeting: "last" }): sources [{ id, label, ownsWords, facts }] with the owner of the words first; each fact (words, channels, speaking, participants, sound) has state whole, part or none, coveredSec and a text that says how much of the meeting it covers or why it covers nothing. incomplete names what all sources together do not cover, and summary is one line. It measures nothing. CLI twin: ${toolCommand("meetings", "sources")} <meeting>.`,
 });
 export const transcribePreview = defineMethod({
     ...meetingTranscribePreview,
@@ -1424,6 +1430,7 @@ export const meetingsToolsetApi = defineApi({
         summary,
         summaryPreview,
         summaryMake,
+        sources,
         transcribePreview,
         transcribe,
         levels,
