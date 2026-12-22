@@ -52,6 +52,8 @@ export interface TypeCheckResult {
     added: TypeProblem[];
     /** How many errors were there at that check already. */
     known: number;
+    /** True when a tsconfig had no earlier record to compare with, so `added` holds every error of it. */
+    first?: true;
     /** Set when no verdict exists: no compiler, no tsconfig, a timeout. Never read it as "no errors". */
     unknown?: string;
 }

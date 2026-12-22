@@ -1,0 +1,199 @@
+/**
+ * fable-replace — THE SHORT REQUEST. A caller writes one edit the way it thinks of it, `{ file, find, replace }`, and
+ * this module turns it into the FileEdit JSON that `editsFromJson` checks field by field. Only shapes with exactly one
+ * meaning are turned; anything else keeps its key, so the strict reader refuses it by name.
+ */
+
+import { FableReplaceError } from "./internal";
+
+type JsonObject = Record<string, unknown>;
+
+/** The keys of one op when it is written flat, beside `file` or without a `kind` in `ops`. */
+export const FLAT_OP_KEYS = [
+    "kind",
+    "label",
+    "optional",
+    "find",
+    "replace",
+    "all",
+    "count",
+    "expect",
+    "expected",
+    "at",
+    "flags",
+    "wholeLines",
+    "insertAfter",
+    "insertBefore",
+    "text",
+    "append",
+    "anchor",
+    "occurrence",
+    "from",
+    "to",
+    "keepFrom",
+    "keepTo",
+    "containing",
+    "matching",
+    "scope",
+    "content",
+    "expectSha256",
+] as const;
+
+const HINTS: Record<string, string> = {
+    old: "find",
+    oldText: "find",
+    oldString: "find",
+    old_string: "find",
+    search: "find",
+    new: "replace",
+    newText: "replace",
+    newString: "replace",
+    new_string: "replace",
+    replacement: "replace",
+    with: "replace",
+    op: "ops",
+    changes: "ops",
+    path: "file",
+    filePath: "file",
+    file_path: "file",
+    after: "insertAfter",
+    before: "insertBefore",
+    line: "at",
+    create: "createWith",
+    rename: "renameTo",
+    replaceAll: "all",
+    replace_all: "all",
+};
+
+/** The key a caller most likely meant, as the end of a refusal; empty when nothing is close. */
+export const keyHint = (key: string): string => (Object.hasOwn(HINTS, key) ? `; did you mean "${HINTS[key]}"?` : "");
+
+const refuse = (path: string, problem: string): never => {
+    throw new FableReplaceError(`edits JSON: ${path} ${problem}`, 2);
+};
+
+const isObject = (value: unknown): value is JsonObject =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Moves the value of `from` to `to`; two different values for one meaning are refused. */
+const rename = (op: JsonObject, { from, to, path }: { from: string; to: string; path: string }): void => {
+    if (op[from] === undefined) {
+        return;
+    }
+
+    if (op[to] !== undefined && op[to] !== op[from]) {
+        refuse(path, `has both ${to} (${JSON.stringify(op[to])}) and ${from} (${JSON.stringify(op[from])}): keep one`);
+    }
+
+    op[to] = op[from];
+    delete op[from];
+};
+
+/** One op in the short form, as the op object with a `kind` that the strict reader knows. */
+const expandOp = (value: unknown, path: string): unknown => {
+    if (!isObject(value)) {
+        return value;
+    }
+
+    const op: JsonObject = { ...value };
+    for (const side of ["insertAfter", "insertBefore"] as const) {
+        // A `kind: "insertAfter"` op carries `anchor`; only the key form is short.
+        if (op[side] === undefined) {
+            continue;
+        }
+
+        if (op.find !== undefined || op.kind !== undefined || op.anchor !== undefined) {
+            refuse(path, `mixes ${side} with another op: one op does one thing, so write two ops`);
+        }
+
+        op.kind = side === "insertAfter" ? "insertLinesAfter" : "insertLinesBefore";
+        op.anchor = op[side];
+        delete op[side];
+    }
+
+    if (op.append !== undefined && op.kind === undefined) {
+        if (op.find !== undefined || op.text !== undefined) {
+            refuse(path, "mixes append with another op: one op does one thing, so write two ops");
+        }
+
+        op.kind = "append";
+        op.text = op.append;
+        delete op.append;
+    }
+
+    if (op.kind === undefined && isObject(op.find)) {
+        op.kind = "regex";
+    }
+
+    if (op.kind === "regex") {
+        if (typeof op.find === "string") {
+            op.find = { source: op.find, ...(op.flags === undefined ? {} : { flags: op.flags }) };
+            delete op.flags;
+        }
+
+        if (op.all === true || op.count === "all") {
+            // A regex takes every match unless it says how many.
+            delete op.all;
+            delete op.count;
+        }
+
+        rename(op, { from: "count", to: "expect", path });
+        rename(op, { from: "expected", to: "expect", path });
+        return op;
+    }
+
+    if (op.kind === undefined || op.kind === "replace" || op.kind === "fuzzy") {
+        if (op.all === true && op.count === undefined) {
+            op.count = "all";
+        }
+
+        if (op.all === true || op.all === false) {
+            delete op.all;
+        }
+
+        rename(op, { from: "expect", to: "count", path });
+        rename(op, { from: "expected", to: "count", path });
+        return op;
+    }
+
+    rename(op, { from: "expected", to: "expect", path });
+    return op;
+};
+
+/** One item of `edits`: a FileEdit, or a file with the keys of one op beside it. */
+const expandItem = (value: unknown, path: string): unknown => {
+    if (!isObject(value)) {
+        return value;
+    }
+
+    const file: JsonObject = {};
+    const op: JsonObject = {};
+    for (const [key, field] of Object.entries(value)) {
+        const flat = FLAT_OP_KEYS.some((known) => known === key);
+        (flat ? op : file)[key] = field;
+    }
+
+    if (Object.keys(op).length === 0) {
+        return Array.isArray(file.ops)
+            ? { ...file, ops: file.ops.map((one, index) => expandOp(one, `${path}.ops[${index}]`)) }
+            : file;
+    }
+
+    if (file.ops !== undefined) {
+        refuse(
+            path,
+            `has ops and also ${Object.keys(op).join(", ")}: put that op into ops, or send it as its own item`
+        );
+    }
+
+    return { ...file, ops: [expandOp(op, path)] };
+};
+
+/** The `edits` value of a request, one item or a list, as FileEdit JSON for `editsFromJson`. */
+export const expandEdits = (value: unknown): unknown => {
+    if (isObject(value)) {
+        return [expandItem(value, "[0]")];
+    }
+
+    return Array.isArray(value) ? value.map((item, index) => expandItem(item, `[${index}]`)) : value;
+};

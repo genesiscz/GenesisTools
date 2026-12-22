@@ -29,6 +29,8 @@ export type JournalOutcome =
     | "verify-failed"
     | "verify-unknown"
     | "stale-prose"
+    | "check-failed"
+    | "temporary"
     | "dry-ok"
     | "dry-miss"
     | "partial"

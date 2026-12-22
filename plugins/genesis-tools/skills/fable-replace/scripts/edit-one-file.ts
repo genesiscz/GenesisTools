@@ -79,6 +79,26 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
     const found = offsets.length;
     const lines = linesAt(content, offsets);
     const want = op.count ?? 1;
+    if (op.atLine !== undefined && op.find !== op.replace && found > 0) {
+        const here = offsets.filter((_, index) => lines[index] === op.atLine);
+        if (here.length === 1) {
+            return {
+                content: replaceAtOffsets({
+                    content,
+                    offsets: here,
+                    length: op.find.length,
+                    replacement: op.replace,
+                }),
+                result: { status: "OK", desc, found: 1, lines: [op.atLine] },
+            };
+        }
+
+        const reason =
+            here.length === 0
+                ? `no occurrence starts at line ${op.atLine}; found ${found} at line(s) ${lineList(lines)}`
+                : `${here.length} occurrences start at line ${op.atLine} — add surrounding context to disambiguate`;
+        return { content, result: { status: op.optional ? "SKIP" : "MISS", desc, reason, found, lines } };
+    }
 
     if (op.find === op.replace) {
         // Refused like a MISS, but named apart: the needle matched, the op itself changes nothing.

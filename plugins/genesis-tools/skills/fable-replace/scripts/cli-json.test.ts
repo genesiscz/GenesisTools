@@ -180,7 +180,7 @@ describe("--edits - --json", () => {
         expect(read("retry/r.ts")).toBe("const r = 2;\n");
     });
 
-    test("a no-op refusal stays MISS in the v1 wire report and the batch writes nothing", async () => {
+    test("an op whose find equals its replace stops nothing beside a real op, and is a MISS when it is all there is", async () => {
         put("edits/a.ts", "const x = 1;\n");
         put("edits/c.ts", "const c = 1;\n");
         const edits = [
@@ -192,15 +192,19 @@ describe("--edits - --json", () => {
             stdin: JSON.stringify(edits),
         });
 
-        expect(child.status).toBe(1);
+        expect(child.status).toBe(0);
         const report = reportOf(child);
-        expect(report).toMatchObject({ ok: false, exitCode: 1, missCount: 1, written: [] });
-        expect(report.files[0].ops[0]).toMatchObject({
-            status: "MISS",
-            found: 1,
-            reason: "find === replace (no-op edit)",
+        expect(report).toMatchObject({ ok: true, missCount: 0, written: ["a.ts"] });
+        expect(report.files[0].ops[0]).toMatchObject({ status: "SKIP", reason: "find === replace (no-op edit)" });
+        expect(report.warnings?.join()).toContain("changed nothing");
+        expect(read("edits/a.ts")).toBe("const x = 2;\n");
+
+        const alone = await cli(["--edits", "-", "--json", "--cwd", path.join(base, "edits")], {
+            cwd: base,
+            stdin: JSON.stringify(edits.slice(0, 1)),
         });
-        expect(read("edits/a.ts")).toBe("const x = 1;\n");
+        expect(alone.status).toBe(1);
+        expect(reportOf(alone).files[0].ops[0]).toMatchObject({ status: "MISS", found: 1 });
     });
 
     test("a refusal (input that is not JSON) is a report with exit 2, and nothing else is printed", async () => {
@@ -475,5 +479,114 @@ describe("a copy marker through the spec door", () => {
         expect(read("copy3/dst.ts")).toBe(
             "/** Adds. */\nexport function add(a: number, b: number): number {\n    return a + b;\n}\n"
         );
+    });
+});
+
+describe("the requests around an edit", () => {
+    let dir = "";
+
+    const git = async (...args: string[]): Promise<number> => {
+        const identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+        const plain = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
+        return (await spawn(["git", ...identity, ...plain, ...args], { cwd: dir })).status;
+    };
+
+    const ask = async (
+        args: string[],
+        input?: unknown
+    ): Promise<{ status: number; answer: Record<string, unknown> }> => {
+        const child = await cli([...args, "--json", "--cwd", dir], {
+            cwd: base,
+            stdin: input === undefined ? undefined : JSON.stringify(input),
+        });
+        expect(child.stderr).toBe("");
+        return { status: child.status, answer: JSON.parse(child.stdout) };
+    };
+
+    beforeAll(async () => {
+        dir = path.join(base, "around");
+        put("around/value.ts", "export const value = 1;\n");
+        put("around/check.ts", 'import { value } from "./value";\n\nprocess.exit(value === 2 ? 0 : 1);\n');
+        await git("init", "-q", "-b", "main");
+        await git("add", ".");
+        await git("commit", "-q", "-m", "fixture");
+    });
+
+    test("one flat edit answers short, and its undo id takes it back once", async () => {
+        const edit = { file: "value.ts", find: "value = 1", replace: "value = 2" };
+        const { status, answer } = await ask(["--edits", "-", "--report", "short"], edit);
+        expect(status).toBe(0);
+        expect(answer).toEqual({ v: 1, ok: true, wrote: ["value.ts:1 +1 -1"], undo: answer.undo });
+        expect(read("around/value.ts")).toBe("export const value = 2;\n");
+
+        const undone = await ask(["--undo", String(answer.undo)]);
+        expect(undone).toMatchObject({ status: 0, answer: { ok: true, restored: [path.join(dir, "value.ts")] } });
+        expect(read("around/value.ts")).toBe("export const value = 1;\n");
+
+        const unknown = await ask(["--undo", "cli-0-nobody"]);
+        expect(unknown).toMatchObject({ status: 2, answer: { ok: false } });
+    });
+
+    test("--temporarily answers how the command ended and leaves the old bytes, for a pass and for a fail", async () => {
+        const edit = { file: "value.ts", find: "value = 1", replace: "value = 2" };
+        const passed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], edit);
+        expect(passed).toMatchObject({ status: 0, answer: { ok: true, exitCode: 0, restored: 1 } });
+
+        const wrong = { ...edit, replace: "value = 3" };
+        const failed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], wrong);
+        expect(failed).toMatchObject({ status: 1, answer: { ok: false, exitCode: 1, expected: "pass" } });
+        expect(read("around/value.ts")).toBe("export const value = 1;\n");
+    });
+
+    test("--prove runs the test against the committed content of a file and against the new one", async () => {
+        put("around/value.ts", "export const value = 2;\n");
+        const input = { test: `"${process.execPath}" check.ts`, without: ["value.ts"] };
+        const { status, answer } = await ask(["--prove", "-"], input);
+        expect(answer).toMatchObject({ ok: true, proven: true, without: { exitCode: 1 }, with: { exitCode: 0 } });
+        expect(status).toBe(0);
+        expect(read("around/value.ts")).toBe("export const value = 2;\n");
+
+        const refused = await ask(["--prove", "-"], { ...input, wihtout: [] });
+        expect(refused).toMatchObject({ status: 2 });
+        expect(String(refused.answer.error)).toContain("wihtout");
+        put("around/value.ts", "export const value = 1;\n");
+    });
+
+    test("--conflicts lists both sides, and --resolve writes the answer and names the lost line", async () => {
+        await git("checkout", "-q", "-b", "side");
+        put("around/value.ts", "export const value = 20;\n");
+        await git("commit", "-q", "-am", "side");
+        await git("checkout", "-q", "main");
+        put("around/value.ts", "export const value = 10;\n");
+        await git("commit", "-q", "-am", "main");
+        expect(await git("merge", "side")).not.toBe(0);
+
+        const { answer: list } = await ask(["--conflicts"]);
+        const [conflict] = list.conflicts as { id: string; file: string }[];
+        expect(conflict.file).toBe("value.ts");
+
+        const { status, answer } = await ask(["--resolve", "-", "--report", "short"], { [conflict.id]: "theirs" });
+        expect(status).toBe(0);
+        expect(answer).toMatchObject({
+            ok: true,
+            lost: [{ id: conflict.id, side: "ours", lines: ["export const value = 10;"] }],
+        });
+        expect(read("around/value.ts")).toBe("export const value = 20;\n");
+        expect(await git("diff", "--diff-filter=U", "--name-only", "--exit-code")).not.toBe(0);
+    });
+
+    test("flags that would be dropped beside each other are refused", async () => {
+        const refused = [
+            ["--edits", "-", "--expect", "fail"],
+            ["--edits", "-", "--temporarily", "true", "--dry"],
+            ["--conflicts", "--undo", "x"],
+            ["--edits", "-", "--check", "slow"],
+            ["--edits", "-", "--report", "long"],
+        ];
+        const answers = await Promise.all(refused.map((args) => ask(args, [])));
+        for (const { status, answer } of answers) {
+            expect(status).toBe(2);
+            expect(String(answer.error)).toContain("Nothing was done");
+        }
     });
 });

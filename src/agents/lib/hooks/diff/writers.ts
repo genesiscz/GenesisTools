@@ -22,7 +22,7 @@ import type { NamedChange } from "./named";
 
 /** The journal's tail that is read: far more than one call writes. */
 const TAIL_BYTES = 256 * 1024;
-const WRITTEN = new Set(["ok", "written", "verify-failed", "verify-unknown", "stale-prose", "partial"]);
+const WRITTEN = new Set(["ok", "written", "verify-failed", "verify-unknown", "stale-prose", "check-failed", "partial"]);
 const MANIFEST = "fable-replace-manifest.json";
 
 interface JournalLine {

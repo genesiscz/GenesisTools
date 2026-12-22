@@ -29,6 +29,8 @@ import {
     rollback,
     writeBackup,
 } from "./backup-and-rollback";
+import { type AfterWriteChecks, afterWriteChecks, prewriteChecks } from "./checks/run-checks";
+import type { CheckNote } from "./checks/types";
 import { scanComments } from "./comments";
 import { applyOps } from "./edit-one-file";
 import { COLORS, changedOnDisk, FableReplaceError, paint, preview } from "./internal";
@@ -171,6 +173,10 @@ const diffHunks = (before: string, after: string): Hunk[] => {
     return out;
 };
 
+const CONFLICT_MARKER_RE = /^<{7,}(?: |$)/m;
+
+const noteText = ({ file, line, text }: CheckNote): string => `${file}${line === undefined ? "" : `:${line}`}: ${text}`;
+
 /** The hunks as the printed diff, cut after `maxLines` lines. */
 const formatHunks = (hunks: Hunk[], maxLines: number): string => {
     const out: string[] = [];
@@ -210,6 +216,18 @@ const formatHunks = (hunks: Hunk[], maxLines: number): string => {
 
 export const simpleDiff = ({ before, after, maxLines = 200 }: SimpleDiffParams): string =>
     formatHunks(diffHunks(before, after), maxLines);
+
+/** How many ranges `changedLines` names before it only counts the rest. */
+const MAX_LINE_RANGES = 6;
+
+/** Where the new content differs, for a caller that checks its edit by reading only those lines. */
+const changedLinesOf = (hunks: Hunk[]): string => {
+    const ranges = hunks.map((hunk) =>
+        hunk.added.length > 1 ? `${hunk.bStart + 1}-${hunk.bStart + hunk.added.length}` : String(hunk.bStart + 1)
+    );
+    const more = ranges.length - MAX_LINE_RANGES;
+    return more > 0 ? `${ranges.slice(0, MAX_LINE_RANGES).join(",")} and ${more} more` : ranges.join(",");
+};
 
 /** The `+N -M` of a file: the line counts of its hunks, so the stat and the printed diff agree. */
 const diffStatOf = (hunks: Hunk[]): { added: number; removed: number } => ({
@@ -598,7 +616,9 @@ const KNOWN_RUN_KEYS = [
     "leftoversCheck",
     "diff",
     "verifyControl",
+    "check",
 ];
+const CHECK_LEVELS = ["none", "fast", "full"];
 
 /** A known key sharing a prefix or a substring with the typo, for the "did you mean" hint. */
 const closestRunKey = (typo: string): string | undefined => {
@@ -824,6 +844,10 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         preflightErrors.push(`diff "${String(opts.diff)}" is not a level. Known: ${Object.keys(DIFF_RANK).join(", ")}`);
     }
 
+    if (opts.check !== undefined && !CHECK_LEVELS.includes(opts.check)) {
+        preflightErrors.push(`check "${String(opts.check)}" is not a level. Known: ${CHECK_LEVELS.join(", ")}`);
+    }
+
     if (dryRun && opts.verifyCommand !== undefined) {
         preflightErrors.push(
             "--dry together with a verify command: a dry run writes nothing, so there is nothing to verify and a green result would be a lie. Drop one of the two."
@@ -978,6 +1002,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         const hunks = diffHunks(diffBefore, after);
         if (fileResult.changed) {
             fileResult.diffStat = diffStatOf(hunks);
+            fileResult.changedLines = changedLinesOf(hunks);
         }
 
         for (const expected of edit.expectAfter ?? []) {
@@ -1006,7 +1031,9 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             const created = fileResult.action === "created";
             const checkPath = edit.renameTo ? resolve(edit.renameTo) : abs;
             const relanguaged = checkPath !== abs && path.extname(checkPath) !== path.extname(abs);
-            const broke = brokeSyntax(checkPath, created || relanguaged ? "" : before, after);
+            // A file with conflict markers never parsed, so the one that has lost its last marker is judged alone.
+            const resolved = CONFLICT_MARKER_RE.test(before) && !CONFLICT_MARKER_RE.test(after);
+            const broke = brokeSyntax(checkPath, created || relanguaged || resolved ? "" : before, after);
             if (broke !== null) {
                 fileResult.postConditionFailures.push(
                     created
@@ -1021,8 +1048,66 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         planned.push({ edit, abs, result: fileResult, before: diffBefore, after, diskBefore, hunks });
     }
 
+    // ── phase 1b: the checks that may change the content or refuse it ──────
+    const isClean = ({ result }: Planned): boolean =>
+        result.ops.every((op) => op.status !== "MISS") && result.postConditionFailures.length === 0;
+    const isWritable = (plan: Planned): boolean => plan.result.changed && isClean(plan);
+    const changes: CheckNote[] = [];
+    // A transactional batch with a miss writes nothing, so nothing needs a check.
+    if (opts.check !== undefined && opts.check !== "none" && (opts.partial || planned.every(isClean))) {
+        const byTarget = new Map<string, Planned>();
+        for (const plan of planned) {
+            if (isWritable(plan) && plan.after !== null) {
+                byTarget.set(plan.edit.renameTo ? resolve(plan.edit.renameTo) : plan.abs, plan);
+            }
+        }
+
+        const checked = await prewriteChecks({
+            cwd,
+            files: [...byTarget].map(([abs, plan]) => ({
+                file: plan.edit.renameTo ?? plan.edit.file,
+                abs,
+                before: plan.diskBefore === null ? null : plan.before,
+                after: plan.after ?? "",
+            })),
+        });
+        for (const refusal of checked.refusals) {
+            const plan = [...byTarget.values()].find((p) => (p.edit.renameTo ?? p.edit.file) === refusal.file);
+            plan?.result.postConditionFailures.push(refusal.text);
+        }
+
+        for (const [abs, content] of checked.contents) {
+            const plan = byTarget.get(abs);
+            if (plan === undefined || plan.after === null) {
+                continue;
+            }
+
+            // The checks work on the caller's text; one that breaks it is dropped, and the caller's text lands.
+            const broke = opts.syntaxCheck === false ? null : brokeSyntax(abs, plan.after, content);
+            if (broke !== null) {
+                warn(
+                    `${plan.edit.file}: the import or format check gave content that does not parse, so it was left out: ${broke}`
+                );
+                continue;
+            }
+
+            plan.after = content;
+            plan.hunks = diffHunks(plan.before ?? "", content);
+            plan.result.diffStat = diffStatOf(plan.hunks);
+            plan.result.changedLines = changedLinesOf(plan.hunks);
+        }
+
+        changes.push(...checked.changes);
+        for (const note of checked.warnings) {
+            warn(noteText(note));
+        }
+    }
+
     // ── phase 2: report ────────────────────────────────────────────────────
     let missCount = 0;
+    // A batch whose only outcome is "find equals replace" is a mistake in the request; one such op beside real ones
+    // changes nothing and stops nothing, but the caller reads its name.
+    const nothingChanges = planned.every((plan) => !plan.result.changed);
     for (const plan of planned) {
         const level = plan.edit.diff ?? runDiff;
         const stat = plan.result.diffStat;
@@ -1042,6 +1127,9 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                         `  ${paint(COLORS.ok, "OK  ")} ${op.desc}${op.found !== undefined ? paint(COLORS.dim, ` ×${op.found}${declared}${where}`) : ""}`
                     );
                 }
+            } else if (op.status === "NOOP" && !nothingChanges) {
+                op.status = "SKIP";
+                warn(`${plan.edit.file}: ${op.desc}: find and replace are the same text, so this op changed nothing`);
             } else if (op.status === "SKIP") {
                 console.log(`  ${paint(COLORS.skip, "SKIP")} ${op.desc} ${paint(COLORS.dim, `— ${op.reason ?? ""}`)}`);
             } else {
@@ -1100,6 +1188,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
     };
     let leftoverProse = 0;
     let verify: VerifyResult | undefined;
+    let checks: AfterWriteChecks | undefined;
     /** The verify control's probe goes here: the folder of the first file written, so the probe sits beside the edit. */
     let firstWrittenDir: string | undefined;
     // The hashes are metadata about a sweep that IS on disk. A failure here (a verify
@@ -1162,12 +1251,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             )
         );
     } else {
-        const writable = planned.filter(
-            (p) =>
-                p.result.changed &&
-                p.result.ops.every((o) => o.status !== "MISS") &&
-                p.result.postConditionFailures.length === 0
-        );
+        const writable = planned.filter(isWritable);
         if (opts.backupDir && writable.length > 0) {
             const paths = writable.flatMap((p) => {
                 const targets = [p.abs];
@@ -1355,6 +1439,47 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             }
         }
 
+        if (opts.check === "full" && written.length > 0 && !failed) {
+            checks = await afterWriteChecks({ cwd, written: writtenPaths.map(resolve) });
+            // The test runner may have written files too (a snapshot): the undo compares with what is there now.
+            recordHashesOrBail();
+            for (const { file, line, code, text } of checks.typeErrors) {
+                console.error(paint(COLORS.miss, `  TYPE ${file}:${line}: ${code} ${text}`));
+            }
+
+            for (const { name, detail } of checks.tests.failed) {
+                console.error(paint(COLORS.miss, `  TEST ${name}\n${detail}`));
+            }
+
+            for (const [what, unknown] of [
+                ["types", checks.types.unknown],
+                ["linked tests", checks.tests.unknown],
+            ]) {
+                if (unknown !== undefined) {
+                    warn(`${what} not checked: ${unknown}`);
+                }
+            }
+
+            if (checks.failed) {
+                bail(
+                    `fable-replace: sweep WRITTEN, ${checks.typeErrors.length} type error(s) added, ${checks.tests.failed.length} linked test(s) failed — ${written.length} file(s) hold the swept content`,
+                    3,
+                    {
+                        ok: false,
+                        files: planned.map((p) => p.result),
+                        written,
+                        writtenPaths,
+                        missCount,
+                        backupDir: backedUpTo,
+                        verify,
+                        warnings,
+                        changes,
+                        checks,
+                    }
+                );
+            }
+        }
+
         // The MISS path is loud; the OK path used to be inferred from the absence of
         // a MISS line. Say plainly that the sweep landed.
         // A rename is not finished when the code is green. Relying on the caller to
@@ -1394,6 +1519,8 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         backupDir: backedUpTo,
         verify,
         warnings,
+        changes,
+        checks,
     };
 
     if (failed || leftoverProse > 0) {

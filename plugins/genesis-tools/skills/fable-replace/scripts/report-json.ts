@@ -6,6 +6,7 @@
  */
 
 import { FableReplaceError } from "./internal";
+import { expandEdits, keyHint } from "./request";
 import type { DiffLevel, FileEdit, FileResult, Op, OpResult, RunReport, RunReportJson, VerifyResult } from "./types";
 
 type JsonObject = Record<string, unknown>;
@@ -93,7 +94,7 @@ const readFields = (value: unknown, path: string, known: readonly string[], what
     const object = objectAt(value, path);
     for (const key of Object.keys(object)) {
         if (!known.includes(key)) {
-            refuse(`${path}.${key}`, `is not a known key of ${what} (known: ${known.join(", ")})`);
+            refuse(`${path}.${key}`, `is not a known key of ${what} (known: ${known.join(", ")})${keyHint(key)}`);
         }
     }
 
@@ -181,9 +182,13 @@ const opFromJson = (value: unknown, path: string): Op => {
     switch (kind) {
         case undefined:
         case "replace": {
-            const f = fieldsFor(["find", "replace", "count", "wholeLines", "optional"]);
+            const f = fieldsFor(["find", "replace", "count", "at", "wholeLines", "optional"]);
             if (isObject(f.object.find)) {
                 return refuse(`${path}.find`, 'is a { source, flags } regex: a regex op needs kind "regex"');
+            }
+
+            if (f.object.at !== undefined && f.object.count !== undefined && f.object.count !== 1) {
+                return refuse(`${path}.at`, "names one occurrence by its line, so it cannot stand beside count");
             }
 
             return compact({
@@ -191,6 +196,7 @@ const opFromJson = (value: unknown, path: string): Op => {
                 find: f.str("find"),
                 replace: f.str("replace"),
                 count: f.optCount("count"),
+                atLine: f.optInt("at"),
                 wholeLines: f.optBool("wholeLines"),
                 optional: f.optBool("optional"),
                 label: f.optStr("label"),
@@ -341,14 +347,15 @@ const fileEditFromJson = (value: unknown, path: string): FileEdit => {
 
 /**
  * Every RegExp field (regex `find`, dropComments and deleteLines `matching`) is { source, flags }; a replacer is a
- * string only; an unknown key is refused. A bad field throws FableReplaceError code 2 naming its path ("[2].ops[0].find").
+ * string only; an unknown key is refused. The short form of an item (request.ts) is expanded first. A bad field throws FableReplaceError code 2 naming its path ("[2].ops[0].find").
  */
 export const editsFromJson = (value: unknown): FileEdit[] => {
-    if (!Array.isArray(value)) {
+    const edits = expandEdits(value);
+    if (!Array.isArray(edits)) {
         return refuse("the top level", `must be an array of file edits (got ${describeValue(value)})`);
     }
 
-    return value.map((edit, index) => fileEditFromJson(edit, `[${index}]`));
+    return edits.map((edit, index) => fileEditFromJson(edit, `[${index}]`));
 };
 
 const opResultToJson = (op: OpResult): RunReportJson["files"][number]["ops"][number] => {
@@ -372,6 +379,7 @@ const fileResultToJson = (file: FileResult): RunReportJson["files"][number] => {
         reason: file.reason,
         sha256Before: file.sha256Before,
         diffStat: file.diffStat,
+        changedLines: file.changedLines,
         diff: file.diff,
         ops: file.ops.map(opResultToJson),
         postConditionFailures: file.postConditionFailures,
@@ -396,7 +404,7 @@ const exitCodeOf = (report: RunReport, dryRun: boolean): RunReportJson["exitCode
         return 0;
     }
 
-    if (report.verify !== undefined && report.verify.status !== "pass") {
+    if ((report.verify !== undefined && report.verify.status !== "pass") || report.checks?.failed) {
         return 3;
     }
 
@@ -453,6 +461,8 @@ export const reportToJson = ({
         files: source.files.map(fileResultToJson),
         verify: source.verify === undefined ? undefined : verifyToJson(source.verify),
         warnings: allWarnings.length > 0 ? allWarnings : undefined,
+        changes: source.changes?.length ? source.changes : undefined,
+        checks: source.checks,
         error: message,
     });
 };

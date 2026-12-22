@@ -172,11 +172,23 @@ describe("adding an import", () => {
         expect(result.warnings[0]).toContain("./two");
     });
 
-    test("says nothing when nobody has the name", async () => {
+    test("names the line when nobody has the name, and stays silent when another file uses it as an ambient one", async () => {
         const root = repo({ "b.ts": "export const x = 1;\n" });
         const result = await run(root, "b.ts", "export const x = nowhere();\n");
+        expect(result).toMatchObject({ size: 0, changes: [] });
+        expect(result.warnings).toEqual([
+            "nowhere is not declared or imported, and no other file of the repository has it",
+        ]);
 
-        expect(result).toMatchObject({ size: 0, warnings: [], changes: [] });
+        const ambient = repo({ "b.ts": "export const x = 1;\n", "globals.js": "nowhere();\n" });
+        expect(await run(ambient, "b.ts", "export const x = nowhere();\n")).toMatchObject({ size: 0, warnings: [] });
+    });
+
+    test("without a repository, a module the file imports already is known in any folder", async () => {
+        const old = 'import { one } from "../numbers";\n\nexport const x = one;\n';
+        const root = folder({ "numbers.ts": "export const one = 1;\nexport const two = 2;\n", "lib/b.ts": old });
+        const result = await run(root, "lib/b.ts", old.replace("x = one", "x = one + two"));
+        expect(result.content).toContain('import { one, two } from "../numbers";');
     });
 
     test("adds a default and a namespace import as the repository writes them", async () => {
@@ -203,7 +215,7 @@ describe("adding an import", () => {
             '    const s = "ghost";',
             "    return inner as unknown as Response;",
             "};",
-            "export const x = <div className={s}>{local}</div>;",
+            'export const x = <div className="s">{local}</div>;',
             "",
         ].join("\n");
         const result = await run(root, "b.tsx", after);

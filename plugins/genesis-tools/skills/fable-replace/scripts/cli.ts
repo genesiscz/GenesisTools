@@ -20,8 +20,10 @@
  *        --verify "<cmd>" (run after writing, captured and trimmed; red keeps the files) · --verify-control ts
  *        --cwd <dir> · --partial (write the files that fully passed) · --quiet (MISS/SKIP only, a stat line per file)
  *        --no-backup · --spec <file> · --api (print the typed library API) · --help
+ *        --check none|fast|full (imports, format, data syntax before the write; types and linked tests after it)
  * Code mode: --edits <file|-> (FileEdit[] as JSON) · --rename-module <file|-> · --find <pattern> · --json (one JSON
- *        object on stdout, and nothing else on either stream)
+ *        object on stdout, and nothing else on either stream) · --report short
+ * Around an edit: --temporarily "<cmd>" · --prove <file|-> · --conflicts · --resolve <file|-> · --undo <id>
  */
 
 import { createHash } from "node:crypto";
@@ -29,15 +31,19 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
+import { shortAnswer } from "./answer";
 import { printApi } from "./api";
 import { pruneScratch, removeEmptyDir, rollback, scratchDir } from "./backup-and-rollback";
+import type { CheckLevel } from "./checks/run-checks";
+import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
 import { FableReplaceError } from "./internal";
-import { appendJournal, estimateTokens, type JournalEntry, printHistory, printStats } from "./journal";
+import { appendJournal, estimateTokens, type JournalEntry, printHistory, printStats, readJournal } from "./journal";
 import { recon, reconParamsFromJson } from "./recon";
 import { renameModuleParamsFromJson, renameModuleSymbol } from "./rename-module";
 import { editsFromJson, reportToJson } from "./report-json";
 import { parseSpec } from "./spec";
-import { run } from "./sweep-many-files";
+import { mergeFileEdits, run } from "./sweep-many-files";
+import { prove, restorePending, runTemporarily } from "./temporary";
 import type { DiffLevel, FileEdit, ReconReport, RunReport, RunReportJson, VerifyControl, VerifyResult } from "./types";
 import { TS_VERIFY_CONTROL } from "./verify-command";
 
@@ -55,6 +61,14 @@ usage: bun cli.ts [--dry] [--diff [none|stat|full]] [--verify "<cmd>"] [--verify
        bun cli.ts --find-json <file|-> [--cwd <dir>] [--json]
                                          # {"pattern","regex","flags","roots","exts"} JSON; literal strings stay literal
        bun cli.ts --rollback <backupDir> [--force]   # undo a sweep from the backup dir a run printed
+       bun cli.ts --undo <id> [--json]   # the same by the short id of an answer's undo field
+       bun cli.ts --edits - --temporarily "<cmd>" [--expect fail]   # apply the edits, run the command, put every
+                                         # file back, also after a crash or a kill; exit 0 when it ended as expected
+       bun cli.ts --prove <file|->       # {"test","without":["file"],"against":"HEAD"} JSON: the test must fail with
+                                         # the old content of those files and pass with the new one
+       bun cli.ts --conflicts [--json]   # the open merge conflicts under --cwd: an id, both sides, the symbol around it
+       bun cli.ts --resolve <file|->     # {"<id>":"ours"|"theirs"|"ours-then-theirs"|"theirs-then-ours"|{"text":"…"}}
+                                         # writes the answers as one run, names each line that was lost, stages nothing
        bun cli.ts --api [query]          # every exported function/type with its docs; query narrows
        bun cli.ts --help
 
@@ -70,7 +84,13 @@ code mode (a REPL or a tool call reads the answer as data):
                          full on a dry run, none on a real run; --quiet alone: stat; bare --diff: full on a real run.
        --verify-control ts   before --verify, plant a probe with one type error beside the first written file;
                          a verify that does not report it ends unknown (exit 3) instead of a green pass.
-       One door per call: --edits, --spec (or a spec on stdin), --rename-module or --find.
+       --report short    with --json: where each file changed, what was added, warnings and the undo id, not the
+                         full report (default full).
+       --check <level>   fast (default): before the write, add and drop import lines the change needs, format the files
+                         that were clean, refuse a data file the ops broke. full: after the write, also the type errors
+                         this run added and the tests linked to its files (exit 3, the files stay). none: neither.
+       One door per call: --edits, --spec (or a spec on stdin), --rename-module, --resolve, --prove, --conflicts or
+       --find. An edits item may be flat: {"file","find","replace"}, {"file","insertAfter","text"}, {"file","append"}.
        printf '%s' "$json" | bun cli.ts --edits - --json --dry --cwd <dir>
 
 housekeeping (below the fold on purpose):
@@ -85,7 +105,7 @@ housekeeping (below the fold on purpose):
        (GENESIS_TOOLS_HOME or FABLE_REPLACE_HOME move it). The input is saved beside the backup, never there.
 
 exit 0  everything landed (or the dry run is clean)     exit 1  a MISS: nothing written (a partial write with misses is 1 too)
-exit 2  bad spec, unknown flag, a --verify with | ; or &   exit 3  the sweep IS written, but the verify failed or stale prose survived
+exit 2  bad spec, unknown flag, a --verify with | ; or &   exit 3  the sweep IS written, but the verify or a check failed, or stale prose survived
 An unknown flag is an ERROR: "--dyr" never becomes a real write. After exit 3, fix forward with a small
 follow-up spec, or run the --rollback line the failure printed; never re-send the same spec.
 
@@ -142,6 +162,13 @@ const VALUE_FLAGS = [
     "--roots",
     "--ext",
     "--verify-control",
+    "--check",
+    "--report",
+    "--temporarily",
+    "--expect",
+    "--prove",
+    "--resolve",
+    "--undo",
 ];
 // A --find pattern may start with "--" itself (a search for "--dry" is a fair question), so it takes the next
 // argument whatever it holds.
@@ -156,13 +183,25 @@ const BOOL_FLAGS = [
     "--force",
     "--prune",
     "--all-sessions",
+    "--conflicts",
     "--help",
     "-h",
 ];
 // Each door reads the batch its own way; with two, one of them would be dropped without a word.
-const DOORS = ["--edits", "--spec", "--rename-module", "--find", "--find-json"];
+const DOORS = [
+    "--edits",
+    "--spec",
+    "--rename-module",
+    "--find",
+    "--find-json",
+    "--resolve",
+    "--prove",
+    "--conflicts",
+    "--undo",
+];
 const NOT_WITH_JSON = ["--rollback", "--prune", "--history", "--stats", "--api"];
 const DIFF_LEVELS: readonly DiffLevel[] = ["none", "stat", "full"];
+const CHECK_LEVELS: readonly CheckLevel[] = ["none", "fast", "full"];
 const VERIFY_CONTROLS = new Map<string, VerifyControl>([["ts", TS_VERIFY_CONTROL]]);
 
 const argv = process.argv.slice(2);
@@ -191,15 +230,18 @@ let printedChars = 0;
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+const isRunReport = (answer: object): answer is RunReportJson => "missCount" in answer;
+
 /** The one object --json puts on stdout. Awaited before any exit, so a pipe never gets a cut object. */
-const writeJson = async (report: RunReportJson | ReconReport): Promise<void> => {
-    const text = `${JSON.stringify(report)}\n`;
+const writeJson = async (answer: object): Promise<void> => {
+    const short = values.get("--report") === "short" && isRunReport(answer);
+    const text = `${JSON.stringify(short ? shortAnswer(answer) : answer)}\n`;
     printedChars += text.length;
     await Bun.write(Bun.stdout, text);
 };
 
 /** Ends the process with `code`; in --json mode the report goes to stdout first. */
-const finish = async (code: number, report: RunReportJson | ReconReport): Promise<never> => {
+const finish = async (code: number, report: object): Promise<never> => {
     if (jsonMode) {
         await writeJson(report);
     }
@@ -267,7 +309,44 @@ if (controlName !== undefined && verifyControl === undefined) {
     );
 }
 
-const doors = DOORS.filter((name) => values.has(name));
+const checkValue = value("--check");
+const checkLevel = CHECK_LEVELS.find((level) => level === (checkValue ?? "fast"));
+if (checkLevel === undefined) {
+    await refuse(`--check takes none, fast or full, not "${checkValue}". Nothing was done.`);
+}
+
+const reportValue = value("--report");
+if (reportValue !== undefined && (!jsonMode || (reportValue !== "short" && reportValue !== "full"))) {
+    await refuse(
+        jsonMode
+            ? `--report takes short or full, not "${reportValue}". Nothing was done.`
+            : "--report shapes the --json answer, so it needs --json. Nothing was done."
+    );
+}
+
+const expectValue = value("--expect");
+if (expectValue !== undefined && expectValue !== "pass" && expectValue !== "fail") {
+    await refuse(`--expect takes pass or fail, not "${expectValue}". Nothing was done.`);
+}
+
+if (expectValue !== undefined && value("--temporarily") === undefined) {
+    await refuse("--expect says how the --temporarily command must end, so it needs one. Nothing was done.");
+}
+
+const besideTemporarily = ["--verify", "--dry", "--partial", "--check"].filter(
+    (name) => flags.has(name) || values.has(name)
+);
+if (value("--temporarily") !== undefined && besideTemporarily.length > 0) {
+    await refuse(
+        `--temporarily puts every file back, so ${besideTemporarily.join(" and ")} cannot stand beside it. Nothing was done.`
+    );
+}
+
+const doors = DOORS.filter((name) => values.has(name) || flags.has(name));
+if (value("--temporarily") !== undefined && doors.some((name) => !["--edits", "--spec"].includes(name))) {
+    await refuse(`--temporarily runs with --edits or a spec, not with ${doors.join(" and ")}. Nothing was done.`);
+}
+
 if (doors.length > 1) {
     await refuse(`one door per call, but ${doors.join(" and ")} were given. Nothing was done.`);
 }
@@ -492,13 +571,111 @@ const findDoor = async (raw: string, jsonInput = false): Promise<never> => {
     return finish(0, report);
 };
 
-type RunDoor = "spec" | "edits" | "rename-module";
+/** A file argument or stdin ("-") of a JSON door that is no run. */
+const readDoorJson = async (source: string): Promise<unknown> =>
+    JSON.parse(source === "-" ? await Bun.stdin.text() : fs.readFileSync(path.resolve(cwd, source), "utf8"));
+
+/** Prints the answer of a door that is no run: as JSON, or as the lines a person reads. */
+const answerWith = async (code: 0 | 1 | 2 | 3, answer: object): Promise<never> => {
+    console.log(JSON.stringify(answer, null, 2));
+    return finish(code, answer);
+};
+
+/** What a dead temporary run left changed goes back first, so no door reads or edits content that nobody meant. */
+const restoreDeadRuns = (): string[] => {
+    const { restored, blocked } = restorePending();
+    const warnings = [
+        ...(restored.length > 0
+            ? [`put back ${restored.length} file(s) that a dead temporary run left changed: ${restored.join(", ")}`]
+            : []),
+        ...blocked.map(({ file, reason }) => `a dead temporary run left ${file} changed, and it stays so: ${reason}`),
+    ];
+    for (const warning of warnings) {
+        console.error(`WARNING: ${warning}`);
+    }
+
+    return warnings;
+};
+
+/** The backup folder of an id that an answer gave as `undo`, or null when no journaled run has it. */
+const backupOf = (id: string): string | null =>
+    readJournal()
+        .reverse()
+        .find((one) => one.kind === "run" && one.backupDir !== undefined && path.basename(one.backupDir) === id)
+        ?.backupDir ?? null;
+
+const undoDoor = async (id: string): Promise<never> => {
+    const backupDir = path.isAbsolute(id) ? id : backupOf(id);
+    if (backupDir === null) {
+        return refuse(`--undo: no run in the journal has the undo id "${id}". Nothing was done.`);
+    }
+
+    entry.kind = "rollback";
+    entry.backupDir = backupDir;
+    entry.flags = [...flags, "--undo"];
+    journalThisRun = true;
+    const warnings = restoreDeadRuns();
+    try {
+        const { restored, drifted, failed } = rollback({ backupDir, force: flag("--force") });
+        entry.outcome = "rollback";
+        entry.rollback = { restored: restored.length, drifted: drifted.length, failed: failed.length };
+        const ok = drifted.length === 0 && failed.length === 0;
+        return finish(ok ? 0 : 1, {
+            v: 1,
+            ok,
+            restored,
+            ...(drifted.length > 0 ? { changedSince: drifted } : {}),
+            ...(failed.length > 0 ? { failed } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
+        });
+    } catch (err) {
+        entry.message = errorText(err);
+        return refuse(`--undo: ${entry.message}`);
+    }
+};
+
+const conflictsDoor = async (): Promise<never> => {
+    try {
+        return await answerWith(0, { v: 1, ok: true, ...listConflicts({ cwd }) });
+    } catch (err) {
+        return refuse(`--conflicts: ${errorText(err)}`);
+    }
+};
+
+const isTexts = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.length > 0 && value.every((one) => typeof one === "string" && one !== "");
+
+const proveDoor = async (source: string): Promise<never> => {
+    try {
+        const input = await readDoorJson(source);
+        const { test, without, against, ...unknown } = (input ?? {}) as Record<string, unknown>;
+        const extra = Object.keys(unknown);
+        if (
+            typeof test !== "string" ||
+            !isTexts(without) ||
+            (against !== undefined && typeof against !== "string") ||
+            extra.length > 0
+        ) {
+            return refuse(
+                `--prove takes {"test": "<command>", "without": ["<file>"], "against": "<revision>"}${extra.length > 0 ? `, and does not know ${extra.join(", ")}` : ""}. Nothing was done.`
+            );
+        }
+
+        const result = await prove({ cwd, test, without, against });
+        return await answerWith(result.proven ? 0 : 1, { v: 1, ok: result.proven, ...result });
+    } catch (err) {
+        return refuse(`--prove: ${errorText(err)}`);
+    }
+};
+
+type RunDoor = "spec" | "edits" | "rename-module" | "resolve";
 
 // The input is saved beside the backup under this name, with the originals it edited.
 const SAVED_INPUT: Record<RunDoor, string> = {
     spec: "spec.frspec",
     edits: "edits.json",
     "rename-module": "rename-module.json",
+    resolve: "resolve.json",
 };
 
 const parseJsonInput = (text: string, door: RunDoor): unknown => {
@@ -558,15 +735,24 @@ const withRetry = (
     return { ...report, retry: { file, door: input.door, next } };
 };
 
-/** A spec, FileEdit[] JSON or rename-module JSON, run through run(); in --json mode the report is the answer. */
+const choicesFrom = (value: unknown): Record<string, ConflictChoice> => {
+    if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length === 0) {
+        throw new FableReplaceError('--resolve takes {"<conflict id>": <choice>}; --conflicts lists the ids', 2);
+    }
+
+    // resolveConflicts refuses an unknown id and an unknown choice by name.
+    return value as Record<string, ConflictChoice>;
+};
+
+/** A spec, FileEdit[] JSON, rename-module JSON or the answers to conflicts, run through run(); in --json mode the report is the answer. */
 const runDoor = async (): Promise<void> => {
-    const door: RunDoor = values.has("--edits") ? "edits" : values.has("--rename-module") ? "rename-module" : "spec";
+    const door = (["edits", "rename-module", "resolve"] as const).find((name) => values.has(`--${name}`)) ?? "spec";
     const source = value(`--${door}`);
     // "-" is stdin for the JSON doors; a spec reads stdin when no --spec file is given.
     const inputPath = source === undefined || (door !== "spec" && source === "-") ? undefined : source;
     const dryRun = flag("--dry");
     // A spec warns while it is parsed, before run(), so the report takes its warnings from here.
-    const specWarnings: string[] = [];
+    const specWarnings: string[] = dryRun ? [] : restoreDeadRuns();
     const refusal = (message: string): RunReportJson =>
         reportToJson({ error: new FableReplaceError(message, 2), dryRun, warnings: specWarnings });
 
@@ -614,9 +800,18 @@ const runDoor = async (): Promise<void> => {
     // A rename-module JSON may name its own cwd, read against --cwd; the run and its backups use it.
     let runCwd = cwd;
     let edits: FileEdit[];
+    let conflicts: RunReportJson["conflicts"];
     try {
         if (door === "edits") {
-            edits = editsFromJson(parseJsonInput(text, door));
+            // Two flat items of one file are two steps of one edit.
+            edits = mergeFileEdits(editsFromJson(parseJsonInput(text, door)), { cwd });
+        } else if (door === "resolve") {
+            const { edits: answers, ...rest } = resolveConflicts({
+                cwd,
+                resolve: choicesFrom(parseJsonInput(text, door)),
+            });
+            edits = answers;
+            conflicts = rest;
         } else if (door === "rename-module") {
             const params = renameModuleParamsFromJson(parseJsonInput(text, door));
             runCwd = path.resolve(cwd, params.cwd ?? ".");
@@ -651,7 +846,26 @@ const runDoor = async (): Promise<void> => {
     // folder goes again, so no empty backup reads as one to roll back to.
     let backupDir: string | undefined;
     let report: RunReport;
+    const temporarily = value("--temporarily");
     try {
+        if (temporarily !== undefined) {
+            const result = await runTemporarily({
+                cwd: runCwd,
+                edits,
+                run: temporarily,
+                expect: expectValue === "fail" ? "fail" : "pass",
+            });
+            entry.outcome = "temporary";
+            const { restored, blocked, ...rest } = result;
+            return await answerWith(blocked.length > 0 ? 3 : result.ok ? 0 : 1, {
+                v: 1,
+                ...rest,
+                restored: restored.length,
+                ...(blocked.length > 0 ? { blocked } : {}),
+                ...(specWarnings.length > 0 ? { warnings: specWarnings } : {}),
+            });
+        }
+
         backupDir = flag("--no-backup") || dryRun ? undefined : scratchDir("cli", { cwd: runCwd });
         report = await run({
             edits,
@@ -662,6 +876,7 @@ const runDoor = async (): Promise<void> => {
             diff: diffLevel ?? (flag("--quiet") && !flag("--diff") ? "stat" : undefined),
             verbose: !flag("--quiet"),
             partial: flag("--partial"),
+            check: checkLevel,
             backupDir,
             verifyCommand: value("--verify"),
             verifyControl,
@@ -704,14 +919,15 @@ const runDoor = async (): Promise<void> => {
                 entry.outcome = "pre-flight";
             } else if (err.code === 3) {
                 const verifyStatus = failed?.verify?.status;
-                entry.outcome =
-                    verifyStatus === "unknown"
-                        ? "verify-unknown"
-                        : verifyStatus === "fail"
-                          ? "verify-failed"
-                          : err.message.includes("backup manifest not updated")
-                            ? "written"
-                            : "stale-prose";
+                entry.outcome = failed?.checks?.failed
+                    ? "check-failed"
+                    : verifyStatus === "unknown"
+                      ? "verify-unknown"
+                      : verifyStatus === "fail"
+                        ? "verify-failed"
+                        : err.message.includes("backup manifest not updated")
+                          ? "written"
+                          : "stale-prose";
             } else if (dryRun) {
                 entry.outcome = "dry-miss";
             } else if (err.message.startsWith("fable-replace: write failed")) {
@@ -722,7 +938,7 @@ const runDoor = async (): Promise<void> => {
                 entry.outcome = "miss";
             }
 
-            const answer = reportToJson({ error: err, dryRun, warnings: specWarnings });
+            const answer = { ...reportToJson({ error: err, dryRun, warnings: specWarnings }), conflicts };
             // Only a report proves what landed: a write failure throws without one, after files may have changed.
             const wroteNothing = failed !== undefined && failed.written.length === 0 && err.code !== 3;
             return finish(err.code, wroteNothing ? withRetry(answer, { door, bytes: raw, runCwd, inputPath }) : answer);
@@ -739,7 +955,7 @@ const runDoor = async (): Promise<void> => {
     entry.backupDir = report.backupDir;
     entry.verify = journalVerify(report.verify);
     if (jsonMode) {
-        await writeJson(reportToJson({ report, dryRun, warnings: specWarnings }));
+        await writeJson({ ...reportToJson({ report, dryRun, warnings: specWarnings }), conflicts });
     }
 };
 
@@ -751,6 +967,20 @@ if (findJson !== undefined) {
 const findValue = value("--find");
 if (findValue !== undefined) {
     await findDoor(findValue);
+}
+
+const undoId = value("--undo");
+if (undoId !== undefined) {
+    await undoDoor(undoId);
+}
+
+if (flag("--conflicts")) {
+    await conflictsDoor();
+}
+
+const proveSource = value("--prove");
+if (proveSource !== undefined) {
+    await proveDoor(proveSource);
 }
 
 await runDoor();

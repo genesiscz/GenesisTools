@@ -9,5 +9,5 @@
 		"types": ["bun"],
 		"skipLibCheck": true
 	},
-	"include": ["*.ts"]
+	"include": ["*.ts", "checks/*.ts"]
 }
