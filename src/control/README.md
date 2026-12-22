@@ -58,6 +58,7 @@ Every command takes these global options: `--provider vercel|typesafe` (the Jev 
 | Command | What it does |
 |---|---|
 | `drive "<goal>" --app <name>` | Do a task in one app, in the background. A plain command needs no model. |
+| `talk` | Speak such tasks to the app in front. |
 | `bench` | Measure how fast and how reliable that is, on test windows. See [Measuring the speed](#measuring-the-speed). |
 
 `drive "scroll down"`, `drive "next tab"`, `drive "click Save"` and `drive "Export as PDF"` (any menu item) run at once
@@ -69,6 +70,15 @@ out. A step that cannot be undone asks on the screen first; `--confirm refuse` e
 `--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose`, `--no-instant`,
 `--timeout <seconds>`, `--json`. It exits 1 when the task is not done. The same from code, with all options:
 [Drive a window from a goal](../computer-use/README.md#drive-a-window-from-a-goal).
+
+`talk` listens to the microphone and drives the app in front of you, in English and in Czech, until you press Ctrl+C.
+The words become text on this Mac. A plain command runs without a model, about 0.3 s after your last word for a scroll or
+another move of the view and 0.6 s for the rest. A longer sentence goes to `--model`, with the same flags as `drive`, and its plan is written
+while you finish the sentence. New words correct a run under way, and "stop" ends it. "Open Mail" goes to an app that
+runs. A command that only moves the view starts at the first short pause, so "scroll down, no, scroll up" scrolls down
+first. Flags of its own: `--app <name>` (stay in one app), `--language <codes>` (default `en-US,cs-CZ`),
+`--input mic|-|<file>` (16-bit mono, 16 kHz), `--capsule on|off` (the small voice window), `--no-warm` (a new
+conversation with the model for each plan), and `--json`. It needs macOS 26 or later.
 
 ### Read-only discovery (selector commands)
 

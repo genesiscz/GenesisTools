@@ -240,6 +240,10 @@ export class SessionPlanner implements LivePlanner {
         this.transport = options.transport ?? codexCli;
     }
 
+    get usable(): boolean {
+        return this.failure === undefined;
+    }
+
     async prepare({ signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }): Promise<void> {
         const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 

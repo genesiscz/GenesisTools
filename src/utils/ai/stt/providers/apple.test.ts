@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import type { LiveTranscriptEvent } from "../types";
+import { openAppleStt } from "./apple";
+
+/** Plays the recognizer: `script` runs in a shell, and its output lines are what the real one prints. */
+const recognizer = (script: string) => openAppleStt({ command: ["/bin/sh", "-c", script] });
+
+async function heard(session: ReturnType<typeof openAppleStt>) {
+    const events: LiveTranscriptEvent[] = [];
+    for await (const event of session.events()) {
+        events.push(event);
+    }
+    return events;
+}
+
+describe("openAppleStt", () => {
+    test("gives the words of a sentence in order, with the pause as a quick guess", async () => {
+        const session = recognizer(
+            [
+                `echo '{"kind":"ready"}'`,
+                `echo '{"kind":"start"}'`,
+                `echo '{"kind":"partial","text":"scroll","language":"en-US"}'`,
+                `echo '{"kind":"pause","text":"scroll down","language":"en-US","confidence":0.8}'`,
+                `echo '{"kind":"final","text":"Scroll down.","language":"en-US","confidence":0.9}'`,
+            ].join("; ")
+        );
+        await session.ready;
+        const events = await heard(session);
+        expect(events.map(({ kind, text, isFinal }) => ({ kind, text, isFinal }))).toEqual([
+            { kind: "speech_start", text: "", isFinal: false },
+            { kind: "partial", text: "scroll", isFinal: false },
+            { kind: "speech_end", text: "scroll down", isFinal: false },
+            { kind: "final", text: "Scroll down.", isFinal: true },
+        ]);
+        expect(events.at(-1)?.endedAtMs).toBeNumber();
+    });
+
+    test("sound that was written before the models are loaded arrives", async () => {
+        const session = recognizer(
+            `sleep 0.05; echo '{"kind":"ready"}'; bytes=$(wc -c | tr -d ' '); echo "{\\"kind\\":\\"final\\",\\"text\\":\\"$bytes bytes\\",\\"language\\":\\"en-US\\"}"`
+        );
+        session.write(Buffer.alloc(3200));
+        session.end();
+        await session.ready;
+        expect((await heard(session)).map(({ text }) => text)).toEqual(["3200 bytes"]);
+    });
+
+    test("an error of the recognizer refuses the start and ends the events", async () => {
+        const session = recognizer(`echo '{"kind":"error","error":"The model for cs-CZ is not on this Mac"}'; sleep 5`);
+        await expect(session.ready).rejects.toThrow("not on this Mac");
+        expect((await heard(session)).map(({ kind, error }) => ({ kind, error }))).toEqual([
+            { kind: "error", error: "The model for cs-CZ is not on this Mac" },
+        ]);
+        await session.close();
+    });
+
+    test("a recognizer that ends, does not exist or is closed never leaves the caller waiting", async () => {
+        await expect(recognizer("exit 3").ready).rejects.toThrow("ended");
+        await expect(openAppleStt({ command: ["/nonexistent/ax-tool"] }).ready).rejects.toThrow("ENOENT");
+        const session = recognizer(`echo '{"kind":"ready"}'; sleep 5`);
+        await session.ready;
+        const events = heard(session);
+        await session.close();
+        expect(await events).toEqual([]);
+    });
+});

@@ -27,6 +27,8 @@ Check the command named by help, not just exit zero. Do not guess command plural
 
 | Need | Interface |
 | --- | --- |
+| A task in one app that fits in a sentence, or one plain command ("scroll down", "Export as PDF") | `tools control drive "<goal>" --app APP` (code: `computer.live({app}).drive({goal})`, MCP: `run_live`). A plain command needs no model; `--dry-run` prints what a model would get |
+| The user wants to speak the tasks | `tools control talk` (`--app APP` keeps it in one app). It uses the microphone until Ctrl+C, so the user starts it, not you |
 | A multi-step see/act sequence from an agent | MCP `control_workflow_run` (CLI: `control workflow run --plan '<json>'`) |
 | Several adaptive actions with fresh state and one deadline | `tools computer-use run --file task.ts --json` |
 | Persistent agent session | `tools computer-use mcp` or `mcp --repl` (`computer` is preloaded; `help("computer")` prints its API) |

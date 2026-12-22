@@ -274,7 +274,7 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
   has the password managers. `live.preview(goal, {picture: true})` returns exactly what a model would get.
 - **How it checks**: a harmless press checks its own element only, and the window is read again after two of them.
   `strict: true` checks the whole window before every step. The reasons are in
-  [ADR 0087](../../docs/adr/0087-live-step-queue.md).
+  [ADR 0102](../../docs/adr/0102-live-step-queue.md).
 - **For timing**, `steps[]` holds the start and the end of each step and how it was sent, and `rounds[]` holds the
   model calls: `firstLineMs`, `sentBytes`, `picture`, and `dropped` for the lines that did not run.
 

@@ -28,6 +28,7 @@ import { registerRunCommand } from "./run";
 import { registerSequenceCommand } from "./sequence";
 import { registerSimulatorCommands } from "./simulator";
 import { registerStateCommands } from "./state";
+import { registerTalkCommand } from "./talk";
 import { registerVerifyCommands } from "./verify";
 import { registerVisualCommand } from "./visual";
 import { registerWorkflowCommands, registerWorkflowRunCommand } from "./workflow";
@@ -65,6 +66,7 @@ export function registerControlCommands(program: Command): void {
     registerReportCommand(program);
     registerResilienceCommand(program);
     registerStateCommands(program);
+    registerTalkCommand(program);
     registerVerifyCommands(program);
     registerVisualCommand(program);
     registerWorkflowCommands(program);

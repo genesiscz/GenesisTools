@@ -188,7 +188,8 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0082 | [Keep one native process per live application](0082-live-control.md) | Accepted | 2026-12-19 |
 | 0083 | [Separate model selection from native delivery](0083-live-decisions.md) | Accepted | 2026-12-19 |
 | 0084 | [Generate actions from window observations](0084-live-vision.md) | Accepted | 2026-12-19 |
-| 0087 | [Let the model write a list of named steps, and run it while the model writes](0087-live-step-queue.md) | Accepted | 2026-12-22 |
+| 0102 | [Let the model write a list of named steps, and run it while the model writes](0102-live-step-queue.md) | Accepted | 2026-12-22 |
+| 0103 | [Hear a command with two recognizers, and start what is harmless before the sentence is final](0103-live-talk.md) | Accepted | 2026-12-22 |
 | 0105 | [Give each process that takes pictures at the same time a program path of its own](0105-program-path-for-each-capture.md) | Accepted | 2026-12-22 |
 | 0109 | [Read a long list by its visible rows only](0109-long-lists-by-visible-rows.md) | Accepted | 2026-12-22 |
 
