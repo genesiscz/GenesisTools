@@ -9,6 +9,10 @@
  * With --pass, the speakers pass runs on the blinded record first, with the meeting's own voice samples left out of
  * the library, so the pass cannot read its answer back.
  *
+ * This truth is record truth: one answer can name many lines, and about one of its lines in three is another person's.
+ * `truth.*` counts all of it and `oneLine.*` the answers that named one line. Neither is a gate: ear truth is
+ * (`diar/finish.ts score`).
+ *
  * It only runs on a scratch home: GENESIS_TOOLS_HOME must be set and must not be the user's home.
  *
  *   GENESIS_TOOLS_HOME=<scratch> bun scripts/benchmarks/meetings/speaker-precision.ts --out <file.json> \
@@ -38,15 +42,15 @@ import {
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { applyCorrections, isUnclearMarker } from "@genesiscz/utils/transcribe/apply";
-import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { type JournalEntry, journalEntrySchema } from "../../../src/meetings/lib/decision-journal";
-import { itemLines } from "../../../src/meetings/lib/listen-answers";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { mergeMatcher } from "../../../src/meetings/lib/speaker-scores";
 import { correctionsOf } from "../../../src/meetings/lib/transcript-corrections";
+import { collectTruth, isRange, type Range } from "./truth";
 
 const args = parseArgs({
     options: {
@@ -69,17 +73,7 @@ const extrasSchema = z.object({
     skip: z.array(z.string()).default([]),
 });
 
-type Range = Extract<MeetingItem, { kind: "speaker-range" }>;
 type Shown = "plain" | "guess" | "unclear" | "unnamed" | "gone";
-
-interface TruthLine {
-    index: number;
-    speaker: string;
-    via: string;
-    item?: string;
-    rank: number;
-    at: string;
-}
 
 interface Row {
     meeting: string;
@@ -127,99 +121,6 @@ function readJournal(store: MeetingStore, id: string): JournalEntry[] {
             return parsed.success ? [parsed.data] : [];
         })
         .sort((a, b) => a.at.localeCompare(b.at));
-}
-
-function isRange(item: MeetingItem): item is Range {
-    return item.kind === "speaker-range";
-}
-
-/** The truth of a meeting: per source line the person a person decided, and the people a person ruled out. */
-function collectTruth(options: { record: MeetingRecord; lines: TranscriptLines; relayed: ReadonlySet<string> }): {
-    truth: Map<number, TruthLine>;
-    not: Map<number, string[]>;
-    items: Set<string>;
-    conflicts: number;
-} {
-    const { record, lines, relayed } = options;
-    const found: TruthLine[] = [];
-    const not = new Map<number, string[]>();
-    const items = new Set<string>();
-
-    for (const item of record.items) {
-        if (!isRange(item) || !item.speaker || item.voices) {
-            continue;
-        }
-
-        const actor = item.decision?.actor?.kind;
-        const person = isPersonActor(actor) || relayed.has(item.id);
-        const answered = item.rules.includes(MeetingRule.User);
-
-        if (item.status === "rejected") {
-            if (person) {
-                items.add(item.id);
-                for (const line of itemLines(item, lines)) {
-                    not.set(line.index, [...(not.get(line.index) ?? []), item.speaker]);
-                }
-            }
-            continue;
-        }
-
-        if (!(item.status === "confirmed" && person) && !answered) {
-            continue;
-        }
-
-        items.add(item.id);
-        const via =
-            item.status === "confirmed" && person
-                ? `confirmed:${relayed.has(item.id) ? "relayed" : actor}`
-                : "user-answer";
-        for (const line of itemLines(item, lines)) {
-            found.push({
-                index: line.index,
-                speaker: item.speaker,
-                via,
-                item: item.id,
-                rank: item.status === "confirmed" && person ? 2 : 1,
-                at: item.decidedAt ?? item.suggestedAt ?? "",
-            });
-        }
-    }
-
-    for (const assignment of record.speakers.assignments ?? []) {
-        // "Several voices" names nobody, so it is no truth about one speaker.
-        if (assignment.several) {
-            continue;
-        }
-
-        const matched = lines
-            .startingBetween(assignment.fromSec - LINE_AT_TOLERANCE_SEC, assignment.toSec + LINE_AT_TOLERANCE_SEC)
-            .filter(({ entry }) => entry.speaker === assignment.label);
-        for (const { index } of matched) {
-            found.push({ index, speaker: assignment.person, via: "assignment", rank: 3, at: assignment.at });
-        }
-    }
-
-    const truth = new Map<number, TruthLine>();
-    let conflicts = 0;
-    for (const line of found.sort((a, b) => a.rank - b.rank || a.at.localeCompare(b.at))) {
-        const earlier = truth.get(line.index);
-        if (earlier && !sameName(earlier.speaker, line.speaker)) {
-            conflicts += 1;
-        }
-        truth.set(line.index, line);
-    }
-
-    for (const [index, names] of not) {
-        const decided = truth.get(index);
-        const left = names.filter((name) => !decided || !sameName(name, decided.speaker));
-        if (left.length) {
-            not.set(index, left);
-        } else {
-            not.delete(index);
-        }
-    }
-
-    return { truth, not, items, conflicts };
 }
 
 /**
@@ -568,9 +469,16 @@ async function measure(options: {
                     ? `${shown}-${same(name!, decided.speaker) ? "correct" : "wrong"}`
                     : shown;
             add(`truth.${outcome}`);
+            if (decided.answerLines === 1) {
+                add(`oneLine.${outcome}`);
+            }
+
             add(`via.${decided.via}`);
         } else if (decided) {
             add("truth.gone");
+            if (decided.answerLines === 1) {
+                add("oneLine.gone");
+            }
         }
 
         if (!decided && name !== undefined && ruledOut.some((person) => same(person, name!))) {
@@ -681,6 +589,7 @@ for (const result of results) {
 const withTruth = results.filter((result) => result.truthLines > 0);
 const report = {
     home,
+    truth: "record" as const,
     pass: args.pass,
     set: args.set ?? [],
     meetings: results.length,
