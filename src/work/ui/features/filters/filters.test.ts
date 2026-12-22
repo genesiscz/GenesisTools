@@ -278,6 +278,40 @@ describe("the first write of a key read as absent", () => {
     });
 });
 
+describe("a first read that failed", () => {
+    test("is tried again with the next change, which lands on the server's views", async () => {
+        const server: { value: unknown; rev: number } = {
+            value: { v: 1, views: [{ id: "v_other", name: "Kept", scope: "all", search: "?q=y" }] },
+            rev: 1,
+        };
+        const reply = { v: 1 as const, verb: "ui", next: [] };
+        let failures = 1;
+        const store = createViewsStore({
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    if (failures-- > 0) {
+                        throw new Error("network down");
+                    }
+
+                    const found = { value: server.value, rev: server.rev };
+                    return { ...reply, ok: true, diagnostics: [], data: { values: { "web.views": found } } };
+                }
+
+                server.value = params.value;
+                server.rev++;
+                return { ...reply, ok: true, diagnostics: [], data: { rev: server.rev } };
+            },
+            storage: { read: () => null, write: () => undefined },
+            legacy: () => [],
+        });
+
+        await store.start();
+        await store.update((views) => upsertView(views, { id: "v_new", name: "New", scope: "all", search: "?q=x" }));
+
+        expect(parseViewsDoc(server.value).views.map((view) => view.name)).toEqual(["Kept", "New"]);
+    });
+});
+
 describe("menus and the palette", () => {
     test("vocabulary options keep the store's order, skip empty values unless selected, and carry counts", () => {
         const options = vocabOptions(["spotted", "open", "active"], { open: 3, spotted: 0 }, (value) => value, [
