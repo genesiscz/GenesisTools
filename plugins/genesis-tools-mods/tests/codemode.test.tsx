@@ -225,7 +225,9 @@ test("a script's calls join the script the loop sent last, with counts, probes, 
         "probe:missing",
     ]);
     expect(kinds).toContain("fold:null");
-    expect(kinds).toContain("repeat:date +%H:%M");
+    // The repeat mark names the tool only: a command can carry a credential.
+    expect(kinds).toContain("repeat:null");
+    expect(kinds.join()).not.toContain("date +%H:%M");
     expect(kinds).toContain("hint:probes");
     expect(spinnerScriptLabel("repl_5")).toBe('script "Read env" · 7 calls, 3 failed');
 
