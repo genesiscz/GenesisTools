@@ -1,0 +1,127 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { z } from "zod";
+import { checkSchema, runCheck } from "./live-check";
+import { readDrive } from "./live-contract";
+
+let folder: string;
+let server: ReturnType<typeof Bun.serve>;
+let expressions: string[] = [];
+
+/** A web server that also answers as a browser with one tab. */
+beforeAll(() => {
+    folder = mkdtempSync(join(tmpdir(), "live-check-"));
+    server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch(request, self) {
+            const { pathname } = new URL(request.url);
+            if (pathname === "/tab") {
+                return self.upgrade(request, { data: undefined })
+                    ? undefined
+                    : new Response("no socket", { status: 400 });
+            }
+            if (pathname === "/json" || pathname === "/json/list") {
+                const socket = `ws://127.0.0.1:${self.port}/tab`;
+                return Response.json([
+                    {
+                        id: "1",
+                        type: "page",
+                        title: "Shop",
+                        url: "https://shop.example/cart",
+                        webSocketDebuggerUrl: socket,
+                    },
+                ]);
+            }
+
+            return pathname === "/ready" ? new Response("order 12 is paid") : new Response("nothing", { status: 404 });
+        },
+        websocket: {
+            message(socket, message) {
+                const { id, method, params } = SafeJSON.parse(String(message), { strict: true }) as {
+                    id: number;
+                    method: string;
+                    params?: { expression?: string };
+                };
+                if (method !== "Runtime.evaluate") {
+                    socket.send(SafeJSON.stringify({ id, result: {} }));
+                    return;
+                }
+                expressions.push(params?.expression ?? "");
+                socket.send(
+                    SafeJSON.stringify({ id, result: { result: { value: params?.expression === "cart.empty" } } })
+                );
+            },
+        },
+    });
+});
+afterAll(() => {
+    server.stop(true);
+    rmSync(folder, { recursive: true, force: true });
+});
+
+const ask = (check: z.input<typeof checkSchema>) =>
+    runCheck(checkSchema.parse(check), { signal: new AbortController().signal, timeoutMs: 10_000 });
+const say = (code: string) => [process.execPath, "-e", code];
+
+test("a command passes by its exit code and its output", async () => {
+    expect(await ask({ kind: "command", run: say("console.log('3 passed')") })).toMatchObject({
+        passed: true,
+        output: "3 passed\n",
+    });
+    expect(await ask({ kind: "command", run: say("console.log('3 passed')"), contains: "4 passed" })).toMatchObject({
+        passed: false,
+        summary: "the check command did not print the expected text",
+    });
+    expect(await ask({ kind: "command", run: say("process.exit(3)") })).toMatchObject({
+        passed: false,
+        summary: "the check command ended with 3, not 0",
+    });
+    expect(await ask({ kind: "command", run: say("process.exit(3)"), exit: 3 })).toMatchObject({ passed: true });
+});
+
+test("a command needs a yes from the caller", () => {
+    const drive = { goal: "Run the tests", until: { kind: "command" as const, run: ["true"] } };
+    expect(() => readDrive(drive)).toThrow("allow_command: true");
+    expect(readDrive({ ...drive, allow_command: true })).toMatchObject({ check: { kind: "command", run: ["true"] } });
+    expect(readDrive({ goal: "Save", until: { kind: "file", path: "/tmp/x" } }).until).toBeUndefined();
+});
+
+test("a file passes when it is there, has a text, or is gone", async () => {
+    const path = join(folder, "report.csv");
+    expect(await ask({ kind: "file", path })).toMatchObject({ passed: false, summary: "the file does not exist" });
+    expect(await ask({ kind: "file", path, missing: true })).toMatchObject({ passed: true });
+    writeFileSync(path, "name,total\nAlice,12\n");
+    expect(await ask({ kind: "file", path, contains: "Alice,12" })).toMatchObject({ passed: true });
+    expect(await ask({ kind: "file", path, contains: "Bob" })).toMatchObject({ passed: false });
+    expect(await ask({ kind: "file", path, missing: true })).toMatchObject({ passed: false });
+});
+
+test("an address passes by its status and its text", async () => {
+    const url = `http://127.0.0.1:${server.port}`;
+    expect(await ask({ kind: "http", url: `${url}/ready`, contains: "is paid" })).toMatchObject({ passed: true });
+    expect(await ask({ kind: "http", url: `${url}/other` })).toMatchObject({
+        passed: false,
+        summary: "the address answered 404, not 200",
+    });
+    expect(await ask({ kind: "http", url: "http://127.0.0.1:1/" })).toMatchObject({
+        passed: false,
+        summary: "the http check could not run",
+    });
+    expect(checkSchema.safeParse({ kind: "http", url: "file:///etc/hosts" }).success).toBe(false);
+});
+
+test("a page passes by an expression in the tab the caller names", async () => {
+    expressions = [];
+    const page = { kind: "page" as const, url: "shop.example", port: server.port };
+    expect(await ask({ ...page, expression: "cart.empty" })).toMatchObject({ passed: true, output: "true" });
+    expect(await ask({ ...page, expression: "cart.full" })).toMatchObject({ passed: false });
+    expect(expressions).toEqual(["cart.empty", "cart.full"]);
+    expect(await ask({ ...page, url: "other.example", expression: "cart.empty" })).toMatchObject({
+        passed: false,
+        summary: "the page check could not run",
+    });
+});

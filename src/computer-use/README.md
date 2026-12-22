@@ -165,7 +165,7 @@ try {
   scroll an observed scroll area, or set a field to a double-quoted literal in the goal. The model can
   also point inside the window. Set `allow_points: false` to disable all coordinate actions. Use
   `session.perception: "ocr"` for Vision text regions and OCR stop conditions. The default budget
-  is eight action attempts, configurable from zero through sixteen, and twenty model turns.
+  is eight action attempts, configurable from zero through fifty, and twenty model turns.
 - **For verification**, `until` accepts the same condition as a live step. It takes precedence over
   the goal text. Without it, a final sentence such as `Finish when Complete appears.` or
   `Stop when "Draft saved" is visible.` checks an exact, case-sensitive AX static text value.
@@ -186,16 +186,58 @@ try {
 
 The default `drive.model` is `{ kind: "apple" }`. It needs macOS 27, a build with the vision-capable
 Foundation Models SDK and an available on-device model. Accessibility and Screen Recording access
-are required. The window stream defaults to 10 fps during inference. It wakes the controller on
+are required. The window stream defaults to 30 fps during inference. It wakes the controller on
 changes. The model sees individual current color screenshots. A new picture can interrupt an
 obsolete request. Continuous repainting may exhaust the budget.
 
-To use another image-capable model, set
-`drive.model: { kind: "chat", model: "openai-sub/gpt-6-luna", share_window: true }`.
+To use another image-capable model for single actions, set
+`drive.model: { kind: "chat", model: "openai-sub/gpt-6-luna", share_window: true }` and `pace: "step"`.
 This opts into sending **the entire window screenshot**, the goal, and for actions, visible text,
 target descriptions and recent actions to the selected provider. Charges may apply. The image
 can include private data even when AX text is filtered. There is no automatic provider fallback.
 Omit `session.planner` and `session.jev` for drive calls. They control text decisions only.
+
+#### Let the model write a list of steps
+
+With a `chat` or `session` model, `drive` runs at `pace: "queue"`. The model reads the window once and writes a list
+of named steps. Each step runs as soon as its line is complete, while the model still writes the next one. A task of
+five clicks then needs one model call and not five.
+
+```ts
+const result = await live.drive({
+    goal: 'Export the sheet as "Q4" and close the dialog',
+    model: { kind: "session", model: "openai-sub/gpt-6-luna", share_window: true },
+    until: { target: { label: "Exported" } },
+});
+nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.rounds });
+```
+
+- **What the model gets**: the goal, the app name, up to 120 controls by name, role and value, up to 40 visible
+  texts, and the steps that ran. A picture goes along only when the model asks for one, when nothing in the window has
+  a name, or after two lists in a row moved nothing. `picture: "never"` sends text only, and `picture: "always"` sends
+  one with every list. All of it goes to the selected provider, so `share_window: true` is required.
+- **What the model writes**: `click "Name"`, `type "text" in "Name"`, `key "cmd+f"`, `scroll down in "Name"`,
+  `expect "Text"`, `point 512 300`, `confirm "Question?" click "Name"`, `look`, `done`, `answer "Text"` and
+  `stop "reason"`. Another line stops the list. The model never gets an element reference.
+- **What stops a list**: a name that fits no control or several, a text that does not appear, a field that keeps
+  another value, a refusal of the native side. The rest of the list is dropped, and the model gets the reason and the
+  new window. Three lists in a row without progress, or the same wrong step twice, end the run.
+- **What needs a yes**: a step whose label says that it sends, buys, deletes, signs or closes, a label in a script the
+  filter cannot read, Return outside a search field, and a chord the filter does not know. All earlier steps are
+  checked first. Then a card on the screen names the real control and waits for a click or a key of a person. No
+  answer means no. With `confirm: "refuse"` the run stops there, and `needs` names the action.
+- **What may be typed**: only text that occurs in the goal. `compose: true` allows the model to write its own text.
+  A field for a password or a code is always left to the user.
+- **When the user takes over**: the clock stops, the run waits until the window is quiet, looks again and goes on.
+  `takeover: "stop"` ends the run. Esc twice always ends it.
+- **How it checks**: a harmless press checks its own element only, and the window is read again after two of them.
+  `strict: true` checks the whole window before every step. The reasons are in
+  [ADR 0087](../../docs/adr/0087-live-step-queue.md).
+- **For timing**, `steps[]` holds the start and the end of each step and how it was sent, and `rounds[]` holds the
+  model calls: `firstLineMs`, `sentBytes`, `picture`, and `dropped` for the lines that did not run.
+
+`session` keeps one warm conversation for the whole run on a ChatGPT subscription. `chat` sends the whole prompt each
+time and works with every configured chat model. The default limit is 20 actions, up to 50.
 
 #### Predict the next steps while the app works
 

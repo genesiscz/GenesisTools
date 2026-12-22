@@ -22,7 +22,7 @@ import { controlChatAccount, controlChatTarget, createControlEvaluator, requireC
 import type { AxResult } from "../runner";
 import { computerApi, computerDescriptions } from "./descriptor";
 import { LiveBridge } from "./live-bridge";
-import { driveSchema } from "./live-contract";
+import { readDrive } from "./live-contract";
 import { AppleDecision, LiveDecision, type LiveDecisionAdapter } from "./live-decision";
 import { groundWindow } from "./live-grounding";
 import type { ChoiceProvider } from "./live-provider";
@@ -1007,6 +1007,8 @@ test("run_live drives new window pixels through MCP and verifies exact readback 
     });
     expect(result).toMatchObject({ ok: true, status: "verified", completed: 2, metrics: { requests: 2, actions: 2 } });
     expect(seen).toEqual(["pixels-1", "pixels-2"]);
+    // Reading the words of a picture takes about a second, so a run reads them only when the session asks for them.
+    expect(f.calls.some((args) => args.includes("--perception"))).toBe(false);
     expect(f.counts()).toEqual({ closes: 1, actions: 2 });
     expect(f.commands.at(-1)).toBe("stop-frames");
     expect(SafeJSON.stringify(result)).not.toContain("project");
@@ -1059,7 +1061,7 @@ test("a repeat goal tracks the original patch only across a unique move in the s
     const f = fixture();
     f.snapshot.elements.splice(1);
     const state = await f.computer.get_app_state({ app: "Fixture", image: true });
-    const plan = driveSchema.parse({ goal: "Keep clicking the square", until: finished });
+    const plan = readDrive({ goal: "Keep clicking the square", until: finished });
     const { createCanvas } = await loadCanvas();
     function draw(squares: number[]) {
         const canvas = createCanvas(240, 180);

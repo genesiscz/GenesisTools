@@ -4,8 +4,10 @@ import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { profiler } from "@genesiscz/utils/profile";
 import type { LiveBridge } from "./live-bridge";
-import type { Drive } from "./live-contract";
+import { type CheckResult, runCheck } from "./live-check";
+import type { StepPlan } from "./live-contract";
 import { dispatchVisual, finishText, groundWindow, statusText } from "./live-grounding";
+import { hidePicture } from "./live-privacy";
 import type { Tracking } from "./live-tracking";
 import type { VisionAdapter, VisionFrame } from "./live-vision";
 import type { ComputerState, ComputerUse } from "./session";
@@ -43,6 +45,8 @@ interface Turn {
     stale?: boolean;
     source?: "literal" | "vision" | "tracking";
     interrupted?: boolean;
+    /** Places blacked out in the picture that left this Mac. */
+    hidden?: number;
     effect?: "not_started" | "unknown" | "dispatched";
 }
 
@@ -112,18 +116,26 @@ export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
 
 /** One in-flight model request. The native stream coalesces changes while the
  * model runs. Only a fresh digest of both AX and pixels can release an action. */
-export async function driveWindow(plan: Drive, driver: Driver) {
+export async function driveWindow(plan: StepPlan, driver: Driver) {
     const { computer, bridge, budget, model, patience = PATIENCE } = driver;
     const trace: Turn[] = [];
     const history: string[] = [];
     const sent = new Map<string, Set<string>>();
     const finish = finishText(plan);
     const satisfied = (state: ComputerState) => (finish ? statusText(state).includes(finish) : driver.satisfied(state));
-    const metrics = () => ({ completed: history.length, trace, metrics: budget.snapshot() });
+    let check: CheckResult | undefined;
+    const metrics = () => ({ pace: plan.pace, completed: history.length, trace, check, metrics: budget.snapshot() });
+    async function proven() {
+        if (plan.check) {
+            check = await runCheck(plan.check, { signal: budget.signal, timeoutMs: budget.remaining() });
+        }
+
+        return check?.passed === true;
+    }
     const verified = (state: ComputerState) => ({
         ok: true as const,
         status: "verified" as const,
-        verifiedBy: finish ? ("goal_text" as const) : ("condition" as const),
+        verifiedBy: finish ? ("goal_text" as const) : plan.check ? ("check" as const) : ("condition" as const),
         state,
         ...metrics(),
     });
@@ -150,7 +162,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 void loadCanvas().catch(() => {});
             }
             const state = await pending;
-            if (satisfied(state)) {
+            if (satisfied(state) || (await proven())) {
                 return verified(state);
             }
             const frame = await frameFor(state, computer);
@@ -201,6 +213,8 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 }
                 await untilAborted(ready, signal);
                 turn.source = "vision";
+                const open = plan.model.kind === "apple" ? undefined : await hidePicture(frame, state);
+                turn.hidden = open?.hidden;
                 budget.take("request");
                 const cancel = new AbortController();
                 const modelSignal = AbortSignal.any([signal, cancel.signal]);
@@ -208,7 +222,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 let finished = false;
                 const answer = untilAborted(
                     model.next({
-                        frame,
+                        frame: open?.frame ?? frame,
                         prompt: view.prompt,
                         codes: view.codes,
                         signal: modelSignal,
@@ -267,8 +281,13 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 throw new Error("The vision model abstained");
             }
             if (decision.op === "done" || decision.op === "answer") {
-                if (plan.until || finish) {
-                    throw new Error("The model reported completion without the required evidence");
+                if (await proven()) {
+                    return verified(state);
+                }
+                if (plan.until || plan.check || finish) {
+                    throw new Error(
+                        `The model reported completion without the required evidence${check ? `: ${check.summary}` : ""}`
+                    );
                 }
                 return {
                     ok: true as const,

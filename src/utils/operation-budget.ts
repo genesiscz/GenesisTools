@@ -12,18 +12,54 @@ export class OperationBudget {
     readonly signal: AbortSignal;
     readonly started: number;
     private readonly clock: { now(): number };
+    private readonly deadline = new AbortController();
+    private timer?: ReturnType<typeof setTimeout>;
+    /** Time that did not count, because the operation waited for a person. */
+    private held = 0;
+    private heldSince?: number;
     actions = 0;
     requests = 0;
     constructor(options: OperationLimits & { signal?: AbortSignal; clock?: { now(): number } }) {
         this.clock = options.clock ?? { now: () => performance.now() };
         this.started = this.clock.now();
         this.limits = operationLimitsSchema.parse(options);
-        const deadline = AbortSignal.timeout(this.limits.timeoutMs);
-        this.signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+        this.signal = options.signal ? AbortSignal.any([options.signal, this.deadline.signal]) : this.deadline.signal;
+        this.arm(this.limits.timeoutMs);
+    }
+    private arm(ms: number) {
+        this.timer = setTimeout(
+            () => this.deadline.abort(new DOMException("The operation timed out.", "TimeoutError")),
+            Math.max(0, ms)
+        );
+        // The deadline must not keep a finished process alive.
+        this.timer.unref?.();
+    }
+    private left() {
+        const now = this.heldSince ?? this.clock.now();
+        return Math.floor(this.limits.timeoutMs - (now - this.started - this.held));
+    }
+    /** Stops the clock while a person decides. The caller sets its own limit for that wait and must call `release`. */
+    hold(): { release(): void } {
+        if (this.heldSince !== undefined) {
+            throw new Error("The operation is already on hold.");
+        }
+        this.remaining();
+        clearTimeout(this.timer);
+        this.heldSince = this.clock.now();
+        return {
+            release: () => {
+                if (this.heldSince === undefined) {
+                    return;
+                }
+                this.held += this.clock.now() - this.heldSince;
+                this.heldSince = undefined;
+                this.arm(this.left());
+            },
+        };
     }
     remaining(): number {
         this.signal.throwIfAborted();
-        const remaining = Math.floor(this.limits.timeoutMs - (this.clock.now() - this.started));
+        const remaining = this.left();
         if (remaining <= 0) {
             throw new Error("Operation deadline reached.");
         }
@@ -47,6 +83,7 @@ export class OperationBudget {
             actions: this.actions,
             requests: this.requests,
             elapsedMs: this.clock.now() - this.started,
+            ...(this.held > 0 ? { heldMs: this.held } : {}),
             limits: this.limits,
         };
     }

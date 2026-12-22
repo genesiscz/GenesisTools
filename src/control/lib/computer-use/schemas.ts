@@ -8,7 +8,7 @@ import { recoveryOptionsSchema } from "../decision/recovery";
 import { nativeSequenceSchema } from "../decision/sequence";
 import { bindingSchema, workflowPlanSchema } from "../decision/workflow";
 
-import { appSchema, batch, driveSchema, liveOptions, predictionSchema } from "./live-contract";
+import { appSchema, batch, changesSchema, driveSchema, liveOptions, predictionSchema } from "./live-contract";
 
 export { appSchema } from "./live-contract";
 /**
@@ -53,11 +53,12 @@ export const computerSchemas = {
             steps: batch.optional(),
             predict: predictionSchema.optional(),
             drive: driveSchema.optional(),
+            undo: changesSchema.optional().describe("The `changes` of an earlier drive, to take back"),
         })
         .strict()
         .refine(
-            (input) => [input.steps, input.predict, input.drive].filter(Boolean).length === 1,
-            "Choose steps, predict or drive"
+            (input) => [input.steps, input.predict, input.drive, input.undo].filter(Boolean).length === 1,
+            "Choose steps, predict, drive or undo"
         ),
     assist_task: z
         .object({

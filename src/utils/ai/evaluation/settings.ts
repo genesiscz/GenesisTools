@@ -39,13 +39,19 @@ export const jevSettingsSchema = z
         speak: z.enum(["off", "decisions", "all"]),
         historyDepth: z.number().int().nonnegative(),
         browser: z.object({ port: z.number().int().positive() }).partial(),
-        control: z.object({ models: z.enum(CONTROL_MODEL_MODES) }).partial(),
+        control: z
+            .object({ models: z.enum(CONTROL_MODEL_MODES), privateApps: z.array(z.string().min(1).max(300)).max(200) })
+            .partial(),
     })
     .partial();
 
 export type JevSettings = z.infer<typeof jevSettingsSchema>;
 /** A settable path. Nested groups are addressed with a dot, as in `browser.port`. */
-export type JevSettingKey = Exclude<keyof JevSettings, "browser" | "control"> | "browser.port" | "control.models";
+export type JevSettingKey =
+    | Exclude<keyof JevSettings, "browser" | "control">
+    | "browser.port"
+    | "control.models"
+    | "control.privateApps";
 
 export interface SettingSpec {
     key: JevSettingKey;
@@ -107,6 +113,12 @@ export const JEV_SETTINGS: readonly SettingSpec[] = [
         fallback: DEFAULT_CONTROL_MODELS,
     },
     {
+        key: "control.privateApps",
+        describe:
+            "apps whose windows never go to a model outside this Mac, separated by commas; an empty text means none",
+        fallback: "password managers",
+    },
+    {
         key: "cursorOverlay",
         describe: "draw the cursor overlay where an act landed, so a watching human sees it",
         values: ["on", "off"],
@@ -139,6 +151,10 @@ export function settingAt(settings: JevSettings, key: JevSettingKey): string | n
     if (key === "control.models") {
         return settings.control?.models;
     }
+
+    if (key === "control.privateApps") {
+        return settings.control?.privateApps?.join(", ");
+    }
     return settings[key];
 }
 
@@ -150,6 +166,14 @@ function withSetting(settings: JevSettings, key: JevSettingKey, value: string | 
     if (key === "control.models") {
         return { ...settings, control: { ...settings.control, models: z.enum(CONTROL_MODEL_MODES).parse(value) } };
     }
+
+    if (key === "control.privateApps") {
+        const privateApps = String(value)
+            .split(",")
+            .map((app) => app.trim())
+            .filter(Boolean);
+        return { ...settings, control: { ...settings.control, privateApps } };
+    }
     return { ...settings, [key]: value };
 }
 
@@ -160,8 +184,10 @@ function withoutSetting(settings: JevSettings, key: JevSettingKey): JevSettings 
         return Object.keys(browser).length === 0 ? omit(settings, "browser") : { ...settings, browser };
     }
 
-    if (key === "control.models") {
-        return omit(settings, "control");
+    if (key === "control.models" || key === "control.privateApps") {
+        const control = { ...settings.control };
+        delete control[key === "control.models" ? "models" : "privateApps"];
+        return Object.keys(control).length === 0 ? omit(settings, "control") : { ...settings, control };
     }
     return omit(settings, key);
 }

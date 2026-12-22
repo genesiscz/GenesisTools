@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { driveSchema } from "./live-contract";
+import { readDrive } from "./live-contract";
 import { groundWindow } from "./live-grounding";
-import { asksToRepeat, goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
+import {
+    asksToRepeat,
+    goalFinishText,
+    goalFirstClick,
+    goalLiterals,
+    isQuestion,
+    riskyKey,
+    riskyText,
+    secretText,
+} from "./live-risk";
 import type { ComputerElement, ComputerState } from "./session";
 
 function windowWith(labels: string[]): ComputerState {
@@ -34,7 +43,7 @@ function windowWith(labels: string[]): ComputerState {
 }
 
 async function offered(labels: string[]) {
-    const plan = driveSchema.parse({ goal: "Do it", allow_points: false });
+    const plan = readDrive({ goal: "Do it", allow_points: false });
     const view = await groundWindow(windowWith(labels), new Uint8Array(), plan, []);
     const prompt = SafeJSON.parse(view.prompt, { strict: true }) as { actions: Record<string, string> };
     return Object.values(prompt.actions).map((text) => /^Click (.+) at /.exec(text)?.[1]);
@@ -122,4 +131,40 @@ describe("goal rules", () => {
         expect(goalFirstClick("Napiš dopis")).toBeUndefined();
         expect(goalLiterals('Set the name to "Q4" and the city to „Brno“')).toEqual(["Q4", "Brno"]);
     });
+});
+
+test("a key asks first unless it only moves, finds or takes back", () => {
+    for (const key of ["down", "shift+tab", "esc", "cmd+f", "command + f", "cmd+z", "cmd+shift+z", "PageDown", "f5"]) {
+        expect([key, riskyKey(key)]).toEqual([key, false]);
+    }
+    for (const key of [
+        "return",
+        "enter",
+        "cmd+return",
+        "cmd+q",
+        "cmd+w",
+        "cmd+backspace",
+        "cmd+v",
+        "e",
+        "space",
+        "ctrl+x",
+    ]) {
+        expect([key, riskyKey(key)]).toEqual([key, true]);
+    }
+});
+
+test("Return is free only in a field that says it searches", () => {
+    expect(riskyKey("return", "Search mail")).toBe(false);
+    expect(riskyKey("return", "Hledat v poště")).toBe(false);
+    expect(riskyKey("return", "Message to Alice")).toBe(true);
+    expect(riskyKey("cmd+return", "Search mail")).toBe(true);
+});
+
+test("a field for a secret is known by its name", () => {
+    for (const label of ["Password", "Heslo", "PIN", "CVC", "API key", "Číslo karty"]) {
+        expect([label, secretText(label)]).toEqual([label, true]);
+    }
+    for (const label of ["Name", "Shipping address", "Pinned notes", "Poznámka"]) {
+        expect([label, secretText(label)]).toEqual([label, false]);
+    }
 });
