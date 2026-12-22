@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -294,7 +294,14 @@ describe("runTemporarily", () => {
             pending().some((f) =>
                 fs.readFileSync(path.join(journalHome(), "pending", f), "utf8").includes('"command"')
             );
+        const deadline = Date.now() + 30_000;
         while (!named()) {
+            if (Date.now() > deadline || child.exitCode !== null) {
+                child.kill("SIGKILL");
+                await exited;
+                throw new Error("the record never named the command");
+            }
+
             await Bun.sleep(100);
         }
 
@@ -304,6 +311,56 @@ describe("runTemporarily", () => {
         await Bun.sleep(1500);
         expect(bytes("a.txt")).toBe("old\n");
     }, 90_000);
+
+    test("a killed command that is still listed keeps its files for a later start, with no wait", async () => {
+        put("a.txt", "old\n");
+        const { child, exited } = await startChild("touch started && sleep 5");
+        child.kill("SIGKILL");
+        await exited;
+
+        // The kill does nothing here, so the command stays listed.
+        const kill = spyOn(process, "kill").mockImplementation(() => true);
+        const sleep = spyOn(Bun, "sleepSync");
+        try {
+            const report = restorePending();
+            expect(report.restored).toEqual([]);
+            expect(report.blocked[0].reason).toContain("a later start puts the file back");
+            expect(sleep).toHaveBeenCalledTimes(0);
+        } finally {
+            kill.mockRestore();
+            sleep.mockRestore();
+        }
+
+        expect(bytes("a.txt")).toBe("temporary\n");
+        expect(restorePending()).toEqual({ restored: [at("a.txt")], blocked: [] });
+        expect(bytes("a.txt")).toBe("old\n");
+    }, 90_000);
+
+    test("a command that cannot be recorded is stopped before the files go back", async () => {
+        put("a.txt", "old\n");
+        const rename = fs.renameSync;
+        const failing = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+            if (String(from).endsWith(".json.tmp") && fs.readFileSync(from, "utf8").includes('"command"')) {
+                throw new Error("disk full");
+            }
+
+            rename(from, to);
+        });
+        try {
+            const result = await runTemporarily({
+                cwd: dir,
+                edits: [swap("a.txt", "old", "temporary")],
+                run: "sleep 1 && printf late > a.txt",
+            });
+            expect(result).toMatchObject({ ok: false, exitCode: null, blocked: [] });
+            expect(result.unknown).toContain("disk full");
+        } finally {
+            failing.mockRestore();
+        }
+
+        await Bun.sleep(1500);
+        expect(bytes("a.txt")).toBe("old\n");
+    });
 
     test("a held file is refused before it is read, so no edit is planned on another run's content", async () => {
         put("a.txt", "old\n");
@@ -397,6 +454,35 @@ describe("prove", () => {
         expect(result.without.failure.join("\n")).toContain("Expected: 5");
         expect(bytes("sum.ts")).toBe(FIXED);
     });
+
+    test("a file of `without` that did not change is held during the first run too", async () => {
+        fixture();
+        put("settings.txt", "original\n");
+        commitAll("settings");
+        put("sum.ts", FIXED);
+        // The test command tries to take the unchanged file, in both runs.
+        const other = path.join(root, "other.ts");
+        fs.writeFileSync(
+            other,
+            `import { appendFileSync } from "node:fs";
+import { runTemporarily } from ${JSON.stringify(MODULE)};
+const edits = [{ file: "settings.txt", ops: [{ find: "original", replace: "temporary" }] }];
+const answer = await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: "true", edits }).then(
+    () => "taken",
+    (err) => String(err)
+);
+appendFileSync(${JSON.stringify(path.join(root, "answers.txt"))}, answer.replaceAll("\\n", " ") + "\\n");
+`
+        );
+        const result = await prove({
+            cwd: dir,
+            test: `"${process.execPath}" "${other}" && ${BUN_TEST}`,
+            without: ["sum.ts", "settings.txt"],
+        });
+        const answers = fs.readFileSync(path.join(root, "answers.txt"), "utf8").trim().split("\n");
+        expect(answers).toEqual([expect.stringContaining("already holds"), expect.stringContaining("already holds")]);
+        expect(result.proven).toBe(true);
+    }, 90_000);
 
     test("a test that passes on the old source cannot fail", async () => {
         fixture();
