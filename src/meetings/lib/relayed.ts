@@ -780,6 +780,16 @@ async function selectRows({
                 });
                 continue;
             }
+            const { action } = row.entry;
+            if (action.kind === "answer" && !showsAnswer(requestRow(row, record), action.answer)) {
+                // Ticking a row that cuts the answer would be refused afterwards, so it is never offered.
+                receipt.skipped.push({
+                    meeting: record.id,
+                    item: ref,
+                    reason: "The answer is too long to show whole in a confirmation window. The agent's answer stays.",
+                });
+                continue;
+            }
             if (!rows.some((other) => other.meeting.id === record.id && other.item === row.item)) {
                 rows.push(row);
             }
