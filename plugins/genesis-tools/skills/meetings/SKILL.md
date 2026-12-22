@@ -92,6 +92,7 @@ minutes after the end, with other lines and other speakers. Do not decide lines 
 | `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
 | `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
 | `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
+| `jobs set engine.otherMeetings off` | `meetings.jobs.set({ key: "engine.otherMeetings", value: "off" })` |
 | `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
@@ -103,6 +104,11 @@ A minute after the user's last statement about who speaks, or when their `listen
 `answers` guesses the other lines again. It uses the voices an earlier run saved and asks no model, so do not run
 `suggest` for that: wait for the job. Your own decisions start no job. When its `notes` say that the voices are not saved,
 `jobs start <meeting>` hears the recording once; ask the user first, because it takes minutes of processor time.
+
+Ten minutes after the last answer or voice correction in any meeting, jobs with the trigger `voices` run in the other
+meetings where the changed voice gives a line another name. `reason` says why ("The voice of Alice got better in another
+meeting."). So after the user corrects a voice sample, do not run `suggest` over the old meetings: their names
+follow. Only a meeting whose voices are saved can follow (`jobs start <meeting>` hears it once).
 
 ## Engine mode per project and meeting
 
