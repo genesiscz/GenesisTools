@@ -184,6 +184,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     mode: ResolvedMode;
     /** Which witness read the words beside the voices, and its logged model calls. Absent when none ran. */
     words?: SuggestInputs["wordsWitness"];
+    unheard?: SuggestInputs["unheard"];
 }> {
     const { store, record } = options;
     using _run = prof.section("run");
@@ -328,7 +329,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         inputs.wordCheck?.dispose();
     }
 
-    return { fresh, retired, warnings, config, mode, words: inputs.wordsWitness };
+    return { fresh, retired, warnings, config, mode, words: inputs.wordsWitness, unheard: inputs.unheard };
 }
 
 function suggestDeviceOffers(opened: OpenedMeeting, rules: SuggestRule[], config: MeetingsConfig) {
@@ -709,6 +710,7 @@ async function readSuggestInputs(
             cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
             voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
         };
+        inputs.unheard = recording.report.unheard;
         for (const reason of new Set(recording.report.unavailable)) {
             warnings.push(`Recording analysis unavailable (${reason}). No acoustic group was inferred for that input.`);
         }

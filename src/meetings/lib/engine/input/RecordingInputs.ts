@@ -61,6 +61,12 @@ export function voiceBounds(
     return people ? { maxVoices: people + 1 } : undefined;
 }
 
+export interface UnheardSound {
+    /** Without a side: both. */
+    side?: Seat;
+    reason: string;
+}
+
 /** Machine-only measurements. No paths, transcript text, voices or sample vectors in the report. */
 export interface RecordingReport {
     layout?: ChannelLayout;
@@ -92,6 +98,8 @@ export interface RecordingReport {
     };
     tracks: Array<{ side: Seat; revision: string; seconds: number; clamped: number; verified: boolean }>;
     unavailable: string[];
+    /** What of the sound was lost although somebody may speak there. A side that is silent is not in it. */
+    unheard: UnheardSound[];
     hearings: Hearing[];
     /**
      * Lines without a channel, heard where their sound clearly is (`energySideFor`). They stand apart from `hearings`,
@@ -197,6 +205,7 @@ export class RecordingInputs {
             sampling: { intervals: {}, excluded: {}, lines: {} },
             tracks: [],
             unavailable: [],
+            unheard: [],
             hearings: [],
             energyHearings: [],
         };
@@ -216,6 +225,11 @@ export class RecordingInputs {
         return energy && evidence
             ? calibrateRange(energy, evidence.segments, { fromSec, toSec }, { sourceLayout })
             : undefined;
+    }
+
+    private lose(sound: UnheardSound) {
+        this.report.unheard.push(sound);
+        this.report.unavailable.push(sound.side ? `${sound.side} detector returned ${sound.reason}` : sound.reason);
     }
 
     private countLine(reason: string, lines = 1) {
@@ -245,7 +259,7 @@ export class RecordingInputs {
             engine.diarizer.needsProjection &&
             (!existsSync(EMBEDDING_MODEL.file) || !existsSync(SEGMENTATION_MODEL.file))
         ) {
-            unavailable.push("missing local speech models");
+            this.lose({ reason: "missing local speech models" });
             return;
         }
         const calibration = (await opened.energy()).calibration;
@@ -280,7 +294,7 @@ export class RecordingInputs {
                 const probe = await probeAudio(piece.path, { signal });
                 seconds += probe.durationSec;
                 if (probe.channels !== 2 || probe.tracks !== 1 || !probe.durationSec || seconds > MAX_RECORDING_SEC) {
-                    unavailable.push("unsupported recording format or duration");
+                    this.lose({ reason: "unsupported recording format or duration" });
                     continue;
                 }
                 stage = "hash";
@@ -368,9 +382,9 @@ export class RecordingInputs {
                 this.report.hearings = [];
                 this.report.energyHearings = [];
                 this.report.tracks = [];
-                unavailable.push(
-                    `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`
-                );
+                this.lose({
+                    reason: `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`,
+                });
                 return;
             }
         }
@@ -435,9 +449,12 @@ export class RecordingInputs {
             .catch((error) => {
                 signal?.throwIfAborted();
                 if (error instanceof Error && error.message.startsWith("Turn comparison unavailable:")) {
-                    this.report.unavailable.push(
-                        `${seat} detector returned ${error.message.slice("Turn comparison unavailable: ".length)}`
-                    );
+                    const reason = error.message.slice("Turn comparison unavailable: ".length);
+                    if (reason === "silence" || reason === "none-observed") {
+                        this.report.unavailable.push(`${seat} detector returned ${reason}`);
+                    } else {
+                        this.lose({ side: seat, reason });
+                    }
                     return undefined;
                 }
                 throw error;

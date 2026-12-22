@@ -35,6 +35,16 @@ export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): 
     return record.seats ? [] : ["No people are seated, so the names come from who may be in the call."];
 }
 
+/** What the engine could not hear. Without this the job ends as done, and nobody sees why the lines have no names. */
+export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSuggest>>["unheard"]>): string[] {
+    const notes = sounds.map(({ side, reason }) => {
+        const where = side === "mic" ? "at the microphone" : side === "call" ? "on the call" : "in the recording";
+        const why = reason === "deadline" ? "it took too long" : reason;
+        return `The voices ${where} were not heard (${why}), so the names there come without the sound.`;
+    });
+    return [...new Set(notes)];
+}
+
 function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: number } {
     const questions = fresh.filter((item) => item.kind === "question").length;
     return { guesses: fresh.length - questions, questions };
@@ -111,5 +121,11 @@ export async function runGuess(options: {
     }
 
     const { witness = "off", calls = [] } = run.words ?? {};
-    return { ...counts(run.fresh), mode: run.mode.mode, words: witness, calls: [...calls], notes };
+    return {
+        ...counts(run.fresh),
+        mode: run.mode.mode,
+        words: witness,
+        calls: [...calls],
+        notes: [...notes, ...unheardNotes(run.unheard ?? [])],
+    };
 }

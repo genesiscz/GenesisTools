@@ -32,6 +32,7 @@ import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
 import { type MicrophoneGroup, microphoneVoiceOf, SharedMicrophone } from "./engine/evidence/SharedMicrophone";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
+import type { UnheardSound } from "./engine/input/RecordingInputs";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
@@ -340,6 +341,8 @@ export interface SuggestInputs {
     voiceNames?: VoiceNames;
     /** The witness that read the words for `voiceNames`, and the logged model calls it made. */
     wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
+    /** The sound of the recording that this run could not hear. */
+    unheard?: readonly UnheardSound[];
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;

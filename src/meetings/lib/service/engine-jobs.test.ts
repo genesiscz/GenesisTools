@@ -13,7 +13,7 @@ import { Command } from "commander";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
-import { missingNotes, runGuess } from "../engine-jobs/guess";
+import { missingNotes, runGuess, unheardNotes } from "../engine-jobs/guess";
 import { ENGINE_STEPS, type EngineJob, jobLine } from "../engine-jobs/job";
 import { type EngineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
 import { requestAfterRecording } from "../engine-jobs/request";
@@ -590,6 +590,24 @@ describe("one run", () => {
         expect(missingNotes({ project: "work" })).toEqual([
             "No people are seated, so the names come from who may be in the call.",
         ]);
+    });
+
+    test("a detector that was stopped is a note of the result, once for each side", async () => {
+        const { result } = await guess(async (options) => ({
+            ...answer(options.mode),
+            unheard: [
+                { side: "mic", reason: "deadline" },
+                { side: "mic", reason: "deadline" },
+            ],
+        }));
+        expect((result as { notes: string[] }).notes.at(-1)).toBe(
+            "The voices at the microphone were not heard (it took too long), so the names there come without the sound."
+        );
+        expect((result as { notes: string[] }).notes).toHaveLength(2);
+        expect(unheardNotes([{ reason: "missing local speech models" }])).toEqual([
+            "The voices in the recording were not heard (missing local speech models), so the names there come without the sound.",
+        ]);
+        expect(unheardNotes([])).toEqual([]);
     });
 
     test("says which witness read the words, and names its model calls", async () => {

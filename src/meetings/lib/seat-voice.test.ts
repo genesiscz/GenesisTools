@@ -1388,8 +1388,9 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
         share: Object.assign(() => undefined, { raw: () => undefined }),
     });
     const line = { label: "Speaker 1", text: "One line." };
-    const heard = await RecordingInputs.prepare({
-        engine: MeetingEngine.named("guarded"),
+    const engine = MeetingEngine.named("guarded");
+    const request = {
+        engine,
         opened,
         inputs: {
             record: {
@@ -1414,10 +1415,20 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
                 { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
             ],
         },
-    } as unknown as Parameters<typeof RecordingInputs.prepare>[0]);
+    } as unknown as Parameters<typeof RecordingInputs.prepare>[0];
+    const heard = await RecordingInputs.prepare(request);
 
     // Nobody speaks on the call here.
     expect(heard.report.unavailable).toEqual(["call detector returned none-observed"]);
+    expect(heard.report.unheard).toEqual([]);
+    const stopped = Object.create(engine, {
+        detectRoute: { value: () => Promise.reject(new Error("Turn comparison unavailable: deadline")) },
+    });
+    const lost = await RecordingInputs.prepare({ ...request, engine: stopped });
+    expect(lost.report.unheard).toEqual([
+        { side: "mic", reason: "deadline" },
+        { side: "call", reason: "deadline" },
+    ]);
     expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
     const voiceOfLine = heard.report.hearings[0]!.main!;
     expect(heard.report.energyHearings).toHaveLength(1);
