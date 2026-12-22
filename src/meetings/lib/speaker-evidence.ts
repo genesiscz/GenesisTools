@@ -122,19 +122,17 @@ export class LineSpeakers {
                     .map(personName)
             ),
         ];
-        const shown = options.merges?.length
-            ? onePersonNames(
-                  [
-                      ...people,
-                      ...(record.seats?.room ?? []).map((row) => seatSpan(row).name),
-                      ...(record.seats?.remote ?? []).map((row) => row.name),
-                      ...(record.seats?.microphones ?? []).flatMap((group) => group.people),
-                      ...(selfStays ?? []).map((stay) => stay.name),
-                      ...(selfName ? [selfName] : []),
-                  ],
-                  meetingNamer(record, options.merges)
-              )
-            : undefined;
+        const shown = onePersonNames(
+            [
+                ...people,
+                ...(record.seats?.room ?? []).map((row) => seatSpan(row).name),
+                ...(record.seats?.remote ?? []).map((row) => row.name),
+                ...(record.seats?.microphones ?? []).flatMap((group) => group.people),
+                ...(selfStays ?? []).map((stay) => stay.name),
+                ...(selfName ? [selfName] : []),
+            ],
+            meetingNamer(record, options.merges)
+        );
         this.facts = {
             seats: record.seats,
             people,
