@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { VerifyControl } from "./types";
-import { runVerifyCommand, runVerifyControl, TS_VERIFY_CONTROL } from "./verify-command";
+import { runVerifyCommand, runVerifyControl, TS_VERIFY_CONTROL, trimOutput } from "./verify-command";
 
 // The verify control writes a known-bad probe into the edited folder and runs the verify command once; a command that
 // does not fail and name the probe proves nothing about that folder. `ls && test ! -e <probe>` stands in for a check
@@ -143,5 +143,19 @@ describe("runVerifyControl", () => {
         });
         expect(run.state).toBe("caught");
         expect(probeIn(dir, TS_VERIFY_CONTROL.probeName)).toBe(false);
+    });
+});
+
+describe("trimOutput", () => {
+    const passes = Array.from({ length: 200 }, (_, index) => `(pass) area > case ${index} [0.10ms]`);
+
+    test("a failure between many passed tests stays visible", () => {
+        const failure = ["error: expect(received).toBe(expected)", "(fail) area > the broken case [1.00ms]"];
+        const shown = trimOutput({ lines: [...passes, ...failure, ...passes], head: 10, tail: 30 });
+        expect(shown).toEqual(["… 400 line(s) of passed tests left out …", ...failure]);
+    });
+
+    test("a short output is whole, passed tests included", () => {
+        expect(trimOutput({ lines: passes.slice(0, 3), head: 10, tail: 30 })).toEqual(passes.slice(0, 3));
     });
 });
