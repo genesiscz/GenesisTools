@@ -109,7 +109,7 @@ extension TranscriptSpeaker {
 
 /// What the window knows about a meeting's summary, and whether the transcript changed since.
 struct SummaryRead: Decodable, Equatable {
-    enum State: Equatable {
+    enum State: String {
         case none, current, older
         /// A summary exists, and the transcript cannot be read now to compare; also a state of a newer service.
         case unknown
@@ -135,12 +135,7 @@ struct SummaryRead: Decodable, Equatable {
         title = try fields.decode(String.self, forKey: .title)
         note = try fields.decodeIfPresent(String.self, forKey: .note)
         summary = try fields.decodeIfPresent(MeetingSummary.self, forKey: .summary)
-        switch try fields.decode(String.self, forKey: .state) {
-        case "none": state = .none
-        case "current": state = .current
-        case "older": state = .older
-        default: state = .unknown
-        }
+        state = State(rawValue: try fields.decode(String.self, forKey: .state)) ?? .unknown
     }
 }
 

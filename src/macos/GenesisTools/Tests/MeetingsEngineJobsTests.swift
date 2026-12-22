@@ -646,6 +646,31 @@ final class MeetingsSummaryTests: XCTestCase {
         }
     }
 
+    /// A summary made in a terminal, or after an automatic finish, while the pane asks about a new one.
+    func testASummaryMadeElsewhereShowsAtOnceAndKeepsTheOpenQuestion() async throws {
+        let fake = try service(preview: SummaryJSON.preview())
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            let model = detail.summary
+            model.load()
+            let loaded = await waitUntil(5) { model.read.value?.state == SummaryRead.State.none }
+            XCTAssertTrue(loaded)
+            model.prepare()
+            let asked = await waitUntil(5) { if case .asking = model.stage { true } else { false } }
+            XCTAssertTrue(asked)
+            fake.answers[MeetingsAPI.Summary.name] = ["result": try self.object(SummaryJSON.current)]
+            detail.receive(.meetingChanged(try EngineJSON.decode(MeetingsAPI.MeetingChanged.self, #"{"meeting":"a","parts":["summary"]}"#)))
+            XCTAssertEqual(model.read.value?.state, SummaryRead.State.none, "what the pane shows stays until the answer lands")
+            XCTAssertFalse(model.read.isLoading)
+            let landed = await waitUntil(5) { model.saved != nil }
+            XCTAssertTrue(landed)
+            guard case .asking(let question) = model.stage else { return XCTFail("the question stays: \(model.stage)") }
+            XCTAssertEqual(question.replaces, .init(madeAt: "2026-01-12T14:02:00.000Z", state: "current"))
+            XCTAssertEqual(fake.count(MeetingsAPI.SummaryMake.name), 0)
+            XCTAssertEqual(fake.count(MeetingsAPI.Transcript.name) + fake.count(MeetingsAPI.Show.name), 0, "nothing else reads again")
+        }
+    }
+
     /// The transcript scrolls to a cited line that is far down and marks it, and a later one brings it back up.
     func testACitedLineScrollsTheTranscriptToIt() async throws {
         let fake = try service(preview: SummaryJSON.preview())

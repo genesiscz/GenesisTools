@@ -2,6 +2,9 @@ import { MODEL_RUNS } from "@genesiscz/utils/meetings/config";
 import { z } from "zod";
 import { MODEL_REFUSALS } from "./models/types";
 
+/** The file in a meeting's folder that holds its one saved summary. */
+export const SUMMARY_FILE = "summary.json";
+
 const count = z.number().int().nonnegative();
 
 const citedLineSchema = z

@@ -56,7 +56,7 @@ final class MeetingSummaryModel {
         didSet {
             guard open, !oldValue else { return }
             detail?.voices.open = false
-            // A summary made in a terminal sends no event, so opening the pane looks once.
+            // Without live updates no event told of a summary made elsewhere, so opening the pane looks once.
             refresh()
         }
     }
@@ -118,7 +118,17 @@ final class MeetingSummaryModel {
 
     func show(_ answer: SummaryRead) {
         if !isSupported { isSupported = true }
+        // The open lines are kept by place, and another summary has other points there.
+        if saved?.madeAt != answer.summary?.madeAt {
+            toggled = []
+            leftAt = nil
+        }
         if read != .loaded(answer) { read = .loaded(answer) }
+        // A question on screen stays, and says what a yes would replace now.
+        if case .asking(var preview) = stage {
+            preview.replaces = answer.summary.map { .init(madeAt: $0.madeAt, state: answer.state.rawValue) }
+            if stage != .asking(preview) { stage = .asking(preview) }
+        }
     }
 
     private func unsupported() {
@@ -211,8 +221,6 @@ final class MeetingSummaryModel {
         switch answer {
         case .made(let summary):
             stage = .idle
-            toggled = []
-            leftAt = nil
             show(SummaryRead(title: read.value?.title ?? "", state: .current, summary: summary))
             let title = window?.meeting(meeting)?.displayTitle
             let ready = title.map { "The summary of “\($0)” is ready" } ?? "The summary is ready"
