@@ -11,6 +11,7 @@ import type {
     RepoRecord,
     TimelineEventRecord,
 } from "@genesiscz/utils/github/types";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
@@ -132,6 +133,24 @@ export function initSchema(db: Database): void {
                 apply(connection) {
                     connection.run("ALTER TABLE issues ADD COLUMN reaction_total INTEGER");
                     connection.run("ALTER TABLE issues ADD COLUMN comment_total INTEGER");
+                },
+            },
+            {
+                id: "issue-search-vectors",
+                description: "Keep the document vectors of local semantic search between runs",
+                apply(connection) {
+                    connection.run(`CREATE TABLE issue_vectors (
+                        issue_id INTEGER NOT NULL,
+                        provider TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        dimensions INTEGER NOT NULL,
+                        text_hash TEXT NOT NULL,
+                        vector BLOB NOT NULL,
+                        PRIMARY KEY (issue_id, provider, model, dimensions)
+                    )`);
+                    // Every way an issue leaves the cache takes its vectors along.
+                    connection.run(`CREATE TRIGGER issue_vectors_follow_issues AFTER DELETE ON issues
+                        BEGIN DELETE FROM issue_vectors WHERE issue_id = old.id; END`);
                 },
             },
         ],
@@ -457,6 +476,61 @@ export function updateFetchMetadataForDb(db: Database, issueId: number, data: Pa
 
 export function updateFetchMetadata(issueId: number, data: Partial<FetchMetadataRecord>): void {
     updateFetchMetadataForDb(getDatabase(), issueId, data);
+}
+
+// Document vectors of local search
+
+export interface IssueVectorModel {
+    provider: string;
+    model: string;
+    dimensions: number;
+}
+
+export interface CachedIssueVector {
+    textHash: string;
+    vector: Float32Array;
+}
+
+/** The stored vectors of these issues for one model, by issue id. A blob of the wrong size is left out. */
+export function readIssueVectors(
+    db: Database,
+    { provider, model, dimensions }: IssueVectorModel,
+    issueIds: number[]
+): Map<number, CachedIssueVector> {
+    const rows = db
+        .query<{ issue_id: number; text_hash: string; vector: Uint8Array }, [string, string, number, string]>(
+            `SELECT issue_id, text_hash, vector FROM issue_vectors
+             WHERE provider = ? AND model = ? AND dimensions = ? AND issue_id IN (SELECT value FROM json_each(?))`
+        )
+        .all(provider, model, dimensions, SafeJSON.stringify(issueIds, { strict: true }));
+
+    return new Map(
+        rows
+            .filter((row) => row.vector.byteLength === dimensions * Float32Array.BYTES_PER_ELEMENT)
+            .map((row) => [
+                row.issue_id,
+                { textHash: row.text_hash, vector: new Float32Array(new Uint8Array(row.vector).buffer) },
+            ])
+    );
+}
+
+/** Stores one document vector. An issue that left the cache in the meantime gets no row. */
+export function storeIssueVector(
+    db: Database,
+    { provider, model, dimensions }: IssueVectorModel,
+    { issueId, textHash, vector }: CachedIssueVector & { issueId: number }
+): void {
+    db.query(
+        `INSERT OR REPLACE INTO issue_vectors (issue_id, provider, model, dimensions, text_hash, vector)
+         SELECT id, ?, ?, ?, ?, ? FROM issues WHERE id = ?`
+    ).run(
+        provider,
+        model,
+        dimensions,
+        textHash,
+        new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength),
+        issueId
+    );
 }
 
 // Utility functions
