@@ -1312,7 +1312,6 @@ async function main(nameArg: string | undefined, opts: StartOptions, passthrough
                     oauthToken: longLivedToken,
                     // The lead's own values, so a teammate starts Code Mode exactly when its lead does.
                     oauthScopes: launchEnv.CLAUDE_CODE_OAUTH_SCOPES,
-                    subscriptionType: launchEnv.CLAUDE_CODE_SUBSCRIPTION_TYPE,
                     fableModel: FABLE_MODEL_ID,
                     customModelOption: FABLE_MODEL_OPTION,
                     customModelOptionName: FABLE_MODEL_OPTION_NAME,

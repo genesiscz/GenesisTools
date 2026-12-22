@@ -319,12 +319,13 @@ to paste the output of `claude setup-token`, or mints it with `--setup-token`.
 
 A minted token asks for `user:inference user:profile` and keeps the scopes the server granted
 (`credentials.longLivedTokenScopes`). `start`, `exec`, `embed`, `worker` and the agent-team teammates pass them as
-`CLAUDE_CODE_OAUTH_SCOPES`. Without that variable Claude Code treats the token as inference-only, cannot read the
-organization policy, and refuses Code Mode ("couldn't read your organization's settings or policy"). A pasted
-`claude setup-token` token has only `user:inference`, so Code Mode needs a token minted again with `--setup-token`.
-Such a launch also leaves out `CLAUDE_CODE_SUBSCRIPTION_TYPE`: with a plan name Claude Code treats the login as a
-personal plan and skips the policy fetch, so Code Mode still refused (2.1.328). The session then shows its plan as
-"Claude API" and `/usage` shows the API cost view; a 1M model switch still works.
+`CLAUDE_CODE_OAUTH_SCOPES`. Without that variable Claude Code treats the token as inference-only.
+
+No launch sets `CLAUDE_CODE_SUBSCRIPTION_TYPE`. With a plan name Claude Code treats the login as a personal plan, skips
+the policy fetch, and refuses Code Mode ("couldn't read your organization's settings or policy"). Without it a pasted
+`claude setup-token` token, which has only `user:inference`, reads the policy and starts Code Mode too (2.1.354,
+2026-12-22). The session then shows its plan as "Claude subscription", and a 1M model switch still works. In 2.1.328 it
+showed "Claude API", and `/usage` showed the API cost view.
 
 - **`usage`** opens a TUI over every account. `--account <name...>` (alias `-f/--filter`) limits it, `--range`
   takes `60m`, `6h`, `24h` or `7d`, `--json` prints the data (`--scored` adds the ranking the picker uses),
