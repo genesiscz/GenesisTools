@@ -85,7 +85,7 @@ code mode (a REPL or a tool call reads the answer as data):
        --diff <level>    none: each file's header line; stat: the header with +N -M; full: the diff too. Unset:
                          full on a dry run, none on a real run; --quiet alone: stat; bare --diff: full on a real run.
        --verify-control ts   before --verify, plant a probe with one type error beside the first written file;
-                         a verify that does not report it ends unknown (exit 3) instead of a green pass.
+                         a verify that ends 0 with it, or does not report it, ends unknown (exit 3).
        --report short    with --json: where each file changed, what was added, warnings and the undo id, not the
                          full report (default full).
        --check <level>   fast (default): before the write, add and drop import lines the change needs, format the files

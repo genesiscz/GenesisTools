@@ -285,7 +285,7 @@ describe("the verify control", () => {
             run({
                 edits: [literal("sub/v.ts", "= 1", "= 2")],
                 cwd: path.join(dir, "verify"),
-                verifyCommand: "ls sub",
+                verifyCommand: `ls sub && test ! -e sub/${control.probeName}`,
                 verifyControl: control,
             })
         );
@@ -295,7 +295,7 @@ describe("the verify control", () => {
         const missed = await failed({
             edits: [literal("sub/v.ts", "= 2", "= 3")],
             cwd: path.join(dir, "verify"),
-            verifyCommand: "ls",
+            verifyCommand: `ls && test ! -e ${control.probeName}`,
             verifyControl: control,
         });
         expect(missed.error.code).toBe(3);

@@ -67,7 +67,7 @@ unique in the file still means that place when an op above it writes a copy of t
   last batch of a change. A failure is exit 3 and the files stay.
 - **`"none"`:** exactly your bytes.
 - `verify: "<command>"` runs any other command after the write. `verifyControl: "ts"` first proves that the command
-  reports a planted type error, so a green check that reads nothing is not trusted.
+  fails on a planted type error and reports it, so a green check that reads nothing is not trusted.
 
 ## Read the answer
 

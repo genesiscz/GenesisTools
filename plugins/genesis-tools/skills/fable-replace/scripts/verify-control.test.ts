@@ -6,8 +6,9 @@ import type { VerifyControl } from "./types";
 import { runVerifyCommand, runVerifyControl, TS_VERIFY_CONTROL } from "./verify-command";
 
 // The verify control writes a known-bad probe into the edited folder and runs the verify command once; a command that
-// does not name the probe proves nothing about that folder. `ls` stands in for a check that covers the folder (it
-// lists the probe) and `true` for one that does not, because tsc-rs is not on the CI runner. Every case checks that
+// does not fail and name the probe proves nothing about that folder. `ls && test ! -e <probe>` stands in for a check
+// that covers the folder (it lists the probe and exits 1) and `true` for one that does not, because tsc-rs is not on
+// the CI runner. Every case checks that
 // the probe is gone afterwards. `echo ran >> runs.log` counts how often the command ran.
 
 const CONTROL: VerifyControl = {
@@ -16,6 +17,8 @@ const CONTROL: VerifyControl = {
     expectInOutput: "probe-fixture.ts",
 };
 const COUNT_RUNS = "echo ran >> runs.log";
+/** A checker of one folder: it lists it, and it fails while the probe is there. */
+const check = (folder = ".", name = CONTROL.probeName): string => `ls ${folder} && test ! -e ${folder}/${name}`;
 
 let dir = "";
 
@@ -49,23 +52,36 @@ describe("runVerifyCommand with a control", () => {
         expect(probeIn(dir)).toBe(false);
     });
 
-    test("`ls` with probeDir = cwd is caught, then the real verify runs once more without the probe", () => {
-        const result = runVerifyCommand({ command: "ls", cwd: dir, probeDir: dir, control: CONTROL });
+    test("a failing checker with probeDir = cwd is caught, then the real verify runs once more without the probe", () => {
+        const result = runVerifyCommand({ command: check(), cwd: dir, probeDir: dir, control: CONTROL });
         expect(result.control).toBe("caught");
         expect(result.status).toBe("pass");
         expect(result.exitCode).toBe(0);
         expect(result.shown.join("\n")).not.toContain(CONTROL.probeName);
         expect(probeIn(dir)).toBe(false);
 
-        const counted = runVerifyCommand({ command: `ls && ${COUNT_RUNS}`, cwd: dir, control: CONTROL });
+        const counted = runVerifyCommand({
+            command: `ls && ${COUNT_RUNS} && test ! -e ${CONTROL.probeName}`,
+            cwd: dir,
+            control: CONTROL,
+        });
         expect(counted.control).toBe("caught");
         expect(runs()).toBe(2);
         expect(probeIn(dir)).toBe(false);
     });
 
+    test("a command that lists the probe and ends 0 is missed, and the real verify does not run", () => {
+        const result = runVerifyCommand({ command: `ls && ${COUNT_RUNS}`, cwd: dir, control: CONTROL });
+        expect(result.control).toBe("missed");
+        expect(result.status).toBe("unknown");
+        expect(result.error).toContain("ended with exit 0 although a broken file was there");
+        expect(runs()).toBe(1);
+        expect(probeIn(dir)).toBe(false);
+    });
+
     test("a relative cwd with no probeDir resolves the folder once", () => {
         const cwd = path.relative(process.cwd(), dir);
-        const checked = runVerifyCommand({ command: "ls", cwd, control: CONTROL });
+        const checked = runVerifyCommand({ command: check(), cwd, control: CONTROL });
         expect(checked.control).toBe("caught");
         expect(checked.status).toBe("pass");
         expect(probeIn(dir)).toBe(false);
@@ -74,10 +90,12 @@ describe("runVerifyCommand with a control", () => {
     test("the probe goes into probeDir: a check of another folder misses it", () => {
         const pkg = path.join(dir, "pkg");
         fs.mkdirSync(pkg);
-        expect(runVerifyCommand({ command: "ls pkg", cwd: dir, probeDir: pkg, control: CONTROL }).control).toBe(
+        expect(runVerifyCommand({ command: check("pkg"), cwd: dir, probeDir: pkg, control: CONTROL }).control).toBe(
             "caught"
         );
-        expect(runVerifyCommand({ command: "ls", cwd: dir, probeDir: pkg, control: CONTROL }).control).toBe("missed");
+        expect(runVerifyCommand({ command: check(), cwd: dir, probeDir: pkg, control: CONTROL }).control).toBe(
+            "missed"
+        );
         expect(probeIn(pkg)).toBe(false);
         expect(probeIn(dir)).toBe(false);
     });
@@ -117,7 +135,12 @@ describe("runVerifyControl", () => {
 
     test("the TypeScript preset is one line and names its own file", () => {
         expect(TS_VERIFY_CONTROL.probeContent.trim().split("\n")).toHaveLength(1);
-        const run = runVerifyControl({ command: "ls", cwd: dir, probeDir: dir, control: TS_VERIFY_CONTROL });
+        const run = runVerifyControl({
+            command: check(".", TS_VERIFY_CONTROL.probeName),
+            cwd: dir,
+            probeDir: dir,
+            control: TS_VERIFY_CONTROL,
+        });
         expect(run.state).toBe("caught");
         expect(probeIn(dir, TS_VERIFY_CONTROL.probeName)).toBe(false);
     });
