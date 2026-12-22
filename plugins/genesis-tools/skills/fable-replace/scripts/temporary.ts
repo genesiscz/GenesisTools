@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { applyOps } from "./edit-one-file";
-import { FableReplaceError } from "./internal";
+import { FableReplaceError, lastBunSummary } from "./internal";
 import { journalHome } from "./journal";
 import { run as runEdits } from "./sweep-many-files";
 import type { FileEdit } from "./types";
@@ -60,6 +60,11 @@ interface PendingFile {
     mode: number | null;
 }
 
+interface CommandProcess {
+    pid: number;
+    started: string | null;
+}
+
 interface PendingRecord {
     v: 1;
     pid: number;
@@ -67,6 +72,10 @@ interface PendingRecord {
     started: string | null;
     /** The owner is done and could not put everything back. */
     finished: boolean;
+    /** The run holds these files and has changed none of them: it has no backups yet. */
+    claim?: boolean;
+    /** The command of the run, the leader of its own process group. It can outlive a killed owner. */
+    command?: CommandProcess;
     files: PendingFile[];
     /** Folders the run had to make, the deepest first. */
     dirs: string[];
@@ -89,6 +98,8 @@ const OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 /** After the command ends, a process it left behind may hold the pipes open. */
 const DRAIN_MS = 500;
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+/** How long a killed command of a dead run has to leave the process table. */
+const COMMAND_STOP_MS = 2_000;
 
 const pendingDir = (): string => path.join(journalHome(), "pending");
 
@@ -140,6 +151,66 @@ const ownerAlive = (record: PendingRecord): boolean => {
     return !info.dead && (record.started === null || info.started === record.started);
 };
 
+/** An exited, not yet reaped process writes nothing, and macOS answers EPERM for a group that holds only those. */
+const groupAlive = (pid: number): boolean => {
+    try {
+        process.kill(-pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+/** Whether the command a record names still runs. A leader pid that went to another process means it does not. */
+const commandState = (record: PendingRecord): "gone" | "running" | "unknown" => {
+    const { command } = record;
+    if (record.finished || command === undefined || !groupAlive(command.pid)) {
+        return "gone";
+    }
+
+    const leader = processInfo(command.pid);
+    if (leader === null) {
+        return "unknown";
+    }
+
+    // With the leader dead, the group that is left is still ours: its id is not given out while it has a member.
+    if (leader.dead) {
+        return "running";
+    }
+
+    if (command.started === null) {
+        return "unknown";
+    }
+
+    return leader.started === command.started ? "running" : "gone";
+};
+
+/** Stops what a dead run's command left running. A string says why it may still write. */
+const stopCommand = (record: PendingRecord): string | null => {
+    const state = commandState(record);
+    if (state === "gone" || record.command === undefined) {
+        return null;
+    }
+
+    const { pid } = record.command;
+    if (state === "unknown") {
+        return `cannot tell whether the command of the dead run still runs (pid ${pid})`;
+    }
+
+    killGroup(pid);
+    const deadline = Date.now() + COMMAND_STOP_MS;
+    while (groupAlive(pid)) {
+        if (Date.now() > deadline) {
+            return `the command of the dead run did not stop (process group ${pid})`;
+        }
+
+        // lint-rules-ignore: one bounded wait at a start that recovers from a killed run; the engine is synchronous here
+        Bun.sleepSync(20);
+    }
+
+    return null;
+};
+
 const saveRecord = (recordPath: string, record: PendingRecord): void => {
     const temp = `${recordPath}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(record, null, 2), { mode: 0o600 });
@@ -179,6 +250,11 @@ const listRecords = (): string[] => {
 };
 
 const backupDirOf = (recordPath: string): string => recordPath.replace(/\.json$/, ".backup");
+
+const dropRecord = (recordPath: string): void => {
+    fs.rmSync(recordPath, { force: true });
+    fs.rmSync(backupDirOf(recordPath), { recursive: true, force: true });
+};
 
 const restoreFile = (entry: PendingFile): string | null => {
     const current = hashOf(readOrNull(entry.file));
@@ -240,8 +316,7 @@ const restoreRecord = (recordPath: string, record: PendingRecord): Restored => {
     }
 
     if (report.blocked.length === 0) {
-        fs.rmSync(recordPath, { force: true });
-        fs.rmSync(backupDirOf(recordPath), { recursive: true, force: true });
+        dropRecord(recordPath);
     } else {
         saveRecord(recordPath, { ...record, finished: true });
     }
@@ -263,6 +338,9 @@ export const restorePending = (): Restored => {
         return report;
     }
 
+    const dead: { recordPath: string; record: PendingRecord }[] = [];
+    // Files a live run has swapped now: a dead record that names one must not write into that run.
+    const held = new Set<string>();
     for (const recordPath of records) {
         try {
             const record = loadRecord(recordPath);
@@ -271,7 +349,39 @@ export const restorePending = (): Restored => {
                 continue;
             }
 
-            if (ownerAlive(record)) {
+            if (!ownerAlive(record)) {
+                dead.push({ recordPath, record });
+            } else if (!record.claim) {
+                for (const entry of record.files) {
+                    held.add(entry.file);
+                }
+            }
+        } catch (err) {
+            // The owner of a record may remove it between the listing and the read.
+            if (errorCode(err) !== "ENOENT") {
+                report.blocked.push({ file: recordPath, reason: `unreadable record: ${String(err)}` });
+            }
+        }
+    }
+
+    for (const { recordPath, record } of dead) {
+        try {
+            if (record.claim) {
+                dropRecord(recordPath);
+                continue;
+            }
+
+            if (record.files.some((entry) => held.has(entry.file))) {
+                continue;
+            }
+
+            const problem = stopCommand(record);
+            if (problem !== null) {
+                for (const { file, backup } of record.files) {
+                    const kept = backup === null ? "the run had created it" : `backup: ${backup}`;
+                    report.blocked.push({ file, reason: `${problem}; ${kept} (record: ${recordPath})` });
+                }
+
                 continue;
             }
 
@@ -279,7 +389,7 @@ export const restorePending = (): Restored => {
             report.restored.push(...one.restored);
             report.blocked.push(...one.blocked);
         } catch (err) {
-            // The owner of a record may remove it between the listing and the read.
+            // Another start may restore and remove the same record first.
             if (errorCode(err) !== "ENOENT") {
                 report.blocked.push({ file: recordPath, reason: `unreadable record: ${String(err)}` });
             }
@@ -405,9 +515,48 @@ const missingDirs = (dir: string): string[] => {
     return missing;
 };
 
-const writeRecord = (changes: Change[]): { recordPath: string; record: PendingRecord } => {
+const newRecord = (files: PendingFile[]): PendingRecord => ({
+    v: 1,
+    pid: process.pid,
+    started: processInfo(process.pid)?.started ?? null,
+    finished: false,
+    files,
+    dirs: [],
+});
+
+/**
+ * Take the files for this run before it reads one of them: the content of a file another temporary run has swapped
+ * is not its original. Throws when such a run holds one.
+ */
+const claimFiles = (files: string[]): { recordPath: string; record: PendingRecord } => {
     const id = `${Date.now().toString(36)}-${process.pid}-${randomBytes(4).toString("hex")}`;
     const recordPath = path.join(pendingDir(), `${id}.json`);
+    fs.mkdirSync(pendingDir(), { recursive: true, mode: 0o700 });
+    const record: PendingRecord = {
+        ...newRecord(
+            [...new Set(files.map(realPath))].map((file) => ({
+                file,
+                before: null,
+                temporary: null,
+                backup: null,
+                mode: null,
+            }))
+        ),
+        claim: true,
+    };
+    saveRecord(recordPath, record);
+    restorePending();
+    try {
+        refuseSharedFiles(recordPath, record);
+    } catch (err) {
+        dropRecord(recordPath);
+        throw err;
+    }
+
+    return { recordPath, record };
+};
+
+const writeRecord = (recordPath: string, changes: Change[]): PendingRecord => {
     const backupDir = backupDirOf(recordPath);
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const dirs = new Set<string>();
@@ -432,16 +581,9 @@ const writeRecord = (changes: Change[]): { recordPath: string; record: PendingRe
             mode: before === null ? null : fs.statSync(change.abs).mode & 0o7777,
         };
     });
-    const record: PendingRecord = {
-        v: 1,
-        pid: process.pid,
-        started: processInfo(process.pid)?.started ?? null,
-        finished: false,
-        files,
-        dirs: [...dirs].sort((a, b) => b.length - a.length),
-    };
+    const record: PendingRecord = { ...newRecord(files), dirs: [...dirs].sort((a, b) => b.length - a.length) };
     saveRecord(recordPath, record);
-    return { recordPath, record };
+    return record;
 };
 
 /** Two temporary runs on one file would each take the other's content for the original. */
@@ -461,9 +603,7 @@ const refuseSharedFiles = (ownPath: string, own: PendingRecord): void => {
         }
 
         const shared = other?.files.find((entry) => mine.has(entry.file));
-        if (other !== null && shared !== undefined && ownerAlive(other)) {
-            fs.rmSync(ownPath, { force: true });
-            fs.rmSync(backupDirOf(ownPath), { recursive: true, force: true });
+        if (other !== null && shared !== undefined && (ownerAlive(other) || commandState(other) !== "gone")) {
             throw new FableReplaceError(
                 `another temporary run (pid ${other.pid}) already holds ${shared.file}. Nothing was written.`,
                 2
@@ -474,18 +614,19 @@ const refuseSharedFiles = (ownPath: string, own: PendingRecord): void => {
 
 /** Write the changes, run the command, put the files back, also on a signal or a `process.exit`. */
 const runSwapped = async ({
+    recordPath,
     cwd,
     changes,
     command,
     timeoutMs,
 }: {
+    recordPath: string;
     cwd: string;
     changes: Change[];
     command: string;
     timeoutMs: number;
 }): Promise<{ run: CommandRun; restored: string[]; blocked: BlockedFile[] }> => {
-    const { recordPath, record } = writeRecord(changes);
-    refuseSharedFiles(recordPath, record);
+    const record = writeRecord(recordPath, changes);
 
     let commandPid: number | undefined;
     let back: Restored | undefined;
@@ -541,6 +682,8 @@ const runSwapped = async ({
             timeoutMs,
             onStart: (pid) => {
                 commandPid = pid;
+                record.command = { pid, started: processInfo(pid)?.started ?? null };
+                saveRecord(recordPath, record);
             },
         });
     } finally {
@@ -558,6 +701,8 @@ const refuseCommand = (name: "run" | "test", command: string): void => {
     }
 };
 
+const isLink = (abs: string): boolean => fs.lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
 /** The content of each path while the edits are applied. The engine's dry run has already accepted the batch. */
 const plannedChanges = (cwd: string, edits: FileEdit[]): Change[] => {
     const changes: Change[] = [];
@@ -568,12 +713,16 @@ const plannedChanges = (cwd: string, edits: FileEdit[]): Change[] => {
         }
 
         if (edit.delete) {
-            if (fs.lstatSync(abs).isSymbolicLink()) {
+            if (isLink(abs)) {
                 throw new FableReplaceError(`${edit.file}: a temporary run cannot delete a symlink.`, 2);
             }
 
             changes.push({ abs, content: null });
             continue;
+        }
+
+        if (isLink(abs) && !fs.existsSync(abs)) {
+            throw new FableReplaceError(`${edit.file}: a temporary run cannot write through a dangling symlink.`, 2);
         }
 
         const before = readOrNull(abs)?.toString("utf8") ?? edit.createWith ?? "";
@@ -582,6 +731,11 @@ const plannedChanges = (cwd: string, edits: FileEdit[]): Change[] => {
         if (target === abs) {
             changes.push({ abs, content });
             continue;
+        }
+
+        // The journal holds a file's content, so a link that is moved or replaced would not come back.
+        if (isLink(abs) || isLink(target)) {
+            throw new FableReplaceError(`${edit.file}: a temporary run cannot rename a symlink or onto one.`, 2);
         }
 
         const source = fs.statSync(abs, { throwIfNoEntry: false });
@@ -618,8 +772,18 @@ export const runTemporarily = async ({
 }): Promise<TemporaryResult> => {
     restorePending();
     refuseCommand("run", run);
-    await runEdits({ edits, cwd, dryRun: true, diff: "none", verbose: false });
-    const changes = plannedChanges(cwd, edits);
+    const touched = edits.flatMap(({ file, renameTo }) => (renameTo === undefined ? [file] : [file, renameTo]));
+    const { recordPath } = claimFiles(touched.map((file) => path.resolve(cwd, file)));
+    let changes: Change[] = [];
+    try {
+        await runEdits({ edits, cwd, dryRun: true, diff: "none", verbose: false });
+        changes = plannedChanges(cwd, edits);
+    } finally {
+        if (changes.length === 0) {
+            dropRecord(recordPath);
+        }
+    }
+
     if (changes.length === 0) {
         return {
             ok: false,
@@ -632,7 +796,7 @@ export const runTemporarily = async ({
         };
     }
 
-    const done = await runSwapped({ cwd, changes, command: run, timeoutMs });
+    const done = await runSwapped({ recordPath, cwd, changes, command: run, timeoutMs });
     const { exitCode, lines, unknown } = done.run;
     const asExpected = unknown === undefined && (exitCode === 0) === (expect === "pass");
     return {
@@ -645,6 +809,9 @@ export const runTemporarily = async ({
         unknown,
     };
 };
+
+/** What a no-test verdict is read from: Bun's own summary, so that one a test printed does not decide, else all. */
+const summaryText = (lines: string[]): string => (lastBunSummary(lines) ?? lines).join("\n");
 
 const NO_TEST =
     /No tests found|did not match any test files|had no matches|No test files found|No tests to run|\bRan 0 tests\b/i;
@@ -680,7 +847,7 @@ const notAProof = (run: CommandRun): string | null => {
     }
 
     const output = run.lines.join("\n");
-    if (NO_TEST.test(output)) {
+    if (NO_TEST.test(summaryText(run.lines))) {
         return "no test was found without the change";
     }
 
@@ -819,26 +986,46 @@ export const prove = async ({
         failed: ProofResult["without"] = { exitCode: null, failure: [] }
     ): ProofResult => ({ proven: false, without: failed, with: { exitCode: null }, reason });
 
-    const old = oldContents({ cwd, without, against });
+    const files = without.map((file) => path.resolve(cwd, file));
+    const { recordPath } = claimFiles(files);
+    let old: ReturnType<typeof oldContents>;
+    let comparable = false;
+    try {
+        old = oldContents({ cwd, without, against });
+        comparable = typeof old !== "string";
+    } finally {
+        if (!comparable) {
+            dropRecord(recordPath);
+        }
+    }
+
     if (typeof old === "string") {
         return unproven(old);
     }
 
     const changes = old.changes.filter((change) => hashOf(change.content) !== hashOf(readOrNull(change.abs)));
-    const first = await runSwapped({ cwd, changes, command: test, timeoutMs });
+    const first = await runSwapped({ recordPath, cwd, changes, command: test, timeoutMs });
     const failed = { exitCode: first.run.exitCode, failure: shortOutput(first.run.lines) };
     if (first.blocked.length > 0) {
         const held = first.blocked.map((b) => `${b.file}: ${b.reason}`).join("; ");
         return unproven(`not every file is back, so the second run was not made. ${held}`, failed);
     }
 
-    const second = await runCommand({ command: test, cwd, timeoutMs });
+    // Held again: the second run reads the present files, so no other run may swap them meanwhile.
+    const again = claimFiles(files);
+    let second: CommandRun;
+    try {
+        second = await runCommand({ command: test, cwd, timeoutMs });
+    } finally {
+        dropRecord(again.recordPath);
+    }
+
     let reason = notAProof(first.run);
     if (reason === null && second.unknown !== undefined) {
         reason = `unknown with the change: ${second.unknown}`;
     } else if (reason === null && second.exitCode !== 0) {
         reason = `the test fails with the change too (exit ${second.exitCode})`;
-    } else if (reason === null && [NO_TEST, NONE_RAN].some((pattern) => pattern.test(second.lines.join("\n")))) {
+    } else if (reason === null && [NO_TEST, NONE_RAN].some((pattern) => pattern.test(summaryText(second.lines)))) {
         reason = "no test ran with the change";
     }
 
