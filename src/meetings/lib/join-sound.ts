@@ -128,7 +128,7 @@ export function planJoinSound(options: {
 
             if (collide.length > 0) {
                 throw new Error(
-                    `${AUDIO_FOLDER}/${collide[0]} is in both ${keptId} and ${part.record} (${collide.length} names collide); nothing was moved.`
+                    `${AUDIO_FOLDER}/${collide[0]} of ${part.record} is in ${keptId} or an earlier part too (${collide.length} names collide); nothing was moved.`
                 );
             }
 
@@ -137,6 +137,11 @@ export function planJoinSound(options: {
                 .filter(Number.isFinite)
                 .sort((a, b) => a - b)[0];
             const clock = readSoundClock(folder);
+            // A later part's files move into the same folder, so the next part may not bring one of these names.
+            for (const name of files) {
+                taken.add(name);
+            }
+
             return {
                 part,
                 folder,
