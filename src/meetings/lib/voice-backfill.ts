@@ -117,7 +117,12 @@ async function hearMeeting(input: {
         signal,
         ...(keep ? { onVoices: (heard) => keepHeardVoices({ store: access.store, record, config, heard }) } : {}),
     });
-    return heardMeetingOf(result.recording?.hearings ?? []);
+    if (!result.recording?.hearings.length) {
+        const why = result.recording?.unavailable.join("; ") || "no line has a channel";
+        throw new Error(`the recording could not be heard (${why})`);
+    }
+
+    return heardMeetingOf(result.recording.hearings);
 }
 
 /**
