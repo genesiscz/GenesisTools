@@ -154,8 +154,8 @@ export function alignPiece(options: { piece: Float32Array; reference: Float32Arr
 
 /**
  * The shape of a sound, for a search over a long time: how the level of each band changes, per 10 ms. The level alone
- * (`alignPiece`) finds one piece in six, because every speech rises and falls alike. The changes of eight bands found
- * 95 % of 2,800 pieces of a minute, and none at a wrong place, over two minutes each way.
+ * (`alignPiece`) leaves most pieces unclear, because every speech rises and falls alike. The changes of eight bands
+ * placed 4,698 minutes of 47 recordings, none at a wrong place, in a search of two minutes.
  */
 export interface SoundShape {
     /** `SHAPE_BANDS` values per step. */
@@ -171,7 +171,7 @@ const FRAME = 256;
 const SHAPE_RATE = 8000;
 /** A change is the mean of this many steps after a moment against as many before it. */
 const CHANGE_STEPS = 3;
-/** The measured limits of a match (see `SoundShape`): a wrong place never came nearer to them than 0.19 and 0.06. */
+/** The limits of a match. In those 47 recordings no wrong place had both, and the best one stood out by 0.09. */
 const SHAPE_SCORE = 0.2;
 const SHAPE_MARGIN = 0.1;
 const SHAPE_SHOULDER_STEPS = 30;

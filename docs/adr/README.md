@@ -180,6 +180,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0117 | [The samples that a person heard judge the samples that nobody heard](0117-meetings-heard-samples-judge-the-others.md) | Accepted | 2026-12-22 | The two checks doubted 23 of 37 right samples; compared with the samples a person played, 32 of 37 are trusted and 54 of 55 wrong ones are doubted |
 | 0118 | [A name that an agent confirmed from the voice is open again when a sample behind it is lost](0118-meetings-agent-confirm-rests-on-samples.md) | Accepted | 2026-12-22 | 680 names of four people stayed facts after most of their samples were found to be wrong |
 | 0119 | [After a round of answers the engine guesses again by itself](0119-meetings-the-engine-guesses-again-after-answers.md) | Accepted | 2026-12-22 | An answer names only what was played, and nothing started the run that names the other lines |
+| 0120 | [The clock of our own tracks has a step where the source stopped and went on](0120-meetings-the-clock-of-our-tracks-has-steps.md) | Accepted | 2026-12-22 | One source closed a hole of 15.8 seconds, and our tracks played the wrong seconds for the 54 minutes after it |
 
 ## Live computer use
 
