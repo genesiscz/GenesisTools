@@ -170,7 +170,7 @@ export class EngineJobStore {
                         ...(stronger ? { trigger: input.trigger } : {}),
                         ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
                         // A request without it: somebody waits for the job now, or its meeting has a new recording.
-                        ...(onPower === active.onPower ? {} : { onPower }),
+                        ...(Boolean(onPower) === Boolean(active.onPower) ? {} : { onPower }),
                     },
                     // Forty answers of a round are one request, not forty lines.
                     ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),
