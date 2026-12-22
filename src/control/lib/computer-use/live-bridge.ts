@@ -9,6 +9,14 @@ const reply = z.object({ ok: z.boolean(), error: z.string().optional() }).passth
 /** The native refusal of a read whose two tree walks differed. Nothing was sent, so it is safe to read again. */
 export const UNSTABLE_OBSERVATION = "UI changed during observation";
 
+/** Native refusals after which the session goes on: nothing was sent, or the user took over and may give it back. */
+const RECOVERABLE = new Set(["no_window", "user_takeover", "user_stop", "tap_changed"]);
+
+/** The app has no window in the accessibility tree yet. */
+export function windowMissing(details: unknown) {
+    return z.object({ refusal: z.literal("no_window") }).safeParse(details).success;
+}
+
 type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;
 
 async function startLiveProcess(app: string, signal?: AbortSignal): Promise<JsonLineTransport> {
@@ -70,7 +78,8 @@ export class LiveBridge implements NativeBridge {
             const repaint =
                 args[0] === "act" && result.frameInvalidated === true && result.dispatchState === "not_started";
             const unstable = args[0] === "see" && result.error?.includes(UNSTABLE_OBSERVATION) === true;
-            if (!result.ok && !repaint && !unstable) {
+            const recoverable = typeof result.refusal === "string" && RECOVERABLE.has(result.refusal);
+            if (!result.ok && !repaint && !unstable && !recoverable) {
                 this.close();
             }
             return result;

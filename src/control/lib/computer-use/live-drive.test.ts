@@ -1,0 +1,187 @@
+import { expect, test } from "bun:test";
+import { OperationBudget } from "@genesiscz/utils/operation-budget";
+import { LiveBridge } from "./live-bridge";
+import { driveSchema } from "./live-contract";
+import { type Driver, driveWindow } from "./live-drive";
+import type { VisionAdapter } from "./live-vision";
+import type { ComputerElement, ComputerState } from "./session";
+import { ComputerUse } from "./session";
+
+type Reply = Awaited<ReturnType<VisionAdapter["next"]>>["command"];
+interface Asked {
+    codes: string[];
+    prompt: string;
+    pixels: string;
+}
+
+/** A window with one row of buttons. `press` says how the application reacts. Nothing native runs. */
+function world(options: {
+    buttons: string[];
+    answer: (asked: Asked, turn: number) => Reply;
+    press?: (label: string, app: { buttons: string[]; repaint: () => void }) => void;
+    repaints?: number;
+    timeoutMs?: number;
+}) {
+    const app = { buttons: options.buttons, repaint: () => void pixels++ };
+    let pixels = 1;
+    let observed = 0;
+    let sequence = 0;
+    let repaints = options.repaints ?? 0;
+    const asked: Asked[] = [];
+    const pressed: string[] = [];
+    let closes = 0;
+    const computer = new ComputerUse({ native: { run: async () => ({ ok: false }) } });
+    function state(): ComputerState {
+        const elements = app.buttons.map(
+            (label, index): ComputerElement => ({
+                ref: label,
+                index,
+                depth: 1,
+                role: "AXButton",
+                label,
+                enabled: true,
+                focused: false,
+                visible: true,
+                actions: [{ raw: "AXPress", name: "press" }],
+                bounds: { x: 10, y: 10 + index * 20, width: 50, height: 10 },
+            })
+        );
+        return {
+            app: "Fixture",
+            revision: String(pixels),
+            pid: 1,
+            window: { id: 1, title: "Fixture", x: 0, y: 0, width: 1000, height: 1000 },
+            scope: "window",
+            document: null,
+            text: "",
+            elements,
+            page: { offset: 0, limit: 50, total: elements.length, nextOffset: null },
+            screenshot: {
+                url: "file:///fixture.png",
+                width: 100,
+                height: 100,
+                coordinateSpace: "image",
+                scaleX: 1,
+                scaleY: 1,
+            },
+            observedAt: "2026-12-22T00:00:00.000Z",
+        };
+    }
+
+    computer.read_image = async () => new TextEncoder().encode(String(pixels));
+    computer.click = async (input) => {
+        const label = "element_ref" in input ? String(input.element_ref) : "";
+        pressed.push(label);
+        options.press?.(label, app);
+        return {
+            ok: true,
+            action: { native: "press", effect: "dispatched" },
+            verification: { status: "unverified" },
+            error: undefined,
+            state: state(),
+            clipboardRestore: undefined,
+            recovery: undefined,
+            note: undefined,
+            effectNote: undefined,
+            windowBoundsAfter: undefined,
+        };
+    };
+    const bridge = new LiveBridge("Fixture", {
+        async request({ input }) {
+            const [op, value] = Array.isArray(input.args) ? input.args : [];
+            if (op === "wake") {
+                if (repaints > 0) {
+                    repaints--;
+                    pixels++;
+                    return { ok: true, sequence: ++sequence };
+                }
+                await Bun.sleep(Math.min(5, Number(value)));
+                return { ok: true, sequence };
+            }
+            if (op === "watch") {
+                await Bun.sleep(1);
+            }
+            return { ok: true, current: observed === pixels };
+        },
+        close() {},
+    });
+    const driver: Driver = {
+        computer,
+        bridge,
+        budget: new OperationBudget({ timeoutMs: options.timeoutMs ?? 2000 }),
+        model: {
+            async next({ codes, prompt, frame }) {
+                const question = { codes, prompt, pixels: new TextDecoder().decode(frame.bytes) };
+                asked.push(question);
+                return { command: options.answer(question, asked.length) };
+            },
+            close: () => void closes++,
+        },
+        read: async () => {
+            observed = pixels;
+            return state();
+        },
+        accept: (next) => next,
+        satisfied: (next) => next.elements.some((row) => row.label === "Finished"),
+        startFrames: async () => {},
+        patience: { waitMs: 30, actionMs: 60 },
+    };
+    return { driver, asked, pressed, app, closes: () => closes };
+}
+
+const until = { target: { label: "Finished" } };
+const plan = driveSchema.parse({ goal: "Finish the wizard", until, allow_points: false });
+
+test("a wrong WAIT on a still window asks again, without WAIT and with the reason", async () => {
+    const w = world({
+        buttons: ["Next"],
+        answer: (asked) => (asked.codes.includes("WAIT") ? "WAIT" : "A1"),
+        press: (_, app) => {
+            app.buttons = ["Finished"];
+            app.repaint();
+        },
+    });
+    const result = await driveWindow(plan, w.driver);
+    expect(result).toMatchObject({ ok: true, status: "verified" });
+    expect(w.asked.map((a) => a.codes.includes("WAIT"))).toEqual([true, false]);
+    expect(w.asked[1].prompt).toContain("It is not loading");
+    expect(w.pressed).toEqual(["Next"]);
+});
+
+test("a slow app gets the whole time budget, and the same button is never pressed twice for it", async () => {
+    const w = world({
+        buttons: ["Next", "Help"],
+        answer: (asked) => {
+            const next = /"(A\d+)":"Click Next/.exec(asked.prompt)?.[1];
+            return next ?? (asked.codes.includes("WAIT") ? "WAIT" : "STOP");
+        },
+        press: (_, app) => {
+            setTimeout(() => {
+                app.buttons = ["Finished"];
+                app.repaint();
+            }, 400);
+        },
+    });
+    const result = await driveWindow(plan, w.driver);
+    expect(result).toMatchObject({ ok: true, status: "verified", completed: 1 });
+    expect(w.pressed).toEqual(["Next"]);
+    expect(w.asked.length).toBeGreaterThan(1);
+    expect(w.asked.at(-1)?.prompt).not.toMatch(/"A\d+":"Click Next/);
+});
+
+test("the model studies the picture after a repaint, not the one that is already old", async () => {
+    const w = world({
+        buttons: ["Next"],
+        repaints: 3,
+        answer: () => "A1",
+        press: (_, app) => {
+            app.buttons = ["Finished"];
+            app.repaint();
+        },
+    });
+    const result = await driveWindow(plan, w.driver);
+    expect(result).toMatchObject({ ok: true, metrics: { requests: 1 } });
+    expect(w.asked.map((a) => a.pixels)).toEqual(["4"]);
+    expect(result.trace.filter((t) => t.stale)).toEqual([]);
+    expect(w.closes()).toBe(1);
+});

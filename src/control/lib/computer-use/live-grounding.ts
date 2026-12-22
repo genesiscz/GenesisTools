@@ -72,12 +72,22 @@ export function finishText(plan: Drive) {
     return plan.until || !plan.max_actions ? undefined : goalFinishText(plan.goal);
 }
 
+export interface GroundingHints {
+    tracker?: Tracking;
+    /** Why the model is asked again about a window that did not change. */
+    note?: string;
+    /** The previous answer was WAIT and nothing moved, so WAIT is no answer now. */
+    withoutWait?: boolean;
+    /** Actions already sent on exactly this picture. They are not offered twice. */
+    tried?: ReadonlySet<string>;
+}
+
 export async function groundWindow(
     state: ComputerState,
     bytes: Uint8Array,
     plan: Drive,
     history: string[],
-    tracker?: Tracking
+    { tracker, note, withoutWait = false, tried }: GroundingHints = {}
 ) {
     if (plan.max_actions === 0 || isQuestion(plan.goal)) {
         return {
@@ -98,7 +108,7 @@ export async function groundWindow(
     const targets = new Map<string, Grounded>();
     const literals = goalLiterals(plan.goal);
     function add(target: Grounded) {
-        if (targets.size < 64) {
+        if (targets.size < 64 && !tried?.has(target.description)) {
             targets.set(`A${targets.size + 1}`, target);
         }
     }
@@ -162,10 +172,11 @@ export async function groundWindow(
             .map((text) => text.slice(0, 100)),
         actions: Object.fromEntries(Array.from(targets, ([id, t]) => [id, t.description])),
         pointing: plan.allow_points,
+        ...(note ? { note } : {}),
     });
     function decode(text: string): Decision {
         const command = text.trim();
-        if (command === "WAIT") {
+        if (command === "WAIT" && !withoutWait) {
             return { op: "wait" };
         }
         if (command === "STOP") {
@@ -195,7 +206,7 @@ export async function groundWindow(
         }
         return target;
     }
-    const codes = [...targets.keys(), "DONE", "WAIT", "STOP"];
+    const codes = [...targets.keys(), "DONE", ...(withoutWait ? [] : ["WAIT"]), "STOP"];
     if (plan.allow_points) {
         codes.push("POINT");
     }

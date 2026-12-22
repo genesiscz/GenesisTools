@@ -4,8 +4,19 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { killProcessGroup } from "./killWithEscalation";
 
+export interface JsonLineRequest {
+    input: Record<string, unknown>;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    /**
+     * Sent when `signal` aborts, in place of ending the child. Only for work without side effects: the child must still
+     * answer the abandoned request with exactly one line, and that line is dropped.
+     */
+    cancelInput?: Record<string, unknown>;
+}
+
 export interface JsonLineTransport {
-    request(options: { input: Record<string, unknown>; timeoutMs?: number; signal?: AbortSignal }): Promise<unknown>;
+    request(options: JsonLineRequest): Promise<unknown>;
     close(): void;
 }
 
@@ -13,6 +24,7 @@ export interface JsonLineTransport {
 export class JsonLineProcess implements JsonLineTransport {
     private readonly child;
     private pending?: { resolve(value: unknown): void; reject(error: Error): void };
+    private abandoned?: Promise<void>;
     private closed = false;
     constructor(options: { command: string[] }) {
         if (!options.command.length) {
@@ -64,9 +76,41 @@ export class JsonLineProcess implements JsonLineTransport {
             this.stop(error instanceof Error ? error : new Error("JSON-line stream failed."));
         }
     }
-    async request(options: { input: Record<string, unknown>; timeoutMs?: number; signal?: AbortSignal }) {
+    get pid() {
+        return this.child.pid;
+    }
+
+    /** The caller gave up on a request the child is still working on. Its late answer must not reach the next request. */
+    private abandon(input: Record<string, unknown>, reason: Error) {
+        const pending = this.pending;
+        if (!pending) {
+            return;
+        }
+
+        this.abandoned = new Promise((resolve) => {
+            this.pending = { resolve: () => resolve(), reject: () => resolve() };
+        });
+        this.child.stdin.write(`${SafeJSON.stringify(input)}\n`);
+        pending.reject(reason);
+    }
+
+    async request(options: JsonLineRequest) {
         options.signal?.throwIfAborted();
-        const timeoutMs = options.timeoutMs ?? 30000;
+        const started = performance.now();
+        let timeoutMs = options.timeoutMs ?? 30000;
+        if (this.abandoned) {
+            const drained = this.abandoned;
+            const late = setTimeout(
+                () => this.stop(new Error("Child did not give up a cancelled request in time.")),
+                timeoutMs
+            );
+            await drained;
+            clearTimeout(late);
+            this.abandoned = undefined;
+            options.signal?.throwIfAborted();
+            timeoutMs = Math.max(1, Math.floor(timeoutMs - (performance.now() - started)));
+        }
+
         if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 || this.closed || this.pending) {
             throw new Error("Invalid deadline, closed transport or concurrent request.");
         }
@@ -74,8 +118,14 @@ export class JsonLineProcess implements JsonLineTransport {
         if (Buffer.byteLength(payload) > 65536) {
             throw new Error("JSON-line request exceeds 64 KB.");
         }
-        const cancel = () =>
+        const cancel = () => {
+            if (options.cancelInput) {
+                this.abandon(options.cancelInput, new Error("Request cancelled."));
+                return;
+            }
+
             this.stop(new Error("Child cancelled; any in-flight action has unknown outcome. No retry."));
+        };
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             const response = new Promise<unknown>((resolve, reject) => {

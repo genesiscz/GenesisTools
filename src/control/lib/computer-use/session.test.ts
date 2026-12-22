@@ -76,6 +76,35 @@ test("an unstable read keeps the live session open, so the observation can be re
     bridge.close();
 });
 
+test("a window that opens late is waited for, and one that never opens ends with the native reason", async () => {
+    for (const opens of [true, false]) {
+        const f = fixture();
+        f.snapshot.elements[3].AXSubrole = undefined;
+        let looks = 0;
+        const owner = new ComputerUse({
+            liveFactory: () =>
+                new LiveBridge("Fixture", {
+                    async request({ input }) {
+                        const args = z.array(z.string()).parse(input.args);
+                        looks++;
+                        return opens && looks > 2
+                            ? f.native.run({ args })
+                            : { ok: false, refusal: "no_window", error: "no AX windows for Fixture" };
+                    },
+                    close() {},
+                }),
+        });
+        const live = owner.live({ app: "Fixture", timeout_ms: opens ? 5000 : 600 });
+        if (opens) {
+            expect((await live.observe()).window.id).toBe(10);
+            expect(looks).toBe(3);
+        } else {
+            await expect(live.observe()).rejects.toThrow("no AX windows");
+        }
+        owner.close_session();
+    }
+});
+
 test("live bridge reuses its transport and never replays an uncertain action", async () => {
     const commands: unknown[] = [];
     let closes = 0;
@@ -875,12 +904,16 @@ function visionFixture(
     Object.assign(f.snapshot.elements[1], { x: -450, y: 150, width: 50, height: 25, AXTitle: "Open" });
     Object.assign(f.snapshot.elements[2], { x: -400, y: 220, width: 100, height: 30 });
     let observation = 0;
+    let asked = 0;
     let closes = 0;
     let actions = 0;
     const commands: string[] = [];
     const computer = new ComputerUse({
         liveVision: () => ({
-            next,
+            next: (request) => {
+                asked++;
+                return next(request);
+            },
             close: () => {
                 closes++;
             },
@@ -895,10 +928,12 @@ function visionFixture(
                             return { ok: true, frames: [] };
                         case "stop-frames":
                             return { ok: true };
+                        case "wake":
+                            return { ok: true, sequence: 0 };
                         case "watch":
                             return { ok: true, current: !(config.interrupt && observation === 1) };
                         case "current":
-                            return { ok: true, current: !(config.stale && observation === 1) };
+                            return { ok: true, current: !(config.stale && observation === 1 && asked > 0) };
                         case "see": {
                             const reply = await f.native.run({ args });
                             const image = `pixels-${++observation}`;
@@ -1052,23 +1087,19 @@ test("a repeat goal tracks the original patch only across a unique move in the s
         }
         const tracker = first.track(choice);
         expect(tracker).toBeDefined();
-        const moved = await groundWindow({ ...state, window: { ...state.window } }, draw([0]), plan, [], tracker);
+        const moved = await groundWindow({ ...state, window: { ...state.window } }, draw([0]), plan, [], { tracker });
         expect(moved.tracked).toMatchObject({ op: "point", x: 1 / 6 });
         for (const layout of [[2], [0, 1], []]) {
-            expect((await groundWindow(state, draw(layout), plan, [], tracker)).tracked).toBeUndefined();
+            expect((await groundWindow(state, draw(layout), plan, [], { tracker })).tracked).toBeUndefined();
         }
         expect(
-            (await groundWindow(state, draw([0]), { ...plan, until: undefined }, [], tracker)).tracked
+            (await groundWindow(state, draw([0]), { ...plan, until: undefined }, [], { tracker })).tracked
         ).toBeUndefined();
         expect(
             (
-                await groundWindow(
-                    { ...state, window: { ...state.window, title: "Other" } },
-                    draw([0]),
-                    plan,
-                    [],
-                    tracker
-                )
+                await groundWindow({ ...state, window: { ...state.window, title: "Other" } }, draw([0]), plan, [], {
+                    tracker,
+                })
             ).tracked
         ).toBeUndefined();
     } finally {
@@ -1218,7 +1249,13 @@ test("Apple vision transfers a capture identity and a local path without seriali
         codes: ["A1", "STOP"],
     });
     expect(reply.command).toBe("A1");
-    expect(inputs[1]).toEqual({ path: "/tmp/fixture.png", pngHash: "digest", prompt: "choose", codes: ["A1", "STOP"] });
+    expect(inputs[1]).toEqual({
+        turn: 1,
+        path: "/tmp/fixture.png",
+        pngHash: "digest",
+        prompt: "choose",
+        codes: ["A1", "STOP"],
+    });
     adapter.close();
 });
 
