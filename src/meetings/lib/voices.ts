@@ -50,6 +50,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
 import { doubtfulSamples } from "./engine/learning/doubtful-samples";
 import { samePersonOwner } from "./engine/learning/voice-owners";
+import { resolveMode } from "./engine/modes/resolve";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -502,10 +503,14 @@ export async function applyVoices(
     options: VoicesAccess & { meeting: string; onProgress?: VoiceProgress; signal?: AbortSignal }
 ): Promise<{ meeting: string; added: number; warnings: string[] }> {
     const record = recordOf(options, options.meeting);
-
-    if (!record.project) {
-        throw new Error("Choose a project before naming voices.");
-    }
+    // Without a project every saved voice is compared, so each name is a guess: the mode that only guesses (ADR 0096).
+    const mode = record.project
+        ? undefined
+        : resolveMode({
+              command: "finish",
+              record,
+              config: await (options.config?.() ?? openedOf(options, record).config()),
+          }).mode;
 
     return withFileLock(
         join(options.store.folder(record.id), NAMING_PASS_LOCK),
@@ -514,6 +519,7 @@ export async function applyVoices(
                 store: options.store,
                 record,
                 rules: ["speakers"],
+                ...(mode ? { mode } : {}),
                 ...(options.onProgress ? { onProgress: options.onProgress } : {}),
                 ...(options.signal ? { signal: options.signal } : {}),
             });

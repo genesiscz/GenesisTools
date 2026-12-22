@@ -1219,7 +1219,9 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
     });
     closing.push(() => propose.mockRestore());
     const suggest = await import("../suggest-run");
-    const run = spyOn(suggest, "runSuggest").mockImplementation(async ({ onProgress }) => {
+    const modes: Array<string | undefined> = [];
+    const run = spyOn(suggest, "runSuggest").mockImplementation(async ({ onProgress, mode }) => {
+        modes.push(mode);
         onProgress?.(4, 4);
         return { fresh: [], retired: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" } };
     });
@@ -1230,6 +1232,13 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
         { fraction: 1, label: "Voices: 3 of 3 lines" },
         { fraction: 1, label: "Voices: 4 of 4 lines" },
     ]);
+
+    // Without a project the pass runs too, in the mode that only guesses.
+    await store.update(REVIEW.id, { command: "fixture", change: "no project" }, (record) => {
+        delete record.project;
+    });
+    await table.call("voices.apply", { meeting: REVIEW.id }, context);
+    expect(modes).toEqual([undefined, "automatic"]);
 });
 
 test("a running call repeats its newest step every beat, so a client's deadline measures silence, never length", async () => {
