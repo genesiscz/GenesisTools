@@ -1,5 +1,5 @@
 import { Curve } from "./dsp";
-import type { Lane, Score } from "./types";
+import type { Lane, Score, ScorePart } from "./types";
 
 function cutLane(lane: Lane, from: number, to: number): Lane {
     const curve = new Curve(lane.points, lane.hold);
@@ -10,6 +10,17 @@ function cutLane(lane: Lane, from: number, to: number): Lane {
         ...lane,
         points: [opening, ...inside.map(([at, value]): [number, number] => [at - from, value]), closing],
     };
+}
+
+/** A singer takes one word per note, so the first note that is kept keeps the word it has in the whole song. */
+function cutWords(part: ScorePart, from: number): ScorePart["source"] {
+    if (part.source.kind !== "singer") {
+        return part.source;
+    }
+
+    const { words } = part.source;
+    const skipped = part.notes.filter((note) => note.at < from - 1e-6).length % words.length;
+    return { ...part.source, words: [...words.slice(skipped), ...words.slice(0, skipped)] };
 }
 
 /**
@@ -33,6 +44,7 @@ export function excerpt(score: Score, options: { from: number; to: number }): Sc
         end: Math.min(to - from, Math.max(0.001, score.end - from)),
         parts: score.parts.map((part) => ({
             ...part,
+            source: cutWords(part, from),
             lanes: lanes(part.lanes),
             notes: part.notes
                 .filter((note) => note.at >= from - 1e-6 && note.at < to - 0.001)

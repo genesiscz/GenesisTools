@@ -11,7 +11,7 @@ import {
     vocalChain,
 } from "../../palette";
 import { leadVoices } from "../../theory";
-import { chop, chord, drums, type Lyric, land, lift, motif, playMotif, singLine, subNote } from "../parts";
+import { chop, chord, drums, Harmony, type Lyric, land, lift, motif, playMotif, singLine, subNote } from "../parts";
 import type { Style } from "../style";
 
 const PROGRESSIONS = [
@@ -166,7 +166,10 @@ export const jungle: Style = {
             effects: { duck: VOICE_DIP, reverb: 0.3 },
         });
 
+        const chords = new Harmony(chordAt);
         const harmony = (from: number, bars: number, velocity = 92) => {
+            chords.begin(from);
+
             for (let i = 0; i < bars; i += 4) {
                 chord(song, "strings", from + i, chordAt(i), { rhythm: [[0, 64]], velocity });
             }
@@ -212,7 +215,7 @@ export const jungle: Style = {
                 playMotif(song, "glass", from + i, {
                     motif: i % 8 === 6 ? answer : tune,
                     centre: 78,
-                    chordAt: (bar) => chordAt(bar - from),
+                    chordAt: chords.under,
                 });
             }
         };
@@ -221,7 +224,7 @@ export const jungle: Style = {
                 singLine(song, "voice", from + i, {
                     lyric: lyrics[(i / every) % 2],
                     centre: 57,
-                    chordAt: (bar) => chordAt(bar - from),
+                    chordAt: chords.under,
                 });
             }
         };

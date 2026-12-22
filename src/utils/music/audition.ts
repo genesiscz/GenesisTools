@@ -10,12 +10,10 @@ async function matchGains(files: string[], starts: number[], seconds: number): P
     const levels: number[] = [];
 
     for (const file of files) {
-        const buffer = await readFloat(file);
         let power = 0;
 
         for (const start of starts) {
-            const cut = (channel: Float32Array) => channel.slice(start * RATE, (start + seconds) * RATE);
-            const { lufs } = loudness({ left: cut(buffer.left), right: cut(buffer.right) });
+            const { lufs } = loudness(await readFloat(file, Math.round(seconds * RATE), undefined, start));
 
             if (lufs === null) {
                 throw new Error(`${file} is silent from ${start} s, so its loudness cannot be matched`);
