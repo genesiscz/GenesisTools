@@ -14,6 +14,7 @@ const line = z.discriminatedUnion("kind", [
     z.object({
         kind: z.enum(["partial", "pause", "final"]),
         text: z.string(),
+        others: z.array(z.string()).optional(),
         confidence: z.number().optional(),
         language: z.string(),
     }),
@@ -64,6 +65,7 @@ export function openAppleStt({ command, signal }: { command: string[]; signal?: 
                 // A pause is a quick guess at the whole sentence, which its final words may put right.
                 kind: event.kind === "pause" ? "speech_end" : event.kind,
                 text: event.text,
+                ...(event.others ? { others: event.others } : {}),
                 isFinal,
                 confidence: event.confidence,
                 startedAtMs,
