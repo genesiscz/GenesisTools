@@ -2019,7 +2019,11 @@ test("a first manual stay keeps every remote seat, so one stay added by hand nev
         { name: "Ivy Example", fromSec: 40, toSec: 70 },
         { name: "Gil Example", fromSec: 0, toSec: 50, joinedAtExact: true, leftAtExact: true },
     ]);
-    expect(saved.sections!.filter((section) => section.fromSec >= 50).every((s) => s.present.length > 1)).toBe(true);
+    const afterGil = saved.sections!.filter((section) => section.fromSec >= 50);
+    expect(afterGil.length).toBeGreaterThan(0);
+    expect(afterGil.every((section) => section.present.length > 1 && !section.present.includes("Gil Example"))).toBe(
+        true
+    );
 });
 
 // The features stream through ffmpeg, which a runner without it (CI) lacks.
