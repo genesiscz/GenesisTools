@@ -18,6 +18,8 @@ export interface LiveTranscriptEvent {
     /** session_final replaces the full transcript; it is not another utterance to append or act on. */
     kind: LiveTranscriptKind;
     text: string;
+    /** The same sound as the other languages hear it, when the provider listens in more than one at a time. */
+    others?: string[];
     isFinal: boolean;
     confidence?: number;
     startedAtMs: number;

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { untilAborted } from "@genesiscz/utils/async";
-import { meant, Talk, type TalkHost, type TalkResult, type TalkStatus } from "./live-talk";
+import { meant, reading, Talk, type TalkHost, type TalkResult, type TalkStatus } from "./live-talk";
 
 /** Lets a run that was started get as far as it can. */
 const turn = () => Bun.sleep(5);
@@ -93,6 +93,24 @@ test.each([
     ["There is no Save button", "There is no Save button"],
 ])("%p means %p", (heard, words) => {
     expect(meant(heard)).toBe(words);
+});
+
+test("a short command that the surest language does not know is taken from the other one", async () => {
+    expect(reading("kolik safe", ["Click save."])).toBe("Click save.");
+    expect(reading("kolik safe", ["Cl save."])).toBe("click save.");
+    expect(reading("Export is PDF.")).toBe("export as PDF.");
+    expect(reading("Export is slow today")).toBe("Export is slow today");
+    expect(reading("Ne", ["Next tab."])).toBe("Next tab.");
+    expect(reading("Ne", ["Next."])).toBe("Ne");
+    expect(reading("scroll down", ["Click dolů"])).toBe("scroll down");
+    expect(reading("stop", ["Click save."])).toBe("stop");
+    expect(reading("napiš Petrovi že přijdu později", ["Click save."])).toBe("napiš Petrovi že přijdu později");
+    const h = host();
+    h.talk.pause("Ne", ["Next tab."]);
+    await turn();
+    h.talk.final("Ne", ["Next tab."]);
+    await h.talk.idle();
+    expect(h.acted).toEqual(["Next tab."]);
 });
 
 test("a command that changes something waits for the final words", async () => {

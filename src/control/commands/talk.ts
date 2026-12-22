@@ -132,9 +132,9 @@ async function talk(flags: TalkFlags) {
                     if (event.kind === "partial") {
                         conversation.partial(event.text);
                     } else if (event.kind === "speech_end") {
-                        conversation.pause(event.text);
+                        conversation.pause(event.text, event.others);
                     } else if (event.kind === "final") {
-                        conversation.final(event.text);
+                        conversation.final(event.text, event.others);
                     } else if (event.kind === "error") {
                         throw new Error(event.error);
                     }

@@ -35,6 +35,15 @@ describe("openAppleStt", () => {
         expect(events.at(-1)?.endedAtMs).toBeNumber();
     });
 
+    test("gives what the other languages heard", async () => {
+        const session = recognizer(
+            `echo '{"kind":"ready"}'; echo '{"kind":"pause","text":"kolik safe","others":["Click save."],"language":"cs-CZ"}'`
+        );
+        expect((await heard(session)).map(({ text, others }) => [text, others])).toEqual([
+            ["kolik safe", ["Click save."]],
+        ]);
+    });
+
     test("sound that was written before the models are loaded arrives", async () => {
         const session = recognizer(
             `sleep 0.05; echo '{"kind":"ready"}'; bytes=$(wc -c | tr -d ' '); echo "{\\"kind\\":\\"final\\",\\"text\\":\\"$bytes bytes\\",\\"language\\":\\"en-US\\"}"`
