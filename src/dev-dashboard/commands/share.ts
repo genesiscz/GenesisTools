@@ -225,6 +225,7 @@ export async function runShareSync(
                         "sync",
                         ...notes,
                         ...(opts.all ? ["--all"] : []),
+                        ...(opts.changed ? ["--changed"] : []),
                         ...(opts.prune ? ["--prune"] : []),
                     ];
                     const picked = await pickShareTarget({ given: true, candidates, subcommand });

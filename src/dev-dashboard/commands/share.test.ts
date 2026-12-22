@@ -257,6 +257,17 @@ test("non-interactive sync without a default suggests one command with both targ
     }
 });
 
+test("the suggested retry of a changed-only sync stays changed-only", async () => {
+    const print = spyOn(out, "printlnErr");
+    try {
+        await runShareSync([], { all: true, targets: [], prune: false, changed: true });
+        const suggestions = print.mock.calls.flat().filter((value) => String(value).includes("--target"));
+        expect(suggestions[0]).toContain("share sync --all --changed --target desk");
+    } finally {
+        print.mockRestore();
+    }
+});
+
 async function trackAlpha(syncs: Record<string, { syncedAt: string; sourceModifiedAt: string }>): Promise<void> {
     await savePublication({
         kind: "md",
