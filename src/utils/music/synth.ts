@@ -165,6 +165,7 @@ async function renderVoice(options: {
     const amp = new Adsr(patch.envelope);
     const filter = patch.filter;
     const filterEnv = filter?.envelopeOctaves ? new Adsr(filter.envelope ?? patch.envelope) : undefined;
+    const envelopes = [amp, filterEnv, ...oscs.map((osc) => osc.envelope)];
     const vowel = filter?.type === "vowel";
     const main: [Svf, Svf] = [new Svf(), new Svf()];
     const formants = vowel ? VOWEL_GAINS.map((): [Svf, Svf] => [new Svf(), new Svf()]) : [];
@@ -255,7 +256,7 @@ async function renderVoice(options: {
             const quiet = ringing < SILENCE;
             ringing = 0;
 
-            if (!open && quiet && amp.done && oscs.every((osc) => osc.envelope?.done ?? true)) {
+            if (!open && quiet && envelopes.every((envelope) => envelope?.done ?? true)) {
                 if (next >= events.length) {
                     break;
                 }

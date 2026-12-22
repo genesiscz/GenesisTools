@@ -60,14 +60,19 @@ export class StemPool {
     async run(job: StemJob): Promise<Stereo> {
         await musicCheckpoint();
 
+        if (this.closed) {
+            throw new Error(CLOSED);
+        }
+
         if (this.threads <= 1) {
             return runStemJob(job);
         }
 
         const signal = musicSignal();
-        const worker = this.closed ? undefined : await this.borrow();
+        const worker = await this.borrow();
 
-        if (!worker || this.closed) {
+        // It can close while a job waits for its turn.
+        if (this.closed) {
             throw new Error(CLOSED);
         }
 

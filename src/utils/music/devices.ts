@@ -308,14 +308,18 @@ function ring(buffer: Stereo, device: DeviceOf<"ring">): void {
 async function insertHall(buffer: Stereo, device: DeviceOf<"hall">): Promise<void> {
     const wet = await hall(buffer, device);
     const open = device.gate ? (device.gate / 1000) * RATE : 0;
-    const loud = device.gate ? peakOf(buffer) * 0.25 : 0;
+    // A hit stands out from what came just before it, so a soft hit after a rest has its tail too.
+    const forget = Math.exp(-1 / RATE);
+    let recent = 1e-4;
     const fade = 1 / (0.018 * RATE);
     let left = 0;
     let level = open ? 0 : 1;
 
     for (let n = 0; n < wet.left.length; n++) {
         if (open) {
-            left = Math.max(Math.abs(buffer.left[n]), Math.abs(buffer.right[n])) > loud ? open : left - 1;
+            const now = Math.max(Math.abs(buffer.left[n]), Math.abs(buffer.right[n]));
+            recent = Math.max(now, 1e-4, recent * forget);
+            left = now > recent * 0.25 ? open : left - 1;
             level = left > 0 ? Math.min(1, level + fade * 8) : Math.max(0, level - fade);
         }
 
