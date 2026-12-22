@@ -897,6 +897,7 @@ extension MeetingsWords {
         case "revert": return "undid a decision"
         case "comment": return "told the listening agent"
         case "voice-correction": return "retired voice suggestions after a voice library correction"
+        case "answer-recheck": return "took back what older answers named outside their clip"
         case "unsupported": return "made a decision with a newer build (\(action.name ?? "unknown action"))"
         default: return action.kind
         }

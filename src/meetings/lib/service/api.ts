@@ -1781,6 +1781,8 @@ const voiceSampleRowSchema = z.object({
     otherLine: z.literal(true).optional(),
     /** A person heard several voices on the sample's line, so it is not used for names. */
     severalVoices: z.literal(true).optional(),
+    /** How many samples that a person played it was compared with: those of `soundsLike`, else those of its own person. */
+    nearHeard: z.number().int().positive().optional(),
     /** A person played it and named its owner. */
     heard: z.literal(true).optional(),
     sample: z.number().int().positive(),
@@ -1846,7 +1848,7 @@ export const voicesList = defineMethod({
             })
         ),
     }),
-    doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. Saves nothing.",
+    doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. soundsLike and otherLine mark a sample that supports no name; nearHeard counts the samples a person played that decided it. Saves nothing.",
     effect: "read",
 });
 export const voicesPreview = defineMethod({
@@ -2174,6 +2176,62 @@ export const voicesDedupe = defineMethod({
     effect: "destructive",
 });
 
+const recheckCount = {
+    /** Lines that lose the name of an answer: a guess again, or what somebody had decided before that answer. */
+    lines: z.number().int().nonnegative(),
+    /** Ranges that an answer had raised, back in their state before it. */
+    raised: z.number().int().nonnegative(),
+    /** Questions that are open again: an answer had settled them, or its own clip plays none of their lines. */
+    questions: z.number().int().nonnegative(),
+};
+const meetingReason = z.object({ meeting: z.string(), reason: z.string() });
+export const itemsRecheck = defineMethod({
+    name: "items.recheck",
+    params: z
+        .object({
+            /** One meeting; every meeting when absent. */
+            meeting: meetingRef.optional(),
+            apply: z.boolean().optional(),
+            planToken: z.string().optional(),
+        })
+        .strict(),
+    result: z.object({
+        status: z.enum(["preview", "applied"]),
+        items: z.array(
+            z.object({
+                meeting: z.string(),
+                change: z.enum(["opened", "lowered", "asked"]),
+                item: z.string(),
+                question: z.string(),
+                fromSec: z.number(),
+                toSec: z.number(),
+                lines: z.number().int().positive().optional(),
+            })
+        ),
+        meetings: z.array(z.object({ meeting: z.string(), ...recheckCount })),
+        total: z.object({
+            ...recheckCount,
+            meetings: z.number().int().nonnegative(),
+            skipped: z.number().int().nonnegative(),
+        }),
+        /** The meetings with such answers whose transcript does not read: not checked, so not "nothing to do". */
+        skipped: z.array(meetingReason),
+        planToken: z.string(),
+        /** Set after `apply` changed something: `items.undoRecheck` takes it. */
+        token: z.string().optional(),
+        backup: z.string().optional(),
+    }),
+    effect: "reversible",
+    doc: "Find the lines that answers from before 2026-12-22 named outside the clip of their question, the guesses they raised and the questions they settled. That clip was not cut then, so a person can have heard some of these lines. With apply the lines are guesses again, after a backup; items.undoRecheck takes the token. A line that a person decided in another way never changes.",
+});
+export const itemsUndoRecheck = defineMethod({
+    name: "items.undoRecheck",
+    params: z.object({ token: z.string().min(1) }).strict(),
+    result: z.object({ token: z.string(), restored: z.array(z.string()), refused: z.array(meetingReason) }),
+    effect: "reversible",
+    doc: "Give back every item that one items.recheck changed, in every meeting. A meeting whose items were decided again since keeps them and is in `refused`.",
+});
+
 export const VOICES_METHODS = [
     voicesList,
     voicesPreview,
@@ -2293,6 +2351,8 @@ export const meetingsApi = defineApi({
         decisionApply,
         decisionRevert,
         journalRead,
+        itemsRecheck,
+        itemsUndoRecheck,
         momentPlan,
         momentClip,
         momentSave,

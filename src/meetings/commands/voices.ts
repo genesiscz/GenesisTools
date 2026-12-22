@@ -234,6 +234,9 @@ async function listPeople(opts: VoiceOptions) {
                     opts.project ? `#${sample.sample}  ${sample.id}` : sample.id,
                     `${sample.origin} / ${sample.acquiredBy}${sample.transferred ? " (moved)" : ""}`,
                     sample.soundsLike ? `Sounds like ${sample.soundsLike}: not used for names` : "",
+                    sample.nearHeard
+                        ? `Near the ${sample.nearHeard} samples of ${sample.soundsLike ?? "this person"} that you heard`
+                        : "",
                     sample.otherLine ? "Its answer was about other lines: not used for names" : "",
                     sample.severalVoices ? "Several voices speak on its line: not used for names" : "",
                     sample.heard ? "A person played it and named the speaker" : "",

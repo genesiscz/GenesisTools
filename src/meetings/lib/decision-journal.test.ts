@@ -41,6 +41,7 @@ import {
     insertVoiceSample,
     predictionPrints,
     readVoiceLibrary,
+    type SampleId,
     sourceForVoicePrint,
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
@@ -58,6 +59,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
+import { recheckAnswers, undoAnswerRecheck } from "./answer-recheck";
 import { MutedCallLines } from "./call-mutes";
 import type { DecisionAction } from "./decision-actions";
 import {
@@ -67,6 +69,7 @@ import {
     DecisionJournal,
     decisionActionSchema,
     decisionReach,
+    itemChanges,
     itemIdOf,
     JOURNAL_FILE,
     journalEntrySchema,
@@ -111,6 +114,7 @@ import { MEETINGS_PROTOCOL, meetingsMethod } from "./service/api";
 import { InProcessMeetingsClient, type MeetingsClient, SocketMeetingsClient } from "./service/client";
 import { startMeetingsService } from "./service/service";
 import type { MeetingVoiceJobs } from "./service/voice-jobs";
+import { saveSourceCopy } from "./source-copy";
 import { assignmentReach } from "./speaker-assign";
 import { LineSpeakers } from "./speaker-evidence";
 import * as voiceLabeler from "./speaker-labels/voice";
@@ -822,6 +826,147 @@ describe("speaker answers and their project voice prints", () => {
 
             await journal.revert({ meeting: fx.meeting.id, token: said.entry!.token, actor: person });
             expect(fx.store.read(fx.meeting.id)?.speakers).not.toHaveProperty("assignments");
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a line of another label between the decided lines of an answer is not one that it decided", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            const marked = async () =>
+                (await listProjectVoices({ store: fx.store, project: fx.project })).people.flatMap((row) =>
+                    row.samples.flatMap((one) => (one.otherLine ? [one.fromSec] : []))
+                );
+            // Without a copy of the source only the seconds of the range can answer.
+            expect(read()?.guess?.eligible).toBe(2);
+            const ref = { sourceId: "fixture", sourceMeetingId: "planning" };
+            await fx.store.update(fx.meeting.id, { command: "test", change: "source" }, (draft) => {
+                draft.sources.fixture = { meetingId: ref.sourceMeetingId };
+            });
+            const said = await fx.opened.meeting();
+            const copy = (labels: string[]) =>
+                saveSourceCopy(fx.store.folder(fx.meeting.id), "meeting", ref, {
+                    ...said,
+                    transcript: said.transcript.map((line, index) => ({ ...line, speaker: labels[index] ?? "Voice" })),
+                });
+            copy(["Voice", "Voice"]);
+            expect(read()?.guess?.eligible).toBe(2);
+            expect(await marked()).toEqual([]);
+            copy(["Voice", "Another"]);
+            expect(read()?.guess?.eligible).toBe(1);
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, "line-not-decided": 1 });
+            expect(await marked()).toEqual([5]);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    interface HeardCase {
+        name: string;
+        alice: number[];
+        bob: number[];
+        heard: number;
+        marks: Array<{ at: number; soundsLike?: string; otherLine?: true; nearHeard?: number }>;
+        guesses: number;
+        exclusions: Record<string, number>;
+    }
+
+    // The fixture hears [1, 0] on both lines that name Alice. Her answer decided the first line alone.
+    test.each<HeardCase>([
+        {
+            name: "near her own heard samples it is trusted, also of a line that no answer decided",
+            alice: [1, 0.1],
+            bob: [0, 1],
+            heard: 2,
+            marks: [
+                { at: 0, nearHeard: 2 },
+                { at: 5, nearHeard: 2 },
+            ],
+            guesses: 6,
+            exclusions: { "clean-window-absent": 1, "near-heard": 1, "hand-enrolled": 4 },
+        },
+        {
+            name: "near the heard samples of another person it is doubted, and two of them are enough",
+            alice: [0, 1],
+            bob: [1, 0.1],
+            heard: 2,
+            marks: [
+                { at: 0, soundsLike: "Bob Example", nearHeard: 2 },
+                { at: 5, soundsLike: "Bob Example", nearHeard: 2, otherLine: true },
+            ],
+            guesses: 4,
+            exclusions: { "sounds-like-another": 2, "hand-enrolled": 4 },
+        },
+        {
+            name: "with one heard sample of her the other checks decide",
+            alice: [0, 1],
+            bob: [1, 0.1],
+            heard: 1,
+            marks: [{ at: 0 }, { at: 5, otherLine: true }],
+            guesses: 5,
+            exclusions: { "clean-window-absent": 1, "line-not-decided": 1, "hand-enrolled": 4 },
+        },
+    ])("a sample that nobody heard: $name", async ({ alice, bob, heard, marks, guesses, exclusions }) => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            await decideFirstLine(fx);
+            const enrolled = (name: string, fromSec: number, embedding: number[]) => {
+                const print = spokenAt(fx.meeting.id, fromSec, embedding);
+                const added = insertVoiceSample({
+                    project: fx.project,
+                    owner: { name },
+                    print,
+                    model: "fixture-model",
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                    source: sourceForVoicePrint(print),
+                });
+                return added.status === "added" ? [added.id] : [];
+            };
+            const hear = (name: string, atSec: number, samples: SampleId[]) =>
+                fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    action: {
+                        kind: "assign",
+                        person: name,
+                        stretches: [{ label: "Voice", fromSec: atSec, toSec: atSec }],
+                        samples,
+                    },
+                    actor: person,
+                });
+            await hear(
+                "Alice Example",
+                10,
+                [100, 110].flatMap((at) => enrolled("Alice Example", at, alice)).slice(0, heard)
+            );
+            await hear(
+                "Bob Example",
+                15,
+                [200, 210].flatMap((at) => enrolled("Bob Example", at, bob))
+            );
+
+            const { people } = await listProjectVoices({ store: fx.store, project: fx.project });
+            const listed: HeardCase["marks"] = people.flatMap((row) =>
+                row.samples.flatMap(({ origin, fromSec: at, soundsLike, otherLine, nearHeard }) =>
+                    origin === "answer" ? [{ at, soundsLike, otherLine, nearHeard }] : []
+                )
+            );
+            expect(listed).toEqual(marks);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = RecordingProfiles.read(fx.store, next, "verified", "enrolments");
+            expect(read?.exclusions).toEqual(exclusions);
+            // A name that is applied never rests on this comparison.
+            expect(read?.view.library.samples).toEqual([]);
+            expect(read?.guess?.eligible).toBe(guesses);
         } finally {
             fx.restore();
         }
@@ -7019,6 +7164,328 @@ describe("an answer names the lines that its clip plays", () => {
             "Alice Example",
             "Bob Example",
         ]);
+    });
+});
+
+describe("the recheck of answers that named lines outside their clip", () => {
+    const text = "We will prepare the design document for the next meeting.";
+    const transcript = [
+        ...Array.from({ length: 9 }, (_, index) => ({ startSec: index * 10, speaker: "Voice", text })),
+        ...[100, 110, 120].map((startSec) => ({ startSec, speaker: "Guest", text })),
+    ];
+    const speakerQuestion = (id: string, extra: Record<string, unknown>) =>
+        question(id, { about: "speaker", heard: undefined, choices: ["Alice", "Bob"], ...extra });
+    /** The clip of i3 plays 20 to 50 of the nine lines that it decides. */
+    const asked = (extra: Record<string, unknown> = {}) => [
+        speakerRange("i1", 0, {
+            toSec: 70,
+            speaker: "Bob",
+            confidence: 0.45,
+            evidence: { signature: "a", endSec: 80 },
+        }),
+        speakerRange("i2", 80, { speaker: "Bob", confidence: 0.4 }),
+        speakerQuestion("i3", {
+            fromSec: 0,
+            toSec: 80,
+            clip: { fromSec: 20, toSec: 30 },
+            decides: ["i1", "i2"],
+            ...extra,
+        }),
+    ];
+
+    /** The clip became shorter after the answers: what they left is heard, whatever the length is now. */
+    const shorter = async () =>
+        meetingsConfigSchema.parse({ global: { playback: { listen: { longestClipSec: 10 } } } });
+
+    async function past(items: Record<string, unknown>[], read = async () => transcript) {
+        const fx = await fixture(items, {}, { project: `recheck-${stores}` });
+        const id = fx.meeting.id;
+        const source = Object.assign(Object.create(wisprflowSource), {
+            load: async (): Promise<SourceMeeting> => ({
+                sourceMeetingId: "wf",
+                title: "Harbor sync",
+                start: now,
+                participants: [],
+                speakers: [],
+                folders: [],
+                transcript: await read(),
+            }),
+        });
+        const access = {
+            store: fx.store,
+            config: async () => meetingsConfigSchema.parse({}),
+            linkedSource: () => ({ source, sourceMeetingId: "wf" }),
+            actor: { kind: "agent", harness: "claude", session: null } as const,
+        };
+        const journal = new DecisionJournal({
+            store: fx.store,
+            split: { transcript: async () => transcript },
+            ledger: () => {},
+        });
+        const readItems = () => new MeetingStore(fx.store.storage).read(id)!.items;
+        const append = (entry: Record<string, unknown>) =>
+            appendFileSync(journal.path(id), `${SafeJSON.stringify({ meeting: id, ...entry }, { jsonl: true })}\n`);
+        let answers = 0;
+        /** An answer as the old rule wrote it: every decided range has the name, and `also` is what it did elsewhere. */
+        const oldAnswer = async (options: {
+            answer: string;
+            question?: string;
+            replaces?: string;
+            settled?: string[];
+            also?: (items: MeetingItem[]) => void;
+        }) => {
+            answers += 1;
+            const { answer, question: named = "i3", replaces, settled = [] } = options;
+            const token = `old-${answers}`;
+            const at = `2026-11-10T0${answers}:00:00.000Z`;
+            let changes: ReturnType<typeof itemChanges> = [];
+            await fx.store.update(id, { command: "listen", change: "an old answer" }, (record) => {
+                const before = structuredClone(record.items);
+                const target = record.items.find((item) => item.id === named) as QuestionItem;
+                const decide = (item: MeetingItem) =>
+                    Object.assign(item, {
+                        status: "confirmed",
+                        decidedAt: at,
+                        decision: {
+                            token,
+                            actor: person,
+                            previous: { status: "suggested" },
+                            entry: { action: "answer" },
+                        },
+                    });
+                Object.assign(decide(target), { answer });
+                for (const item of record.items) {
+                    if (item.kind === "speaker-range" && target.decides.includes(item.id)) {
+                        Object.assign(decide(item), { speaker: answer });
+                    }
+                }
+                options.also?.(record.items);
+                changes = itemChanges(before, record.items);
+            });
+            const action = { kind: "answer", question: named, answer, ...(replaces ? { replaces } : {}) };
+            append({ token, at, actor: person, action, question: named, settled, changes });
+            return token;
+        };
+        const ranges = () =>
+            readItems().flatMap((item) =>
+                item.kind === "speaker-range"
+                    ? [[item.fromSec, item.toSec, item.status, item.speaker, item.confidence]]
+                    : []
+            );
+        const byId = (item: string) => readItems().find((one) => one.id === item);
+        return { fx, id, access, journal, append, oldAnswer, ranges, items: readItems, byId };
+    }
+
+    test("an old answer keeps the lines that its clip plays, as a new answer does", async () => {
+        for (const extra of [{}, { evidence: { microphoneVoice: { voice: "unknown" } } }]) {
+            const fresh = await past(asked(extra));
+            await fresh.journal.apply({
+                meeting: fresh.id,
+                actor: person,
+                action: { kind: "answer", question: "i3", answer: "Alice" },
+            });
+            const old = await past(asked(extra));
+            const token = await old.oldAnswer({ answer: "Alice" });
+            const before = old.items();
+            expect(await recheckAnswers(old.access)).toMatchObject({
+                status: "preview",
+                total: { lines: 6, raised: 0, questions: 0, meetings: 1, skipped: 0 },
+            });
+            expect(old.items()).toEqual(before);
+
+            await recheckAnswers({ ...old.access, apply: true });
+            expect(old.ranges()).toEqual(fresh.ranges());
+            expect(old.byId("i1")).toMatchObject({ fromSec: 20, toSec: 40, decision: { token } });
+            expect(old.byId("i3")).toMatchObject({ status: "confirmed", decides: ["i1"] });
+            expect(old.items().at(-1)).toMatchObject({ status: "suggested", evidence: { notPlayedBy: "i3" } });
+        }
+    });
+
+    test("an answer whose clip plays none of its lines opens its question again, as a new answer is refused", async () => {
+        const old = await past(asked({ decides: ["i2"] }));
+        await old.oldAnswer({ answer: "Alice" });
+        const result = await recheckAnswers({ ...old.access, apply: true });
+        expect(result.total).toMatchObject({ lines: 1, questions: 1 });
+        expect(old.items()).toEqual(old.fx.meeting.items);
+        expect((await recheckAnswers(old.access)).items).toEqual([]);
+        await undoAnswerRecheck({ store: old.fx.store, token: result.token! });
+        expect(old.byId("i3")).toMatchObject({ status: "confirmed", answer: "Alice" });
+    });
+
+    test("an answer that replaced another one gives back the guess from before both", async () => {
+        const old = await past(asked());
+        const first = await old.oldAnswer({ answer: "Cyril" });
+        await old.oldAnswer({ answer: "Alice", replaces: first });
+        await recheckAnswers({ ...old.access, apply: true });
+        expect(old.ranges()).toEqual([
+            [20, 40, "confirmed", "Alice", 0.45],
+            [80, 80, "suggested", "Bob", 0.4],
+            [0, 10, "suggested", "Bob", 0.45],
+            [50, 70, "suggested", "Bob", 0.45],
+        ]);
+    });
+
+    test("an answer by the new rule, an undone one and a copied one stay as they are", async () => {
+        const fresh = await past(asked());
+        const answer = { kind: "answer", question: "i3", answer: "Alice" } as const;
+        const { entry } = await fresh.journal.apply({ meeting: fresh.id, actor: person, action: answer });
+        expect((await recheckAnswers({ ...fresh.access, config: shorter })).items).toEqual([]);
+        await fresh.journal.revert({ meeting: fresh.id, actor: person, token: entry!.token });
+        expect((await recheckAnswers(fresh.access)).items).toEqual([]);
+
+        const copied = await past(asked());
+        await copied.oldAnswer({ answer: "Alice" });
+        const path = copied.journal.path(copied.id);
+        writeFileSync(path, readFileSync(path, "utf8").replace('"meeting":', '"copiedFrom":"elsewhere","meeting":'));
+        expect((await recheckAnswers(copied.access)).items).toEqual([]);
+    });
+
+    test("a guess that the answer raised falls back, unless somebody changed it since", async () => {
+        const raise = (ids: string[]) => (items: MeetingItem[]) => {
+            for (const item of items) {
+                if (ids.includes(item.id)) {
+                    const evidence = { ...item.evidence, propagatedFrom: "i3" };
+                    Object.assign(item, { speaker: "Alice", confidence: 0.8, evidence });
+                }
+            }
+        };
+        const guest = (id: string, fromSec: number) =>
+            speakerRange(id, fromSec, { label: "Guest", speaker: "Bob", confidence: 0.3 });
+        const old = await past([...asked(), guest("i4", 100), guest("i5", 110)]);
+        await old.oldAnswer({ answer: "Alice", also: raise(["i4", "i5"]) });
+        await old.journal.apply({ meeting: old.id, actor: person, action: { kind: "confirm", items: ["i5"] } });
+        const kept = old.byId("i5");
+        expect((await recheckAnswers({ ...old.access, apply: true })).total).toMatchObject({ lines: 6, raised: 1 });
+        expect(old.byId("i4")).toEqual(old.fx.meeting.items.find(({ id }) => id === "i4"));
+        expect(old.byId("i5")).toEqual(kept);
+    });
+
+    test("a question that the answer settled is open again while nobody decided its lines", async () => {
+        const settle = (items: MeetingItem[]) => {
+            for (const item of items) {
+                if (item.id === "i6" || item.id === "i7") {
+                    Object.assign(item, { status: "rejected", comment: "settled by the answer to i3" });
+                }
+            }
+        };
+        const old = await past([
+            ...asked(),
+            speakerRange("i4", 100, { label: "Guest", speaker: "Bob" }),
+            speakerRange("i5", 110, { label: "Guest", speaker: "Bob" }),
+            speakerQuestion("i6", { fromSec: 100, toSec: 110, decides: ["i4"] }),
+            speakerQuestion("i7", { fromSec: 110, toSec: 120, decides: ["i5"] }),
+        ]);
+        await old.oldAnswer({ answer: "Alice", settled: ["i6", "i7"], also: settle });
+        await old.journal.apply({ meeting: old.id, actor: person, action: { kind: "confirm", items: ["i5"] } });
+        expect((await recheckAnswers({ ...old.access, apply: true })).total).toMatchObject({ questions: 1 });
+        expect(old.byId("i6")).toEqual(old.fx.meeting.items.find(({ id }) => id === "i6"));
+        expect(old.byId("i7")).toMatchObject({ status: "rejected" });
+    });
+
+    test("a line that a person decided in another way stays: an assignment, a later answer, a heard sample", async () => {
+        const old = await past([...asked(), speakerRange("i4", 60, { speaker: "Bob" })]);
+        await old.oldAnswer({ answer: "Alice" });
+        const assign = (fromSec: number, actor: DecisionActor) =>
+            old.journal.apply({
+                meeting: old.id,
+                actor,
+                action: { kind: "assign", several: true, stretches: [{ label: "Voice", fromSec, toSec: fromSec }] },
+            });
+        await assign(0, person);
+        await assign(10, old.access.actor);
+        await old.journal.apply({
+            meeting: old.id,
+            actor: person,
+            action: { kind: "confirm", items: ["i4"], speaker: "Dana" },
+        });
+        const print: VoicePrint = {
+            meeting: old.id,
+            embedding: [1, 0],
+            sourceSha: "sound",
+            seat: "mic",
+            track: "source-mic",
+            fromSec: 71,
+            toSec: 74,
+            confirmedAt: now,
+        };
+        const sample = insertVoiceSample({
+            project: "recheck",
+            owner: { name: "Alice" },
+            model: readVoiceLibrary().library.model || "fixture-model",
+            print,
+            source: sourceForVoicePrint(print),
+            origin: "enrol",
+            acquiredBy: "manual",
+        });
+        if (sample.status !== "added") {
+            throw new Error("the sample of this test was not added");
+        }
+
+        // The entry alone: its assignment was taken out of the record since, and what the person heard stands.
+        old.append({
+            token: "heard",
+            at: now,
+            actor: person,
+            action: { kind: "assign", person: "Alice", stretches: [], samples: [sample.id] },
+        });
+        await recheckAnswers({ ...old.access, apply: true });
+        expect(old.ranges().map(([from, to, status, name]) => [from, to, status, name])).toEqual([
+            [0, 0, "confirmed", "Alice"],
+            [80, 80, "suggested", "Bob"],
+            [60, 60, "confirmed", "Dana"],
+            [10, 10, "suggested", "Bob"],
+            [20, 40, "confirmed", "Alice"],
+            [50, 50, "suggested", "Bob"],
+            [60, 70, "confirmed", "Alice"],
+        ]);
+    });
+
+    test("a meeting whose transcript does not read is skipped with the reason, and is not nothing to do", async () => {
+        const old = await past(asked(), async () => {
+            throw new Error("the source has no such meeting");
+        });
+        await old.oldAnswer({ answer: "Alice" });
+        const before = old.items();
+        const result = await recheckAnswers({ ...old.access, apply: true });
+        expect(result).toMatchObject({ items: [], total: { meetings: 0, skipped: 1 } });
+        expect(result.skipped).toEqual([
+            { meeting: old.id, reason: expect.stringContaining("the source has no such meeting") },
+        ]);
+        expect(result.token).toBeUndefined();
+        expect(old.items()).toEqual(before);
+    });
+
+    test("a second run finds nothing, and the Undo gives back every item, except where one was decided since", async () => {
+        const old = await past(asked());
+        await old.oldAnswer({ answer: "Alice" });
+        const before = old.items();
+        const preview = await recheckAnswers(old.access);
+        await expect(recheckAnswers({ ...old.access, apply: true, planToken: "stale" })).rejects.toThrow("Stale");
+        const applied = await recheckAnswers({ ...old.access, apply: true, planToken: preview.planToken });
+        expect(SafeJSON.parse(readFileSync(join(applied.backup!, old.id, "meeting.json"), "utf8")).items).toEqual(
+            before
+        );
+        expect(old.journal.read(old.id)[0]).toMatchObject({
+            token: applied.token,
+            actor: { kind: "agent" },
+            action: { kind: "answer-recheck", opened: ["i1", "i2"], lowered: [], asked: [] },
+        });
+        const once = old.items();
+        for (const config of [old.access.config, shorter]) {
+            expect((await recheckAnswers({ ...old.access, config, apply: true })).items).toEqual([]);
+        }
+        expect(old.items()).toEqual(once);
+
+        const undo = { store: old.fx.store, token: applied.token!, actor: old.access.actor };
+        expect(await undoAnswerRecheck(undo)).toMatchObject({ restored: [old.id], refused: [] });
+        expect(old.items()).toEqual(before);
+        expect(await undoAnswerRecheck(undo)).toMatchObject({ restored: [], refused: [] });
+        await expect(undoAnswerRecheck({ ...undo, token: "none" })).rejects.toThrow("No recheck");
+
+        const again = await recheckAnswers({ ...old.access, apply: true });
+        await old.journal.apply({ meeting: old.id, actor: person, action: { kind: "confirm", items: ["i2"] } });
+        const refused = await undoAnswerRecheck({ ...undo, token: again.token! });
+        expect(refused.refused).toEqual([{ meeting: old.id, reason: expect.stringContaining("i2") }]);
     });
 });
 

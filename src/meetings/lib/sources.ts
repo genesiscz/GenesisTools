@@ -443,6 +443,13 @@ function composedTranscript(entries: TranscriptEntry[]): TranscriptEntry[] {
     return entries.map((entry) => ({ ...entry, speaker: entry.speaker.normalize("NFC") }));
 }
 
+/** The transcript in the record's own copy of its source, read at once. Undefined when the record keeps no copy. */
+export function copiedTranscript(record: MeetingRecord, store: MeetingStore): TranscriptEntry[] | undefined {
+    const ref = record.join ? ownedJoinedCopy(record, store)?.ref : sourceRefOf(record);
+    const copy = ref && readSourceCopy(store.folder(record.id), "meeting", ref);
+    return copy && composedTranscript(copy.value.transcript);
+}
+
 /**
  * Explicit local-only read for previews: the source registry owns the capability and no remote fallback runs. A joined
  * record reads its own copy, which is local by nature.

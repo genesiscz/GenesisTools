@@ -74,6 +74,7 @@ import { voiceReadiness } from "../lib/voice-readiness";
 import { correctedTranscriptRead, speakerStatsRead, windowJson } from "../lib/window-reads";
 import { DEFAULT_WORD_CHECK, WORD_CHECKS } from "../lib/word-check";
 import { registerFromDecisions } from "./items-from-decisions";
+import { registerRecheck } from "./items-recheck";
 
 const { log } = logger.scoped("meetings-items");
 
@@ -1321,6 +1322,7 @@ export function registerItemCommands(program: Command): void {
         .action(addItems);
 
     registerFromDecisions(itemsCommand);
+    registerRecheck(itemsCommand, MEETING_REF);
 
     for (const [name, status] of [
         ["confirm", "confirmed"],

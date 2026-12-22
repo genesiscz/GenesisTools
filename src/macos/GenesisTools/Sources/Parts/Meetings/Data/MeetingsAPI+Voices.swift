@@ -268,12 +268,18 @@ struct VoiceSample: Decodable, Equatable, Hashable, Identifiable {
     var soundsLike: String?
     /// Its answer was about other lines, so nobody said who speaks here: the engine uses it for no name.
     var otherLine: Bool?
+    /// How many samples that somebody played it was compared with: those of `soundsLike`, else those of its own person.
+    var nearHeard: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case stableID = "id", title, project, owner, origin, acquiredBy, transferred, soundsLike, otherLine, source
+        case stableID = "id", title, project, owner, origin, acquiredBy, transferred, soundsLike, otherLine, nearHeard, source
         case sample, meeting, seat, track, fromSec, toSec, confirmedAt, words, available
     }
     var id: String { stableID ?? "legacy/\(meeting)/\(sample)" }
+    /// Why the engine doubts or trusts it, when the samples that somebody played decide.
+    func nearHeardWords(person: String) -> String? {
+        nearHeard.map { "Near the \($0) samples of \(soundsLike ?? person) that you heard" }
+    }
     func playbackKey(person: String) -> String { stableID ?? "\(id)/\(person)/\(track)/\(fromSec)" }
 }
 

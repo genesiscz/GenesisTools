@@ -704,6 +704,10 @@ private struct VoiceClipRow: View {
                         .instantTooltip("Nobody said who speaks in this line, so it can be another person. Remove the sample when you hear one.")
                         .accessibilityIdentifier("meetings.voices.otherLine")
                 }
+                if let near = sample.nearHeardWords(person: person) {
+                    Text(near).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("meetings.voices.nearHeard")
+                }
                 Label(row.quality?.explanation ?? "No compatible comparison",
                       systemImage: row.quality?.outlier == true ? "exclamationmark.triangle" : "waveform")
                     .font(.caption).foregroundStyle(row.quality?.outlier == true ? Color.orange : Color.secondary)

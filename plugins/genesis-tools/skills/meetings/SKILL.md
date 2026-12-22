@@ -219,7 +219,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
      chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
      Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
      from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
-     `voices --json` names the decision and item that taught each sample in `samples[].decision`.
+     `voices --json` (`await meetings.voices.list({ scope })`) names the decision and item that taught each sample in
+     `samples[].decision`. `soundsLike` and `otherLine` mark a sample that supports no name. `nearHeard` is the number
+     of samples a person played that decided it: those of `soundsLike`, or else those of its own person.
    - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
      `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
      owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
@@ -526,6 +528,8 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
 | Undo the applied correction. | `voices undo "$token" --json` | `meetings.voices.undo({ token })` |
 | Which names did agents confirm from samples that were corrected later? | `voices recheck --json`, then `voices recheck --apply --json` | `meetings.voices.recheck()`, then `meetings.voices.recheck({ apply: true })` |
+| Which lines did answers from before 2026-12-22 name outside the clip of their question? | `items recheck --json`, then `items recheck --apply --json` | `meetings.items.recheck()`, then `meetings.items.recheck({ apply: true })` |
+| Undo that recheck of answers. | `items recheck --undo "$token" --json` | `meetings.items.undoRecheck({ token })` |
 
 A correction also opens the names that agents confirmed from the voice alone while the person had the sample
 (`confirmed: true` in `affected`): they are suggestions again, and the next guess run decides them. So do not confirm a

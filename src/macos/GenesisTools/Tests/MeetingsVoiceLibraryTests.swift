@@ -164,7 +164,7 @@ final class MeetingsVoiceLibraryTests: XCTestCase {
         let samples: [[String: Any]] = ["vs_typical", "vs_other", "vs_line"].enumerated().map { i, id in
             ["id": id, "sample": i + 1, "meeting": "one", "seat": "mic", "track": "source-mic", "fromSec": i,
              "toSec": i + 1, "available": true, "words": "Clip", "confirmedAt": "2026-01-01T00:00:00Z"]
-                .merging(id == "vs_other" ? ["soundsLike": "Bryn"] : id == "vs_line" ? ["otherLine": true] : [:]) { $1 }
+                .merging(id == "vs_other" ? ["soundsLike": "Bryn", "nearHeard": 3] : id == "vs_line" ? ["otherLine": true] : ["nearHeard": 4]) { $1 }
         }
         let person: [String: Any] = ["person": "Aster", "project": "Orchard", "meetings": ["one"], "samples": samples]
         let response = try MeetingsService.decode(MeetingsAPI.VoicesList.Result.self, ["learnt": [], "people": [person]])
@@ -173,6 +173,8 @@ final class MeetingsVoiceLibraryTests: XCTestCase {
         XCTAssertEqual(rows.map(\.sample.soundsLike), ["Bryn", nil, nil])
         XCTAssertEqual(rows.map(\.sample.otherLine), [nil, true, nil])
         XCTAssertEqual(rows.map(\.isDoubtful), [true, true, false])
+        XCTAssertEqual(rows.map { $0.sample.nearHeardWords(person: "Aster") },
+                       ["Near the 3 samples of Bryn that you heard", nil, "Near the 4 samples of Aster that you heard"])
     }
 
     func testRecordedChannelAndFileIntervalAreWhatThePlayerOpens() async throws {
