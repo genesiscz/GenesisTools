@@ -504,7 +504,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
 ## Listening quality and voice evidence
 
 Open Settings → Meetings → Microphone test, or use `tools meetings levels --seconds 60 --stream`.
-`await meetings.levels({seconds: 60})` returns the final live reading. Say something with playback stopped,
+`await meetings.levels({seconds: 60})` returns the final live reading. It tests the microphone that a recording would
+use now, so never a Bluetooth one that no app uses; `warnings` names the one it tests instead. Say something with playback stopped,
 then play something while quiet. Missing samples and measured silence have different meanings. A recording's
 saved dBFS, microphone share, device names, mute state and calibration are available without a transcript:
 `tools meetings evidence <meeting> --levels --json` or `await meetings.levels({meeting: "<meeting>"})`.

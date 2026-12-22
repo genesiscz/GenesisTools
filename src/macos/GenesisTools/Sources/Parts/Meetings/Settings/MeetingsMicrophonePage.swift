@@ -110,7 +110,7 @@ struct MeetingsMicrophonePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            NativeSettingsCard("Test audio inputs", subtitle: "Say something with playback stopped. Then play something while you stay quiet.") {
+            NativeSettingsCard("Test audio inputs", subtitle: "Say something with playback stopped. Then play something while you stay quiet. The test uses the microphone that a recording would use now.") {
                 meter("Microphone", test.reading?.mic)
                 Divider()
                 meter("System sound", test.reading?.system)

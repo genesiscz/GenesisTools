@@ -1366,7 +1366,9 @@ export class NativeFrameRecorder extends FrameRecorder {
 
     async monitorLevels(options: Omit<RecorderAudioOptions, "outDir" | "folder">): Promise<AudioSession> {
         const argv = await this.axTool(options.signal);
-        if (!this.flags.has("--monitor") || !this.flags.has("--levels")) {
+        // Without --mic-follow the test would open the default input, also a Bluetooth one that nobody uses (ADR 0124).
+        const follows = !options.microphoneFollow || this.flags.has("--mic-follow");
+        if (!follows || !this.flags.has("--monitor") || !this.flags.has("--levels")) {
             throw new CaptureError("unavailable", "Rebuild ax-tool to use the microphone test.");
         }
         return AudioSession.start({

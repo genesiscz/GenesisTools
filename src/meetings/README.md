@@ -789,7 +789,8 @@ settings under Recording):
 - `system`: the default input. `off`: the one the recording started with.
 - `micDevice` wins while that device is connected. A device that goes away is replaced at once in each case.
 - A Bluetooth microphone is used only while another app uses it. Opening it makes the headphones sound worse, so a
-  recording never does that first.
+  recording never does that first. The microphone test (`tools meetings levels` and the settings) chooses in the same
+  way, and names the microphone that it tests instead.
 
 `show`, `sources` and `record status` name the microphones and why each one was used. The record keeps them as
 `recording.microphones`. In the node REPL, a recording's handle has `audio.microphone()` and `on("microphone", ...)`.

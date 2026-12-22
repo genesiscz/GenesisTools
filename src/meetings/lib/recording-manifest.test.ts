@@ -27,6 +27,7 @@ import { registerRecordCommands } from "../commands/record";
 import { CallTimeline } from "./call-timeline";
 import { loadMeetingContext } from "./engine/context/observations";
 import { appendFrameIndex, ocrBacklog, ocrPendingNote, readFrameIndex } from "./frame-index";
+import { liveMeetingLevels } from "./levels";
 import {
     ensureOcrWorkers,
     FIRST_FRAME_HINT,
@@ -321,6 +322,26 @@ test("a meeting keeps the microphones it used, tells each change live, and says 
     expect(record.recording?.warning).toContain("Headphones went away");
     expect(showText(record)).toContain("microphone: Recorded with Mac Microphone (the default input of this Mac).");
 }, 60_000);
+
+test("the microphone test chooses as a recording does, so it opens no Bluetooth microphone first and says so", async () => {
+    const argv: string[] = [];
+    const recorder = new NativeFrameRecorder({
+        axTool: async () => [
+            process.execPath,
+            join(moduleDir(import.meta), "../../utils/screen-recorder/__fixtures__/fake-ax-tool.ts"),
+        ],
+        launch: (args) => {
+            argv.push(...args);
+            return args;
+        },
+    });
+    const warned: string[] = [];
+    const result = await liveMeetingLevels({ seconds: 1, recorder, onWarning: (text) => warned.push(text) });
+    expect(argv[argv.indexOf("--mic-follow") + 1]).toBe("call");
+    expect(argv[argv.indexOf("--call-apps") + 1]?.split(",")).toContain("com.microsoft.teams2");
+    expect(warned).toEqual([expect.stringContaining("This tests Built-in Microphone, as a recording does now")]);
+    expect(result.warnings).toEqual(warned);
+});
 
 test("a microphone that hears the person very quietly is marked, and one notice says so", async () => {
     /** Speech is loud and soft in turn; `minutes` of it, 100 ms a block. */

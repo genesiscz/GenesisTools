@@ -118,6 +118,10 @@ function fixturePcm(durationMs: number, marker?: { firstSecond: number; source: 
 
 if (args[0] === "audio-record" && args.includes("--monitor")) {
     print({ event: "state", state: "recording", sources: ["mic", "system"] }, "stderr");
+    if (args.includes("--mic-follow")) {
+        const mac = { id: "built-in-mic", name: "Built-in Microphone", transport: "built-in" };
+        print({ event: "microphone", at: new Date().toISOString(), ...mac, reason: "bluetooth-idle" }, "stderr");
+    }
     print(
         { event: "levels", atMs: Date.now(), mic: 0.25, system: null, input: "Test input", output: "Test output" },
         "stderr"

@@ -20,7 +20,9 @@ voice could not be explained later.
 2. 🛑 **The recorder is never the first to open a Bluetooth microphone.** Opening it switches the headphones to the poor
    telephone sound. macOS makes headphones the default input as soon as they connect, so without this rule music would
    sound bad for as long as a recording runs. Such a default is passed over in all three modes, and when the last other
-   app gives the microphone back, the recorder leaves it too. Only a device that a person named is exempt.
+   app gives the microphone back, the recorder leaves it too. Only a device that a person named is exempt. The
+   microphone test chooses by the same rule and says which device it tests instead, because a test of another device
+   than the one of the recording proves nothing.
 3. **Changes are reported, never polled.** Listeners exist for the default input, the device list, the process list, and
    for the running flag and the devices of each process. A change counts once it holds for one second. A device that went
    away is replaced at once.
