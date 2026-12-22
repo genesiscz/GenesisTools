@@ -37,8 +37,9 @@ func parseOptions() -> Options {
     options.mode = mode
 
     while let flag = args.popFirst() {
-        guard let raw = args.popFirst(), let value = Double(raw) else {
-            FileHandle.standardError.write(Data("missing a number for \(flag)\n".utf8))
+        // The upper bound keeps the nanoseconds inside UInt64 (`pause`); NaN and infinity fail both comparisons.
+        guard let raw = args.popFirst(), let value = Double(raw), value >= 0, value <= 86_400 else {
+            FileHandle.standardError.write(Data("\(flag) needs a number of seconds from 0 to 86400\n".utf8))
             exit(64)
         }
 
@@ -87,7 +88,7 @@ final class Sink: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 func pause(_ seconds: Double) async {
-    try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
 }
 
 let options = parseOptions()
