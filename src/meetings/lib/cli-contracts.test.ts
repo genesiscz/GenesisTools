@@ -45,9 +45,11 @@ import { MeetingComments } from "./comments";
 import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal, JOURNAL_FILE } from "./decision-journal";
 import { duplicateMeeting } from "./duplicate";
+import { EngineJobStore } from "./engine-jobs/store";
 import { FRAME_INDEX_FILE } from "./frame-index";
 import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
+import { ListenSession } from "./listen-session";
 import { GUESS_LOST_NOTE } from "./lost-guesses";
 import * as doorModule from "./models/door";
 import { momentCacheDir, planMoment } from "./moment";
@@ -524,6 +526,56 @@ test("a later recording's old id after a join points a command and the service a
         code: "meeting-not-found",
         message: sentence,
     });
+});
+
+test("the end of a listen round ends the wait of the run after its answers", async () => {
+    const store = new MeetingStore();
+    const suggestedAt = "2026-11-02T10:00:00.000Z";
+    const record = await store.create(
+        {
+            title: "Round fixture",
+            start: "2026-11-02T09:00:00Z",
+            createdBy: "new",
+            items: [
+                meetingItemSchema.parse({
+                    id: "i1",
+                    kind: "question",
+                    about: "speaker",
+                    question: "Who is speaking here?",
+                    status: "suggested",
+                    label: "Speaker 1",
+                    fromSec: 10,
+                    toSec: 12,
+                    confidence: 0.4,
+                    rules: [MeetingRule.LeavePhrase],
+                    suggestedAt,
+                }),
+            ],
+        },
+        { command: "test", change: "fixture" }
+    );
+    const jobs = new EngineJobStore();
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const { job } = await jobs.request({ meeting: record.id, trigger: "answers", quietUntil: later });
+    const duringTheRound: Array<string | undefined> = [];
+    const round = spyOn(ListenSession.prototype, "run").mockImplementation(async () => {
+        duringTheRound.push(jobs.read(job.id)?.quietUntil);
+        return "done";
+    });
+    const stdinTTY = process.stdin.isTTY;
+
+    try {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "listen" });
+        await program.parseAsync(["listen", record.id], { from: "user" });
+    } finally {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: stdinTTY });
+        round.mockRestore();
+    }
+
+    expect(duringTheRound).toEqual([later]);
+    expect(Date.parse(jobs.read(job.id)?.quietUntil ?? "")).toBeLessThanOrEqual(Date.now());
 });
 
 test("brief meeting help exposes the screen attribution instruction", () => {
