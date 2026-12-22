@@ -260,6 +260,16 @@ export class OpenedMeeting {
         return opened;
     }
 
+    /** The same reading under other settings: the source, the evidence and the levels it holds stay read. */
+    withConfig(config: MeetingsConfig): OpenedMeeting {
+        const next = OpenedMeeting.of(this.store, this.current, undefined, config);
+        next.linkedOnce = this.linkedOnce;
+        next.meetingOnce = this.meetingOnce;
+        next.evidenceOnce = this.evidenceOnce;
+        next.energyOnce = this.energyOnce;
+        return next;
+    }
+
     /** The record as the last explicit step left it. */
     get record(): MeetingRecord {
         return this.current;

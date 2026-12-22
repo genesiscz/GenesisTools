@@ -751,7 +751,10 @@ tools meetings thresholds <meeting> --set term.applyAbove=0.8 --preview
 ```
 
 Add `--json` for the before and after states, line times, text and reasons. The preview compares fresh automatic
-findings using the meeting's available evidence and preserves decisions and manual items on both copies. Omit
+findings using the meeting's available evidence and preserves decisions and manual items on both copies. It plans in
+the mode that `finish` uses for the meeting (`tools meetings mode <meeting>`). The first preview of a long meeting reads
+its recording, which takes about a minute; in the window, each change after it takes a second or two. A preview never
+listens for the voices itself: when no `finish` heard the recording yet, it says so and names nobody by the sound. Omit
 `--preview` to save the named settings globally in one write. In the window, open **Context → Thresholds…**
 to compare draft values on that meeting. **Save globally** stores only the changed settings.
 

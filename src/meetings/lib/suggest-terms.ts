@@ -237,6 +237,8 @@ export interface TermSources {
     taught?: TaughtSpelling[];
     /** `global.suggest.restatedIdentifiers`: `skip` (the default) adds no meaning a plain code name only restates. */
     restatedIdentifiers?: "skip" | "mark";
+    /** `documentTerms` of these sources, from a caller that plans them more than once: no threshold changes it. */
+    documentTerms?: readonly NewItem[];
 }
 
 /** The text of each context file and note of a meeting, with a short name for a quote's source. */
@@ -314,6 +316,11 @@ function documentItems(options: TermSources, docs: ReturnType<typeof contextDocu
                   ];
         }),
     ];
+}
+
+/** What the documents of the meeting propose for its transcript. */
+export function documentTerms(options: TermSources): NewItem[] {
+    return documentItems(options, contextDocuments(options.record));
 }
 
 /** The terms a meeting's transcript should contain: glossary, source dictionary, own dictionary, names, context. */
@@ -709,7 +716,7 @@ export function termItems(
     }));
 
     return [
-        ...documentItems(options, docs),
+        ...(options.documentTerms ? structuredClone([...options.documentTerms]) : documentItems(options, docs)),
         ...taught,
         ...fuzzyItems,
         ...suspects.flatMap((suspect) => {

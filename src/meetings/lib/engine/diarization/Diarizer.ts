@@ -18,6 +18,8 @@ export interface TurnRequest {
     readonly capture?: import("./RecordingCapture").RecordingCapture;
     /** What the meeting already knows of its recordings: read before the detector starts, and it keeps a new one. */
     readonly kept?: DetectionMemory;
+    /** Answer from `kept` alone and never start the detector: a recording that nobody heard yet is unavailable. */
+    readonly heardOnly?: boolean;
     readonly timeoutMs: number;
     readonly signal?: AbortSignal;
 }

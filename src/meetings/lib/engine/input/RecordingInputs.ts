@@ -33,7 +33,7 @@ import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import { detectLimitMs } from "../diarization/Diarizer";
-import { KeptDetections } from "../diarization/KeptDetections";
+import { KeptDetections, NOT_HEARD } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import type { HeardPart } from "../identity/ChannelCuts";
 import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
@@ -133,6 +133,8 @@ type Request = {
     capture?: import("../diarization/RecordingCapture").RecordingCapture;
     /** Cut a line that a room speaker and a call speaker share (`words.cutLines`). */
     cutLines?: boolean;
+    /** Use the voices an earlier run heard, and never listen: without them the recording gives none. */
+    heardOnly?: boolean;
     opened: OpenedMeeting;
     inputs: SuggestInputs;
     engine: MeetingEngine;
@@ -325,6 +327,11 @@ export class RecordingInputs {
             (!existsSync(EMBEDDING_MODEL.file) || !existsSync(SEGMENTATION_MODEL.file))
         ) {
             this.lose({ reason: "missing local speech models" });
+            return;
+        }
+        const kept = KeptDetections.of(opened.store.folder(opened.record.id));
+        if (this.request.heardOnly && engine.diarizer.needsProjection && !kept.exists()) {
+            this.lose({ reason: NOT_HEARD });
             return;
         }
         const { calibration, share } = await opened.energy();
@@ -527,6 +534,7 @@ export class RecordingInputs {
                         timeoutMs: detectLimitMs(sampleCount / rate),
                         capture: this.request.capture,
                         kept: KeptDetections.of(this.request.opened.store.folder(this.request.opened.record.id)),
+                        heardOnly: this.request.heardOnly,
                     },
                     signal,
                 })
@@ -675,6 +683,11 @@ export class RecordingInputs {
                 ),
             ]),
         };
+    }
+
+    /** Frees the decoded sound. The groups, the hearings and the cuts stay; no line gives a vector after this. */
+    releaseSound(): void {
+        this.observations.clear();
     }
 
     async labelReader() {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as converter from "@genesiscz/utils/audio/converter";
 import { env } from "@genesiscz/utils/env";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
@@ -9,6 +9,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type AcousticShare, correlateEcho } from "@genesiscz/utils/meetings/echo";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import {
@@ -21,6 +22,7 @@ import {
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { CallTimeline } from "./call-timeline";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
@@ -171,8 +173,16 @@ async function fixture(examples: Example[], fields: Partial<MeetingRecord> = {})
     };
 }
 
-function sample(person: string, options: Partial<VoicePrint> & { seat: VoicePrint["seat"]; lineKey?: string }) {
-    const { lineKey, ...overrides } = options;
+function sample(
+    person: string,
+    options: Partial<VoicePrint> & {
+        seat: VoicePrint["seat"];
+        lineKey?: string;
+        origin?: "confirm" | "enrol";
+        space?: string;
+    }
+) {
+    const { lineKey, origin = "confirm", space = model, ...overrides } = options;
     const print: VoicePrint = {
         meeting: "training",
         sourceSha: "fixture-digest",
@@ -185,10 +195,10 @@ function sample(person: string, options: Partial<VoicePrint> & { seat: VoicePrin
     };
     const receipt = insertVoiceSample({
         project: "training-garden",
-        model,
+        model: space,
         owner: { name: person },
         source: sourceForVoicePrint(print, print.meeting, lineKey),
-        origin: "confirm",
+        origin,
         acquiredBy: "manual",
         print,
     });
@@ -1602,6 +1612,151 @@ withFfprobe("a line whose recorder and sound disagree is heard at its sound, wit
             ],
         ],
     ]);
+});
+
+/** A meeting with a saved recording: two enrolled people in the room, one on the call, and one voice on each channel. */
+async function heardMeeting() {
+    const { SherpaDiarizer } = await import("./engine/diarization/SherpaDiarizer");
+    const { KeptDetections } = await import("./engine/diarization/KeptDetections");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { EMBEDDING_MODEL, SEGMENTATION_MODEL } = await import("@genesiscz/utils/ai/local/runtimes/sherpa/models");
+    for (const { file } of [EMBEDDING_MODEL, SEGMENTATION_MODEL]) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "fixture");
+    }
+
+    await new MeetingsConfigStore().update((raw) => {
+        raw.meetings = { voices: { guessFrom: "enrolments" } };
+        raw.global = { words: { witness: "rules" } };
+    });
+    const plan = "The order template lists every plant that the garden needs in the spring season.";
+    const f = await fixture([mic, call, mic, call, mic, call], {
+        mode: "automatic",
+        platform: "teams",
+        seats: { room: [finch, lark], remote: [{ name: "Heron Example" }] },
+        context: [{ id: "c1", kind: "note", ref: plan, addedAt: start, addedBy: "user" }],
+        attendance: {
+            from: "fixture",
+            people: [finch, lark, "Heron Example"].map((name) => ({ name, fromSec: 0, toSec: 200 })),
+        },
+    });
+    const training = await f.store.create(
+        { title: "Training", start: "2026-10-01T10:00:00Z", createdBy: "new", sources: {}, participants: [] },
+        { command: "new", change: "fixture" }
+    );
+    const digest = "c".repeat(64);
+    const space = `campplus:${digest}`;
+    for (const [index, person] of [finch, lark, finch, lark].entries()) {
+        const fromSec = 40 + index * 10;
+        const toSec = fromSec + 4;
+        sample(person, { seat: "mic", meeting: training.id, origin: "enrol", space, fromSec, toSec });
+    }
+
+    const seconds = 26;
+    const path = join(f.store.folder(f.record.id), "recording.wav");
+    await writePcm16(path, [noise(seconds * DECODE_RATE, 6), noise(seconds * DECODE_RATE, 5)]);
+    const sha256 = await sha256FileAsync(path);
+    const record = await f.store.update(f.record.id, { command: "new", change: "fixture" }, (current) => {
+        const source = { sourceMeetingId: "garden-review", path, sha256, bytes: statSync(path).size, savedAt: start };
+        current.audio = { sources: { wisprflow: source } };
+    });
+    const { transcript } = await OpenedMeeting.of(f.store, record).meeting();
+    transcript[2]!.text = "klyx-part";
+    transcript[4]!.text = plan.toLowerCase();
+    const vector = [0.6, 0.35];
+    const detector = MeetingEngine.named("automatic").diarizer;
+    const kept = KeptDetections.of(f.store.folder(record.id));
+    const detect = spyOn(SherpaDiarizer.prototype, "detect").mockImplementation(async ({ pcm }) => ({
+        kind: "ok",
+        overlap: "unknown",
+        pcmDigest: pcm.address.pcmDigest,
+        turns: [0, 1, 2].map((turn) => {
+            const fromSample = (turn * 8 + (pcm.address.track === "source-mic" ? 0 : 4)) * DECODE_RATE;
+            return { group: "0", fromSample, toSample: fromSample + 4 * DECODE_RATE };
+        }),
+        voices: [{ group: "0", vector, seconds: 12 }],
+        runtime: {
+            backend: detector.id,
+            version: "1",
+            nativeDigest: digest,
+            embeddingDigest: digest,
+            segmentationDigest: digest,
+            settings: {},
+        },
+    }));
+    const decode = spyOn(converter, "toFloat32AudioTrack");
+    const others = [
+        spyOn(voice, "localVoiceBackend").mockReturnValue({ model: space, embed: () => ({ embedding: vector }) }),
+        spyOn(sound, "readSoundInputs").mockResolvedValue({
+            folder: f.store.folder(record.id),
+            rows: [],
+            timelineZeroMs: 0,
+            tracks: "source",
+            source: { path, source: "wisprflow", layout: "right-mic", durationSec: seconds },
+        }),
+        spyOn(OpenedMeeting.prototype, "wordCheck").mockResolvedValue({ reason: "fixture" }),
+        spyOn(CallTimeline, "sourceClock").mockResolvedValue(undefined),
+    ];
+    restore.push(...[detect, decode, ...others].map((spy) => () => spy.mockRestore()));
+    return { ...f, store: new MeetingStore(), record, kept, detect, decode };
+}
+
+withFfprobe("a threshold preview plans what suggest writes, and hears the recording once", async () => {
+    const { previewSuggestionRuns, runSuggest } = await import("./suggest-run");
+    const { store, record, kept, decode } = await heardMeeting();
+    writeFileSync(kept.file, SafeJSON.stringify({ version: 1, rows: [] }));
+    const file = store.path(record.id);
+    const untouched = readFileSync(file);
+    const configs = new MeetingsConfigStore();
+    const cutoffs = (suggest: number, score: number) =>
+        configs.update((raw) => {
+            raw.global = {
+                words: { witness: "rules" },
+                dictionary: { entries: [{ type: "term", value: "klym-port" }] },
+                suggest: { terms: { phonetic: 1, fuzzy: { suggest } } },
+                speakerLabels: { voice: { gate: { score } } },
+            };
+        });
+    await cutoffs(0.7, 0.9);
+    const low = await configs.read();
+    await cutoffs(0.8, 0.5);
+    const saved = await configs.read();
+    const preview = (current: typeof saved, draft: typeof saved) =>
+        previewSuggestionRuns(OpenedMeeting.of(store, store.read(record.id)!), current, draft);
+    const timeless = (items: readonly object[]) => items.map((item) => ({ ...item, suggestedAt: undefined }));
+
+    const { before, after } = await preview(saved, low);
+    expect(before.items.filter((item) => item.kind === "speaker-range" && item.speaker === finch)).toHaveLength(3);
+    const terms = (items: typeof before.items) => items.filter((item) => item.kind === "term");
+    expect(terms(before.items)).toMatchObject([{ rules: [MeetingRule.ReadAloud] }]);
+    expect(terms(after.items)).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(untouched);
+    // A threshold that somebody saved plans from the sound that is already read.
+    await cutoffs(0.7, 0.9);
+    const moved = await preview(await configs.read(), saved);
+    expect(timeless(moved.before.items)).toEqual(timeless(after.items));
+    expect(decode).toHaveBeenCalledTimes(2);
+
+    const written = async () => {
+        writeFileSync(file, untouched);
+        await runSuggest({ store, record: store.read(record.id)!, rules: ["speakers", "evidence", "terms"] });
+        return timeless(store.read(record.id)!.items);
+    };
+    expect(await written()).toEqual(timeless(after.items));
+    await cutoffs(0.8, 0.5);
+    expect(await written()).toEqual(timeless(before.items));
+});
+
+test("a threshold preview of a recording that nobody heard says how to hear it, and never hears it", async () => {
+    const { previewSuggestionRuns } = await import("./suggest-run");
+    const { store, record, detect, decode } = await heardMeeting();
+    const saved = await new MeetingsConfigStore().read();
+    const { before, warnings } = await previewSuggestionRuns(OpenedMeeting.of(store, record), saved, saved);
+
+    expect(warnings).toContainEqual(expect.stringMatching(new RegExp(`not heard yet.*meetings finish ${record.id}`)));
+    expect(before.items.some((item) => item.rules.includes(MeetingRule.VoiceEmbedding))).toBe(false);
+    expect(decode).not.toHaveBeenCalled();
+    expect(detect).not.toHaveBeenCalled();
 });
 
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -492,6 +492,15 @@ describe("kept detections", () => {
         });
         expect(answer).toBe(found);
         expect(asked).toEqual(["sherpa"]);
+
+        // A reader that may only look the recording up gets no worker either, and learns why.
+        const spawn = spyOn(Bun, "spawn");
+        const nobody = { find: async () => undefined, keep: async () => undefined };
+        const unheard = await new SherpaDiarizer().detect({ ...request, kept: nobody, heardOnly: true });
+        const spawned = spawn.mock.calls.length;
+        spawn.mockRestore();
+        expect(unheard).toEqual({ kind: "unavailable", reason: "not heard yet" });
+        expect(spawned).toBe(0);
     });
 });
 

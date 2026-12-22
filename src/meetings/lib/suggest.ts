@@ -383,6 +383,8 @@ export interface SuggestInputs {
     sourceLabels?: { readAloudLabel: string; lineLabel: string };
     /** `global.suggest.restatedIdentifiers` (default `skip`). */
     restatedIdentifiers?: "skip" | "mark";
+    /** What the documents propose, already read (`TermSources.documentTerms`). */
+    documentTerms?: readonly NewItem[];
     /** One person under two names (the people directory): a speaker range scores them as one candidate. */
     samePerson?: SamePerson;
     /** The people book's merges: two names one merge joins are one candidate of a line (`onePersonNames`). */

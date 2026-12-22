@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import { readCorrections } from "@genesiscz/utils/meetings/corrections";
 import { collectEcho, readEchoCache } from "@genesiscz/utils/meetings/echo";
 import type { RoomDeviceOffer } from "@genesiscz/utils/meetings/people";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { peopleDirectory } from "@genesiscz/utils/meetings/people-directory";
 import {
     type DecisionActor,
@@ -20,16 +23,19 @@ import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import { collectVoiceFrames } from "@genesiscz/utils/meetings/voice-frame-cache";
-import { readVoiceLibrary, type VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
+import { SharedReads } from "@genesiscz/utils/shared-reads";
 import { mergeDictionaries } from "@genesiscz/utils/transcribe/dictionary";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { untilAborted } from "@genesiscz/utils/until-aborted";
 import { contextEntryText } from "./context-file";
 import { taughtSpellings } from "./dictionary-suggest";
 import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
+import { KeptDetections, NOT_HEARD } from "./engine/diarization/KeptDetections";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
 import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
@@ -42,8 +48,9 @@ import { type HeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
-import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
+import { type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { nameMeetingVoices } from "./engine/words/MeetingVoices";
+import { wordProfiles } from "./engine/words/ProfileCache";
 import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
@@ -62,6 +69,8 @@ import {
     type SuggestRule,
     suggestionChangesEmpty,
 } from "./suggest";
+import { documentTerms } from "./suggest-terms";
+import { withoutThresholds } from "./thresholds";
 import { anchoredMeetingVoices } from "./voice";
 import { microphoneQuestion, VOICE_PASS_HISTORY } from "./voice-readiness";
 import type { WordCheckChoice } from "./word-check";
@@ -403,6 +412,12 @@ async function readSuggestInputs(
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
         onVoices?: PreviewOptions["onVoices"];
         onStep?: (step: EngineStep) => void;
+        /** Never start the detector: a recording that nobody heard yet gives no voices. */
+        heardOnly?: boolean;
+        /** Read the levels and the echo only where they are saved. */
+        savedSoundOnly?: boolean;
+        /** The caller names the voices itself (`nameHeardVoices`), once for each config. */
+        nameLater?: boolean;
     },
     warnings: string[],
     preview: boolean
@@ -428,7 +443,7 @@ async function readSuggestInputs(
         }
     }
 
-    if (preview && options.localRecording && needsSpeakerInputs && options.engine) {
+    if (preview && options.localRecording && !options.savedSoundOnly && needsSpeakerInputs && options.engine) {
         const channel = options.engine.channel;
         await prof.measureAsync("energy.prepare", () => opened.prepareChannels(channel, options.signal));
     }
@@ -454,7 +469,7 @@ async function readSuggestInputs(
                       return collectEcho({ ...input, signal: options.signal });
                   }
                   try {
-                      return options.engine
+                      return options.engine && !options.savedSoundOnly
                           ? await options.engine.channel.preview(input, options.signal)
                           : await readEchoCache(input);
                   } catch (error) {
@@ -627,10 +642,11 @@ async function readSuggestInputs(
                       signal: options.signal,
                       capture: options.capture,
                       measurements: options.measurements,
+                      heardOnly: options.heardOnly,
                   })
               )
             : undefined;
-    if (recording && options.engine) {
+    if (recording && options.engine && !options.nameLater) {
         if (options.engine.observation.screen) {
             const observed =
                 options.meetingContext ??
@@ -651,160 +667,18 @@ async function readSuggestInputs(
             };
         }
         options.onStep?.("match");
-        const enabled = config.global.speakerLabels.voice.enabled;
-        const read =
-            !options.learning && enabled
-                ? RecordingProfiles.read(
-                      store,
-                      record,
-                      options.engine.mode.parts.learn,
-                      voiceGuessSource(config),
-                      (project) => wholeVoicesTeach(config, project)
-                  )
-                : undefined;
-        const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
-        // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.
-        const grouped =
-            options.engine.labelNaming === "group"
-                ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
-                : {};
-        const sound: GroupName[] = [];
-        const withoutAnswers: GroupName[] = [];
-        const settings = profiles
-            ? {
-                  ...config.global.speakerLabels,
-                  voice: { ...config.global.speakerLabels.voice, sampleScope: profiles.support.scope },
-              }
-            : config.global.speakerLabels;
-        const score = await preparePreviewLabels({
-            voiceLibrary: profiles?.voiceLibrary,
-            learningSupport: profiles?.support.model ? profiles.support : undefined,
+        await nameHeardVoices({
             opened,
-            settings,
-            presence,
+            config,
+            engine: options.engine,
+            inputs,
+            recording,
+            preview,
+            warnings,
+            learning: options.learning,
             signal: options.signal,
-            measuredEnergy: share,
-            attributionMode: options.engine.labelPolicy,
-            assignmentMode: options.engine.assignment.labelMode,
-            readVoiceLines: await recording.labelReader(),
-            ...grouped,
-            onGroupNames: (names, alone = []) => {
-                sound.push(...names);
-                withoutAnswers.push(...alone);
-            },
+            onVoices: options.onVoices,
         });
-        inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
-        inputs.hearings = recording.report.hearings;
-        inputs.energyHearings = recording.report.energyHearings;
-        if (inputs.hearings.length) {
-            options.onVoices?.(
-                longVoicesOf({
-                    voices: recording.voiceGroups().voices.values(),
-                    hearings: inputs.hearings,
-                    transcript: meeting.transcript,
-                })
-            );
-        }
-
-        const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
-        inputs.microphoneGroups =
-            selfName === undefined
-                ? undefined
-                : microphoneGroups({
-                      record,
-                      groups: recording.voiceGroups().voices.values(),
-                      selfName,
-                      view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
-                  });
-        let whole: VoiceNames | undefined;
-        const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
-        if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
-            // A preview changes nothing and spends nothing, so it never asks a model.
-            const witness = preview ? "rules" : words;
-            const named = await prof.measureAsync("speakers.words-witness", () =>
-                nameMeetingVoices({
-                    witness,
-                    opened,
-                    meeting,
-                    config,
-                    groups: grouped.groups,
-                    sound,
-                    withoutAnswers,
-                    microphone:
-                        selfName !== undefined && inputs.microphoneGroups
-                            ? microphoneVoices({
-                                  record,
-                                  hearings: inputs.hearings ?? [],
-                                  groups: inputs.microphoneGroups,
-                                  transcript: inputs.measuredLines ?? [],
-                                  selfName,
-                                  merges: opened.peopleMerges,
-                              })
-                            : undefined,
-                    measured: inputs.measuredLines ?? [],
-                    calls: inputs.localSpeech ?? [],
-                    selfName: evidence?.selfName,
-                    library: () =>
-                        options.learning
-                            ? undefined
-                            : RecordingProfiles.everybody(
-                                  store,
-                                  record,
-                                  options.engine!.mode.parts.learn,
-                                  voiceGuessSource(config)
-                              )?.voiceLibrary(),
-                    signal: options.signal,
-                })
-            );
-            whole = named.names;
-            inputs.voiceNames = whole;
-            inputs.voiceSearch = named.search;
-            inputs.wordsWitness = { witness, calls: named.calls };
-            inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
-            warnings.push(...named.notes);
-        }
-        const cuts = recording.channelCuts();
-        if (cuts.size > 0) {
-            const heard = new Map(sound.map((name) => [name.group, name]));
-            const cut = channelCutLabels({
-                labels: inputs.labels,
-                cuts,
-                seats: record.seats,
-                undone: undoneCuts(record.items),
-                textOf: (index) => meeting.transcript[index]?.text ?? "",
-                nameOf: (group) => {
-                    const voice = whole?.voices.get(group);
-                    if (voice) {
-                        const { person, confidence, agreement } = voice.name;
-                        const sure = agreement === "agreed" || soundIsSure(voice);
-                        return person === undefined ? undefined : { person, confidence, band: sure ? "sure" : "check" };
-                    }
-
-                    const name = heard.get(group);
-                    return name?.person && name.outcome !== "unknown"
-                        ? { person: name.person, confidence: name.confidence, band: groupBand(name) }
-                        : undefined;
-                },
-            });
-            inputs.labels = cut.labels;
-            log.debug({ meeting: record.id, found: cuts.size, refused: cut.refused }, "lines cut between the channels");
-        }
-
-        inputs.channelAlternatives = recording.alternatives;
-        recording.report.profiles = {
-            policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
-            eligible: profiles?.view.library.samples.length ?? 0,
-            excluded: profiles?.excluded.length ?? 0,
-            excludedBy: profiles?.exclusions,
-            ...(read?.guess ? { guess: { eligible: read.guess.eligible, excludedBy: read.guess.exclusions } } : {}),
-            cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
-            voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
-        };
-        inputs.unheard = recording.report.unheard;
-        for (const reason of new Set(recording.report.unavailable)) {
-            log.debug({ meeting: record.id, reason }, "the voices of a recording were not compared");
-            warnings.push(notCompared(reason));
-        }
     }
     if (terms) {
         warnings.push(...prof.measure("terms.context-warnings", () => contextWarnings(collected)));
@@ -818,7 +692,199 @@ async function readSuggestInputs(
 
         inputs.wordCheck = check.check;
     }
-    return { inputs, features, recording: recording?.report };
+    return { inputs, features, recording };
+}
+
+type VoiceLineReader = Awaited<ReturnType<RecordingInputs["labelReader"]>>;
+
+function lazy<T>(read: () => T): () => T {
+    let held: { value: T } | undefined;
+    return () => {
+        held ??= { value: read() };
+        return held.value;
+    };
+}
+
+/** The saved voices a recording is compared with. One reading serves every pass over the same inputs. */
+function voiceTiers(opened: OpenedMeeting, engine: MeetingEngine, config: MeetingsConfig) {
+    const { store, record } = opened;
+    const { learn } = engine.mode.parts;
+    const source = voiceGuessSource(config);
+    return {
+        own: lazy(() =>
+            RecordingProfiles.read(store, record, learn, source, (project) => wholeVoicesTeach(config, project))
+        ),
+        everybody: lazy(() => RecordingProfiles.everybody(store, record, learn, source)),
+        library: lazy(() => readVoiceLibrary()),
+        profiles: lazy(() => wordProfiles({ store, record })),
+    };
+}
+
+/**
+ * Names the voices of a measured recording under `config` and writes the labels and what they rest on into `inputs`.
+ * It reads no sound: `readVoiceLines` brings the vectors of the lines.
+ */
+async function nameHeardVoices(options: {
+    opened: OpenedMeeting;
+    config: MeetingsConfig;
+    engine: MeetingEngine;
+    inputs: SuggestInputs;
+    recording: RecordingInputs;
+    preview: boolean;
+    warnings: string[];
+    readVoiceLines?: VoiceLineReader;
+    tiers?: ReturnType<typeof voiceTiers>;
+    learning?: ComparisonInputs["learning"];
+    signal?: AbortSignal;
+    onVoices?: PreviewOptions["onVoices"];
+}) {
+    const { opened, config, engine, inputs, recording, preview, warnings } = options;
+    const { meeting, evidence } = inputs;
+    const { record } = opened;
+    const tiers = options.tiers ?? voiceTiers(opened, engine, config);
+    const enabled = config.global.speakerLabels.voice.enabled;
+    const read = !options.learning && enabled ? tiers.own() : undefined;
+    const profiles = options.learning ? await engine.knowledge(options.learning) : read;
+    // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.
+    const grouped =
+        engine.labelNaming === "group"
+            ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
+            : {};
+    const sound: GroupName[] = [];
+    const withoutAnswers: GroupName[] = [];
+    const settings = profiles
+        ? {
+              ...config.global.speakerLabels,
+              voice: { ...config.global.speakerLabels.voice, sampleScope: profiles.support.scope },
+          }
+        : config.global.speakerLabels;
+    const score = await preparePreviewLabels({
+        voiceLibrary: profiles?.voiceLibrary,
+        learningSupport: profiles?.support.model ? profiles.support : undefined,
+        opened,
+        settings,
+        presence: inputs.presence,
+        signal: options.signal,
+        measuredEnergy: inputs.energyMicShare,
+        attributionMode: engine.labelPolicy,
+        assignmentMode: engine.assignment.labelMode,
+        readVoiceLines: options.readVoiceLines ?? (await recording.labelReader()),
+        ...grouped,
+        onGroupNames: (names, alone = []) => {
+            sound.push(...names);
+            withoutAnswers.push(...alone);
+        },
+    });
+    inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
+    inputs.hearings = recording.report.hearings;
+    inputs.energyHearings = recording.report.energyHearings;
+    if (inputs.hearings.length) {
+        options.onVoices?.(
+            longVoicesOf({
+                voices: recording.voiceGroups().voices.values(),
+                hearings: inputs.hearings,
+                transcript: meeting.transcript,
+            })
+        );
+    }
+
+    const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
+    inputs.microphoneGroups =
+        selfName === undefined
+            ? undefined
+            : microphoneGroups({
+                  record,
+                  groups: recording.voiceGroups().voices.values(),
+                  selfName,
+                  view: options.learning ? profiles?.view : enabled ? tiers.library() : undefined,
+              });
+    let whole: VoiceNames | undefined;
+    const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
+    if (engine.wholeVoices && grouped.groups && enabled && words !== "off") {
+        // A preview changes nothing and spends nothing, so it never asks a model.
+        const witness = preview ? "rules" : words;
+        const named = await prof.measureAsync("speakers.words-witness", () =>
+            nameMeetingVoices({
+                witness,
+                opened,
+                meeting,
+                config,
+                groups: grouped.groups,
+                sound,
+                withoutAnswers,
+                microphone:
+                    selfName !== undefined && inputs.microphoneGroups
+                        ? microphoneVoices({
+                              record,
+                              hearings: inputs.hearings ?? [],
+                              groups: inputs.microphoneGroups,
+                              transcript: inputs.measuredLines ?? [],
+                              selfName,
+                              merges: opened.peopleMerges,
+                          })
+                        : undefined,
+                measured: inputs.measuredLines ?? [],
+                calls: inputs.localSpeech ?? [],
+                selfName: evidence?.selfName,
+                library: () => (options.learning ? undefined : tiers.everybody()?.voiceLibrary()),
+                profiles: tiers.profiles,
+                signal: options.signal,
+            })
+        );
+        whole = named.names;
+        inputs.voiceNames = whole;
+        inputs.voiceSearch = named.search;
+        inputs.wordsWitness = { witness, calls: named.calls };
+        inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
+        warnings.push(...named.notes);
+    }
+    const cuts = recording.channelCuts();
+    if (cuts.size > 0) {
+        const heard = new Map(sound.map((name) => [name.group, name]));
+        const cut = channelCutLabels({
+            labels: inputs.labels,
+            cuts,
+            seats: record.seats,
+            undone: undoneCuts(record.items),
+            textOf: (index) => meeting.transcript[index]?.text ?? "",
+            nameOf: (group) => {
+                const voice = whole?.voices.get(group);
+                if (voice) {
+                    const { person, confidence, agreement } = voice.name;
+                    const sure = agreement === "agreed" || soundIsSure(voice);
+                    return person === undefined ? undefined : { person, confidence, band: sure ? "sure" : "check" };
+                }
+
+                const name = heard.get(group);
+                return name?.person && name.outcome !== "unknown"
+                    ? { person: name.person, confidence: name.confidence, band: groupBand(name) }
+                    : undefined;
+            },
+        });
+        inputs.labels = cut.labels;
+        log.debug({ meeting: record.id, found: cuts.size, refused: cut.refused }, "lines cut between the channels");
+    }
+
+    inputs.channelAlternatives = recording.alternatives;
+    recording.report.profiles = {
+        policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
+        eligible: profiles?.view.library.samples.length ?? 0,
+        excluded: profiles?.excluded.length ?? 0,
+        excludedBy: profiles?.exclusions,
+        ...(read?.guess ? { guess: { eligible: read.guess.eligible, excludedBy: read.guess.exclusions } } : {}),
+        cleanWindows: inputs.hearings.filter((row) => row.cleanWindow).length,
+        voiceLabels: inputs.labels.filter((row) => row.labeler === "voice").length,
+    };
+    inputs.unheard = recording.report.unheard;
+    for (const reason of new Set(recording.report.unavailable)) {
+        // Only a preview meets this one, and it names the command that hears the recording.
+        if (reason.endsWith(NOT_HEARD)) {
+            continue;
+        }
+
+        log.debug({ meeting: record.id, reason }, "the voices of a recording were not compared");
+        warnings.push(notCompared(reason));
+    }
 }
 
 /** Recompute pending automatic findings. Keep every decision, manual item and target of a retained question. */
@@ -840,14 +906,84 @@ function previewSeed(record: MeetingRecord): MeetingRecord {
     return seed;
 }
 
-export async function previewSuggestionRuns(
+/** The meetings whose inputs a threshold preview keeps in memory, and for how long after the last change. */
+const PREVIEW_MEETINGS = 5;
+const PREVIEW_IDLE_MS = 10 * 60_000;
+
+interface PreviewRun {
+    /** The meeting as this plan leaves it. */
+    record: MeetingRecord;
+    warnings: string[];
+}
+
+/** What one preview session read of a meeting. Every threshold plans from it, and none reads the sound again. */
+interface PreviewSession {
+    /** The plan under the saved config, kept until that config changes. */
+    saved(config: MeetingsConfig, signal?: AbortSignal): Promise<PreviewRun>;
+    /** The plan under a config that somebody tries. */
+    draft(config: MeetingsConfig, signal?: AbortSignal): Promise<PreviewRun>;
+    readonly transcript: TranscriptEntry[];
+    readonly retainedIds: ReadonlySet<string>;
+    readonly warnings: readonly string[];
+    dispose(): void;
+}
+
+const previews = new SharedReads<PreviewSession>({
+    limit: PREVIEW_MEETINGS,
+    idleMs: PREVIEW_IDLE_MS,
+    dispose: (session) => session.dispose(),
+});
+
+/** Everything a session rests on except the values of the thresholds, so that a saved threshold reads nothing again. */
+function previewKey(opened: OpenedMeeting, config: MeetingsConfig, engine: MeetingEngine): string {
+    const { store, record } = opened;
+    return sha256Json([
+        engine.mode,
+        withoutThresholds(config),
+        record,
+        captureSuggestionRevision({ store, record, settings: false, profileHistory: engine.requiresProfileHistory })
+            .digest,
+        fileIdentity(KeptDetections.of(store.folder(record.id)).file),
+        fileIdentity(new PeopleBook({ storage: store.storage }).path),
+    ]);
+}
+
+/**
+ * The vectors of the lines, read once. The rest of a line (who may have said it) belongs to the pass that asks. A line
+ * that is not in `heard` goes to `read`, which answers without sound that it has no vector.
+ */
+async function rememberVoiceLines(
+    read: VoiceLineReader,
+    heard: Parameters<VoiceLineReader>[0]["lines"],
+    model: string
+): Promise<VoiceLineReader> {
+    const keyOf = (line: (typeof heard)[number]) => [line.index, line.seat, line.fromSec, line.toSec].join(" ");
+    const known = new Map(
+        (await read({ lines: heard, attended: [], project: undefined }, model)).map((row) => [
+            [row.index, row.seat, row.fromSec, row.toSec].join(" "),
+            row,
+        ])
+    );
+    return async (context, asked) => {
+        const missing = context.lines.filter((line) => asked !== model || !known.has(keyOf(line)));
+        const rows = new Map(
+            missing.length ? (await read({ ...context, lines: missing }, asked)).map((row) => [row.index, row]) : []
+        );
+        return context.lines.flatMap((line) => {
+            const row = rows.get(line.index) ?? known.get(keyOf(line));
+            return row ? [{ ...row, ...line, track: row.track }] : [];
+        });
+    };
+}
+
+async function openPreview(
     opened: OpenedMeeting,
-    current: MeetingsConfig,
-    draft: MeetingsConfig,
-    signal?: AbortSignal
-) {
-    signal?.throwIfAborted();
-    const record = opened.record;
+    config: MeetingsConfig,
+    engine: MeetingEngine,
+    signal: AbortSignal
+): Promise<PreviewSession> {
+    using _open = prof.section("preview.open");
+    const { store, record } = opened;
     const seed = previewSeed(record);
     const warnings: string[] = [];
     if (!record.platform || !record.attendance || !record.evidence?.channels) {
@@ -856,100 +992,211 @@ export async function previewSuggestionRuns(
         );
     }
 
-    const saved = resolveMode({ command: "suggest", record, config: current });
-    if (saved.mode !== "legacy") {
-        warnings.push(
-            `Preview plans with the legacy mode. This meeting runs ${describeMode(saved)}, so a real run can differ.`
-        );
+    if (!engine.needsRecording) {
+        engine.requireInputs({});
     }
 
-    const { inputs, features } = await readSuggestInputs(
+    const { inputs, features, recording } = await readSuggestInputs(
         opened,
         seed,
-        current,
-        { rules: ["speakers", "evidence", "terms"] },
+        config,
+        {
+            rules: ["speakers", "evidence", "terms"],
+            engine,
+            localRecording: engine.needsRecording,
+            heardOnly: true,
+            savedSoundOnly: engine.needsRecording && !KeptDetections.of(store.folder(record.id)).exists(),
+            nameLater: true,
+            signal,
+        },
         warnings,
         true
     );
-    try {
-        const run = (config: MeetingsConfig, labels: typeof inputs.labels, presence: typeof inputs.presence) => {
-            signal?.throwIfAborted();
-            const copy = structuredClone(seed);
-            const changes = configuredPlan(
-                {
-                    ...inputs,
-                    record: copy,
-                    presence,
-                    measuredLines:
-                        presence !== inputs.presence
-                            ? lineEvidence(
-                                  inputs.meeting.transcript,
-                                  inputs.evidence ?? { segments: [], speaking: [] },
-                                  presence,
-                                  inputs.energyMicShare
-                              )
-                            : inputs.measuredLines,
-                    labels,
-                    dictionary: resolveDictionary(config, { project: record.project, meeting: record.dictionary }),
-                    leaveSilenceMinutes: config.global.suggest.leaveSilenceMinutes,
-                },
-                config,
-                features
-            );
-            applySuggestionChanges(copy, changes);
-            return copy;
-        };
-        signal?.throwIfAborted();
-        // Both sides of one preview see the same enrollment, including a recalculated attendance pass.
-        let library: VoiceLibrarySnapshot | undefined;
-        const voiceLibrary = () => (library ??= readVoiceLibrary());
-        const scoreLabels = await preparePreviewLabels({
-            opened,
-            settings: current.global.speakerLabels,
-            presence: inputs.presence,
-            signal,
-            measuredEnergy: inputs.energyMicShare,
-            voiceLibrary,
-        });
-        const labels = await scoreLabels(current.global.speakerLabels.voice, current.global.suggest.applyAbove);
-        const before = run(current, labels, inputs.presence);
-        const staysChanged = draft.global.suggest.leaveSilenceMinutes !== current.global.suggest.leaveSilenceMinutes;
-        const next = staysChanged ? OpenedMeeting.of(opened.store, record, await opened.linked(), draft) : opened;
-        const presence = staysChanged ? await next.presence() : inputs.presence;
-        let afterLabels = labels;
-        if (staysChanged) {
-            const score = await preparePreviewLabels({
-                opened: next,
-                settings: draft.global.speakerLabels,
-                presence,
-                signal,
-                measuredEnergy: inputs.energyMicShare,
-                voiceLibrary,
-            });
-            afterLabels = await score(draft.global.speakerLabels.voice, draft.global.suggest.applyAbove);
-        } else if (
-            current.global.suggest.applyAbove !== draft.global.suggest.applyAbove ||
-            !Bun.deepEquals(current.global.speakerLabels.voice, draft.global.speakerLabels.voice)
-        ) {
-            afterLabels = await scoreLabels(draft.global.speakerLabels.voice, draft.global.suggest.applyAbove);
-        }
-        return {
-            before,
-            after: run(draft, afterLabels, presence),
-            retainedIds: new Set(seed.items.map((item) => item.id)),
-            transcript: inputs.meeting.transcript,
-            warnings,
-        };
-    } finally {
-        inputs.wordCheck?.dispose();
+    if (recording?.report.unheard.some(({ reason }) => reason === NOT_HEARD)) {
+        warnings.push(
+            `The voices of this recording are not heard yet for the people it has now, so the preview names nobody by the sound. To hear it once: ${toolCommand("meetings", "finish", record.id)}`
+        );
     }
+
+    inputs.documentTerms = documentTerms(inputs);
+    const readMinutes = config.global.suggest.leaveSilenceMinutes;
+    const tiers = voiceTiers(opened, engine, config);
+    /** The meeting as it reads with other minutes of silence before a leave. */
+    const readingFor = async (draft: MeetingsConfig) => {
+        if (draft.global.suggest.leaveSilenceMinutes === readMinutes) {
+            return { reader: opened, presence: inputs.presence, measuredLines: inputs.measuredLines };
+        }
+
+        const reader = opened.withConfig(draft);
+        const presence = await reader.presence();
+        const measuredLines = lineEvidence(
+            inputs.meeting.transcript,
+            inputs.evidence ?? { segments: [], speaking: [] },
+            presence,
+            inputs.energyMicShare
+        );
+        return { reader, presence, measuredLines };
+    };
+    let readVoiceLines: VoiceLineReader | undefined;
+    const nameVoices = async (draft: MeetingsConfig, stop?: AbortSignal) => {
+        using _name = prof.section("preview.name");
+        const { reader, presence, measuredLines } = await readingFor(draft);
+        const named: SuggestInputs = { ...inputs, presence, measuredLines };
+        const notes: string[] = [];
+
+        if (recording) {
+            await nameHeardVoices({
+                opened: reader,
+                config: draft,
+                engine,
+                inputs: named,
+                recording,
+                preview: true,
+                warnings: notes,
+                readVoiceLines,
+                tiers,
+                signal: stop,
+            });
+        } else {
+            const { speakerLabels, suggest } = draft.global;
+            const score = await preparePreviewLabels({
+                opened: reader,
+                settings: speakerLabels,
+                presence,
+                signal: stop,
+                measuredEnergy: inputs.energyMicShare,
+                attributionMode: engine.labelPolicy,
+                assignmentMode: engine.assignment.labelMode,
+                voiceLibrary: tiers.library,
+            });
+            named.labels = await score(speakerLabels.voice, suggest.applyAbove);
+        }
+
+        return { inputs: named, warnings: notes };
+    };
+
+    try {
+        if (recording) {
+            if (config.global.speakerLabels.voice.enabled) {
+                const { library } = tiers.own()?.voiceLibrary() ?? tiers.library();
+                readVoiceLines = await rememberVoiceLines(
+                    await recording.labelReader(),
+                    recording.report.hearings.map(({ index, fromSec, toSec, side }) => ({
+                        index,
+                        fromSec,
+                        toSec,
+                        seat: side,
+                    })),
+                    library.model
+                );
+            }
+
+            recording.releaseSound();
+        }
+
+        signal.throwIfAborted();
+    } catch (error) {
+        inputs.wordCheck?.dispose();
+        throw error;
+    }
+
+    const plan = (draft: MeetingsConfig, named: SuggestInputs) => {
+        using _plan = prof.section("preview.plan");
+        const copy = structuredClone(seed);
+        const changes = configuredPlan(
+            {
+                ...named,
+                record: copy,
+                dictionary: resolveDictionary(draft, { project: record.project, meeting: record.dictionary }),
+                leaveSilenceMinutes: draft.global.suggest.leaveSilenceMinutes,
+            },
+            draft,
+            features,
+            engine
+        );
+        applySuggestionChanges(copy, changes);
+        return copy;
+    };
+    const namingKey = ({ global: { speakerLabels, suggest } }: MeetingsConfig) =>
+        sha256Json([speakerLabels.voice, suggest.applyAbove, suggest.leaveSilenceMinutes]);
+    // One side of every comparison is the saved config, so its names and its plan stay while the draft moves.
+    let saved:
+        | { key: string; naming: string; named: ReturnType<typeof nameVoices>; run: Promise<PreviewRun> }
+        | undefined;
+    return {
+        saved(current, stop) {
+            const key = sha256Json(current);
+            if (saved?.key !== key) {
+                const named = nameVoices(current);
+                const run = named.then(({ inputs: ready, warnings: notes }) => ({
+                    record: plan(current, ready),
+                    warnings: notes,
+                }));
+                const next = { key, naming: namingKey(current), named, run };
+                saved = next;
+                run.catch(() => {
+                    if (saved === next) {
+                        saved = undefined;
+                    }
+                });
+            }
+
+            return untilAborted(saved.run, stop);
+        },
+        async draft(draft, stop) {
+            const same = saved?.naming === namingKey(draft) ? saved.named : undefined;
+            const named = await (same ? untilAborted(same, stop) : nameVoices(draft, stop));
+            stop?.throwIfAborted();
+            return { record: plan(draft, named.inputs), warnings: named.warnings };
+        },
+        transcript: inputs.meeting.transcript,
+        retainedIds: new Set(seed.items.map((item) => item.id)),
+        warnings,
+        dispose: () => inputs.wordCheck?.dispose(),
+    };
+}
+
+/**
+ * The plan of a meeting under the saved config and under a draft, in the mode its finish runs. The first call reads the
+ * inputs of the meeting; the calls after it plan from them. It never starts the detector and never asks a model.
+ */
+export async function previewSuggestionRuns(
+    opened: OpenedMeeting,
+    current: MeetingsConfig,
+    draft: MeetingsConfig,
+    signal?: AbortSignal
+) {
+    const { store, record } = opened;
+    const engine = MeetingEngine.named(resolveMode({ command: "finish", record, config: current }).mode);
+    // Reading the source refreshes the meeting's copy of it, and the key holds the identity of that copy.
+    await Promise.all([opened.meeting(), opened.sourceEvidence()]);
+    signal?.throwIfAborted();
+    return previews.use(
+        {
+            id: store.folder(record.id),
+            key: previewKey(opened, current, engine),
+            load: (stop) => openPreview(opened, current, engine, stop),
+            signal,
+        },
+        async (session) => {
+            const before = await session.saved(current, signal);
+            const after = await session.draft(draft, signal);
+            return {
+                before: before.record,
+                after: after.record,
+                retainedIds: session.retainedIds,
+                transcript: session.transcript,
+                warnings: [...new Set([...session.warnings, ...before.warnings, ...after.warnings])],
+            };
+        }
+    );
 }
 
 function configuredPlan(
     inputs: SuggestInputs,
     config: MeetingsConfig,
-    features?: LineVoice[],
-    engine = MeetingEngine.named("legacy")
+    features: LineVoice[] | undefined,
+    engine: MeetingEngine
 ) {
     return prof.measure("suggestItems", () =>
         engine.plan({
@@ -1056,7 +1303,11 @@ async function previewWithInputs({
     const config = await opened.config();
     const warnings: string[] = [];
     const route = resources.turns ? await engine.resolveRoute(resources.turns, options.signal) : undefined;
-    const { inputs, features, recording } = await readSuggestInputs(
+    const {
+        inputs,
+        features,
+        recording: measured,
+    } = await readSuggestInputs(
         opened,
         options.record,
         config,
@@ -1071,6 +1322,7 @@ async function previewWithInputs({
         warnings,
         true
     );
+    const recording = measured?.report;
     try {
         options.signal?.throwIfAborted();
         if (trial && localRecording && (!recording?.tracks.length || recording.unavailable.length)) {

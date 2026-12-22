@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -17,6 +18,9 @@ const { log } = logger.scoped("meetings-kept-detections");
 
 /** In a meeting's folder: anonymous turns and voice vectors, beside the vectors of its lines (`voice-lines.json`). */
 export const KEPT_DETECTIONS_FILE = "voice-turns.json";
+
+/** The answer of a detector that may only look a recording up (`TurnRequest.heardOnly`) and does not find it. */
+export const NOT_HEARD = "not heard yet";
 
 /** Two channels of a few recordings under a few seat plans. The oldest goes first. */
 const MAX_ROWS = 32;
@@ -75,12 +79,16 @@ function runtimeVersions(): string[] | undefined {
  */
 export class KeptDetections implements DetectionMemory {
     constructor(
-        private readonly file: string,
+        readonly file: string,
         private readonly versions: () => string[] | undefined = runtimeVersions
     ) {}
 
     static of(meetingFolder: string): KeptDetections {
         return new KeptDetections(join(meetingFolder, "evidence", KEPT_DETECTIONS_FILE));
+    }
+
+    exists(): boolean {
+        return existsSync(this.file);
     }
 
     async find(key: DetectionKey): Promise<Detection | undefined> {
