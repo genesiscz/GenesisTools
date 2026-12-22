@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/utils/http/checked-response";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
@@ -10,7 +10,7 @@ import { redactUrlQueries } from "@genesiscz/utils/video/process";
 import { fetchKickText, kickTimeSchema, listKickVods, parseKickTarget, retryAfterMs, siteOffset } from "../kick/api";
 import { fitVodStart, kickProvider, placeBySpan } from "../kick/provider";
 import { listTwitchVods, parseTwitchTarget } from "../twitch/api";
-import { unresolvedLine } from "./command";
+import { rowsFromFiles, unresolvedLine } from "./command";
 import { clipFileName, downloadClip } from "./download";
 import { requireProviderMediaUrl, requireRemoteHttpsUrl, validateProviderPlaylist, writeThenPublish } from "./files";
 import { type FetchText, readVodPlayback, spanOf, variantName } from "./hls";
@@ -343,6 +343,26 @@ describe("Twitch clip placement", () => {
             expect(placed.sources.get("ClipOne")?.startAt).toBe("2026-01-01T00:00:10.000Z");
         } finally {
             fake.mockRestore();
+        }
+    });
+});
+
+describe("rowsFromFiles", () => {
+    it("reads a clip saved in two qualities from the site once", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "clips-backfill-"));
+        const provider = CLIP_PROVIDERS.twitch;
+        const read = spyOn(provider, "fetchClip").mockResolvedValue({ ...kickClip(), provider: "twitch" });
+        try {
+            writeFileSync(join(dir, "a-tw_SomeSlug.mp4"), "best");
+            writeFileSync(join(dir, "a-720p-tw_SomeSlug.mp4"), "lower");
+
+            const rows = await rowsFromFiles({ provider, dir, jobs: 2, signal: new AbortController().signal });
+
+            expect(rows.map((row) => basename(row.output))).toEqual(["a-720p-tw_SomeSlug.mp4", "a-tw_SomeSlug.mp4"]);
+            expect(read).toHaveBeenCalledTimes(1);
+        } finally {
+            read.mockRestore();
+            rmSync(dir, { recursive: true, force: true });
         }
     });
 });
