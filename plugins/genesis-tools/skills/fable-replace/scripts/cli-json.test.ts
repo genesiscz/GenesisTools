@@ -207,6 +207,27 @@ describe("--edits - --json", () => {
         expect(reportOf(alone).files[0].ops[0]).toMatchObject({ status: "MISS", found: 1 });
     });
 
+    test("an input that cannot be saved for the next call is a warning in the report", async () => {
+        put("blocked/scratch", "a file where the scratch root should be a folder");
+        const root = env.FABLE_REPLACE_SCRATCH_ROOT;
+        env.FABLE_REPLACE_SCRATCH_ROOT = path.join(base, "blocked", "scratch");
+
+        try {
+            const child = await cli(["--edits", "-", "--json", "--cwd", base], { cwd: base, stdin: "not json" });
+
+            expect(reportOf(child).warnings?.join("\n")).toContain("could not save the input for the next call");
+        } finally {
+            env.FABLE_REPLACE_SCRATCH_ROOT = root;
+        }
+    });
+
+    test("--diff -h asks for help, not for a diff level named -h", async () => {
+        const child = await cli(["--diff", "-h"], { cwd: base });
+
+        expect(child.status).toBe(0);
+        expect(child.stdout).toContain("--prune");
+    });
+
     test("a refusal (input that is not JSON) is a report with exit 2, and nothing else is printed", async () => {
         const child = await cli(["--edits", "-", "--json", "--cwd", path.join(base, "edits")], {
             cwd: base,
