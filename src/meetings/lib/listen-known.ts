@@ -6,6 +6,7 @@ import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcr
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { DecisionAction, JournalEntry } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
+import { contradictionOf } from "./engine/review/contradiction";
 import { type DecidedLine, itemLines, personKey } from "./listen-answers";
 import { NONE_OF_THESE, type QuestionItem } from "./questions";
 
@@ -247,6 +248,11 @@ export class KnownSpeakerAnswers {
         record: MeetingRecord,
         question: QuestionItem
     ): Promise<{ name: string; origin: KnownAnswer } | undefined> {
+        // The question doubts the known answer itself.
+        if (contradictionOf(question)) {
+            return undefined;
+        }
+
         const lines = await this.transcript(record);
         const target = lines?.targets(record, question);
         if (!target?.length) {

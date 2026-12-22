@@ -41,6 +41,7 @@ import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { UnheardSound } from "./engine/input/RecordingInputs";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
+import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
@@ -864,6 +865,21 @@ function buildSuggestions(
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
     }
+    // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
+    const contradictions =
+        options.hearings?.length && options.rules.some((rule) => rule !== "terms")
+            ? {
+                  record,
+                  transcript: options.meeting.transcript,
+                  hearings: options.hearings,
+                  voices: options.voiceNames,
+                  merges: options.peopleMerges ?? [],
+              }
+            : undefined;
+    if (contradictions) {
+        refreshContradictions(taken, contradictions);
+    }
+
     // A previous presentation hint must not survive a missing recording or a different review policy.
     if (options.rules.includes("evidence")) {
         for (const item of taken) {
@@ -943,7 +959,13 @@ function buildSuggestions(
     const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
     // A question about a whole voice decides the most lines, so it takes its place in the budget first.
     const wholeVoices = wholeVoiceQuestions(taken, context).filter((question) => proposals.ask(question));
-    const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length);
+    const contradicted = contradictions
+        ? contradictedAnswers(taken, contradictions).filter((question) => proposals.ask(question))
+        : [];
+    const budget = Math.max(
+        0,
+        (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length - contradicted.length
+    );
     const review = policy.schedule({
         voiceQuestions,
         candidates,

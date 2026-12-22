@@ -18,6 +18,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { contradictionOf, settleContradiction } from "./engine/review/contradiction";
 import { parsePersonAnswer, personPresent, recordPeople, sentenceSegments } from "./listen-answers";
 import {
     heardKey,
@@ -383,6 +384,11 @@ export function splitQuestion(
         throw new Error(`${record.id} has no question ${id}`);
     }
 
+    // Its lines are spread over the meeting and keep their name until one person is named.
+    if (contradictionOf(question)) {
+        return [];
+    }
+
     const addressed = linesOf(options.transcript);
     const lastTimed = options.transcript.findLastIndex((entry) => entry.startSec !== undefined);
     const ranges = record.items.filter(
@@ -652,6 +658,13 @@ export function answerQuestion(
     const none = answer.toLowerCase() === NONE_OF_THESE;
     const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
 
+    const contradiction = contradictionOf(question);
+    if (contradiction && (none || (voices?.length ?? 0) > 1)) {
+        throw new AnswerWithoutLineError(
+            `${questionLabel(record, id)} asks who speaks on lines that have a name: answer it with one person, or skip it to keep ${nameOf(contradiction.answer)}`
+        );
+    }
+
     if (turn && voices && voices.length > 1) {
         throw new AnswerWithoutLineError(
             `${questionLabel(record, id)} plays one voice of a split line: answer it with one person`
@@ -675,6 +688,11 @@ export function answerQuestion(
 
     // A target struck from the answer leaves the question: it stays as it was, for its own decision.
     detachTargets({ question, except: options.except });
+
+    if (contradiction) {
+        settleContradiction({ record, question, contradiction, answer, now: options.now, name: nameOf });
+        return [];
+    }
 
     const ledger: Correction[] = [];
 

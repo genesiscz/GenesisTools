@@ -37,6 +37,7 @@ import { clipPlayer, cutClip, playClip } from "../lib/audio";
 import { MeetingComments } from "../lib/comments";
 import type { JournalEntry } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
+import { contradictionOf } from "../lib/engine/review/contradiction";
 import type { Finding } from "../lib/findings";
 import { personKey, personPresent, typedChoice } from "../lib/listen-answers";
 import {
@@ -239,15 +240,19 @@ function choiceRows(options: {
             kind: "action",
             glyph: "⏯",
         },
-        {
-            value: NONE_OF_THESE,
-            label: "None of these",
-            hint: "rejects the items it decides",
-            kind: "action",
-            glyph: "⊘",
-            paint: pc.red,
-        },
-        ...(question.about === "speaker"
+        ...(contradictionOf(question)
+            ? []
+            : [
+                  {
+                      value: NONE_OF_THESE,
+                      label: "None of these",
+                      hint: "rejects the items it decides",
+                      kind: "action" as const,
+                      glyph: "⊘",
+                      paint: pc.red,
+                  },
+              ]),
+        ...(question.about === "speaker" && !contradictionOf(question)
             ? [
                   {
                       value: SPLIT,

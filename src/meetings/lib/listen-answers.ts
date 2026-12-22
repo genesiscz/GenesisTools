@@ -3,6 +3,7 @@ import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
+import { contradictionOf } from "./engine/review/contradiction";
 import { storedPresentAt } from "./person-stays";
 
 export interface DecidedLine {
@@ -110,9 +111,13 @@ export function decidedLines(options: {
     transcript: TranscriptLines;
 }): DecidedLine[] {
     const { record, question, transcript } = options;
+    // A long range can hold other lines too: only the listed ones change.
+    const listed = contradictionOf(question) && new Set(contradictionOf(question)?.lines.map((line) => line.index));
     const targets = record.items.filter((item) => question.decides.includes(item.id));
     const lines = (targets.length ? targets : [question]).flatMap((item) => itemLines(item, transcript));
-    return [...new Map(lines.map((line) => [line.index, line])).values()].sort((a, b) => a.index - b.index);
+    return [...new Map(lines.map((line) => [line.index, line])).values()]
+        .filter((line) => !listed || listed.has(line.index))
+        .sort((a, b) => a.index - b.index);
 }
 
 export function personKey(text: string): string {

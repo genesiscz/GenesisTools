@@ -23,6 +23,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
+import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
 import {
     type DecisionActor,
     isPersonActor,
@@ -52,6 +53,7 @@ import * as atomicFile from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, subscribeAnswers } from "./answer-log";
@@ -68,7 +70,9 @@ import {
     JOURNAL_FILE,
     journalEntrySchema,
 } from "./decision-journal";
-import { parsePersonAnswer, personKey, personPresent } from "./listen-answers";
+import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
+import { decidedLines, parsePersonAnswer, personKey, personPresent } from "./listen-answers";
+import { KnownSpeakerAnswers } from "./listen-known";
 import {
     addQualityQuestions,
     clipProgress,
@@ -82,6 +86,7 @@ import { meetingFieldsChange } from "./meeting-fields";
 import { planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { personStays, presenceOf, rosterPresence, stayLeaveSource } from "./person-stays";
+import type { QuestionItem } from "./questions";
 import { rejectFilterIds } from "./reject-filter";
 import {
     adoptionAction,
@@ -733,6 +738,113 @@ describe("speaker answers and their project voice prints", () => {
             fx.restore();
         }
     });
+
+    test.each([
+        { lines: [0], samples: [["Alice Example", 5]], names: ["Bob Example", "Alice Example"] },
+        { lines: [0, 1], samples: [], names: ["Bob Example", "Bob Example"] },
+    ])(
+        "P17 an answer about contradicted lines $lines changes them, their samples follow, and Undo restores both",
+        async (row) => {
+            const fx = await voiceAnswerFixture();
+            try {
+                await fx.learn((await fx.answer()).entry!.token);
+                const samples = () =>
+                    readVoiceLibrary()
+                        .library.samples.map((one) => [one.owner.name, one.fromSec] as const)
+                        .sort((a, b) => a[1] - b[1]);
+                const taught = samples();
+                expect(taught).toEqual([
+                    ["Alice Example", 0],
+                    ["Alice Example", 5],
+                ]);
+                const asked = question("i4", {
+                    about: "speaker",
+                    heard: undefined,
+                    fromSec: 0,
+                    toSec: 10,
+                    choices: ["Bob Example", "Alice Example"],
+                    decides: ["i1"],
+                    suggestedAt: "2099-01-01T00:00:00.000Z",
+                    clip: { fromSec: 0, toSec: 5 },
+                    evidence: {
+                        reason: CONTRADICTED_ANSWER,
+                        reviewOnly: true,
+                        cleanWindow: false,
+                        contradiction: {
+                            voice: "Bob Example",
+                            answer: "Alice Example",
+                            source: "voice",
+                            lines: row.lines.map((index) => ({
+                                index,
+                                item: "i1",
+                                label: "Voice",
+                                fromSec: index * 5,
+                                endSec: index * 5 + 5,
+                                whole: row.lines.length === 2,
+                            })),
+                        },
+                    },
+                });
+                await fx.store.update(fx.meeting.id, { command: "test", change: "a contradiction" }, (draft) => {
+                    draft.items.push(meetingItemSchema.parse(asked));
+                });
+                const state = () => fx.store.read(fx.meeting.id)!.items;
+                const names = () =>
+                    [0, 5].map(
+                        (at) =>
+                            strongestRange(
+                                state().flatMap((item) =>
+                                    item.kind === "speaker-range" && item.fromSec <= at && item.toSec >= at
+                                        ? [item]
+                                        : []
+                                )
+                            )?.speaker
+                    );
+                const answer = (text: string) =>
+                    fx.journal.apply({
+                        meeting: fx.meeting.id,
+                        action: { kind: "answer", question: "i4", answer: text },
+                        actor: person,
+                    });
+                const before = state();
+                const record = fx.store.read(fx.meeting.id)!;
+                const open = record.items.find(
+                    (item): item is QuestionItem => item.id === "i4" && item.kind === "question"
+                )!;
+                const { transcript } = await fx.opened.meeting();
+                // Every door lists only the lines that change, and a Listen round never gives the doubted answer again.
+                expect(
+                    decidedLines({ record, question: open, transcript: new TranscriptLines(transcript) }).map(
+                        ({ index }) => index
+                    )
+                ).toEqual([...row.lines]);
+                const known = new KnownSpeakerAnswers({ store: fx.store, transcript: async () => transcript });
+                expect((await known.find(record, { ...open, evidence: {} }))?.name).toBe("Alice Example");
+                expect(await known.find(record, open)).toBeUndefined();
+
+                // The person of the earlier answer keeps the lines, and so does a skip; a refusal of both people is no answer.
+                const { i4: _open, ...others } = Object.fromEntries(before.map((item) => [item.id, item]));
+                const kept = await answer("Alice Example");
+                const { i4: closed, ...untouched } = Object.fromEntries(state().map((item) => [item.id, item]));
+                expect([closed!.status, untouched]).toEqual(["confirmed", others]);
+                expect(samples()).toEqual(taught);
+                await fx.journal.revert({ meeting: fx.meeting.id, token: kept.entry!.token, actor: person });
+                expect((await answer("none of these")).skipped).toHaveLength(1);
+                expect(state()).toEqual(before);
+
+                const changed = await answer("Bob Example");
+                expect(names()).toEqual([...row.names]);
+                expect(samples()).toEqual(row.samples.map(([name, at]) => [name, at]));
+                expect(state().find((item) => item.id === "i3")).toEqual(before.find((item) => item.id === "i3"));
+
+                await fx.journal.revert({ meeting: fx.meeting.id, token: changed.entry!.token, actor: person });
+                expect(state()).toEqual(before);
+                expect(samples()).toEqual(taught);
+            } finally {
+                fx.restore();
+            }
+        }
+    );
 
     test("a migrated sample supports guesses while a person's answer names its owner, and never the strict tier", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");

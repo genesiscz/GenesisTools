@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
 import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
 import { actionMentions } from "./engine/review/ActionMentions";
+import { contradictionOf } from "./engine/review/contradiction";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { needsCommitmentReview } from "./polish/commitments";
 import type { LineSpeakers } from "./speaker-evidence";
@@ -500,6 +501,7 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
             question.status !== "suggested" ||
             question.decision ||
             question.evidence?.witnesses !== undefined ||
+            contradictionOf(question) ||
             question.rules.includes(MeetingRule.Agent) ||
             question.rules.includes(MeetingRule.User)
         ) {
@@ -1194,7 +1196,7 @@ function exactClock(seconds: number): string {
 function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
     const items = itemsNamed(record, question.decides);
     const { clip } = question;
-    return question.evidence?.witnesses !== undefined && clip
+    return (question.evidence?.witnesses !== undefined || contradictionOf(question)) && clip
         ? items.filter((item) => item.kind === "speaker-range" && item.fromSec === clip.fromSec)
         : items;
 }

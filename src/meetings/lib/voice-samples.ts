@@ -24,6 +24,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
 import { contradictedLines, contradictingPerson, type HeardMeeting } from "./engine/learning/heard-voice";
 import { windowKey } from "./engine/learning/material";
+import { replacedRange } from "./engine/review/contradiction";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { NONE_OF_THESE } from "./questions";
@@ -638,6 +639,51 @@ export interface VoiceTransition {
     notRestored: VoicePrintChange[];
 }
 
+/**
+ * The samples of an answer about many lines that follow one of its ranges: the answer's own item is the question, which
+ * stays as it is when a later decision gives one range to somebody else. `removed` are the samples cut from the lines
+ * of that range, and `added` the ones that an Undo gives back.
+ */
+function rangeSamples(
+    change: JournalEntry["changes"][number],
+    options: { entry: JournalEntry; entryOf: (token: string) => JournalEntry | undefined; project?: string }
+): { removed: VoicePrintChange[]; added: VoicePrintChange[] } {
+    const { before, after } = change;
+    const range = after ?? before;
+    const speakerOf = (item: typeof before) =>
+        item?.kind === "speaker-range" && item.status === "confirmed" ? item.speaker : undefined;
+    const [was, is] = [speakerOf(before), speakerOf(after)];
+    if (range?.kind !== "speaker-range" || (was !== undefined && is !== undefined && sameName(was, is))) {
+        return { removed: [], added: [] };
+    }
+
+    // A new one-line range stands over a longer one, whose own decision does not change.
+    const tokenOf = (item: typeof before, other: typeof before) =>
+        item ? (speakerOf(item) === undefined ? undefined : item.decision?.token) : replacedRange(other)?.token;
+    // A sample starts inside its line, and the end of a range is the start of its last line.
+    const end = stretchEnd(range);
+    const cutHere = ({ fromSec }: VoicePrint) =>
+        fromSec >= range.fromSec - LINE_AT_TOLERANCE_SEC &&
+        (fromSec <= range.toSec + LINE_AT_TOLERANCE_SEC || fromSec < end);
+    const samples = (token: string | undefined, project?: string) => {
+        const answer = token === undefined || token === options.entry.token ? undefined : options.entryOf(token);
+        return answer?.action.kind === "answer"
+            ? journalVoices(answer, undefined, project).filter(
+                  (voice) => voice.item !== range.id && cutHere(voice.after)
+              )
+            : [];
+    };
+    return { removed: samples(tokenOf(before, after)), added: samples(tokenOf(after, before), options.project) };
+}
+
+/** Each sample once: a question and its range can both bring it. */
+function oncePerPrint(changes: readonly VoicePrintChange[]): VoicePrintChange[] {
+    return changes.filter(
+        (change, at) =>
+            changes.findIndex((other) => other.token === change.token && samePrint(other.after, change.after)) === at
+    );
+}
+
 /** `journal` lists the meeting's saved entries newest first; it is read only for a legacy replaced print. */
 export function transitionAnsweredVoiceSamples(options: {
     entry: JournalEntry;
@@ -645,21 +691,26 @@ export function transitionAnsweredVoiceSamples(options: {
     journal: () => readonly JournalEntry[];
     project?: string;
 }): VoiceTransition {
-    const removed: VoicePrintChange[] = [];
-    const added: VoicePrintChange[] = [];
+    const withdrawn: VoicePrintChange[] = [];
+    const restored: VoicePrintChange[] = [];
     for (const change of options.entry.changes) {
+        const samples = rangeSamples(change, options);
+        withdrawn.push(...samples.removed);
+        restored.push(...samples.added);
         const before = change.before?.status === "confirmed" ? change.before.decision?.token : undefined;
         const after = change.after?.status === "confirmed" ? change.after.decision?.token : undefined;
         if (before === after) {
             continue;
         }
         if (before) {
-            removed.push(...journalVoices(options.entryOf(before), change.id));
+            withdrawn.push(...journalVoices(options.entryOf(before), change.id));
         }
         if (after && after !== options.entry.token) {
-            added.push(...journalVoices(options.entryOf(after), change.id, options.project));
+            restored.push(...journalVoices(options.entryOf(after), change.id, options.project));
         }
     }
+    const removed = oncePerPrint(withdrawn);
+    const added = oncePerPrint(restored);
     const notRestored: VoicePrintChange[] = [];
     let newestFirst: JournalEntry[] | undefined;
     for (const [index, change] of removed.entries()) {
