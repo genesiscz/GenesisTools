@@ -122,8 +122,9 @@ export const afterWriteChecks = async ({
         (err): TestCheckResult => ({ files: [], failed: [], unknown: errorText(err) })
     );
     const written = new Set(input.written.map(realPath));
-    const typeErrors = types.first
-        ? types.added.filter((problem) => written.has(realPath(path.resolve(input.cwd, problem.file))))
-        : types.added;
+    // Per tsconfig: a project with no record must not hide the new errors of one that has a record.
+    const typeErrors = types.added.filter(
+        (problem) => !problem.noBaseline || written.has(realPath(path.resolve(input.cwd, problem.file)))
+    );
     return { types, tests, typeErrors, failed: typeErrors.length > 0 || tests.failed.length > 0 };
 };

@@ -188,6 +188,11 @@ describe("runLinkedTests: no verdict is unknown", () => {
         await unknown("no test ran");
     });
 
+    test("a script that ends well and prints no test summary", async () => {
+        playback(["done"], 0);
+        await unknown("no test summary");
+    });
+
     test("a green run that skipped every test", async () => {
         playback([" 0 pass", " 3 skip", " 0 fail", "Ran 3 tests across 1 file. [2.00ms]"], 0);
         await unknown("no test ran");
@@ -249,11 +254,11 @@ describe("runLinkedTests: the output of a runner", () => {
         expect(result.failed[0]?.detail).toContain("Received: 1");
     });
 
-    test("an output that cannot be read keeps the exit code: 0 is passed without a count", async () => {
+    test("an output that cannot be read is no verdict, though the exit code is 0", async () => {
         playback(["all good"], 0);
         const result = await linked();
 
-        expect(result.unknown).toBeUndefined();
+        expect(result.unknown).toContain("no test summary");
         expect(result.passed).toBeUndefined();
         expect(result.failed).toEqual([]);
     });
