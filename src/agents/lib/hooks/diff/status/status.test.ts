@@ -287,6 +287,7 @@ describe("the status seam", () => {
         // in about one run of 40, 48 calls in about one of 100 million.
         for (let index = 0; index < 48; index++) {
             reads.length = 0;
+            const before = recorder.events.length;
             await prepareStatus({
                 phase: "pre",
                 roots: [{ root: repo.dir, head: null }],
@@ -300,6 +301,13 @@ describe("the status seam", () => {
             });
             expect([...reads].sort()).toEqual(["a", "b", "git"]);
             firsts.add(reads[0]);
+            // Each arm's recorded slot is the place it was read in, not the place it is reported in.
+            const boundary = recorder.events.slice(before).filter((event) => event.metric === "hook.status.cpu_ms");
+            expect(boundary).toHaveLength(3);
+
+            for (const event of boundary) {
+                expect(event.dims.slot).toBe(reads.indexOf(String(event.dims.arm)));
+            }
         }
 
         expect(overlapped).toBe(false);
@@ -584,6 +592,7 @@ describe("the snapshot mode", () => {
         const marks = SafeJSON.parse(readFileSync(marksPath, "utf8"), { strict: true });
         expect(marks.v).toBe(2);
         expect(marks.arms["snapshot:watchman"][repo.dir].startsWith("v1:watchman:")).toBe(true);
+        expect(marks.arms["snapshot:parcel"][repo.dir].startsWith("v1:parcel:")).toBe(true);
 
         const recorder = memoryRecorder();
         const post = await prepareStatus({
@@ -601,6 +610,10 @@ describe("the snapshot mode", () => {
             (event) => event.metric === "hook.status.cpu_ms" && event.dims.role === "active"
         );
         expect([active?.dims.outcome, active?.dims.parity]).toEqual(["answered", "same"]);
+        const shadow = recorder.events.find(
+            (event) => event.metric === "hook.status.cpu_ms" && event.dims.arm === "snapshot:parcel"
+        );
+        expect([shadow?.dims.outcome, shadow?.dims.parity]).toEqual(["answered", "same"]);
 
         await stop();
         stop = async () => {};
@@ -777,16 +790,31 @@ describe("the report and the gates", () => {
     });
 
     it("buildStatusReport pages the events newest first and drops the rows it saw twice", async () => {
+        // One full page and two more rows. The last rows of the first page and the first of the second share a time.
+        const rows = Array.from({ length: 10_002 }, (_, index) =>
+            event({
+                arm: "narrow-git",
+                mode: "narrow-git",
+                phase: "pre",
+                need: "all",
+                parity: "same",
+                call: `page-${index}`,
+                at: index < 3 ? 1_000 : 1_000 + index,
+            })
+        ).reverse();
         const asked: Array<number | undefined> = [];
         const report = await buildStatusReport({
             since: 0,
             read: async (query) => {
                 asked.push(query.until);
-                const rows = query.metric.endsWith("cpu_ms") ? [...cpu].reverse() : [];
-                return { project: query.project, metric: query.metric, known: true, rows };
+                const matching = query.metric.endsWith("cpu_ms")
+                    ? rows.filter((row) => query.until === undefined || row.at < query.until)
+                    : [];
+                return { project: query.project, metric: query.metric, known: true, rows: matching.slice(0, 10_000) };
             },
         });
-        expect(asked).toEqual([undefined, undefined]);
-        expect(report.arms.map((row) => row.arm)).toEqual(["git", "snapshot:watchman"]);
+
+        expect(asked).toEqual([undefined, rows[9_999].at + 1, undefined]);
+        expect(report.arms.map((row) => [row.arm, row.observations])).toEqual([["narrow-git", 10_002]]);
     });
 });
