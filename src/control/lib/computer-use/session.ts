@@ -49,6 +49,7 @@ import { LiveBridge, UNSTABLE_OBSERVATION } from "./live-bridge";
 import type { ConfirmAdapter } from "./live-confirm";
 import { liveOptions } from "./live-contract";
 import type { LiveDecisionAdapter } from "./live-decision";
+import type { PlanMemory } from "./live-memory";
 import type { PlannerFactory } from "./live-planner";
 import type { ChoiceProvider } from "./live-provider";
 import type { StatusAdapter } from "./live-status";
@@ -445,6 +446,7 @@ export class ComputerUse {
     private readonly livePlanner?: PlannerFactory;
     private readonly liveConfirm?: ConfirmAdapter;
     private readonly liveStatus?: StatusAdapter;
+    private readonly liveMemory?: PlanMemory;
     private readonly liveApple?: () => LiveDecisionAdapter;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
@@ -502,7 +504,8 @@ export class ComputerUse {
             this.liveVision,
             this.livePlanner,
             this.liveConfirm,
-            this.liveStatus
+            this.liveStatus,
+            this.liveMemory
         );
         this.liveSessions.set(options.app, session);
         return session;
@@ -525,6 +528,8 @@ export class ComputerUse {
             liveConfirm?: ConfirmAdapter;
             /** Shows each drive on the screen. The programs of the user pass it, and tests and measurements do not. */
             liveStatus?: StatusAdapter;
+            /** Does a goal again without a model. The programs of the user pass it, and tests and measurements do not. */
+            liveMemory?: PlanMemory;
             liveApple?: () => LiveDecisionAdapter;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
@@ -539,6 +544,7 @@ export class ComputerUse {
         this.liveVision = options.liveVision;
         this.livePlanner = options.livePlanner;
         this.liveStatus = options.liveStatus;
+        this.liveMemory = options.liveMemory;
         this.liveConfirm = options.liveConfirm;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate = options.evaluate ?? evaluateControl;

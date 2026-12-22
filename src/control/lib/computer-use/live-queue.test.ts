@@ -4,11 +4,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { Storage } from "@genesiscz/utils/storage";
 import type { z } from "zod";
 import { solidPng } from "../__fixtures__/fake-ax";
 import { LiveBridge } from "./live-bridge";
 import type { ConfirmAnswer, ConfirmRequest } from "./live-confirm";
 import type { driveSchema } from "./live-contract";
+import { filePlanMemory, type PlanMemory } from "./live-memory";
 import type { PlanRequest } from "./live-planner";
 import { STOPPED_ON_SCREEN, type StatusAdapter } from "./live-status";
 import { ComputerUse } from "./session";
@@ -59,6 +61,7 @@ interface World {
     /** The file of every screenshot. */
     screenshot?: string;
     status?: StatusAdapter;
+    memory?: PlanMemory;
 }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -290,6 +293,7 @@ function world(options: World) {
             close() {},
         }),
         liveStatus: options.status,
+        liveMemory: options.memory,
         liveConfirm: {
             async ask(request) {
                 questions.push(request);
@@ -1187,4 +1191,80 @@ test("a list without done asks again, and says that its steps are over although 
     expect(w.prompts[1]).toContain(
         'STEPS THAT RAN:\nclick "Beep"\nEach of these steps ran, also when the window looks the same.'
     );
+});
+
+test("a goal that was done runs again without a model, and a changed window goes back to it", async () => {
+    const memory = filePlanMemory(new Storage(`control-queue-${process.pid}`));
+    const play = async (rows: World["rows"], script: World["script"], said = "Network settings") => {
+        const w = world({
+            rows,
+            goal: "Open Network",
+            script,
+            memory,
+            drive: { until: { target: { label: "Network settings" } } },
+            press: (label, app) => {
+                app.rows = label === "Network" ? [button("Network"), { role: "AXStaticText", label: said }] : app.rows;
+            },
+        });
+        return { result: await w.run(), w };
+    };
+    const first = await play(["Mail", "Network"], ['click "Network"\ndone']);
+    expect(first.result).toMatchObject({ status: "verified", metrics: { requests: 1 } });
+
+    const second = await play(["Mail", "Network", "3 new"], []);
+    expect(second.result).toMatchObject({ status: "verified", metrics: { requests: 0, actions: 1 } });
+    expect(second.result.rounds).toMatchObject([{ remembered: true, promptChars: 0 }]);
+    expect(second.w.app.sent).toEqual(["Network"]);
+
+    // An update of the app gave the button another name.
+    const third = await play(["Mail", "Network & Internet"], ['stop "The names are new."']);
+    expect(third.result).toMatchObject({
+        ok: false,
+        error: "The names are new.",
+        metrics: { requests: 1, actions: 0 },
+    });
+    expect(third.w.prompts[0]).toContain('PROBLEM: There is no control named "Network"');
+    expect((await play(["Mail", "Network"], ['click "Network"\ndone'])).result.metrics.requests).toBe(1);
+});
+
+test("a goal that took two lists is one list from memory, and a run with a failed step is not kept", async () => {
+    const memory = filePlanMemory(new Storage(`control-lists-${process.pid}`));
+    const play = async (script: World["script"], goal = "Press Left, then Right") => {
+        const w = world({
+            rows: ["Left", "Right"],
+            goal,
+            script,
+            memory,
+            drive: { until: { target: { label: "Right was pressed" } } },
+            press: (label, app) => void (label === "Right" && app.rows.push(said("Right was pressed"))),
+        });
+        return { result: await w.run(), w };
+    };
+    expect((await play(['click "Left"', 'click "Right"\ndone'])).result).toMatchObject({ metrics: { requests: 2 } });
+    const second = await play([]);
+    expect(second.result).toMatchObject({ status: "verified", metrics: { requests: 0 } });
+    expect(second.w.app.sent).toEqual(["Left", "Right"]);
+
+    const detour = ['click "Middle"', 'click "Right"\ndone'];
+    expect((await play(detour, "Press Right")).result).toMatchObject({ ok: true, metrics: { requests: 2 } });
+    expect((await play(detour, "Press Right")).result).toMatchObject({ ok: true, metrics: { requests: 2 } });
+});
+
+test("a remembered switch is pressed only when it is as it was", async () => {
+    const memory = filePlanMemory(new Storage(`control-switch-${process.pid}`));
+    const play = async (value: string, script: World["script"]) => {
+        const w = world({
+            rows: [{ role: "AXCheckBox", label: "Sounds", value }, "Later"],
+            goal: "Turn on Sounds. Finish when Sounds are on appears.",
+            script,
+            memory,
+            press: (_, app) => void app.rows.push(said("Sounds are on")),
+        });
+        return { result: await w.run(), w };
+    };
+    expect((await play("0", ['click "Sounds"\ndone'])).result).toMatchObject({ status: "verified" });
+    expect((await play("0", [])).result).toMatchObject({ status: "verified", metrics: { requests: 0 } });
+    const on = await play("1", ['stop "It is on."']);
+    expect(on.w.app.sent).toEqual([]);
+    expect(on.w.prompts[0]).toContain('"Sounds" is on already');
 });

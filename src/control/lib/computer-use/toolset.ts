@@ -9,8 +9,16 @@ export class ComputerToolset extends ReplToolset {
 
     async bootstrap(ctx: ToolsetContext): Promise<Record<string, unknown>> {
         // Loaded here, not at the top: the parent reads only the descriptor, and session.ts is the heavy part.
-        const [{ ComputerUse }, { nativeStatus }] = await Promise.all([import("./session"), import("./live-status")]);
-        this.computer = new ComputerUse({ artifactDirectory: ctx.scratchDir, liveStatus: nativeStatus });
+        const [{ ComputerUse }, { nativeStatus }, { filePlanMemory }] = await Promise.all([
+            import("./session"),
+            import("./live-status"),
+            import("./live-memory"),
+        ]);
+        this.computer = new ComputerUse({
+            artifactDirectory: ctx.scratchDir,
+            liveStatus: nativeStatus,
+            liveMemory: filePlanMemory(),
+        });
         return { computer: this.computer };
     }
 

@@ -95,11 +95,12 @@ async function drive(goal: string, flags: DriveFlags) {
         return preview(goal, flags);
     }
     const model = modelFor(flags);
-    const [{ ComputerUse }, { nativeStatus }] = await Promise.all([
+    const [{ ComputerUse }, { nativeStatus }, { filePlanMemory }] = await Promise.all([
         import("../lib/computer-use/session"),
         import("../lib/computer-use/live-status"),
+        import("../lib/computer-use/live-memory"),
     ]);
-    const computer = new ComputerUse({ liveStatus: nativeStatus });
+    const computer = new ComputerUse({ liveStatus: nativeStatus, liveMemory: filePlanMemory() });
     try {
         const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
         const queue = { picture: flags.picture, confirm: flags.confirm, compose: flags.compose, apps: flags.apps };
@@ -178,7 +179,7 @@ export function registerDriveCommand(program: Command): void {
             "--guide <folder>",
             "write the steps with marked pictures as guide.md into a new folder (not for apple)"
         )
-        .option("--no-instant", "ask the model also for a plain command")
+        .option("--no-instant", "ask the model also for a plain command, and for a goal that it did before")
         .option("--timeout <seconds>", "end the run after this time", wholeNumber, 60)
         .option("--dry-run", "print what a model would get, and do nothing")
         .option("--save-picture <file>", "with --dry-run: save the picture with its secrets blacked out")

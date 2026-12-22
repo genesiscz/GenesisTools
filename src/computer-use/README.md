@@ -274,6 +274,11 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
 - **A proof outside the window**: `until` also takes a check in code: `{kind: "file", ...}`, `{kind: "http", ...}`,
   `{kind: "page", ...}`, or `{kind: "command", ...}`, which needs `allow_command: true`. The words of the model never
   count as this proof.
+- **The same goal again**: `tools control drive`, `talk`, the MCP tool and the REPL keep the steps of a goal that worked,
+  and the next run needs no model (`rounds[0].remembered`, 0 requests). Without `until` this needs two equal runs and a
+  window with the same text. With `until` one run is enough, and the window may have other content when the goal names
+  every control. A step that does not fit gives the rest to the model. Steps that type a text are never kept.
+  `instant: false` asks the model anyway. The reasons are in [ADR 0106](../../docs/adr/0106-plans-from-memory.md).
 - **A guide for a person**: `guide: "/full/path/to/a/new/folder"` writes the steps that ran as `guide.md`, in words, with
   a picture for each control and a red mark around it. Passwords, tokens and card numbers are blacked out there too.
   The folder must be new or empty. `result.guide` holds the path. Each picture adds about 0.2 s to its step.

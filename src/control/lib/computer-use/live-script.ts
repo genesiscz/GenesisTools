@@ -40,6 +40,8 @@ export type ScriptStep =
 /** `step` is missing when the line is not in the language. Such a line holds the queue: nothing is guessed. */
 export interface ScriptLine {
     line: string;
+    /** For a step from memory: how its switch was when the step ran before. */
+    was?: boolean;
     step?: ScriptStep;
 }
 

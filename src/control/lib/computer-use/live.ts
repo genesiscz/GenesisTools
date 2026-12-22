@@ -32,6 +32,7 @@ import { driveWindow, frameFor } from "./live-drive";
 import { finishText } from "./live-grounding";
 import type { HandsDriver } from "./live-hands";
 import { type InstantStep, readInstant, runInstant } from "./live-instant";
+import type { PlanMemory } from "./live-memory";
 import { nativeStep } from "./live-native";
 import { pagePrompt, readPage } from "./live-page";
 import { livePlanner, type PlannerFactory } from "./live-planner";
@@ -199,7 +200,8 @@ export class LiveSession {
         private readonly vision: VisionFactory = visionAdapter,
         private readonly planner: PlannerFactory = livePlanner,
         private readonly confirm: ConfirmAdapter = nativeConfirm,
-        private readonly status?: StatusAdapter
+        private readonly status?: StatusAdapter,
+        private readonly memory?: PlanMemory
     ) {
         this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
             evaluate,
@@ -470,6 +472,7 @@ export class LiveSession {
                         enter: (app) => this.enter(app, plan.apps, budget),
                         steering,
                         planner: await this.planner(plan.model),
+                        memory: plan.instant ? this.memory : undefined,
                         satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
                     });
                 },
