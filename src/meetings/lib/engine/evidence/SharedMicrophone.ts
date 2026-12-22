@@ -67,7 +67,7 @@ export const UNCLEAR_VOICE_MAX = 0.5;
  */
 export const OWNER_VOICE_CONFIDENCE = 0.95;
 /** Under this much speech a group is a few words, whatever the time between them (`supportForRecord` asks the same). */
-const LASTING_SECONDS = 30;
+export const LASTING_SECONDS = 30;
 /** A group id is a SHA-256. Its start tells the voices of one meeting apart (`HeardVoice.group`). */
 const GROUP_ID = 16;
 
