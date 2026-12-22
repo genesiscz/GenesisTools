@@ -359,6 +359,18 @@ describe("nameGroupsByAnswers", () => {
             anchors: [...three, ...answers("s1", "Alice Example", [heard(alice), heard(alice)])],
         }).names;
         expect(lone.map((name) => [name.person, groupBand(name)])).toEqual([["Alice Example", "check"]]);
+        // Answers without a vector took no part in the comparison, so they do not make a compared group more certain.
+        const compared = (extra: number) =>
+            nameGroupsByAnswers({
+                groups: [{ group: "s2", vector: heard(alice), seconds: 100 }],
+                anchors: [
+                    ...three.slice(0, 1),
+                    ...one,
+                    ...Array.from({ length: extra }, () => ({ group: "s1", person: "Alice Example" })),
+                ],
+            }).names.map((name) => [name.person, name.confidence]);
+        expect(compared(3)).toEqual([["Alice Example", 0.5]]);
+        expect(compared(3)).toEqual(compared(0));
         // Three people at the microphone and one group: the grouping merged voices.
         expect(named({ groups: [s1], anchors: three, seated: 3 })).toEqual([
             ["s1", "Alice Example", groupAnchors.merged],
@@ -434,6 +446,33 @@ describe("nameGroupsByLibrary", () => {
             ["a2", "Alice Example", "guess", "everybody"],
             ["b", "Bob Example", "guess", "everybody"],
         ]);
+    });
+
+    test("a sample without an address never pools two namesakes with different addresses", () => {
+        const [first] = view.library.samples;
+        const saved = (id: string, embedding: number[], email?: string) => ({
+            ...first!,
+            id: `vs_${id}` as const,
+            owner: { name: "Alice Example", ...(email ? { email } : {}) },
+            embedding,
+        });
+        const namesakes: VoiceLibrarySnapshot = {
+            ...view,
+            library: {
+                ...view.library,
+                samples: [
+                    saved("a", heard(alice)),
+                    saved("b", heard(alice), "alice@example.com"),
+                    saved("c", heard(bob), "alice@work.example.com"),
+                ],
+            },
+        };
+        const cosine = (vector: number[]) =>
+            nameGroupsByLibrary({ groups: [voice("g", vector)], view: namesakes, personName: (name) => name })[0]
+                ?.cosine;
+        // Pooled, the two voices would give one print between them, and neither would come near it.
+        expect(cosine(heard(alice))).toBeGreaterThan(0.9);
+        expect(cosine(heard(bob))).toBeGreaterThan(0.9);
     });
 
     test("a short voice and a voice of another encoder stay unnamed", () => {

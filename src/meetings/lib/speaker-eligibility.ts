@@ -285,7 +285,19 @@ export function speakersFor(line: LineSpan, facts: SpeakerFacts): Eligibility {
         personKey
     );
     const mutedAccounts = mutedAccountsFor(channel, facts.muted);
-    const muted = new Set(mutedAccounts.filter(human).map(personKey));
+    // A person can be in the call with two accounts: only a person whose every account here is muted is silent.
+    const mutedKeys = new Set(mutedAccounts.map(nameKey));
+    const heardAccounts = [
+        ...callStays.filter((stay) => coverage(line, [stay]) !== "none").map((stay) => stay.name),
+        ...shown,
+    ].filter((name) => human(name) && !mutedKeys.has(nameKey(name)));
+    const unmuted = new Set(heardAccounts.map(personKey));
+    const muted = new Set(
+        mutedAccounts
+            .filter(human)
+            .map(personKey)
+            .filter((key) => !unmuted.has(key))
+    );
     const people = new Set(facts.people?.map(personKey));
     const speakingKeys = new Set(shown.filter(human).map(personKey));
     const micId = channel.side === "mic" ? (facts.endpoint ?? "self") : "self";

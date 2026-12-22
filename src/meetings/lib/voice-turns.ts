@@ -155,7 +155,8 @@ export function segmentLine(input: {
             (word) => word.range.location <= span.from && word.range.location + word.range.length >= span.to
         )
     );
-    const placed = runs.every((run) => run.fromWord !== undefined);
+    // The first segment starts at word 0 whatever its turn says, so only the later ones need a place.
+    const placed = runs.slice(1).every((run) => run.fromWord !== undefined);
     const placement = placed ? "channels" : spans.length > 0 && timed.every(Boolean) ? "words" : "share";
     const startOf =
         placement === "words"

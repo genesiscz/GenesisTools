@@ -285,7 +285,8 @@ export class RecordingObservations {
             ...line,
             side: this.side,
             verified: this.track.verified,
-            wholeVoice: offered?.fromSample === span.fromSample && offered.toSample === span.toSample,
+            // A stretch may bridge a moment of a second voice. The line is then no clean whole line, whatever it covers.
+            wholeVoice: !overlap && offered?.fromSample === span.fromSample && offered.toSample === span.toSample,
             ...(offered
                 ? {
                       window: {

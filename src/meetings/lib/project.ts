@@ -135,9 +135,12 @@ export async function resolveProject(options: {
         return { how: "none" };
     }
 
-    await options.config.addProject(name);
-    ui.ok(`Added project ${name} to the known projects.`);
-    await askProjectMode(options.config, name);
+    // A name that is known already keeps its saved mode.
+    if (await options.config.addProject(name)) {
+        ui.ok(`Added project ${name} to the known projects.`);
+        await askProjectMode(options.config, name);
+    }
+
     return { project: name, how: "picked" };
 }
 

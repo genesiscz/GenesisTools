@@ -21,6 +21,11 @@ export interface GlobalRule {
     readonly maxTrain: number;
     /** Two local voices of one window never share a final voice. */
     readonly constrained: boolean;
+    /**
+     * A local group whose rivals hold every voice gets a voice of its own when it is less similar to each of them than
+     * this. From this cosine on the segmentation may have cut one person in two, so the group shares the nearest voice.
+     */
+    readonly newVoiceCosine: number;
 }
 
 // Cosine values of the 3D-Speaker recipe for this embedding model. None is a probability of identity. The recipe kept
@@ -37,6 +42,7 @@ export const globalRule: GlobalRule = Object.freeze({
     trainSamples: 1.2 * 16000,
     maxTrain: 800,
     constrained: true,
+    newVoiceCosine: 0.4,
 });
 
 /** The global route names the voices of each window anew and embeds short speech too: the second pass places it. */
@@ -256,8 +262,7 @@ export class GlobalVoices implements VoiceLinker {
             grouped = spectral(similarity, n, rule);
         }
 
-        const voices = this.tidy(vectors, grouped, most);
-        const final = this.place(voices);
+        const final = this.place(this.tidy(vectors, grouped, most), most);
         // A final voice carries the id of its member with the most speech.
         const speech = new Map<string, number>();
         for (const row of this.observations) {
@@ -335,8 +340,12 @@ export class GlobalVoices implements VoiceLinker {
         return centres(vectors, labels, clusters);
     }
 
-    /** Every local group gets one final voice: by its vectors when it has any, else by the nearest window. */
-    private place(voices: readonly Float64Array[]): Map<string, number> {
+    /**
+     * Every local group gets one final voice: by its vectors when it has any, else by the nearest window. Short speech
+     * trains no centre, so a voice that only ever spoke briefly is found here, up to `most` voices.
+     */
+    private place(trained: readonly Float64Array[], most: number): Map<string, number> {
+        const voices = [...trained];
         const rivals = new Map<string, Set<string>>();
         const seen = new Map<string, number[]>();
         for (const [index, groups] of this.windows.entries()) {
@@ -353,15 +362,15 @@ export class GlobalVoices implements VoiceLinker {
             }
         }
 
-        const scored = new Map<string, { score: Float64Array; samples: number }>();
+        const embedded = new Map<string, { sum: Float64Array; samples: number }>();
         for (const row of this.observations) {
-            const entry = scored.get(row.group) ?? { score: new Float64Array(voices.length), samples: 0 };
-            for (const [voice, centre] of voices.entries()) {
-                entry.score[voice]! += row.samples * cosine(row.vector, centre);
+            const entry = embedded.get(row.group) ?? { sum: new Float64Array(row.vector.length), samples: 0 };
+            for (let d = 0; d < entry.sum.length; d++) {
+                entry.sum[d]! += row.samples * row.vector[d]!;
             }
 
             entry.samples += row.samples;
-            scored.set(row.group, entry);
+            embedded.set(row.group, entry);
             if (!seen.has(row.group)) {
                 seen.set(row.group, [row.window]);
             }
@@ -381,12 +390,24 @@ export class GlobalVoices implements VoiceLinker {
 
             return used;
         };
-        for (const [group, { score }] of [...scored].sort((a, b) => b[1].samples - a[1].samples)) {
-            // When its rivals hold every voice, the bound wins and the group shares the best one.
+        for (const [group, { sum }] of [...embedded].sort((a, b) => b[1].samples - a[1].samples)) {
             const held = taken(group);
+            const vector = normalise(sum) ?? sum;
+            const score = voices.map((centre) => cosine(vector, centre));
+            if (
+                held.size === voices.length &&
+                voices.length < most &&
+                score.every((value) => value < this.rule.newVoiceCosine)
+            ) {
+                final.set(group, voices.length);
+                voices.push(vector);
+                continue;
+            }
+
+            // When its rivals hold every voice, the bound wins and the group shares the best one.
             const used = held.size < voices.length ? held : new Set<number>();
             let best = -1;
-            for (let voice = 0; voice < voices.length; voice++) {
+            for (const voice of voices.keys()) {
                 if (!used.has(voice) && (best < 0 || score[voice]! > score[best]!)) {
                     best = voice;
                 }
@@ -395,7 +416,8 @@ export class GlobalVoices implements VoiceLinker {
             final.set(group, best);
         }
 
-        // A group without a vector goes to the voice heard nearest in time that no rival of it holds.
+        // A group without a vector goes to the voice heard nearest in time that no rival of it holds. It never makes a
+        // voice: nothing says that it sounds different, and a channel would get one voice for every cough.
         const heard: Array<Set<number>> = this.windows.map(() => new Set<number>());
         for (const [group, voice] of final) {
             for (const index of seen.get(group) ?? []) {

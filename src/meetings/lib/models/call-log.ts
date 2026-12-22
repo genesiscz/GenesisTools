@@ -51,7 +51,7 @@ const factsShape = {
 export const modelCallFactsSchema = z.object(factsShape);
 export const modelCallSchema = z.object({
     ...factsShape,
-    /** The whole system text, prompt and raw answer. Absent with `models.log` off. */
+    /** The whole system text, prompt and raw answer (or the provider's error). Absent with `models.log` off. */
     texts: z.object({ system: z.string(), prompt: z.string(), answer: z.string().optional() }).optional(),
 });
 export type ModelCallFacts = z.infer<typeof modelCallFactsSchema>;
@@ -68,9 +68,9 @@ export type ModelCalls = z.infer<typeof modelCallsSchema>;
 
 const callId = /^[0-9A-Za-z-]+$/;
 
-/** Sorts by time and stays unique when two calls begin in one second. */
+/** Sorts by time to the millisecond and stays unique when two calls begin in one. An id from before had no milliseconds. */
 export function newCallId(at: Date): string {
-    return `${at.toISOString().slice(0, 19).replace(/[-:]/g, "")}-${randomBytes(3).toString("hex")}`;
+    return `${at.toISOString().slice(0, 23).replace(/[-:.]/g, "")}-${randomBytes(3).toString("hex")}`;
 }
 
 function folderOf(store: MeetingStore, meeting: string): string {

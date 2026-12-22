@@ -1,7 +1,8 @@
-import { describe, expect, setSystemTime, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerAskForm, cancelAskForm, getAskForm } from "@app/question/lib/pending/ask";
+import * as cli from "@genesiscz/utils/cli";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { CalendarEntry, CalendarLookup } from "@genesiscz/utils/meetings/calendar-entry";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -13,12 +14,14 @@ import {
 } from "@genesiscz/utils/meetings/proposals";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
+import * as p from "@genesiscz/utils/prompts/p";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import {
     type AssignDeps,
     applyAnswer,
     askAtMeetingEnd,
     askMeeting,
+    askWithVoices,
     assignSweep,
     buildQuestion,
     hasOpenAssignSteps,
@@ -40,6 +43,7 @@ const BOB = { name: "Bob Smith", email: "bob@example.com" };
 const ME = { name: "Owner Example", email: "owner@example.com", self: true };
 
 import { duplicateMeeting } from "./duplicate";
+import { resolveProject } from "./project";
 import { meetingPairingSource, projectMeetingPeople } from "./project-people";
 import { frequentTitleWords } from "./project-suggestions";
 
@@ -1011,6 +1015,89 @@ describe("assign apply", () => {
         ).rejects.toThrow("is in no Fake folder");
         expect(store.read(other.id)?.project).toBeUndefined();
     });
+});
+
+describe("a question that the engine replaces", () => {
+    async function open() {
+        const rig = setup({ folders: ["Offers"] });
+        const meeting = await rig.create("Planning", "2026-11-04T14:00:00.000Z");
+        const { formId } = await askMeeting(rig.store, meeting, rig.deps);
+        // From now on the proposals name a project that the open question does not.
+        await rig.config.addProject("offers");
+        await rig.config.addSourceFolder("wisprflow", "offers", "Offers");
+        rig.state.now += 60_000;
+        const ask = () => rig.store.read(meeting.id)?.assign?.ask;
+        return { ...rig, meeting, formId: formId!, ask };
+    }
+
+    test("it takes the place of the open one", async () => {
+        const { store, deps, inbox, meeting, formId, ask } = await open();
+        const next = await askWithVoices(store, meeting.id, deps);
+        expect(next.formId).toBeDefined();
+        expect(next.formId).not.toBe(formId);
+        expect(ask()).toMatchObject({ formId: next.formId, outcome: "pending" });
+        expect(inbox.forms.get(formId)?.status).toBe("cancelled");
+    });
+
+    test("an answer that is applied while the proposals are read stays the last word", async () => {
+        const { store, deps, inbox, meeting, formId, ask } = await open();
+        const answering: AssignDeps = {
+            ...deps,
+            calendars: async (...args) => {
+                if (!store.read(meeting.id)?.project) {
+                    await applyAnswer({
+                        store,
+                        record: store.read(meeting.id)!,
+                        deps,
+                        answer: { project: "side", labels: [] },
+                        formId,
+                    });
+                }
+
+                return deps.calendars(...args);
+            },
+        };
+        expect(await askWithVoices(store, meeting.id, answering)).toEqual({});
+        expect(store.read(meeting.id)?.project).toBe("side");
+        expect(ask()).toMatchObject({ formId, outcome: "applied" });
+        expect(inbox.posted).toHaveLength(1);
+    });
+
+    test("the open one stays answerable when the new one cannot be posted", async () => {
+        const { store, deps, inbox, meeting, formId, ask } = await open();
+        const failing = Object.assign(Object.create(inbox) as MemoryInbox, {
+            post: async () => {
+                throw new Error("inbox down");
+            },
+        });
+        expect(await askWithVoices(store, meeting.id, { ...deps, inbox: failing })).toEqual({});
+        expect(ask()).toMatchObject({ formId, outcome: "pending" });
+        expect(inbox.forms.get(formId)?.status).toBe("pending");
+    });
+});
+
+test("a new project's name that is known already keeps that project's saved mode", async () => {
+    const interactive = spyOn(cli, "isInteractive").mockReturnValue(true);
+    const text = spyOn(p, "text");
+    const select = spyOn(p, "select");
+    try {
+        const { config } = setup();
+        await config.addProject("offers");
+        await config.setProjectMode("offers", "automatic");
+        const pick = async (name: string) => {
+            select.mockResolvedValueOnce("\u0000new").mockResolvedValueOnce("three-pass");
+            text.mockResolvedValueOnce(name);
+            const { project } = await resolveProject({ config });
+            select.mockReset();
+            return [project, (await config.read()).projects[name]?.mode];
+        };
+        expect(await pick("offers")).toEqual(["offers", "automatic"]);
+        expect(await pick("fresh")).toEqual(["fresh", "three-pass"]);
+    } finally {
+        for (const spy of [interactive, text, select]) {
+            spy.mockRestore();
+        }
+    }
 });
 
 test("an inbox answer for a replaced question, or after the project was set meanwhile, applies nothing", async () => {

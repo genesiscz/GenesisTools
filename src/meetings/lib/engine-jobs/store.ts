@@ -148,7 +148,11 @@ export class EngineJobStore {
                     ...(upgrade ? { set: { trigger: input.trigger } } : {}),
                     line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.`,
                 });
-                return { job: job ?? active, joined: true };
+
+                // Without one, the process that ran the job ended a moment ago and the job is failed now.
+                if (job) {
+                    return { job, joined: true };
+                }
             }
 
             const at = this.now().toISOString();

@@ -61,6 +61,11 @@ export const submissionSchema = z
 export const choices = z.strictObject({
     candidates: z.array(z.strictObject({ key: count, excerpt: z.string().min(1).max(480) })).max(12),
 });
+/** A name as the lists compare it: one name in two Unicode spellings is one name. */
+export function spelled(name: string): string {
+    return name.trim().normalize("NFC");
+}
+
 /** Only text and two closed lists: anonymous voice ids and the names an answer may use. */
 export const voiceNamesRequest = z
     .strictObject({
@@ -70,9 +75,11 @@ export const voiceNamesRequest = z
         people: z.array(z.string().trim().min(1).max(200)).max(limits.people),
         maxOutputTokens: count.min(1).max(limits.answerTokens),
     })
-    .refine(({ voices, people }) => new Set(voices).size === voices.length && new Set(people).size === people.length, {
-        message: "A voice id and a name each stand in their list once",
-    })
+    .refine(
+        ({ voices, people }) =>
+            new Set(voices).size === voices.length && new Set(people.map(spelled)).size === people.length,
+        { message: "A voice id and a name each stand in their list once" }
+    )
     // A voice id that is a person's name would tell the host who the client thinks it is.
     .refine(({ voices, people }) => !voices.some((voice) => people.includes(voice)), {
         message: "A voice id must be anonymous",

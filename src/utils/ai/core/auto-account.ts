@@ -188,6 +188,8 @@ export interface RunWithAutoAccountOptions<T> {
     /** Who asks, for the log line (`domains`). */
     app: string;
     run: (resolved: ResolvedBinding) => Promise<T>;
+    /** How the log names a refusal. Without it the provider's own words stand there, and they can quote the request. */
+    refusalText?: (error: unknown) => string;
 }
 
 /**
@@ -197,6 +199,7 @@ export interface RunWithAutoAccountOptions<T> {
  */
 export async function runWithAutoAccount<T>(options: RunWithAutoAccountOptions<T>): Promise<T> {
     const { candidates, app } = options;
+    const textOf = options.refusalText ?? refusalText;
     let lastError: unknown;
 
     for (const [index, candidate] of candidates.entries()) {
@@ -225,9 +228,7 @@ export async function runWithAutoAccount<T>(options: RunWithAutoAccountOptions<T
             }
 
             lastError = error;
-            log.tee.log.warn(
-                `${app}: AI account "${account.name}" refused (${refusalText(error)}); trying the next one`
-            );
+            log.tee.log.warn(`${app}: AI account "${account.name}" refused (${textOf(error)}); trying the next one`);
         } finally {
             await binding.dispose?.();
         }

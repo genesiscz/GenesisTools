@@ -46,7 +46,9 @@ export function modelWitness(deps: ModelDoorDeps = {}): WordsWitness {
                 return { names: [] };
             }
 
-            const prompt = linesAround(input.lines, new Set(asked))
+            const around = linesAround(input.lines, new Set(asked));
+            const shown = new Set(around.map(({ line }) => line));
+            const prompt = around
                 .map(({ line, voice, text }) => `${line} ${voice === undefined ? "?" : aliases.get(voice)}: ${text}`)
                 .join("\n");
             const outcome = await askModel(
@@ -74,7 +76,8 @@ export function modelWitness(deps: ModelDoorDeps = {}): WordsWitness {
                                   voice: voiceOf.get(voice)!,
                                   person,
                                   confidence,
-                                  reasons: [{ rule: "model" as const, lines }],
+                                  // A model can cite a line that it never saw.
+                                  reasons: [{ rule: "model" as const, lines: lines.filter((line) => shown.has(line)) }],
                               },
                           ]
                 ),

@@ -1367,6 +1367,70 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     ).toThrow("clock");
 });
 
+test("a line that a bridged moment of a second voice interrupts is no whole clean line", async () => {
+    const { RecordingObservations } = await import("./engine/input/RecordingObservations");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { sourceClock } = await import("./engine/signal/clock");
+    const signal = noise(8 * DECODE_RATE, 77);
+    const clock = sourceClock({
+        sourceRevision: "a".repeat(64),
+        pieceId: "physical",
+        presentationId: "piece",
+        zeroSec: 0,
+        sampleRate: DECODE_RATE,
+        samples: signal.length,
+    });
+    const pcm = VerifiedPcm.create(signal, {
+        sourceRevision: clock.sourceRevision,
+        pieceId: clock.pieceId,
+        presentationId: clock.presentationId,
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "whole:0",
+        fromSample: 0,
+        sampleRate: DECODE_RATE,
+        clockMapId: clock.id,
+    });
+    const guarded = substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" });
+    const route = await new MeetingEngine(guarded).detectRoute({
+        request: {
+            pcm,
+            models: { segmentation: "missing", embedding: "missing" },
+            timeoutMs: 1000,
+            lines: [
+                { fromSample: 0, toSample: 8 * DECODE_RATE, group: "1" },
+                { fromSample: 1.4 * DECODE_RATE, toSample: 1.6 * DECODE_RATE, group: "2" },
+            ],
+        },
+    });
+    const { sampler } = new MeetingEngine(
+        substitute(modes.guarded, { operation: "sample", adapter: "dominant-stretch" })
+    );
+    const measured = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: true });
+    const bridged = measured.observe({ index: 0, fromSec: 0, toSec: 3 }, sampler, false);
+    expect(bridged).toMatchObject({ kind: "overlap", window: { fromSec: 0, toSec: 3 }, wholeVoice: false });
+    expect(measured.observe({ index: 1, fromSec: 4, toSec: 7 }, sampler, false)?.wholeVoice).toBe(true);
+});
+
+test("a cut is exact when every later turn has its word, whatever the first turn says", async () => {
+    const { segmentLine } = await import("./voice-turns");
+    const cut = (first?: number) =>
+        segmentLine({
+            turns: [
+                { fromSec: 0, toSec: 2, group: "a", ...(first === undefined ? {} : { fromWord: first }) },
+                { fromSec: 2, toSec: 4, group: "b", fromWord: 2 },
+            ],
+            names: new Map([
+                ["a", { person: "Alice Example", confidence: 0.9, band: "sure" }],
+                ["b", { person: "Bob Example", confidence: 0.9, band: "sure" }],
+            ]),
+            text: "one two three four",
+        });
+    expect(cut()).toEqual(cut(0));
+    expect(cut()).toMatchObject({ placement: "channels", band: "sure", score: 0.9 });
+});
+
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {
     const { meetingParts } = await import("./engine/modes/parts");
     const { modes, substitute } = await import("./engine/modes");

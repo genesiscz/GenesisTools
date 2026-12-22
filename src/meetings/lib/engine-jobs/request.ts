@@ -80,10 +80,15 @@ export async function requestAfterProject(
     meeting: string,
     options: AfterOptions = {}
 ): Promise<EngineJob | undefined> {
-    const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
-    return ended.length > 0 && ended.every((job) => !isActive(job))
-        ? requestByItself(store, meeting, "project-set", options)
-        : undefined;
+    try {
+        const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
+        return ended.length > 0 && ended.every((job) => !isActive(job))
+            ? await requestByItself(store, meeting, "project-set", options)
+            : undefined;
+    } catch (error) {
+        log.warn({ error, meeting }, "the engine's jobs do not read, so its run after the project was not added");
+        return undefined;
+    }
 }
 
 async function requestByItself(

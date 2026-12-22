@@ -272,6 +272,28 @@ describe("all voices of one recording grouped at once", () => {
         expect(new Set([...aliases.values(), key("a0"), key("b0")]).size).toBe(2);
     });
 
+    test("a second voice that only spoke briefly stays apart from the one trained voice, up to the bound", async () => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const voicesOf = (maxVoices: number, brief: readonly number[]) => {
+            const voices = new GlobalVoices({ maxVoices });
+            voices.add("a", voiceOf(0, 1), 2 * rate);
+            voices.add("b", brief, 0.5 * rate);
+            voices.separate(["a", "b", "cough"]);
+            voices.add("later", voiceOf(1, 2), 0.5 * rate);
+            voices.separate(["later"]);
+            const aliases = voices.assign();
+            return ["a", "b", "cough", "later"].map((group) => aliases.get(group) ?? group);
+        };
+        const [a, b, cough, later] = voicesOf(2, voiceOf(1, 1));
+        expect(b).not.toBe(a);
+        // The found voice takes its later speech too, and a burst without a vector makes no third voice.
+        expect(later).toBe(b);
+        expect(new Set([a, b, cough]).size).toBe(2);
+        expect(voicesOf(1, voiceOf(1, 1))[1]).toBe("a");
+        // The segmentation cut one person in two: the pieces sound alike and stay one voice.
+        expect(voicesOf(2, voiceOf(0, 2))[1]).toBe("a");
+    });
+
     test("a voice that crosses windows returns as one turn", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
         const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");

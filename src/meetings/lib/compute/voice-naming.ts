@@ -12,6 +12,7 @@ import {
     type Profile,
     parse,
     type Result,
+    spelled,
     submissionSchema,
     type VoiceNamesRequest,
     voiceNamesRequest,
@@ -71,8 +72,6 @@ export interface NameVoicesOptions {
     /** The one model call. Whoever runs the worker supplies it, with its own accounts. */
     ask: (request: VoiceAsk) => Promise<unknown>;
 }
-
-const spelled = (text: string) => text.trim().normalize("NFC");
 
 /** Keeps the entries that name a voice and a person of the lists, as positions in them, and counts the others. */
 function checkedNames(raw: z.infer<typeof rawVoiceNames>, request: VoiceNamesRequest) {

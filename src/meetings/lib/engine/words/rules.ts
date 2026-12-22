@@ -172,7 +172,8 @@ class Assignments {
         for (const { from, to, bearers, count } of this.answersAt[voice]!) {
             const caller = pickOf(from);
             const next = pickOf(to);
-            if (caller !== next && bearers.includes(next)) {
+            // While one of the two has no pick yet, the answer waits for the voice that is placed later.
+            if (caller >= 0 && next >= 0 && caller !== next && bearers.includes(next)) {
                 // Nobody calls themselves: a call by one of two namesakes means the other one.
                 const called = bearers.length - (bearers.includes(caller) ? 1 : 0);
                 sum += (this.weights.answersCall * count ** this.weights.repeat) / called;

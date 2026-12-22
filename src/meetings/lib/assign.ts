@@ -23,7 +23,7 @@ import {
     proposeProjects,
     reasonText,
 } from "@genesiscz/utils/meetings/proposals";
-import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MEETING_UNCHANGED, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
@@ -344,7 +344,7 @@ export async function askWithVoices(
             return {};
         }
 
-        const { formId } = await askMeeting(store, record, deps, { force: true });
+        const { formId } = await askMeeting(store, record, deps, { replaces: open.formId });
         if (formId) {
             await deps.inbox.cancel(open.formId);
         }
@@ -491,13 +491,16 @@ export async function askMeeting(
     store: MeetingStore,
     record: MeetingRecord,
     deps: AssignDeps,
-    options: { force?: boolean } = {}
+    /** `replaces`: take the place of this open question, unless somebody answered it meanwhile. */
+    options: { force?: boolean; replaces?: string } = {}
 ): Promise<{ formId?: string; skipped?: string }> {
+    const { force, replaces } = options;
     const now = deps.now();
     const config = await deps.config.read();
-    const skipped = options.force
-        ? undefined
-        : skipReason({ record, store, now, retryFailedMin: config.global.assign.retryFailedMin });
+    const skipped =
+        force || replaces !== undefined
+            ? undefined
+            : skipReason({ record, store, now, retryFailedMin: config.global.assign.retryFailedMin });
 
     if (skipped) {
         return { skipped };
@@ -506,9 +509,24 @@ export async function askMeeting(
     const view = await viewProposals(store, record, deps);
     const formId = `meetings-assign-${record.id}-${now.toString(36)}`;
     let claimed = false;
-    setOpen(store, record.id, "ask");
+    let replaced: NonNullable<MeetingRecord["assign"]>["ask"];
+
+    // An open question that is replaced has this step already, and an answer that came meanwhile has closed it.
+    if (replaces === undefined) {
+        setOpen(store, record.id, "ask");
+    }
+
     await store.update(record.id, { command: "assign ask", change: `asked for its project (${formId})` }, (current) => {
-        if (!options.force && current.assign?.ask && current.assign.ask.outcome !== "failed") {
+        const ask = current.assign?.ask;
+
+        // Under the record lock, because an answer can be applied during the awaits above.
+        if (replaces !== undefined) {
+            if (current.project || ask?.formId !== replaces || ask.outcome !== "pending") {
+                return MEETING_UNCHANGED;
+            }
+
+            replaced = ask;
+        } else if (!force && ask && ask.outcome !== "failed") {
             return;
         }
 
@@ -533,7 +551,7 @@ export async function askMeeting(
     });
 
     if (!claimed) {
-        return { skipped: "another process asked first" };
+        return { skipped: replaces === undefined ? "another process asked first" : "the question was answered first" };
     }
 
     try {
@@ -547,7 +565,14 @@ export async function askMeeting(
             record.id,
             { command: "assign ask", change: "the project question could not be posted (decision inbox)" },
             (current) => {
-                if (current.assign?.ask?.formId === formId) {
+                if (current.assign?.ask?.formId !== formId) {
+                    return;
+                }
+
+                // The replaced question still stands in the inbox, so its answer must still find it.
+                if (replaced) {
+                    current.assign.ask = replaced;
+                } else {
                     current.assign.ask.outcome = "failed";
                     current.assign.ask.error = err instanceof Error ? err.message : String(err);
                 }

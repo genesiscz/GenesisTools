@@ -38,7 +38,11 @@ interface EngineConfig {
     readonly projects: MeetingsConfig["projects"];
 }
 
-export const ENGINE_RUN_DEFAULTS = { afterRecording: "guess", onBattery: "wait" } as const;
+/**
+ * `afterRecording` is `off` as long as no service runs the queue: a job would wait for ever and join every later request
+ * for its meeting. The change that registers the runner in the service makes it `guess`.
+ */
+export const ENGINE_RUN_DEFAULTS = { afterRecording: "off", onBattery: "wait" } as const;
 
 /**
  * The one rule for the engine's run after a recording, used by the end of a recording, the service and every command:
