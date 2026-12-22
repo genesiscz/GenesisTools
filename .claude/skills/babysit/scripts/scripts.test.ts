@@ -6221,7 +6221,7 @@ describe("one round as one transaction", () => {
     const replyFile = (items: unknown[]) => ({ pr: 1, round: 1, model: "fixture", intro: "Round 1.", items });
 
     /** A PR branch with one judged commit on top of origin, in a repository with this one's gate scripts faked. */
-    function fixture(options: { tests?: "pass" | "fail"; post?: boolean } = {}) {
+    function fixture(options: { tests?: "pass" | "fail"; post?: boolean; stalls?: boolean } = {}) {
         const dir = scratch("babysit-round-");
         const wt = join(dir, "wt");
         const git = (...args: string[]) => {
@@ -6261,6 +6261,7 @@ describe("one round as one transaction", () => {
         );
         fs.writeFileSync(join(dir, "replies.json"), SafeJSON.stringify(replyFile([item("PRRT_1")])));
         const calls = join(dir, "calls.txt");
+        const checks = join(dir, "checks.txt");
         const preload = join(dir, "preload.ts");
         const view = SafeJSON.stringify({ headRefName: "pr-head", baseRefName: "main" }, { strict: true });
         fs.writeFileSync(
@@ -6270,12 +6271,17 @@ describe("one round as one transaction", () => {
                 "const versions=await import(" + SafeJSON.stringify(join(import.meta.dir, "versions.ts")) + ");",
                 "mock.module(" +
                     SafeJSON.stringify(join(import.meta.dir, "versions.ts")) +
-                    ",()=>({...versions,ensureConfigHooks:()=>'fixture'}));",
+                    ",()=>({...versions,ensureConfigHooks:()=>'fixture',newExecutablesStall:async()=>" +
+                    String(options.stalls ?? false) +
+                    "}));",
                 "const real=Bun.spawnSync;const ok=(out='')=>({exitCode:0,stdout:Buffer.from(out),stderr:Buffer.alloc(0)});",
                 "Bun.spawnSync=(args,opts)=>{",
                 "if(args[0]==='gh') return ok(" + SafeJSON.stringify(view) + ");",
                 "if(args[0]==='git'&&(args.includes('push')||args.includes('fetch'))){if(args.includes('push'))fs.appendFileSync(" +
                     SafeJSON.stringify(calls) +
+                    ",args.join(' ')+'\\n');return ok();}",
+                "if(args[0]!=='git'&&!/check-commits|scripts.test/.test(args[1])){fs.appendFileSync(" +
+                    SafeJSON.stringify(checks) +
                     ",args.join(' ')+'\\n');return ok();}",
                 "return real(args,opts);};",
             ].join("\n")
@@ -6295,7 +6301,7 @@ describe("one round as one transaction", () => {
             return { code: result.exitCode, out: result.stdout.toString() + result.stderr.toString() };
         };
         const pushes = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : []);
-        return { dir, wt, base, head, commit, integrate, pushes };
+        return { dir, wt, base, head, commit, integrate, pushes, checks };
     }
 
     test("a reply file with a problem stops the round before anything is pushed", () => {
@@ -6334,6 +6340,25 @@ describe("one round as one transaction", () => {
         }
     });
 
+    test("an untracked source file stops the round, because the gates would read what the commit does not hold", () => {
+        const round = fixture();
+        fs.writeFileSync(join(round.wt, "src/helper.ts"), "export const b = 1;\n");
+        fs.writeFileSync(join(round.wt, "notes.md"), "notes\n");
+        const result = round.integrate();
+        expect(result.code, result.out).toBe(1);
+        expect(result.out).toContain("?? src/helper.ts");
+        expect(result.out).not.toContain("notes.md");
+        expect(round.pushes()).toEqual([]);
+    });
+
+    test("while new executables stall, Biome runs from the main checkout, never as a fresh binary of the worktree", () => {
+        const round = fixture({ stalls: true });
+        const result = round.integrate("--no-push-hooks");
+        expect(result.code, result.out).toBe(0);
+        expect(fs.readFileSync(round.checks, "utf8").split("\n")[0]).toBe(
+            `${join(round.wt, "node_modules/.bin/biome")} check --no-errors-on-unmatched src/a.ts`
+        );
+    });
     test("Swift test files are reported as not run, with their command, and never reach bun test", () => {
         const round = fixture();
         round.commit("pkg/Package.swift", "// package\n");

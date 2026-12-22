@@ -236,7 +236,16 @@ async function main(): Promise<void> {
         : restackedFrom
           ? must(["git", "merge-base", `origin/${baseRefName}`, head], "merge-base")
           : oldHead;
-    const dirty = () => must(["git", "status", "--short", "--untracked-files=no"], "status");
+    // An untracked source file is not in the commit, but the gates run in this folder and would read it.
+    const untrackedSources = () =>
+        must(["git", "ls-files", "-z", "--others", "--exclude-standard"], "untracked files")
+            .split("\0")
+            .filter((file) => /\.([cm]?[jt]sx?|jsonc?|css|sh)$/.test(file))
+            .map((file) => `?? ${file}`);
+    const dirty = () =>
+        [must(["git", "status", "--short", "--untracked-files=no"], "status"), ...untrackedSources()]
+            .filter(Boolean)
+            .join("\n");
     const changes = dirty();
 
     if (changes) {
@@ -315,7 +324,7 @@ async function main(): Promise<void> {
                 process.exit(1);
             }
         } else {
-            gates({ must, wt, baseRefName, from, head, stalled });
+            gates({ must, wt, main: run.main, baseRefName, from, head, stalled });
 
             if (must(["git", "rev-parse", "HEAD"], "rev-parse HEAD") !== head || dirty()) {
                 console.log(`✖ the worktree moved while the gates ran: nothing pushed; run again`);
@@ -427,12 +436,14 @@ function reportSwiftTests(files: string[], wt: string): void {
 function gates(options: {
     must: (cmd: string[], label: string) => string;
     wt: string;
+    /** The main checkout: its binaries have started before, so they start also while new ones stall. */
+    main: string;
     baseRefName: string;
     from: string;
     head: string;
     stalled: boolean;
 }): void {
-    const { must, wt, baseRefName, from, head, stalled } = options;
+    const { must, wt, main, baseRefName, from, head, stalled } = options;
     const names = (range: string) =>
         must(["git", "diff", "--name-only", "-z", "--diff-filter=d", range], "changed files")
             .split("\0")
@@ -465,7 +476,7 @@ function gates(options: {
         const changed = names(`${from}..${head}`).filter((file) => /\.(ts|tsx|js|jsx|json)$/.test(file));
 
         if (changed.length > 0) {
-            must(["bunx", "biome", "check", "--no-errors-on-unmatched", ...changed], "biome");
+            must([join(main, "node_modules/.bin/biome"), "check", "--no-errors-on-unmatched", ...changed], "biome");
         }
 
         must(["bun", "scripts/ci/lint-rules.ts", "--no-rosters", "--changed", from], "lint-rules");
