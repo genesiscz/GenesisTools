@@ -63,7 +63,7 @@ function main(): void {
             continue;
         }
 
-        // No -x: each -x pick appended another "(cherry picked from commit …)" line that GitHub then showed (Martin, 2026-11-19).
+        // No -x: each -x pick appended another "(cherry picked from commit …)" line that GitHub then showed (2026-11-19).
         if (git(["cherry-pick", sha]).code === 0) {
             console.log(`✔ ${sha} → ${git(["rev-parse", "--short", "HEAD"]).out.trim()}: ${subject}`);
             continue;

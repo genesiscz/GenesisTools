@@ -4,7 +4,7 @@ Open this file when the disk alarm fires, or when free disk is low.
 
 A night of worktrees, Swift builds and test runs fills a disk. `df-watch.ts --below-gb 5` runs from the start of
 every run (SKILL.md step 0a). When it fires, or whenever free disk is low, reclaim at once with the steps below. Do not wait
-for the user and do not ask: Martin gave the standing permission on 2026-10-18 (an agent may reclaim its own
+for the user and do not ask: the user gave the standing permission on 2026-10-18 (an agent may reclaim its own
 session scratch and its own build output, and `tmp-reclaim.ts` is the sanctioned way to delete in /tmp, not `rm`).
 On 2026-10-18 the disk sat full three times while the lead waited for him, and the lead's own session folder held
 14 GB, most of it SwiftPM scratch builds.
@@ -39,6 +39,6 @@ Limits you must know:
 - Machine caches outside /tmp (uv, SwiftPM, a repo's `.build`) are a separate, user-approved decision, not this
   script's.
 - 🛑 Never copy a SwiftPM `.build/` folder for a bench or an A/B: build and measure in the checkout's real `.build`,
-  and for a before and after use two worktrees that already exist (Martin, 2026-10-07; four copies cost 3.5 GB on a
+  and for a before and after use two worktrees that already exist (2026-10-07; four copies cost 3.5 GB on a
   full disk, 2026-10-06, when the session folder had grown to 3.8 GB).
 - Check `du -sh /tmp/cc/<project>/<session>` before the final report.

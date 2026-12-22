@@ -3,7 +3,7 @@
 The stance is fable-judge's: a report is a set of claims, not evidence. Judge every commit as if a stranger wrote
 it, and give the verdict with the evidence. Inline, never delegated: the verdict is the product of this loop.
 
-🛑 **Rule: invoke the `fable-judge` skill and read the whole thing before every push** (Martin, 2026-10-14). Checks
+🛑 **Rule: invoke the `fable-judge` skill and read the whole thing before every push** (2026-10-14). Checks
 and planted regressions alone are not a judgement: on the first overnight run four commits (one of 807 lines) went
 out with green checks and plants but no line-by-line read. The judge reads, side by side, the worker's summary
 report, its reply file (every verdict and every reply text it wants posted) and the FULL diff, tests and sources:

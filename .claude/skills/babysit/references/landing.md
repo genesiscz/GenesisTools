@@ -14,7 +14,7 @@ dedicated-review findings included), so no critical or high finding is open; eve
 the PR once (the merge bar, step 3.5); a reply on every thread that needs one (SKILL.md step 7, replies); CI green on the landing tree; its base is master or a parent the run merges first (a PR stacked on another session's branch
 waits for that branch). Merge without waiting for the review of the last judged fix. Policy-deferred Medium/Low
 threads may remain OPEN. In an unattended land-it job a red CI, an open
-Critical or High, a conflict or a failing test is the next task, never a reason to park the PR with a note (Martin,
+Critical or High, a conflict or a failing test is the next task, never a reason to park the PR with a note (the user,
 2026-10-05: "you just resolve the issues and iterate until ur able to drive it to master"); keep the guardrails
 (`tools github merge` only, no bypassed check, no paid CodeRabbit usage). Then the recipe below, which
 `bun .claude/skills/babysit/scripts/land.ts --run <dir> --pr <N> --merge` runs as one command (without `--merge` it
@@ -71,7 +71,7 @@ turns the same merge into hundreds of conflicts.
 
 ### Stacks: merge the parent in during the rounds, rebase the stack once to land
 
-Martin, 2026-11-10 (❓ DECISION 1 of the "Unified review" run). The 2026-11-05 train rebased stacked branches during
+The user decided this on 2026-11-10. The 2026-11-05 train rebased stacked branches during
 the rounds and lost review fixes in #733, #735 and #738; a merge commit replays nothing, so nothing can be dropped.
 
 1. **During the rounds, never rebase a stacked branch.** When a parent's round is pushed, merge the parent's new head
