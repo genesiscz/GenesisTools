@@ -6,7 +6,7 @@ import type { VoiceGroups } from "../../voice-names";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
-import { type JoinedName, joinWitnesses } from "./agreement";
+import { type JoinedName, joinWitnesses, soundName } from "./agreement";
 import { type VoiceFinding, voiceFinding } from "./finding";
 import type { PossiblePeople } from "./people";
 import { rulesWitness } from "./rules";
@@ -19,6 +19,8 @@ export interface NamedVoice {
     readonly finding: VoiceFinding;
     /** The speech the grouping gave the voice. */
     readonly seconds: number;
+    /** What the voice is called when nothing decided in this meeting counts, and whether that name is sure. */
+    readonly withoutAnswers?: { readonly name: JoinedName; readonly sure: boolean };
 }
 
 export interface VoiceNames {
@@ -37,6 +39,8 @@ export interface NameVoicesInput {
     readonly transcript: ReadonlyArray<{ readonly text: string }>;
     readonly groups: VoiceGroups;
     readonly sound: readonly GroupName[];
+    /** The sound's names from the samples of other meetings and from the call alone. */
+    readonly withoutAnswers?: readonly GroupName[];
     /** Whose each voice at the microphone is, while no seat says who sits there. */
     readonly microphone?: ReadonlyMap<string, MicrophoneVoice>;
     readonly scope: ModelScope;
@@ -121,6 +125,18 @@ export async function nameVoices(
     }
 
     const heard = new Map(sound.map((name) => [name.group, name]));
+    const alone = new Map((input.withoutAnswers ?? []).map((name) => [name.group, soundName(name)]));
+    const joinedAlone = new Map(
+        joinWitnesses(input.withoutAnswers ?? [], [...said.values()]).map((name) => [name.voice, name])
+    );
+    const withoutAnswers = (voice: string): Pick<NamedVoice, "withoutAnswers"> => {
+        const name = joinedAlone.get(voice);
+        const own = alone.get(voice);
+        const sure =
+            name?.agreement === "agreed" ||
+            (name?.agreement === "voice-only" && own !== undefined && groupBand(own) === "sure");
+        return name ? { withoutAnswers: { name, sure } } : {};
+    };
     const voices = new Map<string, NamedVoice>();
     let unnamed = 0;
     for (const voice of order) {
@@ -130,6 +146,7 @@ export async function nameVoices(
             voice,
             name,
             seconds: groups.voices.get(voice)?.seconds ?? 0,
+            ...withoutAnswers(voice),
             finding: voiceFinding({
                 joined: name,
                 sound: heard.get(voice),

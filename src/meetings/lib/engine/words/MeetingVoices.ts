@@ -78,6 +78,8 @@ export async function nameMeetingVoices(options: {
     config: MeetingsConfig;
     groups: VoiceGroups;
     sound: readonly GroupName[];
+    /** The sound's names from the samples of other meetings alone (`nameByVoice`). */
+    withoutAnswers?: readonly GroupName[];
     microphone?: NameVoicesInput["microphone"];
     /** Who the call showed speaking on each line. */
     measured: readonly LineEvidence[];
@@ -106,10 +108,13 @@ export async function nameMeetingVoices(options: {
             personName,
         });
     const written = peopleWith();
-    const heard = withCallNames(
-        options.sound,
-        nameGroupsByCall({ groups: options.groups, lines: options.measured, selfName: options.selfName, personName })
-    );
+    const call = nameGroupsByCall({
+        groups: options.groups,
+        lines: options.measured,
+        selfName: options.selfName,
+        personName,
+    });
+    const heard = withCallNames(options.sound, call);
     const { compared, names: saved } = namesByLibrary({
         project: record.project,
         people: written,
@@ -135,6 +140,7 @@ export async function nameMeetingVoices(options: {
         transcript: meeting.transcript,
         groups: options.groups,
         sound,
+        withoutAnswers: withCallNames(options.withoutAnswers ?? [], call),
         microphone: options.microphone,
         scope: {
             meeting: record.id,

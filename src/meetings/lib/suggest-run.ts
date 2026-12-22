@@ -668,6 +668,7 @@ async function readSuggestInputs(
                 ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
                 : {};
         const sound: GroupName[] = [];
+        const withoutAnswers: GroupName[] = [];
         const settings = profiles
             ? {
                   ...config.global.speakerLabels,
@@ -686,7 +687,10 @@ async function readSuggestInputs(
             assignmentMode: options.engine.assignment.labelMode,
             readVoiceLines: await recording.labelReader(),
             ...grouped,
-            onGroupNames: (names) => sound.push(...names),
+            onGroupNames: (names, alone = []) => {
+                sound.push(...names);
+                withoutAnswers.push(...alone);
+            },
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
@@ -724,6 +728,7 @@ async function readSuggestInputs(
                     config,
                     groups: grouped.groups,
                     sound,
+                    withoutAnswers,
                     microphone:
                         selfName !== undefined && inputs.microphoneGroups
                             ? microphoneVoices({
