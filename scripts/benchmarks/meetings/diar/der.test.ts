@@ -5,7 +5,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { collectTruth } from "../truth";
 import { maxAssignment, scoreDer } from "./der";
 import { assembleLedger, conflictTruth, truthOf, truthPart } from "./ledger";
-import { lineOfClip, scoreLines } from "./lines";
+import { lineOfClip, saidWithin, scoreLines } from "./lines";
 import {
     alignToSource,
     analysisMisses,
@@ -163,6 +163,27 @@ describe("scoreLines", () => {
         expect(score.people).toBe(2);
         expect(score.pairPrecision).toBe(1);
         expect(score.pairRecall).toBe(0.5);
+        expect(score.onSegments).toBe(0);
+    });
+
+    it("scores a line on the time of its words, and on its whole span only when the recorder wrote none", () => {
+        // The first line runs 9 s past its words. The second one has no segment. In the third two voices share the words.
+        const segments = [
+            { startSec: 9, endSec: 11 },
+            { startSec: 40, endSec: 42 },
+            { startSec: 43, endSec: 45 },
+        ];
+        const line = (person: string, fromSec: number, toSec: number) => {
+            const said = saidWithin({ fromSec, toSec }, segments);
+            return { person, fromSec, toSec, ...(said.length ? { said } : {}) };
+        };
+        const lines = [line("P1", 10, 20), line("P1", 20, 24), line("P2", 40, 50)];
+        const turns = [turn("a", 9, 11), turn("a", 20, 23), turn("a", 40, 42), turn("b", 43, 45)];
+        const input = { meeting: "m", truth: "ear", diarizer: "d", lines, turns };
+
+        expect(lines[0]!.said).toEqual([{ from: 10, to: 11 }]);
+        expect(scoreLines(input)).toMatchObject({ uncovered: 1, onSegments: 2, pairF1: 1 });
+        expect(scoreLines({ ...input, time: "span" })).toMatchObject({ uncovered: 2, onSegments: 0, pairF1: 0 });
     });
 });
 
