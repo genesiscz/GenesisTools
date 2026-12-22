@@ -46,6 +46,12 @@ whole phrase with one meaning, so a table answers it. The phrase must be the who
 window or in the menus. Everything else goes to the planner, and nothing was sent before. The alternative was a small
 model that reads each phrase. The on-device model needs about 0.6 s for one choice, and the input itself takes 0.1 s.
 
+**Every drive shows the same small window.** It says the step that runs, the next one and what the run waits for, and it
+has a Stop button. The session opens it, not the command, so the CLI, MCP and speech cannot differ. It is a process of its
+own that gets one JSON line for each change, so a run never waits for it, and a run under 0.7 s does not start it. Tests and
+measurements do not get it. The notch widget was the other place for it. It needs the app to run, and this window needs
+nothing but the native tool.
+
 **No input is sent twice.** The hands try a step again only when the native side says that it never started. When
 delivery is unknown, the run ends. When the user takes over, the clock of the run stops, the hands wait until the
 window is quiet and then look again.

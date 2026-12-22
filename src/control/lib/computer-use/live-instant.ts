@@ -205,6 +205,8 @@ export async function runInstant(step: InstantStep, plan: Drive, driver: Omit<Ha
     }
     const endMs = performance.now() - start;
     prof.record("instant", endMs);
+    // Told only now: before, nobody knows if this phrase is a command or a goal for the planner.
+    driver.onProgress?.({ kind: "step", step: plan.goal });
     const report = {
         pace: "instant" as const,
         completed: problem === undefined ? 1 : 0,

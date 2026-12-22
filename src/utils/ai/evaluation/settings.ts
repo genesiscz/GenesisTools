@@ -23,6 +23,11 @@ export const CONTROL_MODEL_MODES = MODEL_ACCESS;
 export type ControlModelMode = ModelAccess;
 export const DEFAULT_CONTROL_MODELS: ControlModelMode = DEFAULT_MODEL_ACCESS;
 
+/** Where a run of `control` shows its step and its Stop button. */
+export const CONTROL_STATUS_PLACES = ["top", "bottom", "off"] as const;
+export type ControlStatusPlace = (typeof CONTROL_STATUS_PLACES)[number];
+export const DEFAULT_CONTROL_STATUS: ControlStatusPlace = "top";
+
 export const jevSettingsSchema = z
     .object({
         provider: z.enum(EVALUATION_PROVIDERS),
@@ -40,7 +45,11 @@ export const jevSettingsSchema = z
         historyDepth: z.number().int().nonnegative(),
         browser: z.object({ port: z.number().int().positive() }).partial(),
         control: z
-            .object({ models: z.enum(CONTROL_MODEL_MODES), privateApps: z.array(z.string().min(1).max(300)).max(200) })
+            .object({
+                models: z.enum(CONTROL_MODEL_MODES),
+                privateApps: z.array(z.string().min(1).max(300)).max(200),
+                status: z.enum(CONTROL_STATUS_PLACES),
+            })
             .partial(),
     })
     .partial();
@@ -51,7 +60,8 @@ export type JevSettingKey =
     | Exclude<keyof JevSettings, "browser" | "control">
     | "browser.port"
     | "control.models"
-    | "control.privateApps";
+    | "control.privateApps"
+    | "control.status";
 
 export interface SettingSpec {
     key: JevSettingKey;
@@ -119,6 +129,12 @@ export const JEV_SETTINGS: readonly SettingSpec[] = [
         fallback: "password managers",
     },
     {
+        key: "control.status",
+        describe: "the small window with the current step and a Stop button, for a drive longer than 0.7 s",
+        values: CONTROL_STATUS_PLACES,
+        fallback: DEFAULT_CONTROL_STATUS,
+    },
+    {
         key: "cursorOverlay",
         describe: "draw the cursor overlay where an act landed, so a watching human sees it",
         values: ["on", "off"],
@@ -155,6 +171,10 @@ export function settingAt(settings: JevSettings, key: JevSettingKey): string | n
     if (key === "control.privateApps") {
         return settings.control?.privateApps?.join(", ");
     }
+
+    if (key === "control.status") {
+        return settings.control?.status;
+    }
     return settings[key];
 }
 
@@ -174,6 +194,10 @@ function withSetting(settings: JevSettings, key: JevSettingKey, value: string | 
             .filter(Boolean);
         return { ...settings, control: { ...settings.control, privateApps } };
     }
+
+    if (key === "control.status") {
+        return { ...settings, control: { ...settings.control, status: z.enum(CONTROL_STATUS_PLACES).parse(value) } };
+    }
     return { ...settings, [key]: value };
 }
 
@@ -184,9 +208,14 @@ function withoutSetting(settings: JevSettings, key: JevSettingKey): JevSettings 
         return Object.keys(browser).length === 0 ? omit(settings, "browser") : { ...settings, browser };
     }
 
-    if (key === "control.models" || key === "control.privateApps") {
+    if (key === "control.models" || key === "control.privateApps" || key === "control.status") {
         const control = { ...settings.control };
-        delete control[key === "control.models" ? "models" : "privateApps"];
+        const field = {
+            "control.models": "models",
+            "control.privateApps": "privateApps",
+            "control.status": "status",
+        } as const;
+        delete control[field[key]];
         return Object.keys(control).length === 0 ? omit(settings, "control") : { ...settings, control };
     }
     return omit(settings, key);

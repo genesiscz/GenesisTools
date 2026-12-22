@@ -124,9 +124,16 @@ export type Drive = Omit<DriveInput, "until"> & {
 export interface DriveHooks {
     /** Nothing is pressed before this resolves. A queue plans meanwhile, so a dropped run leaves no trace. */
     cleared?: Promise<unknown>;
-    /** Each step, when it starts. */
-    onStep?(step: string): void;
+    onProgress?(progress: DriveProgress): void;
 }
+/** What a run does right now, for a person who watches it. */
+export type DriveProgress =
+    /** This step starts. */
+    | { kind: "step"; step: string }
+    /** The steps that are written and wait for their turn, in order. */
+    | { kind: "queue"; steps: string[] }
+    /** Nothing moves until the model, the answer of the user, or the user's own work in the window is done. */
+    | { kind: "wait"; for: "model" | "yes" | "user" };
 export type StepPlan = Drive & { pace: "step"; model: VisionModel };
 export type QueuePlan = Drive & { pace: "queue"; model: PlannerModel };
 

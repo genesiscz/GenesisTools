@@ -223,7 +223,11 @@ export class Talk {
             signal.throwIfAborted();
             result = await this.host.drive(goal, earlier, signal, {
                 cleared,
-                onStep: (step) => this.host.onStatus({ kind: "step", step }),
+                onProgress: (progress) => {
+                    if (progress.kind === "step") {
+                        this.host.onStatus(progress);
+                    }
+                },
             });
         } catch (error) {
             result = { ok: false, error: error instanceof Error ? error.message : "The run failed" };
