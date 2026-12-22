@@ -127,7 +127,7 @@ const ANY_DECLARATION =
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 /** A line without its ending and without a byte order mark, which is what two copies of one line share. */
-const bare = (line: string): string => line.replace(/\r?\n$/, "").replaceAll(BOM, "");
+const bare = (line: string): string => line.replace(/\r?\n$/, "").replace(/^\uFEFF/, "");
 
 const splitLines = (content: string): string[] => (content === "" ? [] : content.split(/(?<=\n)/));
 
@@ -136,10 +136,9 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const unknownState = (why: string): FableReplaceError =>
     new FableReplaceError(`cannot tell what conflicts there are: ${why}`, 2);
 
-const git = (cwd: string, args: string[], input?: string): { status: number; stdout: Buffer; stderr: string } => {
+const git = (cwd: string, args: string[]): { status: number; stdout: Buffer; stderr: string } => {
     const done = spawnSync("git", args, {
         cwd,
-        input,
         env: process.env,
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
@@ -195,13 +194,23 @@ const markerSize = (root: string, rel: string): number => {
     return Number.isInteger(size) && size > 0 ? size : DEFAULT_MARKER_SIZE;
 };
 
-const isMarker = (line: string, char: string, size: number): boolean => {
+const isMarker = ({ line, char, size }: { line: string; char: string; size: number }): boolean => {
     const text = bare(line);
     return text.startsWith(char.repeat(size)) && (text.length === size || text[size] === " ");
 };
 
 /** The blocks of the three stages in file order, or an empty list when this git cannot merge them. */
-const stageBlocks = (root: string, ours: Stage, base: Stage, theirs: Stage): StageBlock[] => {
+const stageBlocks = ({
+    root,
+    ours,
+    base,
+    theirs,
+}: {
+    root: string;
+    ours: Stage;
+    base: Stage;
+    theirs: Stage;
+}): StageBlock[] => {
     const args = ["merge-file", "-p", "--diff3", "--object-id", `--marker-size=${STAGE_MARKER_SIZE}`];
     const ids = [ours.sha, base.sha, theirs.sha];
     let done = git(root, [...args, "--diff-algorithm=histogram", ...ids]);
@@ -217,15 +226,15 @@ const stageBlocks = (root: string, ours: Stage, base: Stage, theirs: Stage): Sta
     let open: { ours: string[]; base: string[]; theirs: string[] } | null = null;
     let part: "ours" | "base" | "theirs" = "ours";
     for (const line of splitLines(done.stdout.toString("utf8"))) {
-        if (isMarker(line, "<", STAGE_MARKER_SIZE)) {
+        if (isMarker({ line, char: "<", size: STAGE_MARKER_SIZE })) {
             open = { ours: [], base: [], theirs: [] };
             part = "ours";
         } else if (open === null) {
-        } else if (isMarker(line, "|", STAGE_MARKER_SIZE)) {
+        } else if (isMarker({ line, char: "|", size: STAGE_MARKER_SIZE })) {
             part = "base";
-        } else if (isMarker(line, "=", STAGE_MARKER_SIZE)) {
+        } else if (isMarker({ line, char: "=", size: STAGE_MARKER_SIZE })) {
             part = "theirs";
-        } else if (isMarker(line, ">", STAGE_MARKER_SIZE)) {
+        } else if (isMarker({ line, char: ">", size: STAGE_MARKER_SIZE })) {
             blocks.push(open);
             open = null;
         } else {
@@ -274,7 +283,7 @@ const fitsAt = ({
     }) ?? -1;
 
 /** The base of a working block: its stage block's base without the lines the marker style trimmed from both sides. */
-const trimmedBase = (block: StageBlock, ours: string[], at: number): string[] | null => {
+const trimmedBase = ({ block, ours, at }: { block: StageBlock; ours: string[]; at: number }): string[] | null => {
     if (block.base === null) {
         return null;
     }
@@ -296,39 +305,67 @@ const trimmedBase = (block: StageBlock, ours: string[], at: number): string[] | 
 interface Sides {
     /** The stage lines of each side, bare. */
     ours: string[];
+    base: string[];
     theirs: string[];
     blocks: StageBlock[];
     /** No stage 1: both sides added the file. */
     added: boolean;
 }
 
-/** The base of this candidate block when the stages hold it, undefined when they do not (it was edited by hand). */
-const matchStages = (
-    sides: Sides,
-    region: Region,
-    before: string | null | undefined,
-    after: string | null | undefined
-): { base: string[] | null } | undefined => {
+interface Held {
+    base: string[] | null;
+    /** The stage block's whole base, untrimmed, when one stage block holds the working block. */
+    whole?: string[] | null;
+}
+
+interface Candidate {
+    sides: Sides;
+    region: Region;
+    before: string | null | undefined;
+    after: string | null | undefined;
+}
+
+/** Where the two sides of this candidate block sit in the stages, undefined when they do not. */
+const heldSides = ({ sides, region, before, after }: Candidate): Held | undefined => {
     const ours = region.ours.map(bare);
     const theirs = region.theirs.map(bare);
     const holding = sides.blocks.filter((b) => runsOf(b.ours, ours).length > 0 && runsOf(b.theirs, theirs).length > 0);
     for (const block of holding) {
         const at = fitsAt({ side: block.ours, part: ours, before, after });
         if (at !== -1 && fitsAt({ side: block.theirs, part: theirs, before, after }) !== -1) {
-            return { base: trimmedBase(block, ours, at) };
+            return { base: trimmedBase({ block, ours, at }), whole: block.base };
         }
     }
 
-    if (holding.length > 0) {
+    // No single stage block holds both (git joined or split blocks another way). A side that sits in one block alone
+    // was copied from another place, and both sides must stand between these neighbours in their own stage.
+    const fromOneBlock =
+        (ours.length > 0 && sides.blocks.some((b) => runsOf(b.ours, ours).length > 0)) ||
+        (theirs.length > 0 && sides.blocks.some((b) => runsOf(b.theirs, theirs).length > 0));
+    if (holding.length > 0 || fromOneBlock) {
         return undefined;
     }
 
-    // No single stage block holds it (git joined or split blocks another way): the whole stages have to.
-    const whole = sides.added
-        ? fitsAt({ side: sides.ours, part: ours, before, after }) !== -1 &&
-          fitsAt({ side: sides.theirs, part: theirs, before, after }) !== -1
-        : runsOf(sides.ours, ours).length > 0 && runsOf(sides.theirs, theirs).length > 0;
-    return whole ? { base: sides.added ? [] : null } : undefined;
+    const stand =
+        fitsAt({ side: sides.ours, part: ours, before, after }) !== -1 &&
+        fitsAt({ side: sides.theirs, part: theirs, before, after }) !== -1;
+    return stand ? { base: sides.added ? [] : null } : undefined;
+};
+
+/** The base of this candidate block when the stages hold it, undefined when they do not (it was edited by hand). */
+const matchStages = (candidate: Candidate): Held | undefined => {
+    const held = heldSides(candidate);
+    const { sides, region, before, after } = candidate;
+    const written = region.base;
+    if (held === undefined || written === null) {
+        return held;
+    }
+
+    // A base that the file shows (diff3) is part of the block: an edit of it alone is a hand edit too.
+    const genuine =
+        [held.base, held.whole].some((base) => base !== undefined && base !== null && sameLines(written, base)) ||
+        fitsAt({ side: sides.base, part: written, before, after }) !== -1;
+    return genuine ? held : undefined;
 };
 
 interface Parsed {
@@ -339,17 +376,17 @@ interface Parsed {
 }
 
 /** The open blocks of the working file. A file's own marker-like text is told apart by the stages holding it. */
-const parseWorking = (lines: string[], size: number, sides: Sides): Parsed => {
+const parseWorking = ({ lines, size, sides }: { lines: string[]; size: number; sides: Sides }): Parsed => {
     const text = lines.map(bare);
     const ends: number[] = [];
     const mids: number[] = [];
     const bases: number[] = [];
     lines.forEach((line, i) => {
-        if (isMarker(line, ">", size)) {
+        if (isMarker({ line, char: ">", size })) {
             ends.push(i);
         } else if (text[i] === "=".repeat(size)) {
             mids.push(i);
-        } else if (isMarker(line, "|", size)) {
+        } else if (isMarker({ line, char: "|", size })) {
             bases.push(i);
         }
     });
@@ -364,7 +401,7 @@ const parseWorking = (lines: string[], size: number, sides: Sides): Parsed => {
         const previous = regions.at(-1);
         const before = start === 0 ? null : previous?.end === start - 1 ? undefined : text[start - 1];
         const next = lines[end + 1];
-        const after = next === undefined ? null : isMarker(next, "<", size) ? undefined : text[end + 1];
+        const after = next === undefined ? null : isMarker({ line: next, char: "<", size }) ? undefined : text[end + 1];
         return [before, after];
     };
     const blockAt = (start: number): Region | null => {
@@ -383,7 +420,8 @@ const parseWorking = (lines: string[], size: number, sides: Sides): Parsed => {
                         theirs: lines.slice(mid + 1, end),
                         base: split === null ? null : lines.slice(split + 1, mid).map(bare),
                     };
-                    const matched = matchStages(sides, region, ...around(start, end));
+                    const [before, after] = around(start, end);
+                    const matched = matchStages({ sides, region, before, after });
                     if (matched !== undefined) {
                         return { ...region, base: region.base ?? matched.base };
                     }
@@ -395,7 +433,7 @@ const parseWorking = (lines: string[], size: number, sides: Sides): Parsed => {
     };
 
     for (let i = 0; i < lines.length; i++) {
-        if (!isMarker(lines[i], "<", size)) {
+        if (!isMarker({ line: lines[i], char: "<", size })) {
             continue;
         }
 
@@ -435,7 +473,7 @@ const cutMiddle = (lines: string[]): string => {
     return [...lines.slice(0, half), cut, ...lines.slice(-half)].join("\n");
 };
 
-const shownSide = (base: string[] | null, side: string[], uncut: boolean): string => {
+const shownSide = ({ base, side, uncut }: { base: string[] | null; side: string[]; uncut: boolean }): string => {
     const shown = (lines: string[]): string => (uncut ? lines.join("\n") : cutMiddle(lines));
     if (base === null || base.length === 0) {
         return shown(side);
@@ -449,7 +487,15 @@ const shownSide = (base: string[] | null, side: string[], uncut: boolean): strin
     return shown(diff.split("\n"));
 };
 
-const kindOf = (base: string[] | null, ours: string[], theirs: string[]): Conflict["kind"] => {
+const kindOf = ({
+    base,
+    ours,
+    theirs,
+}: {
+    base: string[] | null;
+    ours: string[];
+    theirs: string[];
+}): Conflict["kind"] => {
     if (base !== null && base.length === 0) {
         return "both-insert";
     }
@@ -542,7 +588,7 @@ const wholeFileReason = ({
         : `generated file (${generated}): ${takeOne} or run its generator; never merge it by hand`;
 };
 
-const noMarkerReason = (bytes: Buffer, blobs: Map<number, Buffer>, rel: string): string => {
+const noMarkerReason = ({ bytes, blobs, rel }: { bytes: Buffer; blobs: Map<number, Buffer>; rel: string }): string => {
     const add = `\`git add -- ${shellQuote(rel)}\` when the content is right`;
     const holds = [2, 3].find((stage) => blobs.get(stage)?.equals(bytes));
     if (holds !== undefined) {
@@ -618,7 +664,7 @@ const operationOf = (root: string, stash: boolean): Pick<ConflictList, "operatio
     return { operation: null, ours: "ours is the current side", theirs: "theirs is the incoming side" };
 };
 
-const scan = (cwd: string, uncut = false): Scan => {
+const scan = ({ cwd, uncut = false }: { cwd: string; uncut?: boolean }): Scan => {
     if (!fs.existsSync(cwd)) {
         throw unknownState(`there is no folder ${cwd}`);
     }
@@ -682,10 +728,11 @@ const scan = (cwd: string, uncut = false): Scan => {
         const sides: Sides = {
             ours: splitLines(oursStage).map(bare),
             theirs: splitLines(theirsStage).map(bare),
-            blocks: base === undefined ? [] : stageBlocks(root, ours, base, theirs),
+            base: splitLines(blobs.get(1)?.toString("utf8") ?? "").map(bare),
+            blocks: base === undefined ? [] : stageBlocks({ root, ours, base, theirs }),
             added: base === undefined,
         };
-        const parsed = parseWorking(lines, size, sides);
+        const parsed = parseWorking({ lines, size, sides });
         if (parsed.unclosed.length > 0) {
             skip(`unclosed conflict block at line ${parsed.unclosed.join(", ")}: resolve this file by hand`);
             continue;
@@ -702,7 +749,7 @@ const scan = (cwd: string, uncut = false): Scan => {
 
         if (parsed.regions.length === 0) {
             if (parsed.edited.length === 0) {
-                skip(noMarkerReason(bytes, blobs, rel));
+                skip(noMarkerReason({ bytes, blobs, rel }));
             }
 
             continue;
@@ -711,19 +758,28 @@ const scan = (cwd: string, uncut = false): Scan => {
         stash ||= /^\uFEFF?<+ Updated upstream|^>+ Stashed changes/m.test(content);
         files.set(abs, { abs, file, content, oursStage, theirsStage });
         const names = SCRIPT_FILE.test(rel) ? enclosingNames(lines, parsed.regions) : [];
+        const keys = parsed.regions.map((region) =>
+            [
+                rel,
+                region.ours.map(bare).join("\n"),
+                region.theirs.map(bare).join("\n"),
+                region.base?.join("\n") ?? "?",
+            ].join("\0")
+        );
         parsed.regions.forEach((region, i) => {
             const sideOurs = region.ours.map(bare);
             const sideTheirs = region.theirs.map(bare);
-            const hash = sha256(
-                [rel, sideOurs.join("\n"), sideTheirs.join("\n"), region.base?.join("\n") ?? "?"].join("\0")
-            );
+            // Equal blocks differ only by their place, so the id also carries how many are still open: once one is
+            // answered, the ids of the others change and a repeated answer is refused instead of hitting one of them.
+            const twins = keys.filter((key) => key === keys[i]).length;
+            const hash = sha256(`${keys[i]}\0${twins}`);
             const conflict: Conflict = {
                 id: `c${blocks.length + 1}-${hash.slice(0, 4)}`,
                 file,
                 line: region.start + 1,
-                kind: kindOf(region.base, sideOurs, sideTheirs),
-                ours: shownSide(region.base, sideOurs, uncut),
-                theirs: shownSide(region.base, sideTheirs, uncut),
+                kind: kindOf({ base: region.base, ours: sideOurs, theirs: sideTheirs }),
+                ours: shownSide({ base: region.base, side: sideOurs, uncut }),
+                theirs: shownSide({ base: region.base, side: sideTheirs, uncut }),
                 base: region.base?.length === 0 ? "" : null,
             };
             if (names[i] !== undefined) {
@@ -744,7 +800,7 @@ const scan = (cwd: string, uncut = false): Scan => {
 
 /** Every open conflict, a long side cut in its middle; with `only`, just those ids and both sides uncut. */
 export const listConflicts = ({ cwd, only }: { cwd: string; only?: string[] }): ConflictList => {
-    const { list } = scan(cwd, only !== undefined);
+    const { list } = scan({ cwd, uncut: only !== undefined });
     if (only === undefined) {
         return list;
     }
@@ -803,8 +859,22 @@ const sharedEnd = (region: Region, lines: string[]): string[] => {
     return above !== undefined && bare(above).trim() === "" ? [...shared, above] : shared;
 };
 
+/** A side or an answer without the byte order mark in front of its first line. One inside a line is content. */
+const unmarked = (lines: string[]): string[] =>
+    lines.map((line, i) => (i === 0 && line.startsWith(BOM) ? line.slice(BOM.length) : line));
+
 /** The lines a choice puts in place of the block. */
-const answerLines = (region: Region, choice: ConflictChoice, eol: string, between: string[]): string[] => {
+const answerLines = ({
+    region,
+    choice,
+    eol,
+    between,
+}: {
+    region: Region;
+    choice: ConflictChoice;
+    eol: string;
+    between: string[];
+}): string[] => {
     if (choice === "ours") {
         return region.ours;
     }
@@ -855,7 +925,7 @@ const startsWithBom = (open: OpenFile, choice: ConflictChoice): boolean => {
     return ours || theirs;
 };
 
-const lostLines = (id: string, region: Region, answer: string[]): LostLines[] => {
+const lostLines = ({ id, region, answer }: { id: string; region: Region; answer: string[] }): LostLines[] => {
     const kept = new Set(answer.map(bare));
     const sides = { ours: region.ours.map(bare), theirs: region.theirs.map(bare) };
     return (["ours", "theirs"] as const).flatMap((side) => {
@@ -872,7 +942,7 @@ export const resolveConflicts = ({
     cwd: string;
     resolve: Record<string, ConflictChoice>;
 }): { edits: FileEdit[]; lost: LostLines[]; joined: JoinedLines[]; open: string[] } => {
-    const { blocks, files } = scan(cwd);
+    const { blocks, files } = scan({ cwd });
     const openIds = blocks.map((block) => block.conflict.id);
     const listed = blocks.map((b) => `${b.conflict.id} (${b.conflict.file}:${b.conflict.line})`).join(", ");
     for (const [id, choice] of Object.entries(resolve)) {
@@ -916,11 +986,14 @@ export const resolveConflicts = ({
                 joined.push({ id: conflict.id, lines: between.map(bare).filter((line) => line.trim() !== "") });
             }
 
-            let answer = answerLines(region, choice, eol, between);
-            lost.push(...lostLines(conflict.id, region, answer));
-            if (region.start === 0) {
+            // The first block of a file carries each side's file mark; it is written once, in front of the whole file.
+            const first = region.start === 0;
+            const sides = first ? { ...region, ours: unmarked(region.ours), theirs: unmarked(region.theirs) } : region;
+            let answer = answerLines({ region: sides, choice, eol, between });
+            lost.push(...lostLines({ id: conflict.id, region, answer }));
+            if (first) {
                 bom = startsWithBom(open, choice);
-                answer = answer.map((line) => line.replaceAll(BOM, ""));
+                answer = unmarked(answer);
             }
 
             if (region.end === lines.length - 1) {
