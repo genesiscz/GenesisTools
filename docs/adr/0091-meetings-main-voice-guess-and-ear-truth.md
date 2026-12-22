@@ -98,6 +98,7 @@ All runs on the Mac, in the worktree of this change, with the ledger of 2026-12-
 ## Consequences
 
 - A group whose lines of one voice are all decided has no member left, so its main-voice lines get no guess.
+  2026-12-22: it now lends them the person whom its answers name, as a guess that asks nothing.
 - Only an open range that a rule proposed gets a `heardVoice`. A range that was decided before this change, or that an
   agent stated, never gets one, also not in a later finish: after the as-is replays 0 of 120 decided ranges hold it. So
   the guard protects new answers, and not yet the meetings that are answered already.

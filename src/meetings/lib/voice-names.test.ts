@@ -2010,6 +2010,56 @@ test("group naming: the lines a person named in this meeting name their voice gr
     expect(labels[0]!.voiceGroup).toBeUndefined();
 });
 
+test("group naming: a voice whose own lines are all answered still lends its person to a line it leads", () => {
+    const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
+    const own = [
+        line([1, 0.02], { ...at(0), group: "s1" }),
+        line([0.99, 0.05], { ...at(1), group: "s1" }),
+        line([0.02, 1], { ...at(2), group: "s2" }),
+        line([0.05, 0.99], { ...at(3), group: "s2" }),
+    ];
+    const led = line([], { ...at(4), channels: [], mainVoice: { group: "s1", share: 0.9 } });
+    const named = (lines: VoiceLine[], people: string[]) => {
+        const groups = new Map<string, string | undefined>();
+        const answered = new Map(people.map((person, index) => [index, person]));
+        const labels = nameByVoice({
+            ...settings,
+            store: storeOf({}),
+            lines,
+            attended: ["Alice Example", "Bob Example"].map((person) => ({
+                person,
+                seat: "mic" as const,
+                fromSec: 0,
+                toSec: 1000,
+            })),
+            naming: "group" as const,
+            certain: answered,
+            answered,
+            onGroupNames: (all) => {
+                for (const name of all) {
+                    groups.set(name.group, name.person);
+                }
+            },
+        });
+        return { labels, groups };
+    };
+    const { labels, groups } = named([...own, led], ["Alice Example", "Alice Example", "Bob Example"]);
+
+    expect(labels[4]).toMatchObject({
+        person: "Alice Example",
+        reviewOnly: true,
+        groupBasis: "answered",
+        voiceGroup: "s1",
+        mainVoice: 0.9,
+    });
+    // The words witness hears the name too, else the line would show a number.
+    expect(groups.get("s1")).toBe("Alice Example");
+    // The other voices read as they do without the line.
+    expect(labels.slice(0, 4)).toEqual(named(own, ["Alice Example", "Alice Example", "Bob Example"]).labels);
+    // Answers that split evenly say nobody.
+    expect(named([...own, led], ["Alice Example", "Bob Example"]).labels[4]!.person).toBeUndefined();
+});
+
 test("group naming cuts a line heard as several voices at its turns, each piece a guess of its group's person", () => {
     const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
     const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
