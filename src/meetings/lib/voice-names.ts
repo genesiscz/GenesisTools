@@ -1036,6 +1036,18 @@ function nameLinesByVoice(options: NamingInputs): LineLabel[] {
                 reason: waiting,
             };
         }
+        // Somebody who came or left during the line may be its speaker too, and no score above compared them.
+        const passing = touching.find(
+            ({ person }) =>
+                !present.has(person) &&
+                (!line.eligible || line.eligible.some((name) => sameName(name, person))) &&
+                (profiles.has(profileKey(person, target)) || !neverShown?.some((name) => sameName(name, person)))
+        );
+        if (passing && first.score < gate.unsampledScore) {
+            return profiles.has(profileKey(passing.person, target))
+                ? { ...scored, reason: "below-gate" }
+                : { ...scored, next: { person: passing.person, score: 0 }, reason: "unsampled-present" };
+        }
         if (!second && first.score < gate.loneScore) {
             return { ...scored, reason: "no-rival-sample" };
         }

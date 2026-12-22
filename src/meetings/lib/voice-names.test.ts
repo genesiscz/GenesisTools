@@ -473,6 +473,33 @@ test("unsampled attended people raise the configured gate, and identify who lack
         alice.person
     );
 });
+test("a person who is there for a part of a line holds back a name that the unsampled gate would hold back", () => {
+    const carol = { ...bob, person: "Carol Example" };
+    const store = storeOf({ [alice.person]: [[1, 0, 0]], [bob.person]: [[0, 1, 0]] });
+    const input = line([0.5, 0, Math.sqrt(0.75)]);
+    const read = (attended: LabelContext["attended"], options: Partial<Parameters<typeof name>[0]> = {}) =>
+        name({ lines: [input], attended: [alice, bob, ...attended], store, ...options })[0];
+    const late = { ...carol, fromSec: 7 };
+
+    expect(read([])?.person).toBe(alice.person);
+    // She came during the line, or left during it: the best voice of the others proves nothing about her.
+    for (const stay of [late, { ...carol, toSec: 6 }]) {
+        expect(read([stay])).toMatchObject({ reason: "unsampled-present", next: { person: carol.person } });
+        expect(read([stay])?.person).toBeUndefined();
+    }
+
+    // A voice that is clear enough beside an unsampled person is clear enough here too.
+    expect(read([late], { gate: { ...settings.gate, unsampledScore: 0.49 } })?.person).toBe(alice.person);
+    // Somebody at another seat, away for the whole line, or who cannot have spoken it holds nothing back.
+    expect(read([{ ...late, seat: "call" }])?.person).toBe(alice.person);
+    expect(read([{ ...carol, fromSec: 9 }])?.person).toBe(alice.person);
+    const eligible = { ...input, eligible: [alice.person, bob.person] };
+    expect(read([late], { lines: [eligible] })?.person).toBe(alice.person);
+    // With a sample of her own she waits for none: the name is only too unsure.
+    const sampled = storeOf({ [alice.person]: [[1, 0, 0]], [bob.person]: [[0, 1, 0]], [carol.person]: [[0, 0, 1]] });
+    expect(read([late], { store: sampled })).toMatchObject({ reason: "below-gate" });
+    expect(read([late], { store: sampled })?.person).toBeUndefined();
+});
 test("one prototype needs loneScore; two prototypes need score and margin", () => {
     expect(
         name({ store: storeOf({ [alice.person]: [[1, 0]] }), attended: [alice], lines: [line([0.6, 0.8])] })[0]?.reason
