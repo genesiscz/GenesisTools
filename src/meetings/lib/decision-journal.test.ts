@@ -702,8 +702,39 @@ describe("speaker answers and their project voice prints", () => {
             const agent = { kind: "agent", harness: "fixture", session: null } as const;
             const action = { kind: "answer", question: "i2", answer: "Alice Example" } as const;
             expect(read()?.exclusions).toEqual({ "item-not-confirmed": 2 });
-            const byAgent = await fx.journal.apply({ meeting: fx.meeting.id, action, actor: agent });
+            const reason = 'In chat: "The first clip sounds like Alice."';
+            const byAgent = await fx.journal.apply({ meeting: fx.meeting.id, action, actor: agent, reason });
             expect(read()?.guess).toMatchObject({ eligible: 0, exclusions: { "inactive-authority": 1 } });
+
+            // The person approves the agent's answer through a request: the request journal is the proof.
+            const adopted = adoptionAction(byAgent.entry!, ["i2"]);
+            const row = relayedRowId(fx.meeting.id, "i2", byAgent.entry!.token);
+            const shown = { id: row, title: "First clip · Alice Example", quote: relayedQuote(byAgent.entry!) };
+            const request = { id: "relayed:voice", rows: [shown] };
+            const approved = relayedActor({
+                request: { ...request, status: "done", picked: [row], via: "app-window" },
+                meeting: fx.meeting.id,
+                items: ["i2"],
+                earlier: byAgent.entry!,
+                action: adopted,
+            });
+            const adoption = await fx.journal.apply({ meeting: fx.meeting.id, action: adopted, actor: approved });
+            expect(read()?.guess).toMatchObject({ eligible: 0, exclusions: { "inactive-authority": 1 } });
+            const requests = createRequestJournal();
+            await requests.post({
+                input: {
+                    kind: "notice",
+                    id: request.id,
+                    title: "Confirm the answer",
+                    reason: "An agent recorded this answer from the chat.",
+                    rows: request.rows,
+                    buttons: { confirm: "Mine", decline: "Not now" },
+                },
+            });
+            await requests.settle(request.id, "done", null, { via: "app-window", method: "click", picked: [row] });
+            expect(read()?.guess?.exclusions).not.toHaveProperty("inactive-authority");
+            expect(read()?.guess?.eligible).toBe(1);
+            await fx.journal.revert({ meeting: fx.meeting.id, token: adoption.entry!.token, actor: person });
             await fx.journal.revert({ meeting: fx.meeting.id, token: byAgent.entry!.token, actor: person });
             await fx.answer();
             // The sample saved under Bob names a line that the person gave to Alice.

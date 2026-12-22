@@ -90,8 +90,6 @@ export interface RecordingReport {
     sampling: SamplingTally & { lines: Record<string, number> };
     screen?: {
         frames: number;
-        cues: number;
-        bounded: number;
         status: string;
         regions: number;
         spellings: number;

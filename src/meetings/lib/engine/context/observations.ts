@@ -10,7 +10,6 @@ import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
 import type { TimedScreenText } from "../../screen-timeline";
 import { sourceRefOf } from "../../sources";
 import { readers } from "./registry";
-import { type ScreenSpeakerCue, screenActivity } from "./ScreenActivity";
 import { type ContextTermLead, contextTermLeads } from "./term-leads";
 
 export type MeetingContextMode = (typeof readers.ids)[number];
@@ -52,7 +51,6 @@ export interface MeetingContextResult {
         platform: ContextPlatformReading[];
         ocr: TimedScreenText[];
     };
-    speakerCues: ScreenSpeakerCue[];
     terms: ContextTermLead[];
 }
 
@@ -145,14 +143,6 @@ export function extractMeetingContext(input: MeetingContextInput): MeetingContex
             }),
             ocr: timeline?.observations ?? [],
         },
-        speakerCues:
-            bound && timeline
-                ? screenActivity({
-                      names: record.participants.map((p) => p.name),
-                      transcript: meeting.transcript,
-                      rows: timeline.observations,
-                  })
-                : [],
         terms: bound ? contextTermLeads({ record, entries: meeting.transcript, config, project, timeline }) : [],
     };
 }

@@ -346,7 +346,6 @@ export interface SuggestInputs {
     wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
     /** The sound of the recording that this run could not hear. */
     unheard?: readonly UnheardSound[];
-    speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     voice?: LineVoice[];
@@ -618,13 +617,7 @@ function buildSuggestions(
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(
-                  record,
-                  speakers,
-                  options.hearings,
-                  options.speakerCues,
-                  options.channelAlternatives
-              )
+            ? new assignment.activity(record, speakers, options.hearings, options.channelAlternatives)
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
@@ -842,9 +835,7 @@ function buildSuggestions(
         materialReview: policy.material,
         actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
         voiceNames: options.voiceNames,
-        ...(policy.material && attribution.heard?.size
-            ? { recording: { record, heard: attribution.heard, speakerCues: options.speakerCues } }
-            : {}),
+        ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,

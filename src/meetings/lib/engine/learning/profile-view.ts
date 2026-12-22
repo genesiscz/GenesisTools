@@ -26,6 +26,7 @@ import {
 import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
+import { storedRatifications } from "../../relayed";
 import { sampleVoiceWindows } from "../sampling/registry";
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { channelForSeat } from "../signal/channel";
@@ -466,6 +467,9 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
     }
     return learningSnapshot({
         ...input,
+        ratifications:
+            input.ratifications ??
+            storedRatifications(journals.flatMap(({ actor }) => (actor.kind === "request" ? [actor.request] : []))),
         view,
         journals,
         liveItems,

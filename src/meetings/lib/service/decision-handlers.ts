@@ -240,7 +240,7 @@ async function confirmedActor(
     store: MeetingStore,
     deps: MeetingsHandlerDeps
 ): Promise<DecisionActor> {
-    const { relayedActor } = await import("../relayed");
+    const { ratificationOf, relayedActor } = await import("../relayed");
     const requests =
         deps.requests?.() ??
         (await import("@genesiscz/utils/genesis-tools/areas/person/journal")).createRequestJournal();
@@ -255,15 +255,7 @@ async function confirmedActor(
               ? action.items.map((ref) => itemIdOf(record, ref))
               : [];
     return relayedActor({
-        request: view
-            ? {
-                  id: view.id,
-                  rows: view.request.rows,
-                  status: view.outcome.status,
-                  picked: view.outcome.picked,
-                  via: view.outcome.via ?? null,
-              }
-            : null,
+        request: view ? ratificationOf(view) : null,
         meeting: record.id,
         items,
         earlier,
