@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { heurekaFetchSource } from "./browser";
 import { looksLikeUrl, parseProductUrl } from "./product-url";
 import { matchScore, parsePriceRange, parseSearchHtml, rankByQuery } from "./search";
 import { priceStats } from "./stats";
@@ -134,4 +135,18 @@ describe("price stats", () => {
             allTimeLow: undefined,
         });
     });
+});
+
+test("the in-tab request sends nothing once the tab left www.heureka.cz", async () => {
+    const sent: string[] = [];
+    const source = heurekaFetchSource("https://www.heureka.cz/api/x", { method: "POST", body: "secret" });
+    const run = new Function("location", "fetch", `return (${source})()`);
+    const fetchSpy = async (url: string) => {
+        sent.push(url);
+        return { status: 200, text: async () => "ok" };
+    };
+
+    await expect(run({ origin: "https://evil.example" }, fetchSpy)).rejects.toThrow("left www.heureka.cz");
+    expect(sent).toEqual([]);
+    expect(await run({ origin: "https://www.heureka.cz" }, fetchSpy)).toEqual({ status: 200, text: "ok" });
 });
