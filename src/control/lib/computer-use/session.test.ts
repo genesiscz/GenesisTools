@@ -3263,4 +3263,16 @@ test("partial observations disclose an unreadable branch and keep readable sibli
     expect(page.elements[0]).toMatchObject({ childrenUnreadable: reason });
     const readable = await f.computer.find({ app: "Fixture", query: "Save" });
     expect(readable.elements[0]).toMatchObject({ label: "Save" });
+    expect(readable).not.toHaveProperty("notSearched");
+});
+
+test("a list with rows outside the view says so in the state and in a search", async () => {
+    const f = fixture();
+    const childrenOmitted = "4027 of 4042 rows were not read; scroll the list to bring them into view";
+    f.snapshot.elements.push({ index: 4, depth: 1, role: "AXTable", AXDescription: "Messages", childrenOmitted });
+    const state = await f.computer.get_app_state({ app: "Fixture", image: false });
+    expect(state.elements.at(-1)).toMatchObject({ childrenOmitted });
+    expect(state.text).toContain(`Long list, AXTable Messages: ${childrenOmitted}, or search all rows with query.`);
+    const found = await f.computer.find({ app: "Fixture", query: "Invoice" });
+    expect(found).toMatchObject({ total: 0, notSearched: [`AXTable Messages: ${childrenOmitted}`] });
 });

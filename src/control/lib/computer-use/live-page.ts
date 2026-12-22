@@ -375,6 +375,12 @@ export interface PageRequest {
     picture: boolean;
 }
 
+/** A list that goes on outside the view. Without this line a missing name reads as "it does not exist". */
+function longLists({ state, dialog }: Page) {
+    const lists = dialog ? [] : state.elements.filter((row) => row.childrenOmitted && row.role !== "AXWebArea");
+    return lists.map((row) => `LONG LIST ${SafeJSON.stringify(shorten(row.label || "list"))}: ${row.childrenOmitted}`);
+}
+
 /** The planner's view of the window: names, values and visible text. No reference and no coordinate that acts. */
 export function pagePrompt({ goal, earlier, page, done, problem, question, picture, apps, kept }: PageRequest) {
     const { state } = page;
@@ -414,6 +420,7 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
         controls.length ? "CONTROLS:" : "CONTROLS: none",
         ...controls.map((control) => describe(control, state)),
         left > 0 ? `and ${left} more` : undefined,
+        ...longLists(page),
         text.length ? "VISIBLE TEXT:" : undefined,
         ...text.map((line) => SafeJSON.stringify(line)),
         picture ? "The picture shows the window now." : undefined,

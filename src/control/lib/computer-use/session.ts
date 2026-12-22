@@ -111,6 +111,8 @@ export interface ComputerElement {
     value?: string | number | boolean;
     truncated?: Array<"label" | "value">;
     childrenUnreadable?: string;
+    /** Only a part of the children was read, such as the visible rows of a long list. It says how many are missing. */
+    childrenOmitted?: string;
     enabled: boolean;
     focused: boolean;
     focusKnown?: boolean;
@@ -247,6 +249,7 @@ function projectRow({
             ...(typeof row.AXValue === "string" && row.AXValue.length > textLimit ? ["value" as const] : []),
         ],
         childrenUnreadable: typeof row.childrenUnreadable === "string" ? row.childrenUnreadable : undefined,
+        childrenOmitted: typeof row.childrenOmitted === "string" ? row.childrenOmitted : undefined,
         identifier: row.AXIdentifier,
         url: row.AXURL,
         value: typeof row.AXValue === "string" ? row.AXValue.slice(0, textLimit) : row.AXValue,
@@ -263,6 +266,12 @@ function projectRow({
             ? { x: Number(row.x), y: Number(row.y), width: Number(row.width), height: Number(row.height) }
             : undefined,
     };
+}
+/** Lists that go on outside the view. A search of the snapshot says nothing about those rows. */
+function longLists(rows: Observation["elements"]): string[] {
+    return rows
+        .filter((row) => typeof row.childrenOmitted === "string" && row.role !== "AXWebArea")
+        .map((row) => `${row.role} ${elementLabel(safeRow(row))}`.trim().concat(`: ${row.childrenOmitted}`));
 }
 function describeElements({
     app,
@@ -295,6 +304,7 @@ function describeElements({
                   `Partial observation: ${record.snapshot.unreadableSubtrees} unreadable subtree(s). Their children are unknown, not empty.`,
               ]
             : []),
+        ...longLists(record.snapshot.elements).map((list) => `Long list, ${list}, or search all rows with query.`),
         summary ?? `${record.snapshot.elements.length} observed elements.`,
         `Rows ${offset}–${offset + elements.length}; text values limited to ${textLimit} characters. Use get_elements or find for more.`,
         ...lines,
@@ -1773,7 +1783,14 @@ export class ComputerUse {
             }
         }
 
-        return { revision: record.revision, elements, total, truncated: total > options.limit };
+        const notSearched = longLists(record.snapshot.elements);
+        return {
+            revision: record.revision,
+            elements,
+            total,
+            truncated: total > options.limit,
+            ...(notSearched.length > 0 ? { notSearched } : {}),
+        };
     }
     async assist_task(input: ComputerCall<"assist_task">) {
         const { options, signal } = parseCall("assist_task", input);

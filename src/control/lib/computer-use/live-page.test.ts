@@ -113,6 +113,15 @@ test("the prompt says what a person sees and holds no reference", () => {
     ]);
 });
 
+test("the planner reads that a list has rows outside the view, and not behind a dialog", () => {
+    const omitted = "4027 of 4042 rows were not read; scroll the list to bring them into view";
+    const list = { role: "AXTable", label: "Messages", actions: [], childrenOmitted: omitted };
+    const prompt = (rows: Parameters<typeof windowOf>[0]) =>
+        pagePrompt({ goal: "Go", page: readPage(windowOf(rows)), done: [], picture: false });
+    expect(prompt([{ label: "Reply" }, list])).toContain(`LONG LIST "Messages": ${omitted}`);
+    expect(prompt([list, { role: "AXSheet", label: "Alert", modal: true }])).not.toContain("LONG LIST");
+});
+
 test("a name is found without its accents and case, and a near miss is only a hint", () => {
     const page = readPage(windowOf([{ label: "Uložit jako" }, { label: "Uložit" }]));
     const any = { fits: () => true };
