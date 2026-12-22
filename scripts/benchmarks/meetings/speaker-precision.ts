@@ -19,7 +19,7 @@
  * --as-is leaves the truth in: the record is rendered as it is stored (with --pass, after the speakers pass with the
  * whole voice library), to compare what a reader sees before and after a change.
  */
-import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -36,6 +36,7 @@ import {
     MeetingStore,
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { applyCorrections, isUnclearMarker } from "@genesiscz/utils/transcribe/apply";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -684,11 +685,8 @@ const report = {
     results,
 };
 const reportPath = resolve(args.out);
-// `mode` applies only to a file this call creates: an older report at the same path keeps its permissions otherwise.
-if (existsSync(reportPath)) {
-    chmodSync(reportPath, 0o600);
-}
-writeFileSync(reportPath, SafeJSON.stringify(report, null, 1), { mode: 0o600 });
+// A new private file replaces whatever is at the path, so a link there never redirects the write or the permissions.
+atomicWriteFileSync(reportPath, SafeJSON.stringify(report, null, 1), { mode: 0o600, followSymlinks: false });
 out.print(
     `${SafeJSON.stringify({ meetings: report.meetings, meetingsWithTruth: report.meetingsWithTruth, truthLines: report.truthLines, total, failed })}\n`
 );
