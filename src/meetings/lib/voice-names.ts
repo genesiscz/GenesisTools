@@ -451,7 +451,8 @@ function ownWindow(input: {
  * name is always a guess, and it wins over a name from prints that disagrees.
  *
  * A line with a `mainVoice` only takes the finished name of that group, with less confidence. It is no member of the
- * group: it gives the group no voice, no answer and no attendee.
+ * group: it gives the group no voice, no answer and no attendee. A group whose own lines are all answered lends such a
+ * line the person of its answers.
  */
 function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel>; groups: Map<string, TurnName> } {
     const prints = options.guess ? { ...options, store: options.guess.store, sources: options.guess.sources } : options;
@@ -580,6 +581,19 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
             seated: new Set(present.map((stay) => stay.person)).size,
         });
         const answeredGroups = new Map(answers.names.map((name) => [name.group, name]));
+        // A voice whose own lines are all answered has no member left to name, only the lines it leads.
+        const settled = [...new Set(anchors.map((anchor) => anchor.group))].flatMap((group): GroupVoice[] =>
+            groups.has(group) || !guests.has(group)
+                ? []
+                : [{ group, vector: options.groups?.get(group)?.vector ?? [], seconds: 0 }]
+        );
+        const lent = settled.length
+            ? nameGroupsByAnswers({
+                  groups: [...voices, ...settled],
+                  anchors,
+                  seated: new Set(present.map((stay) => stay.person)).size,
+              }).names.filter((name) => settled.some((voice) => voice.group === name.group))
+            : [];
         const names = sameTrack.map((name, i): GroupName => {
             const answered = answeredGroups.get(name.group);
             // The answers win over a name from prints. Prints that name the same person add their confidence.
@@ -590,12 +604,13 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
 
             return strongerPass(name, anySeat[i]!);
         });
-        options.onGroupNames?.(
-            names.map((name) =>
-                name.basis === "elimination" && !options.exclusion ? { ...name, outcome: "unknown" } : name
-            )
-        );
-        const byGroup = new Map(names.map((name) => [name.group, name]));
+        options.onGroupNames?.([
+            ...names.map((name) =>
+                name.basis === "elimination" && !options.exclusion ? { ...name, outcome: "unknown" as const } : name
+            ),
+            ...lent,
+        ]);
+        const byGroup = new Map([...names, ...lent].map((name) => [name.group, name]));
         for (const name of names) {
             // A name by elimination is a guess only where its exclusion setting allows one; a turn takes no such name.
             if (name.person && name.outcome !== "unknown" && name.basis !== "elimination") {
@@ -618,7 +633,7 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                 rule: { ...groupNaming, dissentLead: groupAnchors.dissentLead },
             }),
         ];
-        const shared = names.flatMap((name) =>
+        const shared = [...names, ...lent].flatMap((name) =>
             (guests.get(name.group) ?? []).map((line) => ({
                 line: line.index,
                 group: name.group,
