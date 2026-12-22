@@ -62,13 +62,15 @@ export async function runAudio(command: string[]): Promise<{ stdout: string; std
 
 /**
  * The AAC settings of every file this package writes. FFmpeg's own encoder swaps quiet highs for noise, and that noise
- * lifts the peaks of a loud mix by up to 5 dB. Apple's encoder lifts them by about 1 dB, so it wins where this FFmpeg
- * has it. Elsewhere the noise is off.
+ * lifts the peaks of a loud mix by up to 5 dB. Apple's encoder with a constrained variable rate keeps them within 0.1 dB,
+ * and 1 dB at a constant rate, so it wins where this FFmpeg has it. Elsewhere the noise is off.
  */
 export async function aacCodec(): Promise<string[]> {
     const { stdout } = await runAudio(["ffmpeg", "-hide_banner", "-encoders"]);
     const apple = /\saac_at\s/.test(stdout);
-    return [...(apple ? ["-c:a", "aac_at"] : ["-c:a", "aac", "-aac_pns", "0"]), "-b:a", "256k"];
+    return apple
+        ? ["-c:a", "aac_at", "-aac_at_mode", "cvbr", "-b:a", "320k"]
+        : ["-c:a", "aac", "-aac_pns", "0", "-b:a", "256k"];
 }
 
 export async function fileHash(file: string): Promise<string> {
