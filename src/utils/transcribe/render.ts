@@ -72,7 +72,8 @@ export function groupTurns(entries: TranscriptEntry[], useFirstNames = false): T
             entry.sourceMeetingId !== undefined &&
             previous.sourceMeetingId !== entry.sourceMeetingId &&
             previous.endSec !== undefined &&
-            entry.startSec !== undefined
+            entry.startSec !== undefined &&
+            entry.startSec > previous.endSec
                 ? { fromSec: previous.endSec, toSec: entry.startSec }
                 : undefined;
         previous = entry;
