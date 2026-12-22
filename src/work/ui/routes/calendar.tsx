@@ -1,6 +1,7 @@
 import { CalendarPage, type CalendarSearch } from "@app/work/ui/features/views/CalendarPage";
 import { calendarDayKind, calendarListFilters, LIST_SORT_WORD, listSortOf } from "@app/work/ui/lib/calendar";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
+import { isIsoDay } from "@genesiscz/utils/date";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
@@ -8,7 +9,7 @@ function text(value: unknown): string | undefined {
 }
 
 function day(value: unknown): string | undefined {
-    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+    return typeof value === "string" && isIsoDay(value) ? value : undefined;
 }
 
 /**
