@@ -121,17 +121,23 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
                       the default) or only the selected windows' apps (app); ScreenCaptureKit filters sound per app
       ax-tool screens                                         Displays in NSScreen order: index, name, displayID, scale, position, resolution
       ax-tool audio-devices                                   Audio inputs and outputs: id (UID), name, channels, default
-      ax-tool audio-inputs                                    The processes that use a microphone now, each with its app (no permission needed)
+      ax-tool audio-inputs                                    The processes that use a microphone now, each with its app and the input
+                      devices it has open (id, name, transport); no permission needed
       ax-tool call-tree --pid N [--web-url REGEX] [--max-nodes 6000] [--max-depth 80] [--timeout-ms 800]
                       An app's windows as plain nodes: role, label, value, DOM id, DOM classes, frame. complete:false
                       when a limit cut the tree. windowStates: visible, covered (other windows hide it) or hidden.
                       --web-url: only the browser page whose address matches the expression. It writes nothing to the app.
                       --serve: one JSON answer for each JSON line on stdin: {"cmd":"tree","pid":N,...} | {"cmd":"inputs"}
       ax-tool capture-blockers                                The apps that keep a never-capture window on a display (pid, name, bundleId, displays)
-      ax-tool audio-record --sources mic,system [--without-screen | --prefer-tap] [--mic-device UID] [--muted mic,system] [--paused] (--out DIR [--segment-sec 60] | --monitor) [--levels]
+      ax-tool audio-record --sources mic,system [--without-screen | --prefer-tap] [--mic-device UID] [--mic-follow call|system|off [--call-apps BUNDLE,...]] [--muted mic,system] [--paused] (--out DIR [--segment-sec 60] | --monitor) [--levels]
                       --levels streams 100 ms RMS samples on stderr for audio-record and capture; --monitor saves no sound.
                       --prefer-tap records the system sound through the Core Audio tap (no display stream) and uses the
                       display stream only when the tap cannot start; an audio-path event on stderr says which.
+                      --mic-follow: the microphone changes while it records. call: the device that an app of --call-apps
+                      has open, else the default input; system: the default input; off: the device of the start. A device
+                      that goes away is replaced at once. It is never the first to open a Bluetooth microphone. --mic-device
+                      wins while that device is there. Each change is a "microphone" event (at, id, name, transport,
+                      reason, lostMs), and "microphone-lost" says that none records. Without the flag nothing changes by itself.
                       One continuous audio stream; closed segments as JSON lines on stdout.
                       JSON-line controls on stdin: mute/unmute {"source":"mic"|"system"}, set-mic {"deviceId"},
                       pause, resume, status, stop; state/settings/error events on stderr; stdin EOF stops.

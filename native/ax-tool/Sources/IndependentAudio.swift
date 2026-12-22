@@ -4,18 +4,23 @@ import CoreMedia
 import Foundation
 import SnapshotSupport
 
-private func audioInputError(_ message: String) -> NSError {
+func audioInputError(_ message: String) -> NSError {
     NSError(domain: "ax-tool.audio-input", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
 }
 
-/// The input devices for audio-record --without-screen. Both feed the ordinary segment writer on its queue.
-final class IndependentAudio: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+/// The sound inputs that need no display stream: the microphone, and the system sound through the Core Audio tap. Both
+/// feed the ordinary segment writer on its queue.
+final class IndependentAudio {
     let audio: SegmentedAudio
-    private var microphone: AVCaptureSession?
-    private var interruption: NSObjectProtocol?
+    private let rule: CallInputRule?
+    private var microphone: FollowedMicrophone?
     private var stopTap: (() -> Void)?
 
-    init(audio: SegmentedAudio) { self.audio = audio }
+    /// `rule` nil: the microphone of the start stays.
+    init(audio: SegmentedAudio, rule: CallInputRule? = nil) {
+        self.audio = audio
+        self.rule = rule
+    }
 
     func start(_ source: CaptureAudioSource, micDevice: String?) throws {
         switch source {
@@ -23,27 +28,15 @@ final class IndependentAudio: NSObject, AVCaptureAudioDataOutputSampleBufferDele
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
                 throw audioInputError("Microphone access is not granted.")
             }
-            let session = AVCaptureSession()
-            let output = AVCaptureAudioDataOutput()
-            output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM]
-            output.setSampleBufferDelegate(self, queue: audio.queue)
-            guard let device = micDevice.map({ AVCaptureDevice(uniqueID: $0) }) ?? AVCaptureDevice.default(for: .audio) else {
-                throw audioInputError("The microphone is unavailable.")
+            let followed = FollowedMicrophone(hardware: CoreAudioMicrophones(), rule: rule, fixed: micDevice, samples: audio.queue) {
+                [audio] in audio.append($0, source: .mic)
             }
-            let input = try AVCaptureDeviceInput(device: device)
-            guard session.canAddInput(input) else { throw audioInputError("Cannot open the microphone input.") }
-            session.addInput(input)
-            guard session.canAddOutput(output) else { throw audioInputError("Cannot open the microphone output.") }
-            session.addOutput(output)
-            session.startRunning()
-            guard session.isRunning else { throw audioInputError("Microphone capture did not start.") }
-            microphone = session
-            audio.queue.async { [audio, id = device.uniqueID] in audio.levels?.micID = id }
-            interruption = NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
-                object: session, queue: nil) { [weak self] note in
-                let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
-                self?.audio.failed?(error?.localizedDescription ?? "Microphone capture stopped.")
-            }
+            followed.changed = { [audio] change in audio.microphoneChanged(change) }
+            followed.lost = { [audio] reason in audio.microphoneLost(reason) }
+            followed.failed = { [audio] reason in audio.failed?(reason) }
+            followed.warned = { CaptureEvents.emit(["event": "warning", "message": $0]) }
+            try followed.start()
+            microphone = followed
         case .system:
             guard #available(macOS 14.4, *) else {
                 throw audioInputError("System Audio Recording without Screen Recording requires macOS 14.4 or newer.")
@@ -54,27 +47,14 @@ final class IndependentAudio: NSObject, AVCaptureAudioDataOutputSampleBufferDele
         }
     }
 
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        audio.append(sampleBuffer, source: .mic)
-    }
-
     func switchMicrophone(_ id: String) throws {
-        guard let session = microphone, let old = session.inputs.first,
-              let device = AVCaptureDevice(uniqueID: id) else { throw audioInputError("Microphone unavailable.") }
-        let input = try AVCaptureDeviceInput(device: device)
-        session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        session.removeInput(old)
-        guard session.canAddInput(input) else {
-            session.addInput(old)
-            throw audioInputError("Cannot open microphone \(id).")
-        }
-        session.addInput(input)
+        guard let microphone else { throw audioInputError("Microphone unavailable.") }
+        try microphone.choose(id)
     }
 
     func stop() {
-        if let interruption { NotificationCenter.default.removeObserver(interruption) }
-        microphone?.stopRunning()
+        microphone?.stop()
+        microphone = nil
         stopTap?()
         stopTap = nil
     }

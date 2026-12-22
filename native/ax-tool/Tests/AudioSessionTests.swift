@@ -634,4 +634,343 @@ final class AudioSessionTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - The microphone follows the call
+
+    private func pcm(rate: Double, seconds: Double, at: CMTime, level: Float = 0.25) throws -> CMSampleBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false))
+        let samples = Int(rate * seconds)
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples)))
+        pcm.frameLength = AVAudioFrameCount(samples)
+        let channel = try XCTUnwrap(pcm.floatChannelData)[0]
+        for sample in 0..<samples { channel[sample] = level }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(rate)), presentationTimeStamp: at,
+                                        decodeTimeStamp: .invalid)
+        var buffer: CMSampleBuffer?
+        XCTAssertEqual(CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false,
+            makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription, sampleCount: samples,
+            sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil,
+            sampleBufferOut: &buffer), noErr)
+        let result = try XCTUnwrap(buffer)
+        XCTAssertEqual(CMSampleBufferSetDataBufferFromAudioBufferList(result, blockBufferAllocator: kCFAllocatorDefault,
+            blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.mutableAudioBufferList), noErr)
+        CMSampleBufferSetDataReady(result)
+        return result
+    }
+
+    private static let mac = InputDevice(id: "mac", name: "Mac Microphone", transport: "built-in")
+    private static let desk = InputDevice(id: "desk", name: "Desk Microphone", transport: "usb")
+    private static let pods = InputDevice(id: "pods", name: "Headphones", transport: "bluetooth")
+    private static let callApp = "com.example.call"
+
+    /// Core Audio and AVFoundation from a script. Each open device gives sound when the test says so.
+    private final class ScriptedMicrophones: MicrophoneHardware {
+        final class Connection: MicrophoneConnection {
+            let id: String
+            let queue: DispatchQueue
+            let deliver: (CMSampleBuffer) -> Void
+            let lost: (String) -> Void
+            var closed = false
+            init(_ id: String, _ queue: DispatchQueue, _ deliver: @escaping (CMSampleBuffer) -> Void, _ lost: @escaping (String) -> Void) {
+                (self.id, self.queue, self.deliver, self.lost) = (id, queue, deliver, lost)
+            }
+            func close() { closed = true }
+        }
+
+        private let lock = NSLock()
+        private var now: InputScene
+        private var opened: [Connection] = []
+        private(set) var watching: (() -> Void)?
+        var refuses: Set<String> = []
+
+        init(_ scene: InputScene) { now = scene }
+        func scene() -> InputScene { lock.withLock { now } }
+        func watch(_ changed: @escaping () -> Void) { watching = changed }
+        func unwatch() { watching = nil }
+        func open(_ id: String, queue: DispatchQueue, deliver: @escaping (CMSampleBuffer) -> Void,
+                  lost: @escaping (String) -> Void) throws -> MicrophoneConnection {
+            if refuses.contains(id) { throw audioInputError("busy") }
+            let connection = Connection(id, queue, deliver, lost)
+            lock.withLock { opened.append(connection) }
+            return connection
+        }
+
+        var all: [Connection] { lock.withLock { opened } }
+        var open: [String] { all.filter { !$0.closed }.map(\.id) }
+
+        /// A change as Core Audio reports it: the scene is another one, and the listeners fire.
+        func change(_ edit: (inout InputScene) -> Void) {
+            lock.withLock { edit(&now) }
+            watching?()
+        }
+
+        /// Sound from every open device whose id is `id`.
+        func sound(_ id: String, _ buffer: CMSampleBuffer) {
+            for connection in all where connection.id == id && !connection.closed {
+                connection.queue.sync { connection.deliver(buffer) }
+            }
+        }
+    }
+
+    /// A recording with a scripted microphone. `seconds` of its clock are written in steps of 0.1 s.
+    private final class Take {
+        let hardware: ScriptedMicrophones
+        let microphone: FollowedMicrophone
+        let audio: SegmentedAudio
+        let folder: URL
+        private let lock = NSLock()
+        private var rows: [[String: Any]] = []
+        private(set) var failures: [String] = []
+
+        init(_ hardware: ScriptedMicrophones, rule: CallInputRule?, fixed: String? = nil, folder: URL) {
+            self.hardware = hardware
+            self.folder = folder
+            var sink: ((Data) -> Void)?
+            let audio = SegmentedAudio(directory: folder, seconds: 60, emit: { sink?($0) },
+                                       clock: { (.zero, Date(timeIntervalSince1970: 1_800_000_000)) })
+            self.audio = audio
+            microphone = FollowedMicrophone(hardware: hardware, rule: rule, fixed: fixed, samples: audio.queue, settleSeconds: 0.2) {
+                audio.append($0, source: .mic)
+            }
+            microphone.changed = { audio.microphoneChanged($0) }
+            microphone.lost = { audio.microphoneLost($0) }
+            microphone.failed = { [weak self] in self?.failures.append($0) }
+            sink = { [weak self] data in
+                guard let self, let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                lock.withLock { self.rows.append(row) }
+            }
+        }
+
+        var events: [[String: Any]] { lock.withLock { rows } }
+        func events(_ name: String) -> [[String: Any]] { events.filter { $0["event"] as? String == name } }
+        var used: [String] { events("microphone").compactMap { "\($0["id"] ?? "")/\($0["reason"] ?? "")" } }
+        var segments: [[String: Any]] { events.filter { $0["event"] == nil } }
+    }
+
+    private func scene(_ devices: [InputDevice], standard: InputDevice?, call: InputDevice? = nil) -> InputScene {
+        InputScene(devices: devices, defaultInput: standard?.id,
+                   listeners: call.map { [ListeningProcess(bundleIds: [Self.callApp], devices: [$0.id])] } ?? [])
+    }
+
+    private func follow(_ mode: MicrophoneFollow = .call, fixed: String? = nil) -> CallInputRule {
+        CallInputRule(follow: mode, fixed: fixed, callApps: [Self.callApp])
+    }
+
+    private func until(_ what: String, _ holds: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while !holds() {
+            guard Date() < deadline else { return XCTFail("never: \(what)") }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private func at(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 48_000) }
+
+    /// The defect of 2026-12-22, kept as the behaviour of a caller that asks for no follow (`tools recorder`): another
+    /// default input is not noticed, and after the device is gone nothing says that the track is silent.
+    func testWithoutFollowTheMicrophoneOfTheStartStaysAndAGoneDeviceIsNotReported() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.mac))
+        let take = Take(hardware, rule: nil, folder: try directory())
+        try take.microphone.start()
+        hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(0)))
+        try await until("the first microphone is reported") { take.used == ["mac/default"] }
+        hardware.change { $0.defaultInput = "desk" }
+        hardware.change { $0.devices = [Self.desk] }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(hardware.watching, "nothing listens")
+        XCTAssertEqual(hardware.all.map(\.id), ["mac"], "the default changed and the recorder kept its device")
+        XCTAssertEqual(take.failures, [])
+        XCTAssertEqual(take.events("microphone-lost").count, 0, "the track is silent and nobody says so")
+        // AVFoundation may report the end instead; then the whole recording fails with it.
+        hardware.all[0].lost("it was disconnected")
+        try await until("the end is a failure") { take.failures == ["it was disconnected"] }
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    func testTheMicrophoneFollowsTheCallAppAndTheNewDeviceOpensBeforeTheOldOneCloses() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.pods], standard: Self.mac, call: Self.mac))
+        let take = Take(hardware, rule: follow(), folder: try directory())
+        try take.microphone.start()
+        for step in 0..<10 { hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(Double(step) / 10))) }
+        // Headphones on: the call app has their microphone open.
+        hardware.change { $0 = self.scene([Self.mac, Self.pods], standard: Self.pods, call: Self.pods) }
+        try await until("the headphones are open") { hardware.open == ["mac", "pods"] }
+        for step in 10..<15 { hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(Double(step) / 10))) }
+        // Their first sound overlaps the Mac's last one.
+        for step in 0..<10 { hardware.sound("pods", try pcm(rate: 48_000, seconds: 0.1, at: at(1.45 + Double(step) / 10), level: 0.5)) }
+        try await until("the Mac's microphone is closed") { hardware.open == ["pods"] }
+        try await until("both are reported") { take.used == ["mac/call", "pods/call"] }
+        XCTAssertNil(take.events("microphone")[1]["lostMs"], "no sound is lost")
+        XCTAssertEqual(take.events("microphone")[1]["transport"] as? String, "bluetooth")
+        take.microphone.stop()
+        try await take.audio.finish()
+        XCTAssertEqual(take.segments.count, 1, "the segment goes on")
+        XCTAssertEqual(take.segments[0]["durationMs"] as? Int, 2450)
+        XCTAssertEqual((take.segments[0]["lostSpans"] as? [[Int]])?.count, 0)
+    }
+
+    func testAFollowedDefaultChangesTheMicrophoneOnceItIsStable() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.mac))
+        let take = Take(hardware, rule: follow(.system), folder: try directory())
+        try take.microphone.start()
+        hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(0)))
+        try await until("the Mac records") { take.used == ["mac/default"] }
+        // A flapping device: each state is shorter than the time a change must hold.
+        for step in 0..<8 {
+            // Core Audio reports one state more than once.
+            for _ in 0..<2 {
+                hardware.change { $0.defaultInput = step.isMultiple(of: 2) ? "desk" : "mac" }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(hardware.all.map(\.id), ["mac"], "no device opened while the default flapped")
+        hardware.change { $0.defaultInput = "desk" }
+        try await until("the desk microphone is open") { hardware.open == ["mac", "desk"] }
+        hardware.sound("desk", try pcm(rate: 48_000, seconds: 0.1, at: at(0.1)))
+        try await until("it is reported") { take.used == ["mac/default", "desk/default"] }
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    func testADeviceThatGoesAwayIsReplacedAtOnceAndTheTimeBetweenIsLost() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.pods], standard: Self.pods, call: Self.pods))
+        let take = Take(hardware, rule: follow(), folder: try directory())
+        try take.microphone.start()
+        for step in 0..<10 { hardware.sound("pods", try pcm(rate: 48_000, seconds: 0.1, at: at(Double(step) / 10))) }
+        try await until("the headphones record") { take.used == ["pods/call"] }
+        hardware.change { $0 = self.scene([Self.mac], standard: Self.mac) }
+        try await until("the Mac's microphone is open") { hardware.open == ["mac"] }
+        for step in 0..<5 { hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(1.4 + Double(step) / 10))) }
+        try await until("the change is reported") { take.used == ["pods/call", "mac/gone"] }
+        XCTAssertEqual(take.events("microphone")[1]["lostMs"] as? Int, 400)
+        XCTAssertEqual(take.events("microphone")[1]["cause"] as? String, "Headphones went away")
+        XCTAssertEqual(take.events("microphone-lost").count, 0)
+        take.microphone.stop()
+        try await take.audio.finish()
+        XCTAssertEqual(take.segments.count, 1)
+        XCTAssertEqual(take.segments[0]["lostSpans"] as? [[Int]], [[1000, 1400]])
+    }
+
+    func testTheOnlyMicrophoneGoesAwayAndComesBack() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.desk], standard: Self.desk))
+        let take = Take(hardware, rule: follow(), folder: try directory())
+        try take.microphone.start()
+        hardware.sound("desk", try pcm(rate: 48_000, seconds: 0.1, at: at(0)))
+        try await until("it records") { take.used == ["desk/default"] }
+        hardware.change { $0 = self.scene([], standard: nil) }
+        try await until("the silence is reported") { take.events("microphone-lost").count == 1 }
+        XCTAssertEqual(take.events("microphone-lost")[0]["cause"] as? String, "Desk Microphone went away")
+        hardware.change { $0 = self.scene([Self.desk], standard: Self.desk) }
+        try await until("it is open again") { hardware.open == ["desk"] }
+        hardware.sound("desk", try pcm(rate: 48_000, seconds: 0.1, at: at(1)))
+        try await until("it is reported again") { take.used == ["desk/default", "desk/gone"] }
+        XCTAssertEqual(take.failures, [], "the recording goes on")
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    /// A device that stays in the list and stops anyway, and one that refuses to open: another one records.
+    func testADeviceThatStopsOrRefusesIsLeftForAnotherOne() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.desk))
+        hardware.refuses = ["desk"]
+        let take = Take(hardware, rule: follow(), folder: try directory())
+        try take.microphone.start()
+        hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(0)))
+        try await until("the Mac records") { take.used == ["mac/no-default"] }
+        hardware.refuses = []
+        hardware.all[0].lost("the device had an error")
+        try await until("nothing else may open for now") { take.events("microphone-lost").count == 1 }
+        XCTAssertEqual(take.failures, [])
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    func testAnotherSampleRateStartsANewSegmentWithoutAFailure() async throws {
+        let folder = try directory()
+        var rows: [Data] = []
+        var failures: [String] = []
+        let audio = SegmentedAudio(directory: folder, seconds: 60, emit: { rows.append($0) },
+                                   clock: { (.zero, Date(timeIntervalSince1970: 1_800_000_000)) })
+        audio.failed = { failures.append($0) }
+        audio.queue.sync {
+            for step in 0..<10 { audio.append(try! self.pcm(rate: 48_000, seconds: 0.1, at: self.at(Double(step) / 10)), source: .mic) }
+            for step in 10..<20 { audio.append(try! self.pcm(rate: 24_000, seconds: 0.1, at: self.at(Double(step) / 10)), source: .mic) }
+        }
+        try await audio.finish()
+        XCTAssertEqual(failures, [])
+        let closed = try closedRows(rows).sorted { ($0["file"] as? String ?? "") < ($1["file"] as? String ?? "") }
+        XCTAssertEqual(closed.map { $0["durationMs"] as? Int }, [1000, 1000])
+        XCTAssertEqual(closed.map { $0["zeroAt"] as? String }, ["2027-01-15T08:00:00.000Z", "2027-01-15T08:00:01.000Z"])
+    }
+
+    /// The buffers of a real device on the host clock: each one starts a few microseconds later than the last one ended.
+    func testTheDriftOfADeviceClockIsNoLostSound() async throws {
+        var rows: [Data] = []
+        let audio = SegmentedAudio(directory: try directory(), seconds: 60, emit: { rows.append($0) },
+                                   clock: { (.zero, Date(timeIntervalSince1970: 1_800_000_000)) })
+        audio.queue.sync {
+            for step in 0..<20 {
+                let time = CMTime(seconds: Double(step) * 0.100_01, preferredTimescale: 1_000_000_000)
+                audio.append(try! self.pcm(rate: 48_000, seconds: 0.1, at: time), source: .mic)
+            }
+        }
+        try await audio.finish()
+        let row = try XCTUnwrap(try closedRows(rows).first)
+        XCTAssertEqual((row["lostSpans"] as? [[Int]])?.count, 0)
+        XCTAssertEqual(row["durationMs"] as? Int, 2000)
+    }
+
+    func testTheRuleOfTheMicrophone() {
+        func pick(_ rule: CallInputRule, _ scene: InputScene, current: String? = nil) -> String {
+            rule.choose(in: scene, current: current).map { "\($0.device.id)/\($0.reason.rawValue)" } ?? "none"
+        }
+        let all = [Self.mac, Self.desk, Self.pods]
+        XCTAssertEqual(pick(follow(), scene(all, standard: Self.mac, call: Self.pods)), "pods/call", "the call app opened them first")
+        XCTAssertEqual(pick(follow(.system), scene(all, standard: Self.mac, call: Self.desk)), "mac/default")
+        XCTAssertEqual(pick(follow(.off), scene(all, standard: Self.desk, call: Self.desk), current: "mac"), "mac/default")
+        XCTAssertEqual(pick(follow(.off), scene([Self.desk], standard: Self.desk), current: "mac"), "desk/default", "it went away")
+        for mode in MicrophoneFollow.allCases {
+            XCTAssertEqual(pick(follow(mode, fixed: "desk"), scene(all, standard: Self.mac, call: Self.pods), current: "mac"), "desk/fixed")
+        }
+        XCTAssertEqual(pick(follow(fixed: "desk"), scene([Self.mac], standard: Self.mac)), "mac/default", "the named one is not here")
+
+        // Never the first to open a Bluetooth microphone.
+        for mode in MicrophoneFollow.allCases {
+            XCTAssertEqual(pick(follow(mode), scene(all, standard: Self.pods)), "mac/bluetooth-idle")
+        }
+        XCTAssertEqual(pick(follow(.system), scene(all, standard: Self.pods), current: "desk"), "desk/bluetooth-idle", "it stays where it is")
+        XCTAssertEqual(pick(follow(.system), scene(all, standard: Self.pods, call: Self.pods), current: "mac"), "pods/default")
+        XCTAssertEqual(pick(follow(), scene([Self.pods], standard: Self.pods)), "none")
+        XCTAssertEqual(pick(follow(fixed: "pods"), scene(all, standard: Self.mac)), "pods/fixed", "a person named it")
+        // The call ended and only this recorder still holds the headphones: they get their good sound back.
+        var ours = scene(all, standard: Self.pods)
+        ours.listeners = [ListeningProcess(bundleIds: [], devices: ["pods"], isOurs: true)]
+        XCTAssertEqual(pick(follow(), ours, current: "pods"), "mac/bluetooth-idle")
+        // Teams opens its loopback device while it shares sound.
+        let loop = InputDevice(id: "loop", name: "Call Audio", transport: "virtual")
+        XCTAssertEqual(pick(follow(), scene(all + [loop], standard: Self.mac, call: loop)), "mac/default")
+        XCTAssertEqual(pick(follow(), scene(all + [loop], standard: loop, call: loop)), "loop/call", "the person chose it")
+        // Another app than a call app: its device is not followed.
+        var other = scene(all, standard: Self.mac)
+        other.listeners = [ListeningProcess(bundleIds: ["com.example.dictation"], devices: ["desk"])]
+        XCTAssertEqual(pick(follow(), other), "mac/default")
+    }
+
+    func testARefusedDeviceIsAskedAgainLaterAndEachTimeLater() {
+        var follower = InputFollower(rule: follow(.system))
+        let both = scene([Self.mac, Self.desk], standard: Self.desk)
+        XCTAssertEqual(follower.look(at: both, now: 0), .open(InputChoice(device: Self.desk, reason: .system)))
+        follower.refused("desk", now: 0)
+        XCTAssertEqual(follower.look(at: both, now: 0), .open(InputChoice(device: Self.mac, reason: .noDefault)))
+        follower.opened("mac")
+        XCTAssertEqual(follower.look(at: both, now: 1), .wait(until: 5))
+        XCTAssertEqual(follower.look(at: both, now: 5), .wait(until: 6), "the default again, once it is stable")
+        XCTAssertEqual(follower.look(at: both, now: 6), .open(InputChoice(device: Self.desk, reason: .system)))
+        follower.refused("desk", now: 6)
+        XCTAssertEqual(follower.look(at: both, now: 7), .wait(until: 16))
+        XCTAssertEqual(follower.look(at: scene([Self.mac], standard: Self.mac), now: 8), .keep, "it is not here any more")
+    }
 }
