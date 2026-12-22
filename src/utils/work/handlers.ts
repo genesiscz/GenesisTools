@@ -107,6 +107,7 @@ import {
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
 import { selectPairings } from "./store/rows";
+import { replayOf, storeReply } from "./store/transact";
 import {
     type AssigneeMatch,
     type CreatorMatch,
@@ -1167,6 +1168,51 @@ function noDryRun(session: WorkSession, verb: string): Reply<never> | null {
         : null;
 }
 
+/**
+ * A write outside the journal (a person's row, a person's UI value) keeps its reply under the caller's request id,
+ * as a journal write does, so a repeat of the id answers the stored reply instead of writing again. Only a reply
+ * that wrote is kept: a refused one changed nothing, and its repeat runs again.
+ */
+async function onceByRequest<T>(session: WorkSession, run: () => Promise<Reply<T>>): Promise<Reply<T>> {
+    const request = session.call.request;
+
+    if (request === undefined || session.call.dryRun === true) {
+        return run();
+    }
+
+    const principal = identityOf(session.ctx.actor).principal;
+    const stored = replayOf(session.ctx.db, principal, request);
+
+    if (stored !== null) {
+        // The row was kept by this method under this principal and id, so it holds this method's reply.
+        return stored as Reply<T>;
+    }
+
+    const reply = await run();
+
+    if (reply.ok) {
+        storeReply(session.ctx.db, principal, request, reply, nowOf(session));
+    }
+
+    return reply;
+}
+
+/**
+ * The caller's access as the people rows hold it now: a call of a batch may have changed it or revoked the caller.
+ * Undefined in a store without people; "revoked" when the row is gone or revoked.
+ */
+function currentAccessOf(session: WorkSession): Access | null | "revoked" | undefined {
+    const person = session.ctx.actor.person;
+    const port = session.ctx.ports.people;
+
+    if (person === undefined || port === undefined || session.access === undefined || session.access === null) {
+        return session.access;
+    }
+
+    const row = port.list().find((candidate) => candidate.id === person.id);
+    return row === undefined || row.revokedTs !== null ? "revoked" : row.access;
+}
+
 function personNamed(people: readonly Person[], wanted: string): Person | undefined {
     const lower = wanted.toLowerCase();
     return people.find((person) => person.id === wanted || person.handle.toLowerCase() === lower);
@@ -2207,14 +2253,16 @@ export const workHandlers: WorkHandlers = {
 
     async uiSet(p, session) {
         const dryRun = session.call.dryRun === true;
-        const outcome = uiSet(session.ctx.db, {
-            key: p.key,
-            value: p.value,
-            ifRev: p.ifRev,
-            now: nowOf(session),
-            dryRun,
+        return onceByRequest(session, async () => {
+            const outcome = uiSet(session.ctx.db, {
+                key: p.key,
+                value: p.value,
+                ifRev: p.ifRev,
+                now: nowOf(session),
+                dryRun,
+            });
+            return uiSetReply({ verb: "uiSet", p, outcome, dryRun });
         });
-        return uiSetReply({ verb: "uiSet", p, outcome, dryRun });
     },
 
     async trigger(p, session) {
@@ -2795,8 +2843,23 @@ export const workHandlers: WorkHandlers = {
                 ]);
             }
 
+            const access = currentAccessOf(session);
+
+            if (access === "revoked") {
+                return failReply("batch", [
+                    {
+                        ...errorDiagnostic(
+                            "BATCH_STOPPED",
+                            `The caller was revoked before call ${index + 1} (${call.method}); the rest did not run.`
+                        ),
+                        data: { completed: replies },
+                    },
+                ]);
+            }
+
             const reply = await callWork(call.method, resolved.params, {
                 ...session,
+                ...(access !== undefined ? { access } : {}),
                 call: {
                     ...session.call,
                     ...(session.call.request !== undefined ? { request: `${session.call.request}#${index}` } : {}),
@@ -2857,10 +2920,12 @@ export const workHandlers: WorkHandlers = {
             return dry;
         }
 
-        const added = await viaPort("peopleAdd", () =>
-            people.port.add({ handle: p.handle, name: p.name ?? p.handle, access: p.access ?? "member" })
-        );
-        return "refused" in added ? added.refused : okReply("peopleAdd", { person: added.value });
+        return onceByRequest(session, async () => {
+            const added = await viaPort("peopleAdd", () =>
+                people.port.add({ handle: p.handle, name: p.name ?? p.handle, access: p.access ?? "member" })
+            );
+            return "refused" in added ? added.refused : okReply("peopleAdd", { person: added.value });
+        });
     },
 
     async peopleSet(p, session) {
@@ -2883,29 +2948,31 @@ export const workHandlers: WorkHandlers = {
         }
 
         const id: PersonId = target.id;
-        const set = await viaPort("peopleSet", () =>
-            people.port.set(id, strip({ name: p.name, access: p.access, revoked: p.revoked }))
-        );
+        return onceByRequest(session, async () => {
+            const set = await viaPort("peopleSet", () =>
+                people.port.set(id, strip({ name: p.name, access: p.access, revoked: p.revoked }))
+            );
 
-        if ("refused" in set) {
-            return set.refused;
-        }
+            if ("refused" in set) {
+                return set.refused;
+            }
 
-        if (set.value === null) {
-            return failReply("peopleSet", [errorDiagnostic("NOT_FOUND", `No person ${p.person}.`, "person")]);
-        }
+            if (set.value === null) {
+                return failReply("peopleSet", [errorDiagnostic("NOT_FOUND", `No person ${p.person}.`, "person")]);
+            }
 
-        if ("refused" in set.value) {
-            return failReply("peopleSet", [
-                errorDiagnostic(
-                    "LAST_ADMIN",
-                    `${target.handle} is the last admin of this store; make another person admin first.`,
-                    "person"
-                ),
-            ]);
-        }
+            if ("refused" in set.value) {
+                return failReply("peopleSet", [
+                    errorDiagnostic(
+                        "LAST_ADMIN",
+                        `${target.handle} is the last admin of this store; make another person admin first.`,
+                        "person"
+                    ),
+                ]);
+            }
 
-        return okReply("peopleSet", { person: set.value });
+            return okReply("peopleSet", { person: set.value });
+        });
     },
 
     async connectorShow(p, session) {
@@ -2946,10 +3013,12 @@ export const workHandlers: WorkHandlers = {
         }
 
         const use = port.use.bind(port);
-        const used = await viaPort("connectorUse", () =>
-            use(strip({ connector: p.connector, project: p.project, way: p.way, enabled: p.enabled }))
-        );
-        return "refused" in used ? used.refused : okReply("connectorUse", used.value);
+        return onceByRequest(session, async () => {
+            const used = await viaPort("connectorUse", () =>
+                use(strip({ connector: p.connector, project: p.project, way: p.way, enabled: p.enabled }))
+            );
+            return "refused" in used ? used.refused : okReply("connectorUse", used.value);
+        });
     },
 
     async outside(p, session) {
@@ -2988,14 +3057,16 @@ export const workHandlers: WorkHandlers = {
         }
 
         const dryRun = session.call.dryRun === true;
-        const outcome = personUiSet(session.ctx.db, person.id, {
-            key: p.key,
-            value: p.value,
-            ifRev: p.ifRev,
-            now: nowOf(session),
-            dryRun,
+        return onceByRequest(session, async () => {
+            const outcome = personUiSet(session.ctx.db, person.id, {
+                key: p.key,
+                value: p.value,
+                ifRev: p.ifRev,
+                now: nowOf(session),
+                dryRun,
+            });
+            return uiSetReply({ verb: "mySet", p, outcome, dryRun });
         });
-        return uiSetReply({ verb: "mySet", p, outcome, dryRun });
     },
 };
 

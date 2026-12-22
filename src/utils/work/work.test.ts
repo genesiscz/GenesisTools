@@ -28,6 +28,7 @@ import { foldComments, foldProofs, listItems, projectCounts, showItem, triage, w
 import { reopen } from "./reopen";
 import type { NamedRepository } from "./repository";
 import { loadWorkRules, type ProjectLocation, projectRuleLoader, setWorkConfigValue } from "./rules/load";
+import { resolveWorkRules } from "./rules/resolve";
 import { type WorkContext, type WriteData, write } from "./service";
 import { applyChange } from "./store/apply";
 import { openWorkDb } from "./store/db";
@@ -379,6 +380,74 @@ describe("writes", () => {
         const through = await write(c, { verb: "move", ref: "h_cycle", parent: b });
         expect(through.ok).toBe(false);
         expect(through.diagnostics[0].code).toBe("PARENT_CYCLE");
+    });
+
+    test("a handoff refuses as a member a task it is already under, in the store and in the old log", async () => {
+        const legacy = ctx("s1");
+        const store: WorkContext = { ...legacy, ports: { delivery: fakeDelivery("delivered") } };
+        const a = await spotted(store, "a");
+        const stamp = {
+            v: 1 as const,
+            actor: actor("s1"),
+            ts: "2026-11-17T20:00:00.000Z",
+            origin: { via: "local" as const },
+        };
+        applyChange(db, {
+            ...stamp,
+            item: asItemId("h_under"),
+            kind: "created",
+            payload: { title: "pack", project: "Proj", type: "handoff", state: "open", tags: [], fields: {} },
+        });
+        applyChange(db, { ...stamp, item: asItemId("h_under"), kind: "linked", payload: { kind: "parent", to: a } });
+
+        for (const c of [store, legacy]) {
+            const cycle = await write(c, { verb: "add-member", refs: [a], to: "h_under" });
+            expect(cycle.ok).toBe(false);
+            expect(cycle.diagnostics[0].code).toBe("PARENT_CYCLE");
+        }
+
+        expect(showItem(db, "h_under")?.refs.out.filter((r) => r.kind === "member")).toEqual([]);
+    });
+
+    test("in a store with people a person's browser changes only the comments and proofs of that person", async () => {
+        const alice = { id: "p_alice", handle: "alice", name: "Alice" };
+        const bob = { id: "p_bob", handle: "bob", name: "Bob" };
+        const aliceAgent = ctx("s-alice", fakeDelivery("delivered"), { person: alice });
+        const aliceWeb = ctx(null, fakeDelivery("delivered"), { kind: "owner", harness: "web", person: alice });
+        const bobWeb = ctx(null, fakeDelivery("delivered"), { kind: "owner", harness: "web", person: bob });
+        const id = await spotted(aliceAgent, "talked about");
+        expect((await write(aliceAgent, { verb: "comment", ref: id, text: "first words" })).ok).toBe(true);
+        const entry = showItem(db, id)?.log.find((change) => change.kind === "commented");
+        const comment = String(Reflect.get(Object(entry?.payload), "id"));
+        expect((await write(aliceAgent, { verb: "finish", ref: id, proof: "bun test, here, abc123" })).ok).toBe(true);
+
+        const edit = { verb: "comment-edit", ref: id, comment, text: "not mine" } as const;
+        expect((await write(bobWeb, edit)).diagnostics[0]?.code).toBe("NOT_YOUR_COMMENT");
+        expect((await write(bobWeb, { verb: "proof-edit", ref: id, text: "not mine" })).diagnostics[0]?.code).toBe(
+            "NOT_YOUR_PROOF"
+        );
+
+        expect((await write(aliceWeb, { ...edit, text: "better words" })).ok).toBe(true);
+        expect((await write(aliceWeb, { verb: "proof-edit", ref: id, text: "bun test, CI, abc123" })).ok).toBe(true);
+    });
+
+    test("a handoff checks the required fields its project sets for a handoff", async () => {
+        const rules = resolveWorkRules([
+            { layer: "config.project", rules: { types: { handoff: { fields: { body: { level: "required" } } } } } },
+        ]);
+        const legacy: WorkContext = { ...ctx("s1"), rules };
+        const store: WorkContext = { ...legacy, ports: { delivery: fakeDelivery("delivered") } };
+        const a = await spotted(store, "a");
+
+        for (const c of [store, legacy]) {
+            const refused = await write(c, { verb: "handoff", title: "follow-up", from: [a] });
+            expect(refused.ok).toBe(false);
+            expect(refused.diagnostics[0]).toMatchObject({ code: "FIELD_REQUIRED", field: "body" });
+        }
+
+        expect(db.query("SELECT COUNT(*) AS n FROM items WHERE type = 'handoff'").get()).toEqual({ n: 0 });
+        const made = await write(store, { verb: "handoff", title: "follow-up", from: [a], body: "the rest" });
+        expect(made.ok).toBe(true);
     });
 
     test("the journal applied again to an empty store gives the same ranks", async () => {

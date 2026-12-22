@@ -676,3 +676,62 @@ test("a list row cannot write terminal controls through its pairing", () => {
     );
     expect(lines[1]).toBe("    tr\\u001b]0;x 1\\u001b[2J  held: no\\u001b[31m");
 });
+
+test("people, connector, about and outside lines carry no terminal controls from a stored or outside text", () => {
+    const formatters = workFormatters();
+    const shape = { tty: false, width: 120 };
+    const person = {
+        id: "p_1",
+        handle: "alice\u001b[2J",
+        name: "Alice\u0007",
+        access: "member",
+        createdTs: "2026-12-01T00:00:00.000Z",
+        revokedTs: null,
+    };
+    const lines = [
+        ...formatters.people.text({ people: [person] } as never, shape),
+        ...formatters.connectorShow.text(
+            {
+                enabled: true,
+                status: "ok\u001b]0;x\u0007",
+                ways: [{ id: "api", label: "API\u001b[1m", detail: "d\u001b[0m", ready: true, inUse: true, needs: [] }],
+                settings: {},
+            } as never,
+            shape
+        ),
+        ...formatters.connectorCheck.text(
+            { way: "api", enabled: true, status: "ok", reached: "Task\u001b[2J" } as never,
+            shape
+        ),
+        ...formatters.about.text(
+            {
+                api: 1,
+                store: { kind: "server", url: "https://example.com/\u001b[2J" },
+                person: { handle: "bob\u001b[2J", access: "admin" },
+                cannot: { mcp: "no\u001b[2J" },
+                refused: {},
+            } as never,
+            shape
+        ),
+        ...formatters.outside.text(
+            {
+                pairings: [
+                    {
+                        connector: "tracker",
+                        remoteKey: "1\u001b[2J",
+                        fetchedTs: "2026-12-01T00:00:00.000Z",
+                        remote: { remoteKey: "1", title: "Task\u001b[2J" },
+                        url: "https://example.com/\u001b[2J",
+                    },
+                ],
+            } as never,
+            shape
+        ),
+    ];
+    expect(lines.length).toBeGreaterThan(5);
+
+    for (const line of lines) {
+        const controls = [...line].filter((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+        expect(controls).toEqual([]);
+    }
+});

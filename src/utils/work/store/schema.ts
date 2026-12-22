@@ -2,6 +2,7 @@ import type { Migration } from "@genesiscz/utils/database/migrations";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ranksFor } from "../model/rank";
 import { ITEM_STATES, isDerivedTag, isOneOf, tagsForState } from "../model/vocab";
+import { handleKeyOf } from "../people/types";
 
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
@@ -331,6 +332,29 @@ export const WORK_MIGRATIONS: Migration[] = [
                 PRIMARY KEY (provider, subject)
             )`);
             db.run("CREATE INDEX person_identities_person ON person_identities (person)");
+        },
+    },
+    {
+        id: "2026-12-work-people-handle-key",
+        description: "people.handle_key: the handle folded for any letter, unique; NOCASE folds only ASCII letters",
+        apply(db) {
+            db.run("ALTER TABLE people ADD COLUMN handle_key TEXT");
+            const keys = new Set<string>();
+
+            for (const row of db
+                .query<{ id: string; handle: string }, []>("SELECT id, handle FROM people ORDER BY created_ts, rowid")
+                .all()) {
+                const key = handleKeyOf(row.handle);
+
+                // A later row whose key an older one holds keeps no key: the index stays unique, and no new person
+                // can take that key either.
+                if (!keys.has(key)) {
+                    keys.add(key);
+                    db.run("UPDATE people SET handle_key = ? WHERE id = ?", [key, row.id]);
+                }
+            }
+
+            db.run("CREATE UNIQUE INDEX people_handle_key ON people (handle_key)");
         },
     },
 ];

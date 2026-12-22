@@ -32,15 +32,17 @@ import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
 
 function personLine(person: Person): string {
-    return `${person.handle}  ${person.name}  ${person.access}  ${person.id}${person.revokedTs !== null ? "  revoked" : ""}`;
+    const handle = escapeTerminalControls(person.handle);
+    const name = escapeTerminalControls(person.name);
+    return `${handle}  ${name}  ${person.access}  ${person.id}${person.revokedTs !== null ? "  revoked" : ""}`;
 }
 
 function connectorShownLines(d: ConnectorShown): string[] {
     return [
-        `${d.enabled ? "on" : "off"}  ${d.status}`,
+        `${d.enabled ? "on" : "off"}  ${escapeTerminalControls(d.status)}`,
         ...d.ways.map(
             (way) =>
-                `${way.inUse ? "*" : " "} ${way.id}  ${way.label}  ${way.ready ? "ready" : "not ready"}${way.detail !== undefined ? `  ${way.detail}` : ""}`
+                `${way.inUse ? "*" : " "} ${way.id}  ${escapeTerminalControls(way.label)}  ${way.ready ? "ready" : "not ready"}${way.detail !== undefined ? `  ${escapeTerminalControls(way.detail)}` : ""}`
         ),
     ];
 }
@@ -800,9 +802,13 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         // Hosted mode (w_ht2rt8jm).
         about: defineFormatter<WorkResults["about"]>({
             text: (d) => [
-                d.store.kind === "local" ? "store: local" : `store: ${d.store.url}`,
-                d.person === null ? "person: none" : `person: ${d.person.handle} (${d.person.access})`,
-                ...Object.entries(d.cannot).map(([capability, why]) => `cannot ${capability}: ${why}`),
+                d.store.kind === "local" ? "store: local" : `store: ${escapeTerminalControls(d.store.url)}`,
+                d.person === null
+                    ? "person: none"
+                    : `person: ${escapeTerminalControls(d.person.handle)} (${d.person.access})`,
+                ...Object.entries(d.cannot).map(
+                    ([capability, why]) => `cannot ${capability}: ${escapeTerminalControls(why)}`
+                ),
                 ...(Object.keys(d.refused).length > 0
                     ? [
                           `refused: ${Object.entries(d.refused)
@@ -830,8 +836,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         connectorShow: defineFormatter<WorkResults["connectorShow"]>({ text: connectorShownLines }),
         connectorCheck: defineFormatter<WorkResults["connectorCheck"]>({
             text: (d) => [
-                `${d.enabled ? "on" : "off"}  way ${d.way}  ${d.status}`,
-                ...(d.reached !== undefined ? [`reached: ${d.reached}`] : []),
+                `${d.enabled ? "on" : "off"}  way ${d.way}  ${escapeTerminalControls(d.status)}`,
+                ...(d.reached !== undefined ? [`reached: ${escapeTerminalControls(d.reached)}`] : []),
             ],
         }),
         connectorUse: defineFormatter<WorkResults["connectorUse"]>({ text: connectorShownLines }),
@@ -839,9 +845,10 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (d) =>
                 d.pairings.length === 0
                     ? ["(no pairings)"]
-                    : d.pairings.map(
-                          (row) =>
+                    : d.pairings.map((row) =>
+                          escapeTerminalControls(
                               `${row.connector} ${row.remoteKey}  ${row.problem ?? (row.remote === null ? "gone outside" : `${row.remote.state ?? row.remote.status ?? ""}  ${row.remote.title ?? ""}`)}${row.url !== undefined ? `  ${row.url}` : ""}`
+                          )
                       ),
         }),
         myGet: defineFormatter<WorkResults["myGet"]>({

@@ -103,6 +103,11 @@ describe("the needs table", () => {
         expect(refusalOf("machineSet", SERVER, { access: "admin", human: true })?.code).toBe("NO_CAPABILITY");
         expect(refusalOf("sessions", SERVER, null)?.code).toBe("NO_CAPABILITY");
     });
+
+    test("snooze needs the triggers its handler reads, so a host without them refuses it at the gate", () => {
+        expect(refusalOf("snooze", SERVER, { access: "member", human: true })?.code).toBe("NO_CAPABILITY");
+        expect(refusalOf("snooze", MAC_HOST_FACTS, null)).toBeNull();
+    });
 });
 
 describe("the contract in a store without people", () => {
@@ -204,6 +209,98 @@ describe("the contract with people", () => {
         );
         const listed = await callWork("people", {}, session);
         expect(listed.ok && (listed.data as { people: { id: PersonId }[] }).people).toHaveLength(1);
+    });
+
+    test("a repeat of the request id of peopleAdd and mySet answers the stored reply and writes nothing", async () => {
+        const db = openWorkDb(":memory:");
+        const base = sessionOf({
+            db,
+            actor: actorOf({ kind: "owner", sessionId: null, person: dana }),
+            people: fakePeople(db),
+        });
+        const session = { ...base, call: { request: "req-1" } };
+        const added = await callWork("peopleAdd", { handle: "carol" }, session);
+        expect(added.ok).toBe(true);
+        const again = await callWork("peopleAdd", { handle: "carol" }, session);
+        expect(again).toMatchObject({ ok: true, receipt: { replayed: true } });
+        expect(again.ok && again.data).toEqual(added.ok && added.data);
+        expect(listPeople(db)).toHaveLength(1);
+        expect(
+            codes(await callWork("peopleAdd", { handle: "carol" }, { ...base, call: { request: "req-2" } }))
+        ).toEqual(["HANDLE_TAKEN"]);
+
+        const value = { v: 1, global: {}, projects: {} };
+        const mine = { ...base, call: { request: "req-3" } };
+        expect(await callWork("mySet", { key: "web.settings", value, ifRev: 0 }, mine)).toMatchObject({
+            ok: true,
+            data: { rev: 1 },
+        });
+        expect(await callWork("mySet", { key: "web.settings", value, ifRev: 0 }, mine)).toMatchObject({
+            ok: true,
+            data: { rev: 1 },
+            receipt: { replayed: true },
+        });
+
+        const shared = { ...base, call: { request: "req-4" } };
+        expect(await callWork("uiSet", { key: "web.settings", value, ifRev: 0 }, shared)).toMatchObject({
+            ok: true,
+            data: { rev: 1 },
+        });
+        expect(await callWork("uiSet", { key: "web.settings", value, ifRev: 0 }, shared)).toMatchObject({
+            ok: true,
+            data: { rev: 1 },
+            receipt: { replayed: true },
+        });
+
+        const renamed = { ...base, call: { request: "req-5" } };
+        expect(await callWork("peopleSet", { person: "carol", name: "Carol A" }, renamed)).toMatchObject({ ok: true });
+        await setPerson(db, listPeople(db)[0].id, { name: "Carol B", now: NOW });
+        expect(await callWork("peopleSet", { person: "carol", name: "Carol A" }, renamed)).toMatchObject({
+            ok: true,
+            receipt: { replayed: true },
+        });
+        expect(listPeople(db)[0].name).toBe("Carol B");
+    });
+
+    test("a batch reads the caller's access again before each call, so a lowered or revoked caller stops", async () => {
+        const db = openWorkDb(":memory:");
+        const people = fakePeople(db);
+        const erin = people.add({ handle: "erin", name: "Erin", access: "admin" });
+        people.add({ handle: "frank", name: "Frank", access: "admin" });
+        const session = sessionOf({
+            db,
+            actor: actorOf({ kind: "owner", sessionId: null, person: { id: erin.id, handle: "erin", name: "Erin" } }),
+            host: SERVER,
+            access: "admin",
+            people,
+        });
+
+        const lowered = await callWork(
+            "batch",
+            {
+                calls: [
+                    { method: "peopleSet", params: { person: "erin", access: "reader" } },
+                    { method: "peopleAdd", params: { handle: "gina" } },
+                ],
+            },
+            session
+        );
+        expect(codes(lowered)).toEqual(["BATCH_STOPPED", "NO_ACCESS"]);
+        expect(listPeople(db).map((p) => p.handle)).toEqual(["erin", "frank"]);
+
+        await setPerson(db, erin.id, { access: "admin", now: NOW });
+        const revoked = await callWork(
+            "batch",
+            {
+                calls: [
+                    { method: "peopleSet", params: { person: "erin", revoked: true } },
+                    { method: "peopleAdd", params: { handle: "gina" } },
+                ],
+            },
+            session
+        );
+        expect(codes(revoked)).toEqual(["BATCH_STOPPED"]);
+        expect(listPeople(db).map((p) => p.handle)).toEqual(["erin", "frank"]);
     });
 
     test("two people's agents with one session id keep two claims, and each releases its own", async () => {

@@ -168,9 +168,13 @@ export function connectorPort(
         ];
     };
 
-    const load = async ({ connector: id, project }: ConnectorAsk): Promise<Loaded> => {
+    /** `planned` are layers read after the saved ones: what a write of this call would add, checked before it runs. */
+    const load = async (
+        { connector: id, project }: ConnectorAsk,
+        planned: readonly RuleLayerInput[] = []
+    ): Promise<Loaded> => {
         const connector = connectorOf(id);
-        const layers = await layersOf(project);
+        const layers = [...(await layersOf(project)), ...planned];
         const { config, problems } = connectorConfigOf(layers, id);
         const settings = config?.settings ?? {};
         return {
@@ -187,6 +191,15 @@ export function connectorPort(
 
     const waysOf = (loaded: Loaded): ConnectorWay[] =>
         loaded.connector.ways?.({ ...loaded.ctx, has, saved: (path) => loaded.saved.has(path) }) ?? [];
+
+    /** Refuses as `use` does when the host lacks what the way in use needs, before anything opens that way. */
+    const wayRunsHere = (connector: Connector<unknown>, ways: readonly ConnectorWay[]): void => {
+        const way = ways.find(({ inUse }) => inUse);
+
+        if (way !== undefined) {
+            lacking(way.needs, has, `The way ${way.id} of ${connector.id}`);
+        }
+    };
 
     const show = async (ask: ConnectorAsk): Promise<ConnectorShown> => {
         const loaded = await load(ask);
@@ -231,6 +244,7 @@ export function connectorPort(
                 return refuse("NOT_CONFIGURED", loaded.problem, "project");
             }
 
+            wayRunsHere(loaded.connector, waysOf(loaded));
             const status = await loaded.connector.status(loaded.ctx);
 
             if (!status.ok) {
@@ -262,6 +276,7 @@ export function connectorPort(
             }
 
             const loaded = await load(ask);
+            let transport: string | undefined;
 
             if (ask.way !== undefined) {
                 const ways = waysOf(loaded);
@@ -294,17 +309,30 @@ export function connectorPort(
                           );
                 }
 
-                await write(settingsPath(ask.project, ask.connector, "settings.transport"), way.id);
+                transport = way.id;
             }
 
             if (ask.enabled === true) {
-                // A connector turned on with settings that do not fit fails every sync pass, so it stays off.
-                const settled = ask.way === undefined ? loaded : await load(ask);
+                // A connector turned on with settings that do not fit fails every sync pass, so it stays off. The
+                // check reads the settings as the transport write would leave them, so a refusal writes nothing.
+                const settled =
+                    transport === undefined
+                        ? loaded
+                        : await load(ask, [
+                              {
+                                  layer: "config.project",
+                                  rules: { connectors: { [ask.connector]: { settings: { transport } } } },
+                              },
+                          ]);
                 const status = settled.configured ? await settled.connector.status(settled.ctx) : null;
 
                 if (status === null || !status.ok) {
                     return refuse("BAD_SETTINGS", status?.detail ?? settled.problem, "enabled");
                 }
+            }
+
+            if (transport !== undefined) {
+                await write(settingsPath(ask.project, ask.connector, "settings.transport"), transport);
             }
 
             if (ask.enabled !== undefined) {
@@ -360,15 +388,16 @@ export function connectorPort(
                     continue;
                 }
 
+                const ctx: ConnectorContext = {
+                    settings: config.settings,
+                    project: item.project,
+                    machinePrefix: readWorkConfig(configPath).value.machine?.prefix ?? "",
+                };
+
                 try {
-                    const remotes = await found.pull(
-                        { remoteKeys: [pairing.remoteKey] },
-                        {
-                            settings: config.settings,
-                            project: item.project,
-                            machinePrefix: readWorkConfig(configPath).value.machine?.prefix ?? "",
-                        }
-                    );
+                    // Only the way's needs are read here, so no vault path counts as saved.
+                    wayRunsHere(found, found.ways?.({ ...ctx, has, saved: () => false }) ?? []);
+                    const remotes = await found.pull({ remoteKeys: [pairing.remoteKey] }, ctx);
                     facts.push({
                         ...row,
                         remote: remotes.find(({ remoteKey }) => remoteKey === pairing.remoteKey) ?? remotes[0] ?? null,
