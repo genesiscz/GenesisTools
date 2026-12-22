@@ -43,7 +43,21 @@ const CHILD_NAME = "fable-replace CLI";
 const DIFF_LEVELS = ["none", "stat", "full"] as const;
 const VERIFY_CONTROLS = ["ts"] as const;
 const REGEX_FLAGS = /^[dgimsuvy]*$/;
-const REPLACE_DOORS = ["edits", "spec", "renameModule", "editsFile", "specFile", "renameModuleFile"] as const;
+const CHECK_LEVELS = ["none", "fast", "full"] as const;
+const REPORT_SIZES = ["short", "full"] as const;
+const ENDINGS = ["pass", "fail"] as const;
+const REPLACE_DOORS = [
+    "edits",
+    "spec",
+    "renameModule",
+    "editsFile",
+    "specFile",
+    "renameModuleFile",
+    "conflicts",
+    "resolve",
+    "prove",
+    "undo",
+] as const;
 /** Each file door and the CLI flag that reads its file. */
 const FILE_DOORS = { editsFile: "--edits", specFile: "--spec", renameModuleFile: "--rename-module" } as const;
 /** A saved retry input's CLI door: the file door that takes it back, and the input field it replaces. */
@@ -52,7 +66,18 @@ const RETRY_DOORS: Record<string, { fileKey: keyof typeof FILE_DOORS; field: str
     spec: { fileKey: "specFile", field: "spec" },
     "rename-module": { fileKey: "renameModuleFile", field: "renameModule" },
 };
-const REPLACE_KEYS = [...REPLACE_DOORS, "cwd", "dryRun", "diff", "verify", "verifyControl", "sessionId"];
+const REPLACE_OPTIONS = [
+    "cwd",
+    "dryRun",
+    "diff",
+    "check",
+    "report",
+    "verify",
+    "verifyControl",
+    "temporarily",
+    "sessionId",
+];
+const REPLACE_KEYS: string[] = [...REPLACE_DOORS, ...REPLACE_OPTIONS];
 const FIND_KEYS = ["cwd", "pattern", "regex", "flags", "roots", "exts"];
 
 /** One run of the CLI: its whole argv, where it runs, and the text on its stdin (none: an empty stdin). */
@@ -349,13 +374,33 @@ function optionalList(tool: string, args: Record<string, unknown>, key: string):
     });
 }
 
+/**
+ * A call with a `file` of its own is one edit written flat: every key that is no option belongs to that edit. The
+ * engine knows the edit keys and names the one that is meant, so this side keeps no second list of them.
+ */
+function withFlatEdit(args: Record<string, unknown>): Record<string, unknown> {
+    if (args.file === undefined) {
+        return args;
+    }
+
+    const own = Object.entries(args).filter(([key]) => !REPLACE_KEYS.includes(key));
+    const options = Object.fromEntries(Object.entries(args).filter(([key]) => REPLACE_KEYS.includes(key)));
+    if (options.edits !== undefined) {
+        throw new Error(
+            `genesis_replace: ${own.map(([key]) => key).join(", ")} stand beside edits; put that edit into the edits array. Nothing was run.`
+        );
+    }
+
+    return { ...options, edits: Object.fromEntries(own) };
+}
+
 /** The door flag and the stdin payload of the one door the call names. */
 function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: string } {
     const given = REPLACE_DOORS.filter((door) => args[door] !== undefined);
     if (given.length !== 1) {
         const got = given.length > 0 ? ` (got ${given.join(" and ")})` : "";
         throw new Error(
-            `genesis_replace: pass exactly one of edits, spec, renameModule, editsFile, specFile or renameModuleFile${got}. Nothing was run.`
+            `genesis_replace: pass one edit (file with find and replace, insertAfter, insertBefore or append) or exactly one of ${REPLACE_DOORS.join(", ")}${got}. Nothing was run.`
         );
     }
 
@@ -373,8 +418,8 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
     }
 
     if (args.edits !== undefined) {
-        if (!Array.isArray(args.edits) || args.edits.length === 0) {
-            throw new Error("genesis_replace: edits must be a non-empty array of FileEdit objects. Nothing was run.");
+        if (!isJsonObject(args.edits) && (!Array.isArray(args.edits) || args.edits.length === 0)) {
+            throw new Error("genesis_replace: edits must be a non-empty array of edit objects. Nothing was run.");
         }
 
         return { flags: ["--edits", "-"], stdin: SafeJSON.stringify(args.edits) };
@@ -388,6 +433,32 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
         }
 
         return { flags: ["--rename-module", "-"], stdin: SafeJSON.stringify(args.renameModule) };
+    }
+
+    if (args.conflicts !== undefined) {
+        if (args.conflicts !== true) {
+            throw new Error("genesis_replace: conflicts takes true. Nothing was run.");
+        }
+
+        return { flags: ["--conflicts"] };
+    }
+
+    for (const door of ["resolve", "prove"] as const) {
+        if (args[door] !== undefined) {
+            if (!isJsonObject(args[door])) {
+                throw new Error(`genesis_replace: ${door} must be an object. Nothing was run.`);
+            }
+
+            return { flags: [`--${door}`, "-"], stdin: SafeJSON.stringify(args[door]) };
+        }
+    }
+
+    if (args.undo !== undefined) {
+        if (typeof args.undo !== "string" || args.undo.length === 0 || args.undo.startsWith("-")) {
+            throw new Error("genesis_replace: undo must be the undo id of an earlier answer. Nothing was run.");
+        }
+
+        return { flags: ["--undo", args.undo] };
     }
 
     if (typeof args.spec !== "string" || args.spec.trim().length === 0) {
@@ -536,9 +607,7 @@ function objects(value: unknown): Record<string, unknown>[] {
 function failureSummary(report: Record<string, unknown>, stderr: string[], inlineInput: boolean): string {
     const lines = [runSummary(report)];
     for (const entry of objects(report.files)) {
-        for (const op of objects(entry.ops).filter(
-            (candidate) => candidate.status === "MISS" || candidate.status === "NOOP"
-        )) {
+        for (const op of objects(entry.ops).filter((candidate) => candidate.status === "MISS")) {
             lines.push(`${String(op.status)} ${String(entry.file)}: ${String(op.desc)}: ${String(op.reason ?? "")}`);
         }
 
@@ -594,12 +663,54 @@ function failureSummary(report: Record<string, unknown>, stderr: string[], inlin
     return lines.join("\n");
 }
 
+/** What to do after a failure with a short report. Its fields carry the reasons, so this never repeats them. */
+function nextStep(report: Record<string, unknown>, args: Record<string, unknown>): string {
+    if (report.exitCode === 3) {
+        const undo =
+            typeof report.undo === "string" ? `, or take the run back with { cwd, undo: "${report.undo}" }` : "";
+        return `The files stay written. Fix forward with a new call${undo}. Never send the same edits again.`;
+    }
+
+    if (typeof report.retry !== "string") {
+        return "";
+    }
+
+    const door = Object.values(RETRY_DOORS).find(({ field }) => args[field] !== undefined);
+    if (door === undefined) {
+        return `Nothing was written. Change only what failed in ${report.retry}, then send the same call again.`;
+    }
+
+    return `Nothing was written. Change only what failed and send the call again; without the input at hand, change it in the file of retry and send { ${door.fileKey} } in place of ${door.field}, with every other key as it was.`;
+}
+
+function shortFailure(report: Record<string, unknown>, args: Record<string, unknown>, stderr: string[]): ToolAnswer {
+    const head = `genesis_replace: FAILED, exit ${String(report.exitCode)}. ${nextStep(report, args)}`.trimEnd();
+    return failure(report, [head, ...stderr].join("\n"));
+}
+
 /** What one call hands the CLI. */
 interface CliCall {
     flags: string[];
     cwd: string;
     stdin?: string;
     sessionId?: string;
+}
+
+/** `temporarily`: a command, or `{ command, expect }` when it must fail for the edits to be right. */
+function temporaryRun(tool: string, args: Record<string, unknown>): string[] {
+    if (!isJsonObject(args.temporarily)) {
+        const command = optionalString(tool, args, "temporarily");
+        return command === undefined ? [] : ["--temporarily", command];
+    }
+
+    refuseUnknownKeys(`${tool}: temporarily`, args.temporarily, ["command", "expect"]);
+    const command = optionalString(`${tool}: temporarily`, args.temporarily, "command");
+    if (command === undefined) {
+        throw new Error(`${tool}: temporarily needs a command. Nothing was run.`);
+    }
+
+    const expected = optionalChoice(`${tool}: temporarily`, args.temporarily, "expect", ENDINGS);
+    return ["--temporarily", command, ...(expected === undefined ? [] : ["--expect", expected])];
 }
 
 /** The CLI flags, cwd, stdin and session of one genesis_replace call; throws on an argument it refuses. */
@@ -609,6 +720,7 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
     const door = replaceDoor(args);
     const dryRun = optionalBoolean(tool, args, "dryRun") ?? false;
     const diff = optionalChoice(tool, args, "diff", DIFF_LEVELS) ?? "stat";
+    const check = optionalChoice(tool, args, "check", CHECK_LEVELS);
     const verify = optionalString(tool, args, "verify");
     const verifyControl = optionalChoice(tool, args, "verifyControl", VERIFY_CONTROLS);
     const sessionId = optionalString(tool, args, "sessionId");
@@ -620,6 +732,10 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
         ...(dryRun ? ["--dry"] : []),
         "--diff",
         diff,
+        "--report",
+        optionalChoice(tool, args, "report", REPORT_SIZES) ?? "short",
+        ...(check ? ["--check", check] : []),
+        ...temporaryRun(tool, args),
         ...(verify ? ["--verify", verify] : []),
         ...(verifyControl ? ["--verify-control", verifyControl] : []),
     ];
@@ -627,17 +743,19 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
 }
 
 /**
- * `genesis_replace`: one fable-replace run through the CLI's JSON door. A landed run answers the CLI's RunReportJson
- * as the structured content. Every failure (a MISS, a refusal, a red verify, a CLI that gave no report) answers
- * isError with that report as JSON in the one text block, plus a summary sentence.
+ * `genesis_replace`: one fable-replace run through the CLI's JSON door. A landed run answers the CLI's short answer
+ * (`report: "full"`: its RunReportJson) as the structured content. Every failure (a MISS, a refusal, a red verify, a
+ * CLI that gave no report) answers isError with that report as JSON in the one text block, plus a summary sentence.
  */
 export async function handleGenesisReplace(
-    args: Record<string, unknown>,
+    given: Record<string, unknown>,
     deps: GenesisReplaceDeps = {}
 ): Promise<ToolAnswer> {
     const tool = "genesis_replace";
+    let args: Record<string, unknown>;
     let call: CliCall;
     try {
+        args = withFlatEdit(given);
         call = replaceCall(tool, args);
     } catch (error) {
         return usageFailure(error);
@@ -651,7 +769,9 @@ export async function handleGenesisReplace(
 
     const stderr = tail(result.stderr, STDERR_TAIL_LINES, "stderr");
     if (!report.ok) {
-        return failure(report, failureSummary(report, stderr, call.stdin !== undefined));
+        return Array.isArray(report.files)
+            ? failure(report, failureSummary(report, stderr, call.stdin !== undefined))
+            : shortFailure(report, args, stderr);
     }
 
     return { text: SafeJSON.stringify(report, { strict: true }), structuredContent: report, isError: false };
@@ -714,119 +834,87 @@ export async function handleGenesisReplaceFind(
 }
 
 export const GENESIS_REPLACE_DESCRIPTION =
-    "Verified, transactional find/replace across files (fable-replace) as structured data: JSON in, a JSON report " +
-    'out. In a code-mode REPL call it as await tools["mcp__genesis-tools__genesis_replace"](input) (the short name ' +
-    "does not resolve); a landed run arrives as the report in a JSON string, so JSON.parse it. Pass cwd (absolute) " +
-    "and exactly ONE of: edits (an array of FileEdit objects, e.g. " +
-    '[{ "file": "src/a.ts", "ops": [{ "find": "oldName", "replace": "newName", "count": "all" }] }]; a regex op is ' +
-    '{ "kind": "regex", "find": { "source": "foo([0-9]+)", "flags": "g" }, "replace": "bar$1" }; a whole-file rewrite ' +
-    'is { "kind": "rewrite", "content": "…", "expectSha256": "<sha256>" }: dry-run it without expectSha256, then send ' +
-    "that report's sha256Before for the file as expectSha256, because a real run without it is refused), spec " +
-    "(FRSPEC text, the heredoc format of the fable-replace skill; its <<< move and <<< copy to=<path> symbol=<name> | " +
-    "lines=<a>-<b> markers take a block from another file by name, and copy leaves that file untouched, takes " +
-    "sha256=<8+ hex of the block, printed by a dry run> as a guard and at=replace to swap a target declaration), or " +
-    "renameModule ({ file, symbol, to, roots } " +
-    "renames a type or function and its file, staged as a git rename, and rewrites the imports in the files under " +
-    "roots; a file that declares its own symbol of that name is skipped unless includeShadowed), or editsFile / " +
-    "specFile / renameModuleFile (an absolute path to a file that holds that input). Every op must match " +
-    "exactly as declared; the batch is all-or-nothing, with a backup in the session's scratch folder. dryRun: true " +
-    'previews and writes nothing. diff: "none" | "stat" | "full", default "stat" on a dry run and a real run alike: ' +
-    "full adds each changed file's diff text, and every changed file carries diffStat at any level (a FileEdit's " +
-    "own diff wins; renameModule asks full). verify (optional: the last batch of a change, not every batch): a " +
-    'command run in cwd after the write; verifyControl: "ts" ' +
-    "first plants a type error and runs that command on it, and the report's verify.control says what happened: " +
-    "caught (it reported the probe, so the verify verdict counts) or missed (it did not, so the real verify never " +
-    "ran and its status is unknown, exit 3); no control key means none was asked or it could not be measured. The " +
-    "report: ok, exitCode (0 landed, 1 a MISS and nothing written, 2 refused, 3 written but the verify failed), " +
-    "files with sha256Before (the hash of the content the run read), renamedTo on a renamed file and each op's " +
-    "status (OK | MISS | SKIP); the paste op of a move or a copy also has pasted: { mode, from, lines, sha256 }, the " +
-    "block it took and its full hash for the next run's sha256= guard; " +
-    'an internal NOOP refusal is encoded as MISS with reason "find === replace ' +
-    '(no-op edit)" so the v1 status union stays frozen; it contributes to missCount. Then found, expected ' +
-    '(the declared count: a number or "all") and lines (the ' +
-    "1-based line of each occurrence it found), expected and lines on OK and MISS alike; a file pre-flight refused " +
-    '(exit 2) is { file, action: "refused", reason } with no ops. Then written (plain paths: the new path after a ' +
-    "rename), backupDir (only when the run backed a file up, so a run that wrote nothing has none), verify, " +
-    "warnings. A failure " +
-    "THROWS in the REPL, and e.detail is the report, parsed, with a summary sentence that names the rollback command " +
-    "after exit 3; a refusal before the run is { v, ok: false, exitCode: 2, error, summary }. A run that wrote " +
-    "nothing carries retry: { file, door, next }, its input saved 1:1, and the summary names the next call. A MISS names the line " +
-    "to re-read: fix the op and run again; never resend the same edits after exit 3.";
+    "Edit files: verified find/replace, all or nothing, with a backup. In a code-mode REPL: " +
+    'JSON.parse(await tools["mcp__genesis-tools__genesis_replace"](input)). Pass cwd (absolute) and ONE of:\n' +
+    "- one edit, flat: { file, find, replace } with count: <n>, all: true or at: <line> when it occurs more than " +
+    "once; { file, insertAfter | insertBefore: <text of a line>, text }; { file, append }. find: { source, flags } " +
+    "is a regex.\n" +
+    "- edits: an array of such edits, or of { file, ops: [<edits without file>], createWith, delete: true, renameTo, " +
+    "expectAfter, absentAfter }. A whole file: ops: [{ kind: 'rewrite', content, expectSha256 }], with the sha256 a " +
+    "dry run answers.\n" +
+    "- spec (FRSPEC text of the fable-replace skill: moves and copies of blocks), renameModule (a symbol, its file " +
+    "and its imports), or editsFile / specFile / renameModuleFile (the saved input a failed run names in retry).\n" +
+    "- conflicts: true lists the open merge conflicts; resolve: { <id>: 'ours' | 'theirs' | 'ours-then-theirs' | " +
+    "'theirs-then-ours' | { text } } answers them and names the lines lost.\n" +
+    "- prove: { test, without: [<files>] } shows that a test fails without a change and passes with it. undo: " +
+    "<the undo id of an answer> takes a run back.\n" +
+    "Before the write, check 'fast' (default) adds and drops the import lines the change needs, formats the files " +
+    "and refuses broken JSON, YAML or TOML; 'full' also runs the type check and the linked tests after it. " +
+    "temporarily: <command> applies the edits, runs it and puts the files back.\n" +
+    "Answer: wrote ['src/a.ts:12 +1 -1'], changes (what check did), warnings, types, tests, undo. A failure THROWS " +
+    "in the REPL with that object in e.detail: exitCode 1 missed (nothing written), 2 refused, 3 written but a check " +
+    "failed.";
 
 export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
     type: "object",
     properties: {
-        cwd: {
-            type: "string",
-            description: "absolute path of the folder the edit paths start from (usually the repository root)",
-        },
-        edits: {
-            type: "array",
-            minItems: 1,
-            items: { type: "object" },
-            description:
-                "FileEdit objects: { file, ops?, createWith?, delete?, renameTo?, expectAfter?, absentAfter?, " +
-                "absentInChange?, diff? }. A RegExp field is { source, flags }; an unknown key is refused",
-        },
-        spec: { type: "string", description: "FRSPEC text, the same format the fable-replace CLI reads on stdin" },
-        editsFile: {
-            type: "string",
-            description: "absolute path of a file that holds the edits JSON, e.g. the retry.file a failed run saved",
-        },
-        specFile: {
-            type: "string",
-            description: "absolute path of a file that holds the FRSPEC text, e.g. the retry.file a failed run saved",
-        },
-        renameModuleFile: {
-            type: "string",
-            description:
-                "absolute path of a file that holds the renameModule JSON, e.g. the retry.file a failed run saved",
-        },
+        cwd: { type: "string", description: "absolute folder the paths start from, usually the repository root" },
+        file: { type: "string", description: "one flat edit: its file; the edit's other keys stand beside it" },
+        find: { description: "the text to find, or { source, flags } for a regex" },
+        replace: { type: "string" },
+        count: { type: "number", description: "how often find must occur (default 1)" },
+        all: { type: "boolean", description: "replace every occurrence" },
+        at: { type: "number", description: "replace only the occurrence that starts on this line" },
+        insertAfter: { type: "string", description: "text of the line that text goes under" },
+        insertBefore: { type: "string", description: "text of the line that text goes above" },
+        text: { type: "string", description: "whole lines to insert" },
+        append: { type: "string", description: "text for the end of the file" },
+        edits: { description: "an array of edits", type: "array", minItems: 1, items: { type: "object" } },
+        spec: { type: "string", description: "FRSPEC text" },
         renameModule: {
             type: "object",
             properties: {
                 file: { type: "string", description: "the file named after the symbol, e.g. src/Foo.ts" },
-                symbol: { type: "string", description: "the symbol to rename, e.g. Foo" },
-                to: { type: "string", description: "the new name; the file becomes <dir>/<to><ext>" },
+                symbol: { type: "string" },
+                to: { type: "string", description: "the new name of the symbol and the file" },
                 roots: { type: "array", items: { type: "string" }, description: "folders whose files are rewritten" },
-                includeShadowed: { type: "boolean", description: "also rewrite files that declare their own symbol" },
+                includeShadowed: { type: "boolean", description: "also files that declare their own symbol" },
             },
             required: ["file", "symbol", "to", "roots"],
-            description:
-                "rename a symbol and its file, and rewrite its imports in the files under roots; a file that declares " +
-                "its own symbol of that name is skipped unless includeShadowed (each file's diff is full)",
         },
-        dryRun: { type: "boolean", description: "preview only: nothing is written, no backup (default false)" },
-        diff: {
+        editsFile: { type: "string", description: "absolute path of saved edits" },
+        specFile: { type: "string", description: "absolute path of a saved spec" },
+        renameModuleFile: { type: "string", description: "absolute path of a saved renameModule" },
+        conflicts: { type: "boolean", description: "true: list the open merge conflicts under cwd" },
+        resolve: { type: "object", description: "an answer per conflict id" },
+        prove: {
+            type: "object",
+            properties: {
+                test: { type: "string", description: "the test command" },
+                without: { type: "array", items: { type: "string" }, description: "files put back for the first run" },
+                against: { type: "string", description: "the revision they are put back to (default HEAD)" },
+            },
+            required: ["test", "without"],
+        },
+        undo: { type: "string", description: "the undo id of an earlier answer" },
+        dryRun: { type: "boolean", description: "preview: nothing is written" },
+        diff: { type: "string", enum: [...DIFF_LEVELS], description: "full: the answer carries each diff as text" },
+        check: { type: "string", enum: [...CHECK_LEVELS], description: "default fast" },
+        temporarily: { description: "a command, or { command, expect: 'pass' | 'fail' }" },
+        report: {
             type: "string",
-            enum: [...DIFF_LEVELS],
-            description:
-                "how much of each change the report carries: none or stat (diffStat only) or full (the diff text too); " +
-                "default stat, on a dry run and a real run alike; a FileEdit's own diff wins",
+            enum: [...REPORT_SIZES],
+            description: "full: every op with its lines (default short)",
         },
-        verify: {
-            type: "string",
-            description:
-                "a command run in cwd after the write, e.g. tsc-rs --noEmit -p tsconfig.json; red keeps the files",
-        },
+        verify: { type: "string", description: "a command run in cwd after the write; red keeps the files" },
         verifyControl: {
             type: "string",
             enum: [...VERIFY_CONTROLS],
-            description: "ts: before trusting the verify, prove it reports a planted type error in the edited folder",
+            description: "ts: first prove that verify reports a planted type error",
         },
-        sessionId: {
-            type: "string",
-            description: "the session whose scratch folder holds the backup (default: the calling session)",
-        },
+        sessionId: { type: "string", description: "the session that owns the backup (default: the caller)" },
     },
     required: ["cwd"],
-    oneOf: REPLACE_DOORS.map((door) => ({
-        required: [door],
-        not: {
-            anyOf: REPLACE_DOORS.filter((other) => other !== door).map((other) => ({ required: [other] })),
-        },
-    })),
-    additionalProperties: false,
 };
 
 export const GENESIS_REPLACE_FIND_DESCRIPTION =
