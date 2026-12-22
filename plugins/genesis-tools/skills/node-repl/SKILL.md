@@ -55,6 +55,8 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 | `meetings.voices.play({ id })` | `tools meetings voices play <person> --sample <id>` |
 | `meetings.voices.undo({ token })` | `tools meetings voices undo <correction-token>` |
 | `meetings.voices.recheck()`, `meetings.voices.recheck({ apply: true })` | `tools meetings voices recheck --json`, with `--apply` to write |
+| `meetings.voices.unknown()`, `meetings.voices.unknown({ meeting })` | `tools meetings voices unknown [--meeting <id>] --json` |
+| `meetings.voices.apart({ voice, from })`, with `undo: true` to take it back | `tools meetings voices apart <voice> [<other>…] --json`, with `--undo` |
 | `meetings.items.recheck({ meeting })`, `meetings.items.recheck({ apply: true })` | `tools meetings items recheck [<meeting>] --json`, with `--apply` to write |
 | `meetings.items.undoRecheck({ token })` | `tools meetings items recheck --undo <token> --json` |
 | `meetings.audio.clock({ meeting })`, `meetings.audio.clock({ meeting, apply: true })` | `tools meetings audio clock [<meeting>] --json`, with `--apply` to write |

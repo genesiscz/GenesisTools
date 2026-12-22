@@ -100,6 +100,7 @@ minutes after the end, with other lines and other speakers. Do not decide lines 
 | `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
 | `jobs set engine.otherMeetings off` | `meetings.jobs.set({ key: "engine.otherMeetings", value: "off" })` |
 | `jobs set witnesses name` (facts of a meeting name its voices, and teach no other meeting) | `meetings.jobs.set({ key: "meetings.voices.witnesses", value: "name" })` |
+| `jobs set unknown each` (every meeting asks about an unknown voice itself) | `meetings.jobs.set({ key: "meetings.voices.unknown", value: "each" })` |
 | `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
@@ -162,6 +163,12 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   still asks once when the person has no saved sample. Never answer that question yourself: the answer teaches a voice.
 - `meetings.voices.witnesses` (`teach`, the default, `name` or `off`) is the owner's decision. Read it with
   `tools meetings jobs settings --json` or `await meetings.jobs.settings()`, and never change it unasked.
+- `askedIn` in a row means that the question about this voice is open in another meeting (`meeting`, `question`), because
+  the voice speaks in both. Answer nothing here: the answer there starts the run that names it here. `answer` in it is the
+  person who was answered. `tools meetings voices unknown --json` or `await meetings.voices.unknown()` lists each unknown
+  person of several meetings with `voices[]` (`id`, `meeting`, `question`, `state`: `asks`, `waits` or `none`).
+- When a person says that two of these voices are not the same, save it with `tools meetings voices apart <id> [<other id>…]`
+  or `await meetings.voices.apart({ voice, from })` (`--undo`, `undo: true`). Never do it from your own doubt.
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
   answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A
   voice with too little speech asks nothing. Read the quoted lines before you answer such a question yourself, and never
@@ -278,8 +285,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
      `voices --json` (`await meetings.voices.list({ scope })`) names the decision and item that taught each sample in
      `samples[].decision`. `soundsLike` and `otherLine` mark a sample that supports no name. `nearHeard` is the number
      of samples a person played that decided it: those of `soundsLike`, or else those of its own person.
-   - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
-     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
+   - `meetings.voices.wholeVoices` (`answers` or `off`; a project's own value is
+     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. When it is
+     not set, only an answer in a meeting without a project or about a voice of several meetings does. It is the
      owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
      never change it yourself. An agent's answer never teaches a whole voice.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
@@ -477,7 +485,7 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still
    asks one clip at a time in `automatic`. An answer names the lines its clip plays. When the question is about one whole
    voice, the voice's other lines also change: they take the name as a guess. The voice library learns less than that:
-   one sample, cut from the sound the clip played, unless `meetings.voices.wholeVoices` is on.
+   one sample, cut from the sound the clip played. `meetings.voices.wholeVoices` says when the whole voice helps too.
 4. Continue with steps 5 to 7 above.
 
 ## Hard rules
@@ -588,6 +596,8 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
 | Undo the applied correction. | `voices undo "$token" --json` | `meetings.voices.undo({ token })` |
+| Who speaks in several meetings and has no name? | `voices unknown --json` | `meetings.voices.unknown()` |
+| These two unknown voices are two people. | `voices apart "$id" "$other" --json` | `meetings.voices.apart({ voice: id, from: [other] })` |
 | Which names did agents confirm from samples that were corrected later? | `voices recheck --json`, then `voices recheck --apply --json` | `meetings.voices.recheck()`, then `meetings.voices.recheck({ apply: true })` |
 | Which lines did answers from before 2026-12-22 name outside the clip of their question? | `items recheck --json`, then `items recheck --apply --json` | `meetings.items.recheck()`, then `meetings.items.recheck({ apply: true })` |
 | Undo that recheck of answers. | `items recheck --undo "$token" --json` | `meetings.items.undoRecheck({ token })` |
