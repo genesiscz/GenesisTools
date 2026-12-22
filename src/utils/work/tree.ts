@@ -659,8 +659,8 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         const below = descendants(node.id);
         const blockedBy = facts.blockedBy.get(node.id) ?? 0;
         const outside = item.fields.blockers?.length ?? 0;
-        const openBelow = (graph.below.get(node.id) ?? []).some((edge) => {
-            const state = graph.items.get(edge.below)?.state;
+        const openBelow = [...below].some((id) => {
+            const state = graph.items.get(id)?.state;
             return state !== undefined && isOpenState(state);
         });
         const hours = hoursIn(graph, [node.id, ...below]);

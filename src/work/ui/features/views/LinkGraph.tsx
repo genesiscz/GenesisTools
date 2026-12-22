@@ -5,7 +5,7 @@
 
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { formatCount } from "@genesiscz/utils/format";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { type GraphEdge, type GraphNode, layoutLinkGraph } from "./link-graph";

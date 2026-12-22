@@ -10,6 +10,7 @@ import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item"
 import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { projectOfPath } from "./ItemPanel";
 import {
     actorLabel,
     addTags,
@@ -24,6 +25,7 @@ import {
     fieldRows,
     groupRefs,
     middleSplit,
+    newestBlockedBy,
     parseHours,
     pointerView,
     previewSides,
@@ -569,5 +571,42 @@ describe("detail layout helpers", () => {
         expect(bad.detailAside).toEqual({});
         expect(parseSettings({}).detailAside).toEqual({});
         expect(parseSettings({}).activityTime).toBe("dayTime");
+    });
+});
+
+describe("the blocker count of a held outline", () => {
+    const held = (count: number, updatedAt: number, stale = false) => ({
+        data: { nodes: [{ ref: "DEMO-1", blockedBy: count } as never] },
+        updatedAt,
+        stale,
+    });
+
+    test("the newest read says it, and a stale one says nothing", () => {
+        expect(newestBlockedBy([held(3, 10), held(1, 20)], "DEMO-1")).toBe(1);
+        expect(newestBlockedBy([held(3, 30, true)], "DEMO-1")).toBeUndefined();
+    });
+});
+
+describe("the preview of a save conflict", () => {
+    const lines = (word: string, count: number) => Array.from({ length: count }, (_, at) => `${word} ${at}`);
+
+    test("a long stored side leaves half of the room to the draft", () => {
+        const shown = previewSides(lines("theirs", 30), lines("mine", 30), 12);
+
+        expect([shown.removed.length, shown.added.length, shown.more]).toEqual([6, 6, 48]);
+    });
+
+    test("a short side leaves its room to the other", () => {
+        const shown = previewSides(lines("theirs", 30), lines("mine", 2), 12);
+
+        expect([shown.removed.length, shown.added.length, shown.more]).toEqual([10, 2, 20]);
+    });
+});
+
+describe("the project of the address", () => {
+    test("a malformed part is read as typed", () => {
+        expect(projectOfPath("/p/a%20b/triage")).toBe("a b");
+        expect(projectOfPath("/p/100%")).toBe("100%");
+        expect(projectOfPath("/all")).toBeUndefined();
     });
 });

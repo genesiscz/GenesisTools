@@ -126,7 +126,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             columns: visible,
             sort: settings.sort,
         };
-        void update((list) => upsertView(list, view));
+        void update((list) => upsertView(list, withParentScope(view, project)));
         clearName();
         setReplacing(undefined);
     };

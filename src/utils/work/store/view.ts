@@ -244,7 +244,7 @@ const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_
 const OUTSIDE_BLOCKED_SQL = "COALESCE(json_array_length(items.fields, '$.blockers'), 0) > 0";
 /** The item waits for someone (fields.waitingFor). */
 const WAITING_SQL = "json_extract(items.fields, '$.waitingFor') IS NOT NULL";
-/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member. */
+/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member at any depth below. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
     AND NOT ${WAITING_SQL}
     AND NOT ${BLOCKED_SQL}

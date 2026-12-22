@@ -869,13 +869,14 @@ public final class LiveWorkSource: WorkSource {
     public func outline(project: String, root: String?) async throws -> WorkOutlineValue {
         let span = PerfSpans.begin("work.outline.load", awaits: true)
         defer { span.end() }
-        // Every level: 32 is the deepest the service reads. The node limit stays the service's own.
+        // Every level up to the deepest the service reads. The node limit stays the service's own.
         // Snoozed items come too: the screen leaves them out by itself, so showing them reads nothing again.
         return try reply(await rpc.work.outline(Self.outlineParams(project: project, root: root)))
     }
 
     static func outlineParams(project: String, root: String?) -> WorkOutlineParams {
-        WorkOutlineParams(project: project, root: root, depth: 32, snoozed: .value1, call: .init(project: project))
+        WorkOutlineParams(project: project, root: root, depth: WorkOutlineValue.depthLimit, snoozed: .value1,
+                          call: .init(project: project))
     }
 
     public func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome {

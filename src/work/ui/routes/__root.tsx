@@ -11,7 +11,7 @@ import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSideb
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
-import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import { useUndoKeys } from "@app/work/ui/lib/undo";
 import appCss from "@app/work/ui/styles.css?url";

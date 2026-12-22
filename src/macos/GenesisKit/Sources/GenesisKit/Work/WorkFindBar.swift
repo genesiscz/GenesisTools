@@ -325,7 +325,9 @@ struct WorkFindControlsLayout: Layout {
             }
             return frames
         }
-        let columns = width >= 560 ? facets.count : width >= 400 ? 3 : 2
+        // As many columns as hold the widest facet in each cell, so no label is cut; two at the least.
+        let fits: (Int) -> Bool = { (width - CGFloat($0 - 1) * gap) / CGFloat($0) >= (facets.max() ?? 0) }
+        let columns = width >= 560 && fits(facets.count) ? facets.count : width >= 400 && fits(3) ? 3 : 2
         let facetWidth = max(0, (width - CGFloat(columns - 1) * gap) / CGFloat(columns))
         return [CGRect(x: 0, y: 0, width: width, height: rowHeight)]
             + facets.indices.map { index in

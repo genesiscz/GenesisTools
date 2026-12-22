@@ -26,13 +26,23 @@ export interface SettingsDocument {
     write(value: unknown, client: QueryClient): Promise<void>;
 }
 
-/** Writes a whole settings document: the global settings, then each project's overrides. */
+/**
+ * Writes a whole settings document: the global settings, then each project's overrides, exactly as the document has
+ * them. Throws when the server did not take a part of it.
+ */
 export async function writeSettingsDoc(doc: WebSettingsDoc): Promise<void> {
     const store = workSettingsStore();
-    await store.update(doc.global, "global");
+    const held = store.get().doc.projects;
+    let saved = await store.update(doc.global, "global");
 
-    for (const [project, overrides] of Object.entries(doc.projects)) {
-        await store.update(overrides, "project", project);
+    for (const project of new Set([...Object.keys(held), ...Object.keys(doc.projects)])) {
+        // An override the document does not have goes, as an undo of an import needs.
+        const gone = Object.fromEntries(Object.keys(held[project] ?? {}).map((key) => [key, undefined]));
+        saved = (await store.update({ ...gone, ...doc.projects[project] }, "project", project)) && saved;
+    }
+
+    if (!saved) {
+        throw new Error("The server did not take the settings; this browser keeps them.");
     }
 }
 

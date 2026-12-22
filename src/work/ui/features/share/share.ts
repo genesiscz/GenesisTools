@@ -9,6 +9,7 @@ import { COLUMN_LABEL } from "@app/work/ui/features/grid/column-words";
 import { parentOf } from "@app/work/ui/features/grid/rows";
 import { dayKey } from "@app/work/ui/lib/dates";
 import { blockersOf } from "@app/work/ui/lib/outline";
+import { decodedSegment } from "@app/work/ui/lib/search";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";

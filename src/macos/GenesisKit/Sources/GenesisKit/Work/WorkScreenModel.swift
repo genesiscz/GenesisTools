@@ -1129,7 +1129,8 @@ public final class WorkScreenModel: ObservableObject {
     /// A move that Undo takes back or Redo does again; neither is a new step on the undo list.
     private enum MoveHistory { case undo, redo }
 
-    private func write(_ action: WorkScreenAction, history: MoveHistory?, inverse: WorkScreenAction? = nil) async -> Bool {
+    private func write(_ action: WorkScreenAction, history: MoveHistory?, inverse: WorkScreenAction? = nil,
+                       retry: WorkMoveStep? = nil) async -> Bool {
         let project: String?
         if case let .create(newItem) = action { project = newItem.project }
         else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
@@ -1293,13 +1294,13 @@ public final class WorkScreenModel: ObservableObject {
         try await source.tags(project: project ?? self.project, query: query)
     }
 
-    /// The parents a new item can take: the open items read on screen.
     /// The triggers read of one item: each trigger's words and last check, and the kinds a new trigger may have.
     public func triggers(for ref: String) async throws -> WorkTriggers {
         let project = itemDetail?.item.id == ref ? itemDetail?.item.project : nil
         return try await source.triggers(item: ref, project: project ?? self.project)
     }
 
+    /// The parents a new item can take: the open items read on screen.
     public func parentTargets() -> [WorkMoveTarget] { moveTargets(for: "") }
 
     /// The open items of every project whose words match `query`, as parents of a new item.

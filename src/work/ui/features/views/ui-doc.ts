@@ -80,22 +80,22 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
     let writes: Promise<void> = Promise.resolve();
     const listeners = new Set<() => void>();
 
-    const show = (value: T, source: UiDocState<T>["source"]) => {
+    /** Shows the confirmed document with the changes still to be written on top, and keeps it in this browser. */
+    const show = (source: UiDocState<T>["source"] = state.source, keep = true) => {
+        const value = pending.reduce((doc, change) => change(doc), confirmed);
         state = { value, source };
 
-        for (const listener of listeners) {
-            listener();
-        }
-    };
-
-    const set = (value: T, source: UiDocState<T>["source"] = state.source) => {
         try {
-            options.storage.write(options.localKey, SafeJSON.stringify(value));
+            if (keep) {
+                options.storage.write(options.localKey, SafeJSON.stringify(value));
+            }
         } catch (error) {
             console.debug(`[work] local ${options.key} not kept`, error);
         }
 
-        show(value, source);
+        for (const listener of listeners) {
+            listener();
+        }
     };
 
     /** undefined: the store has no uiGet; null: the key holds nothing yet. */
@@ -207,7 +207,9 @@ export function createUiDocStore<T>(options: UiDocOptions<T>): UiDocStore<T> {
             }
 
             if (SafeJSON.stringify(value) !== SafeJSON.stringify(state.value)) {
-                show(value, state.source);
+                // The changes still to be written stay on top, and nothing is written back to this browser's copy.
+                confirmed = value;
+                show(state.source, false);
             }
         },
     };

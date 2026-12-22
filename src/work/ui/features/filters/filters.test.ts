@@ -36,7 +36,7 @@ import {
 } from "@app/work/ui/features/filters/filters";
 import { parseWorkUrl, stringifyWorkUrl } from "@app/work/ui/features/filters/url";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
-import { WORK_KEYS } from "@app/work/ui/lib/keys";
+import { isCharacterPress, WORK_KEYS } from "@app/work/ui/lib/keys";
 import { outlineParams, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -507,5 +507,83 @@ describe("waiting filter (spec WorkWaitsTriggers P6)", () => {
         });
         expect(parseWorkSearch(parseWorkUrl("?waiting=UX&waiting=alice"))).toEqual({ waiting: ["UX", "alice"] });
         expect(stringifyWorkUrl({ waiting: ["any"] })).toBe("?waiting=any");
+    });
+});
+
+describe("a text filter in a URL", () => {
+    test("text that looks like a boolean or like JSON comes back as the same text", () => {
+        for (const q of ["true", "false", '["draft"]', "{x}", '"quoted"', "plain words"]) {
+            expect(parseWorkUrl(stringifyWorkUrl({ q }))).toEqual({ q });
+        }
+
+        expect(parseWorkUrl(stringifyWorkUrl({ closed: true }))).toEqual({ closed: true });
+    });
+});
+
+describe("counts under the parent, creator, recipient and match-all filters", () => {
+    const one = (ref: string, extra: Partial<OutlineNode> = {}) =>
+        ({
+            ref,
+            type: "task",
+            state: "open",
+            match: true,
+            tags: [],
+            blockedBy: 0,
+            ready: false,
+            ...extra,
+        }) as OutlineNode;
+
+    test("a saved view says it cannot count what the outline does not hold", () => {
+        expect(nodeMatchesView(one("a"), { under: "w_p" })).toBeUndefined();
+        expect(nodeMatchesView(one("a"), { createdBy: ["owner"] })).toBeUndefined();
+        expect(nodeMatchesView(one("a", { for: "alice" }), { for: "bob" })).toBe(false);
+        expect(nodeMatchesView(one("a", { for: "bob" }), { for: "bob" })).toBe(true);
+    });
+
+    test("in match-all a tag count holds only the rows that carry the picked tags", () => {
+        const nodes = [one("a", { tags: ["backend", "urgent"] }), one("b", { tags: ["urgent"] })];
+        const counts = facetCounts(nodes, { tag: ["backend"], tagMode: "all" } as Parameters<typeof facetCounts>[1]);
+
+        expect(counts.tags.find((entry) => entry.tag === "urgent")?.count).toBe(1);
+    });
+});
+
+describe("what a stopped bulk action says", () => {
+    test("names what went through, what was refused and what was never tried", () => {
+        const calls = ["DEMO-1", "DEMO-2", "DEMO-3"].map((ref) => ({
+            project: "demo",
+            method: "claim" as const,
+            params: { ref },
+        }));
+
+        expect(partialWords(calls, 1)).toBe("Done: DEMO-1. Refused: DEMO-2. Not tried: DEMO-3.");
+    });
+});
+
+describe("the parent filter and a view that names a parent", () => {
+    const node = (ref: string, type: string, state: string, children: number) =>
+        ({ ref, title: ref, type, state, children, via: "root" }) as never;
+
+    test("offers every item with something below it, whatever its type or state", () => {
+        const rows = parentRows([
+            node("A", "task", "done", 2),
+            node("B", "task", "open", 0),
+            node("C", "epic", "open", 0),
+        ]);
+
+        expect(rows.map((row) => row.ref)).toEqual(["A", "C"]);
+    });
+
+    test("a view for every project takes the page's project, or loses the parent", () => {
+        const view = { id: "v1", name: "n", scope: "all", search: viewSearchString({ under: "DEMO-1" }) };
+
+        expect(withParentScope(view, "demo").scope).toBe("demo");
+        expect(withParentScope(view, undefined).search).toBe(viewSearchString({}));
+    });
+});
+
+describe("a press that types a character", () => {
+    test("is one letter with or without Shift, never a chord", () => {
+        expect(["c", "shift+c", "mod+k", "escape"].map(isCharacterPress)).toEqual([true, true, false, false]);
     });
 });

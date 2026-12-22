@@ -46,7 +46,7 @@ tools work outline [--project <p>] [--root <ref>] [--depth <n>] [--q "<text>"] [
 tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
 tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
      a session T3 Code runs goes by the title of its T3 thread)
-tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>]
+tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>] [--follow]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
@@ -118,7 +118,9 @@ or reopened, unclaimed, not blocked, no open item below it) and `hours` (its est
 `--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
 `list --order rank|due` sort by another key. `list --due none` (or `--start none`) keeps only the items without that
 day, and `any` only the ones with it. Tags match without case. `changes` reads the journal newest first, one summary
-line per change; `head` is the cursor for the next `--since`.
+line per change; `head` is the cursor for the next `--since`. A `--since` read cut at
+its limit gives the newest matches. With `--follow` it gives the oldest matches after `--since` (and no `--before`),
+so reading on from `head` skips nothing.
 
 ## UI state
 

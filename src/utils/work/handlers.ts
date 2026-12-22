@@ -3,6 +3,7 @@
  * area. A handler returns a `Reply`; it never prints.
  */
 
+import { isIsoDay } from "@genesiscz/utils/date";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workTemplatesCommand, workTriggersInstallCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import {
@@ -87,7 +88,7 @@ import type { Resolved } from "./rules/resolve";
 import type { RoleAsk } from "./rules/roles";
 import { envOf, randomItemSuffix, type WorkContext, type WriteData, write } from "./service";
 import { historySessionIndex, namedSessions, type SessionIndex, type SessionsResult, sessionHarness } from "./sessions";
-import { isCalendarDay, isSnoozeUntil, localMinute } from "./snooze";
+import { isSnoozeUntil, localMinute } from "./snooze";
 import {
     findSprint,
     listSprints,
@@ -701,11 +702,6 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
     });
 }
 
-function isDay(value: string): boolean {
-    // Strict since the followups round (2026-12-09): Date.parse took 2027-02-30 as a day.
-    return isCalendarDay(value);
-}
-
 /**
  * After an add or an edit that gave the item to an agent session, that session is told once (w_avqbr4be), unless the
  * call says tell false or it is a dry run. A name no session of this machine carries (a person, a team) tells nobody.
@@ -751,7 +747,6 @@ function planOf(p: { start?: string; due?: string; estimate?: number }): ItemPla
     const plan = strip({ start: p.start, due: p.due, estimate: p.estimate });
     return Object.keys(plan).length > 0 ? plan : undefined;
 }
-
 /** A planning date must be a real day. The check is here and not in the schema, so the reply names the flag. */
 function planRefusal(verb: string, p: { start?: string | null; due?: string | null }): Reply<never> | null {
     for (const key of ["start", "due"] as const) {
@@ -2600,7 +2595,7 @@ export const workHandlers: WorkHandlers = {
             ["start", start],
             ["end", end],
         ] as const) {
-            if (!isDay(day)) {
+            if (!isIsoDay(day)) {
                 return failReply("sprintSet", [
                     errorDiagnostic("INVALID_DATE", `--${field} takes a day YYYY-MM-DD, not "${day}".`, field),
                 ]);

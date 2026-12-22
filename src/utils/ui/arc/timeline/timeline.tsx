@@ -259,11 +259,16 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
       if (rows) rows.push({ ...event, day });
       else byDay.set(day, [{ ...event, day }]);
     });
-    return [...byDay].map(([day, rows]) => {
+    return [...byDay];
+  }, [timed, timeZone]);
+  const groups = useMemo<Group[]>(() => {
+    const today = dayKey(now, timeZone), yesterday = dayBefore(today);
+    const heading = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone });
+    return days.map(([day, rows]) => {
       const label = day === today ? "Today" : day === yesterday ? "Yesterday" : heading.format(new Date(rows[0]!.time));
       return { day, rows, label, heading: formatDay ? formatDay(label, rows[0]!.time) : label };
     });
-  }, [events, now, timeZone, locale, formatDay]);
+  }, [days, now, timeZone, locale, formatDay]);
   const formats = useMemo(() => ({
     clock: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }),
     full: new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }),

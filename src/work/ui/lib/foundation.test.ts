@@ -30,7 +30,9 @@ import {
     readKeptForm,
     verbField,
 } from "@app/work/ui/lib/drafts";
+import { Term } from "@app/work/ui/lib/glossary";
 import { editInverse } from "@app/work/ui/lib/hooks";
+import { matchKeys } from "@app/work/ui/lib/keys";
 import {
     colorsOfKinds,
     emptyLabelsDoc,
@@ -50,6 +52,7 @@ import {
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
 import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
+import { decodedSegment, patchWorkSearch } from "@app/work/ui/lib/search";
 import {
     adoptStoredChange,
     createWorkSettingsStore,
@@ -68,6 +71,8 @@ import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 describe("escape layers", () => {
     test("the top layer takes Escape, then the one under it, then the page", () => {
@@ -466,6 +471,215 @@ describe("the settings file", () => {
         );
         expect(lines.at(-1)).toContain("Triggers and reminders");
         expect(joinWords(["a", "b", "c"])).toBe("a, b and c");
+    });
+});
+
+describe("settings writes that overlap", () => {
+    interface Sent {
+        ifRev?: number;
+        value: { global: { density?: string; showClosed?: boolean; detailPlacement?: string } };
+    }
+
+    /** A door whose row another tab wrote at revision 7, after this tab read it as absent. */
+    function contested(sent: Sent[]) {
+        const theirs = { v: 1, global: { detailPlacement: "page" }, projects: {} };
+        let reads = 0;
+
+        return async (method: string, params: Record<string, unknown>) => {
+            if (method === "uiGet") {
+                reads += 1;
+                const row = reads === 1 ? null : { value: theirs, rev: 7 };
+                return { ok: true as const, data: { values: { "web.settings": row } }, diagnostics: [] };
+            }
+
+            const write = structuredClone(params) as unknown as Sent;
+            sent.push(write);
+
+            if (sent.length === 1) {
+                const conflict = { code: "REV_CONFLICT", severity: "error", message: "newer" };
+                return { ok: false as const, diagnostics: [conflict] };
+            }
+
+            return { ok: true as const, data: { rev: 7 + sent.length }, diagnostics: [] };
+        };
+    }
+
+    test("the first write names revision 0, and both changes survive the conflict", async () => {
+        const sent: Sent[] = [];
+        const call = contested(sent) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
+        const store = createWorkSettingsStore({ call, storage: memoryStorage() });
+        await store.start();
+
+        const first = store.update({ density: "comfortable" }, "global");
+        const second = store.update({ showClosed: true }, "global");
+        await Promise.all([first, second]);
+
+        expect(sent[0]?.ifRev).toBe(0);
+        expect(sent.at(-1)?.value.global).toMatchObject({
+            density: "comfortable",
+            showClosed: true,
+            detailPlacement: "page",
+        });
+        expect(store.get().doc.global.showClosed).toBe(true);
+    });
+
+    test("a write the server refuses resolves to false, and one that succeeds to true", async () => {
+        let refuse = true;
+        const call = (async (method: string) => {
+            if (method === "uiGet") {
+                return { ok: true, data: { values: { "web.settings": null } }, diagnostics: [] };
+            }
+
+            if (refuse) {
+                throw new Error("the server is gone");
+            }
+
+            return { ok: true, data: { rev: 1 }, diagnostics: [] };
+        }) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
+        const store = createWorkSettingsStore({ call, storage: memoryStorage() });
+
+        expect(await store.update({ showClosed: true }, "global")).toBe(false);
+        refuse = false;
+        expect(await store.update({ density: "comfortable" }, "global")).toBe(true);
+    });
+
+    test("an unreadable server resolves to false, and the next write reads it again", async () => {
+        let down = true;
+        const call = (async (method: string) => {
+            if (down) {
+                throw new Error("the server is gone");
+            }
+
+            const data = method === "uiGet" ? { values: { "web.settings": null } } : { rev: 1 };
+            return { ok: true, data, diagnostics: [] };
+        }) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
+        const store = createWorkSettingsStore({ call, storage: memoryStorage() });
+
+        expect(await store.update({ showClosed: true }, "global")).toBe(false);
+        down = false;
+        expect(await store.update({ density: "comfortable" }, "global")).toBe(true);
+        expect(store.get().source).toBe("server");
+    });
+
+    test("a change made while the server's settings are read goes on top of them", async () => {
+        const server: FakeServer = {
+            hasMethods: true,
+            rev: 4,
+            calls: [],
+            value: { v: 1, global: { detailPlacement: "page" }, projects: {} },
+        };
+        globalThis.fetch = fakeFetch(server);
+        const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
+
+        await store.update({ showClosed: true }, "global");
+
+        expect(store.get().doc.global).toMatchObject({ showClosed: true, detailPlacement: "page" });
+        expect((server.value as { global: object }).global).toMatchObject({
+            showClosed: true,
+            detailPlacement: "page",
+        });
+    });
+
+    test("another tab's document does not take away a change that is still being saved", async () => {
+        const sent: Sent[] = [];
+        const call = contested(sent) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
+        const store = createWorkSettingsStore({ call, storage: memoryStorage() });
+        const saving = store.update({ showClosed: true }, "global");
+
+        store.adopt({ ...store.get().doc, global: { ...store.get().doc.global, showClosed: false } });
+        expect(store.get().doc.global.showClosed).toBe(true);
+        await saving;
+    });
+
+    test("the tab's store adds its storage listener once, however often it is asked for", () => {
+        const had = Reflect.get(globalThis, "window");
+        let added = 0;
+        Reflect.set(globalThis, "window", {
+            addEventListener: () => {
+                added += 1;
+            },
+        });
+
+        try {
+            workSettingsStore();
+            workSettingsStore();
+            workSettingsStore();
+            expect(added).toBeLessThanOrEqual(1);
+        } finally {
+            Reflect.set(globalThis, "window", had);
+        }
+    });
+});
+
+describe("small readers of typed and addressed text", () => {
+    test("a date that does not exist stays as it was written", () => {
+        expect(formatDate("2026-02-30", "day")).toBe("2026-02-30");
+        expect(formatDate("2026-02-30T10:00:00Z", "day")).toBe("2026-02-30T10:00:00Z");
+    });
+
+    test("only a weekday or a month reads as one", () => {
+        const now = new Date(2026, 11, 8);
+        expect(parseDateInput("money", now)).toBeUndefined();
+        expect(parseDateInput("decoy 20", now)).toBeUndefined();
+        expect(parseDateInput("thursday", now)).toBe("2026-12-10");
+        expect(parseDateInput("sept 2", now)).toBe("2027-09-02");
+    });
+
+    test("a key after an unfinished sequence still runs its own shortcut", () => {
+        expect(matchKeys(undefined, "g").opens).toBe(true);
+        expect(matchKeys("g", "mod+k").spec?.keys).toBe("mod+k");
+        expect(matchKeys("g", "escape").spec?.keys).toBe("escape");
+    });
+
+    test("the unblocked filter stays in the address", () => {
+        expect(patchWorkSearch({ blocked: false }, { q: "tree" }).blocked).toBe(false);
+    });
+
+    test("a malformed address segment is read as typed", () => {
+        expect(decodedSegment("w_a%20b")).toBe("w_a b");
+        expect(decodedSegment("w_%E0%A4%A")).toBe("w_%E0%A4%A");
+    });
+
+    test("a glossary term takes keyboard focus", () => {
+        expect(renderToStaticMarkup(createElement(Term, { word: "rank" }))).toContain('tabindex="0"');
+    });
+});
+
+describe("a command object registered twice", () => {
+    test("one caller leaving keeps the other's registration", () => {
+        const command = { id: "test-shared", title: "Shared", run: () => undefined };
+        const first = registerCommands([command]);
+        const second = registerCommands([command]);
+
+        first();
+        expect(currentCommands().some((entry) => entry.id === "test-shared")).toBe(true);
+        second();
+        expect(currentCommands().some((entry) => entry.id === "test-shared")).toBe(false);
+    });
+});
+
+describe("a new write while an undo waits", () => {
+    test("the older entry neither brings redo back nor moves above the newer write", async () => {
+        const stack = createUndoStack(recorder());
+        const slow = Promise.withResolvers<void>();
+        const newer = { label: "newer", undo: async () => undefined };
+        stack.push({ label: "older", undo: () => slow.promise, redo: async () => undefined });
+
+        const undoing = stack.undo();
+        stack.push(newer);
+        slow.resolve();
+        await undoing;
+        expect(stack.peekRedo()).toBeUndefined();
+        expect(stack.peekUndo()).toBe(newer);
+
+        const failing = Promise.withResolvers<void>();
+        const top = { label: "top", undo: async () => undefined };
+        stack.push({ label: "refused", undo: () => failing.promise });
+        const refused = stack.undo();
+        stack.push(top);
+        failing.reject(new Error("refused"));
+        await refused;
+        expect(stack.peekUndo()).toBe(top);
     });
 });
 

@@ -7,6 +7,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerFaceView, WorkerName } from "@app/work/ui/components/WorkerName";
 import { type WorkerFace, workerFace } from "@app/work/ui/components/worker-face";
+import { changedNothing } from "@app/work/ui/features/board/board-model";
 import { useKeptField } from "@app/work/ui/lib/drafts";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { labelWords } from "@app/work/ui/lib/labels";
@@ -40,6 +41,19 @@ const JOURNAL_LIMIT = 500;
 const ANY = "any";
 /** The most sessions without an active item the page lists at once; the search narrows the rest. */
 const IDLE_LIMIT = 50;
+
+/** What a release of `asked` claims did, when the store gave back `released` of them. */
+function releaseNote(released: number, asked: number): string {
+    if (released === 0) {
+        return "The store released nothing.";
+    }
+
+    if (released < asked) {
+        return `Released ${released} of ${asked} items; the store changed nothing on the others.`;
+    }
+
+    return `Released ${released} ${released === 1 ? "item" : "items"}; they are open again.`;
+}
 
 const SHOW_LABEL: Record<(typeof WORKERS_SHOW)[number], string> = {
     all: "Every worker",

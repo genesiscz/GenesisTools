@@ -25,7 +25,7 @@ import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { SEVERITY_FILTERS, type WorkSearch } from "@app/work/ui/lib/search";
 import { stateFace, toneClass, typeFace, type VocabFace } from "@app/work/ui/lib/vocab";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import { ITEM_STATES, ITEM_TYPES, isOpenState, OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_STATES, ITEM_TYPES } from "@genesiscz/utils/work/model/vocab";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo } from "react";
 
@@ -103,14 +103,9 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
     const facets = useQuery(facetsQuery(project, search));
     const base = useGridOutline(project, facetBase(search), allProjects);
     const under = useItem(search.under);
-    const epics = useQuery({
-        ...workQuery("list", {
-            project,
-            type: ["epic"],
-            state: [...OPEN_STATES],
-            fields: ["ref", "title"],
-            limit: 500,
-        }),
+    // The parents come from the whole tree, not from the rows shown: a picked parent narrows those to its own subtree.
+    const tree = useQuery({
+        ...workQuery("outline", { project, closed: true, depth: 32, limit: 20000 }),
         enabled: !allProjects,
     });
     const nodes = base.data?.nodes;
@@ -144,14 +139,14 @@ export function useFilterFields(project: string, search: WorkSearch): { specs: F
             .map((entry) => ({ value: entry.worker, count: entry.count as number | undefined })),
     ];
     const forWhom = [...new Set((nodes ?? []).flatMap((node) => (node.for === undefined ? [] : [node.for])))].sort();
-    // Across projects the open epics come from the rows already read, with their project, so two of one title differ.
-    const parents = allProjects
-        ? titleOptions(
-              (nodes ?? [])
-                  .filter((node) => node.type === "epic" && isOpenState(node.state))
-                  .map((node) => ({ ref: node.ref, title: `${node.title} (${node.project})` }))
-          )
-        : titleOptions(foundItems(epics.data ?? []));
+    // Across projects the parents come from the rows already read, with their project, so two of one title differ.
+    const parents = titleOptions(
+        parentRows(
+            allProjects
+                ? (nodes ?? []).map((node) => ({ ...node, title: `${node.title} (${node.project})` }))
+                : (tree.data?.nodes ?? [])
+        )
+    );
     // Whom items wait for, counted by the store without case; a who in the address stays even with no item left.
     const waits = facets.data?.waiting;
     const waitingValues = Object.entries(waits ?? {})

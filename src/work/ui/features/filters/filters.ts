@@ -339,7 +339,8 @@ export interface BuiltinView {
 export const BUILTIN_VIEWS: readonly BuiltinView[] = [
     { id: "my-active", name: "My active", search: () => ({ state: ["active"], worker: ["me"] }) },
     { id: "assigned-to-me", name: "Assigned to me", search: () => ({ assignee: ["me"] }) },
-    // The id stays for saved tab lists; the words say what it lists, so "waits for me" stays free for the waits.
+    // The id stays for saved tab lists. A fixed item waits for any owner's confirm, whoever looks; the words say what it
+    // lists, so "waits for me" stays free for the waits.
     { id: "waits-for-me", name: "To confirm", search: () => ({ state: ["fixed"] }) },
     { id: "spotted", name: "Spotted", search: () => ({ state: ["spotted"] }) },
     {
@@ -715,12 +716,14 @@ function passesFacets(node: OutlineNode, search: WorkSearch, skip: FacetField | 
 
 /**
  * Whether a node shows under a view's search, for the count on a quick view tab; undefined when only the store can
- * say (the worker "me", a text query, a person the text or a comment names).
+ * say (the worker "me", a text query, a person the text or a comment names, who created an item, the parent it is under).
  */
 export function nodeMatchesView(node: OutlineNode, search: Partial<WorkSearch>): boolean | undefined {
     if (
         search.q !== undefined ||
         search.about !== undefined ||
+        search.createdBy !== undefined ||
+        search.under !== undefined ||
         search.worker?.includes("me") === true ||
         search.assignee?.some((value) => value.toLowerCase() === "me") === true
     ) {

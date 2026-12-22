@@ -190,7 +190,7 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
             `SELECT c.*, i.project AS project, i.title AS item_title, t.title AS to_title FROM changes c
              LEFT JOIN items i ON i.id = c.item
              LEFT JOIN items t ON t.id = COALESCE(json_extract(c.payload, '$.to'), json_extract(c.payload, '$.set.parent'))${where}
-             ORDER BY c.seq DESC LIMIT ?`
+             ORDER BY c.seq ${forward ? "ASC" : "DESC"} LIMIT ?`
         )
         .all(...params, limit);
 

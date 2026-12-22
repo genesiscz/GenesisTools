@@ -138,10 +138,10 @@ export function listItems(db: Database, query: ListQuery): ListResult {
         return { ok: true, rows: [] };
     }
 
-    const rows = selectItems(db, scope.filter).map((item) => toRow(item, scope.slots.get(item.id)));
+    const { filter, slots } = scope;
 
-    if (scope.slots.size > 0 && scope.filter.order !== "updated") {
-        rows.sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
+    if (slots.size === 0 || filter.order === "updated") {
+        return { ok: true, rows: selectItems(db, filter).map((item) => toRow(item, slots.get(item.id))) };
     }
 
     // The slot order is the order of this list, so the cursor and the limit apply to it, not to the rank order.

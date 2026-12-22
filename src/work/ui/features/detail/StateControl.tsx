@@ -13,7 +13,7 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { Ban } from "lucide-react";
 import { type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { allowedVerbs } from "./model";
+import { allowedVerbs, newestBlockedBy } from "./model";
 
 /**
  * The verbs that ask the person for words: the proof of a finish, the reason of a drop or a reopen, and the optional

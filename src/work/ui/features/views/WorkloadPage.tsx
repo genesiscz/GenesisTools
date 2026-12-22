@@ -66,6 +66,13 @@ export interface WorkloadSearch {
 
 export const DEFAULT_CAPACITY = 40;
 const NO_NODES: OutlineNode[] = [];
+const MIN_CAPACITY = 1;
+const MAX_CAPACITY = 168;
+/** A week over or near its capacity says so in a mark and in words, not by its colour alone. */
+const TONE_MARK: Partial<Record<LoadTone, { mark: string; words: string }>> = {
+    warn: { mark: "!", words: "near capacity" },
+    danger: { mark: "!!", words: "over capacity" },
+};
 const BY_LABEL: Record<LoadBy, string> = { worker: "Worker", for: "For whom" };
 const TONE_CLASS: Record<LoadTone, string> = {
     quiet: "text-muted-foreground",
@@ -303,8 +310,8 @@ export function WorkloadPage({
                                     // A new address (Back, a link) puts its value in the field; the field writes on leave and Enter.
                                     key={capacity}
                                     type="number"
-                                    min={1}
-                                    max={168}
+                                    min={MIN_CAPACITY}
+                                    max={MAX_CAPACITY}
                                     className="h-7 w-16 rounded-md border border-input bg-background px-1.5 text-xs"
                                     defaultValue={capacity}
                                     onKeyDown={(event) => {
@@ -314,12 +321,14 @@ export function WorkloadPage({
                                     }}
                                     onBlur={(event) => {
                                         const value = Number(event.currentTarget.value);
-                                        onSearchChange({
-                                            capacity:
-                                                Number.isFinite(value) && value > 0 && value !== DEFAULT_CAPACITY
-                                                    ? value
-                                                    : undefined,
-                                        });
+
+                                        // Hours outside the field's own bounds are not saved; the field goes back.
+                                        if (!(value >= MIN_CAPACITY && value <= MAX_CAPACITY)) {
+                                            event.currentTarget.value = String(capacity);
+                                            return;
+                                        }
+
+                                        onSearchChange({ capacity: value === DEFAULT_CAPACITY ? undefined : value });
                                     }}
                                 />
                             </label>

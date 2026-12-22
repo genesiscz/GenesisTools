@@ -28,9 +28,11 @@ private final class FakeWorkSource: WorkSource {
 
     func projects() async throws -> [String] { projectNames }
     var detailValue: WorkItemDetail?
+    var details: [String: WorkItemDetail] = [:]
     func detail(ref: String) async throws -> WorkItemDetail {
         if let detailValue, detailValue.item.id == ref { return detailValue }
-        throw WorkSourceError("No fixture item \(ref)")
+        guard let detail = details[ref] else { throw WorkSourceError("No fixture item \(ref)") }
+        return detail
     }
     func snapshot(project: String) async throws -> WorkSnapshotValue {
         reads += 1
@@ -1468,11 +1470,14 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertTrue(WorkTagPicker.answers("perf", word: "perf"))
     }
 
-    func testAFourColumnFindBarOnlyWhenEveryFacetFitsItsCell() {
+    func testAFindBarTakesOnlyTheColumnsWhoseCellsHoldEveryFacet() {
         let layout = WorkFindControlsLayout()
-        let frames = layout.frames(width: 525, ideal: [60, 150, 76, 50])
-        XCTAssertEqual(frames[1].width, (525 - 8) / 2, "two columns: four of 125 points would cut a 150 point facet")
-        XCTAssertEqual(layout.frames(width: 700, ideal: [60, 150, 76, 50]).count, 5)
+        let ideal: [CGFloat] = [60, 150, 76, 50, 104]
+        XCTAssertEqual(layout.frames(width: 600, ideal: ideal)[1].width, (600 - 16) / 3,
+                       "three columns: five of 113 points would cut a 150 point facet")
+        XCTAssertEqual(layout.frames(width: 420, ideal: ideal)[1].width, (420 - 8) / 2,
+                       "two columns: three of 134 points would cut it too")
+        XCTAssertEqual(layout.frames(width: 700, ideal: ideal).count, 6)
     }
 
     func testAPlanTreeCutAtItsDeepestLevelSaysSo() {

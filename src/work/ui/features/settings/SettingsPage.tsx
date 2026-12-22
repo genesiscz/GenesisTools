@@ -481,6 +481,17 @@ function SettingsGroups() {
                     />
                 </Setting>
                 <Setting
+                    name="letterKeys"
+                    label="One-letter shortcuts"
+                    detail="Shortcuts of one letter or sign, such as C for a new item. Off leaves those with Cmd or Ctrl."
+                >
+                    <Switch
+                        aria-label="One-letter shortcuts"
+                        checked={settings.letterKeys}
+                        onCheckedChange={(letterKeys) => updateSettings({ letterKeys })}
+                    />
+                </Setting>
+                <Setting
                     name="treeOpenLevels"
                     label="Tree opens"
                     detail="How many levels of the tree are open when a project loads."

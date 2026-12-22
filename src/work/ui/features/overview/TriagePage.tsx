@@ -7,6 +7,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { verbConfirm, verbEffect, verbHeading, verbKept } from "@app/work/ui/components/verb-words";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { changedNothing } from "@app/work/ui/features/board/board-model";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
@@ -288,7 +289,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
             const reply = await drop.mutateAsync({ params: { refs, why: why.trim() } });
             setDropRefs(null);
             whyKept.clear();
-            return one(refs, "Dropped");
+            return changedNothing(reply) ? UNCHANGED : one(refs, "Dropped");
         });
     };
 

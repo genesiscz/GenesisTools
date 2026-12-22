@@ -71,9 +71,6 @@ export function SearchPage({
         openItem(ref);
     };
 
-    /** The query this page last put in the address; another one came from a link, Back or Forward. */
-    const sent = useRef(search.q);
-
     // The address follows the field after a short pause, so each letter is not a read.
     useEffect(() => {
         const timer = window.setTimeout(() => {
@@ -137,7 +134,7 @@ export function SearchPage({
                             autoFocus
                             onChange={(event) => setTyped(event.currentTarget.value)}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter") {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                                     const next = typed.trim() === "" ? undefined : typed;
                                     sent.current = next;
                                     onSearchChange({ q: next });

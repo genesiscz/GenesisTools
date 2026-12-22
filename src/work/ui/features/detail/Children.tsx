@@ -24,7 +24,7 @@ import { Input } from "@ui/vitrinka/atoms/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Ellipsis, GripVertical, ListPlus } from "lucide-react";
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState } from "react";
 import { useKeptText } from "./drafts";
 import { childMove, childTypes, type Progress, progressOf } from "./model";
 import { ItemLine } from "./parts";
@@ -319,6 +319,8 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
     const options = childTypes(parentType).map((type) => ({ value: type, label: typeFace(type).label }));
     // The typed title stays when the detail closes or reloads, until the child is added.
     const [title, setTitle, clearTitle] = useKeptText(parent, "child-title");
+    const titleNow = useRef(title);
+    titleNow.current = title;
     const [type, setType] = useState<string>(options[0]?.value ?? "task");
 
     return (
@@ -341,7 +343,14 @@ function AddChild({ parent, parentType, project }: { parent: string; parentType:
                         },
                         call: { project },
                     },
-                    { onSuccess: clearTitle }
+                    // The next title typed while this one was on its way stays.
+                    {
+                        onSuccess: () => {
+                            if (titleNow.current.trim() === sent) {
+                                clearTitle();
+                            }
+                        },
+                    }
                 );
             }}
         >

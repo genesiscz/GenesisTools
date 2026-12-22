@@ -312,7 +312,9 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
     const all = [...check.diagnostics, ...soft, ...failure];
     const onField = (field: string): Diagnostic[] => all.filter((diagnostic) => diagnostic.field === field);
     const general = all.filter((diagnostic) => diagnostic.field === undefined || !SHOWN_FIELDS.has(diagnostic.field));
-    const blocked = !titled || draft.project === "" || !check.ok || busy || parentMissing;
+    // A ">title" parent that is still being looked up blocks too: without it the item would land at the top level.
+    const parentUnresolved = parentQuery !== undefined && parentRef === undefined;
+    const blocked = !titled || draft.project === "" || !check.ok || busy || parentUnresolved;
     // The words a person reads on the Create button while it cannot run.
     const blockReason = busy
         ? "Creating the item…"
@@ -322,13 +324,15 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             ? undefined
             : parentMissing
               ? `No item matches “${parentQuery}”: pick a parent, or take “>${parentQuery}” out of the title`
-              : !check.ok
-                ? check.pending
-                    ? "Checking the item…"
-                    : check.diagnostics.some((diagnostic) => diagnostic.code === UNREACHABLE)
-                      ? "The dashboard server cannot be reached; the words stay here until it is back"
-                      : "The store refuses the item as it is: the lines in red say why"
-                : undefined;
+              : parentUnresolved
+                ? "Looking for the parent…"
+                : !check.ok
+                  ? check.pending
+                      ? "Checking the item…"
+                      : check.diagnostics.some((diagnostic) => diagnostic.code === UNREACHABLE)
+                        ? "The dashboard server cannot be reached; the words stay here until it is back"
+                        : "The store refuses the item as it is: the lines in red say why"
+                  : undefined;
     /** Why a field is locked: a token of the title sets it. */
     const setByToken = (kind: QuickToken["kind"]): string | undefined => {
         const token = quick.tokens.find((entry) => entry.kind === kind)?.token;
@@ -451,6 +455,9 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 cancel: ref === undefined ? undefined : { label: "Undo", onClick: () => void workUndo.undo() },
             });
 
+            if (notDone.length > 0) {
+                toast.warning(`"${title}" was created, but ${notDone.join("; ")}`);
+            }
             setRestored(null);
 
             if (keepOpen) {

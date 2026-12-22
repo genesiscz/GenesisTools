@@ -354,6 +354,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     detailAside:
         "Where the two columns of an item on its own page and in the dialog meet, as the grip between them left it; the side column is 20rem before the first drag.",
     people: "Which agent sessions the person pickers offer (the ones active in the last hours, live ones first), and what the Workers page opens with.",
+    letterKeys: "Shortcuts of one letter or sign, such as C for a new item. Off leaves those with Cmd or Ctrl.",
 };
 
 export function parseSettings(raw: unknown): WebSettings {
@@ -594,11 +595,13 @@ export function createWorkSettingsStore(options: {
             return started;
         },
         adopt(doc) {
-            if (SafeJSON.stringify(doc) === SafeJSON.stringify(state.doc)) {
+            const next = replay(doc);
+
+            if (SafeJSON.stringify(next) === SafeJSON.stringify(state.doc)) {
                 return;
             }
 
-            set({ ...state, doc });
+            set({ ...state, doc: next });
         },
         update(patch, scope, project) {
             const change: SettingsChange = { patch, scope, project };

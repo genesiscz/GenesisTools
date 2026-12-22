@@ -21,6 +21,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
+import { decodedSegment } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";

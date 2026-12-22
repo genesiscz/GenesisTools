@@ -19,9 +19,24 @@ import { WorkCallError, type WorkInput } from "@app/work/ui/lib/api";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
 import { type CreatePrefill, openCreate } from "@app/work/ui/lib/create";
 import { dayKey } from "@app/work/ui/lib/dates";
-import { type StateVerb, useOutline, useStateVerb, useWorkWrite, type WorkOk, writeWork } from "@app/work/ui/lib/hooks";
+import {
+    type StateVerb,
+    useOutline,
+    useStateVerb,
+    useWorkWrite,
+    type WorkOk,
+    workQuery,
+    writeWork,
+} from "@app/work/ui/lib/hooks";
 import { labelColorCss, labelWords, resolveLabelStyle } from "@app/work/ui/lib/labels";
-import { blockedSentence, blockersOf, moveInOutline, patchOutline } from "@app/work/ui/lib/outline";
+import {
+    blockedSentence,
+    blockersOf,
+    moveInOutline,
+    outlineParams,
+    patchOutline,
+    refineOutline,
+} from "@app/work/ui/lib/outline";
 import { namedByTitle, quotedTitle } from "@app/work/ui/lib/refusal";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";

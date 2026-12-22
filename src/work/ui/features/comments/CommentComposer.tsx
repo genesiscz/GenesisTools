@@ -175,6 +175,8 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
     const value = useRef(first);
     const [empty, setEmpty] = useState(first.trim().length === 0);
     const [plain, setPlain] = useState(first);
+    const plainNow = useRef(plain);
+    plainNow.current = plain;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
     const [note, setNote] = useState<string | null>(null);
@@ -197,11 +199,13 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
     // earlier mentions) and the roles, each by its name (W-10).
     const picker = usePickerPeople(project);
     const sessions = useSessions();
+    // The read is for an older word until the pause is over; its rows must not be picked for the new one.
+    const fresh = q === itemQuery;
     const options: Option[] =
         menu === null
             ? []
             : menu.trigger === "#"
-              ? listOptions(found.data)
+              ? listOptions(fresh ? found.data : undefined)
               : uniqueOptions(
                     personRows({
                         sessions: sessions.data,

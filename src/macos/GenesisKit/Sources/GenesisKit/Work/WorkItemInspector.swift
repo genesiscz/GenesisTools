@@ -175,7 +175,8 @@ public struct WorkItemInspector: View {
                           write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
                           externalLink: externalLink)
-            if let members = detail.members, !members.isEmpty {
+            // An epic's plan children show under Children; only a handoff holds tasks of its own.
+            if detail.item.type == "handoff", let members = detail.members, !members.isEmpty {
                 section("Tasks", count: members.count) {
                     ForEach(members) { member in
                         WorkInspectorMember(row: member) { model.selectMember(member.ref) }.equatable()
