@@ -298,6 +298,8 @@ export async function rowsRead(options: {
     applyAbove?: number;
     /** The caller's opened meeting, so a caller that reads the transcript again loads the source once. */
     opened?: OpenedMeeting;
+    /** The longest stretch a question plays; the config's `playback.listen.longestClipSec` when absent. */
+    longestClipSec?: number;
 }): Promise<ReviewRows> {
     const { store, record } = options;
     const opened = options.opened ?? OpenedMeeting.of(store, record, options.linked);
@@ -308,8 +310,9 @@ export async function rowsRead(options: {
             log.debug({ error, meeting: record.id }, "rows without the words said: the transcript does not read");
             return undefined;
         });
-    const minPriority = options.minPriority ?? (await opened.config()).global.playback.listen.minPriority;
-    const applyAbove = options.applyAbove ?? (await opened.config()).global.suggest.applyAbove;
+    const { playback, suggest } = (await opened.config()).global;
+    const minPriority = options.minPriority ?? playback.listen.minPriority;
+    const applyAbove = options.applyAbove ?? suggest.applyAbove;
     // Loaded here: the row builder reads the decision journal's actor words, which no other window read needs.
     const { reviewRows } = await import("./review-rows");
     const rows = reviewRows(record, {
@@ -317,6 +320,7 @@ export async function rowsRead(options: {
         name: meetingNamer(record, opened.peopleMerges),
         ...(transcript ? { transcript } : {}),
         minPriority,
+        longestClipSec: options.longestClipSec ?? playback.listen.longestClipSec,
         ...(options.lowPriority ? { lowPriority: options.lowPriority } : {}),
     });
     // A guess is judged on the item's confidence: a voice range's row shows its cosine, while the gate decided it.

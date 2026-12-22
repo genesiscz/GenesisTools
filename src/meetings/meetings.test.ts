@@ -118,7 +118,7 @@ import { personInitials } from "./lib/person-initials";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./lib/platforms";
 import { teamsAttendanceFromJson } from "./lib/platforms/teams";
 import { partNamed } from "./lib/polish/render";
-import { answerQuestion, propagateAnswer, skipQuestion, splitQuestion } from "./lib/question-answers";
+import { answerQuestion, settleLookAlikes, skipQuestion, splitQuestion } from "./lib/question-answers";
 import { selectQuestions } from "./lib/question-select";
 import {
     heardContext,
@@ -3285,48 +3285,6 @@ describe("questions (R2.3)", () => {
         expect(question.evidence?.transcriptLine).toBe(1);
     });
 
-    test("settled propagation confirms the decided speaker range", () => {
-        const record = withItems([
-            { ...range, confidence: 0.4 },
-            {
-                id: "i2",
-                kind: "question",
-                status: "confirmed",
-                about: "speaker",
-                fromSec: 120,
-                toSec: 146,
-                question: "Who?",
-                choices: ["Carol Example"],
-                decides: [],
-                signature: "same",
-                rules: [],
-                suggestedAt: now,
-                evidence: { labels: ["Speaker 5"] },
-            },
-            {
-                id: "i3",
-                kind: "question",
-                status: "suggested",
-                about: "speaker",
-                fromSec: 120,
-                toSec: 146,
-                question: "Who?",
-                choices: ["Carol Example"],
-                decides: ["i1"],
-                signature: "same",
-                rules: [],
-                suggestedAt: now,
-                evidence: { labels: ["Speaker 5"] },
-            },
-        ]);
-        const answered = record.items[1]!;
-        if (answered.kind !== "question") {
-            throw new Error("missing question");
-        }
-        expect(propagateAnswer(record, answered, { answer: "Carol Example", listenBelow: 0.6, now })).toEqual(["i3"]);
-        expect(record.items[0]).toMatchObject({ status: "confirmed", speaker: "Carol Example", decidedAt: now });
-    });
-
     test("an answer keeps other passages open even with the same signature, and two voices split per line", () => {
         const ask = (id: string, decides: string[]) => ({
             id,
@@ -3341,6 +3299,7 @@ describe("questions (R2.3)", () => {
             signature: "same",
             rules: [],
             suggestedAt: now,
+            evidence: { labels: ["Speaker 5"] },
         });
         const meetingRecord = withItems([
             { ...range, confidence: 0.4 },
@@ -3350,12 +3309,13 @@ describe("questions (R2.3)", () => {
         ]);
         answerQuestion(meetingRecord, "i3", { answer: "Carol Example", now });
         const question = meetingRecord.items[2]!;
-        const settled =
+        const { settled } =
             question.kind === "question"
-                ? propagateAnswer(meetingRecord, question, { answer: "Carol Example", listenBelow: 0.6, now })
-                : [];
+                ? settleLookAlikes(meetingRecord, question, { answer: "Carol Example", now })
+                : { settled: undefined };
         expect(settled).toEqual([]);
-        expect(meetingRecord.items[1]).toMatchObject({ confidence: 0.35 });
+        expect(meetingRecord.items[1]).toMatchObject({ confidence: 0.35, status: "suggested" });
+        expect(meetingRecord.items[3]).toMatchObject({ status: "suggested" });
 
         const split = withItems([{ ...range, confidence: 0.4 }, ask("i2", ["i1"])]);
         const lines = splitQuestion(split, "i2", { transcript, now });

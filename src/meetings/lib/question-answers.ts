@@ -18,8 +18,13 @@ import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import { contradictionOf, settleContradiction } from "./engine/review/contradiction";
+import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import { answeredShare } from "./engine/identity/GroupAnchors";
+import { linesOfRange } from "./engine/learning/heard-voice";
+import { type Contradiction, contradictionOf, settleContradiction } from "./engine/review/contradiction";
+import { aboutVoice } from "./engine/review/WholeVoiceQuestions";
 import { parsePersonAnswer, personPresent, recordPeople, sentenceSegments } from "./listen-answers";
+import { DEFAULT_LONGEST_CLIP_SEC, type PlayedPart, playedEnough, playedPart } from "./played-part";
 import {
     heardKey,
     heardTimes,
@@ -34,135 +39,8 @@ import {
     TERM_CLIP_SEC,
     wordPriority,
 } from "./questions";
-import { anchorScores, needsSpeakerReview, speakerScoresOf } from "./speaker-scores";
+import { anchorScores, speakerScoresOf } from "./speaker-scores";
 import { decisionLedger, ledgerEntryFor } from "./transcript-corrections";
-
-/** An answer raises compatible questions for the same labelled passage by this much, up to `PROPAGATED_MAX`. */
-const PROPAGATED_BONUS = 0.3;
-const PROPAGATED_MAX = 0.9;
-
-/**
- * One answer settles compatible open speaker questions for the same single label and evidence group. They must share
- * its signature and offer the answer, which raises their items by +0.3 up to 0.9. A question that reaches
- * `listenBelow` is closed as settled; the others stay, scored higher. Returns the questions it closed. Mutates `record`.
- */
-export function propagateAnswer(
-    record: MeetingRecord,
-    answered: QuestionItem,
-    options: { answer: string; listenBelow: number; now: string; except?: readonly string[] }
-): string[] {
-    if (
-        answered.about !== "speaker" ||
-        !answered.signature ||
-        answered.evidence?.reviewOnly === true ||
-        options.answer.toLowerCase() === NONE_OF_THESE
-    ) {
-        return [];
-    }
-
-    const labels = answered.evidence?.labels;
-    if (!Array.isArray(labels) || labels.length !== 1) {
-        return [];
-    }
-
-    const settled: string[] = [];
-
-    for (const question of openQuestions(record)) {
-        const offers = question.choices.some((choice) => sameName(choice, options.answer));
-
-        const otherLabels = question.evidence?.labels;
-        if (
-            question.id === answered.id ||
-            options.except?.includes(question.id) ||
-            question.signature !== answered.signature ||
-            question.evidence?.reviewOnly === true ||
-            !offers ||
-            !Array.isArray(otherLabels) ||
-            otherLabels.length !== 1 ||
-            otherLabels[0] !== labels[0]
-        ) {
-            continue;
-        }
-
-        detachTargets({ question, except: options.except });
-        let lowest = 1;
-
-        for (const item of record.items) {
-            if (item.kind !== "speaker-range" || !question.decides.includes(item.id)) {
-                continue;
-            }
-
-            item.speaker = options.answer;
-            item.confidence = Math.min(
-                PROPAGATED_MAX,
-                Math.round(((item.confidence ?? 0) + PROPAGATED_BONUS) * 100) / 100
-            );
-            item.rules = [...new Set([...item.rules, MeetingRule.User])];
-            lowest = Math.min(lowest, item.confidence);
-            const scores = speakerScoresOf(item);
-
-            // The answer raised its speaker: the other candidates keep their proportions in the room it leaves.
-            if (scores.length > 0) {
-                item.evidence = {
-                    ...item.evidence,
-                    candidateScores: anchorScores(scores, options.answer, item.confidence, [
-                        { kind: "answer", rule: MeetingRule.User },
-                    ]),
-                };
-            }
-        }
-
-        question.confidence = lowest;
-
-        if (lowest >= options.listenBelow) {
-            for (const item of record.items) {
-                if (item.kind === "speaker-range" && question.decides.includes(item.id)) {
-                    item.status = "confirmed";
-                    item.decidedAt = options.now;
-                }
-            }
-
-            question.status = "rejected";
-            question.decidedAt = options.now;
-            question.comment = `settled by the answer to ${answered.id}`;
-            settled.push(question.id);
-        }
-    }
-
-    const askedTargets = new Set(record.items.flatMap((item) => (item.kind === "question" ? item.decides : [])));
-    for (const item of record.items) {
-        if (
-            item.kind !== "speaker-range" ||
-            item.status !== "suggested" ||
-            askedTargets.has(item.id) ||
-            options.except?.includes(item.id) ||
-            item.label !== labels[0] ||
-            item.evidence?.signature !== answered.signature ||
-            needsSpeakerReview(item) ||
-            !Array.isArray(item.evidence?.choices) ||
-            !item.evidence.choices.some((name) => typeof name === "string" && sameName(name, options.answer))
-        ) {
-            continue;
-        }
-        item.speaker = options.answer;
-        item.confidence = Math.min(PROPAGATED_MAX, Math.round(((item.confidence ?? 0) + PROPAGATED_BONUS) * 100) / 100);
-        item.rules = [...new Set([...item.rules, MeetingRule.User])];
-        const scores = speakerScoresOf(item);
-        item.evidence = {
-            ...item.evidence,
-            propagatedFrom: answered.id,
-            ...(scores.length
-                ? {
-                      candidateScores: anchorScores(scores, options.answer, item.confidence, [
-                          { kind: "answer", rule: MeetingRule.User },
-                      ]),
-                  }
-                : {}),
-        };
-    }
-
-    return settled;
-}
 
 /** A line shorter than this is one voice; a longer one is cut where the voice moves between the channels. */
 const SPLIT_LINE_MIN_SEC = 3;
@@ -297,7 +175,7 @@ function heardLines(question: QuestionItem, transcript: TranscriptLines): number
 function targetHeardLines(
     record: MeetingRecord,
     question: QuestionItem,
-    options: { transcript?: readonly TranscriptEntry[]; now: string }
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number; now: string }
 ): void {
     const label = questionLabel(record, question.id);
 
@@ -308,7 +186,11 @@ function targetHeardLines(
     }
 
     const lines = new TranscriptLines(options.transcript);
-    const heard = heardLines(question, lines);
+    const asked = heardLines(question, lines);
+    // One line is what the question asks about. Of several, the answer is about the ones its clip plays.
+    const part =
+        asked.length > 1 ? playedPart({ record, question, lines, longestSec: options.longestClipSec }) : undefined;
+    const heard = part ? asked.filter((index) => playedEnough(part, lines.span(index) ?? question)) : asked;
 
     if (heard.length === 0) {
         throw new AnswerWithoutLineError(
@@ -508,6 +390,198 @@ export function splitQuestion(
     return created;
 }
 
+/** Without the transcript nobody can tell which lines a clip played: only a stretch that plays whole is decided. */
+function refuseUnreadStretch(record: MeetingRecord, question: QuestionItem, spans: PlayedPart[], longestSec: number) {
+    const from = Math.min(...spans.map(({ fromSec }) => fromSec));
+    const to = Math.max(...spans.map(({ toSec }) => toSec));
+
+    if (to - from > longestSec) {
+        throw new AnswerWithoutLineError(
+            `${questionLabel(record, question.id)} decides ${formatClock(from)} to ${formatClock(to)}, its clip plays at most ${longestSec} s, and the meeting has no readable transcript to tell which lines those are`
+        );
+    }
+}
+
+function nothingPlayed(record: MeetingRecord, question: QuestionItem, part: PlayedPart): AnswerWithoutLineError {
+    return new AnswerWithoutLineError(
+        `the clip of ${questionLabel(record, question.id)} plays ${formatClock(part.fromSec)} to ${formatClock(part.toSec)} and none of the lines it decides, so the answer would name lines that nobody heard`
+    );
+}
+
+/**
+ * A contradicted answer with only the lines that the question's clip plays: the new answer is about those, and the
+ * others keep their name. A range changes as a whole only when every line of it was played.
+ */
+function playedContradiction(
+    record: MeetingRecord,
+    question: QuestionItem,
+    contradiction: Contradiction,
+    options: { transcript?: readonly TranscriptEntry[]; longestClipSec: number }
+): Contradiction {
+    const { lines } = contradiction;
+    const spans = lines.map(({ fromSec, endSec }) => ({ fromSec, toSec: endSec }));
+
+    if (!options.transcript) {
+        refuseUnreadStretch(record, question, spans, options.longestClipSec);
+        return contradiction;
+    }
+
+    const part = playedPart({
+        record,
+        question,
+        lines: new TranscriptLines(options.transcript),
+        longestSec: options.longestClipSec,
+    });
+    const played = lines.filter((_, index) => playedEnough(part, spans[index]!));
+
+    if (played.length === 0) {
+        throw nothingPlayed(record, question, part);
+    }
+
+    const left = new Set(lines.filter((line) => !played.includes(line)).map(({ item }) => item));
+    return { ...contradiction, lines: played.map((line) => ({ ...line, whole: line.whole && !left.has(line.item) })) };
+}
+
+/** A decided range and, of its lines, the runs that the clip played and the runs that it did not. */
+interface RangeRuns {
+    range: RangeItem;
+    runs: Array<{ heard: boolean; lines: number[] }>;
+}
+
+/** Cuts a range's lines where "the clip played it" changes. Lines of one second stay together: no time tells them apart. */
+function runsOf(range: RangeItem, lines: TranscriptLines, part: PlayedPart): RangeRuns {
+    const runs: RangeRuns["runs"] = [];
+    const starts = Map.groupBy(linesOfRange(range, lines), (index) => lines.entries[index]?.startSec);
+
+    for (const group of starts.values()) {
+        const heard = group.every((index) => playedEnough(part, lines.span(index) ?? range));
+        const last = runs.at(-1);
+
+        if (last?.heard === heard) {
+            last.lines.push(...group);
+        } else {
+            runs.push({ heard, lines: [...group] });
+        }
+    }
+
+    // A label the transcript no longer has: the range itself is all there is to compare.
+    return { range, runs: runs.length > 0 ? runs : [{ heard: playedEnough(part, range), lines: [] }] };
+}
+
+/** The range's own times and line address for some of its lines, as a range of those lines alone stores them. */
+function stretchOf(range: RangeItem, run: readonly number[], lines: TranscriptLines): Partial<RangeItem> {
+    const first = run[0]!;
+    const last = run.at(-1)!;
+    const { transcriptLine: _line, endSec: _end, ...evidence } = range.evidence ?? {};
+    const endSec = lines.end(last);
+    return {
+        fromSec: lines.entries[first]!.startSec!,
+        toSec: lines.entries[last]!.startSec!,
+        evidence: {
+            ...evidence,
+            ...(run.length === 1 ? { transcriptLine: first } : {}),
+            ...(endSec === undefined ? {} : { endSec }),
+        },
+    };
+}
+
+/**
+ * An answer is about what its clip played. A question can decide more: a stretch of minutes of which the clip plays
+ * `longestClipSec`, or ranges elsewhere. Before the answer is written, each decided range is cut down to its played
+ * lines; the other lines get a range of their own, which stays open with its guess. A range with no played line leaves
+ * the question. Of 18 lines that older answers named without playing them and that somebody judged by ear later, 7 were
+ * right (2026-12-22). With `voice` the question is about one whole voice: its other lines take the answer as a guess,
+ * as sure as so many heard lines of a voice make it. Mutates `record` only when at least one line was played.
+ */
+function keepPlayedLines(
+    record: MeetingRecord,
+    question: QuestionItem,
+    options: {
+        transcript?: readonly TranscriptEntry[];
+        longestClipSec: number;
+        now: string;
+        /** Whose voice it is, when the question asks about a voice and the answer is one person. */
+        voice?: string;
+    }
+): void {
+    const { longestClipSec } = options;
+    const ranges = record.items.filter(
+        (item): item is RangeItem => item.kind === "speaker-range" && question.decides.includes(item.id)
+    );
+
+    if (ranges.length === 0) {
+        return;
+    }
+
+    if (!options.transcript) {
+        refuseUnreadStretch(record, question, ranges, longestClipSec);
+        return;
+    }
+
+    const lines = new TranscriptLines(options.transcript);
+    const part = playedPart({ record, question, lines, longestSec: longestClipSec });
+    const cuts = ranges.map((range) => runsOf(range, lines, part));
+
+    const heard = cuts.flatMap(({ runs }) => runs.filter((run) => run.heard));
+
+    if (heard.length === 0) {
+        throw nothingPlayed(record, question, part);
+    }
+
+    const count = heard.reduce((sum, run) => sum + Math.max(1, run.lines.length), 0);
+    const leaveOpen = (range: RangeItem) => {
+        range.evidence = { ...range.evidence, notPlayedBy: question.id };
+
+        if (options.voice && range.status === "suggested") {
+            const confidence = answeredShare(count, count);
+            const scores = speakerScoresOf(range);
+            range.speaker = options.voice;
+            range.confidence = confidence;
+            range.evidence.propagatedFrom = question.id;
+            range.evidence.candidateScores = anchorScores(scores, options.voice, confidence, [
+                { kind: "answer", rule: MeetingRule.User },
+            ]);
+        }
+    };
+
+    for (const { range, runs } of cuts) {
+        const own = runs.findIndex((run) => run.heard);
+
+        if (own < 0) {
+            question.decides = question.decides.filter((id) => id !== range.id);
+            leaveOpen(range);
+            continue;
+        }
+
+        if (runs.length === 1) {
+            continue;
+        }
+
+        const whole = structuredClone(range);
+
+        for (const [index, run] of runs.entries()) {
+            if (index === own) {
+                Object.assign(range, stretchOf(whole, run.lines, lines));
+                continue;
+            }
+
+            const rest: RangeItem = {
+                ...structuredClone(whole),
+                ...stretchOf(whole, run.lines, lines),
+                id: nextId("i", record.items),
+                suggestedAt: options.now,
+            };
+            record.items.push(rest);
+
+            if (run.heard) {
+                question.decides.push(rest.id);
+            } else {
+                leaveOpen(rest);
+            }
+        }
+    }
+}
+
 function detachTargets(options: { question: QuestionItem; except?: readonly string[] }): void {
     if (options.except?.length) {
         const excluded = new Set(options.except);
@@ -565,6 +639,8 @@ export function answerQuestion(
         now: string;
         except?: readonly string[];
         transcript?: readonly TranscriptEntry[];
+        /** The longest stretch a question plays (`playback.listen.longestClipSec`): the answer names no line outside it. */
+        longestClipSec?: number;
         people?: readonly string[];
         segments?: Array<{ fromWord: number; speaker: string }>;
         /** Where each next named voice starts on the line, by word index; with the parsed voices it makes `segments`. */
@@ -658,7 +734,10 @@ export function answerQuestion(
     const none = answer.toLowerCase() === NONE_OF_THESE;
     const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
 
-    const contradiction = contradictionOf(question);
+    const longestClipSec = options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC;
+    const asked = contradictionOf(question);
+    const contradiction =
+        asked && playedContradiction(record, question, asked, { transcript: options.transcript, longestClipSec });
     if (contradiction && (none || (voices?.length ?? 0) > 1)) {
         throw new AnswerWithoutLineError(
             `${questionLabel(record, id)} asks who speaks on lines that have a name: answer it with one person, or skip it to keep ${nameOf(contradiction.answer)}`
@@ -671,10 +750,23 @@ export function answerQuestion(
         );
     }
 
-    if (question.about === "speaker" && !none && question.decides.length === 0) {
+    const targeted = question.decides.length > 0;
+    // A target struck from the answer leaves the question: it stays as it was, for its own decision.
+    detachTargets({ question, except: options.except });
+
+    if (question.about === "speaker" && !none && !targeted) {
         targetHeardLines(record, question, {
             transcript: options.transcript,
+            longestClipSec,
             now: options.now,
+        });
+    } else if (question.about === "speaker" && !turn && !contradiction) {
+        const oneVoice = !none && (voices?.length ?? 1) === 1 && (aboutVoice(question) || microphoneVoiceOf(question));
+        keepPlayedLines(record, question, {
+            transcript: options.transcript,
+            longestClipSec,
+            now: options.now,
+            ...(oneVoice ? { voice: answer } : {}),
         });
     }
 
@@ -686,11 +778,15 @@ export function answerQuestion(
         question.comment = options.comment.trim();
     }
 
-    // A target struck from the answer leaves the question: it stays as it was, for its own decision.
-    detachTargets({ question, except: options.except });
-
     if (contradiction) {
-        settleContradiction({ record, question, contradiction, answer, now: options.now, name: nameOf });
+        settleContradiction({
+            record,
+            question,
+            contradiction,
+            answer,
+            now: options.now,
+            name: nameOf,
+        });
         return [];
     }
 
@@ -888,17 +984,18 @@ export function answerVocabulary(record: MeetingRecord, dictionaryValues: string
 }
 
 /**
- * One answer settles its look-alikes. A speaker answer raises the questions with its signature (`propagateAnswer`).
- * A word answer answers every other open word question on the same heard words the same way, so the same word is not
- * asked twice; each is marked "settled by the answer to iN". "None of these" settles nothing. Mutates `record`.
+ * One answer settles its look-alikes. A word answer answers every other open word question on the same heard words the
+ * same way, so the same word is not asked twice; each is marked "settled by the answer to iN". "None of these" settles
+ * nothing. A speaker answer settles only its own lines: another passage under the same label with the same two names on
+ * offer can be the other person, so there the answer is evidence for the next guess and never a name. Mutates `record`.
  */
 export function settleLookAlikes(
     record: MeetingRecord,
     answered: QuestionItem,
-    options: { answer: string; listenBelow: number; now: string; except?: readonly string[] }
+    options: { answer: string; now: string; except?: readonly string[] }
 ): { settled: string[]; corrections: Correction[] } {
     if (answered.about === "speaker") {
-        return { settled: propagateAnswer(record, answered, options), corrections: [] };
+        return { settled: [], corrections: [] };
     }
 
     const heard = heardKey(answered);

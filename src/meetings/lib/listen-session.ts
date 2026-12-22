@@ -79,7 +79,8 @@ export interface ListenSessionOptions {
     selected?: readonly string[];
     budget: number;
     minPriority: number;
-    listenBelow: number;
+    /** The longest stretch a question plays: an answer names no line outside it. */
+    longestClipSec: number;
     applyAbove?: number;
     split: SplitInputs;
     /** A round already running in the log is joined, not opened again: an answer given while a person listens. */
@@ -148,7 +149,7 @@ export class ListenSession {
         const options = this.options;
         const journal = new DecisionJournal({
             store: options.store,
-            listenBelow: options.listenBelow,
+            longestClipSec: options.longestClipSec,
             ...(options.ledger ? { ledger: options.ledger } : {}),
             split: {
                 transcript: (record) => split.transcript(record),

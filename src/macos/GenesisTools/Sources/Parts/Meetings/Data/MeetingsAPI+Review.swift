@@ -951,6 +951,8 @@ struct QuestionDetails: Decodable, Equatable {
     let decidedLines: [Line]
     let impact: Impact
     let raisedLines: [Line]?
+    /// The question's other lines: its clip does not play them, so an answer leaves them as they are.
+    var notPlayedLines: [Line]? = nil
 }
 
 extension MeetingDetailModel {

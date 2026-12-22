@@ -135,7 +135,7 @@ async function fixture(items: Record<string, unknown>[]) {
             ...(extra.selected ? { selected: extra.selected } : {}),
             budget: extra.budget ?? 10,
             minPriority: 0,
-            listenBelow: 0.6,
+            longestClipSec: 30,
             ...(extra.join ? { joinRunningRound: true } : {}),
             askKnown: extra.askKnown,
             split: { transcript: extra.transcript ?? (async () => transcript) },
@@ -1954,7 +1954,7 @@ describe("the typed answer's names (answerVocabulary, R10)", () => {
 
 test("ad-hoc questions persist, selected rounds answer and undo through the normal journal", async () => {
     const fx = await fixture([term("i1", 10), question("i2")]);
-    const journal = new DecisionJournal({ store: fx.store, listenBelow: 0.6, ledger: () => {} });
+    const journal = new DecisionJournal({ store: fx.store, ledger: () => {} });
     const findings = listenQuestionFindings([
         { from: "0:10", to: "0:20", kind: "question", question: "Who offers the export?", choices: ["Alice", "Bob"] },
         { from: 20, to: 25, kind: "question", question: "Who agrees?", choices: ["Alice", "Bob"] },

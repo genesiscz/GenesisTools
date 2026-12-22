@@ -583,8 +583,9 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 
 /**
  * The one question about the voices of a microphone that no seat describes (`SharedMicrophone`): one voice at a time,
- * the one with the most speech first, and never twice about the same voice. Its answer names every line of the voice.
- * A voice that both witnesses looked at has its own question (`wholeVoiceQuestions`).
+ * the one with the most speech first, and never twice about the same voice. Its answer names
+ * the lines it plays and lends its name to the others. A voice that both witnesses looked at has its own question
+ * (`wholeVoiceQuestions`).
  */
 export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionContext): NewQuestion | undefined {
     const asked = items.filter(
@@ -1326,7 +1327,7 @@ export function questionWarnings(record: MeetingRecord, added: MeetingItem[]): s
         if (question.decides.length === 0) {
             warnings.push(
                 question.about === "speaker"
-                    ? `${label} decides no item: its answer names every line that starts from ${formatClock(question.fromSec)} to ${formatClock(question.toSec)} (--decides <ids> names other lines; --about text asks about something else than who speaks).`
+                    ? `${label} decides no item: its answer names the lines that its clip plays from ${formatClock(question.fromSec)} to ${formatClock(question.toSec)} (--decides <ids> names other lines; --about text asks about something else than who speaks).`
                     : `${label} decides no item: its answer changes nothing in the transcript (--decides <ids>).`
             );
         }

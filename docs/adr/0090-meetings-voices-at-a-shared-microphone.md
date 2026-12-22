@@ -28,7 +28,9 @@ this mode by itself: nobody has said yet who was in the room.
 5. **One question for the meeting asks who the voice is.** It stands outside the question budget, decides every line of
    that voice, and offers the owner last, because the grouping can hear one person as two. The next voice is asked
    about after the answer, and no voice is asked about twice. The other lines of the rule ask nothing.
-   The answer decides the lines that the voice speaks alone. It lends its name to the lines that the voice speaks for
+   The answer decides the lines that the voice speaks alone (since
+   [0116](0116-meetings-an-answer-names-what-was-played.md): the ones that its clip plays, and the others take the
+   name as a guess). It lends its name to the lines that the voice speaks for
    the most part as a guess, with the confidence of an answered group (`answeredShare`) lowered by the share of the
    line (`mainVoiceConfidence`). The voice pass cannot do this here, because it needs seats.
    In `automatic` the question about the whole voice of [0088](0088-meetings-words-witness-and-agreement.md) takes the

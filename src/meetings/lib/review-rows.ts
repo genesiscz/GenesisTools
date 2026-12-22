@@ -16,6 +16,7 @@ import { contradictionOf } from "./engine/review/contradiction";
 import { itemWhat } from "./item-text";
 import { personPresent } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
+import { answeredLines, DEFAULT_LONGEST_CLIP_SEC } from "./played-part";
 import {
     askedRank,
     heardTimes,
@@ -568,8 +569,9 @@ function partsOf(
     record: MeetingRecord,
     item: MeetingItem,
     lines: TranscriptLines | undefined,
-    name: (name: string) => string = (plain) => plain
+    context: { name?: (name: string) => string; longestClipSec?: number } = {}
 ): RowPart[] {
+    const { name = (plain: string) => plain, longestClipSec: longestSec = DEFAULT_LONGEST_CLIP_SEC } = context;
     const parts: RowPart[] = [];
     const at = itemTime(item);
     const line = lines && at !== undefined ? lineAt(lines, at) : undefined;
@@ -606,7 +608,17 @@ function partsOf(
 
         if (item.decides.length > 0) {
             const n = item.decides.length;
-            parts.push({ kind: "settles", text: `It settles ${n} item${n === 1 ? "" : "s"}`, items: item.decides });
+            const reach =
+                lines && item.status === "suggested"
+                    ? answeredLines({ record, question: item, lines, longestSec })
+                    : undefined;
+            parts.push({
+                kind: "settles",
+                text: reach?.notPlayed.length
+                    ? `It names ${reach.named.length} of ${reach.named.length + reach.notPlayed.length} lines, the ones its clip plays`
+                    : `It settles ${n} item${n === 1 ? "" : "s"}`,
+                items: item.decides,
+            });
         }
     } else {
         if (item.kind === "speaker-range" || item.kind === "label") {
@@ -950,11 +962,13 @@ export function reviewRow(
         deviceAccounts?: ReadonlySet<string>;
         /** A person's name as the meeting shows it (`meetingNamer`): the label of a speaker choice, never its value. */
         name?: (name: string) => string;
+        /** The longest stretch a question plays (`playback.listen.longestClipSec`): its answer names no line outside it. */
+        longestClipSec?: number;
     } = {}
 ): ReviewRow {
     const item = speakerReviewCandidate(saved);
     const lines = transcript ? linesOf(transcript) : undefined;
-    const parts = partsOf(record, item, lines, context.name);
+    const parts = partsOf(record, item, lines, context);
     const needs = inputNeeded(item) ?? (item.kind === "question" && item.status === "suggested" ? "listen" : undefined);
     const decision = item.decision;
     const actor = decision?.actor ?? { kind: "unknown" as const };
@@ -1071,6 +1085,7 @@ export function reviewRows(
         devices?: readonly RoomDevice[];
         /** A person's name as the meeting shows it; see `reviewRow`. */
         name?: (name: string) => string;
+        longestClipSec?: number;
     }
 ): ReviewRows {
     const lines = options.transcript ? linesOf(options.transcript) : undefined;
@@ -1090,6 +1105,7 @@ export function reviewRows(
                 voices,
                 deviceAccounts,
                 ...(options.name ? { name: options.name } : {}),
+                ...(options.longestClipSec === undefined ? {} : { longestClipSec: options.longestClipSec }),
             })
         ),
         hidden: {
@@ -1107,6 +1123,7 @@ export function reviewRowsPatch(options: {
     transcript?: Transcript;
     minPriority: number;
     lowPriority?: "hide" | "show";
+    longestClipSec?: number;
 }): ReviewRowsPatch {
     // One read of the voice library for both sides: a decision does not change the saved samples a row counts.
     const voices = lazyVoiceSamples(options.after);

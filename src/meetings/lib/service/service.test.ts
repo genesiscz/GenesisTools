@@ -1398,21 +1398,40 @@ async function questionRowsFixture() {
     return { ...fixture, deps };
 }
 
-test("question rows keep each decided line, including targets outside the question and all its text", async () => {
-    const { store, deps } = await questionRowsFixture();
-    const result = await readRows({ meeting: REVIEW.id }, store, deps);
-    const lines = result.questionDetails?.find((row) => row.id === "i5")?.decidedLines;
-    expect(lines?.map((line) => line.index)).toEqual([0, 3]);
-    expect(lines?.[0]?.text).toBe("word ".repeat(70).trim());
-    expect(lines?.[1]).toEqual({ index: 3, startSec: 30, endSec: 40, speaker: "Speaker 2", text: "Outside range." });
+test("question rows tell the lines an answer names from the decided lines that the clip does not play", async () => {
+    const { store, deps, config } = await questionRowsFixture();
+    const read = async () => {
+        const result = await readRows({ meeting: REVIEW.id }, store, deps);
+        const row = result.rows.find((one) => one.id === "i5");
+        return {
+            details: result.questionDetails?.find((one) => one.id === "i5"),
+            settles: row?.parts.find((part) => part.kind === "settles")?.text,
+        };
+    };
+    const short = await read();
+    expect(short.details?.decidedLines.map((line) => line.index)).toEqual([0]);
+    expect(short.details?.decidedLines[0]?.text).toBe("word ".repeat(70).trim());
+    expect(short.details?.notPlayedLines).toEqual([
+        { index: 3, startSec: 30, endSec: 40, speaker: "Speaker 2", text: "Outside range." },
+    ]);
+    expect(short.settles).toBe("It names 1 of 2 lines, the ones its clip plays");
+
+    // From 0:00 to 0:40 with a clip of 60 s: everything plays, so the answer names everything.
+    await config.update((raw) => {
+        raw.global = { playback: { listen: { longestClipSec: 60 } } };
+    });
+    const long = await read();
+    expect(long.details?.decidedLines.map((line) => line.index)).toEqual([0, 3]);
+    expect(long.details?.notPlayedLines).toBeUndefined();
+    expect(long.settles).toBe("It settles 2 items");
 });
 
 test("question impact counts distinct lines and words and includes unasked ranges with the same doubt", async () => {
     const { store, deps } = await questionRowsFixture();
     const result = await readRows({ meeting: REVIEW.id }, store, deps);
     expect(result.questionDetails?.find((row) => row.id === "i5")?.impact).toEqual({
-        lines: 2,
-        words: 72,
+        lines: 1,
+        words: 70,
         sameDoubtLines: 4,
     });
 });
@@ -1429,19 +1448,52 @@ test("a question whose line got a confirmed name since it was asked adds nothing
     expect(result.questionDetails?.find((row) => row.id === "i5")?.impact.sameDoubtLines).toBe(3);
 });
 
-test("answered rows name the lines actually raised by that answer after reopening the journal", async () => {
+test("an answer raises no other line, and rows still name the lines that an older answer raised", async () => {
     const { store, deps } = await questionRowsFixture();
-    await new DecisionJournal({ store, listenBelow: 0.9, ledger: () => undefined }).apply({
+    await new DecisionJournal({ store, ledger: () => undefined }).apply({
         meeting: REVIEW.id,
         actor: { kind: "window" },
         action: { kind: "answer", question: "i5", answer: "Alex Example" },
     });
-    const reopened = new MeetingStore(store.storage);
-    const result = await readRows({ meeting: REVIEW.id }, reopened, deps);
-    expect(result.questionDetails?.find((row) => row.id === "i5")?.raisedLines?.map((line) => line.index)).toEqual([
-        2, 5,
-    ]);
-    expect(result.questionDetails?.find((row) => row.id === "i6")?.raisedLines).toBeUndefined();
+    const raised = async (id: string) => {
+        const { questionDetails } = await readRows({ meeting: REVIEW.id }, new MeetingStore(store.storage), deps);
+        return questionDetails?.find((row) => row.id === id)?.raisedLines?.map((line) => line.index);
+    };
+    expect(await raised("i5")).toEqual([]);
+
+    // Until 2026-12-22 an answer raised the guess of each range with the same label and choices.
+    const path = join(store.folder(REVIEW.id), "decisions.ndjson");
+    const entry = SafeJSON.parse(readFileSync(path, "utf8").trim());
+    const before = store.read(REVIEW.id)!.items.find((item) => item.id === "i4")!;
+    entry.changes.push({ id: "i4", before, after: { ...before, confidence: 0.7 } });
+    writeFileSync(path, `${SafeJSON.stringify(entry)}\n`);
+    expect(await raised("i5")).toEqual([5]);
+    expect(await raised("i6")).toBeUndefined();
+});
+
+test("rows name the other lines of a voice that an answer about the voice raised", async () => {
+    const { store, deps, source } = await questionRowsFixture();
+    await store.update(REVIEW.id, { command: "fixture", change: "i5 asks about one whole voice" }, (record) => {
+        const asked = record.items.find((item) => item.id === "i5")!;
+        asked.evidence = { ...asked.evidence, voiceGroup: "room:1", witnesses: { state: "neither", people: "nobody" } };
+    });
+    const journal = new DecisionJournal({
+        store,
+        ledger: () => undefined,
+        split: { transcript: async () => (await source.load("wf-2041")).transcript },
+    });
+    await journal.apply({
+        meeting: REVIEW.id,
+        actor: { kind: "window" },
+        action: { kind: "answer", question: "i5", answer: "Dana Example" },
+    });
+    const { questionDetails } = await readRows({ meeting: REVIEW.id }, new MeetingStore(store.storage), deps);
+    expect(questionDetails?.find((row) => row.id === "i5")?.raisedLines?.map((line) => line.index)).toEqual([3]);
+    expect(store.read(REVIEW.id)!.items.find((item) => item.id === "i2")).toMatchObject({
+        status: "suggested",
+        speaker: "Dana Example",
+        evidence: { notPlayedBy: "i5", propagatedFrom: "i5" },
+    });
 });
 
 test("meeting rows expose a stored attendance failure even without a readable transcript", async () => {

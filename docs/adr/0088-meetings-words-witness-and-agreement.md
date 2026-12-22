@@ -32,7 +32,8 @@ percentage.
 5. **One question for a whole voice.** `agreed` asks nothing. A voice that samples of its own side or the answers of
    this meeting name for sure asks nothing either, unless the words name somebody else. Any other voice asks once, with
    both candidates first, the longest clean line to hear and what each witness says. The answer names every line that
-   holds this voice alone. A voice with less than 60 seconds of speech asks nothing. A line without a voice
+   holds this voice alone (since [0116](0116-meetings-an-answer-names-what-was-played.md): the lines that its clip
+   plays, and the others take the name as a guess). A voice with less than 60 seconds of speech asks nothing. A line without a voice
    asks only when a decision or a task depends on it.
 6. **The model is the second layer.** With `words.witness` at `model`, the door of ADR 0099 is asked once, after the
    rules, about the open voices alone. A refusal becomes a note, and the result of the rules stands. A preview never
