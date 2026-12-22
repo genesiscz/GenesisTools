@@ -538,6 +538,19 @@ const relativeTo = (tools: Tools, target: Analysis, abs: string): string => {
     return toPosix(specifier).replace(/^(\.{1,2}(?:\/.*)?)\/index$/, "$1");
 };
 
+/** The folder of the nearest package.json at or above a file, `null` when there is none. */
+const packageOf = (abs: string): string | null => {
+    for (let dir = dirname(abs); ; dir = dirname(dir)) {
+        if (existsSync(join(dir, "package.json"))) {
+            return dir;
+        }
+
+        if (dir === dirname(dir)) {
+            return null;
+        }
+    }
+};
+
 /** The spelling this file uses for a module the repository knows: a package or alias as written, else relative. */
 const spellingFor = (tools: Tools, target: Analysis, sources: Source[]): string => {
     const counts = new Map<string, number>();
@@ -610,6 +623,18 @@ const chooseSource = (
         return null;
     }
 
+    const specifier = spellingFor(tools, target, sources);
+    const abs = sources[0].abs;
+    if (abs !== null && specifier.startsWith("../") && packageOf(own) !== packageOf(abs)) {
+        // A path that climbs out of the package works on this disk and breaks the package for everyone else.
+        tools.warnings.push({
+            file: target.file.file,
+            line: missing.line,
+            text: `${missing.name} is only in ${JSON.stringify(specifier)}, which is another package: not imported, add the one you mean`,
+        });
+        return null;
+    }
+
     const kinds = new Map<BindingKind, number>();
     for (const source of sources) {
         kinds.set(source.kind, (kinds.get(source.kind) ?? 0) + 1);
@@ -619,7 +644,7 @@ const chooseSource = (
         name: missing.name,
         kind: [...kinds].sort((a, b) => b[1] - a[1])[0][0],
         module: modules[0],
-        specifier: spellingFor(tools, target, sources),
+        specifier,
         typeOnly: missing.typeOnly,
     };
 };
