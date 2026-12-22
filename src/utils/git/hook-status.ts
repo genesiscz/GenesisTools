@@ -53,12 +53,16 @@ export async function readStreamCapped(
 /**
  * The one argument list of the hook's status read. `pathspecs` are appended after `--`.
  *
+ * `--no-optional-locks`: without it a status read holds `.git/index.lock`, and a commit of another session in the same
+ * checkout fails. The price: a file with a new mtime and the same content is compared again on each read, until a commit
+ * or a plain `git status` writes the index.
  * `--no-renames` keeps the before-state lookup keyed by the path as it was when a command began. `core.preloadIndex=false`
  * stats the index on one thread: the same answer for a third of the CPU on this Mac. `--no-ahead-behind`: neither hook
  * uses upstream commit counts.
  */
 export function hookStatusArgs(options: { trackedOnly?: boolean; pathspecs?: readonly string[] } = {}): string[] {
     const args = [
+        "--no-optional-locks",
         "-c",
         "core.preloadIndex=false",
         ...STATUS_PORCELAIN_ARGS,
@@ -135,22 +139,14 @@ export function readHookStatus(
     return { ok: true, value: parseStatusPorcelainV2Z(run.value), cost: run.cost };
 }
 
-/** Async, for the service. Always `--no-optional-locks`, so it never writes the index. */
+/** Async, for the service. */
 export async function readHookStatusAsync(
     root: string,
     options: { pathspecs?: readonly string[]; timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<GitRead<StatusSummary>> {
     const started = performance.now();
     const timeoutMs = options.timeoutMs ?? HOOK_GIT_TIMEOUT_MS;
-    const args = [
-        "git",
-        "-C",
-        root,
-        "--no-optional-locks",
-        "-c",
-        "core.fsmonitor=false",
-        ...hookStatusArgs({ pathspecs: options.pathspecs }),
-    ];
+    const args = ["git", "-C", root, "-c", "core.fsmonitor=false", ...hookStatusArgs({ pathspecs: options.pathspecs })];
     let proc: ReturnType<typeof Bun.spawn>;
 
     try {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { appendFileSync, mkdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hookStatusArgs, readHookStatus, readHookStatusAsync, runGitSync, worktreeGitDir } from "./hook-status";
 import { admitWorktree, indexHash, readNarrowStatus } from "./narrow-status";
@@ -32,6 +32,7 @@ describe("hook status reads", () => {
 
     it("builds one argument list with pathspecs after --", () => {
         expect(hookStatusArgs({ trackedOnly: true, pathspecs: ["x"] })).toEqual([
+            "--no-optional-locks",
             "-c",
             "core.preloadIndex=false",
             "status",
@@ -44,6 +45,21 @@ describe("hook status reads", () => {
             "--",
             "x",
         ]);
+    });
+
+    it("a status read never writes the index, also when a file has a new mtime and the same content", async () => {
+        const index = join(repo.dir, ".git", "index");
+        const stamp = () => {
+            const stat = statSync(index, { bigint: true });
+            return `${stat.mtimeNs} ${stat.size}`;
+        };
+        utimesSync(join(repo.dir, "c.txt"), new Date(), new Date(Date.now() - 60_000));
+        const before = stamp();
+
+        expect(readHookStatus(repo.dir).ok).toBe(true);
+        expect(stamp()).toBe(before);
+        expect((await readHookStatusAsync(repo.dir)).ok).toBe(true);
+        expect(stamp()).toBe(before);
     });
 
     it("finds the admin folder without git", () => {
