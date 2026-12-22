@@ -138,6 +138,14 @@ public struct VisualCaptureIdentity: Codable {
             throw VisualCaptureError.stale("window pixels changed since capture; observe again, or pass --revalidate-scope element for a window that repaints")
         }
     }
+    /// The hash to validate this capture with: its own one while the window looks the same as in `seen`.
+    public func comparableHash(of image: CGImage, seen: WindowPixels?) throws -> String {
+        let now = try WindowPixels(image)
+        guard now.hash != pixelHash, let seen, seen.hash == pixelHash,
+              seen.looksLike(now, rim: Int((6 * scaleX).rounded(.up))) else { return now.hash }
+
+        return pixelHash
+    }
     public func center(of regionID: String) throws -> CGPoint {
         let matches = regions.filter { $0.id == regionID }
         guard matches.count == 1 else { throw VisualCaptureError.invalid("unknown or ambiguous visual region") }
@@ -146,19 +154,56 @@ public struct VisualCaptureIdentity: Codable {
     }
 }
 
-public func visualPixelHash(_ image: CGImage) throws -> String {
-    _ = try VisualTransform(sourceWidth: image.width, sourceHeight: image.height)
-    let stride = image.width * 4
-    var data = Data(count: stride * image.height)
-    try data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
-        guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
-            bitsPerComponent: 8, bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else {
-            throw VisualCaptureError.invalid("cannot normalize screenshot pixels")
+/// The pixels of one window picture in one format, so that two captures can be compared.
+public struct WindowPixels {
+    public let width: Int
+    public let height: Int
+    public let hash: String
+    private let data: Data
+
+    public init(_ image: CGImage) throws {
+        _ = try VisualTransform(sourceWidth: image.width, sourceHeight: image.height)
+        let stride = image.width * 4
+        var data = Data(count: stride * image.height)
+        try data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else {
+                throw VisualCaptureError.invalid("cannot normalize screenshot pixels")
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        width = image.width
+        height = image.height
+        hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        self.data = data
     }
-    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+
+    /// True when a person sees no difference. macOS draws the edge of a window again about half a second after a
+    /// click, and shifts the colors of its title bar by one step of 255, although the app drew nothing. `rim` is
+    /// that edge in pixels. Everywhere else a channel may differ by `tolerance`.
+    public func looksLike(_ other: WindowPixels, rim: Int, tolerance: UInt8 = 2) -> Bool {
+        guard width == other.width, height == other.height else { return false }
+        let stride = width * 4
+        let inside = (rim * 4)..<max(rim * 4, stride - rim * 4)
+        return data.withUnsafeBytes { mine in
+            other.data.withUnsafeBytes { theirs in
+                guard let a = mine.baseAddress, let b = theirs.baseAddress else { return true }
+                for y in rim..<max(rim, height - rim) {
+                    let start = y * stride + inside.lowerBound
+                    if memcmp(a + start, b + start, inside.count) == 0 { continue }
+                    for i in start..<(start + inside.count) where mine[i] != theirs[i] {
+                        if max(mine[i], theirs[i]) - min(mine[i], theirs[i]) > tolerance { return false }
+                    }
+                }
+                return true
+            }
+        }
+    }
+}
+
+public func visualPixelHash(_ image: CGImage) throws -> String {
+    try WindowPixels(image).hash
 }
 
 private func visualUsePath(_ capture: VisualCaptureIdentity, directory: URL?) throws -> URL {

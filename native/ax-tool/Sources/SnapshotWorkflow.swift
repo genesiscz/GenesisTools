@@ -284,7 +284,7 @@ func cmdLiveSession(appName: String) {
                     }
                     workflowTruncate = token.truncates
                     let tree = try observedTree(window.ax, depth: token.depth, scope: token.effectiveScope)
-                    let pixels = try visualPixelHash(image)
+                    let pixels = try visual.comparableHash(of: image, seen: lastWindowPixels)
                     let sameTree = tree.digest == token.digest
                     do {
                         try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
@@ -1700,7 +1700,7 @@ func cmdAct(appName _: String) {
             throw VisualCaptureError.invalid("Window image unavailable before visual action")
         }
         try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
-                            pixelHash: visualPixelHash(image), width: image.width, height: image.height,
+                            pixelHash: visual.comparableHash(of: image, seen: lastWindowPixels), width: image.width, height: image.height,
                             now: Date().timeIntervalSince1970)
     }
     if !["get", "click", "move", "drag", "scroll"].contains(action) {
@@ -1890,7 +1890,7 @@ func cmdAct(appName _: String) {
             }
             let liveWindow = try observedWindow(window.ax, pid: pid)
             try admitVisualCapture(capture: visual, pid: pid, launch: try observedLaunch(pid), windowID: Int(liveWindow.id),
-                bounds: VisualRect(liveWindow.bounds), pixelHash: try visualPixelHash(currentImage),
+                bounds: VisualRect(liveWindow.bounds), pixelHash: try visual.comparableHash(of: currentImage, seen: lastWindowPixels),
                 width: currentImage.width, height: currentImage.height, now: Date().timeIntervalSince1970,
                 requirePixelMatch: revalidateScope != "element",
                 consume: { try consumeVisualCapture(visual) })
