@@ -135,7 +135,23 @@ interface RerunState {
     delayMs: number;
 }
 
-/** Runs one piece of work after the other, in the order they came, whoever asked for each. */
+export interface LaneWait {
+    /** How long to wait for the work before it. Without it the wait ends only when that work does. */
+    timeoutMs?: number;
+}
+
+/** The turn in a `SerialLane` did not come within `timeoutMs`; the work of this caller never started. */
+export class LaneWaitTimeoutError extends Error {
+    constructor(readonly timeoutMs: number) {
+        super(`The work before it in the lane did not end within ${timeoutMs}ms`);
+        this.name = "LaneWaitTimeoutError";
+    }
+}
+
+/**
+ * Runs one piece of work after the other, in the order they came, whoever asked for each. The lane never ends work
+ * that runs: a caller bounds its own work, and `timeoutMs` bounds the wait for the work of the others.
+ */
 export class SerialLane {
     private tail: Promise<unknown> = Promise.resolve();
     private waiting = 0;
@@ -145,19 +161,32 @@ export class SerialLane {
         return this.waiting > 0;
     }
 
-    /** Starts `work` once everything before it has ended. A failure reaches its own caller only. */
-    run<T>(work: () => Promise<T>): Promise<T> {
+    /**
+     * Starts `work` once everything before it has ended. A failure reaches its own caller only. When its turn does not
+     * come within `timeoutMs`, it leaves the lane with a `LaneWaitTimeoutError` and `work` never starts.
+     */
+    run<T>(work: () => Promise<T>, { timeoutMs }: LaneWait = {}): Promise<T> {
         this.waiting++;
-        const done = this.tail.then(work).finally(() => {
+        const before = this.tail;
+        const turn =
+            timeoutMs === undefined ? before : withTimeout(before, timeoutMs, new LaneWaitTimeoutError(timeoutMs));
+        const done = turn.then(work).finally(() => {
             this.waiting--;
         });
-        this.tail = done.catch(() => {});
+        // Whoever comes next waits for `before` too: a caller that gave up must not let a second piece of work start.
+        this.tail = Promise.allSettled([before, done]);
         return done;
     }
 
-    /** Resolves once the work that is in the lane now has ended. */
-    async idle(): Promise<void> {
-        await this.tail;
+    /** True once the work that is in the lane now has ended, false when that takes longer than `timeoutMs`. */
+    async idle({ timeoutMs }: LaneWait = {}): Promise<boolean> {
+        const ended = this.tail.then(() => true);
+        if (timeoutMs === undefined) {
+            return ended;
+        }
+
+        // The tail never rejects, so the only failure here is the time that ran out.
+        return withTimeout(ended, timeoutMs).catch(() => false);
     }
 }
 

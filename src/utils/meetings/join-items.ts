@@ -64,22 +64,29 @@ export function restoreItemIds(meeting: MeetingJoin): void {
     }
 }
 
+/** Whether an item id was given before the join (`original`) or is the one the joined record uses (`current`). */
+export type ItemAddress = "original" | "current";
+
 /**
  * The item that holds a voice sample's decision in the record that holds its meeting now. `moved` says that a join
  * absorbed the recording or gave the item another id, so the sample's receipt still names the old address.
+ *
+ * A sample keeps the item id of the moment it was saved, so `item` is read as an original id. The ids of the two
+ * records can overlap, so an id alone never tells which kind it is: a caller that holds an id of the joined record,
+ * for a decision from before the join, says `current`.
  */
 export function sampleItemIn(
     record: { id: string; join?: MeetingJoin },
     sample: { meeting: string; confirmedAt: string },
-    item: string
+    item: string,
+    address: ItemAddress = "original"
 ): { item: string; moved: boolean } {
     const ids = record.join?.parts.find((part) => part.record === sample.meeting)?.itemIds;
     const away = record.id !== sample.meeting;
     // The joined record keeps the id of the earlier recording, so an id there is an old one only for a decision from
-    // before the join, and never when the join itself gave it.
+    // before the join.
     const old =
-        away ||
-        (!!ids && Date.parse(sample.confirmedAt) < Date.parse(record.join!.at) && !Object.values(ids).includes(item));
+        address === "original" && (away || (!!ids && Date.parse(sample.confirmedAt) < Date.parse(record.join!.at)));
     const now = (old && ids?.[item]) || item;
     return { item: now, moved: away || now !== item };
 }

@@ -5,7 +5,15 @@ import { callLogEventKey } from "./call-log";
 import { decodeHtmlEntities } from "./html-to-text";
 import { asRecord } from "./ingest-parse";
 import type { TeamsCache } from "./store";
-import type { AttendanceRow, CallLogEvent, ConversationRow, MeetingAttendance, MessageRow, Person } from "./types";
+import type {
+    AttendanceRow,
+    CallLogEvent,
+    CallRange,
+    ConversationRow,
+    MeetingAttendance,
+    MessageRow,
+    Person,
+} from "./types";
 
 const log = logger.scoped("ms-teams").log;
 
@@ -143,18 +151,20 @@ export interface BuildAttendanceOptions {
     conversation: ConversationRow;
     liveEvents: CallLogEvent[];
     callId?: string;
+    /** Only the calls with a trace in this range. Each of them keeps all its events. Without it, the whole history. */
+    range?: CallRange;
 }
 
 /** One attendance record per call of a meeting chat, newest first. */
 export function buildMeetingAttendance(opts: BuildAttendanceOptions): MeetingAttendance[] {
-    const { cache, conversation } = opts;
+    const { cache, conversation, range } = opts;
     const ended = new Map<string, CallEndedRecord>();
+    const messages = cache.listMessages(conversation.id, {
+        messageType: "Event/Call",
+        ...(range ? { from: new Date(range.fromMs), to: new Date(range.toMs) } : {}),
+    });
 
-    for (const message of cache.listMessages(conversation.id, { includeSystem: true })) {
-        if (message.messageType !== "Event/Call") {
-            continue;
-        }
-
+    for (const message of messages) {
         const record = parseCallEndedMessage(message);
 
         if (record) {
@@ -163,9 +173,11 @@ export function buildMeetingAttendance(opts: BuildAttendanceOptions): MeetingAtt
     }
 
     const liveLinked = opts.liveEvents
-        .filter((e) => e.kind === "thread-link" && e.threadId === conversation.id)
+        .filter(
+            (e) => e.kind === "thread-link" && e.threadId === conversation.id && (!range || inCallRange(e.at, range))
+        )
         .map((e) => e.callId);
-    let callIds = [...new Set([...ended.keys(), ...cache.callIdsForThread(conversation.id), ...liveLinked])];
+    let callIds = [...new Set([...ended.keys(), ...cache.callIdsForThread(conversation.id, range), ...liveLinked])];
 
     if (opts.callId) {
         callIds = callIds.filter((id) => id === opts.callId?.toLowerCase());
@@ -188,8 +200,15 @@ export function buildMeetingAttendance(opts: BuildAttendanceOptions): MeetingAtt
     return result.sort((a, b) => (b.meeting.endedAt ?? "~").localeCompare(a.meeting.endedAt ?? "~"));
 }
 
-/** A call's end message arrives when it ends: a call that starts in the window is looked for this much later too. */
-const LONGEST_CALL_MS = 24 * 3_600_000;
+/**
+ * A call's end message arrives when it ends: a call that starts in the window is looked for this much later too. Teams
+ * ends a meeting after 30 hours.
+ */
+const LONGEST_CALL_MS = 30 * 3_600_000;
+
+function inCallRange(atMs: number, range: CallRange): boolean {
+    return atMs >= range.fromMs && atMs <= range.toMs;
+}
 
 /** When a call started; one still running has no end message, so your own join stands in for its start. */
 function callStartMs(record: MeetingAttendance): number {
@@ -207,9 +226,9 @@ export function meetingCallsNear(opts: {
     withinMs: number;
 }): MeetingAttendance[] {
     const { cache, liveEvents, atMs, withinMs } = opts;
-    const range = { fromMs: atMs - withinMs, toMs: atMs + withinMs + LONGEST_CALL_MS };
+    const range: CallRange = { fromMs: atMs - withinMs, toMs: atMs + withinMs + LONGEST_CALL_MS };
     const live = liveEvents.flatMap((event) =>
-        event.kind === "thread-link" && event.at >= range.fromMs && event.at <= range.toMs ? [event.threadId] : []
+        event.kind === "thread-link" && inCallRange(event.at, range) ? [event.threadId] : []
     );
     const calls = new Map<string, MeetingAttendance>();
 
@@ -220,7 +239,7 @@ export function meetingCallsNear(opts: {
             continue;
         }
 
-        for (const record of buildMeetingAttendance({ cache, conversation, liveEvents })) {
+        for (const record of buildMeetingAttendance({ cache, conversation, liveEvents, range })) {
             const people = new Set(record.attendance.map((row) => row.id)).size;
 
             if (Math.abs(callStartMs(record) - atMs) <= withinMs && people > 1) {

@@ -133,7 +133,15 @@ export interface ListConversationsOptions {
 export interface ListMessagesOptions {
     from?: Date;
     to?: Date;
+    /** Only messages of this Teams type, for example `Event/Call`. */
+    messageType?: string;
     includeSystem?: boolean;
+}
+
+/** The stretch of time in which a call left a trace: its end message or a web-log thread link. */
+export interface CallRange {
+    fromMs: number;
+    toMs: number;
 }
 
 export const COMPLETENESS_NOTE = "client cache of opened threads; not a server-complete history";

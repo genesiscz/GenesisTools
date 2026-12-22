@@ -29,6 +29,7 @@ import {
 } from "./config";
 import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo";
 import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
+import { sampleItemIn } from "./join-items";
 import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
@@ -48,6 +49,7 @@ import {
     joinAliases,
     joinedAway,
     MEETING_UNCHANGED,
+    type MeetingJoin,
     MeetingStore,
     meetingAddress,
     meetingRecordSchema,
@@ -57,7 +59,7 @@ import {
     titleSlug,
     toJoinedSec,
 } from "./record";
-import { renameSeats, storedMeetingSeatsSchema } from "./seats";
+import { remoteSeatNames, renameSeats, roomSeatNames, storedMeetingSeatsSchema } from "./seats";
 import { alignSegments } from "./segment-clock";
 import { readVoiceSamples, saveVoiceSample, scoreVoice } from "./voice";
 import { inScope } from "./voice-library";
@@ -1555,6 +1557,21 @@ describe("calibrateChannels", () => {
         });
     });
 
+    test("a stretch that starts inside a block reads each tag on the blocks the tag covers", () => {
+        const left = new Float32Array(620).fill(0);
+        const right = new Float32Array(620).fill(500);
+        const tags = Array.from({ length: 20 }, (_, index) => {
+            const startSec = 0.5 + index * 3;
+            left.fill(450, startSec * 10, startSec * 10 + 15);
+            right.fill(50, startSec * 10, startSec * 10 + 15);
+            return { startSec, endSec: startSec + 1.5, channel: "mic" };
+        });
+        const read = (fromSec: number) =>
+            calibrateRange({ left, right }, tags, { fromSec, toSec: 62 }, { sourceLayout: "left-mic" });
+        expect(read(0.25)).toMatchObject({ layout: "left-mic", micMedian: 0.9 });
+        expect(read(0)).toMatchObject({ layout: "left-mic", micMedian: 0.9 });
+    });
+
     test("the side the tagged microphone segments are loud on is the microphone", () => {
         expect(calibrateChannels(energyOf("left"), segments).layout).toBe("left-mic");
         expect(calibrateChannels(energyOf("right"), segments).layout).toBe("right-mic");
@@ -2277,6 +2294,28 @@ describe("one participant per person", () => {
         ]);
     });
 
+    test("one person under two names counts as one seat, and a joined label of seated people as none", () => {
+        const ann = ["ann.lee@example.com", "Lee Ann"];
+        const same = (a: string, b: string) => a === b || (ann.includes(a) && ann.includes(b));
+        const both = "Alice Example,Bob Example";
+        const room = (...names: string[]) => ({ room: names, remote: [] });
+        const remote = (...names: string[]) => ({ room: [], remote: names.map((name) => ({ name })) });
+
+        expect(roomSeatNames(room(...ann, "Bob Example"), same)).toEqual(["ann.lee@example.com", "Bob Example"]);
+        expect(roomSeatNames(room(...ann, "Bob Example"))).toEqual([...ann, "Bob Example"]);
+        expect(roomSeatNames(room(both, "Alice Example", "Bob Example"), same)).toEqual([
+            "Alice Example",
+            "Bob Example",
+        ]);
+        expect(roomSeatNames(room(both, "Alice Example"), same)).toEqual([both, "Alice Example"]);
+        expect(remoteSeatNames(remote(...ann, "Lee Ann"))).toEqual(ann);
+        expect(remoteSeatNames(remote(...ann, "Lee Ann"), same)).toEqual(["ann.lee@example.com"]);
+        expect(remoteSeatNames(remote(both, "Alice Example", "Bob Example"), same)).toEqual([
+            "Alice Example",
+            "Bob Example",
+        ]);
+    });
+
     test("a person in the room whose second name is on the call sits on the call only for the rest of the time", () => {
         const seats = renameSeats(
             {
@@ -2309,6 +2348,31 @@ describe("one participant per person", () => {
         expect(live("user@example.com")).toBe("Jan Novák");
         expect(live("Jan Novák")).toBe("Jan Novák");
     });
+});
+
+test("a sample from before a join finds its item by the old number, also where the two numberings overlap", () => {
+    // The earlier recording had i1 and i4, the later one i1 to i3, so the join gave i1 the number i4 and i4 the number i5.
+    const record = {
+        id: "first",
+        join: {
+            version: 1 as const,
+            at: "2026-11-02T18:00:00.000Z",
+            backup: "/nowhere",
+            parts: [
+                { record: "first", offsetMs: 0, itemIds: { i1: "i4", i4: "i5" } },
+                { record: "second", offsetMs: 60_000 },
+            ],
+        } as unknown as MeetingJoin,
+    };
+    const before = { meeting: "first", confirmedAt: "2026-11-02T16:00:00.000Z" };
+    expect(sampleItemIn(record, before, "i1")).toEqual({ item: "i4", moved: true });
+    expect(sampleItemIn(record, before, "i4")).toEqual({ item: "i5", moved: true });
+    // An id that the joined record itself uses stays, when the caller says so or when the decision came after the join.
+    expect(sampleItemIn(record, before, "i4", "current")).toEqual({ item: "i4", moved: false });
+    const after = { ...before, confirmedAt: "2026-11-02T19:00:00.000Z" };
+    expect(sampleItemIn(record, after, "i4")).toEqual({ item: "i4", moved: false });
+    // The absorbed recording kept its numbers and lost its id.
+    expect(sampleItemIn(record, { ...before, meeting: "second" }, "i2")).toEqual({ item: "i2", moved: true });
 });
 
 test("channelCut cuts a line where the recorder's channels and the sound both change", () => {

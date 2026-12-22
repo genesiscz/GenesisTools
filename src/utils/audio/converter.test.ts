@@ -31,6 +31,57 @@ test("a whole track has no limit on its time, and a decoder that gives no more s
     }
 });
 
+test("each chunk gives a decoder its whole stall time again", async () => {
+    const stallMs = 100;
+    let now = 0;
+    const timer = { due: Number.POSITIVE_INFINITY, fire: () => {}, refresh: () => {} };
+    timer.refresh = () => {
+        timer.due = now + stallMs;
+    };
+    let killed = false;
+    const sample = Buffer.from("0000803e", "hex");
+    // Four chunks, 60 ms apart: the last one comes well after the first deadline.
+    async function* chunks() {
+        for (let i = 0; i < 4; i++) {
+            now += 60;
+            if (now >= timer.due) {
+                timer.fire();
+            }
+
+            yield sample;
+        }
+    }
+    const child = {
+        stdout: chunks(),
+        stderr: new Response("").body,
+        exited: Promise.resolve(0),
+        kill: () => {
+            killed = true;
+        },
+    };
+    const spawn = spyOn(Bun, "spawn").mockReturnValue(child as unknown as ReturnType<typeof Bun.spawn>);
+    const realSetTimeout = globalThis.setTimeout;
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(((fire: () => void, ms?: number) => {
+        if (ms !== stallMs) {
+            return realSetTimeout(fire, ms);
+        }
+
+        timer.fire = fire;
+        timer.refresh();
+        return timer;
+    }) as unknown as typeof setTimeout);
+
+    try {
+        const samples = await toFloat32AudioTrack("fixture.wav", { channel: 0, maxSec: 7200, stallMs });
+        expect([...samples]).toEqual([0.25, 0.25, 0.25, 0.25]);
+        expect(now).toBe(240);
+        expect(killed).toBe(false);
+    } finally {
+        clock.mockRestore();
+        spawn.mockRestore();
+    }
+});
+
 describe("audio converter", () => {
     test("parses a generated WAV buffer correctly", async () => {
         // Generate a synthetic 16kHz mono 16-bit WAV (1 second of silence)

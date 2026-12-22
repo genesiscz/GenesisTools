@@ -16,6 +16,7 @@ import {
 import type {
     ActivityRow,
     CallLogEvent,
+    CallRange,
     CallRow,
     ConversationRow,
     ConversationType,
@@ -429,10 +430,13 @@ export class TeamsCache {
         });
     }
 
-    callIdsForThread(threadId: string): string[] {
+    callIdsForThread(threadId: string, range?: CallRange): string[] {
         const rows = this.db
-            .query(`SELECT DISTINCT call_id FROM call_log_events WHERE kind = 'thread-link' AND subject = ?`)
-            .all(threadId) as Array<{ call_id: string }>;
+            .query(
+                `SELECT DISTINCT call_id FROM call_log_events
+                 WHERE kind = 'thread-link' AND subject = ? AND at BETWEEN ? AND ?`
+            )
+            .all(threadId, range?.fromMs ?? 0, range?.toMs ?? Number.MAX_SAFE_INTEGER) as Array<{ call_id: string }>;
 
         return rows.map((row) => row.call_id);
     }
@@ -467,7 +471,7 @@ export class TeamsCache {
     }
 
     /** The meeting chats with a trace of a call (a call message or a web-log thread link) between two times. */
-    meetingChatsWithCall(range: { fromMs: number; toMs: number }): string[] {
+    meetingChatsWithCall(range: CallRange): string[] {
         return this.db
             .query<{ id: string }, [number, number, number, number]>(`
             SELECT id FROM conversations WHERE type = 'meeting' AND id IN (
@@ -568,12 +572,14 @@ export class TeamsCache {
     listMessages(conversationId: string, opts: ListMessagesOptions = {}): MessageRow[] {
         const fromMs = opts.from?.getTime() ?? 0;
         const toMs = opts.to?.getTime() ?? Number.MAX_SAFE_INTEGER;
+        const messageType = opts.messageType ?? null;
         const rows = this.db
             .query(
                 `SELECT * FROM messages WHERE conversation_id = ? AND original_arrival_time >= ? AND original_arrival_time <= ?
+                 AND (? IS NULL OR message_type = ?)
                  ORDER BY original_arrival_time ASC, sequence_id ASC`
             )
-            .all(conversationId, fromMs, toMs) as Array<Record<string, unknown>>;
+            .all(conversationId, fromMs, toMs, messageType, messageType) as Array<Record<string, unknown>>;
         const mapped = rows.map(mapMessageRow);
 
         if (opts.includeSystem === false) {

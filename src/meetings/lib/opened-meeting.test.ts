@@ -859,12 +859,80 @@ test("a Teams cache older than the call is synced once, and the retry finds the 
         expect(await opened.presence("teams")).toEqual([{ name: "Bob Example", fromSec: 0, toSec: 600 }]);
         expect(exec.mock.calls.map(([args]) => args.slice(0, 2).join(" "))).toEqual([
             "ms-teams meetings",
+            "ms-teams meetings",
             "ms-teams sync",
             "ms-teams meetings",
         ]);
     } finally {
         exec.mockRestore();
     }
+});
+
+describe("w_kq5d83cz: a Teams recording whose title names no chat", () => {
+    const start = "2026-11-02T15:00:05.000Z";
+    const call = {
+        meeting: { title: "Kite Review", startedAt: "2026-11-02T15:02:05.000Z", endedAt: "2026-11-02T15:12:05.000Z" },
+        attendance: [{ name: "Bob Example", joinedAt: "2026-11-02T15:02:05.000Z", leftAt: "2026-11-02T15:12:05.000Z" }],
+    };
+    const choice = (title: string) => ({
+        id: `chat-${title}`,
+        title,
+        lastCallAt: start,
+        participantCount: 3,
+        command: `tools ms-teams meetings attendance --id chat-${title}`,
+    });
+    /** Runs the lookup against a cache that never knows the title; `byTime` answers `--at`, by the syncs so far. */
+    async function lookUp(byTime: (syncs: number) => unknown, selection?: { id: string }) {
+        const cli = await import("@genesiscz/utils/cli");
+        const { teamsPlatform } = await import("./platforms/teams");
+        let syncs = 0;
+        const none = { status: "none", candidates: [] };
+        const exec = spyOn(cli, "execTool").mockImplementation(async (args) => {
+            const synced = args.includes("sync");
+            syncs += synced ? 1 : 0;
+            const answer = synced ? [] : args.includes("--at") ? (byTime(syncs) ?? none) : none;
+            const success = Array.isArray(answer);
+            return { success, exitCode: success ? 0 : 1, stderr: "", stdout: SafeJSON.stringify(answer) };
+        });
+
+        try {
+            const found = await teamsPlatform
+                .attendance({ title: "Untitled 3", start }, selection)
+                .catch((error: Error) => error.message);
+            return { found, calls: exec.mock.calls.map(([args]) => args.slice(1).join(" ")) };
+        } finally {
+            exec.mockRestore();
+        }
+    }
+    const title = "meetings attendance Untitled 3 --json";
+    const time = `meetings attendance --at ${start} --json`;
+
+    test("gets the one call that started at its time, before any sync, and the note says how", async () => {
+        const { found, calls } = await lookUp(() => [call]);
+        expect(found).toMatchObject({
+            presence: [{ name: "Bob Example", fromSec: 120, toSec: 720 }],
+            note: expect.stringContaining("found by the start time of the call"),
+        });
+        expect(calls).toEqual([title, time]);
+    });
+
+    test("asks by time again after the one sync", async () => {
+        const { found, calls } = await lookUp((syncs) => (syncs ? [call] : undefined));
+        expect(found).toMatchObject({ note: expect.stringContaining("after one tools ms-teams sync") });
+        expect(calls).toEqual([title, time, "sync", title, time]);
+    });
+
+    test("offers several calls as a choice, and a chosen chat id never falls back to the time", async () => {
+        const several = await lookUp(() => ({ status: "ambiguous", candidates: [choice("One"), choice("Two")] }));
+        expect(several.found).toContain("--id chat-Two");
+        expect(several.calls).toEqual([title, time]);
+        const chosen = await lookUp(() => [call], { id: "chat-x" });
+        expect(chosen.calls).toEqual([
+            "meetings attendance --id chat-x --json",
+            "sync",
+            "meetings attendance --id chat-x --json",
+        ]);
+    });
 });
 
 test("the Teams no-match hint names the chat id flag of attendance and of suggest", async () => {

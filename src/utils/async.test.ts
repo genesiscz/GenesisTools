@@ -4,9 +4,11 @@ import {
     concurrentMap,
     debounce,
     KeyedRerun,
+    LaneWaitTimeoutError,
     mapPool,
     rateLimitAwareDelay,
     retry,
+    SerialLane,
     throttle,
     withTimeout,
 } from "./async";
@@ -208,6 +210,45 @@ describe("debounce", () => {
         debounced("a", "b");
         jest.advanceTimersByTime(100);
         expect(received).toEqual(["a", "b"]);
+    });
+});
+
+describe("SerialLane", () => {
+    test("a caller whose turn does not come in time leaves, and nothing starts beside the work that still runs", async () => {
+        const lane = new SerialLane();
+        const first = Promise.withResolvers<string>();
+        const started: string[] = [];
+        const work = (name: string) => async () => {
+            started.push(name);
+            return name;
+        };
+        const running = lane.run(() => first.promise);
+        const late = lane.run(work("late"), { timeoutMs: 1 });
+        const next = lane.run(work("next"));
+
+        await expect(late).rejects.toBeInstanceOf(LaneWaitTimeoutError);
+        expect(await lane.idle({ timeoutMs: 1 })).toBe(false);
+        expect(started).toEqual([]);
+        expect(lane.busy).toBe(true);
+
+        first.resolve("first");
+        expect(await running).toBe("first");
+        expect(await next).toBe("next");
+        expect(await lane.run(work("in time"), { timeoutMs: 1000 })).toBe("in time");
+        expect(await lane.idle({ timeoutMs: 1000 })).toBe(true);
+        expect(started).toEqual(["next", "in time"]);
+        expect(lane.busy).toBe(false);
+    });
+
+    test("a failure reaches its own caller only", async () => {
+        const lane = new SerialLane();
+        const failing = lane.run(async () => {
+            throw new Error("first");
+        });
+        const next = lane.run(async () => "next");
+        await expect(failing).rejects.toThrow("first");
+        expect(await next).toBe("next");
+        expect(await lane.idle()).toBe(true);
     });
 });
 

@@ -49,18 +49,54 @@ export interface GivenNameFacts {
     readonly spoken: readonly string[];
 }
 
+/** Given names of the table that are also common surnames outside Czech and Slovak ("Jessica Martin"). Folded. */
+const SURNAMES_TOO = new Set(
+    "adam alex alexander daniel david dominik emil filip gustav ivan marcel marian martin michael oliver peter richard robert robin roman rudolf samuel simon tom viktor".split(
+        " "
+    )
+);
+
 /**
- * The given name inside a full name, in either order ("Bob Example", "Example Bob (QT)", "bob.example@example.com").
- * The first word stands in when the table holds none of them. A surname can be a given name as well, so of two hits
- * the one in the first place wins.
+ * A word that reads as a Czech or Slovak surname: a letter that only these languages use here, or an ending such as
+ * "-ák" or "-ský". Accents that French or Spanish given names have as well ("José") say nothing alone, and neither do
+ * endings that English given names share ("Derek", "Becky").
  */
-export function givenNameOf(fullName: string): GivenNameFacts | undefined {
-    const words = fullName
+const CZECH_SURNAME = /[čďěľňřŕšťůýž]|(?:\p{L}{2}[aá]k|ík|sk[yaá]|[áéíóú]\p{L}*e[ck])$/iu;
+/** Common Czech surnames that carry no such sign. */
+const PLAIN_SURNAMES = new Set("beran holub kadlec kraus musil straka svoboda urban".split(" "));
+/** The department code of a company directory, which writes the surname first: "Example Bob (QT)", not "(Guest)". */
+const DIRECTORY_CODE = /\([\p{Lu}\d]{2,5}\)/u;
+
+/** The words of a full name, without an email's domain and without a bracketed department code. */
+function nameWordsOf(fullName: string): string[] {
+    return fullName
         .replace(/@.*$/u, "")
         .replace(/\([^)]*\)/gu, " ")
         .split(/[\s._]+/u)
         .filter((word) => /\p{L}{2,}/u.test(word));
-    const given = words.find((word) => TABLE.has(foldWord(word))) ?? words[0];
+}
+
+/**
+ * The given name inside a full name, in either order ("Bob Example", "Example Bob (QT)", "bob.example@example.com").
+ * The first word stands in when the table holds none of them. A surname can be a given name as well, so of two hits
+ * the one in the first place wins.
+ *
+ * One hit in a later place is a given name after its surname ("Novák Jan") or a surname after a given name that the
+ * table does not hold ("Jessica Martin"). For a name that is a common surname abroad, the surname-first order needs a
+ * sign: a first word that reads as a Czech surname, a comma after it, or a department code in brackets. Without one
+ * the first word is the given name, and its gender is unknown rather than wrong.
+ */
+export function givenNameOf(fullName: string): GivenNameFacts | undefined {
+    const words = nameWordsOf(fullName);
+    const first = words[0];
+    const hit = words.find((word) => TABLE.has(foldWord(word)));
+    const surnameFirst =
+        first !== undefined &&
+        (first.endsWith(",") ||
+            CZECH_SURNAME.test(first) ||
+            PLAIN_SURNAMES.has(foldWord(first)) ||
+            DIRECTORY_CODE.test(fullName));
+    const given = hit && (hit === first || surnameFirst || !SURNAMES_TOO.has(foldWord(hit))) ? hit : first;
     if (!given) {
         return undefined;
     }
@@ -81,7 +117,10 @@ export function nameGender(fullName: string): NameGender {
         return gender;
     }
 
-    return /(?:ová|ova|ská|cká)(?![\p{L}])/iu.test(fullName) ? "female" : "unknown";
+    // Without its accent "-ova" also ends short surnames of men ("Sova"), so it needs a longer word before it.
+    return /(?<!\p{L})(?:\p{L}+(?:ová|ská|cká)|\p{L}{3,}ova)(?!\p{L})/iu.test(nameWordsOf(fullName).join(" "))
+        ? "female"
+        : "unknown";
 }
 
 const SOFT = /[cčďjňřšťž]$/u;

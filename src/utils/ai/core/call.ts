@@ -115,7 +115,10 @@ export interface CallLLMStructuredResult<T> {
     /** `JSON.stringify(object, null, 2)` — convenient for activity-feed prompt logs. */
     content: string;
     usage?: LanguageModelUsage;
-    /** What the usage row booked for this call: the provider's charge or the catalog's list price. Absent: unknown. */
+    /**
+     * What the usage rows booked for this call: the provider's charge or the catalog's list price. A stream that gave
+     * no object and the call that replaced it are both in it. Absent: unknown.
+     */
     costUsd?: number;
 }
 
@@ -567,18 +570,24 @@ async function runStructured<S extends z.ZodType>(
         ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     };
 
+    // Every answer the provider gave is booked, also one that did not fit the schema: its tokens were spent too.
+    const booked: Array<UsageEvent | undefined> = [];
+    const book: BookUsage = async (usage, providerMetadata) => {
+        const costUsd = upstreamCostUsd(providerMetadata);
+        booked.push(await logUsage({ target, usage, ...(costUsd === undefined ? {} : { costUsd }) }));
+    };
+    const streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial, book }) : null;
+
+    if (streamed) {
+        return { ...streamed, ...bookedCost(booked) };
+    }
+
     try {
-        const streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial }) : null;
-
-        if (streamed) {
-            return { ...streamed, ...bookedCost(await logUsage({ target, usage: streamed.usage })) };
-        }
-
         const result = await generateObject({
             model: target.model,
             ...callArgs,
         });
-        const booked = await logUsage({ target, usage: result.usage });
+        await book(result.usage, result.providerMetadata);
 
         return {
             object: result.object as z.output<S>,
@@ -587,17 +596,32 @@ async function runStructured<S extends z.ZodType>(
             ...bookedCost(booked),
         };
     } catch (error) {
-        // The provider answered, and the answer did not fit the schema: those tokens were spent too.
+        // The SDK's error carries the tokens and no provider metadata, so this row takes the catalog's price.
         if (NoObjectGeneratedError.isInstance(error)) {
-            await logUsage({ target, usage: error.usage });
+            await book(error.usage, undefined);
         }
 
         throw error;
     }
 }
 
-function bookedCost(event: UsageEvent | undefined): { costUsd?: number } {
-    return event?.costUsd === undefined ? {} : { costUsd: event.costUsd };
+type BookUsage = (
+    usage: LanguageModelUsage | undefined,
+    providerMetadata: SharedV4ProviderMetadata | undefined
+) => Promise<void>;
+
+/** What all the rows of one call cost together, or nothing when the cost of one of them is unknown. */
+function bookedCost(events: ReadonlyArray<UsageEvent | undefined>): { costUsd?: number } {
+    let costUsd = 0;
+    for (const event of events) {
+        if (event?.costUsd === undefined) {
+            return {};
+        }
+
+        costUsd += event.costUsd;
+    }
+
+    return { costUsd };
 }
 
 interface TryStreamObjectOpts<S extends z.ZodType> {
@@ -612,20 +636,23 @@ interface TryStreamObjectOpts<S extends z.ZodType> {
         abortSignal?: AbortSignal;
     };
     onPartial: (partial: unknown) => void;
+    book: BookUsage;
 }
 
 /**
  * Streams a structured call via `streamObject`. Returns `null` (for a silent
  * `generateObject` fallback) when the stream fails before the first chunk;
  * errors after the first chunk propagate like a failed `generateObject` call.
+ * It books its own answer, because only the stream knows what the provider charged for it.
  */
 async function tryStreamObject<S extends z.ZodType>(
     opts: TryStreamObjectOpts<S>
 ): Promise<CallLLMStructuredResult<z.output<S>> | null> {
     let sawChunk = false;
+    let result: ReturnType<typeof streamObject> | undefined;
 
     try {
-        const result = streamObject({
+        result = streamObject({
             model: opts.model,
             ...opts.callArgs,
         });
@@ -636,13 +663,20 @@ async function tryStreamObject<S extends z.ZodType>(
         }
 
         const object = (await result.object) as z.output<S>;
+        const usage = await result.usage;
+        await opts.book(usage, await result.providerMetadata);
 
         return {
             object,
             content: SafeJSON.stringify(object, null, 2),
-            usage: await result.usage,
+            usage,
         };
     } catch (error) {
+        // The stream ended and its text was no object. The SDK settles the metadata before it reports that.
+        if (NoObjectGeneratedError.isInstance(error)) {
+            await opts.book(error.usage, await result?.providerMetadata);
+        }
+
         if (!sawChunk) {
             logger.debug({ err: error }, "streamObject failed before first chunk — falling back to generateObject");
             return null;

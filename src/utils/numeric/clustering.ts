@@ -30,11 +30,18 @@ export interface KMeansResult {
 
 /** Lloyd's k-means with k-means++ starts. Repeatable: the same input gives the same labels. */
 export function kMeans(input: KMeansInput): KMeansResult {
-    const { points, count, dimension } = input;
-    const clusters = Math.min(input.clusters, count);
-    if (count === 0 || clusters < 1 || points.length !== count * dimension) {
-        throw new RangeError("k-means needs at least one point and one cluster");
+    const { points, count, dimension, restarts = 10, iterations = 100 } = input;
+    for (const [name, value] of Object.entries({ count, dimension, clusters: input.clusters, restarts, iterations })) {
+        if (!Number.isSafeInteger(value) || value < 1) {
+            throw new RangeError(`k-means needs a whole number of at least 1 for ${name}, got ${value}`);
+        }
     }
+
+    if (points.length !== count * dimension) {
+        throw new RangeError("k-means needs count * dimension values");
+    }
+
+    const clusters = Math.min(input.clusters, count);
 
     const random = seeded(input.seed ?? 1);
     const distance = (point: number, centres: Float64Array, centre: number) => {
@@ -47,7 +54,7 @@ export function kMeans(input: KMeansInput): KMeansResult {
         return sum;
     };
     let best: KMeansResult | undefined;
-    for (let attempt = 0; attempt < (input.restarts ?? 10); attempt++) {
+    for (let attempt = 0; attempt < restarts; attempt++) {
         const centres = new Float64Array(clusters * dimension);
         const nearest = new Float64Array(count).fill(Number.POSITIVE_INFINITY);
         let chosen = Math.floor(random() * count);
@@ -71,10 +78,8 @@ export function kMeans(input: KMeansInput): KMeansResult {
         }
 
         const labels = new Int32Array(count).fill(-1);
-        let inertia = 0;
-        for (let round = 0; round < (input.iterations ?? 100); round++) {
+        for (let round = 0; round < iterations; round++) {
             let moved = false;
-            inertia = 0;
             for (let p = 0; p < count; p++) {
                 let label = 0;
                 let least = Number.POSITIVE_INFINITY;
@@ -86,7 +91,6 @@ export function kMeans(input: KMeansInput): KMeansResult {
                     }
                 }
 
-                inertia += least;
                 if (labels[p] !== label) {
                     labels[p] = label;
                     moved = true;
@@ -115,6 +119,12 @@ export function kMeans(input: KMeansInput): KMeansResult {
                     }
                 }
             }
+        }
+
+        // Measured on the final centres: the last round may have moved them after it gave the labels.
+        let inertia = 0;
+        for (let p = 0; p < count; p++) {
+            inertia += distance(p, centres, labels[p]!);
         }
 
         if (!best || inertia < best.inertia) {

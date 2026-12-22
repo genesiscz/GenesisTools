@@ -273,10 +273,13 @@ default or adding a Python fallback is outside this comparison.
 
 To inspect a selected backend and sampler together, supply a verified `pcm`, local `models` and a
 sampling input with independent masks on that same physical clock. The detector replaces the old
-turns. Omit any previous `targetGroup`. This example uses only private engine APIs.
+turns. Omit any previous `targetGroup`. This example uses only private engine APIs. The `recording` backend reads
+the turns from `pcm` with the two local ONNX files of `models` (`segmentation` and `embedding`), so `lines` stays
+empty. The `captured` backend reads no sound: it replays the anonymous turns that you pass in `lines`, and it fails
+without them.
 
 ```ts
-const detector = substitute(modes.automatic, { operation: "diarize", adapter: "captured" });
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "recording" });
 const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
 const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
 const selection = engine.sampler.select(route.bind(input));

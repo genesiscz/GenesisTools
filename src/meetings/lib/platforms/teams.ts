@@ -174,19 +174,38 @@ export const teamsPlatform: MeetingPlatform = {
 
     async attendance(target, selection) {
         // Another tool, with its own data and its own privacy identity, so it runs as its own process.
-        const args = selection ? ["--id", selection.id] : [target.title];
-        const read = async () => {
+        const read = async (args: string[]) => {
             const result = await readTeams(["ms-teams", "meetings", "attendance", ...args, "--json"]);
             log.debug({ title: target.title, exitCode: result.exitCode }, "ms-teams attendance");
 
             return {
+                args,
                 result,
                 attendance: result.success
                     ? teamsAttendanceFromJson(result.stdout, target, toolCommand("ms-teams"))
                     : null,
             };
         };
-        let { result, attendance } = await read();
+        const find = async () => {
+            const named = await read(selection ? ["--id", selection.id] : [target.title]);
+
+            if (selection || !teamsCacheLacksCall(named.result, named.attendance)) {
+                return named;
+            }
+
+            // A recording is often titled after nothing: the one call that started when it did is its call.
+            const timed = await read(["--at", target.start]);
+
+            if (timed.attendance) {
+                const note = `${timed.attendance.note}, found by the start time of the call, not by the title`;
+                return { ...timed, attendance: { ...timed.attendance, note } };
+            }
+
+            // Several calls at that time are a choice for the user; no call leaves the answer of the title.
+            const several = attendanceCandidatesSchema.safeParse(parseJSON(timed.result.stdout)).data;
+            return several?.status === "ambiguous" ? timed : named;
+        };
+        let { args, result, attendance } = await find();
         let synced = "";
 
         // The Teams cache is as old as its last sync: a call that ended minutes ago has no chat in it yet, or its
@@ -199,7 +218,7 @@ export const teamsPlatform: MeetingPlatform = {
                 : `${toolCommand("ms-teams", "sync")} failed (exit ${sync.exitCode}), so the Teams cache may be older than the call`;
 
             if (sync.success) {
-                ({ result, attendance } = await read());
+                ({ args, result, attendance } = await find());
             }
         }
 

@@ -385,6 +385,33 @@ test("a confirmation withdrawn after a rename to another name key removes the re
     expect(persisted().samples).toEqual([]);
 });
 
+test("a line named by ear and a whole voice give no name, and never hide the answer about the same line", async () => {
+    const { insertVoiceSample, predictionPrints, readVoiceLibrary, sourceForVoicePrint } = await library();
+    const save = (print: VoicePrint, origin: ConfirmedSampleInput["origin"]) =>
+        insertVoiceSample({
+            project: "one",
+            owner: first,
+            print,
+            model,
+            source: sourceForVoicePrint(print),
+            origin,
+            acquiredBy: "manual",
+        });
+    save(print(2), "answer");
+    save(print(30), "enrol");
+    save(print(60), "assign");
+    const view = readVoiceLibrary();
+    const [answer] = view.library.samples;
+    view.library.samples.unshift({ ...answer!, id: "vs_by-ear", origin: "assign" });
+    view.library.samples.push({ ...answer!, ...print(90), id: "vs_voice", origin: "voice" });
+    const origins = (tier?: "strict" | "guess") =>
+        predictionPrints({ project: "one", scope: "project", view, tier }).samples.map((sample) => sample.origin);
+
+    expect(origins()).toEqual(["answer", "enrol"]);
+    expect(origins("guess")).toContain("assign");
+    expect(predictionPrints({ project: "one", scope: "project" }).samples).toHaveLength(2);
+});
+
 test("checked insertion reuses its persisted receipt and prediction holds out only related speech", async () => {
     const { insertVoiceSample, predictionPrints, sourceForVoicePrint, voicesIn, readVoiceLibrary } = await library();
     const p = print(2),

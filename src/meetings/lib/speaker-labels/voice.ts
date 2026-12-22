@@ -447,10 +447,13 @@ export function meetingPredictionVoices(options: {
     people: readonly string[];
     scope: MeetingsConfig["global"]["speakerLabels"]["voice"]["sampleScope"];
     view?: VoiceLibrarySnapshot;
+    /** See `predictionPrints`: without it no sample that may only support a guess names anybody. */
+    tier?: Parameters<typeof predictionPrints>[0]["tier"];
 }) {
     const view = options.view ?? readVoiceLibrary();
     const owners = options.people.map((name) => meetingVoiceOwner(options.record, name));
-    const prints = predictionPrints({ project: options.project, scope: options.scope, owners, view });
+    const { project, scope, tier } = options;
+    const prints = predictionPrints({ project, scope, owners, view, tier });
     const directory = groupedOwners(view);
     // A roster address and a seat name of one person are one voice owner, so they are one person of the pass.
     const canonical = oneNamePerVoiceOwner(options.record, options.people, directory);
