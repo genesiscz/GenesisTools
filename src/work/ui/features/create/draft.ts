@@ -85,7 +85,7 @@ export function isSeverity(value: unknown): value is Severity {
 export interface LastUsed {
     v: 1;
     project?: string;
-    projects: Record<string, { type?: ItemType; parent?: string; tags?: string[]; for?: string }>;
+    projects: Record<string, { type?: ItemType; parent?: string; for?: string }>;
 }
 
 export const LAST_USED_KEY = "gt-work-create-last";
@@ -117,9 +117,6 @@ export function parseLastUsed(raw: string | null): LastUsed {
                 projects[name] = {
                     type: isItemType(record.type) ? record.type : undefined,
                     parent: typeof record.parent === "string" ? record.parent : undefined,
-                    tags: Array.isArray(record.tags)
-                        ? record.tags.filter((tag): tag is string => typeof tag === "string")
-                        : undefined,
                     for: typeof record.for === "string" ? record.for : undefined,
                 };
             }
@@ -133,7 +130,7 @@ export function parseLastUsed(raw: string | null): LastUsed {
     }
 }
 
-/** The new record after a create: the project, its type, its parent and its tags become the next defaults. */
+/** The new record after a create: the project, its type, its parent and its person become the next defaults. */
 export function rememberCreate(last: LastUsed, draft: CreateDraft, parent: string | undefined): LastUsed {
     return {
         v: 1,
@@ -143,7 +140,6 @@ export function rememberCreate(last: LastUsed, draft: CreateDraft, parent: strin
             [draft.project]: {
                 type: draft.type,
                 parent,
-                tags: draft.tags.length > 0 ? draft.tags : undefined,
                 for: draft.for,
             },
         },
