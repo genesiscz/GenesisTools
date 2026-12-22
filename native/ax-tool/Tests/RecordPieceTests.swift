@@ -1,0 +1,88 @@
+import CoreMedia
+import CoreVideo
+import ScreenCaptureKit
+import XCTest
+@testable import ax_tool
+
+/// An `--until-stop` piece and the pieces of the recorder around it, fed with made buffers: no stream, no capture.
+@available(macOS 14.0, *)
+final class RecordPieceTests: XCTestCase {
+    private func directory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("record-piece-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func recorder(out: URL) -> NativeRecorder {
+        let selection = CaptureSelectionOptions(windowIDs: [], apps: [], canvas: "desktop", outputSize: nil,
+                                                outputScale: nil, transparent: false, codec: "h264",
+                                                movieQuality: .standard, indicator: false, excludedWindowIDs: [])
+        let options = RecordOptions(
+            selection: selection, mode: "screen", screenIndex: nil, app: nil, windowTitle: nil, windowIndex: nil,
+            windowID: nil, region: nil, duration: 3, activeFps: 1, idleFps: 1, threshold: 2.5, videoOut: nil,
+            outDir: out.path, maxFrames: 10, displayID: nil, followFocus: false, maxLongSide: nil, quietMs: nil,
+            heartbeatSec: 1, maxMb: nil, controlStdin: false, untilStop: true, keepOverlays: false,
+            frameSource: .stream, audioSources: [], micDevice: nil, audioSidecar: false, systemAudioScope: .all,
+            startWarnings: [])
+        return NativeRecorder(options: options, configuration: SCStreamConfiguration())
+    }
+
+    private func buffer() throws -> CVPixelBuffer {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &made)
+        let buffer = try XCTUnwrap(made)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer), 0x80, CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
+    func testTheCarriedFrameOfARotateDoesNotMakeDroppedFramesNegative() throws {
+        let recorder = recorder(out: try directory())
+        let frame = try buffer()
+        recorder.frameQueue.sync { recorder.consume(frame, timestamp: CMClockGetTime(CMClockGetHostTimeClock())) }
+        _ = recorder.rotate(to: try directory().path, warnings: [])
+        let tally = recorder.tally
+        XCTAssertEqual(tally.kept.count, 1)
+        XCTAssertEqual(tally.captured, 0)
+        XCTAssertEqual(tally.droppedFrames, 0)
+    }
+
+    func testAnAudioReceiverMadeWhilePausedStartsPaused() throws {
+        let recorder = recorder(out: try directory())
+        XCTAssertFalse(recorder.newAudio().isPaused)
+        recorder.setPaused(true)
+        XCTAssertTrue(recorder.newAudio().isPaused)
+    }
+
+    func testARotateRefusesTheOpenFolderItsAliasAndAFolderWithARecording() throws {
+        let root = try directory()
+        let open = root.appendingPathComponent("open")
+        let used = root.appendingPathComponent("used")
+        let empty = root.appendingPathComponent("empty")
+        for folder in [open, used, empty] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: used.appendingPathComponent("keep-0001.png"))
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: open)
+
+        for target in [open.path, open.path + "/", alias.path] {
+            XCTAssertNotNil(rotateTargetProblem(target, open: open.path), target)
+        }
+        XCTAssertNotNil(rotateTargetProblem(used.path, open: open.path))
+        XCTAssertNil(rotateTargetProblem(empty.path, open: open.path))
+        XCTAssertNil(rotateTargetProblem(root.appendingPathComponent("new").path, open: open.path))
+    }
+
+    func testAScreenshotThatFailsAfterItsFeedStoppedDoesNotEndTheRecording() async throws {
+        let recorder = recorder(out: try directory())
+        let feed = ScreenshotFeed(filter: SCContentFilter(), configuration: SCStreamConfiguration(),
+                                  recorder: recorder) { _ in }
+        try await feed.stopCapture()
+        for _ in 0..<ScreenshotFeed.failuresToEnd {
+            feed.failed(NSError(domain: "test", code: 1))
+        }
+        XCTAssertFalse(recorder.streamHasFailed)
+    }
+}

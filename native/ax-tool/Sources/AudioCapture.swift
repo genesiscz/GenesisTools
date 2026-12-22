@@ -670,6 +670,8 @@ final class NativeAudio: NSObject, SCStreamOutput {
         queue.async { [self] in paused = value }
     }
 
+    var isPaused: Bool { queue.sync { paused } }
+
     var mutedState: [String: Bool] {
         queue.sync { Dictionary(uniqueKeysWithValues: tracks.map { ($0.key.rawValue, $0.value.muted) }) }
     }
