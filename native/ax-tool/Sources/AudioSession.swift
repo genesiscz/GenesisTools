@@ -660,7 +660,7 @@ func cmdAudioRecord() {
             inputs.stop()
             streamReason = failures.first ?? "the tap opened no source"
             CaptureEvents.emit(["event": "warning",
-                                "message": "the system sound tap did not start (\(streamReason ?? "")); the display stream records the sound"])
+                                "message": "the \(asked.contains(.system) ? "system sound tap" : "microphone") did not start (\(streamReason ?? "")); the display stream records the sound"])
         }
         configuration.width = 2
         configuration.height = 2
