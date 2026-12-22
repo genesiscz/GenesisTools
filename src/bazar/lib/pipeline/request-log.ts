@@ -14,6 +14,7 @@ import {
     loadRmConfig,
     moveToTrash,
     planRemoval,
+    retentionMayMove,
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -450,20 +451,21 @@ export function requestLogCutoff(input: { now: Date; keepDays: number }): string
     return new Date(Math.floor(lastExpiredStart / DAY_MS) * DAY_MS + DAY_MS).toISOString();
 }
 
-/** Moves paths to the trash through the `tools rm` rules; a path the rules do not allow outright stays. */
+/** Moves paths to the trash through the `tools rm` rules; a path that a rule keeps for a reason stays. */
 export type TrashPaths = (paths: readonly string[]) => void;
 
-const trashWithRm: TrashPaths = (paths) => {
+export const trashWithRm: TrashPaths = (paths) => {
     const config = loadRmConfig();
     const caller = rmCallerFromRuntime();
     const ctx = defaultRuleContext(config, caller, process.cwd());
     const plan = planRemoval(paths, ctx);
-    const allowed = plan.filter((item) => item.verdict.kind === "allow");
+    // `requestLog.keepDays` is the owner's answer: no rule names these folders, so without it every old day stayed.
+    const allowed = plan.filter(retentionMayMove);
 
     if (allowed.length < plan.length) {
         log.warn(
-            { kept: plan.filter((item) => item.verdict.kind !== "allow").map((item) => item.target.path) },
-            "request log folders the rm rules do not allow stay in place"
+            { kept: plan.filter((item) => !retentionMayMove(item)).map((item) => item.target.path) },
+            "request log folders that an rm rule keeps stay in place"
         );
     }
 
