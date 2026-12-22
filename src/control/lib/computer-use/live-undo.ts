@@ -1,0 +1,100 @@
+import type { Change, QueuePlan } from "./live-contract";
+import { Halt, Hands, type HandsDriver, type StepReceipt, switchedOn } from "./live-hands";
+import { findControl } from "./live-page";
+
+export interface UndoRow {
+    change: Change;
+    /** `back`: the old state is there again, checked. `kept`: nothing was sent, and `reason` says why. */
+    state: "back" | "kept";
+    reason?: string;
+}
+
+const plan: QueuePlan = {
+    goal: "Take back the last changes",
+    model: { kind: "session", model: "none", share_window: true },
+    pace: "queue",
+    allow_command: false,
+    max_actions: 50,
+    allow_points: false,
+    strict: true,
+    compose: true,
+    confirm: "ask",
+    takeover: "resume",
+    picture: "never",
+};
+
+/**
+ * Runs the changes of a drive backwards. A change goes back only while the window still shows what the drive left
+ * there: a value that somebody changed since then belongs to that person.
+ */
+export async function undoChanges(changes: Change[], driver: HandsDriver) {
+    const hands = new Hands(plan, { ...driver, satisfied: () => false });
+    const rows: UndoRow[] = [];
+    let error: string | undefined;
+    await hands.observe();
+
+    async function back(change: Change): Promise<Omit<UndoRow, "change">> {
+        if (change.kind === "other") {
+            return { state: "kept", reason: "This step has no safe opposite." };
+        }
+        const target = { name: change.name, nth: change.nth };
+        const look = async () => {
+            const found = findControl(await hands.observe(), target, (control) =>
+                change.kind === "text" ? control.editable : switchedOn(control) !== undefined
+            );
+            if (!("control" in found)) {
+                return { problem: found.problem };
+            }
+            return {
+                value: change.kind === "text" ? String(found.control.row.value ?? "") : switchedOn(found.control),
+            };
+        };
+        const now = await look();
+        if ("problem" in now) {
+            return { state: "kept", reason: now.problem };
+        }
+        if (now.value === change.before) {
+            return { state: "back", reason: "It was already back." };
+        }
+        if (change.kind === "text" && now.value !== change.after) {
+            return { state: "kept", reason: "The field was changed again after the drive." };
+        }
+
+        const receipt: StepReceipt = { effect: "none" };
+        hands.show();
+        await hands.run(
+            change.kind === "text" ? { op: "type", text: change.before, target } : { op: "click", target },
+            receipt
+        );
+        const after = await look();
+        return "value" in after && after.value === change.before
+            ? { state: "back" }
+            : { state: "kept", reason: "The control did not take the old state." };
+    }
+
+    for (const change of changes.toReversed()) {
+        try {
+            rows.push({ change, ...(await back(change)) });
+        } catch (problem) {
+            const reason = problem instanceof Error ? problem.message : "Undo failed";
+            rows.push({ change, state: "kept", reason });
+            if (!(problem instanceof Halt && problem.kind === "hold")) {
+                error = reason;
+                break;
+            }
+        }
+    }
+
+    // A run that broke off names every change it did not reach.
+    for (const change of changes.toReversed().slice(rows.length)) {
+        rows.push({ change, state: "kept", reason: "The undo stopped before this change." });
+    }
+
+    return {
+        ok: rows.every((row) => row.state === "back"),
+        ...(error ? { error } : {}),
+        rows,
+        state: hands.page.state,
+        metrics: driver.budget.snapshot(),
+    };
+}

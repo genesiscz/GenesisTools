@@ -45,8 +45,10 @@ import { type AxResult, runAxAsync } from "../runner";
 import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
 import { LiveSession } from "./live";
 import { LiveBridge, UNSTABLE_OBSERVATION } from "./live-bridge";
+import type { ConfirmAdapter } from "./live-confirm";
 import { liveOptions } from "./live-contract";
 import type { LiveDecisionAdapter } from "./live-decision";
+import type { PlannerFactory } from "./live-planner";
 import type { ChoiceProvider } from "./live-provider";
 import type { VisionFactory } from "./live-vision";
 import { NativeMenuSession } from "./menu";
@@ -111,6 +113,8 @@ export interface ComputerElement {
     focusKnown?: boolean;
     visible?: boolean;
     modal?: boolean;
+    /** A password field. Its value never leaves the native side. */
+    secure?: boolean;
     selected?: boolean;
     expanded?: boolean;
     actions: Array<{
@@ -130,6 +134,9 @@ export interface ComputerState {
     unreadableSubtrees?: number;
     app: string;
     revision: string;
+    /** What macOS calls the application. `app` is what the caller typed. */
+    appName?: string;
+    bundleId?: string;
     pid: number;
     window: Snapshot["window"];
     scope: string;
@@ -243,6 +250,7 @@ function projectRow({
         focusKnown: row.AXFocused !== undefined,
         visible: row.visible === false || row.drawn === false ? false : undefined,
         modal: row.visible !== false && (row.role === "AXSheet" || trueValue(row.AXModal)),
+        secure: row.AXSubrole === "AXSecureTextField" || undefined,
         selected: row.AXSelected === undefined ? undefined : trueValue(row.AXSelected),
         expanded: row.AXExpanded === undefined ? undefined : trueValue(row.AXExpanded),
         actions: (row.actions ?? []).map((raw) => ({ raw, name: normalizeAction(raw) })),
@@ -428,6 +436,8 @@ export class ComputerUse {
     private readonly liveSessions = new Map<string, LiveSession>();
     private readonly liveProvider?: ChoiceProvider;
     private readonly liveVision?: VisionFactory;
+    private readonly livePlanner?: PlannerFactory;
+    private readonly liveConfirm?: ConfirmAdapter;
     private readonly liveApple?: () => LiveDecisionAdapter;
     private readonly liveFactory?: (app: string) => LiveBridge;
     private readonly artifactDirectory?: string;
@@ -437,6 +447,10 @@ export class ComputerUse {
         return this.exclusive(async () => {
             const live = this.live(options.session);
             try {
+                if (options.undo) {
+                    const { state, ...report } = await live.undo(options.undo, signal);
+                    return { ...report, window: state.window, timings: live.timings };
+                }
                 const result = options.drive
                     ? await live.drive(options.drive, signal)
                     : options.predict
@@ -473,7 +487,9 @@ export class ComputerUse {
             this.evaluate,
             this.liveProvider,
             this.liveApple,
-            this.liveVision
+            this.liveVision,
+            this.livePlanner,
+            this.liveConfirm
         );
         this.liveSessions.set(options.app, session);
         return session;
@@ -492,6 +508,8 @@ export class ComputerUse {
             native?: NativeBridge;
             liveProvider?: ChoiceProvider;
             liveVision?: VisionFactory;
+            livePlanner?: PlannerFactory;
+            liveConfirm?: ConfirmAdapter;
             liveApple?: () => LiveDecisionAdapter;
             liveFactory?: (app: string) => LiveBridge;
             timeoutMs?: number;
@@ -504,6 +522,8 @@ export class ComputerUse {
         this.liveProvider = options.liveProvider;
         this.liveApple = options.liveApple;
         this.liveVision = options.liveVision;
+        this.livePlanner = options.livePlanner;
+        this.liveConfirm = options.liveConfirm;
         this.artifactDirectory = options.artifactDirectory;
         this.evaluate = options.evaluate ?? evaluateControl;
         this.menus = new NativeMenuSession(this.native);
@@ -684,6 +704,8 @@ export class ComputerUse {
                 this.native instanceof LiveBridge && authenticationBarrier(snapshot) ? true : undefined,
             observationRecovery: snapshot.observationRecovery,
             unreadableSubtrees: snapshot.unreadableSubtrees,
+            appName: snapshot.appName,
+            bundleId: snapshot.bundleId,
             pid: snapshot.pid,
             window: snapshot.window,
             scope: snapshot.scope,
@@ -1215,6 +1237,8 @@ export class ComputerUse {
                               ? ("not_started" as const)
                               : ("unknown" as const),
                 },
+                /** Why the backend sent nothing, in its own word: the user took over, or the target changed. */
+                refusal: typeof result.refusal === "string" ? result.refusal : undefined,
                 // Only a typed text the backend read back in the field counts as verified.
                 verification: {
                     status:

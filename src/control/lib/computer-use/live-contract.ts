@@ -1,5 +1,6 @@
 import { evaluationProviderSchema } from "@genesiscz/utils/ai/evaluation/types";
 import { z } from "zod";
+import { type Check, checkSchema } from "./live-check";
 
 export const appSchema = z.string().trim().min(1).max(300);
 export const plannerSchema = z.discriminatedUnion("kind", [
@@ -45,19 +46,90 @@ const visionModel = z.discriminatedUnion("kind", [
     z
         .object({ kind: z.literal("chat"), model: z.string().trim().min(1).max(300), share_window: z.literal(true) })
         .strict(),
+    /** One warm conversation for the whole run, on a subscription that offers one. */
+    z
+        .object({ kind: z.literal("session"), model: z.string().trim().min(1).max(300), share_window: z.literal(true) })
+        .strict(),
 ]);
-export type VisionModel = z.infer<typeof visionModel>;
+export type DriveModel = z.infer<typeof visionModel>;
+/** Models that pick one action for one picture. */
+export type VisionModel = Extract<DriveModel, { kind: "apple" | "chat" }>;
+/** Models that write a list of steps. */
+export type PlannerModel = Extract<DriveModel, { kind: "chat" | "session" }>;
 
 export const driveSchema = z
     .object({
         goal: z.string().trim().min(1).max(4000),
         model: visionModel.default({ kind: "apple" }),
-        until: condition.optional(),
-        max_actions: z.number().int().min(0).max(16).default(8),
+        until: z
+            .union([condition, checkSchema])
+            .optional()
+            .describe(
+                "The proof that ends the run: a control or text of the window, or a check outside it (command, file, http, page)"
+            ),
+        allow_command: z
+            .boolean()
+            .default(false)
+            .describe("Needed for until.kind command: that check starts a program on this Mac"),
+        max_actions: z.number().int().min(0).max(50).optional().describe("Default: 8 at pace step, 20 at pace queue"),
         allow_points: z.boolean().default(true),
+        pace: z
+            .enum(["step", "queue"])
+            .optional()
+            .describe(
+                "step: one model call for each action. queue: the model writes a list of named steps that run while it writes. Default: step for apple, queue for the others"
+            ),
+        strict: z.boolean().default(false).describe("queue: check the whole window before every action"),
+        compose: z.boolean().default(false).describe("queue: allow typed text that is not in the goal"),
+        confirm: z
+            .enum(["ask", "refuse"])
+            .default("ask")
+            .describe("queue: ask the user on screen before a step that cannot be undone, or stop there"),
+        takeover: z
+            .enum(["resume", "stop"])
+            .default("resume")
+            .describe("queue: what happens after the user worked in the window"),
+        picture: z
+            .enum(["auto", "always", "never"])
+            .default("auto")
+            .describe("queue: when the model gets a picture and not only names and text"),
     })
     .strict();
-export type Drive = z.output<typeof driveSchema>;
+type DriveInput = z.output<typeof driveSchema>;
+/** A drive with its defaults filled in: they depend on the model. */
+export type Drive = Omit<DriveInput, "until"> & {
+    /** Something in the window. */
+    until?: Condition;
+    /** Something outside the window. */
+    check?: Check;
+    max_actions: number;
+};
+export type StepPlan = Drive & { pace: "step"; model: VisionModel };
+export type QueuePlan = Drive & { pace: "queue"; model: PlannerModel };
+
+export function readDrive(input: z.input<typeof driveSchema>): StepPlan | QueuePlan {
+    const { until: proof, ...rest } = driveSchema.parse(input);
+    if (proof && "kind" in proof && proof.kind === "command" && !rest.allow_command) {
+        throw new Error("This check starts a program on this Mac. Set allow_command: true to allow it.");
+    }
+    const plan = { ...rest, ...(proof && "kind" in proof ? { check: proof } : { until: proof }) };
+    const { model } = plan;
+    const pace = plan.pace ?? (model.kind === "apple" ? "step" : "queue");
+    if (pace === "queue") {
+        if (model.kind === "apple") {
+            throw new Error(
+                'The on-device model picks one action at a time. Use pace: "step", or a chat or session model.'
+            );
+        }
+
+        return { ...plan, pace, model, max_actions: plan.max_actions ?? 20 };
+    }
+    if (model.kind === "session") {
+        throw new Error('A session model writes lists of steps. Use pace: "queue", or a chat model.');
+    }
+
+    return { ...plan, pace, model, max_actions: plan.max_actions ?? 8 };
+}
 
 export const framesSchema = z
     .array(
@@ -154,3 +226,28 @@ export const predictionSchema = z
             reject("Use exact selectors inside predictions. Only one model decision is allowed.");
         }
     });
+
+/** What one step changed, in names, so another session can take it back. */
+const changeSchema = z.discriminatedUnion("kind", [
+    z
+        .object({
+            kind: z.literal("text"),
+            name: z.string().min(1).max(500),
+            nth: z.number().int().positive().optional(),
+            before: z.string().max(16_000),
+            after: z.string().max(16_000),
+        })
+        .strict(),
+    z
+        .object({
+            kind: z.literal("toggle"),
+            name: z.string().min(1).max(500),
+            nth: z.number().int().positive().optional(),
+            before: z.boolean(),
+        })
+        .strict(),
+    /** A step without a safe opposite. It is named, so nobody believes that it was taken back. */
+    z.object({ kind: z.literal("other"), step: z.string().min(1).max(1000) }).strict(),
+]);
+export type Change = z.infer<typeof changeSchema>;
+export const changesSchema = z.array(changeSchema).min(1).max(50);
