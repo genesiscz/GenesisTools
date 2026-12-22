@@ -967,9 +967,7 @@ private struct WidgetModuleSettings: View {
             WidgetSettingsError(model: model)
         }.task { model.refreshSettings() }
     }
-    /// The widget's own switch, first on this page: it shows or hides the top notch and every side group and keeps
-    /// each choice below (Martin, 2026-11-24: "the first you check"). The same preference as General's "Show the widget".
-    /// One switch per edge (Martin, 2026-11-24: "Show the top notch" "Show the side widget"), over General's
+    /// First on this page (Martin, 2026-11-24: "the first you check"): one switch per edge (Martin, 2026-11-24: "Show the top notch" "Show the side widget"), over General's
     /// "Show the widget" and "Visible edges": `WidgetPreferences.showEdges`.
     private var showCard: some View {
         let shown = model.preferences.shownEdges
