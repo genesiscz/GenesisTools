@@ -60,6 +60,15 @@ type Ending =
     | { status: "verified" | "reported"; answer?: string }
     | { status: "stopped"; error: string; needs?: string };
 
+/** The last step of this list let something go at a place in the picture, and no name can prove that it is right. */
+function dropsBlindly(last: StepTrace | undefined, round: number) {
+    const step = last?.round === round && last.held === undefined ? readStep(last.line) : undefined;
+    return step?.op === "drag" && !("name" in step.to);
+}
+
+const DROPPED =
+    "The last drag is over, and this picture shows where the thing is now. If it is where the goal wants it, write only done. If it is beside that place, drag it once more.";
+
 function reason(error: unknown) {
     return error instanceof Error ? error.message : "The run failed";
 }
@@ -202,6 +211,9 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         return lines.tryTake();
     }
 
+    /** One look is enough: a planner that gets a second one starts to move a thing that is in its place. */
+    let dropShown = false;
+
     interface RoundEnd {
         ending?: Ending;
         /** The model asked for the picture. */
@@ -325,6 +337,11 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                     return {};
                 }
                 waiting.shift();
+                if (line.step?.op === "done" && !provable && !dropShown && dropsBlindly(steps.at(-1), index)) {
+                    // Only the eye can tell where it landed, and the planner wrote done before it could see that.
+                    dropShown = true;
+                    return { look: true, problem: DROPPED };
+                }
                 if (line.step?.op === "look" && picture && steps.length === ran) {
                     // The model has the picture of this window already, and nothing moved since.
                     continue;

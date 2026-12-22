@@ -1148,6 +1148,23 @@ test("look costs no second reply while the model has the picture of this window,
     });
 });
 
+test("done right after a drop at a place in the picture gets one more look, and only one", async () => {
+    await withPicture(async (screenshot) => {
+        const w = world({
+            rows: ["Save"],
+            script: [
+                "drag point 100 100 to point 500 500\ndone",
+                "drag point 500 500 to point 700 500\ndone",
+                'stop "a third look"',
+            ],
+            screenshot,
+            drive: { picture: "always" },
+        });
+        expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { requests: 2, actions: 2 } });
+        expect(w.prompts[1]).toContain("PROBLEM: The last drag is over");
+    });
+});
+
 test("a guide has one line for each step that ran, and a marked picture for each control", async () => {
     await withPicture(async (screenshot, root) => {
         const guide = join(root, "guide");
