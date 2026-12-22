@@ -12,6 +12,9 @@ function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
 
 const same = () => [1, 0];
 
+/** The native detector runs on macOS only, so another system refuses the route before it reads a model. */
+const onMac = test.skipIf(process.platform !== "darwin");
+
 test("a native turn past the physical audio is bounded, and one that starts past it is dropped", async () => {
     const { boundNativeTail } = await import("./native-protocol");
     const length = 808000;
@@ -325,15 +328,19 @@ test("the global binding needs the pinned model and never reports a missing inst
     ).toMatchObject({ kind: "unavailable" });
 });
 
-test("a longer track gets more time from the detector, and the native route takes the limit of its longest track", async () => {
+test("a longer track gets more time from the detector", async () => {
+    const { detectLimitMs } = await import("./Diarizer");
+    // Measured at a load of 234: 28 s for 17 minutes. Two hours need about 200 s there, and get more than three times that.
+    expect(detectLimitMs(17 * 60)).toBeGreaterThan(3 * 28_000);
+    expect(detectLimitMs(2 * 60 * 60)).toBeGreaterThan(3 * 200_000);
+});
+
+onMac("the native route takes the time limit of its longest track, and no more", async () => {
     const { detectLimitMs } = await import("./Diarizer");
     const { sampleLimit } = await import("./native-protocol");
     const { diarizers } = await import("./registry");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
     const longest = detectLimitMs(sampleLimit("global") / rate);
-    // Measured at a load of 234: 28 s for 17 minutes. Two hours need about 200 s there, and get more than three times that.
-    expect(detectLimitMs(17 * 60)).toBeGreaterThan(3 * 28_000);
-    expect(detectLimitMs(2 * 60 * 60)).toBeGreaterThan(3 * 200_000);
     const pcm = VerifiedPcm.create(new Float32Array(rate), {
         pieceId: "row",
         sourceRevision: "f".repeat(64),
@@ -440,7 +447,7 @@ describe("kept detections", () => {
         expect(await store.find(key)).toEqual(found);
     });
 
-    test("the native diarizer answers from the kept detection and starts no worker", async () => {
+    onMac("the native diarizer answers from the kept detection and starts no worker", async () => {
         const { pcm, found } = await kept();
         const { SherpaDiarizer } = await import("./SherpaDiarizer");
         const model = join(mkdtempSync(join(tmpdir(), "kept-model-")), "model.onnx");
