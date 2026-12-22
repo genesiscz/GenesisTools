@@ -114,7 +114,14 @@ const receiptSchema = z.discriminatedUnion("kind", [
             .object({
                 planToken: nonblank,
                 affected: z.array(
-                    z.object({ meeting: nonblank, item: nonblank, fromSec: z.number(), toSec: z.number() })
+                    z.object({
+                        meeting: nonblank,
+                        item: nonblank,
+                        fromSec: z.number(),
+                        toSec: z.number(),
+                        /** An agent had confirmed the name: the range is a suggestion again, it did not go away. */
+                        confirmed: z.literal(true).optional(),
+                    })
                 ),
             })
             .optional(),

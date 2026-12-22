@@ -390,6 +390,8 @@ export class MeetingsToolset extends ReplToolset {
                         preview: serviceCall("voices.preview"),
                         move: serviceCall("voices.move"),
                         quality: serviceCall("voices.quality"),
+                        recheck: (params: MeetingsParams<"voices.recheck"> = {}) =>
+                            withMeetingsClient((client) => client.call("voices.recheck", params)),
                         reject: serviceCall("voices.reject"),
                         remove: serviceCall("voices.remove"),
                         rename: serviceCall("voices.rename"),

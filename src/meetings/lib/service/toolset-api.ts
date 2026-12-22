@@ -56,6 +56,7 @@ import {
     voicesMove,
     voicesPreview,
     voicesQuality,
+    voicesRecheck,
     voicesReject,
     voicesRemove,
     voicesRename,
@@ -1297,6 +1298,10 @@ export const voiceLibraryMethods = {
     undo: defineMethod({
         ...voicesUndo,
         doc: `Undo a correction by token. Return the receipt or refusal from ${toolCommand("meetings voices undo")}.`,
+    }),
+    recheck: defineMethod({
+        ...voicesRecheck,
+        doc: `Return the names that agents confirmed from the voice alone and that rest on voice samples a correction took from the person since: { status, samples, affected, people, planToken }. Saves nothing; { apply: true } makes them suggestions again after a backup and returns the token for voices.undo. A name a person confirmed never changes. CLI: ${toolCommand("meetings voices recheck")} [--apply] --json.`,
     }),
     rename: defineMethod({
         ...voicesRename,

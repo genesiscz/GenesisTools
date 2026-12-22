@@ -247,12 +247,15 @@ export type CommentAction = z.infer<typeof commentActionSchema>;
 /**
  * A voice-library correction (`voices move`, `reject`, `rename`, `undo`) retired voice suggestions of this meeting
  * (I13 of the 2026-11-24 pass). The entry's token is the correction's own, so `voices undo <token>` finds it and puts
- * back every item its `changes` hold; `retired` names the suggestions that went away.
+ * back every item its `changes` hold; `retired` names the suggestions that went away. `voices recheck` writes the same entry
+ * for the corrections of the past, under a token of its own.
  */
 export const voiceCorrectionActionSchema = z.object({
     kind: z.literal("voice-correction"),
     correction: z.string().min(1),
     retired: z.array(z.string()),
+    /** The names an agent had confirmed from the voice alone, which are suggestions again (ADR 0118). */
+    reopened: z.array(z.string()).optional(),
 });
 export type VoiceCorrectionAction = z.infer<typeof voiceCorrectionActionSchema>;
 

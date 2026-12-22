@@ -276,8 +276,43 @@ function printCorrection(result: MeetingsResult<"voices.move">, json?: boolean) 
         ui.err(result.reason);
         process.exitCode = 1;
     } else if (!json) {
-        out.println(`${result.status}: ${result.ids.join(", ")}\nCorrection token: ${result.token}`);
+        const reopened = result.affected.filter((row) => row.confirmed).length;
+        out.println(
+            [
+                `${result.status}: ${result.ids.join(", ")}`,
+                ...(reopened > 0
+                    ? [`${reopened} names that agents confirmed from this voice are suggestions again.`]
+                    : []),
+                ...("restored" in result && result.restored ? [`Put back in ${result.restored.length} meetings.`] : []),
+                `Correction token: ${result.token}`,
+            ].join("\n")
+        );
     }
+}
+
+/** `voices recheck`: per person how many confirms rest on lost samples, and what `--apply` did about them. */
+function printRecheck(result: MeetingsResult<"voices.recheck">): void {
+    const meetings = new Set(result.affected.map((row) => row.meeting)).size;
+    out.println(
+        `${result.affected.length} names in ${meetings} meetings were confirmed by an agent from the voice alone, and a sample behind the person was corrected later (${result.samples} corrected samples).`
+    );
+
+    for (const row of result.people) {
+        out.println(`  ${row.person}: ${row.ranges} names in ${row.meetings} meetings`);
+    }
+
+    if (result.affected.length === 0) {
+        return;
+    }
+
+    if (!result.token) {
+        out.println("Nothing was written. Add --apply to make them suggestions again.");
+        return;
+    }
+
+    out.println(
+        `They are suggestions again; the next guess run of a meeting decides them.\nBackup: ${result.backup}\nUndo: ${UNDO_COMMAND["voices.undo"](result.token)}`
+    );
 }
 
 function guarded(work: () => Promise<void>): Promise<void> {
@@ -687,7 +722,7 @@ export function registerVoicesCommand(program: Command): void {
                 }
                 for (const row of result.affected) {
                     out.println(
-                        `${row.meeting} ${row.item} ${formatClock(row.fromSec)}–${formatClock(row.toSec)} loses its voice suggestion.`
+                        `${row.meeting} ${row.item} ${formatClock(row.fromSec)}–${formatClock(row.toSec)} ${row.confirmed ? "becomes a suggestion again: an agent confirmed it from the voice." : "loses its voice suggestion."}`
                     );
                 }
                 out.println(
@@ -761,8 +796,28 @@ export function registerVoicesCommand(program: Command): void {
         );
 
     voices
+        .command("recheck")
+        .description(
+            "Find the names that agents confirmed from the voice alone and whose person lost a sample since (corrections made before this rule)"
+        )
+        .option("--apply", "make them suggestions again, after a backup; prints the undo command")
+        .option("--json", "print the names, the counts per person and the undo token")
+        .action((opts: VoiceOptions & { apply?: boolean }) =>
+            guarded(async () => {
+                const result = await withMeetingsClient((c) =>
+                    c.call("voices.recheck", opts.apply ? { apply: true } : {})
+                );
+                if (flags(opts).json) {
+                    out.result(SafeJSON.stringify(result));
+                    return;
+                }
+                printRecheck(result);
+            })
+        );
+
+    voices
         .command("undo <correction-token>")
-        .description("Undo a voice-library correction by its receipt token")
+        .description("Undo a voice-library correction or a voices recheck by its receipt token")
         .option("--json", "print the correction receipt or refusal")
         .action((token: string, opts: VoiceOptions) =>
             guarded(async () => {

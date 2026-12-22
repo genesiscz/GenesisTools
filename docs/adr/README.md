@@ -176,6 +176,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0113 | [A person who played a saved voice sample settles the doubt about it](0113-meetings-a-person-who-heard-the-sample.md) | Accepted | 2026-12-22 | 88 of 189 saved samples count for nobody, and a move to the right person did not bring one back |
 | 0115 | ["Several voices" is a decision about one line, and it names nobody](0115-meetings-several-voices-on-a-line.md) | Accepted | 2026-12-22 | 23 of 276 heard lines showed one plain name while several people speak, and no answer fitted |
 | 0116 | [A speaker answer names the lines that its clip plays, and no other line](0116-meetings-an-answer-names-what-was-played.md) | Accepted | 2026-12-22 | One answer confirmed 8 lines on average, and 1 of them was played |
+| 0118 | [A name that an agent confirmed from the voice is open again when a sample behind it is lost](0118-meetings-agent-confirm-rests-on-samples.md) | Accepted | 2026-12-22 | 680 names of four people stayed facts after most of their samples were found to be wrong |
 
 ## Live computer use
 

@@ -86,7 +86,7 @@ export function statedNames(items: readonly MeetingItem[]) {
 }
 
 /** The rules of the voice alone: a range that carries only these says what the voice said, and nothing more. */
-const VOICE_RULES: ReadonlySet<string> = new Set([MeetingRule.VoiceEmbedding, MeetingRule.Voice]);
+export const VOICE_RULES: ReadonlySet<string> = new Set([MeetingRule.VoiceEmbedding, MeetingRule.Voice]);
 
 /**
  * A one-line range that the voice pass named by itself in an earlier run: no person, agent or other rule took part,
