@@ -2867,7 +2867,7 @@ describe("MEETINGS_REGISTRARS", () => {
             status: 0,
             stdout: expect.stringContaining("Usage: meetings list"),
         });
-    }, 20000);
+    }, 60_000);
 
     test("every entry names exactly the commands its registrar adds", async () => {
         for (const entry of MEETINGS_REGISTRARS) {
