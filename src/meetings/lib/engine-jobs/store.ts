@@ -159,12 +159,18 @@ export class EngineJobStore {
 
             if (active) {
                 const again = active.trigger === "answers" && input.trigger === "answers";
+                // One of many (`onPower`) makes a run after answers a full one, and leaves a job that waits by itself alone.
+                const stronger =
+                    rank(input.trigger) > rank(active.trigger) && !(input.onPower && rank(active.trigger) > 0);
+                const onPower = input.onPower
+                    ? stronger || active.onPower
+                    : input.trigger === "answers" && active.onPower;
                 const job = this.apply(active.id, {
                     set: {
-                        ...(rank(input.trigger) > rank(active.trigger) ? { trigger: input.trigger } : {}),
+                        ...(stronger ? { trigger: input.trigger } : {}),
                         ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
-                        // Somebody waits for it now, or its meeting has a new recording.
-                        ...(active.onPower && !input.onPower && input.trigger !== "answers" ? { onPower: false } : {}),
+                        // A request without it: somebody waits for the job now, or its meeting has a new recording.
+                        ...(onPower === active.onPower ? {} : { onPower }),
                     },
                     // Forty answers of a round are one request, not forty lines.
                     ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),

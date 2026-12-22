@@ -622,6 +622,19 @@ describe("the queue", () => {
         await engine.settled();
     });
 
+    test("one of many starts makes a run after answers a full one on power, and leaves a run after a recording as it is", async () => {
+        const { create, jobs } = await rig();
+        const joined = async (title: string, trigger: EngineJobTrigger) => {
+            const meeting = (await create(title)).id;
+            await jobs.request({ meeting, trigger });
+            const { job } = await jobs.request({ meeting, trigger: "person", onPower: true });
+            return [job.trigger, job.onPower];
+        };
+        expect(await joined("Answers", "answers")).toEqual(["person", true]);
+        expect(await joined("Recording", "recording-end")).toEqual(["recording-end", undefined]);
+        expect(await joined("Person", "person")).toEqual(["person", undefined]);
+    });
+
     test("work of voice learning in the shared lane holds the engine back", async () => {
         const lane = new SerialLane();
         const { create, jobs, engine, runs, running } = await rig({ lane });
