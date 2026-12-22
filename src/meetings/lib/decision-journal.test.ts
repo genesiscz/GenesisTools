@@ -1023,6 +1023,10 @@ describe("speaker answers and their project voice prints", () => {
             // A second cut of the same sound is no second voice.
             const copy = { ...one!, id: other!.id };
             expect(doubtfulSamples([...bobs, one!, copy], byName).size).toBe(0);
+            // A sample of a line that no answer was about counts nowhere, so it is not doubted, and it doubts no other one.
+            await decideFirstLine(fx);
+            expect(await marked()).toEqual([["Alice Example", 0, "Bob Example"]]);
+            expect(read()?.exclusions).toMatchObject({ "line-not-decided": 1, "sounds-like-another": 1 });
         } finally {
             fx.restore();
         }

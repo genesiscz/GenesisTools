@@ -259,15 +259,36 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             return undefined;
         }
     };
-    const readRecords = new Map<string, MeetingRecord | undefined>();
+    const sources = new Map<string, { record?: MeetingRecord; away?: ReturnType<typeof joinedAway> }>();
+    /** The record that holds a sample's meeting. A sample saved under a later recording's old id is in the joined one. */
+    const sourceOf = (meeting: string) => {
+        let source = sources.get(meeting);
+        if (!source) {
+            const own = listed.get(meeting) ?? readUnlisted(meeting);
+            const away = own ? undefined : joinedAway(options.store, meeting);
+            source = { record: own ?? away?.record, away };
+            sources.set(meeting, source);
+        }
+
+        return source;
+    };
     const openedMeetings = new Map<string, OpenedMeeting>();
     const spokenIn = new Map<string, Promise<SpokenIndex>>();
     const people: VoicePersonRow[] = [];
     const directory = groupedOwners(view);
     const { library } = view;
-    // Read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
+    // Both read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
+    // A sample of another line counts nowhere, so it doubts no other one, as in `RecordingProfiles.read`.
+    const otherLines = new Set(
+        library.samples.flatMap((sample) => {
+            const { record } = sourceOf(sample.meeting);
+            return record && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
+        })
+    );
     const doubtful = doubtfulSamples(
-        library.samples.filter((sample) => !refused(library, sample.source, sample.owner)),
+        library.samples.filter(
+            (sample) => !otherLines.has(sample.id) && !refused(library, sample.source, sample.owner)
+        ),
         samePersonOwner(view)
     );
     const decisions = new Map(
@@ -282,13 +303,9 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
         for (const [index, { sourceSha: _sha, ...sample }] of group.samples.entries()) {
             let words = "";
             let available = false;
-            if (!readRecords.has(sample.meeting)) {
-                readRecords.set(sample.meeting, listed.get(sample.meeting) ?? readUnlisted(sample.meeting));
-            }
-            // A sample saved under a later recording's old id lists under the joined record, on its clock.
-            const away = readRecords.get(sample.meeting) ? undefined : joinedAway(options.store, sample.meeting);
-            const record = readRecords.get(sample.meeting) ?? away?.record;
+            const { record, away } = sourceOf(sample.meeting);
             if (away) {
+                // Listed under the joined record, on its clock.
                 Object.assign(sample, onRecordClock(sample, away.part.offsetMs), { meeting: away.record.id });
             }
             if (record) {
@@ -309,12 +326,11 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             }
             const decision = decisions.get(sample.id);
             const soundsLike = doubtful.get(sample.id)?.name;
-            const otherLine = !!record && answerWasAboutOtherLines(record, group.samples[index]!);
             samples.push({
                 ...sample,
                 ...(decision ? { decision } : {}),
                 ...(soundsLike ? { soundsLike } : {}),
-                ...(otherLine ? { otherLine } : {}),
+                ...(otherLines.has(sample.id) ? { otherLine: true as const } : {}),
                 sample: index + 1,
                 words,
                 available,
