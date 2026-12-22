@@ -12,7 +12,7 @@ import { describeJob, type EngineJob, type EngineJobLine, followCommand, isActiv
 import { launchEngineService } from "../lib/engine-jobs/request";
 import { parseEngineSettingKey } from "../lib/engine-jobs/setting";
 import type { EngineSettingsReport } from "../lib/engine-jobs/settings-schema";
-import { EngineJobStore } from "../lib/engine-jobs/store";
+import { ASKED_BY, EngineJobStore } from "../lib/engine-jobs/store";
 import { withMeetingsClient } from "../lib/service/client";
 import { settingOrigin } from "../lib/settings/levels";
 import { errorText, fail, unknownMeetingText } from "../lib/shared";
@@ -96,7 +96,7 @@ function show(ref: string, opts: JsonFlag): void {
     }
 
     const store = new MeetingStore();
-    const asked = { "recording-end": "the end of the recording", person: "a person", agent: "an agent" }[job.trigger];
+    const asked = ASKED_BY[job.trigger];
     out.println(`${job.id}  ${titleOf(store, job)} (${job.meeting})`);
     out.println(describeJob(job));
     out.println(`Asked for by ${asked} at ${localTime(job.queuedAt)}.`);

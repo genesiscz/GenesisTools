@@ -469,7 +469,7 @@ describe("saved voices without a project", () => {
         [...groups.voices].map(([id, voice]) => [id, { ...voice, vector: vectors[id]!, seconds: ASK_MIN_SECONDS }])
     );
     const heard = async (record: Record<string, unknown> = {}) => {
-        const { names } = await nameMeetingVoices({
+        const { names, search } = await nameMeetingVoices({
             witness: "rules",
             opened: OpenedMeeting.of(
                 new MeetingStore(new Storage(`meetings-saved-voices-${process.pid}`)),
@@ -509,11 +509,12 @@ describe("saved voices without a project", () => {
         const people: Record<string, string | undefined> = Object.fromEntries(
             [...names.voices].map(([id, { name: one }]) => [id, one.person])
         );
-        return { names, people };
+        return { names, people, search };
     };
 
     test("the known person is a guess, the stranger a number, and nobody but the owner's voice is the owner", async () => {
-        const { names, people } = await heard();
+        const { names, people, search } = await heard();
+        expect(search).toEqual({ saved: "everybody", people: 2, numbers: 2 });
         expect(people).toEqual({ R1: OWNER, R2: undefined, C1: ALICE, C2: undefined });
         expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
         // The people paired with a project do not hide a voice of somebody else.
@@ -525,6 +526,8 @@ describe("saved voices without a project", () => {
             (await heard(record)).names.voices.get("C1")!.finding.sound?.person;
         expect(await matched({ participants: [{ name: TOMAS }] })).toBeUndefined();
         expect(await matched({ participants: [{ name: ALICE }] })).toBe(ALICE);
+        const { search } = await heard({ project: "shop", participants: [{ name: ALICE }] });
+        expect(search.saved).toBeUndefined();
         expect(await matched({ project: "shop", participants: [{ name: ALICE }] })).toBeUndefined();
     });
 });

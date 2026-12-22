@@ -636,9 +636,9 @@ export const assignProposals = defineMethod({
     name: "assign.proposals",
     params: z.object({}),
     result: z.unknown(),
-    resultName: "{ proposals: { projects, labels, calendars, folder }, calendarNotes, skipped }",
+    resultName: "{ proposals: { projects, likely?, labels, calendars, folder }, calendarNotes, skipped }",
     effect: "read",
-    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry, title words of earlier meetings), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
+    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry or among the recognised voices, people and title words of earlier meetings, words of its dictionary that were said), the project the meeting clearly looks like (likely: a guess, nothing is set), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
 });
 export const assignAsk = defineMethod({
     name: "assign.ask",

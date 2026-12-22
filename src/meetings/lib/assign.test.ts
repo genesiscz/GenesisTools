@@ -19,6 +19,7 @@ import {
     applyAnswer,
     askAtMeetingEnd,
     askMeeting,
+    askWithVoices,
     assignSweep,
     buildQuestion,
     hasOpenAssignSteps,
@@ -205,6 +206,54 @@ describe("proposals", () => {
                 { project: "offers", folders: [] },
             ],
         });
+    });
+
+    test("recognised people, the people of earlier meetings and dictionary words point to a project", () => {
+        const term = (value: string, spoken: string[] = []) => ({ type: "term" as const, value, spoken });
+        const config = meetingsConfigSchema.parse({
+            projects: {
+                offers: {
+                    match: { people: [{ ...ALICE, pairedBy: [{ kind: "manual", at: "2026-11-01T10:00:00.000Z" }] }] },
+                    dictionary: {
+                        entries: [term("Webview", ["veb vjú"]), term("Shared"), { type: "keep", value: "ano" }],
+                    },
+                },
+                wiki: { dictionary: { entries: [term("Shared"), term("Markdown")] } },
+            },
+        });
+        const { projects, likely } = proposeProjects(config, {
+            title: "",
+            calendars: [],
+            participants: [ME],
+            recognised: [ALICE, BOB, { name: "Dana Example" }],
+            text: "Ano, ten veb vjú je hotový.\nA Shared taky.",
+            history: [
+                { id: "1", title: "", project: "offers", labels: [], people: [ME, BOB] },
+                { id: "2", title: "", project: "offers", labels: [], people: [ME, BOB, { name: "Dana Example" }] },
+                // Dana was in both projects equally often and the owner in every meeting: neither points anywhere.
+                { id: "3", title: "", project: "wiki", labels: [], people: [ME, { name: "Dana Example" }] },
+            ],
+        });
+        expect(projects.map((proposal) => [proposal.project, proposal.reasons.map(reasonText)])).toEqual([
+            [
+                "offers",
+                [
+                    "1 of 3 people whose voice was recognised paired: Alice Novak",
+                    "Bob Smith was in up to 2 earlier meeting(s)",
+                    '1 word(s) of its dictionary were said: "Webview"',
+                ],
+            ],
+        ]);
+        expect([likely, projects[0]!.score]).toEqual(["offers", 30]);
+        // One word alone is a proposal, and no project the meeting looks like.
+        const word = proposeProjects(config, {
+            title: "",
+            calendars: [],
+            participants: [],
+            text: "Webview",
+            history: [],
+        });
+        expect([word.projects.length, word.likely]).toEqual([1, undefined]);
     });
 
     test("one entry in two calendars merges: the source's people and Apple's calendar name", () => {
@@ -431,6 +480,58 @@ describe("ask each time", () => {
 
         expect(await config.unpairEntry("e1")).toEqual([{ project: "offers", ...ALICE, left: true }]);
         expect((await viewProposals(store, later, deps)).proposals.projects).toEqual([]);
+    });
+
+    test("the engine's voices change an open question to the project they point to, and a yes sets it once", async () => {
+        const { store, config, inbox, state, deps, create } = setup();
+        await config.addProject("offers");
+        await config.pairPeople({
+            project: "offers",
+            people: [ALICE, BOB],
+            by: { kind: "manual", at: "2026-11-01T10:00:00.000Z" },
+        });
+        const set: string[] = [];
+        deps.projectSet = async (_store, id) => set.push(id);
+        const meeting = await create("Recording", "2026-11-04T14:00:00.000Z");
+        const first = (await askMeeting(store, meeting, deps)).formId!;
+        expect(inbox.posted.at(-1)!.items[0]!.promptMarkdown).not.toContain("looks like");
+        expect(await askWithVoices(store, meeting.id, deps)).toEqual({});
+
+        const voice = (id: string, at: number, speaker: string, confidence: number) => ({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            label: "Speaker 1",
+            fromSec: at,
+            toSec: at + 5,
+            speaker,
+            confidence,
+            rules: [],
+            suggestedAt: "2026-11-04T15:00:00.000Z",
+            evidence: { voiceGroup: speaker, witnesses: { state: "voice-only", people: "voices" } },
+        });
+        await store.update(meeting.id, { command: "suggest", change: "test" }, (draft) => {
+            draft.items = meetingRecordSchema.shape.items.parse([
+                voice("i1", 0, ALICE.name, 0.9),
+                voice("i2", 10, BOB.name, 0.7),
+                voice("i3", 20, "Dana Example", 0.4),
+            ]);
+        });
+        state.now += 60_000;
+        const { formId } = await askWithVoices(store, meeting.id, deps);
+        expect([inbox.forms.get(first)?.status, inbox.forms.get(formId!)?.status]).toEqual(["cancelled", "pending"]);
+        const prompt = inbox.posted.at(-1)!.items[0]!.promptMarkdown;
+        expect(prompt).toContain("**This looks like offers.**");
+        expect(prompt).toContain("2 of 2 people whose voice was recognised paired: Alice Novak, Bob Smith");
+        // Nothing is set by the guess, and the same finding asks nothing again.
+        expect(store.read(meeting.id)?.project).toBeUndefined();
+        expect(await askWithVoices(store, meeting.id, deps)).toEqual({});
+        expect(set).toEqual([]);
+
+        inbox.answer(formId!, [{ itemId: "project", selectedChoices: ["project:offers"] }]);
+        await assignSweep(store, deps);
+        expect(store.read(meeting.id)?.project).toBe("offers");
+        expect(set).toEqual([meeting.id]);
     });
 
     test("the folder ladder: a moved meeting asks to pair its new folder, and yes pairs it", async () => {

@@ -1,6 +1,7 @@
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import { askWithVoices } from "../assign";
 import { resolveMode } from "../engine/modes/resolve";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
@@ -29,7 +30,7 @@ export type GuessResult = z.output<typeof resultSchema>;
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
     if (!record.project) {
-        return ["The meeting has no project, so no saved voice and only the global dictionary was used."];
+        return ["The meeting has no project, so its terms come from the global dictionary alone."];
     }
 
     return record.seats ? [] : ["No people are seated, so the names come from who may be in the call."];
@@ -43,6 +44,25 @@ export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSu
         return `The voices ${where} were not heard (${why}), so the names there come without the sound.`;
     });
     return [...new Set(notes)];
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What the run did with the voices, when no project said whose saved voices to compare. */
+export function voiceNote(
+    record: Pick<MeetingRecord, "project">,
+    voices: Awaited<ReturnType<typeof runSuggest>>["voices"]
+): string | undefined {
+    if (!voices?.saved) {
+        return record.project ? undefined : "No voice was compared with a saved voice.";
+    }
+
+    const compared =
+        voices.saved === "listed"
+            ? "The voices were compared with the saved voices of the people seen in the call."
+            : "Nothing says who was in the call, so each voice was compared with every saved voice.";
+    const people = count(voices.people, "person has a guess", "people have a guess");
+    return `${compared} ${people}, and ${count(voices.numbers, "voice keeps", "voices keep")} a number.`;
 }
 
 function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: number } {
@@ -120,6 +140,14 @@ export async function runGuess(options: {
         tell({ kind: "note", text });
     }
 
+    const heard = voiceNote(store.read(record.id) ?? record, run.voices);
+
+    if (heard) {
+        tell({ kind: "note", text: heard });
+        notes.push(heard);
+    }
+
+    await askWithVoices(store, record.id);
     const { witness = "off", calls = [] } = run.words ?? {};
     return {
         ...counts(run.fresh),

@@ -13,10 +13,10 @@ import { Command } from "commander";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
-import { missingNotes, runGuess, unheardNotes } from "../engine-jobs/guess";
+import { missingNotes, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
 import { ENGINE_STEPS, type EngineJob, jobLine } from "../engine-jobs/job";
 import { type EngineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
-import { requestAfterRecording } from "../engine-jobs/request";
+import { requestAfterProject, requestAfterRecording } from "../engine-jobs/request";
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
 import { createEngineWaker } from "../engine-jobs/wake";
@@ -542,6 +542,26 @@ describe("the end of a recording", () => {
         expect(new EngineJobStore().list().map((each) => each.meeting)).toEqual([open.id]);
     });
 
+    test("a project the meeting got later runs an ended engine job once more, and leaves a waiting one alone", async () => {
+        const { create, store } = await rig();
+        const { id } = await create("Planning", "shop");
+        const jobs = new EngineJobStore();
+        // The engine never worked on it: a yes to the project starts nothing.
+        expect(await requestAfterProject(store, id)).toBeUndefined();
+        const { job } = await jobs.request({ meeting: id, trigger: "recording-end" });
+        expect(await requestAfterProject(store, id)).toBeUndefined();
+        await jobs.change(job.id, { set: { state: "done" } });
+        const again = await requestAfterProject(store, id);
+        expect(again).toMatchObject({ meeting: id, project: "shop", trigger: "project-set", state: "waiting" });
+        expect(jobs.list({ meeting: id })).toHaveLength(2);
+
+        await jobs.change(again!.id, { set: { state: "done" } });
+        await new MeetingsConfigStore().update((raw) => {
+            raw.projects = { shop: { engine: { afterRecording: "off" } } };
+        });
+        expect(await requestAfterProject(store, id)).toBeUndefined();
+    });
+
     test("never throws, so a recording ends whatever the queue does", async () => {
         const { create, store } = await rig();
         const { id } = await create("Planning");
@@ -584,9 +604,11 @@ describe("one run", () => {
         });
         expect(seen[0]).toMatchObject({ mode: "automatic", rules: ["speakers", "evidence", "terms"] });
         expect(seen[0]?.actor).toBeUndefined();
-        const note = "The meeting has no project, so no saved voice and only the global dictionary was used.";
-        expect(result).toEqual({ guesses: 0, questions: 0, mode: "automatic", words: "off", calls: [], notes: [note] });
-        expect(heard).toEqual([note, "The word check is off."]);
+        const note = "The meeting has no project, so its terms come from the global dictionary alone.";
+        const voices = "No voice was compared with a saved voice.";
+        const notes = [note, voices];
+        expect(result).toEqual({ guesses: 0, questions: 0, mode: "automatic", words: "off", calls: [], notes });
+        expect(heard).toEqual([note, "The word check is off.", voices]);
         expect(missingNotes({ project: "work" })).toEqual([
             "No people are seated, so the names come from who may be in the call.",
         ]);
@@ -603,11 +625,30 @@ describe("one run", () => {
         expect((result as { notes: string[] }).notes.at(-1)).toBe(
             "The voices at the microphone were not heard (it took too long), so the names there come without the sound."
         );
-        expect((result as { notes: string[] }).notes).toHaveLength(2);
+        expect((result as { notes: string[] }).notes).toHaveLength(3);
         expect(unheardNotes([{ reason: "missing local speech models" }])).toEqual([
             "The voices in the recording were not heard (missing local speech models), so the names there come without the sound.",
         ]);
         expect(unheardNotes([])).toEqual([]);
+    });
+
+    test("says whose saved voices it compared, and how many people that gave", async () => {
+        const { result } = await guess(async (options) => ({
+            ...answer(options.mode),
+            voices: { saved: "everybody", people: 2, numbers: 1 },
+        }));
+        expect(result).toMatchObject({
+            notes: [
+                "The meeting has no project, so its terms come from the global dictionary alone.",
+                "Nothing says who was in the call, so each voice was compared with every saved voice. " +
+                    "2 people have a guess, and 1 voice keeps a number.",
+            ],
+        });
+        expect(voiceNote({}, { saved: "listed", people: 1, numbers: 2 })).toBe(
+            "The voices were compared with the saved voices of the people seen in the call. " +
+                "1 person has a guess, and 2 voices keep a number."
+        );
+        expect(voiceNote({ project: "work" }, { people: 2, numbers: 0 })).toBeUndefined();
     });
 
     test("says which witness read the words, and names its model calls", async () => {

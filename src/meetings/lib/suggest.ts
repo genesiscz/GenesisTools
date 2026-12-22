@@ -39,6 +39,7 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import type { VoiceSearch } from "./engine/words/MeetingVoices";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
@@ -342,6 +343,8 @@ export interface SuggestInputs {
     channelAlternatives?: ReadonlyMap<number, Hearing>;
     /** Each voice of the recording named by its sound and by the words. One question decides a whole voice. */
     voiceNames?: VoiceNames;
+    /** What the naming of `voiceNames` compared and found. */
+    voiceSearch?: VoiceSearch;
     /** The witness that read the words for `voiceNames`, and the logged model calls it made. */
     wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
     /** The sound of the recording that this run could not hear. */

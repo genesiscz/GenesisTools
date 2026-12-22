@@ -238,7 +238,12 @@ In the mode `automatic`, each anonymous voice of the recording gets one guess fo
 `agreed` (both say the same person) shows the name with its percentage and asks nothing. `voice-only`, `words-only`,
 `conflict` and `neither` ask one question for the whole voice. A voice nobody can name shows as `[Person 1]`. Every name
 here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
-else who attended, else the people of its project, else its calendar entry.
+else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
+
+A meeting without a project, or without a list of its people, compares each voice with every saved voice. Such a name
+needs 65 % and 30 seconds of speech; under that the voice keeps its number. When the call showed its people but the
+meeting has no project, only those people compete. The engine job's notes say which of the two ran. These names are
+guesses too, and no sample is added ([ADR 0096](../../docs/adr/0096-meetings-recording-without-a-project.md)).
 
 `evidence <meeting> --raw` prints the voices with their state, both witnesses, the rules and the quoted lines (`voices`).
 `transcript --format json` carries each line's `voiceGroup`. REPL: `await meetings.open(id).lines({ withSuggested: true })`
@@ -464,8 +469,17 @@ its reasons, best first (`assign proposals` shows the same):
 | The source folder the meeting is in is paired with the project (`sources.wisprflow.match.<p>.folders`) | 100 |
 | An overlapping calendar entry is in one of the project's calendars (`match.calendar.calendars`) | 60 |
 | The title has one of the project's words (`match.title.words`) | 40 |
-| People paired with the project are on an overlapping entry, or in the transcript | 15 each, 60 at most |
+| People paired with the project are on an overlapping entry, in the transcript, or among the recognised voices | 15 each, 60 at most |
+| Other people who were in the project's earlier meetings more often than in any other project's | 10 each, 30 at most |
+| Words of the project's own dictionary were said, and no other dictionary has them | 5 each, 30 at most |
 | Title words the project's earlier meetings had | 8 each, 24 at most |
+
+When the best project leads the next one by 20 points or more, the question says "This looks like <project>". That is a
+guess: only an answer (or `assign apply`, `set --project`) sets a project. When the engine's own run then recognises
+voices that point to another project than the open question names first, the question is asked again with the new
+reasons and the old one is withdrawn, so one question stays open. A project that `assign` gives to a meeting the engine
+already worked on runs the engine once more, under `engine.afterRecording`, because the project's dictionary and samples
+now count.
 
 It also lists the calendar entries that overlap the meeting (Apple Calendar, which holds the synced Outlook and Teams
 accounts, merged with Wispr Flow's own calendar, which has the attendees' emails), the labels, and the Wispr folder

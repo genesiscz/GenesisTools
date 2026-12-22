@@ -12,7 +12,7 @@ import {
 import { listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
 import { readRecorderState } from "../recorder-shared";
 import { type LinkedSource, linkedSource, meetingSource } from "../sources";
-import type { EngineJob, EngineWaitCode } from "./job";
+import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode } from "./job";
 import { resolveEngineRun } from "./setting";
 
 const { log } = logger.scoped("meetings-engine-jobs");
@@ -121,7 +121,7 @@ export async function jobReadiness(input: {
         return { kind: "cancel", text: "The meeting no longer exists." };
     }
 
-    const automatic = job.trigger === "recording-end";
+    const automatic = AUTOMATIC_TRIGGERS.has(job.trigger);
     const setting = resolveEngineRun({ record, config });
 
     if (automatic && setting.afterRecording.value === "off") {

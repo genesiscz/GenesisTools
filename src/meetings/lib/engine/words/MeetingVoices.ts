@@ -32,18 +32,18 @@ function namesByLibrary(options: {
     library: VoiceLibrarySnapshot | undefined;
     excluded: (name: string) => boolean;
     personName: (name: string) => string;
-}): GroupName[] {
+}): { compared?: VoiceSearch["saved"]; names: GroupName[] } {
     const { people, library, microphone } = options;
     const listed = LISTED.has(people.from);
     if (!library || (options.project && listed)) {
-        return [];
+        return { names: [] };
     }
 
     const named = new Set(options.sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
     const open = [...options.groups.voices].flatMap(([group, voice]) =>
         named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
     );
-    return nameGroupsByLibrary({
+    const names = nameGroupsByLibrary({
         groups: open,
         view: library,
         ...(listed ? { listed: people.people.map((person) => person.name) } : {}),
@@ -58,6 +58,16 @@ function namesByLibrary(options: {
                 people.people.some((one) => one.self && sameName(one.name, person))
             )
     );
+    return { compared: listed ? "listed" : "everybody", names };
+}
+
+/** What the naming of whole voices did, for the note of a run. */
+export interface VoiceSearch {
+    /** The saved voices a run compared because no project and list said whose voices to compare: all, or the listed. */
+    readonly saved?: "everybody" | "listed";
+    /** How many people the voices show, and how many voices show a number instead. */
+    readonly people: number;
+    readonly numbers: number;
 }
 
 /** Names the voices of one meeting: who may be in it, how those people talk, then both witnesses. */
@@ -100,7 +110,7 @@ export async function nameMeetingVoices(options: {
         options.sound,
         nameGroupsByCall({ groups: options.groups, lines: options.measured, selfName: options.selfName, personName })
     );
-    const saved = namesByLibrary({
+    const { compared, names: saved } = namesByLibrary({
         project: record.project,
         people: written,
         groups: options.groups,
@@ -114,7 +124,7 @@ export async function nameMeetingVoices(options: {
     const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
     const people = peopleWith(saved.flatMap((name) => name.person ?? []));
     const profileOf = wordProfiles({ store, record });
-    return nameVoices({
+    const result = await nameVoices({
         witness: options.witness,
         language: config.global.language,
         people,
@@ -133,4 +143,11 @@ export async function nameMeetingVoices(options: {
         },
         model: modelWitness,
     });
+    const shown = [...result.names.voices.values()].map(({ name }) => name.person);
+    const search: VoiceSearch = {
+        ...(compared ? { saved: compared } : {}),
+        people: new Set(shown.filter((person) => person !== undefined)).size,
+        numbers: shown.filter((person) => person === undefined).length,
+    };
+    return { ...result, search };
 }

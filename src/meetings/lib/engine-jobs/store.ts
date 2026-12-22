@@ -9,6 +9,7 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import {
+    AUTOMATIC_TRIGGERS,
     ENGINE_STEP_ORDER,
     type EngineJob,
     type EngineJobLine,
@@ -142,7 +143,7 @@ export class EngineJobStore {
             const active = this.activeFor(input.meeting);
 
             if (active) {
-                const upgrade = active.trigger === "recording-end" && input.trigger !== "recording-end";
+                const upgrade = AUTOMATIC_TRIGGERS.has(active.trigger) && !AUTOMATIC_TRIGGERS.has(input.trigger);
                 const job = this.apply(active.id, {
                     ...(upgrade ? { set: { trigger: input.trigger } } : {}),
                     line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.`,
@@ -306,8 +307,9 @@ export class EngineJobStore {
     }
 }
 
-const ASKED_BY: Record<EngineJobTrigger, string> = {
+export const ASKED_BY: Record<EngineJobTrigger, string> = {
     "recording-end": "the end of the recording",
+    "project-set": "the project the meeting got",
     person: "a person",
     agent: "an agent",
 };

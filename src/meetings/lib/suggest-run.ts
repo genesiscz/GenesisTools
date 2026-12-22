@@ -188,6 +188,8 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     /** Which witness read the words beside the voices, and its logged model calls. Absent when none ran. */
     words?: SuggestInputs["wordsWitness"];
     unheard?: SuggestInputs["unheard"];
+    /** What the naming of whole voices did. Absent when no voice was compared or grouped. */
+    voices?: SuggestInputs["voiceSearch"];
 }> {
     const { store, record } = options;
     using _run = prof.section("run");
@@ -332,7 +334,16 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         inputs.wordCheck?.dispose();
     }
 
-    return { fresh, retired, warnings, config, mode, words: inputs.wordsWitness, unheard: inputs.unheard };
+    return {
+        fresh,
+        retired,
+        warnings,
+        config,
+        mode,
+        words: inputs.wordsWitness,
+        unheard: inputs.unheard,
+        voices: inputs.voiceSearch,
+    };
 }
 
 function suggestDeviceOffers(opened: OpenedMeeting, rules: SuggestRule[], config: MeetingsConfig) {
@@ -735,6 +746,7 @@ async function readSuggestInputs(
                 })
             );
             inputs.voiceNames = named.names;
+            inputs.voiceSearch = named.search;
             inputs.wordsWitness = { witness, calls: named.calls };
             inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
             warnings.push(...named.notes);

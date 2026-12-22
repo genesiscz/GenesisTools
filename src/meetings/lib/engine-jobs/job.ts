@@ -14,8 +14,10 @@ export const ENGINE_STEP_ORDER = Object.keys(ENGINE_STEPS) as EngineStep[];
 
 export const ENGINE_JOB_STATES = ["waiting", "queued", "running", "done", "cancelled", "failed"] as const;
 export type EngineJobState = (typeof ENGINE_JOB_STATES)[number];
-export const ENGINE_JOB_TRIGGERS = ["recording-end", "person", "agent"] as const;
+export const ENGINE_JOB_TRIGGERS = ["recording-end", "project-set", "person", "agent"] as const;
 export type EngineJobTrigger = (typeof ENGINE_JOB_TRIGGERS)[number];
+/** Nobody asked for these runs by name, so they wait for power and follow the setting for a run after a recording. */
+export const AUTOMATIC_TRIGGERS: ReadonlySet<EngineJobTrigger> = new Set(["recording-end", "project-set"]);
 export const ENGINE_WAIT_CODES = ["recording", "battery", "transcript", "project", "other-job"] as const;
 export type EngineWaitCode = (typeof ENGINE_WAIT_CODES)[number];
 
