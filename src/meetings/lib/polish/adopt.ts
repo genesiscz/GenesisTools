@@ -54,7 +54,7 @@ const SUPERSEDED: Record<string, string> = {
 };
 
 const SOURCE_IDS: ReadonlySet<string> = new Set(MEETING_SOURCE_IDS);
-const PART_KEYS = new Set(["part", "record", "token", "start", "end", "rawExport", "shareLink"]);
+const PART_KEYS = new Set(["part", "record", "token", "start", "end", "rawExport", "marker", "shareLink"]);
 const BARE_TIME = /(?<![\w:.[])\d{1,2}:\d{2}(?::\d{2})?(?![\w:\]])/;
 
 function entries(field: string, value: unknown, extras: Json, report: AdoptReport): Json[] {
@@ -109,7 +109,7 @@ function adoptParts(value: unknown, extras: Json, report: AdoptReport): Json[] {
             token: part.token ?? (ordered.length === 1 ? "t" : undefined),
         };
 
-        for (const key of ["start", "end", "rawExport"] as const) {
+        for (const key of ["start", "end", "rawExport", "marker"] as const) {
             if (part[key] !== undefined) {
                 adopted[key] = part[key];
             }
