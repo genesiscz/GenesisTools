@@ -8,6 +8,7 @@ import {
     boundNativeTail,
     frameModelDigest,
     groupingMethod,
+    linksWindows,
     localTurns,
     sampleLimit,
     segments as segmentSchema,
@@ -37,15 +38,17 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, remainingMs, segmentation, embedding, method, from] = process.argv.slice(2);
+    const [parent, remainingMs, segmentation, embedding, method, from, most] = process.argv.slice(2);
     const origin = Number(from);
     const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
+    const maxVoices = most ? Number(most) : undefined;
     if (
         process.ppid !== parentPid ||
         parentPid <= 1 ||
         !Number.isSafeInteger(origin) ||
         origin < 0 ||
+        (maxVoices !== undefined && (!Number.isSafeInteger(maxVoices) || maxVoices < 1)) ||
         !segmentation ||
         !embedding ||
         !Number.isSafeInteger(Number(remainingMs))
@@ -71,8 +74,9 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     const native: NativeModule = local("sherpa-onnx-node");
     const { version } = local("sherpa-onnx-node/package.json");
     const digest = pcmDigest(samples);
-    const { segments, frames, clipped, nativeDigest } =
-        grouping === "recording" ? await recording() : await nativeTurns();
+    const { segments, frames, clipped, nativeDigest, voices } = linksWindows(grouping)
+        ? await recording()
+        : await nativeTurns();
 
     async function recording() {
         if (segmentationDigest !== frameModelDigest) {
@@ -80,12 +84,14 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         }
         const { withFrameModel } = await import("./run-frame-model");
         const { RecordingTurns } = await import("./RecordingTurns");
+        const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
         const encoder = createSpeakerEmbedder({ modelFile: embedding, threads: 1 });
+        const embed = (audio: Float32Array) => {
+            const result = encoder.embed(audio);
+            return "embedding" in result ? result.embedding : undefined;
+        };
         const measured = await withFrameModel(segmentation, async (infer, runtime) => {
-            const detector = new RecordingTurns(infer, (audio) => {
-                const result = encoder.embed(audio);
-                return "embedding" in result ? result.embedding : undefined;
-            });
+            const detector = new RecordingTurns(infer, embed, () => new GlobalVoices({ maxVoices }), globalLocalVoices);
             return { ...(await detector.detect(samples, origin)), runtime };
         });
         if (
@@ -95,7 +101,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         ) {
             throw new Error("Recording inputs changed");
         }
-        const { turns, ...frames } = measured;
+        const { turns, voices, ...frames } = measured;
         return {
             segments: turns.map((turn) => ({
                 start: turn.fromSample / 16000,
@@ -105,6 +111,11 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             frames,
             clipped: 0,
             nativeDigest: acousticDigest(turns),
+            voices: voices.map((voice) => ({
+                speaker: Number(voice.group),
+                vector: voice.vector.map((value) => Math.round(value * 1e6) / 1e6),
+                seconds: Math.round(voice.seconds * 1000) / 1000,
+            })),
         };
     }
 
@@ -123,10 +134,11 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         }
 
         const raw = segmentSchema.parse(diarizer.process(samples));
-        const clipped = raw.filter((segment) => Math.round(segment.end * 16000) > samples.length).length;
         // A segment past the last sample would make the parent refuse every turn of the clip.
+        const clipped = raw.filter((segment) => Math.round(segment.end * 16000) > samples.length).length;
         const segments = boundNativeTail(raw, samples.length);
-        return { segments, frames: undefined, clipped, nativeDigest: acousticDigest(localTurns(segments)) };
+        const nativeDigest = acousticDigest(localTurns(segments));
+        return { segments, frames: undefined, clipped, nativeDigest, voices: undefined };
     }
 
     // Private parent/worker protocol. Never forward diagnostics, paths or PCM.
@@ -137,6 +149,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         nativeDigest,
         frames,
         clipped,
+        voices,
         version,
         segmentationDigest,
         embeddingDigest,

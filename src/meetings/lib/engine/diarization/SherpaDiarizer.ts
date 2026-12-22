@@ -6,10 +6,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
-import { frameModelDigest, groupingMethod, sampleLimit, segments, settings } from "./native-protocol";
+import { type Detection, type Diarizer, detectLimitMs, type TurnRequest } from "./Diarizer";
+import { globalLocalVoices, globalRule } from "./GlobalVoices";
+import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
-import { recurrence } from "./RecurringVoices";
 import { capturedTurns, type TurnResult } from "./turns";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -28,6 +28,16 @@ const receipt = z.object({
                 .array(z.object({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() }))
                 .max(5000),
         })
+        .optional(),
+    voices: z
+        .array(
+            z.object({
+                speaker: z.number().int().nonnegative(),
+                vector: z.array(z.number()).min(1).max(4096),
+                seconds: z.number().nonnegative(),
+            })
+        )
+        .max(64)
         .optional(),
     version: z.string().min(1),
     embeddingDigest: digest,
@@ -98,7 +108,7 @@ export class SherpaDiarizer implements Diarizer {
     readonly needsProjection = true;
     protected readonly grouping: z.infer<typeof groupingMethod> = "native";
 
-    async detect({ pcm, models, signal, timeoutMs, capture }: NativeRequest): Promise<Detection> {
+    async detect({ pcm, models, signal, timeoutMs, capture, kept, bounds }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -109,7 +119,7 @@ export class SherpaDiarizer implements Diarizer {
             pcm.address.toSample - pcm.address.fromSample > sampleLimit(this.grouping) ||
             !Number.isSafeInteger(timeoutMs) ||
             timeoutMs <= 0 ||
-            timeoutMs > 300000
+            timeoutMs > Math.max(300_000, detectLimitMs(sampleLimit(this.grouping) / 16000))
         ) {
             return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
         }
@@ -121,18 +131,25 @@ export class SherpaDiarizer implements Diarizer {
             const embedding = modelPath(models.embedding);
             const expectedEmbedding = sha256File(embedding);
             const expectedSegmentation = sha256File(segmentation);
-            const frameCheck = this.grouping === "recording";
+            const frameCheck = linksWindows(this.grouping);
+            const maxVoices = this.grouping === "global" ? bounds?.maxVoices : undefined;
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
             }
+            const key = {
+                address: pcm.address,
+                backend: this.id,
+                embeddingDigest: expectedEmbedding,
+                segmentationDigest: expectedSegmentation,
+                maxVoices,
+            };
             if (capture) {
                 stage = "incompatible recording capture";
-                return capture.lookup({
-                    address: pcm.address,
-                    backend: this.id,
-                    embeddingDigest: expectedEmbedding,
-                    segmentationDigest: expectedSegmentation,
-                });
+                return capture.lookup(key);
+            }
+            const known = await kept?.find(key);
+            if (known) {
+                return known;
             }
             stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
@@ -150,6 +167,7 @@ export class SherpaDiarizer implements Diarizer {
                     embedding,
                     this.grouping,
                     String(pcm.address.fromSample),
+                    ...(maxVoices === undefined ? [] : [String(maxVoices)]),
                 ],
                 {
                     cwd: import.meta.dir,
@@ -199,7 +217,8 @@ export class SherpaDiarizer implements Diarizer {
                     return { kind: "unavailable", reason: stage, child };
                 }
 
-                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames } = result.data;
+                const { segments, nativeDigest, version, embeddingDigest, segmentationDigest, frames, voices } =
+                    result.data;
                 const origin = pcm.address.fromSample;
                 let end = 0;
                 const overlapWarnings = frames?.warnings.map((span) => {
@@ -213,10 +232,19 @@ export class SherpaDiarizer implements Diarizer {
                     end = span.toSample;
                     return Object.freeze({ fromSample: origin + span.fromSample, toSample: origin + span.toSample });
                 });
-                return {
+                const found: Detection = {
                     ...nativeSegments(pcm, segments),
                     ...(result.data.clipped ? { clippedEnds: result.data.clipped } : {}),
                     ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
+                    ...(voices
+                        ? {
+                              voices: voices.map((voice) => ({
+                                  group: String(voice.speaker),
+                                  vector: voice.vector,
+                                  seconds: voice.seconds,
+                              })),
+                          }
+                        : {}),
                     runtime: {
                         backend: this.id,
                         nativeDigest,
@@ -224,10 +252,12 @@ export class SherpaDiarizer implements Diarizer {
                         embeddingDigest,
                         segmentationDigest,
                         settings: {
-                            ...(this.grouping === "recording"
+                            ...(linksWindows(this.grouping)
                                 ? {
                                       recordingGrid,
-                                      recurrence,
+                                      globalRule,
+                                      globalLocalVoices,
+                                      maxVoices,
                                       origin,
                                       calls: frames?.calls,
                                       encodedSamples: frames?.encodedSamples,
@@ -238,6 +268,8 @@ export class SherpaDiarizer implements Diarizer {
                     },
                     child,
                 };
+                await kept?.keep(key, found);
+                return found;
             } finally {
                 clearTimeout(timer);
                 signal?.removeEventListener("abort", stop);

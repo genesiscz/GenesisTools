@@ -830,19 +830,21 @@ test("the sealed acoustic comparison varies one implementation at a time", async
     const result = await compareAcoustics();
     // Every detector a mode can bind is one arm; the replay of the provider's own turns is not a detector.
     const detectors = diarizers.ids.filter((id) => id !== "captured");
-    expect(detectors).toContain("recording");
+    expect(detectors).toContain("global");
     expect(result.arms.map((a) => a.name)).toEqual([
         "D0+S0",
         "D0+S1",
         "D0+S2",
         "D0+S3",
+        "D0+S4",
         ...detectors.map((_, i) => `D${i + 1}+S0`),
     ]);
     expect(new Set(result.arms.map((a) => a.pcmDigest)).size).toBe(1);
-    expect(result.arms.slice(4).map((a) => a.kind)).toEqual(detectors.map(() => "unavailable"));
-    expect(result.arms.slice(4).map((a) => a.parts.diarize)).toEqual(detectors);
-    expect(result.arms.slice(0, 4).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0]);
-    expect(result.arms.slice(0, 4).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440]);
+    expect(result.arms.slice(5).map((a) => a.kind)).toEqual(detectors.map(() => "unavailable"));
+    expect(result.arms.slice(5).map((a) => a.parts.diarize)).toEqual(detectors);
+    // dominant-stretch (S4) cuts the windows of exclusive-turn (S3); only the window a line offers differs.
+    expect(result.arms.slice(0, 5).map((a) => a.contaminatedSamples)).toEqual([8000, 0, 0, 0, 0]);
+    expect(result.arms.slice(0, 5).map((a) => a.keptSamples)).toEqual([96000, 85440, 88000, 85440, 85440]);
     expect(result.repeatable).toBe(false);
     expect(result.samplingRepeatable).toBe(true);
     expect(result.detectionChecks.map((r) => r.status)).toEqual(detectors.map(() => "unavailable"));
@@ -1359,7 +1361,7 @@ test("whole-recording comparisons change one binding only and refuse ordinary ho
     const trial = choose("clean-interior");
     expect(trial?.parts).toEqual({ ...modes.automatic.parts, sample: "clean-interior" });
     expect(Object.isFrozen(trial?.parts)).toBe(true);
-    expect(modes.automatic.parts.sample).toBe("exclusive-turn");
+    expect(modes.automatic.parts.sample).toBe("dominant-stretch");
     expect(choose("no-screen")?.parts).toEqual({ ...modes.automatic.parts, observe: "metadata-only" });
     expect(() => choose("toString")).toThrow();
     expect(() => choose("clean-interior", "/ordinary-home")).toThrow();

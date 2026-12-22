@@ -333,6 +333,7 @@ export class RecordingInputs {
             seat,
             verified: piece.verified && engine.diarizer.needsProjection,
         });
+        const activityAt = observation.activity();
         for (const line of inputs.measuredLines!) {
             if (channelFor(line).side === seat || line.startSec < zeroSec || line.endSec > piece.until) {
                 continue;
@@ -353,7 +354,7 @@ export class RecordingInputs {
                 }
                 continue;
             }
-            const activity = observation.activityAt({ fromSec: line.startSec, toSec: line.endSec });
+            const activity = activityAt({ fromSec: line.startSec, toSec: line.endSec });
             if (activity) {
                 opposite.set(line.index, activity);
             }

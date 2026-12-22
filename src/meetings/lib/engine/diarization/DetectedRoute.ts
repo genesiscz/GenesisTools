@@ -1,6 +1,6 @@
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { acousticDigest, containsSamples, type PhysicalSpan, pcmDigest, type VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Diarizer, TurnRequest } from "./Diarizer";
+import type { Diarizer, TurnRequest, TurnVoice } from "./Diarizer";
 import { capturedTurns, type TurnResult } from "./turns";
 
 /** Projection and sampling consume one successful detection on exactly one physical route. */
@@ -12,7 +12,9 @@ export class DetectedRoute {
         private readonly pcm: VerifiedPcm,
         readonly result: Extract<TurnResult, { kind: "ok" }>,
         readonly overlapWarnings: readonly PhysicalSpan[],
-        readonly embeddingDigest?: string
+        readonly embeddingDigest?: string,
+        /** The pooled vector of each final voice that has turns, when the diarizer returns them. */
+        readonly voices: readonly TurnVoice[] = []
     ) {
         this.digest = acousticDigest(["detected-route/1", backend, pcm.address, result.turns]);
     }
@@ -46,12 +48,14 @@ export class DetectedRoute {
         if (sealed.kind !== "ok") {
             throw new Error("Missing or out-of-route turns");
         }
+        const groups = new Set(sealed.turns.map((turn) => turn.group));
         return new DetectedRoute(
             diarizer.id,
             request.pcm,
             Object.freeze(sealed),
             Object.freeze(warnings),
-            result.runtime?.embeddingDigest
+            result.runtime?.embeddingDigest,
+            Object.freeze((result.voices ?? []).filter((voice) => groups.has(voice.group)))
         );
     }
 
@@ -84,7 +88,8 @@ export class DetectedRoute {
             pcm,
             Object.freeze(result),
             Object.freeze(this.overlapWarnings.flatMap(clip)),
-            this.embeddingDigest
+            this.embeddingDigest,
+            this.voices
         );
     }
 

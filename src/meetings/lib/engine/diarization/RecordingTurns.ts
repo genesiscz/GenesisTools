@@ -1,9 +1,9 @@
+import { poolVoice } from "../identity/GroupNaming";
 import type { PhysicalSpan } from "../signal/VerifiedPcm";
+import type { TurnVoice } from "./Diarizer";
 import { type FrameScores, frameStates } from "./FrameOverlap";
 import { frameGeometry } from "./native-protocol";
-import { RecurringVoices } from "./RecurringVoices";
-import type { AnonymousTurn } from "./turns";
-import { correspondence } from "./WindowedTurns";
+import type { VoiceLinker } from "./VoiceLinker";
 
 const rate = 16_000;
 export const recordingGrid = Object.freeze({
@@ -11,9 +11,15 @@ export const recordingGrid = Object.freeze({
     step: 5 * rate,
     context: 2.5 * rate,
     minRun: 0.2 * rate,
-    minVoice: 1.2 * rate,
 });
-const { width, step, context, minRun, minVoice } = recordingGrid;
+const { width, step, context, minRun } = recordingGrid;
+
+/** How one window treats its local voices. Every window names its voices anew, so only the linker joins
+ * windows, and each final voice comes back as one set of spans. */
+export interface LocalVoices {
+    /** The least exclusive speech, in samples, that gets a vector. */
+    readonly minVoice: number;
+}
 const { stride, receptiveField } = frameGeometry;
 const voices = [1, 2, 4];
 // Pinned three-speaker powerset in increasing cardinality and lexicographic order.
@@ -46,6 +52,23 @@ function spans(scores: FrameScores, offset: number, extent: PhysicalSpan) {
     return rows;
 }
 
+/** One voice, one set of spans: pieces that touch or overlap become one turn. */
+function joined<T extends { fromSample: number; toSample: number; group: string }>(turns: readonly T[]): T[] {
+    const rows: T[] = [];
+    const open = new Map<string, T>();
+    for (const turn of [...turns].sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample)) {
+        const last = open.get(turn.group);
+        if (last && turn.fromSample <= last.toSample) {
+            last.toSample = Math.max(last.toSample, turn.toSample);
+        } else {
+            const row = { ...turn };
+            rows.push(row);
+            open.set(turn.group, row);
+        }
+    }
+    return rows;
+}
+
 function append<T extends { fromSample: number; toSample: number }>(rows: T[], span: T) {
     const last = rows.at(-1);
     if (last && last.toSample === span.fromSample) {
@@ -62,7 +85,9 @@ function append<T extends { fromSample: number; toSample: number }>(rows: T[], s
 export class RecordingTurns {
     constructor(
         private readonly infer: (window: Float32Array) => Promise<FrameScores>,
-        private readonly embed: (audio: Float32Array) => readonly number[] | undefined
+        private readonly embed: (audio: Float32Array) => readonly number[] | undefined,
+        private readonly linker: () => VoiceLinker,
+        private readonly local: LocalVoices
     ) {}
 
     async detect(samples: Float32Array, origin = 0) {
@@ -74,10 +99,10 @@ export class RecordingTurns {
         ) {
             throw new Error("Invalid recording samples");
         }
-        const identities = new RecurringVoices();
+        const identities = this.linker();
         const outputs = new Map<string, Array<{ fromSample: number; toSample: number; group: string }>>();
         const warnings: Array<{ fromSample: number; toSample: number }> = [];
-        let previous: AnonymousTurn[] = [];
+        const heard: Array<{ group: string; vector: readonly number[]; seconds: number }> = [];
         let next = 0,
             encodedSamples = 0,
             calls = 0;
@@ -88,26 +113,7 @@ export class RecordingTurns {
             const window = new Float32Array(width);
             window.set(samples.subarray(fromSample, toSample), fromSample - start);
             const rows = spans(await this.infer(window), start, { fromSample, toSample });
-            const current = rows.flatMap((row) =>
-                voices
-                    .filter((bit) => row.mask & bit)
-                    .map((bit) => ({
-                        fromSample: row.fromSample,
-                        toSample: row.toSample,
-                        group: String(bit),
-                    }))
-            );
-            const names = correspondence({
-                previous,
-                current,
-                shared: { fromSample, toSample: Math.min(toSample, base + context) },
-            });
-            for (const bit of voices) {
-                if (!names.has(String(bit))) {
-                    names.set(String(bit), String(next++));
-                }
-            }
-            previous = current.map((turn) => ({ ...turn, group: names.get(turn.group)! }));
+            const names = new Map(voices.map((bit) => [bit, String(next++)]));
             const core = rows.flatMap((row) => {
                 const fromSample = Math.max(base, row.fromSample),
                     toSample = Math.min(base + step, row.toSample);
@@ -120,7 +126,7 @@ export class RecordingTurns {
             }
             const present: string[] = [];
             for (const bit of voices) {
-                const group = names.get(String(bit))!;
+                const group = names.get(bit)!;
                 const turns = outputs.get(group) ?? [];
                 const active = core.filter((row) => row.mask & bit);
                 if (!active.length) {
@@ -133,7 +139,7 @@ export class RecordingTurns {
                 outputs.set(group, turns);
                 const exclusive = active.filter((row) => row.mask === bit && row.toSample - row.fromSample >= minRun);
                 const size = exclusive.reduce((n, row) => n + row.toSample - row.fromSample, 0);
-                if (size < minVoice) {
+                if (size < this.local.minVoice) {
                     continue;
                 }
                 const audio = new Float32Array(size);
@@ -147,15 +153,21 @@ export class RecordingTurns {
                 const vector = this.embed(audio);
                 if (vector) {
                     identities.add(group, vector, size);
+                    heard.push({ group, vector, seconds: size / rate });
                 }
             }
             identities.separate(present);
         }
         const aliases = identities.assign();
-        const turns = [...outputs.values()]
-            .flat()
-            .map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }))
-            .sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
-        return { turns, warnings, calls, encodedSamples };
+        const linked = [...outputs.values()].flat().map((t) => ({ ...t, group: aliases.get(t.group) ?? t.group }));
+        const turns = joined(linked).sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
+        const finals = new Set(turns.map((turn) => turn.group));
+        const pooled = [...Map.groupBy(heard, (row) => aliases.get(row.group) ?? row.group)].flatMap(
+            ([group, rows]): TurnVoice[] => {
+                const voice = finals.has(group) ? poolVoice(rows) : undefined;
+                return voice ? [{ group, ...voice }] : [];
+            }
+        );
+        return { turns, warnings, calls, encodedSamples, voices: pooled };
     }
 }

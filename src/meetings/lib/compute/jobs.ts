@@ -5,6 +5,7 @@ import {
     type Fault,
     fail,
     type Job,
+    kindLimits,
     limits,
     type Result,
     type Submission,
@@ -405,7 +406,8 @@ export class ComputeHost {
         };
     }
     async settled() {
-        const deadline = Date.now() + limits.lifetime + 2000;
+        const lifetimes = Array.from(this.#work.values(), (t) => kindLimits[t.submission.spec.kind].lifetime);
+        const deadline = Date.now() + Math.max(limits.lifetime, ...lifetimes) + 2000;
         while (this.#running.size) {
             await withTimeout(Promise.all(this.#running.values()), Math.max(1, deadline - Date.now()));
         }

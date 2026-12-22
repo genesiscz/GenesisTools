@@ -14,6 +14,10 @@ export const limits = {
     lifetime: 30000,
     retention: 300000,
     retrieval: 60000,
+    voices: 64,
+    people: 128,
+    citedLines: 64,
+    answerTokens: 16_384,
 } as const;
 export const hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const count = z.number().int().nonnegative();
@@ -27,7 +31,20 @@ const spec = z.discriminatedUnion("kind", [
         frames: count.min(1).max(limits.audio / 4),
     }),
     z.strictObject({ kind: z.literal("select"), format: z.literal("json"), choices: count.min(1).max(12) }),
+    z.strictObject({
+        kind: z.literal("name-voices"),
+        format: z.literal("json"),
+        voices: count.min(1).max(limits.voices),
+        people: count.min(1).max(limits.people),
+    }),
 ]);
+export type Kind = z.infer<typeof spec>["kind"];
+/** What each kind may send and how long it may run. A meeting's whole transcript needs more of both than an excerpt. */
+export const kindLimits = {
+    turns: { bytes: limits.audio, lifetime: limits.lifetime },
+    select: { bytes: limits.text, lifetime: limits.lifetime },
+    "name-voices": { bytes: 524_288, lifetime: 180_000 },
+} as const satisfies Record<Kind, { bytes: number; lifetime: number }>;
 export const submissionSchema = z
     .strictObject({
         v: z.literal(1),
@@ -38,10 +55,37 @@ export const submissionSchema = z
         bytes: count.min(1).max(limits.audio),
         sha256: hash,
     })
-    .refine((s) => (s.spec.kind === "turns" ? s.bytes === s.spec.frames * 4 : s.bytes <= limits.text));
+    .refine((s) =>
+        s.spec.kind === "turns" ? s.bytes === s.spec.frames * 4 : s.bytes <= kindLimits[s.spec.kind].bytes
+    );
 export const choices = z.strictObject({
     candidates: z.array(z.strictObject({ key: count, excerpt: z.string().min(1).max(480) })).max(12),
 });
+/** Only text and two closed lists: anonymous voice ids and the names an answer may use. */
+export const voiceNamesRequest = z
+    .strictObject({
+        system: z.string().min(1),
+        prompt: z.string().min(1),
+        voices: z.array(z.string().regex(/^[\w.:#/-]{1,64}$/)).max(limits.voices),
+        people: z.array(z.string().trim().min(1).max(200)).max(limits.people),
+        maxOutputTokens: count.min(1).max(limits.answerTokens),
+    })
+    .refine(({ voices, people }) => new Set(voices).size === voices.length && new Set(people).size === people.length, {
+        message: "A voice id and a name each stand in their list once",
+    })
+    // A voice id that is a person's name would tell the host who the client thinks it is.
+    .refine(({ voices, people }) => !voices.some((voice) => people.includes(voice)), {
+        message: "A voice id must be anonymous",
+    });
+export type VoiceNamesRequest = z.infer<typeof voiceNamesRequest>;
+/** `voice` and `person` are positions in the request's lists, so an answer cannot carry a name the client did not send. */
+const voiceName = z.strictObject({
+    voice: count,
+    person: count.optional(),
+    confidence: z.number().min(0).max(1),
+    lines: z.array(count).max(limits.citedLines),
+});
+export type WireVoiceName = z.infer<typeof voiceName>;
 export const resultSchema = z.strictObject({
     v: z.literal(1),
     intent,
@@ -60,6 +104,12 @@ export const resultSchema = z.strictObject({
         }),
         z.strictObject({ kind: z.literal("silence") }),
         z.strictObject({ kind: z.literal("select"), keys: z.array(count).max(12) }),
+        z.strictObject({
+            kind: z.literal("name-voices"),
+            names: z.array(voiceName).max(limits.voices),
+            /** Entries of the raw answer that named a voice or a person outside the lists, or a voice twice. */
+            dropped: count,
+        }),
     ]),
 });
 export const fault = z.enum([
@@ -104,7 +154,7 @@ export type Fault = z.infer<typeof fault>;
 export type Failure = z.infer<typeof errorSchema>;
 export interface Profile {
     id: string;
-    kind: Submission["spec"]["kind"];
+    kind: Kind;
     implementationHash: string;
     modelHashes: readonly string[];
 }
@@ -157,6 +207,14 @@ export function audioJob(pcm: VerifiedPcm, profile: string): Job {
     };
 }
 
+function readVoiceNamesRequest(body: Uint8Array): VoiceNamesRequest | undefined {
+    try {
+        return voiceNamesRequest.safeParse(parse(body)).data;
+    } catch {
+        return undefined;
+    }
+}
+
 export function validateJob({ submission, body }: { submission: unknown; body: Uint8Array }) {
     const data = submissionSchema.safeParse(submission);
     if (
@@ -170,6 +228,10 @@ export function validateJob({ submission, body }: { submission: unknown; body: U
     const spec = data.data.spec;
     if (spec.kind === "turns") {
         return new Float32Array(Uint8Array.from(body).buffer).every(Number.isFinite);
+    }
+    if (spec.kind === "name-voices") {
+        const request = readVoiceNamesRequest(body);
+        return request?.voices.length === spec.voices && request.people.length === spec.people;
     }
     try {
         const result = choices.parse(parse(body));
@@ -215,6 +277,15 @@ export function validateResult({
         return output.kind === "select" &&
             new Set(output.keys).size === output.keys.length &&
             output.keys.every((k) => k < spec.choices)
+            ? r
+            : undefined;
+    }
+    if (spec.kind === "name-voices") {
+        return output.kind === "name-voices" &&
+            new Set(output.names.map((name) => name.voice)).size === output.names.length &&
+            output.names.every(
+                ({ voice, person }) => voice < spec.voices && (person === undefined || person < spec.people)
+            )
             ? r
             : undefined;
     }

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AnonymousTurn } from "./turns";
 
 const rate = 16000;
@@ -24,25 +27,24 @@ test("a native turn past the physical audio is bounded, and one that starts past
     expect(boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length)).toEqual([]);
 });
 
-describe("one speaker analysis for the entire track", () => {
-    test("disjoint returns can share a group but simultaneous lookalikes and ambiguous rivals cannot", async () => {
-        const { RecurringVoices } = await import("./RecurringVoices");
-        const voices = new RecurringVoices();
-        voices.add("a", [1, 0], 48000);
-        voices.add("b", [0, 1], 40000);
-        voices.add("c", [1, 0.01], 32000);
-        voices.add("d", [1, 0], 30000);
-        voices.separate(["c", "d"]);
-        voices.add("e", [1, 1], 20000);
-        const groups = voices.assign();
-        const key = (group: string) => groups.get(group) ?? group;
-        expect(key("a")).toBe(key("c"));
-        expect(key("b")).not.toBe(key("a"));
-        expect(key("d")).not.toBe(key("c"));
-        expect(key("e")).toBe("e");
-        expect(() => voices.add("f", [1, 0], 32000)).toThrow();
-        expect(() => new RecurringVoices().add("a", [NaN, 0], 32000)).toThrow();
-    });
+describe("one segmentation grid over the entire track", () => {
+    /** Joins the groups whose vectors are equal, so a test sees the grid and not a clustering rule. */
+    const sameVector = () => {
+        const owners = new Map<string, string>();
+        const aliases = new Map<string, string>();
+        return {
+            separate() {},
+            add(group: string, vector: readonly number[]) {
+                const owner = owners.get(vector.join());
+                if (owner === undefined) {
+                    owners.set(vector.join(), group);
+                } else {
+                    aliases.set(group, owner);
+                }
+            },
+            assign: () => aliases,
+        };
+    };
 
     test("cores own each physical sample once and only exclusive speech reaches the encoder", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
@@ -74,7 +76,9 @@ describe("one speaker analysis for the entire track", () => {
             (audio) => {
                 inputs.push(audio.length);
                 return audio[Math.floor(audio.length / 2)]! > 0.3 ? [1, 0] : [0, 1];
-            }
+            },
+            sameVector,
+            { minVoice: 1.2 * rate }
         );
         const result = await detector.detect(samples);
         expect(windows).toBe(3);
@@ -105,12 +109,198 @@ describe("one speaker analysis for the entire track", () => {
 
     test("a broken model cannot report a silent meeting", async () => {
         const { RecordingTurns } = await import("./RecordingTurns");
-        const detector = new RecordingTurns(async () => ({ dims: [1, 589, 7], data: new Float32Array(589 * 7) }), same);
+        const detector = new RecordingTurns(
+            async () => ({ dims: [1, 589, 7], data: new Float32Array(589 * 7) }),
+            same,
+            sameVector,
+            { minVoice: rate }
+        );
         await expect(detector.detect(new Float32Array(10000))).rejects.toThrow("normalized");
     });
 });
 
-test("the recording binding needs the pinned model and never reports a missing installation as silence", async () => {
+describe("all voices of one recording grouped at once", () => {
+    // A voice is one axis of six, with a small repeatable lean so that no two vectors are equal.
+    const voiceOf = (axis: number, salt: number, lean = 0.2) => {
+        const vector = Array<number>(6).fill(0);
+        vector[axis] = 1;
+        vector[(axis + 1 + (salt % 5)) % 6]! += lean * (0.5 + (salt % 3) / 4);
+        return vector;
+    };
+    const long = 3 * rate;
+    const fill = async (bounds: { maxVoices?: number }, counts: readonly number[]) => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const voices = new GlobalVoices(bounds);
+        const groups: string[][] = counts.map(() => []);
+        let id = 0;
+        for (let turn = 0; turn < Math.max(...counts); turn++) {
+            for (const [axis, count] of counts.entries()) {
+                if (turn < count) {
+                    const group = String(id++);
+                    voices.add(group, voiceOf(axis, turn), long);
+                    voices.separate([group]);
+                    groups[axis]!.push(group);
+                }
+            }
+        }
+        return { voices, groups };
+    };
+    const finalOf = (aliases: Map<string, string>, groups: readonly string[]) => [
+        ...new Set(groups.map((group) => aliases.get(group) ?? group)),
+    ];
+
+    test("the roster bound caps the voices and never forces a count", async () => {
+        for (const [bounds, expected] of [
+            [{}, 3],
+            [{ maxVoices: 6 }, 3],
+            [{ maxVoices: 2 }, 2],
+            [{ maxVoices: 1 }, 1],
+        ] as const) {
+            const { voices, groups } = await fill(bounds, [16, 16, 16]);
+            const aliases = voices.assign();
+            const final = groups.map((members) => finalOf(aliases, members));
+            expect(final.every((ids) => ids.length === 1)).toBe(true);
+            expect(new Set(final.flat()).size).toBe(expected);
+            expect(() => voices.assign()).toThrow();
+        }
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const brief = new GlobalVoices();
+        for (const [group, axis] of [
+            ["a", 0],
+            ["b", 1],
+            ["c", 0],
+        ] as const) {
+            brief.add(group, voiceOf(axis, 1), 0.5 * rate);
+            brief.separate([group]);
+        }
+        expect([...brief.assign()]).toEqual([["c", "a"]]);
+        // No vector at all: one voice for the channel, not one per window.
+        const silent = new GlobalVoices();
+        for (const window of [["a"], ["b", "c"], ["d"]]) {
+            silent.separate(window);
+        }
+        expect([...silent.assign()]).toEqual([
+            ["b", "a"],
+            ["c", "a"],
+            ["d", "a"],
+        ]);
+        expect([...new GlobalVoices().assign()]).toEqual([]);
+        expect(() => new GlobalVoices({ maxVoices: 0 })).toThrow();
+        expect(() => new GlobalVoices().add("a", [0, 0], long)).toThrow();
+    });
+
+    test("a cluster of four vectors or fewer joins the nearest large voice and a cluster of five stays", async () => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        // The odd voice leans towards voice 0, yet stays under the cosine that would link it there.
+        const odd = (salt: number) => [0.3, 0, 0, 0, 1, 0.02 * salt];
+        for (const [size, expected] of [
+            [4, 2],
+            [5, 3],
+        ] as const) {
+            const voices = new GlobalVoices();
+            for (let turn = 0; turn < 10; turn++) {
+                voices.add(`a${turn}`, voiceOf(0, turn), long);
+                voices.add(`b${turn}`, voiceOf(1, turn), long);
+            }
+            for (let turn = 0; turn < size; turn++) {
+                voices.add(`c${turn}`, odd(turn), long);
+            }
+            const aliases = voices.assign();
+            const key = (group: string) => aliases.get(group) ?? group;
+            expect(new Set([...Array(10).keys()].flatMap((turn) => [key(`a${turn}`), key(`b${turn}`)])).size).toBe(2);
+            expect(new Set(["a0", "b0", "c0"].map(key)).size).toBe(expected);
+            expect(key("c0")).toBe(size === 4 ? key("a0") : key("c1"));
+        }
+    });
+
+    test("two small modes of one voice stay one voice, which the sparse graph of the recipe split", async () => {
+        const { GlobalVoices, globalRule } = await import("./GlobalVoices");
+        // Voice c is heard in two conditions: two tight modes with a cosine of 0.61, under the merge cosine.
+        const jitter = (salt: number) => [0.05 * (salt % 7), 0.04 * (salt % 5), 0.03 * (salt % 3)];
+        const modes = [
+            ...Array.from({ length: 185 }, (_, i) => ["a", [1, 0, 0, 0, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 185 }, (_, i) => ["b", [0, 1, 0, 0, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 15 }, (_, i) => ["c1", [0, 0, 1, 0.8, 0, ...jitter(i)]] as const),
+            ...Array.from({ length: 15 }, (_, i) => ["c2", [0, 0, 1, 0, 0.8, ...jitter(i)]] as const),
+        ];
+        const count = (rule: typeof globalRule) => {
+            const voices = new GlobalVoices({}, rule);
+            for (const [index, [, vector]] of modes.entries()) {
+                voices.add(String(index), vector, long);
+                voices.separate([String(index)]);
+            }
+            const aliases = voices.assign();
+            const key = (index: number) => aliases.get(String(index)) ?? String(index);
+            return { voices: new Set(modes.map((_, index) => key(index))).size, key };
+        };
+        const kept = count(globalRule);
+        expect(kept.voices).toBe(3);
+        expect(kept.key(370)).toBe(kept.key(385));
+        expect(count({ ...globalRule, keepShare: 0.012 }).voices).toBe(4);
+    });
+
+    test("the second pass places short and silent groups and keeps two voices of one window apart", async () => {
+        const { GlobalVoices } = await import("./GlobalVoices");
+        const voices = new GlobalVoices();
+        for (let turn = 0; turn < 6; turn++) {
+            voices.add(`a${turn}`, voiceOf(0, turn), long);
+            voices.separate([`a${turn}`]);
+        }
+        for (let turn = 0; turn < 6; turn++) {
+            voices.add(`b${turn}`, voiceOf(1, turn), long);
+            voices.separate([`b${turn}`]);
+        }
+        // Too short to shape a cluster: an odd direction that is nearer to voice 1.
+        voices.add("short", [0.2, 0.6, 0, 1, 0, 0], 0.5 * rate);
+        voices.separate(["short"]);
+        // No vector at all, heard next to a window of voice 1 and never in a window of voice 0.
+        voices.separate(["quiet"]);
+        // Both sound like voice 0 in one window: the longer one keeps it, the other takes the next voice.
+        voices.add("main", voiceOf(0, 1), long);
+        voices.add("echo", voiceOf(0, 2), rate);
+        voices.separate(["main", "echo"]);
+        const aliases = voices.assign();
+        const key = (group: string) => aliases.get(group) ?? group;
+        expect(key("a0")).not.toBe(key("b0"));
+        expect(key("short")).toBe(key("b0"));
+        expect(key("quiet")).toBe(key("b0"));
+        expect(key("main")).toBe(key("a0"));
+        expect(key("echo")).toBe(key("b0"));
+        expect(new Set([...aliases.values(), key("a0"), key("b0")]).size).toBe(2);
+    });
+
+    test("a voice that crosses windows returns as one turn", async () => {
+        const { RecordingTurns } = await import("./RecordingTurns");
+        const { GlobalVoices, globalLocalVoices } = await import("./GlobalVoices");
+        const samples = new Float32Array(15 * rate).fill(0.5);
+        let windows = 0;
+        const infer = async () => {
+            const first = (windows++ * 5 - 2.5) * rate;
+            const data = new Float32Array(589 * 7).fill(-100);
+            for (let f = 0; f < 589; f++) {
+                const at = first + f * 270 + 495;
+                data[7 * f + (at < 0 || at >= samples.length ? 0 : 1)] = 0;
+            }
+            return { dims: [1, 589, 7], data };
+        };
+        const detector = new RecordingTurns(
+            infer,
+            () => [1, 0],
+            () => new GlobalVoices(),
+            globalLocalVoices
+        );
+        const { turns, calls, voices: pooled } = await detector.detect(samples);
+        expect(calls).toBe(3);
+        expect(turns).toHaveLength(1);
+        expect(turns[0]!.toSample - turns[0]!.fromSample).toBeGreaterThan(14.9 * rate);
+        // The final voice carries the pooled vector of its local voices and the exclusive speech behind it.
+        expect(pooled).toHaveLength(1);
+        expect(pooled[0]).toMatchObject({ group: turns[0]!.group, vector: [1, 0] });
+        expect(pooled[0]!.seconds).toBeGreaterThan(9);
+    });
+});
+
+test("the global binding needs the pinned model and never reports a missing installation as silence", async () => {
     const { diarizers } = await import("./registry");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
     const pcm = VerifiedPcm.create(new Float32Array(rate), {
@@ -123,8 +313,8 @@ test("the recording binding needs the pinned model and never reports a missing i
         fromSample: 0,
         clockMapId: "base",
     });
-    const selected = diarizers.create("recording");
-    expect(selected.id).toBe("recording");
+    const selected = diarizers.create("global");
+    expect(selected.id).toBe("global");
     expect(
         await selected.detect({
             pcm,
@@ -135,7 +325,146 @@ test("the recording binding needs the pinned model and never reports a missing i
     ).toMatchObject({ kind: "unavailable" });
 });
 
-test("a recording capture cannot follow a changed model, clock, signal or channel", async () => {
+test("a longer track gets more time from the detector, and the native route takes the limit of its longest track", async () => {
+    const { detectLimitMs } = await import("./Diarizer");
+    const { sampleLimit } = await import("./native-protocol");
+    const { diarizers } = await import("./registry");
+    const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+    const longest = detectLimitMs(sampleLimit("global") / rate);
+    // Measured at a load of 234: 28 s for 17 minutes. Two hours need about 200 s there, and get more than three times that.
+    expect(detectLimitMs(17 * 60)).toBeGreaterThan(3 * 28_000);
+    expect(detectLimitMs(2 * 60 * 60)).toBeGreaterThan(3 * 200_000);
+    const pcm = VerifiedPcm.create(new Float32Array(rate), {
+        pieceId: "row",
+        sourceRevision: "f".repeat(64),
+        track: "source-mic",
+        channel: 0,
+        decodeOrigin: "decode-0",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: "base",
+    });
+    const refusal = async (timeoutMs: number) => {
+        const found = await diarizers
+            .create("global")
+            .detect({ pcm, models: { segmentation: "missing", embedding: "missing" }, timeoutMs, lines: [] });
+        return found.kind === "ok" ? undefined : found.reason;
+    };
+    expect(await refusal(longest)).toContain("missing local models");
+    expect(await refusal(longest + 1)).toBe("unsupported route, sandbox or budget");
+});
+
+describe("kept detections", () => {
+    const origin = {
+        sourceRevision: "f".repeat(64),
+        pieceId: "row",
+        track: "source-mic" as const,
+        channel: 0 as const,
+        decodeOrigin: "decode-0",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: "base",
+    };
+    const digests = { embeddingDigest: "c".repeat(64), segmentationDigest: "d".repeat(64) };
+    const versions = () => ["1.0.0", "1.0.0"];
+
+    async function kept() {
+        const { KEPT_DETECTIONS_FILE, KeptDetections } = await import("./KeptDetections");
+        const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+        const file = join(mkdtempSync(join(tmpdir(), "kept-detections-")), KEPT_DETECTIONS_FILE);
+        const pcm = VerifiedPcm.create(new Float32Array(rate), origin);
+        const found = {
+            kind: "ok" as const,
+            turns: [turn("0", [0, 1])],
+            overlap: "unknown" as const,
+            pcmDigest: pcm.address.pcmDigest,
+            voices: [{ group: "0", vector: [0.25, -0.5], seconds: 1 }],
+        };
+        const key = { address: pcm.address, backend: "global", ...digests, maxVoices: 3 };
+        return { KeptDetections, VerifiedPcm, file, pcm, found, key };
+    }
+
+    test("another reader of the meeting finds what one run heard, and a silent channel too", async () => {
+        const { KeptDetections, VerifiedPcm, file, found, key } = await kept();
+        const call = VerifiedPcm.create(new Float32Array(rate).fill(0.1), {
+            ...origin,
+            track: "source-call",
+            channel: 1,
+        });
+        const silent = {
+            kind: "empty" as const,
+            reason: "silence" as const,
+            turns: [] as const,
+            pcmDigest: call.address.pcmDigest,
+        };
+        const silentKey = { ...key, address: call.address };
+        await Promise.all([
+            new KeptDetections(file, versions).keep(key, { ...found, child: { pid: 1, exit: 0 } }),
+            new KeptDetections(file, versions).keep(silentKey, silent),
+        ]);
+        expect(await new KeptDetections(file, versions).find(key)).toEqual(found);
+        expect(await new KeptDetections(file, versions).find(silentKey)).toEqual(silent);
+        expect(statSync(file).mode & 0o077).toBe(0);
+    });
+
+    test("another sound, voice bound, model, diarizer or runtime listens again", async () => {
+        const { KeptDetections, VerifiedPcm, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        await store.keep(key, found);
+        const louder = VerifiedPcm.create(new Float32Array(rate).fill(0.1), origin);
+        for (const other of [
+            { ...key, address: louder.address },
+            { ...key, maxVoices: 4 },
+            { ...key, maxVoices: undefined },
+            { ...key, embeddingDigest: "e".repeat(64) },
+            { ...key, backend: "sherpa" },
+        ]) {
+            expect(await store.find(other)).toBeUndefined();
+        }
+        expect(await new KeptDetections(file, () => ["1.0.0", "1.0.1"]).find(key)).toBeUndefined();
+        expect(await new KeptDetections(file, () => undefined).find(key)).toBeUndefined();
+    });
+
+    test("a stopped run is never kept, and a damaged file is a miss that the next run repairs", async () => {
+        const { KeptDetections, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        await store.keep(key, { kind: "cancelled", reason: "deadline" });
+        expect(existsSync(file)).toBe(false);
+        await store.keep(key, found);
+        const text = readFileSync(file, "utf8");
+        writeFileSync(file, text.replace("0.25", "0.75"));
+        expect(await store.find(key)).toBeUndefined();
+        writeFileSync(file, text.slice(0, 40));
+        expect(await store.find(key)).toBeUndefined();
+        await store.keep(key, found);
+        expect(await store.find(key)).toEqual(found);
+    });
+
+    test("the native diarizer answers from the kept detection and starts no worker", async () => {
+        const { pcm, found } = await kept();
+        const { SherpaDiarizer } = await import("./SherpaDiarizer");
+        const model = join(mkdtempSync(join(tmpdir(), "kept-model-")), "model.onnx");
+        writeFileSync(model, "not a model");
+        const asked: string[] = [];
+        const request = { pcm, models: { segmentation: model, embedding: model }, timeoutMs: 1000, lines: [] };
+        const answer = await new SherpaDiarizer().detect({
+            ...request,
+            kept: {
+                find: async (key) => {
+                    asked.push(key.backend);
+                    return found;
+                },
+                keep: async () => {
+                    throw new Error("nothing new was heard");
+                },
+            },
+        });
+        expect(answer).toBe(found);
+        expect(asked).toEqual(["sherpa"]);
+    });
+});
+
+test("a recording capture cannot follow a changed model, clock, signal, channel or voice bound", async () => {
     const { RecordingCapture } = await import("./RecordingCapture");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
     const input = {
@@ -157,7 +486,7 @@ test("a recording capture cannot follow a changed model, clock, signal or channe
         pcmDigest: pcm.address.pcmDigest,
     };
     const cache = new RecordingCapture();
-    const key = { address: pcm.address, backend: "recording", ...assets };
+    const key = { address: pcm.address, backend: "global", ...assets };
     cache.keep(key, found);
     const again = RecordingCapture.read(cache.export());
     expect(again.lookup(key)).toEqual(found);
@@ -166,20 +495,32 @@ test("a recording capture cannot follow a changed model, clock, signal or channe
     }
     expect(() => again.lookup({ ...key, backend: "other" })).toThrow("capture");
     expect(() => again.lookup({ ...key, embeddingDigest: "a".repeat(64) })).toThrow("capture");
+    // A replay with other seats asks for another bound and never gets the groups of the old one.
+    expect(() => again.lookup({ ...key, maxVoices: 3 })).toThrow("capture");
+    const bounded = new RecordingCapture();
+    bounded.keep({ ...key, maxVoices: 3 }, found);
+    expect(bounded.lookup({ ...key, maxVoices: 3 })).toEqual(found);
+    expect(() => bounded.lookup({ ...key, maxVoices: 4 })).toThrow("capture");
+    expect(() => bounded.lookup(key)).toThrow("capture");
     const changed = cache.export();
     changed[0]!.digest = "a".repeat(64);
     expect(() => RecordingCapture.read(changed)).toThrow("capture");
-});
-
-test("a voice joins only near the first sample of a recurring one, never through a chain of near matches", async () => {
-    const { RecurringVoices } = await import("./RecurringVoices");
-    const voices = new RecurringVoices();
-    const at = (degrees: number) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
-    voices.add("first", at(0), 48000);
-    voices.add("near", at(50), 47000);
-    voices.add("bridge", at(75), 46000);
-    const groups = voices.assign();
-
-    expect(groups.get("near")).toBe("first");
-    expect(groups.get("bridge")).toBeUndefined();
+    // A capture made under another grouping rule holds that rule's groups.
+    const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
+    const ruled = (keepShare: number) => ({
+        ...found,
+        runtime: {
+            backend: "global",
+            version: "1",
+            nativeDigest: "e".repeat(64),
+            ...assets,
+            settings: { globalRule: { ...globalRule, keepShare }, globalLocalVoices },
+        },
+    });
+    const older = new RecordingCapture();
+    older.keep(key, ruled(0.012));
+    expect(() => RecordingCapture.read(older.export()).lookup(key)).toThrow("capture");
+    const current = new RecordingCapture();
+    current.keep(key, ruled(globalRule.keepShare));
+    expect(RecordingCapture.read(current.export()).lookup(key)).toEqual(ruled(globalRule.keepShare));
 });

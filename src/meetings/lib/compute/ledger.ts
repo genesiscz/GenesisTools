@@ -7,6 +7,7 @@ import {
     type Failure,
     fail,
     hash,
+    kindLimits,
     limits,
     type Status,
     type Submission,
@@ -17,7 +18,7 @@ import {
 const receipt = statusSchema.safeExtend({
     owner: hash,
     createdMs: z.number().int(),
-    operation: z.enum(["turns", "select"]),
+    operation: z.enum(["turns", "select", "name-voices"]),
     forgetMs: z.number().int(),
 });
 export type Receipt = z.infer<typeof receipt>;
@@ -146,7 +147,7 @@ export class Ledger {
                 const expiresMs =
                     status.state === "done" || status.state === "stopped"
                         ? now + limits.retrieval
-                        : row.createdMs + limits.lifetime;
+                        : row.createdMs + kindLimits[row.operation].lifetime;
                 return this.write({ ...row, status, expiresMs, seq: row.seq + 1 });
             })
             .immediate();

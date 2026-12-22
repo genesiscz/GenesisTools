@@ -2265,11 +2265,11 @@ describe("anonymous turns on one measured route", () => {
             expect(engine.diarizer.id).toBe(adapter);
             expect((await engine.diarizer.detect(request)).kind).toBe(adapter === "captured" ? "ok" : "unavailable");
         }
-        expect(await detectTurns("recording", { ...request, signal: AbortSignal.abort() })).toMatchObject({
+        expect(await detectTurns("global", { ...request, signal: AbortSignal.abort() })).toMatchObject({
             kind: "cancelled",
         });
         expect(await detectTurns("captured", request)).toMatchObject({ kind: "ok", pcmDigest: pcm.address.pcmDigest });
-        expect((await detectTurns("recording", request)).kind).toBe("unavailable");
+        expect((await detectTurns("global", request)).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000 })).kind).toBe("unavailable");
         expect((await sherpaTurns({ pcm, models, timeoutMs: 1000, signal: AbortSignal.abort() })).kind).toBe(
             "cancelled"

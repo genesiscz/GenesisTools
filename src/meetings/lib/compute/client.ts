@@ -8,6 +8,7 @@ import {
     type Failure,
     fail,
     type Job,
+    kindLimits,
     limits,
     type Profile,
     parse,
@@ -55,7 +56,7 @@ class DelegatedCompute implements Compute {
         if (scope.signal.aborted || this.options.revoked?.aborted) {
             return fail("cancelled");
         }
-        const timeout = Math.min(limits.lifetime, Math.ceil(scope.deadlineMs - Date.now()));
+        const timeout = Math.min(kindLimits[profile.kind].lifetime, Math.ceil(scope.deadlineMs - Date.now()));
         if (!Number.isFinite(scope.deadlineMs) || !Number.isFinite(timeout) || timeout <= 0) {
             return fail("timeout");
         }

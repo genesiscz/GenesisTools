@@ -1,5 +1,15 @@
 import { createHmac } from "node:crypto";
-import { encode, type Fault, fail, intent, limits, parse, type Submission, submissionSchema } from "./contract";
+import {
+    encode,
+    type Fault,
+    fail,
+    intent,
+    kindLimits,
+    limits,
+    parse,
+    type Submission,
+    submissionSchema,
+} from "./contract";
 import type { ComputeHost } from "./jobs";
 import { type Outcome, type Receipt, terminal } from "./ledger";
 
@@ -294,7 +304,7 @@ export class ComputeExchange {
                     if (terminal(initial)) {
                         unsubscribe?.();
                     }
-                    timer = setTimeout(close, limits.lifetime);
+                    timer = setTimeout(close, kindLimits[initial.operation].lifetime);
                     timer.unref();
                 },
                 pull() {
