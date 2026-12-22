@@ -298,11 +298,13 @@ const unstageGitMoves = ({
     moves,
     wanted,
     report,
+    force,
     entries,
 }: {
     moves: GitMove[];
     wanted: Set<string> | null;
     report: RollbackReport;
+    force: boolean;
     entries: BackupManifestEntry[];
 }): Set<string> => {
     const blocked = new Set<string>();
@@ -327,6 +329,8 @@ const unstageGitMoves = ({
                 .some(
                     (entry) =>
                         entry.hashAfter !== undefined &&
+                        // A forced undo takes back what the verify command changed; a later edit still blocks the move.
+                        !(force && entry.changedDuringVerify) &&
                         hashOf(entry.original) !== entry.hashAfter &&
                         (entry.stored !== null || fs.existsSync(entry.original))
                 );
@@ -406,7 +410,13 @@ export const rollback = ({ backupDir, force = false, only }: RollbackParams): Ro
     const report: RollbackReport = { restored: [], drifted: [], failed: [] };
     const wanted = only === undefined ? null : new Set(only.map((file) => path.resolve(file)));
     // The index first: a rename staged with `git mv` would outlive the restored files as a staged rename.
-    const blocked = unstageGitMoves({ moves: manifest.gitMoves ?? [], wanted, report, entries: manifest.entries });
+    const blocked = unstageGitMoves({
+        moves: manifest.gitMoves ?? [],
+        wanted,
+        report,
+        force,
+        entries: manifest.entries,
+    });
     for (const entry of manifest.entries) {
         if (blocked.has(entry.original)) {
             continue;

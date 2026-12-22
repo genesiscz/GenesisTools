@@ -499,10 +499,10 @@ describe("a narrow capture in process", () => {
         const prepared: string[] = [];
         const prepare = async (options: { phase: string }) => {
             prepared.push(options.phase);
-            return { read: () => ({ branch: null, entries: [] }) };
+            return { read: () => ({ head: null, entries: [] }) };
         };
 
-        const deps = { prepare: prepare as never, eligible: () => true };
+        const deps = { prepare, eligible: () => true };
 
         await preStatus(payload, diff, captureStart(payload, diff), deps);
         expect(prepared).toEqual([]);

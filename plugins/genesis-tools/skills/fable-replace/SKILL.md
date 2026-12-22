@@ -80,10 +80,9 @@ unique in the file still means that place when an op above it writes a copy of t
 - `warnings`: read each one. A name nobody declares, a leftover (`test.only`, a conflict marker), an edit that changed
   nothing.
 - `types` and `tests`: a string that starts with `unknown:` is no verdict. Run the check yourself then.
-- **Failure** (`ok: false`): `exitCode` 1 is `missed`, nothing was written (with `partial`, the files in `written`
-  were), and each line names what to re-read; 2 is
-  refused before the run; 3 is written, but a check failed. After 3 send a small fix or `undo`. Never send the same
-  edits again.
+- **Failure** (`ok: false`): `exitCode` 1 is `missed`, nothing was written (with `partial`, the files in `wrote`, or
+  `written` in a full report, were), and each line names what to re-read; 2 is refused before the run; 3 is written,
+  but a check failed. After 3 send a small fix or `undo`. Never send the same edits again.
 - `report: "full"` answers every op with its lines and hashes (`references/report.md`).
 
 A miss means that your picture of the file is old. Read the lines it names, then fix the op.

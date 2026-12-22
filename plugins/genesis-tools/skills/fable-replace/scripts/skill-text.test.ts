@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { output } from "../evals/fixtures";
 
 const SKILL = join(import.meta.dir, "..");
 const text = readFileSync(join(SKILL, "SKILL.md"), "utf8");
@@ -26,4 +27,8 @@ test("no reference keeps the harness placeholder, which only SKILL.md gets fille
         readFileSync(join(SKILL, "references", name), "utf8").includes("CLAUDE_PLUGIN_ROOT")
     );
     expect(left).toEqual([]);
+});
+
+test("the evaluation's judge gives up on a program that does not end in time", () => {
+    expect(output(import.meta.dir, ["-e", "Bun.sleepSync(3000); console.log(1)"], 500)).toBeNull();
 });

@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+    markChangedDuringVerify,
     pruneScratch,
     recordGitMove,
     recordPostWriteHashes,
@@ -485,6 +486,25 @@ describe("fable-replace scratch follows a harness session into its session folde
         expect(undone.out).toContain("unstaged the git move");
         expect(await git("status", "--porcelain")).toBe("");
         expect(fs.readFileSync(from, "utf8")).toBe("export const named = 1;\n");
+        expect(fs.existsSync(to)).toBe(false);
+    }, 30_000);
+
+    test("a forced rollback also takes back a git move whose file the verify command changed", async () => {
+        const from = path.join(repo, "old-name.ts");
+        const to = path.join(repo, "new-name.ts");
+        const backupDir = path.join(base, "backup");
+        writeBackup({ dir: backupDir, files: [from, to] });
+        recordGitMove(backupDir, { from, to });
+        await git("mv", "old-name.ts", "new-name.ts");
+        recordPostWriteHashes(backupDir);
+        fs.writeFileSync(to, "export const fromVerify = 3;\n");
+        expect(markChangedDuringVerify(backupDir)).toEqual([to]);
+
+        const rollbackArgs = [process.execPath, CLI, "--rollback", backupDir, "--force"];
+        const undone = await run(rollbackArgs, { cwd: repo, env: cliEnv({}) });
+
+        expect(undone.status).toBe(0);
+        expect(await git("status", "--porcelain")).toBe("");
         expect(fs.existsSync(to)).toBe(false);
     }, 30_000);
 });
