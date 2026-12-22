@@ -2182,55 +2182,80 @@ describe("recorder and editor toolsets", () => {
     });
 
     test("parent startup expires at every async stage and late completion starts no capture", async () => {
-        for (const stage of ["create", "available", "displays"]) {
-            const gate = Promise.withResolvers<void>();
-            const entered = Promise.withResolvers<void>();
-            const recorder = new ControlledRecorder();
-            const wait = async () => {
-                entered.resolve();
-                await gate.promise;
-            };
-            if (stage === "available") {
-                recorder.available = async () => {
-                    await wait();
-                    return { ok: true };
-                };
+        // The two limits end when the test says so. By the clock, a slow Mac reached one of them before the stage.
+        const TURN_MS = 60_001;
+        const STARTUP_MS = 60_002;
+        const limits = new Map<number, () => void>();
+        const startTimer = globalThis.setTimeout;
+        const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+            run: (...args: unknown[]) => void,
+            ms?: number,
+            ...args: unknown[]
+        ) => {
+            if (ms === TURN_MS || ms === STARTUP_MS) {
+                limits.set(ms, run);
             }
-            if (stage === "displays") {
-                const displays = await recorder.displays();
-                recorder.displays = async () => {
-                    await wait();
-                    return displays;
+
+            return startTimer(run, ms, ...args);
+        }) as typeof setTimeout);
+
+        try {
+            for (const stage of ["create", "available", "displays"]) {
+                limits.clear();
+                const gate = Promise.withResolvers<void>();
+                const entered = Promise.withResolvers<void>();
+                const recorder = new ControlledRecorder();
+                const wait = async () => {
+                    entered.resolve();
+                    await gate.promise;
                 };
-            }
-            const engine = new ReplEngine({
-                toolsets: ["recorder"],
-                // The startup budget is what this test expires; the preload gets room, since loading the toolset
-                // took over 1 s at load 99 (2026-11-05) and failed the test for the wrong reason.
-                preloadTimeoutMs: 30_000,
-                recordingStartupTimeoutMs: 1_000,
-                recorder: {
-                    create: async () => {
-                        if (stage === "create") {
-                            await wait();
-                        }
-                        return recorder;
+                if (stage === "available") {
+                    recorder.available = async () => {
+                        await wait();
+                        return { ok: true };
+                    };
+                }
+                if (stage === "displays") {
+                    const displays = await recorder.displays();
+                    recorder.displays = async () => {
+                        await wait();
+                        return displays;
+                    };
+                }
+                const engine = new ReplEngine({
+                    toolsets: ["recorder"],
+                    preloadTimeoutMs: 30_000,
+                    recordingStartupTimeoutMs: STARTUP_MS,
+                    recorder: {
+                        create: async () => {
+                            if (stage === "create") {
+                                await wait();
+                            }
+                            return recorder;
+                        },
                     },
-                },
-            });
-            try {
-                expect((await engine.run("true")).ok).toBe(true);
-                const turn = engine.run("await recorder.start()", 100);
-                await withTimeout(entered.promise, 2_000);
-                expect((await turn).ok).toBe(false);
-                await withTimeout(engine.reset(), 2_000);
-                gate.resolve();
-                await Bun.sleep(100);
-                expect(recorder.requests).toHaveLength(0);
-            } finally {
-                gate.resolve();
-                await engine.shutdown();
+                });
+                try {
+                    expect((await engine.run("true")).ok).toBe(true);
+                    const turn = engine.run("await recorder.start()", TURN_MS);
+                    await entered.promise;
+                    limits.get(TURN_MS)?.();
+                    expect((await turn).ok).toBe(false);
+                    // The reset waits for the start, and only the start's own limit ends it.
+                    const reset = engine.reset();
+                    expect(limits.has(STARTUP_MS)).toBe(true);
+                    limits.get(STARTUP_MS)?.();
+                    await reset;
+                    gate.resolve();
+                    await Bun.sleep(100);
+                    expect(recorder.requests).toHaveLength(0);
+                } finally {
+                    gate.resolve();
+                    await engine.shutdown();
+                }
             }
+        } finally {
+            timers.mockRestore();
         }
         // Three REPL engines start one after another; inside the full parallel suite on a busy Mac (2026-11-05) the
         // test ran past 10 s while it passes alone, so the ceiling leaves room for slow starts.
