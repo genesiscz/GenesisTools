@@ -147,7 +147,8 @@ public struct WorkItemInspector: View {
                body != detail.item.title {
                 section("Description") { WorkInspectorMarkdown(text: body) }
             }
-            if let members = detail.members, !members.isEmpty {
+            // An epic's plan children show under Children; only a handoff holds tasks of its own.
+            if detail.item.type == "handoff", let members = detail.members, !members.isEmpty {
                 section("Tasks") {
                     ForEach(members) { member in
                         WorkInspectorMember(row: member) { model.selectMember(member.ref) }.equatable()
@@ -237,7 +238,7 @@ public struct WorkItemInspector: View {
                 WorkTagField(tags: tags, derived: tags.filter(WorkTagField.stateTags.contains),
                              disabled: model.pending.contains(ref),
                              options: { [project = item.project] in try await model.tagOptions($0, project: project) },
-                             change: { next in Task { await model.write(.setTags(ref: ref, tags: next)) } })
+                             change: { next in await model.write(.setTags(ref: ref, tags: next)) })
                     .accessibilityIdentifier("work.detail.tags")
             } else if let tags = item.tags, !tags.isEmpty {
                 Text(verbatim: tags.joined(separator: " · ")).font(.system(size: 11))
@@ -287,7 +288,9 @@ public struct WorkItemInspector: View {
                     reason(.reopen, ref: ref, title: detail.item.title, pending: pending)
                 }
                 if ["spotted", "open", "active", "fixed", "reopened"].contains(state) {
-                    if detail.item.type != "handoff", model.snapshot?.project == detail.item.project, !handoffs.isEmpty {
+                    // The store adds no fixed item to a handoff.
+                    if detail.item.type != "handoff", state != "fixed", model.snapshot?.project == detail.item.project,
+                       !handoffs.isEmpty {
                         MenuButton(items: {
                             handoffs.map { handoff in
                                 .action("\(handoff.title) (\(handoff.ref))") {
@@ -301,13 +304,14 @@ public struct WorkItemInspector: View {
                             .disabled(pending)
                     }
                     moveButton(detail, ref: ref, pending: pending)
-                    if !detail.ancestors.isEmpty {
+                    if detail.planParent != nil {
                         action("Remove parent", symbol: "arrow.turn.left.up", id: "remove-parent", pending: pending) {
                             await model.write(.move(ref: ref, parent: .noParent))
                         }
                         .instantTooltip("Put this item at the top of the plan tree")
                     }
-                    reason(.drop, ref: ref, title: detail.item.title, pending: pending)
+                    // A handoff is cancelled through its own action; the store refuses Drop for it.
+                    if detail.item.type != "handoff" { reason(.drop, ref: ref, title: detail.item.title, pending: pending) }
                 }
             }
             if pending {
@@ -433,7 +437,7 @@ public struct WorkItemInspector: View {
             .accessibilityIdentifier("work.detail.action.move")
             .popover(isPresented: $choosingParent, arrowEdge: .bottom) {
                 WorkMovePicker(targets: model.moveTargets(for: ref), project: detail.item.project ?? model.project,
-                               current: detail.ancestors.last?.ref,
+                               current: detail.planParent,
                                search: { try await model.searchMoveTargets(for: ref, query: $0) }) { target in
                     choosingParent = false
                     Task { await model.write(.move(ref: ref, parent: .under(target))) }
@@ -612,7 +616,7 @@ struct WorkMovePicker: View {
             TextField("Find an item", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { choose(highlighted ?? rows.first?.ref) }
+                .onSubmit { submit() }
                 .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in step(-1, in: rows) }
                 .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in step(1, in: rows) }
                 .onKeyPress(.escape) {
@@ -723,6 +727,22 @@ struct WorkMovePicker: View {
             .joined(separator: ", "))
         .accessibilityIdentifier("work.move.target.\(target.ref)")
         .id(target.ref)
+    }
+
+    /// Return picks the highlighted row, else the first. A highlight the newer results dropped picks nothing.
+    private func submit() {
+        // Read at the key press: the field can hold the closure of an older body, with the rows of that body.
+        let rows = shown
+        if let highlighted, !rows.contains(where: { $0.ref == highlighted }) {
+            self.highlighted = nil
+            return
+        }
+        choose(Self.returnTarget(highlighted: highlighted, in: rows))
+    }
+
+    static func returnTarget(highlighted: String?, in rows: [WorkMoveTarget]) -> String? {
+        guard let highlighted else { return rows.first?.ref }
+        return rows.contains { $0.ref == highlighted } ? highlighted : nil
     }
 
     private func choose(_ ref: String?) {

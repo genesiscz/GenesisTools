@@ -72,7 +72,14 @@ final class HubWorkDragBench: XCTestCase {
         let on = runs[true] ?? [], off = runs[false] ?? []
         let rows = Self.median(on.compactMap { $0["rows.shown"] })
         for key in (on.first?.keys.sorted() ?? []) {
-            let a = Self.median(on.compactMap { $0[key] }), b = Self.median(off.compactMap { $0[key] })
+            let measuredOff = off.compactMap { $0[key] }
+            let a = Self.median(on.compactMap { $0[key] })
+            // A key only the drag condition has (the drop targets mid-drag) has no baseline to compare with.
+            guard !measuredOff.isEmpty else {
+                print(String(format: "WORKDRAG %@ on=%.3f unpaired", key, a))
+                continue
+            }
+            let b = Self.median(measuredOff)
             print(String(format: "WORKDRAG %@ on=%.3f off=%.3f diff=%.3f perShownRow=%.4f", key, a, b, a - b,
                          rows > 0 ? (a - b) / rows : 0))
         }

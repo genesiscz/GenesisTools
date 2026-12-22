@@ -25,6 +25,11 @@ public struct WorkCreateSheet: View {
         self.close = close
     }
 
+    /// The read parents of the sheet's project. A row without a project is one of the screen's own project.
+    static func parentChoices(_ targets: [WorkMoveTarget], screen: String?, sheet: String) -> [WorkMoveTarget] {
+        targets.filter { ($0.project ?? screen) == sheet }
+    }
+
     /// A `YYYY-MM-DD` day as the start of that day in the local calendar.
     static func date(_ day: String?) -> Date? {
         guard let parts = day?.split(separator: "-").compactMap({ Int($0) }), parts.count == 3 else { return nil }
@@ -86,7 +91,7 @@ public struct WorkCreateSheet: View {
                     LabeledContent("Tags") {
                         WorkTagField(tags: item.tags, options: { [project = item.project] in
                             try await model.tagOptions($0, project: project)
-                        }, change: { item.tags = $0 })
+                        }, change: { item.tags = $0; return true })
                     }
                     TextField("For", text: Binding(get: { item.for ?? "" }, set: { item.for = $0.isEmpty ? nil : $0 }),
                               prompt: Text("A person or an agent"))
@@ -117,8 +122,10 @@ public struct WorkCreateSheet: View {
             HStack(spacing: 10) {
                 if submitting { ProgressView().controlSize(.small).accessibilityLabel("Adding the item") }
                 Spacer()
+                // A dismissed sheet's late answer would close the next draft, so the sheet stays until the answer.
                 KitButton("Cancel", kind: .ghost, identifier: "work.create.cancel") { close() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(submitting)
                 KitButton("Add item", kind: .primary, identifier: "work.create.add") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(title.isEmpty || !estimateReadable || submitting)
@@ -127,6 +134,7 @@ public struct WorkCreateSheet: View {
         }
         .frame(width: 480, height: 680)
         .onAppear { titleFocused = true }
+        .interactiveDismissDisabled(submitting)
         .accessibilityIdentifier("work.create")
     }
 
@@ -145,7 +153,8 @@ public struct WorkCreateSheet: View {
             .accessibilityIdentifier("work.create.parent")
             .popover(isPresented: $choosingParent, arrowEdge: .bottom) {
                 WorkMovePicker(heading: "Put it below", note: nil,
-                               targets: model.parentTargets().filter { $0.project == nil || $0.project == item.project },
+                               targets: Self.parentChoices(model.parentTargets(), screen: model.snapshot?.project ?? model.project,
+                                                           sheet: item.project),
                                project: item.project, current: item.parent,
                                search: { query in try await model.searchParents(query).filter { $0.project == item.project } }) { ref in
                     choosingParent = false

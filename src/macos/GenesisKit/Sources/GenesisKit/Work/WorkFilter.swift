@@ -149,6 +149,8 @@ public struct WorkItemsProjection: Equatable, Sendable {
     /// The plan-tree items that match, the folded ones too.
     public var outlineCount: Int
     public var outlineTruncated: Bool
+    /// The tree goes on below the deepest level one read holds.
+    public var outlineDepthCut: Bool
     public var outlineFailure: String?
     /// The project has a plan tree, matched or not.
     public var hasOutline: Bool
@@ -172,6 +174,9 @@ public struct WorkItemsProjection: Equatable, Sendable {
                 outline: WorkOutlineValue? = nil, outlineFolds: WorkOutlineFolds = .init(),
                 openDepth: Int = WorkOutlineFolds.defaultOpenLevels, outlineFailure: String? = nil) {
         let planNodes = Self.planNodes(outline?.nodes ?? [])
+        // The plan tree and the containers are open sections: a state filter with no open state hides them, so their
+        // rows must not stand for a match the reader cannot see.
+        let sectionsShown = WorkItemsView.showsOpenSections(filter)
         let words = WorkFilter.words(filter.text)
         let exactRef = WorkFilter.fold(filter.text.trimmingCharacters(in: .whitespacesAndNewlines))
         let containerFacts = filter.mine || !filter.severities.isEmpty
@@ -232,9 +237,11 @@ public struct WorkItemsProjection: Equatable, Sendable {
             outlineRows.append(OutlineRow(node: node, isExpanded: open, isExpandable: expandable))
             if expandable && !open { foldedDepth = node.depth }
         }
+        if !sectionsShown { outlineRows = []; outlineMatched = [] }
         self.outline = outlineRows
         outlineCount = outlineMatched.count
         outlineTruncated = outline?.truncated ?? false
+        outlineDepthCut = outline?.isDepthCut ?? false
         hasOutline = !planNodes.isEmpty
         self.outlineFailure = outlineFailure
         matched.formUnion(outlineMatched)
@@ -244,7 +251,7 @@ public struct WorkItemsProjection: Equatable, Sendable {
             all.insert(container.ref)
             represented.insert(container.ref)
             for member in container.members { all.insert(member.ref); represented.insert(member.ref) }
-            if container.type != "handoff" && planned.contains(container.ref) { continue }
+            if !sectionsShown || (container.type != "handoff" && planned.contains(container.ref)) { continue }
             let members = container.members.filter {
                 !filter.isActive || (!["done", "dropped"].contains($0.state) && matches(.init($0)))
             }
@@ -311,6 +318,12 @@ public struct WorkItemsProjection: Equatable, Sendable {
 }
 
 extension WorkItemsProjection {
+    /// The containers the "Handoffs and epics" section holds: every handoff, and each epic the plan tree does not show.
+    public static func sectionContainers(_ containers: [WorkContainerValue], outline: [WorkOutlineNodeValue]) -> [WorkContainerValue] {
+        let planned = Set(planNodes(outline).map(\.ref))
+        return containers.filter { $0.type == "handoff" || !planned.contains($0.ref) }
+    }
+
     /// The trees under the roots that hold a plan: an epic, or a root with items below it. A handoff at the top keeps
     /// its own section, and a loose item stays in the section of its state.
     static func planNodes(_ nodes: [WorkOutlineNodeValue]) -> [WorkOutlineNodeValue] {
@@ -356,10 +369,10 @@ struct WorkSavedFolds: Codable, Equatable, Sendable {
     }
 
     /// The rows of `folds` that differ from what `openDepth` opens, the newest `limit` of them by `order` (oldest
-    /// first). `known`, the keys of a tree read whole, drops the rows the tree no longer has.
-    init(_ folds: WorkOutlineFolds, order: [String], openDepth: Int, known: Set<String>?, limit: Int = Self.limit) {
+    /// first).
+    init(_ folds: WorkOutlineFolds, order: [String], openDepth: Int, limit: Int = Self.limit) {
         var kept: [String] = []
-        for key in order where known?.contains(key) ?? true {
+        for key in order {
             // A node key names the refs from the root down, so its depth is its count of separators.
             let depth = key.reduce(0) { $1 == ">" ? $0 + 1 : $0 }
             let differs = folds.opened.contains(key) ? depth >= openDepth : folds.closed.contains(key) && depth < openDepth
@@ -419,7 +432,8 @@ public struct WorkMoveTarget: Identifiable, Equatable, Sendable {
         }
         var seen: Set<String> = [ref]
         var targets: [WorkMoveTarget] = []
-        for node in outline where !below.contains(node.ref) {
+        // A closed epic stays in the tree as the context of its open items; it takes no new child.
+        for node in outline where !below.contains(node.ref) && WorkRowValue.openStates.contains(node.state) {
             guard seen.insert(node.ref).inserted else { continue }
             targets.append(.init(ref: node.ref, title: node.title, type: node.type, state: node.state,
                                  path: node.path.map { titles[$0] ?? $0 }, project: node.project))

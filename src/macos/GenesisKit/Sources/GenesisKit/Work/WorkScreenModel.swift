@@ -27,6 +27,14 @@ public final class WorkOutlinePreferences: ObservableObject {
         dragToMove = store.object(forKey: Self.dragKey) as? Bool ?? true
     }
 
+    /// Reads the options again: the settings window is another writer of the same store.
+    public func refresh() {
+        let levels = store.object(forKey: Self.openLevelsKey) as? Int ?? WorkOutlineFolds.defaultOpenLevels
+        let drag = store.object(forKey: Self.dragKey) as? Bool ?? true
+        if openLevels != levels { openLevels = levels }
+        if dragToMove != drag { dragToMove = drag }
+    }
+
     /// The depth above which rows start open.
     public var openDepth: Int { Self.depth(openLevels) }
     static func depth(_ levels: Int) -> Int { levels <= 0 ? .max : levels }
@@ -127,7 +135,7 @@ public final class WorkScreenModel: ObservableObject {
         didSet {
             if pane != oldValue {
                 if failure != nil { failure = nil }
-                if pane == .notify { itemRef = nil; itemDetail = nil }
+                if pane == .notify { clearMultiSelection(); itemRef = nil; itemDetail = nil }
                 read()
             }
         }
@@ -250,6 +258,7 @@ public final class WorkScreenModel: ObservableObject {
         guard !active else { return }
         active = true
         if projectsLoaded { projectsLoaded = false }
+        outlinePreferences.refresh()
         if itemRef != nil, stale || companionReadNeeded { reload() }
         openingCandidates = projects
         if visible { listen() }
@@ -433,7 +442,9 @@ public final class WorkScreenModel: ObservableObject {
     public weak var undoManager: UndoManager?
     private weak var newestMoveStep: WorkMoveStep?
     /// Undo and Redo steps that wait for a write of their item to end, so they run after it instead of being refused.
-    private var turnWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var turnWaiters: [String: [(id: UUID, continuation: CheckedContinuation<Void, Never>)]] = [:]
+    /// Where each moved item is now, for a second move before the tree is read again.
+    private var acknowledgedPlaces: [String: WorkMovePlace] = [:]
     private var openDepth = WorkOutlineFolds.defaultOpenLevels
     private var preferenceWatch: AnyCancellable?
     private var archiveLimit = 200
@@ -443,6 +454,7 @@ public final class WorkScreenModel: ObservableObject {
 
     private func resetFind() {
         parentRef = nil
+        clearMultiSelection()
         indexTask?.cancel()
         indexTask = nil
         indexDirtyDuringRead = false
@@ -510,12 +522,11 @@ public final class WorkScreenModel: ObservableObject {
         updateResults()
     }
 
-    /// Saves the project's rows that differ from the open-levels setting, the newest `WorkSavedFolds.limit`. A tree
-    /// read whole drops the rows it no longer has.
+    /// Saves the project's rows that differ from the open-levels setting, the newest `WorkSavedFolds.limit`. The tree
+    /// on screen holds open items only, so a row it lacks can be a closed one that comes back: only the limit drops
+    /// an old row.
     private func saveFolds(_ project: String) {
-        let whole = outline.flatMap { !$0.truncated && ($0.project ?? project) == project ? $0 : nil }
-        let saved = WorkSavedFolds(outlineFolds[project] ?? .init(), order: foldOrder[project] ?? [],
-                                   openDepth: openDepth, known: whole.map { Set($0.nodes.map(\.key)) })
+        let saved = WorkSavedFolds(outlineFolds[project] ?? .init(), order: foldOrder[project] ?? [], openDepth: openDepth)
         outlinePreferences.saveFolds(saved, project: project)
     }
 
@@ -550,6 +561,7 @@ public final class WorkScreenModel: ObservableObject {
     private func applyOutline(_ read: Result<WorkOutlineValue, Error>) -> Bool {
         switch read {
         case let .success(value):
+            acknowledgedPlaces.removeAll()
             guard outline != value || outlineFailure != nil else { return false }
             outline = value
             outlineFailure = nil
@@ -674,7 +686,16 @@ public final class WorkScreenModel: ObservableObject {
         }
         rows.append(contentsOf: index)
         let children = itemRef == ref ? Set(itemDetail?.children.map(\.ref) ?? []) : []
+        // Until it is known what sits below `ref`, a local row could be one of those items; the search still finds rows.
+        if !ref.isEmpty, !knowsEverythingBelow(ref) { return [] }
         return WorkMoveTarget.candidates(for: ref, outline: outline?.nodes ?? [], rows: rows, excluding: children)
+    }
+
+    /// True when every item below `ref` is known: the plan tree was read whole, or the item's details list no child.
+    private func knowsEverythingBelow(_ ref: String) -> Bool {
+        if let outline, !outline.truncated, !outline.isDepthCut { return true }
+        guard itemRef == ref, let detail = itemDetail, detail.item.id == ref else { return false }
+        return detail.children.isEmpty
     }
 
     /// The most rows one "Move to" search reads.
@@ -683,9 +704,20 @@ public final class WorkScreenModel: ObservableObject {
     /// "Move to" over every project: the open items whose words match `query`, never `ref` and never an item below it
     /// on any level. A failed read throws, so the chooser can say so.
     public func searchMoveTargets(for ref: String, query: String) async throws -> [WorkMoveTarget] {
-        let below = try await source.below(ref: ref)
-        let rows = try await source.findOpen(query: query, limit: Self.moveSearchLimit)
-        return WorkMoveTarget.candidates(for: ref, outline: [], rows: rows, excluding: Set(below))
+        let below = Set(try await source.below(ref: ref))
+        var rows = try await source.findOpen(query: query, limit: Self.moveSearchLimit)
+        if below.count >= LiveWorkSource.belowLimit {
+            // The list of items below is cut short and cannot be paged: each found item says what is above it.
+            var checked: [WorkRowValue] = []
+            for row in rows where !below.contains(row.ref) {
+                try Task.checkCancellation()
+                guard let detail = try? await source.detail(ref: row.ref),
+                      !detail.ancestors.contains(where: { $0.ref == ref }) else { continue }
+                checked.append(row)
+            }
+            rows = checked
+        }
+        return WorkMoveTarget.candidates(for: ref, outline: [], rows: rows, excluding: below)
     }
 
     public var isMultiSelection: Bool { selectedRefs.count > 1 }
@@ -709,12 +741,23 @@ public final class WorkScreenModel: ObservableObject {
     public func extendSelection(to ref: String) {
         let shown = visibleRefs
         guard let anchor = selectionAnchor ?? itemRef, let from = shown.firstIndex(of: anchor),
-              let to = shown.firstIndex(of: ref) else { select(ref, origin: .click); return }
+              let to = shown.firstIndex(of: ref) else {
+            if holdsOneRow { applySelection([ref], anchor: ref) } else { select(ref, origin: .click) }
+            return
+        }
         applySelection(Array(shown[min(from, to)...max(from, to)]), anchor: anchor)
     }
 
     /// ⌘A: every row the list shows.
-    public func selectAllShown() { applySelection(visibleRefs, anchor: itemRef ?? visibleRefs.first) }
+    public func selectAllShown() {
+        guard !visibleRefs.isEmpty else { return }
+        applySelection(visibleRefs, anchor: itemRef ?? visibleRefs.first)
+    }
+
+    /// True while opening an item would take the list's place (the narrow placement): a first ⌘- or ⇧-click then
+    /// marks the row and keeps the list, so a second one can add to it.
+    public var listIsReplacedByDetail = false
+    private var holdsOneRow: Bool { listIsReplacedByDetail && itemRef == nil }
 
     /// Back to the one open row (Esc), or none.
     public func clearMultiSelection() {
@@ -726,9 +769,9 @@ public final class WorkScreenModel: ObservableObject {
         let chosen = Set(refs)
         let shown = visibleRefs
         let ordered = shown.filter(chosen.contains) + refs.filter { !shown.contains($0) }
-        guard ordered.count > 1 else {
+        guard ordered.count > 1 || (ordered.count == 1 && holdsOneRow) else {
             clearMultiSelection()
-            if let one = ordered.first { select(one, origin: .click) }
+            if let one = ordered.first { select(one, origin: .click) } else { closeItem() }
             selectionAnchor = ordered.first
             return
         }
@@ -1040,7 +1083,7 @@ public final class WorkScreenModel: ObservableObject {
     /// A move that Undo takes back or Redo does again; neither is a new step on the undo list.
     private enum MoveHistory { case undo, redo }
 
-    private func write(_ action: WorkScreenAction, history: MoveHistory?) async -> Bool {
+    private func write(_ action: WorkScreenAction, history: MoveHistory?, retry: WorkMoveStep? = nil) async -> Bool {
         let project: String?
         if case let .create(newItem) = action { project = newItem.project }
         else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
@@ -1056,6 +1099,7 @@ public final class WorkScreenModel: ObservableObject {
         // Where a move takes the item from, read before the service changes it: its Undo puts it back there.
         var origin: WorkMovePlace?
         if history == nil, case .move = action { origin = movePlace(of: action.ref) }
+        let chosenBefore = selectedRefs
         pending.formUnion(action.refs)
         defer { for ref in action.refs { endTurn(ref) } }
         switch action {
@@ -1107,6 +1151,10 @@ public final class WorkScreenModel: ObservableObject {
                 let below = newItem.parent.map { " below “\(title(for: $0) ?? $0)”" } ?? ""
                 shown.message = "Added “\(itemTitle)”\(below)"
             }
+            if !result.skipped.isEmpty {
+                shown.message = "\(action.done) \(action.refs.count - result.skipped.count) of \(action.refs.count): "
+                    + "\(Plural.count(result.skipped.count, "item")) had changed already"
+            }
         } else if result.partial {
             shown.message = "“\(itemTitle)” · \(result.message)"
         } else {
@@ -1125,6 +1173,10 @@ public final class WorkScreenModel: ObservableObject {
         let notice = WorkActionNotice(project: project, ref: action.ref, outcome: shown, failure: failure)
         notices.append(notice)
         var undo: [StackedNotice.Action] = []
+        if result.ok, case let .move(ref, parent, before, after) = action {
+            // Where the store has the item now, until a newer tree says so: a second move undoes to this place.
+            acknowledgedPlaces[ref] = WorkMovePlace(parent: parent, before: before, after: after)
+        }
         if result.ok, let origin, case let .move(ref, parent, before, after) = action,
            let step = recordMove(ref: ref, title: itemTitle, from: origin,
                                  to: WorkMovePlace(parent: parent, before: before, after: after)) {
@@ -1132,23 +1184,27 @@ public final class WorkScreenModel: ObservableObject {
         }
         stackedNotices[notice.id] = result.ok
             ? noticeStack.push(.init(text: shown.message, actions: undo), replacing: replacing)
-            : noticeStack.push(.init(text: shown.message, tone: .error, actions: failure.map { [.details($0)] } ?? []),
+            : noticeStack.push(.init(text: shown.message, tone: .error,
+                                     actions: (failure.map { [.details($0)] } ?? []) + retryActions(retry)),
                                replacing: replacing)
         if notices.count > Self.retainedItemNoticeLimit, let oldest = notices.first {
             clearNotice(oldest.id)
         }
         var acknowledged: [String: String] = [:]
         for ref in action.refs {
-            if let state = pendingItemStates.removeValue(forKey: ref) { acknowledged[ref] = state }
+            if let state = pendingItemStates.removeValue(forKey: ref), !result.skipped.contains(ref) {
+                acknowledged[ref] = state
+            }
         }
         if !acknowledged.isEmpty, result.ok, let confirmedSnapshot, confirmedSnapshot.project == project {
             // Another write can preview its state before this read completes. Keep the acknowledged state in that
             // preview until a newer service snapshot arrives.
             self.confirmedSnapshot = confirmedSnapshot.previewing(acknowledged)
         }
-        if !result.ok { showPendingItemStates() }
-        // A verb on the whole selection ends it: the notice says what happened to the rows.
-        if result.ok, !selectedRefs.isEmpty {
+        if !result.ok || !result.skipped.isEmpty { showPendingItemStates() }
+        // A verb on the whole selection ends it: the notice says what happened to the rows. A selection made while
+        // the write ran stays.
+        if result.ok, !selectedRefs.isEmpty, selectedRefs == chosenBefore {
             switch action {
             case .confirm, .acceptMany, .dropMany: clearMultiSelection()
             default: break
@@ -1203,10 +1259,11 @@ public final class WorkScreenModel: ObservableObject {
     /// Where the item sits now: its parent and its neighbour among the siblings in the plan tree, or the parent its
     /// details name when the tree does not hold it. Nil when neither is read; the move gets no Undo then.
     private func movePlace(of ref: String) -> WorkMovePlace? {
+        if let place = acknowledgedPlaces[ref] { return place }
         if let place = WorkMovePlace.current(of: ref, in: outline?.nodes ?? []) { return place }
         let detail = cachedDetails[ref] ?? (itemDetail?.item.id == ref ? itemDetail : nil)
         return detail.map { found in
-            WorkMovePlace(parent: found.ancestors.last.map { WorkParentChoice.under($0.ref) } ?? .noParent)
+            WorkMovePlace(parent: found.planParent.map { WorkParentChoice.under($0) } ?? .noParent)
         }
     }
 
@@ -1242,7 +1299,11 @@ public final class WorkScreenModel: ObservableObject {
         register(step, back: !back, on: manager)
         Task { [weak self] in
             guard let self else { return }
-            await self.awaitTurn(step.ref)
+            guard await self.awaitTurn(step.ref) else {
+                self.reportUnrun(step, retry: nil)
+                self.restore(step, back: back, on: manager)
+                return
+            }
             let place = back ? step.from : step.to
             guard !(await self.write(place.action(step.ref), history: back ? .undo : .redo)) else { return }
             self.restore(step, back: back, on: manager)
@@ -1268,24 +1329,61 @@ public final class WorkScreenModel: ObservableObject {
             undoManager.undo()
             return
         }
-        undoManager?.removeAllActions(withTarget: step)
         Task { [weak self] in
             guard let self else { return }
-            await self.awaitTurn(step.ref)
-            _ = await self.write(step.from.action(step.ref), history: .undo)
+            guard await self.awaitTurn(step.ref) else {
+                self.reportUnrun(step, retry: step)
+                return
+            }
+            // The step leaves the undo list once the store took the move back; a refusal keeps it, with a retry.
+            guard await self.write(step.from.action(step.ref), history: .undo, retry: step) else { return }
+            self.undoManager?.removeAllActions(withTarget: step)
         }
     }
 
-    /// Waits while a write of `ref` runs; Undo pressed during a move then runs after it.
-    private func awaitTurn(_ ref: String) async {
+    private func retryActions(_ step: WorkMoveStep?) -> [StackedNotice.Action] {
+        guard let step else { return [] }
+        return [.retry { [weak self] in self?.undoFromNotice(step) }]
+    }
+
+    /// An Undo that gave up waiting for an earlier write of its item.
+    private func reportUnrun(_ step: WorkMoveStep, retry: WorkMoveStep?) {
+        _ = noticeStack.push(.init(text: "Could not run \(step.name): an earlier change of the item has not finished",
+                                   tone: .error, actions: retryActions(retry)))
+    }
+
+    /// The longest an Undo or Redo waits for the write ahead of it.
+    var turnDeadline: Duration = .seconds(30)
+
+    /// Waits while a write of `ref` runs; Undo pressed during a move then runs after it. False when the wait ran past
+    /// `turnDeadline` or its task was cancelled.
+    private func awaitTurn(_ ref: String) async -> Bool {
+        let deadline = ContinuousClock.now + turnDeadline
         while pending.contains(ref) {
-            await withCheckedContinuation { turnWaiters[ref, default: []].append($0) }
+            if Task.isCancelled || ContinuousClock.now >= deadline { return false }
+            let id = UUID()
+            let expiry = Task { [weak self] in
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                if !Task.isCancelled { self?.resumeWaiter(ref, id: id) }
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { turnWaiters[ref, default: []].append((id, $0)) }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.resumeWaiter(ref, id: id) }
+            }
+            expiry.cancel()
         }
+        return true
+    }
+
+    private func resumeWaiter(_ ref: String, id: UUID) {
+        guard let index = turnWaiters[ref]?.firstIndex(where: { $0.id == id }) else { return }
+        turnWaiters[ref]?.remove(at: index).continuation.resume()
     }
 
     private func endTurn(_ ref: String) {
         pending.remove(ref)
-        for waiter in turnWaiters.removeValue(forKey: ref) ?? [] { waiter.resume() }
+        for waiter in turnWaiters.removeValue(forKey: ref) ?? [] { waiter.continuation.resume() }
     }
 
     private func rowInfo(for ref: String) -> (title: String, pairings: [WorkPairingValue]?)? {

@@ -1,6 +1,7 @@
 import AppKit
 import GenesisKit
 import SwiftUI
+import Vision
 import XCTest
 @testable import GenesisToolsHub
 
@@ -200,6 +201,14 @@ final class HubWorkSelectBench: XCTestCase {
         screen.select(target, origin: .click)
         XCTAssertEqual(Self.shownTitle(screen), screen.title(for: target), "the inspector must show the row's title before the read answers")
         XCTAssertNil(screen.itemDetail, "the read takes 300 ms, so the title came from the row")
+        rig.window.contentView?.layoutSubtreeIfNeeded()
+        rig.window.displayIfNeeded()
+        let drawn = try Self.inspectorText(rig)
+        XCTAssertNil(screen.itemDetail, "the picture was taken before the read answered")
+        let words = try XCTUnwrap(screen.title(for: target)).split(separator: " ").prefix(2)
+        for word in words {
+            XCTAssertTrue(drawn.contains(String(word)), "the inspector does not draw the title: \(drawn)")
+        }
         rig.settle(0.2)
         let afterClick = list.contentView.bounds.origin.y
         let read = Date().addingTimeInterval(3)
@@ -209,6 +218,17 @@ final class HubWorkSelectBench: XCTestCase {
         print("WORKSELECT test shown=\(shown) afterClick=\(afterClick) afterDetail=\(list.contentView.bounds.origin.y)")
         XCTAssertEqual(afterClick, shown, accuracy: 0.5, "a click must not move the list")
         XCTAssertEqual(list.contentView.bounds.origin.y, shown, accuracy: 0.5, "the item's read must not move the list")
+    }
+
+    /// The text the window draws in the inspector's part, at its trailing edge (the list shows the same title).
+    private static func inspectorText(_ rig: ScrollRig) throws -> String {
+        let view = try XCTUnwrap(rig.window.contentView)
+        let area = NSRect(x: view.bounds.maxX - 420, y: view.bounds.minY, width: 420, height: view.bounds.height)
+        let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: area))
+        view.cacheDisplay(in: area, to: picture)
+        let request = VNRecognizeTextRequest()
+        try VNImageRequestHandler(cgImage: try XCTUnwrap(picture.cgImage)).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 
     /// The title the inspector shows for the selected item.

@@ -184,6 +184,10 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     public var pointers: [Pointer]
     public var log: [Event]
 
+    /// The item right above this one in the plan tree: its outgoing `parent` link. A handoff it is only a task of
+    /// is among the ancestors but is no parent.
+    public var planParent: String? { refs.first { $0.kind == "parent" && $0.outgoing }?.other }
+
     public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
                 ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log

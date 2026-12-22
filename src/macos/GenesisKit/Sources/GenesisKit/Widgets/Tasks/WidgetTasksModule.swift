@@ -101,7 +101,13 @@ struct WidgetTasksModuleView: View {
                     .accessibilityLabel("Tasks settings")
                     .accessibilityHint("Opens Tasks settings, including tooltips")
             }
-            IconButton(systemName: "arrow.clockwise", tooltip: "Refresh tasks") { store.refresh(force: true) }
+            IconButton(systemName: "arrow.clockwise", tooltip: "Refresh tasks") {
+                store.refresh(force: true)
+                if waitsForMe, presentation == .expanded {
+                    let project = store.project.isEmpty ? nil : store.project
+                    Task { await awaiting.load(project: project) }
+                }
+            }
                 .opacity(store.isLoading ? 0 : 1)
                 .disabled(store.isLoading)
                 .overlay {

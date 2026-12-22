@@ -118,6 +118,7 @@ struct HubWorkOpeningProjectPicker: View {
     @EnvironmentObject private var preferences: HubPreferences
     @AppStorage(HubWorkOpeningProject.key) private var choice: HubWorkOpeningProject = .recentSession
     @AppStorage(HubWorkSections.foldLongListsKey) private var foldLongLists = true
+    @ObservedObject private var outline = WorkOutlinePreferences.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -142,6 +143,16 @@ struct HubWorkOpeningProjectPicker: View {
             Divider()
             NativeSettingsToggle("Fold long handoff lists", detail: "When more than ten handoffs and epics precede items needing attention, start with the group folded.",
                                  identifier: HubWorkSections.foldLongListsKey, isOn: $foldLongLists)
+            Divider()
+            NativeSettingsPicker(
+                "Plan tree levels open at first", detail: "Rows below these levels start closed.",
+                identifier: "work-outline-open-levels",
+                options: [NativeSettingsOption(1, "1 level"), NativeSettingsOption(2, "2 levels"),
+                          NativeSettingsOption(3, "3 levels"), NativeSettingsOption(0, "Every level")],
+                selection: $outline.openLevels, width: 245)
+            Divider()
+            NativeSettingsToggle("Drag a plan-tree row to move it", detail: "Drop it on another row to put it below that item.",
+                                 identifier: "work-outline-drag-to-move", isOn: $outline.dragToMove)
         }
     }
 }
