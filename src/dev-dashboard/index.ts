@@ -202,6 +202,18 @@ async function runUiServer(): Promise<void> {
     process.exit(exitCode);
 }
 
+const integerOption =
+    ({ minimum, maximum, label }: { minimum: number; maximum: number; label: string }) =>
+    (value: string): number => {
+        const parsed = Number(value);
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
+            throw new InvalidArgumentError(`Enter ${label} as an integer from ${minimum} through ${maximum}.`);
+        }
+
+        return parsed;
+    };
+const portOption = integerOption({ minimum: 1, maximum: 65535, label: "port" });
+
 program
     .command("__ui-server", { hidden: true })
     .description("Internal entry: front-proxy + UI upstream + ttyd")
@@ -248,7 +260,7 @@ auth.command("reset")
 program
     .command("agent")
     .description("Run the standalone DevDashboard Agent (API only, no Vite)")
-    .option("--port <port>", "port to bind", (v) => Number.parseInt(v, 10), 3043)
+    .option("--port <port>", "port to bind", portOption, 3043)
     .option("--host <host>", "bind host", "0.0.0.0")
     .option("--no-advertise-mdns", "disable Bonjour/mDNS LAN advertising")
     .option("--e2e", "accept end-to-end-encrypted requests on POST /api/e2e/rpc (managed tier)")
@@ -266,17 +278,6 @@ const targetOption = (description: string) =>
         .preset(true)
         .default([])
         .argParser((value: string | true, previous: Array<string | true>) => [...previous, value]);
-const integerOption =
-    ({ minimum, maximum, label }: { minimum: number; maximum: number; label: string }) =>
-    (value: string): number => {
-        const parsed = Number(value);
-        if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
-            throw new InvalidArgumentError(`Enter ${label} as an integer from ${minimum} through ${maximum}.`);
-        }
-
-        return parsed;
-    };
-const portOption = integerOption({ minimum: 1, maximum: 65535, label: "port" });
 const minFreeOption = (value: string): number => {
     const gb = Number(value);
     if (!value.trim() || !Number.isFinite(gb) || gb < 0 || gb * 1024 ** 3 > Number.MAX_SAFE_INTEGER) {
@@ -531,7 +532,7 @@ const tunnel = program.command("tunnel").description("Manage remote access tunne
 tunnel
     .command("setup")
     .description("Guided self-hosted Cloudflare Tunnel setup (emits a pairing QR)")
-    .option("--port <port>", "local dashboard port", (v) => Number.parseInt(v, 10), 3042)
+    .option("--port <port>", "local dashboard port", portOption, 3042)
     .action(async (opts: { port: number }) => {
         await runTunnelSetup({ port: opts.port });
     });
