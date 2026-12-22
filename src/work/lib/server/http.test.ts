@@ -649,6 +649,57 @@ describe("the people entry", () => {
         expect((await send("/api/work/secret/no-such-kind", { ...put, bearer: admin })).status).toBe(400);
     });
 
+    test("a sign-in body and a secret stop at their limit while they stream", async () => {
+        const admin = await tokenOf(dana);
+        const slot = "connector=tracker&project=WebDoorTest&baseUrl=https%3A%2F%2Ftracker.example.test";
+        const asks = [
+            { path: "/api/work/auth/invite/redeem", method: "POST", token: null },
+            { path: `/api/work/secret/connector-api-token?${slot}`, method: "PUT", token: admin },
+        ];
+
+        for (const ask of asks) {
+            let pulled = 0;
+            let cancelled = false;
+            const body = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    pulled += 1;
+
+                    if (pulled > 200) {
+                        controller.close();
+                    } else {
+                        controller.enqueue(new Uint8Array(4_096).fill(32));
+                    }
+                },
+                cancel() {
+                    cancelled = true;
+                },
+            });
+            const response = await people(
+                new Request(`${PUBLIC}${ask.path}`, {
+                    method: ask.method,
+                    headers: {
+                        origin: PUBLIC,
+                        "x-work-surface": "web",
+                        ...(ask.token === null ? {} : { authorization: `Bearer ${ask.token}` }),
+                    },
+                    body,
+                })
+            );
+
+            expect(response?.status).toBe(413);
+            expect(cancelled).toBe(true);
+            expect(pulled).toBeLessThan(20);
+        }
+
+        expect(deposits).toEqual([]);
+    });
+
+    test("a device link with a malformed address part is refused, not thrown", async () => {
+        const bearer = await tokenOf(alice);
+        const response = await send("/api/work/auth/mine/device/%E0%A4%A", { method: "DELETE", bearer, origin: null });
+        expect(response.status).toBe(404);
+    });
+
     test("a revoked person is 401", async () => {
         const token = await tokenOf(alice);
         expect((await send("/api/work/call/list", { bearer: token, origin: null, body: list })).status).toBe(200);

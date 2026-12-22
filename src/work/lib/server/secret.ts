@@ -7,7 +7,7 @@ import type { WorkDoor } from "@genesiscz/utils/work/door";
 import { type SecretSlot, secretSlotSchema } from "@genesiscz/utils/work/remote/routes";
 import { z } from "zod";
 import type { Entry } from "./entry";
-import { authJson, authRefuse } from "./identity/types";
+import { authJson, authRefuse, boundedBody } from "./identity/types";
 
 /** A token or an API key fits; a body over this is refused before it is read in full. */
 export const SECRET_MAX_BYTES = 8_192;
@@ -58,14 +58,10 @@ export async function secretRoute(input: {
         return slot;
     }
 
-    if (Number(request.headers.get("content-length") ?? "0") > SECRET_MAX_BYTES) {
-        return authRefuse(413, "too-large", "A secret over 8 KB is not taken.");
-    }
+    const bytes = await boundedBody(request, SECRET_MAX_BYTES, "A secret over 8 KB is not taken.");
 
-    const bytes = new Uint8Array(await request.arrayBuffer());
-
-    if (bytes.byteLength > SECRET_MAX_BYTES) {
-        return authRefuse(413, "too-large", "A secret over 8 KB is not taken.");
+    if (bytes instanceof Response) {
+        return bytes;
     }
 
     // An empty body keeps the secret the slot already has (the deposit answers NO_TOKEN when there is none), so a

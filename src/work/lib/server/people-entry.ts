@@ -4,6 +4,7 @@
  * and nowhere else; a provider proves a subject and nothing more.
  */
 import type { Database } from "bun:sqlite";
+import { decodedSegment } from "@app/work/ui/lib/search";
 import { bearerToken } from "@genesiscz/utils/device-pairing/client";
 import type { DeviceStore } from "@genesiscz/utils/device-pairing/device-store";
 import { PairRateLimit } from "@genesiscz/utils/device-pairing/rate-limit";
@@ -19,6 +20,7 @@ import type { InviteProvider } from "./identity/invite";
 import {
     authJson,
     authRefuse,
+    heldRequest,
     IDENTITY_AUTH_PREFIX,
     type IdentityContext,
     type IdentityProvider,
@@ -45,8 +47,6 @@ export function deviceCookieAttributes(publicUrl: string): string {
     const secure = url.protocol !== "http:" || !LOOPBACK_HOST.test(url.hostname);
     return `Path=/api/work; HttpOnly; ${secure ? "Secure; " : ""}SameSite=Lax`;
 }
-
-const MAX_BODY_CHARS = 16_384;
 
 /** A browser is always its person at the surface "web", whatever its body says. */
 const WEB_CLAIMS: ActorClaims = {
@@ -110,13 +110,13 @@ function cookieOf(request: Request): string | null {
     return null;
 }
 
-/** The entry's fields of a proof's body; a body that is not JSON keeps a cookie and names no device. */
+/** The entry's fields of a held proof's body; a body that is not JSON keeps a cookie and names no device. */
 async function keepOf(request: Request): Promise<z.infer<typeof keepSchema>> {
     let raw: unknown = {};
 
     try {
         const text = await request.text();
-        raw = text.length > 0 && text.length <= MAX_BODY_CHARS ? SafeJSON.parse(text, { strict: true }) : {};
+        raw = text.length > 0 ? SafeJSON.parse(text, { strict: true }) : {};
     } catch (error) {
         log.debug({ err: error }, "work entry: a proof's body is not JSON; the session is a cookie");
     }
@@ -290,13 +290,19 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             clientOrigins: options.clientOrigins,
             now: () => Date.now(),
         };
-        const result = await provider.handle(request, url, ctx);
+        const held = await heldRequest(request);
+
+        if (held instanceof Response) {
+            return held;
+        }
+
+        const result = await provider.handle(held, url, ctx);
 
         if (result === null) {
             return authRefuse(404, "NOT_FOUND", `No route ${url.pathname}.`);
         }
 
-        return result instanceof Response ? result : settle(request, result, session);
+        return result instanceof Response ? result : settle(held, result, session);
     }
 
     async function codes(request: Request): Promise<Response> {
@@ -310,7 +316,13 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             return credential;
         }
 
-        const ask = await readAuthBody(request, codesAskSchema);
+        const held = await heldRequest(request);
+
+        if (held instanceof Response) {
+            return held;
+        }
+
+        const ask = await readAuthBody(held, codesAskSchema);
 
         if (ask instanceof Response) {
             return ask;
@@ -413,8 +425,8 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             return authJson(200, { person, access, devices: listedDevices, links });
         }
 
-        const kind = decodeURIComponent(one[1]);
-        const id = decodeURIComponent(one[2]);
+        const kind = decodedSegment(one[1]);
+        const id = decodedSegment(one[2]);
 
         if (kind === "device") {
             const target = (await devices.list()).find((paired) => paired.id === id && paired.subject === person.id);

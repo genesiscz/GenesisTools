@@ -1,3 +1,8 @@
+import {
+    RequestBodyTimeoutError,
+    RequestBodyTooLargeError,
+    readBoundedWebBody,
+} from "@genesiscz/utils/http/bounded-body";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { AdmittedPerson, IdentityLink, PersonId } from "@genesiscz/utils/work/people/types";
 import type { z } from "zod";
@@ -53,7 +58,7 @@ export interface IdentityProvider {
 }
 
 export const IDENTITY_AUTH_PREFIX = "/api/work/auth/";
-const MAX_BODY_CHARS = 16_384;
+const AUTH_BODY_MAX_BYTES = 16_384;
 const PERSON_ID = /^p_[a-z0-9]{8}$/;
 
 export function isPersonId(value: string): value is PersonId {
@@ -82,9 +87,50 @@ export function authRefuse(status: number, error: string, message: string): Resp
     return authJson(status, { error, message });
 }
 
+/** The body while it stays under `maxBytes`: the read stops, and the stream is cancelled, at the first byte over it. */
+export async function boundedBody(
+    request: Request,
+    maxBytes: number,
+    over: string,
+    code = "too-large"
+): Promise<Uint8Array | Response> {
+    try {
+        return await readBoundedWebBody(request, maxBytes);
+    } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) {
+            return authRefuse(413, code, over);
+        }
+
+        if (error instanceof RequestBodyTimeoutError) {
+            return authRefuse(408, "timeout", "The body did not arrive in time.");
+        }
+
+        throw error;
+    }
+}
+
 /**
- * Reads a JSON body from a copy of the request, so the entry can still read the original (for `keep` and the
- * device name). A body that is too long, not JSON or not of the schema is a 400 Response.
+ * The request with its body in memory, or the refusal of a body over the limit. The entry holds the body before a
+ * provider sees it: a copy of a request that still streams cannot stop its source alone.
+ */
+export async function heldRequest(request: Request): Promise<Request | Response> {
+    if (request.body === null) {
+        return request;
+    }
+
+    const bytes = await boundedBody(request, AUTH_BODY_MAX_BYTES, "The body is too large.", "BODY_TOO_LARGE");
+    return bytes instanceof Response
+        ? bytes
+        : new Request(request.url, {
+              method: request.method,
+              headers: request.headers,
+              body: new TextDecoder().decode(bytes),
+          });
+}
+
+/**
+ * Reads a JSON body from a copy of a held request, so the entry can still read the original (for `keep` and the
+ * device name). A body that is not JSON or not of the schema is a 400 Response.
  */
 export async function readAuthBody<S extends z.ZodType>(request: Request, schema: S): Promise<z.infer<S> | Response> {
     if (request.method !== "POST") {
@@ -92,11 +138,6 @@ export async function readAuthBody<S extends z.ZodType>(request: Request, schema
     }
 
     const text = await request.clone().text();
-
-    if (text.length > MAX_BODY_CHARS) {
-        return authRefuse(413, "BODY_TOO_LARGE", "The body is too large.");
-    }
-
     let raw: unknown;
 
     try {

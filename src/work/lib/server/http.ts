@@ -4,11 +4,6 @@
  * `people-entry.ts`) says who asks, then the route calls the door as that caller.
  */
 import { decodedSegment } from "@app/work/ui/lib/search";
-import {
-    RequestBodyTimeoutError,
-    RequestBodyTooLargeError,
-    readBoundedWebBody,
-} from "@genesiscz/utils/http/bounded-body";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
@@ -24,7 +19,7 @@ import { type WorkFeed, workFeed } from "@genesiscz/utils/work/store/feed";
 import { z } from "zod";
 import { workServiceDoor } from "../../doors/service";
 import type { Admitted, Entry } from "./entry";
-import { authJson as json, authRefuse as refuse } from "./identity/types";
+import { boundedBody, authJson as json, authRefuse as refuse } from "./identity/types";
 import { secretRoute } from "./secret";
 
 const log = logger.child({ component: "work:http" });
@@ -33,23 +28,6 @@ const MAX_BODY_BYTES = 1_000_000;
 const PING_MS = 25_000;
 /** Stored files a browser shows without running anything of theirs; every other one is saved, never rendered here. */
 const INLINE_TYPES = /^(image\/(png|jpeg|gif|webp|avif|bmp)|video\/|audio\/|application\/pdf|text\/plain)/;
-
-/** The body while it stays under `maxBytes`: the read stops, and the stream is cancelled, at the first byte over it. */
-async function boundedBody(request: Request, maxBytes: number, over: string): Promise<Uint8Array | Response> {
-    try {
-        return await readBoundedWebBody(request, maxBytes);
-    } catch (error) {
-        if (error instanceof RequestBodyTooLargeError) {
-            return refuse(413, "too-large", over);
-        }
-
-        if (error instanceof RequestBodyTimeoutError) {
-            return refuse(408, "timeout", "The body did not arrive in time.");
-        }
-
-        throw error;
-    }
-}
 
 /**
  * An uploaded HTML or SVG file would run its script with the owner's origin when a tab renders it. Such a file is a
