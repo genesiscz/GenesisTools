@@ -824,14 +824,17 @@ function typeChangeErrors(env: WriteEnv, item: Item, set: ItemPatch, title: stri
 
     const severity = set.severity ?? item.severity;
     const owner = set.for ?? item.for;
+    // The text as it will be after this write: one edit may supply or clear what the new type needs.
+    const body = set.body === undefined ? item.body : set.body;
+    const acceptance = set.acceptance === undefined ? item.acceptance : set.acceptance;
     const checked = checkFields({
         rules: rulesFor(env, item.project),
         type: set.type,
         values: fieldValues(
             {
                 title: title ?? item.title,
-                ...(item.body !== undefined ? { body: item.body } : {}),
-                ...(item.acceptance !== undefined ? { acceptance: item.acceptance } : {}),
+                ...(body !== undefined && body !== null ? { body } : {}),
+                ...(acceptance !== undefined && acceptance !== null ? { acceptance } : {}),
                 ...(severity !== undefined ? { severity } : {}),
                 ...(owner !== undefined ? { for: owner } : {}),
             },
@@ -1275,6 +1278,10 @@ function decideMove(cmd: Extract<WorkCommand, { verb: "move" }>, view: StoreView
             low = view.rankNear(high, "below") ?? undefined;
         } else if (high === undefined && low !== undefined) {
             high = view.rankNear(low, "above") ?? undefined;
+        } else if (low !== undefined && high !== undefined && !between) {
+            // Other items may sit between the two bounds: the new rank goes in the first free gap after `after`.
+            const next = view.rankNear(low, "above");
+            high = next !== null && next < high ? next : high;
         }
 
         // Its own rank as the found neighbour means it already sits there.
@@ -2780,10 +2787,15 @@ function revConflict(command: WorkCommand, view: StoreView): Decision | null {
     }
 
     // Every change but a create and a rank raises the revision by one, so the newest ones are the ones after ifRev.
-    const later = view
-        .changes(item.id)
-        .filter((change) => change.kind !== "created" && change.kind !== "ranked")
-        .slice(-Math.max(item.rev - command.ifRev, 0));
+    // A revision the item has not reached yet has no changes after it; slice(-0) would name the whole history.
+    const newer = item.rev - command.ifRev;
+    const later =
+        newer > 0
+            ? view
+                  .changes(item.id)
+                  .filter((change) => change.kind !== "created" && change.kind !== "ranked")
+                  .slice(-newer)
+            : [];
     const last = later.at(-1);
     const by =
         last === undefined
