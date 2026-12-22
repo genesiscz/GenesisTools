@@ -1029,13 +1029,16 @@ const meetingRows = defineMethod({
                         words: z.number().int().nonnegative(),
                         sameDoubtLines: z.number().int().nonnegative(),
                     }),
+                    /** An open question's other lines, which its clip does not play: an answer leaves them as they are. */
+                    notPlayedLines: z.array(windowDecidedLineSchema).optional(),
+                    /** The lines whose guess the answer raised: the rest of the voice, when it was asked about a voice. */
                     raisedLines: z.array(windowDecidedLineSchema).optional(),
                 })
             )
             .optional(),
     }),
     resultName: "{ meeting, rows: ReviewRow[], hidden, attendanceWarning?, lineEvidence?, questionDetails? }",
-    doc: "The review rows (`meetings rows --json`): one per item in the order `listen` asks, each with its question as parts (who, said, when, asks, settles, reason), its typed choices with confidence, its edit kind, what it needs, its sources, its Moment and its last decision. A decided row keeps its place. Optional: `attendanceWarning` (why attendance could not be read), `lineEvidence` (per source line: swaps that skipped it, no remote present, microphone share, call level and echo) and `questionDetails` (per question: its decided lines, their impact and the lines an answer raised). A missing field or measurement was not available, never a negative result.",
+    doc: "The review rows (`meetings rows --json`): one per item in the order `listen` asks, each with its question as parts (who, said, when, asks, settles, reason), its typed choices with confidence, its edit kind, what it needs, its sources, its Moment and its last decision. A decided row keeps its place. Optional: `attendanceWarning` (why attendance could not be read), `lineEvidence` (per source line: swaps that skipped it, no remote present, microphone share, call level and echo) and `questionDetails` (per question: the lines its answer names, their impact, the lines its clip does not play and the lines whose guess the answer raised). A missing field or measurement was not available, never a negative result.",
     effect: "read",
 });
 

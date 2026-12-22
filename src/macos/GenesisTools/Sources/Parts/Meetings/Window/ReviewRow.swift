@@ -1112,7 +1112,11 @@ struct QuestionLines: View {
                     }
                 }
             }
-            if answered, let raised = evidence.raisedLines {
+            if expanded, !answered, let left = evidence.notPlayedLines, !left.isEmpty {
+                Text("\(Plural.count(left.count, "more line")) of this question \(left.count == 1 ? "is" : "are") not in the clip and \(left.count == 1 ? "stays" : "stay") open")
+                    .foregroundStyle(.secondary)
+            }
+            if answered, let raised = evidence.raisedLines, !raised.isEmpty {
                 Text("Raised confidence on \(Plural.count(raised.count, "line"))").foregroundStyle(.secondary)
             }
         }.font(.system(size: 12))

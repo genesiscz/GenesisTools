@@ -112,8 +112,7 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
   what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
-  answer names every line that holds this voice alone; a line it shares with others follows as a guess at the next
-  `suggest`. A voice with too little speech asks nothing. Read the quoted lines before you answer
+  answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A voice with too little speech asks nothing. Read the quoted lines before you answer
   such a question yourself, and never answer it from the percentage.
 - A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
   while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
@@ -320,8 +319,10 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
    with a tone before the asked words, and waits for the answer; Esc goes back one step and undoes only what the
    previous answer changed, so your own `items add` during the round stays. Use `tools meetings listen <meeting> --item <Q12|id>`
    to ask one question. Find its number in the `Q` column of `tools meetings items <meeting>`. A speaker question whose
-   stretch is longer than `playback.listen.longestClipSec` (30 s) plays one part of it, around the line it asks about,
-   and names the stretch. Play the whole stretch with `tools meetings play <meeting> --at <from> --to <to>`. Listen reuses a
+   stretch is longer than `playback.listen.longestClipSec` (30 s) plays one part of it, around the line it asks about.
+   The answer names the lines of that part, and the other lines keep their guess (`await meetings.open(id).items.rows()`
+   says "It names 3 of 8 lines"). To name a whole stretch, assign it: `tools meetings people assign <meeting> <person> --from <time>
+   --to <time>`. Listen reuses a
    person's answer when it covers every line, including answers on the source meeting of a copy. It asks about
    conflicting answers, partial coverage and lines the user has yet to decide. Use `--ask-known` to hear known
    questions again. Spot-check results report the reused and newly asked answers separately. While the round runs, run

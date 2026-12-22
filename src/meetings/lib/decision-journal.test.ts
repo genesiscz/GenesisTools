@@ -195,7 +195,6 @@ async function fixture(
     const ledger: Correction[] = [];
     const journal = new DecisionJournal({
         store,
-        listenBelow: 0.6,
         ledger: (lines) => ledger.push(...lines),
         now: () => new Date(now),
     });
@@ -273,7 +272,6 @@ function withTranscript(
 ): DecisionJournal {
     return new DecisionJournal({
         store: fx.store,
-        listenBelow: 0.6,
         now: clock,
         split: { transcript: async () => (await fx.opened.meeting()).transcript },
     });
@@ -4667,7 +4665,6 @@ describe("decision journal", () => {
         const fx = await fixture(lookAlikes());
         const own = new DecisionJournal({
             store: fx.store,
-            listenBelow: 0.6,
             ledger: () => undefined,
             now: () => new Date(now),
             ownRound: true,
@@ -5459,7 +5456,7 @@ describe("a decision and what it carries are one transaction", () => {
         }
     });
 
-    test("a changed speaker answer does not propagate over an independently decided range", async () => {
+    test("an answer and a changed answer leave another question of the same voice alone", async () => {
         const range = (id: string) => ({
             id,
             kind: "speaker-range",
@@ -5486,8 +5483,9 @@ describe("a decision and what it carries are one transaction", () => {
             action: { kind: "answer", question: "i3", answer: "Alice" },
             actor: person,
         });
-        expect(first.entry?.settled).toContain("i4");
-        await fx.journal.revert({ meeting: fx.meeting.id, token: first.entry!.token, items: ["i2"], actor: person });
+        expect(first.entry?.settled).toEqual([]);
+        expect(fx.item("i4")).toMatchObject({ status: "suggested" });
+        expect(fx.item("i2")).toMatchObject({ status: "suggested", speaker: "Unclear", confidence: 0.7 });
         await fx.journal.apply({
             meeting: fx.meeting.id,
             action: { kind: "respell", item: "i2", text: "Bob" },
@@ -5599,7 +5597,7 @@ describe("workshop listen contracts", () => {
         });
     });
 
-    test("a look-alike takes the matched person's stored name, and an ordered pair of people settles none", async () => {
+    test("an answer stores the matched person's own name and names no other question of the voice", async () => {
         const range = (id: string, fromSec: number) => speakerRange(id, fromSec, { confidence: 0.5 });
         const voiceQuestion = (id: string, fromSec: number, decides: string) =>
             question(id, {
@@ -5624,8 +5622,10 @@ describe("workshop listen contracts", () => {
             actor: person,
             action: { kind: "answer", question: "i2", answer: "example alice" },
         });
-        expect(entry?.settled).toEqual(["i4"]);
-        expect(fx.item("i3")).toMatchObject({ speaker: "Alice Example" });
+        expect(entry?.settled).toEqual([]);
+        expect(fx.item("i1")).toMatchObject({ speaker: "Alice Example", status: "confirmed" });
+        expect(fx.item("i3")).toMatchObject({ status: "suggested", confidence: 0.5 });
+        expect(fx.item("i3")).not.toHaveProperty("speaker");
 
         const pair = await fixture(items());
         const ordered = await pair.journal.apply({
@@ -5978,7 +5978,7 @@ describe("workshop listen contracts", () => {
     });
 });
 
-test("speaker evidence propagation improves unasked compatible ranges and the journal can undo it", async () => {
+test("an answer changes no other range, also when label, signature and choices are the same", async () => {
     const range = (id: string, fromSec: number, signature = "group-a") =>
         speakerRange(id, fromSec, {
             speaker: "Bob Example",
@@ -6007,13 +6007,10 @@ test("speaker evidence propagation improves unasked compatible ranges and the jo
         action: { kind: "answer", question: "i4", answer: "Alice Example" },
     });
     const reopened = new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
-    expect(reopened.items.find((item) => item.id === "i2")).toMatchObject({
-        speaker: "Alice Example",
-        confidence: 0.85,
-        status: "suggested",
-        evidence: { propagatedFrom: "i4" },
-    });
-    expect(reopened.items.find((item) => item.id === "i3")).toEqual(before.items.find((item) => item.id === "i3"));
+    expect(reopened.items.find((item) => item.id === "i1")).toMatchObject({ speaker: "Alice Example" });
+    for (const id of ["i2", "i3"]) {
+        expect(reopened.items.find((item) => item.id === id)).toEqual(before.items.find((item) => item.id === id));
+    }
     await fx.journal.revert({ meeting: fx.meeting.id, actor: person, token: result.entry!.token });
     expect(new MeetingStore(fx.store.storage).read(fx.meeting.id)!.items).toEqual(before.items);
 });
@@ -6427,7 +6424,7 @@ test("remote held-out fixture attributes at least ninety percent and unavailable
     ).toMatchObject({ quality: "unknown", reason: "too quiet", candidates: [] });
 });
 
-test("items-add accepts a shared evidence group and its answer improves an unasked range", async () => {
+test("items-add accepts a shared evidence group and an answer names only the range it asks about", async () => {
     const fx = await fixture([]);
     const transcript = [
         { startSec: 10, speaker: "Voice", text: "This is the first substantial stretch with many words." },
@@ -6485,9 +6482,8 @@ test("items-add accepts a shared evidence group and its answer improves an unask
         actor: person,
         action: { kind: "answer", question: "i3", answer: "Alice Example" },
     });
-    expect(
-        new MeetingStore(fx.store.storage).read(fx.meeting.id)!.items.find((item) => item.id === "i2")
-    ).toMatchObject({ status: "suggested", speaker: "Alice Example", confidence: 0.85 });
+    expect(fx.item("i1")).toMatchObject({ status: "confirmed", speaker: "Alice Example" });
+    expect(fx.item("i2")).toMatchObject({ status: "suggested", speaker: "Bob Example", confidence: 0.55 });
 });
 
 test("shared-call unknown ranges retain remote candidates only inside their stays and never name a person", () => {
@@ -6627,7 +6623,7 @@ test("voice source indices survive an earlier multi-voice transcript expansion",
     expect(rendered.entries[2]).toMatchObject({ startSec: 20, sourceIndex: 1 });
 });
 
-test("a forty-line question leads and its answer raises the compatible five-line stretch after reopen", async () => {
+test("a forty-line question leads, and its answer names the part that plays and no other stretch of the voice", async () => {
     const { suggestItems } = await import("./suggest");
     const { openQuestions } = await import("./questions");
     const ranges = [
@@ -6680,18 +6676,180 @@ test("a forty-line question leads and its answer raises the compatible five-line
     const before = new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
     const first = openQuestions(before)[0]!;
     expect(first.decides).toEqual(["i1"]);
-    await fx.journal.apply({
-        meeting: fx.meeting.id,
-        actor: person,
-        action: { kind: "answer", question: first.id, answer: "Bob Example" },
+    const answer = { kind: "answer", question: first.id, answer: "Bob Example" } as const;
+    // Without the transcript nobody can say which 30 of the 40 seconds were heard.
+    const unread = await fx.journal.apply({ meeting: fx.meeting.id, actor: person, action: answer });
+    expect(unread.skipped[0]?.reason).toContain("no readable transcript");
+    expect(new MeetingStore(fx.store.storage).read(fx.meeting.id)!.items).toEqual(before.items);
+
+    // The last of the forty lines is the longest one, 0:39 to 1:40, so the clip plays its first 30 seconds.
+    const journal = new DecisionJournal({
+        store: fx.store,
+        split: { transcript: async () => entries },
+        ledger: () => {},
     });
+    await journal.apply({ meeting: fx.meeting.id, actor: person, action: answer });
     const after = new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
-    expect(after.items.find((item) => item.id === "i2")).toMatchObject({
+    expect(after.items.find((item) => item.id === "i1")).toMatchObject({
         speaker: "Bob Example",
-        confidence: 0.8,
-        evidence: { propagatedFrom: first.id },
+        status: "confirmed",
+        fromSec: 39,
+        toSec: 39,
     });
-    expect(after.items.find((item) => item.id === "i3")).toEqual(before.items.find((item) => item.id === "i3"));
+    for (const id of ["i2", "i3"]) {
+        expect(after.items.find((item) => item.id === id)).toEqual(before.items.find((item) => item.id === id));
+    }
+    expect(after.items.at(-1)).toMatchObject({
+        speaker: "Alice Example",
+        status: "suggested",
+        fromSec: 0,
+        toSec: 38,
+        evidence: { notPlayedBy: first.id },
+    });
+});
+
+describe("an answer names the lines that its clip plays", () => {
+    const voice = Array.from({ length: 9 }, (_, index) => ({
+        startSec: index * 10,
+        speaker: "Voice",
+        text: "We will prepare the design document for the next meeting.",
+    }));
+    /** One range of 80 seconds, the last line on its own, and a clip in the middle of the range. */
+    const long = async (extra: Record<string, unknown> = {}) => {
+        const fx = await fixture([
+            speakerRange("i1", 0, {
+                toSec: 70,
+                speaker: "Bob Example",
+                confidence: 0.45,
+                evidence: { signature: "pair", endSec: 80 },
+            }),
+            speakerRange("i2", 80, { speaker: "Bob Example", confidence: 0.4 }),
+            question("i3", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 0,
+                toSec: 80,
+                clip: { fromSec: 20, toSec: 30 },
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i1", "i2"],
+                ...extra,
+            }),
+        ]);
+        const journal = (longestClipSec?: number) =>
+            new DecisionJournal({
+                store: fx.store,
+                split: { transcript: async () => voice },
+                ledger: () => {},
+                ...(longestClipSec === undefined ? {} : { longestClipSec }),
+            });
+        const answer = (text: string, longestClipSec?: number) =>
+            journal(longestClipSec).apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "answer", question: "i3", answer: text },
+            });
+        const read = () => new MeetingStore(fx.store.storage).read(fx.meeting.id)!;
+        const ranges = () =>
+            read().items.flatMap((item) =>
+                item.kind === "speaker-range" ? [[item.fromSec, item.toSec, item.status, item.speaker]] : []
+            );
+        return { fx, journal, answer, read, ranges };
+    };
+
+    test("the played lines take the name, the others keep their guess, and Undo joins the range again", async () => {
+        const { fx, journal, answer, read, ranges } = await long();
+        const before = read();
+        const { fromSec, toSec } = planMoment({
+            record: before,
+            transcript: voice,
+            listen: meetingsConfigSchema.parse({}).global.playback.listen,
+            target: { kind: "item", id: "i3" },
+        });
+        expect([fromSec, toSec]).toEqual([20, 50]);
+        const { entry } = await answer("Alice Example");
+        expect(ranges()).toEqual([
+            [20, 40, "confirmed", "Alice Example"],
+            [80, 80, "suggested", "Bob Example"],
+            [0, 10, "suggested", "Bob Example"],
+            [50, 70, "suggested", "Bob Example"],
+        ]);
+        expect(read().items.find((item) => item.id === "i3")).toMatchObject({ status: "confirmed", decides: ["i1"] });
+        expect(read().items.at(-1)).toMatchObject({
+            confidence: 0.45,
+            evidence: { signature: "pair", endSec: 80, notPlayedBy: "i3" },
+        });
+        await journal().revert({ meeting: fx.meeting.id, actor: person, token: entry!.token });
+        expect(read().items).toEqual(before.items);
+    });
+
+    test("none of these refuses only what was played, and a longer clip names more", async () => {
+        const refused = await long();
+        await refused.answer("none of these");
+        expect(refused.ranges().map(([from, to, status]) => [from, to, status])).toEqual([
+            [20, 40, "rejected"],
+            [80, 80, "suggested"],
+            [0, 10, "suggested"],
+            [50, 70, "suggested"],
+        ]);
+
+        const whole = await long();
+        await whole.answer("Alice Example", 120);
+        expect(whole.ranges()).toEqual([
+            [0, 70, "confirmed", "Alice Example"],
+            [80, 80, "confirmed", "Alice Example"],
+        ]);
+    });
+
+    test("a clip outside the decided lines decides nothing", async () => {
+        const { answer, read } = await long({ decides: ["i2"] });
+        const before = read();
+        const { entry, skipped } = await answer("Alice Example");
+        expect(entry).toBeUndefined();
+        expect(skipped[0]?.reason).toContain("none of the lines it decides");
+        expect(read().items).toEqual(before.items);
+    });
+
+    test("a contradicted answer changes only on the lines that play", async () => {
+        const line = (index: number) => ({
+            index,
+            item: "i1",
+            label: "Voice",
+            fromSec: index * 10,
+            endSec: index * 10 + 10,
+            whole: true,
+        });
+        const { fx, answer, read } = await long({
+            decides: ["i1"],
+            suggestedAt: "2099-01-01T00:00:00.000Z",
+            evidence: {
+                reason: CONTRADICTED_ANSWER,
+                contradiction: {
+                    voice: "Alice Example",
+                    answer: "Bob Example",
+                    source: "voice",
+                    lines: voice.slice(0, 8).map((_, index) => line(index)),
+                },
+            },
+        });
+        await fx.store.update(fx.meeting.id, { command: "test", change: "an earlier answer" }, (record) => {
+            record.items[0]!.status = "confirmed";
+        });
+        await answer("Alice Example");
+        const names = (at: number) =>
+            strongestRange(
+                read().items.flatMap((item) =>
+                    item.kind === "speaker-range" && item.fromSec <= at && item.toSec >= at ? [item] : []
+                )
+            )?.speaker;
+        expect([0, 10, 20, 30, 40, 50].map(names)).toEqual([
+            "Bob Example",
+            "Bob Example",
+            "Alice Example",
+            "Alice Example",
+            "Alice Example",
+            "Bob Example",
+        ]);
+    });
 });
 
 test("the service's set adapter forwards a seating change with the other fields, so a native seats save is not refused as empty", () => {

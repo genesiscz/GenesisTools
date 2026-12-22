@@ -174,6 +174,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0101 | [An answer teaches the sound that it was asked about, and a voice question plays its longest clean sample](0101-meetings-answer-teaches-the-sound-that-was-heard.md) | Accepted | 2026-12-22 | An answer about several lines saved the lines of other people between them under the wrong name: 101 of 186 samples in the owner's library |
 | 0112 | [A meeting's summary is made on request, cites its lines, and says when the transcript changed](0112-meetings-summary-cites-its-lines.md) | Accepted | 2026-12-22 | A model invents points and turns a guessed speaker into a fact: code drops a point whose lines do not exist, and a guessed name never reaches the model |
 | 0113 | [A person who played a saved voice sample settles the doubt about it](0113-meetings-a-person-who-heard-the-sample.md) | Accepted | 2026-12-22 | 88 of 189 saved samples count for nobody, and a move to the right person did not bring one back |
+| 0116 | [A speaker answer names the lines that its clip plays, and no other line](0116-meetings-an-answer-names-what-was-played.md) | Accepted | 2026-12-22 | One answer confirmed 8 lines on average, and 1 of them was played |
 
 ## Live computer use
 

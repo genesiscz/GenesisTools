@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ANSWER_LOG_FILE } from "../../answer-log";
 import { ListenSession } from "../../listen-session";
 import { GivenAnswerAdapter } from "../../listen-session-answer";
+import { DEFAULT_LONGEST_CLIP_SEC } from "../../played-part";
 import { reviewRows } from "../../review-rows";
 import { helloParamsSchema, meetingsMethod } from "../api";
 import { InProcessMeetingsClient } from "../client";
@@ -94,7 +95,6 @@ async function reply(call: z.infer<typeof request>) {
             return new ListenSession({
                 store,
                 split: { transcript: async () => transcript },
-                listenBelow: 0.6,
                 ledger: () => {},
                 meeting: record,
                 logPath: join(store.folder(record.id), ANSWER_LOG_FILE),
@@ -102,6 +102,7 @@ async function reply(call: z.infer<typeof request>) {
                 only: call.params.question,
                 budget: 1,
                 minPriority: 0,
+                longestClipSec: DEFAULT_LONGEST_CLIP_SEC,
             }).run();
     }
 }

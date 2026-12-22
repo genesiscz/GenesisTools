@@ -899,10 +899,17 @@ Only what is unsure and matters (Martin, 2026-11-02: "just on those which are re
 A meeting has at most `global.suggest.questionCap` (12) open questions, whatever the number of `suggest` runs; `listen` asks by priority, at most
 `playback.listen.roundCap` (12) per round and none under `minPriority` (0.5). A split
 uses no budget: its parts come next and share their parent's unit, so the header shows `3/12 · part 2/4`. Each
-answer settles compatible look-alikes. A speaker answer requires the same single label, exact range and signature,
-and an offered answer; its items gain +0.3 up to 0.9, closing questions that reach the threshold. A word answer
-propagates only between questions with the same heard words and choices that decide exclusively global terms ("settled by the answer to i7"); the `answered` event lists them in `settled`, and an undo
-reopens them (`reopened` with `also`). "Enough for now" ends the round; the rest stay marked in the transcript.
+word answer settles its look-alikes: the questions with the same heard words and choices that decide exclusively global terms ("settled by the answer to i7"); the `answered` event lists them in `settled`, and an undo
+reopens them (`reopened` with `also`).
+
+A speaker answer names only what its clip plays. A question about a long stretch plays one part of it
+(`playback.listen.longestClipSec`, 30 seconds), so the range is cut there: the played lines get the name, and the
+others keep their guess in a range of their own (`evidence.notPlayedBy`). The row says it before you answer ("It names 3
+of 8 lines, the ones its clip plays"). When the question is about one whole voice, the voice's other lines take the
+name as a guess: one heard line gives 67 %, three give 80 %. No other question and no other range changes. The
+decision is in `docs/adr/0116-meetings-an-answer-names-what-was-played.md`.
+
+"Enough for now" ends the round; the rest stay marked in the transcript.
 Through the service an answer can leave its look-alikes open: `decision.apply` with
 `{ kind: "answer", question, answer, lookAlikes: "leave" }` decides the question and what it decides, nothing more
 (the window's "Only this question" in its "This also affects" sheet). `listen` always settles them.
@@ -1070,7 +1077,7 @@ rest of the line. Such a sample helps guesses only and never applies a name. Whe
 clean part belongs to another voice, the answer teaches nothing. The decision is in
 `docs/adr/0100-meetings-sample-from-the-clean-part.md`.
 
-An answer about several lines teaches those lines only, and not the lines of other people between them. A question about
+An answer about several lines names and teaches the lines that its clip plays, and not the lines of other people between them. A question about
 a whole voice plays the longest clean sample of the voice, up to 15 seconds, and the answer teaches that sound alone. A
 sample that an earlier version cut from a line between the decided ones supports no name. `voices` and the window mark it
 "Its answer was about other lines", and you can remove it. The decision is in `docs/adr/0101-meetings-answer-teaches-the-sound-that-was-heard.md`.
@@ -1406,8 +1413,8 @@ same service contracts. `lines({withSuggested:true,applyAbove:0.8})` and `items.
 as fractions. The CLI threshold uses percentages. Set the project before polishing so its dictionary can apply;
 project suggestions use earlier shared attendees/title words, and an unassigned meeting warns when dictionaries exist.
 Agent findings may attach an explicit `signature` and `candidates` to speaker ranges and the same `signature` to their
-question. Only matching labels and evidence identities propagate an answer to unasked ranges. Unknown call-channel
-observations produce unresolved candidate ranges, never an inferred shared voice identity or propagated answer.
+question. The signature groups the questions of one doubt; an answer never names a range that it did not ask about.
+Unknown call-channel observations produce unresolved candidate ranges, never an inferred shared voice identity.
 
 The listening budget is an upper bound. On a verified recording, the opt-in modes keep
 questions for commitments, genuine conflicts, possible splits and useful repeated passages.

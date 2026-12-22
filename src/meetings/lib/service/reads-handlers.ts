@@ -21,6 +21,7 @@ import { DecisionJournal } from "../decision-journal";
 import { type DecidedLine, decidedLines, itemLines, personPresent } from "../listen-answers";
 import { localSpeechDuring } from "../local-speech";
 import { attendanceDetail, attendanceWarning, OpenedMeeting } from "../opened-meeting";
+import { answeredLines } from "../played-part";
 import { openQuestions } from "../questions";
 import { compactEvidence, rawMeeting } from "../raw";
 import { screenTimeline } from "../screen-timeline";
@@ -95,6 +96,7 @@ export async function readRows(
             record,
             opened,
             minPriority: config.global.playback.listen.minPriority,
+            longestClipSec: config.global.playback.listen.longestClipSec,
             ...(params.lowPriority ? { lowPriority: params.lowPriority } : {}),
             applyAbove: params.applyAbove ?? config.global.suggest.applyAbove,
         })),
@@ -115,8 +117,14 @@ export async function readRows(
     const shownName = meetingNamer(record, opened.peopleMerges);
     const shown = (rows: DecidedLine[]) => rows.map((line) => ({ ...line, speaker: shownName(line.speaker) }));
     const questions = record.items.filter((item) => item.kind === "question");
-    const decidedById = new Map(
-        questions.map((question) => [question.id, decidedLines({ record, question, transcript: lines })])
+    const longestSec = config.global.playback.listen.longestClipSec;
+    const reachById = new Map(
+        questions.map((question) => [
+            question.id,
+            question.status === "suggested"
+                ? answeredLines({ record, question, lines, longestSec })
+                : { named: decidedLines({ record, question, transcript: lines }), notPlayed: [] },
+        ])
     );
     const doubtKey = (question: (typeof questions)[number]) => {
         if (question.about === "speaker" && question.signature) {
@@ -131,7 +139,8 @@ export async function readRows(
     for (const question of openQuestions(record)) {
         const key = doubtKey(question);
         const indexes = doubts.get(key) ?? new Set<number>();
-        for (const line of decidedById.get(question.id) ?? []) {
+        const { named = [], notPlayed = [] } = reachById.get(question.id) ?? {};
+        for (const line of [...named, ...notPlayed]) {
             indexes.add(line.index);
         }
         doubts.set(key, indexes);
@@ -161,7 +170,7 @@ export async function readRows(
             return [];
         }
 
-        const decided = decidedById.get(question.id) ?? [];
+        const { named: decided = [], notPlayed = [] } = reachById.get(question.id) ?? {};
         const sameDoubt = doubts.get(doubtKey(question));
         const decidedElsewhere = new Set(decided.map((line) => line.index).filter((index) => !sameDoubt?.has(index)));
         const entry = question.decision && entries.get(question.decision.token);
@@ -173,7 +182,10 @@ export async function readRows(
                           !question.decides.includes(after.id) &&
                           after.id !== question.id &&
                           after.confidence !== undefined &&
-                          after.confidence > (change.before?.confidence ?? 0)
+                          // A new range holds lines that the clip did not play: raised only when the answer lent them its name.
+                          (change.before
+                              ? after.confidence > (change.before.confidence ?? 0)
+                              : after.evidence?.propagatedFrom === question.id)
                           ? after.kind === "question"
                               ? decidedLines({ record, question: after, transcript: lines })
                               : itemLines(after, lines)
@@ -189,6 +201,7 @@ export async function readRows(
                     words: decided.reduce((total, line) => total + line.text.trim().split(/\s+/u).length, 0),
                     sameDoubtLines: (sameDoubt?.size ?? 0) + decidedElsewhere.size,
                 },
+                ...(notPlayed.length > 0 ? { notPlayedLines: shown(notPlayed) } : {}),
                 ...(entry?.action.kind === "answer"
                     ? {
                           raisedLines: shown(
@@ -285,6 +298,7 @@ interface QuestionDetails {
     id: string;
     decidedLines: DecidedLine[];
     impact: { lines: number; words: number; sameDoubtLines: number };
+    notPlayedLines?: DecidedLine[];
     raisedLines?: DecidedLine[];
 }
 

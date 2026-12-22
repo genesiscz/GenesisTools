@@ -73,6 +73,7 @@ import {
 } from "./decision-actions";
 import { type Finding, findingItems } from "./findings";
 import { appendLines, parseJsonLine } from "./ndjson-lines";
+import { DEFAULT_LONGEST_CLIP_SEC } from "./played-part";
 import { projectRequired } from "./project";
 import {
     AnswerWithoutLineError,
@@ -85,7 +86,6 @@ import {
     splitQuestion,
 } from "./question-answers";
 import {
-    DEFAULT_LISTEN_BELOW,
     heardTimes,
     inputNeeded,
     NONE_OF_THESE,
@@ -184,8 +184,8 @@ export interface DecisionJournalOptions {
     beforeDecision?: (record: MeetingRecord) => void;
     /** Internal observer of one committed mutation, with both snapshots taken under the record lock. */
     onApplied?: (snapshot: { before: MeetingRecord; after: MeetingRecord }) => void;
-    /** An answer settles look-alikes that reach this confidence (`global.suggest.listenBelow`). */
-    listenBelow?: number;
+    /** The longest stretch a question plays (`global.playback.listen.longestClipSec`): an answer names no line outside it. */
+    longestClipSec?: number;
     /** Where the corrections a decision confirms or withdraws go; the corrections ledger by default. */
     ledger?: (corrections: Correction[]) => void;
     /** The transcript and microphone share a split needs; an `add` anchors its findings to the same transcript. */
@@ -279,7 +279,7 @@ function putField(record: MeetingRecord, field: FieldChange["field"], value: Fie
 
 interface ActionContext {
     now: string;
-    listenBelow: number;
+    longestClipSec: number;
     prepared: Prepared;
     /** A saved entry of this meeting by its token, for reopen and revert. */
     entryOf(token: string | undefined): JournalEntry | undefined;
@@ -944,7 +944,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             return { transcript, people: await inputs?.people?.(record), ...(name ? { name } : {}) };
         },
         mutate: (record, action, context) => {
-            const { now, listenBelow } = context;
+            const { now, longestClipSec } = context;
             let except = (action.except ?? []).map((ref) => itemIdOf(record, ref));
             let undone: Correction[] = [];
             const skipped: DecisionSkip[] = [];
@@ -1000,13 +1000,14 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 };
             }
 
-            const propagationSource = structuredClone(question);
+            const asked = structuredClone(question);
             let corrections: Correction[];
             try {
                 corrections = answerQuestion(record, question.id, {
                     answer: action.answer,
                     knownSpeaker: action.knownAnswer !== undefined,
                     transcript: context.prepared.transcript,
+                    longestClipSec,
                     people: context.prepared.people,
                     ...(context.prepared.name ? { name: context.prepared.name } : {}),
                     segments: action.segments,
@@ -1053,25 +1054,10 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 siblingChoices(record, question, question.answer ?? action.answer);
             }
 
-            // The look-alikes take the answer as it was stored (a matched person's own name), and only one person:
-            // an ordered "Alice, then Bob" fits this range, not another range of the same voice.
-            const decided = new Set(question.decides);
-            const severalVoices = record.items.some(
-                (item) => item.kind === "speaker-range" && decided.has(item.id) && (item.voices?.length ?? 0) > 1
-            );
             const alike =
-                correctedInput ||
-                action.knownAnswer ||
-                action.lookAlikes === "leave" ||
-                question.status !== "confirmed" ||
-                severalVoices
+                action.lookAlikes === "leave" || question.status !== "confirmed"
                     ? { settled: [], corrections: [] }
-                    : settleLookAlikes(record, propagationSource, {
-                          answer: question.answer ?? action.answer,
-                          listenBelow,
-                          now,
-                          except,
-                      });
+                    : settleLookAlikes(record, asked, { answer: question.answer ?? action.answer, now, except });
             return {
                 history: { command: "listen", change: `${question.id} → ${action.answer}` },
                 settled: alike.settled,
@@ -1481,7 +1467,7 @@ export function planAgentReverts(record: MeetingRecord, newestFirst: readonly Jo
         ACTIONS.revert.mutate(
             draft,
             { kind: "revert", token: entry.token },
-            { now: entry.at, entryOf: () => entry, prepared: {}, listenBelow: DEFAULT_LISTEN_BELOW }
+            { now: entry.at, entryOf: () => entry, prepared: {}, longestClipSec: DEFAULT_LONGEST_CLIP_SEC }
         );
         targets.push({ token: entry.token, at: entry.at, kind: entry.action.kind });
     }
@@ -2624,7 +2610,7 @@ export class DecisionJournal {
         let known: Map<string, JournalEntry> | undefined;
         const context: ActionContext = {
             now: at,
-            listenBelow: this.options.listenBelow ?? DEFAULT_LISTEN_BELOW,
+            longestClipSec: this.options.longestClipSec ?? DEFAULT_LONGEST_CLIP_SEC,
             prepared,
             entryOf: (wanted) => {
                 if (!wanted) {

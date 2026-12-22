@@ -2560,12 +2560,23 @@ describe("several voices at a microphone that no seat describes", () => {
         return { record, entries, open };
     }
 
-    /** Answer as a person does: the decision stands on every line the question names. */
-    async function answered(record: MeetingRecord, id: string, answer: string) {
+    /** Answer as a person does: the decision stands on every line that the question plays. */
+    async function answered(
+        { record, entries }: Pick<Awaited<ReturnType<typeof run>>, "record" | "entries">,
+        id: string,
+        answer: string,
+        longestClipSec = 30
+    ) {
         const { answerQuestion } = await import("./question-answers");
         const { MeetingRule } = await import("@genesiscz/utils/meetings/rules");
         const after = structuredClone(record);
-        answerQuestion(after, id, { answer, now });
+        const transcript = entries.map((_, index) => ({
+            speaker: index % 2 ? "Speaker 1" : owner,
+            startSec: index * 5,
+            endSec: index * 5 + 4,
+            text: "The next step is the review.",
+        }));
+        answerQuestion(after, id, { answer, now, transcript, longestClipSec });
         for (const item of after.items) {
             if (item.status === "confirmed") {
                 item.rules = [...item.rules, MeetingRule.User];
@@ -2642,22 +2653,36 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(other.open[0]!.decides).toHaveLength(unmeasured.open[0]!.decides.length);
         const guessed = await run({
             ...heard("theirs"),
-            record: await answered(other.record, other.open[0]!.id, guest),
+            record: await answered(other, other.open[0]!.id, guest),
         });
         expect(guessed.entries[9]).toMatchObject({ band: "guess", suggestedSpeaker: guest });
     });
 
-    test("one answer names every line of the voice, and nothing is asked again", async () => {
+    test("an answer decides the line it plays, the rest of the voice takes the name as a guess, and nothing is asked again", async () => {
         const { data, voiceAt } = scene();
         const first = await run(data);
-        const { entries, open } = await run({
-            ...data,
-            record: await answered(first.record, first.open[0]!.id, guest),
-        });
+        const theirs = (record: MeetingRecord) =>
+            record.items.flatMap((item) =>
+                item.kind === "speaker-range" && item.speaker === guest ? [[item.status, item.confidence]] : []
+            );
+        const record = await answered(first, first.open[0]!.id, guest);
+        const { entries, open, record: next } = await run({ ...data, record });
+        // 1 of 1 answered lines (2 / 3), before the next run of the engine and after it.
+        for (const items of [theirs(record), theirs(next)]) {
+            expect(items.filter(([status]) => status === "confirmed")).toHaveLength(1);
+            expect(items.filter(([status]) => status === "suggested")).toHaveLength(19);
+            expect(
+                items.every(([status, score]) => status === "confirmed" || Math.abs(Number(score) - 2 / 3) < 0.01)
+            ).toBe(true);
+        }
+
         expect(open).toEqual([]);
-        expect(entries.filter((_, index) => voiceAt(index) === "theirs").every((line) => line.speaker === guest)).toBe(
-            true
-        );
+        for (const [index, line] of entries.entries()) {
+            if (voiceAt(index) === "theirs") {
+                expect(line.suggestedSpeaker ?? line.speaker).toBe(guest);
+            }
+        }
+
         expect(entries[0]!.speaker).toBe(owner);
         expect(entries[3]!.suggestedSpeaker).toBe(owner);
     });
@@ -2676,11 +2701,11 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(first.entries[3]!.suggestedSpeaker ?? first.entries[3]!.speaker).toBe(owner);
         // The answer decides only the lines that the voice speaks alone.
         expect(first.open[0]!.decides).toHaveLength(15);
-        const guessed = await run({ ...data, record: await answered(first.record, first.open[0]!.id, guest) });
+        const guessed = await run({ ...data, record: await answered(first, first.open[0]!.id, guest) });
         expect(guessed.open).toEqual([]);
         for (const line of mostly(guessed.entries)) {
-            // 15 of 15 answered lines (16 / 17), and the voice speaks 80 % of this one.
-            expect(line).toMatchObject({ suggestedSpeaker: guest, confidence: 0.85 });
+            // 1 of 1 answered lines (2 / 3), and the voice speaks 80 % of this one.
+            expect(line).toMatchObject({ suggestedSpeaker: guest, confidence: 0.6 });
         }
 
         expect((await run({ ...data, record: guessed.record })).record.items).toEqual(guessed.record.items);
@@ -2704,16 +2729,20 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(first.open).toHaveLength(1);
         expect(first.open[0]!.decides).toHaveLength(20);
 
-        const mine = await run({ ...data, record: await answered(first.record, first.open[0]!.id, owner) });
+        const mine = await run({ ...data, record: await answered(first, first.open[0]!.id, owner) });
         expect(mine.entries[0]).toMatchObject({ speaker: owner });
         expect(mine.entries[1]!.speaker).toContain("another person at the microphone");
         expect(mine.entries[2]).toMatchObject({ confidence: 0.5, suggestedSpeaker: owner });
         expect(mine.open).toHaveLength(1);
-        const both = await run({ ...data, record: await answered(mine.record, mine.open[0]!.id, guest) });
+        const both = await run({ ...data, record: await answered(mine, mine.open[0]!.id, guest) });
         expect(both.open).toEqual([]);
-        expect(both.entries.filter((_, index) => voiceAt(index)).map((line) => line.speaker)).toEqual(
+        const named = both.entries.filter((_, index) => voiceAt(index));
+        expect(named.map((line) => line.suggestedSpeaker ?? line.speaker)).toEqual(
             Array.from({ length: 40 }, (_, index) => (index % 2 ? guest : owner))
         );
+        expect(
+            both.record.items.filter((item) => item.kind === "speaker-range" && item.status === "confirmed")
+        ).toHaveLength(2);
     });
 
     test("one person at the microphone, a short second voice, or a declared seat changes nothing", async () => {

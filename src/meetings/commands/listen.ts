@@ -1296,7 +1296,7 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
             budget: opts.spotCheck ? Number(opts.spotCheck) : chosen.budget,
             ...(selected ? { selected } : {}),
             minPriority: settings.global.playback.listen.minPriority,
-            listenBelow: settings.global.suggest.listenBelow,
+            longestClipSec: settings.global.playback.listen.longestClipSec,
             applyAbove: threshold,
             ...(chosen.joinRunningRound ? { joinRunningRound: true } : {}),
             actor: chosen.actor,

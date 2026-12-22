@@ -494,7 +494,6 @@ test("term diagnostics distinguish absent time, wrong line and unheard word and 
     );
     const journal = new DecisionJournal({
         store,
-        listenBelow: 0.6,
         ledger: () => {},
         split: { transcript: async () => transcript },
     });

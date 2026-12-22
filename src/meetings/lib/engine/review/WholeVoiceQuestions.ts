@@ -117,7 +117,8 @@ function rangesOf(voice: string, items: readonly MeetingItem[]): RangeItem[] {
     );
 }
 
-function aboutVoice(question: MeetingItem): question is QuestionItem {
+/** A question that the voice witnesses ask: its answer names the lines it plays and lends its name to the others. */
+export function aboutVoice(question: MeetingItem): question is QuestionItem {
     return question.kind === "question" && voiceFindingOf(question.evidence) !== undefined;
 }
 
@@ -195,7 +196,7 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
 
 /**
  * One question for each voice that the sound and the words do not agree on and the sound does not name for sure, the
- * voice with the most speech first. Its answer decides every line of the voice. An agreed voice and a voice with
+ * voice with the most speech first. It decides every line of the voice. An agreed voice and a voice with
  * little speech ask nothing.
  */
 export function wholeVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {

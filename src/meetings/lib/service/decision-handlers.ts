@@ -113,6 +113,7 @@ export async function applyDecision(
                       devices: opened.roomDevices,
                       ...(transcript ? { transcript } : {}),
                       minPriority: config.global.playback.listen.minPriority,
+                      longestClipSec: config.global.playback.listen.longestClipSec,
                       ...(params.lowPriority ? { lowPriority: params.lowPriority } : {}),
                   }),
               }
@@ -263,7 +264,7 @@ async function confirmedActor(
     });
 }
 
-/** The journal a call decides through: the store's, with the config's look-alike bar and the inputs a split needs. */
+/** The journal a call decides through: the store's, with the config's longest clip and the inputs a split needs. */
 async function journalOf(
     store: MeetingStore,
     deps: MeetingsHandlerDeps,
@@ -271,12 +272,12 @@ async function journalOf(
 ): Promise<DecisionJournal> {
     // A config that does not read keeps the default bar: a confirm worked without the config before the service.
     const config = await (deps.config ?? (() => new MeetingsConfigStore().read()))().catch((error: unknown) => {
-        log.warn({ error }, "the meetings config does not read; decisions use the default look-alike bar");
+        log.warn({ error }, "the meetings config does not read; decisions use the default longest clip");
         return undefined;
     });
     return new DecisionJournal({
         store,
-        ...(config ? { listenBelow: config.global.suggest.listenBelow } : {}),
+        ...(config ? { longestClipSec: config.global.playback.listen.longestClipSec } : {}),
         ...(deps.ledger ? { ledger: deps.ledger } : {}),
         ...(deps.now ? { now: deps.now } : {}),
         split: splitInputsOf(store, deps),

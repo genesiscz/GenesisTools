@@ -244,8 +244,9 @@ settle as many other lines as possible. On the example meeting this cut 250 cand
    overlap or lie within 30 s of each other and offer the same people.
 4. **Highest value first**: priority = (1 - confidence) x impact x reach, where reach counts the other unsure ranges
    with the same evidence (the same live voice, the same people present, the same top candidates).
-5. **Propagate**: an answer raises every range with the same evidence; re-rank, and ask the next only if it is still
-   under 60 %. A word answer also answers every other open question on the same heard words, so one word is never
+5. **One answer, what it heard**: a speaker answer names the lines that its clip plays (30 s at most) and no other
+   range. The rest of a long stretch keeps its guess. The rest of a voice, when the question is about a whole voice,
+   takes the name as a guess (67 % after one heard line). A word answer also answers every other open question on the same heard words, so one word is never
    asked twice; the `answered` event lists those questions in `settled`.
 6. **Budget**: about 12 questions per meeting; the user can say "enough". A split does not count: its parts come next
    and share its place. The rest stay suggestions and render as
@@ -259,8 +260,8 @@ settle as many other lines as possible. On the example meeting this cut 250 cand
 In the automatic mode the tool applies these rules (`tools meetings suggest`, then `tools meetings listen`). In the
 three-pass mode the agent applies them when it adds questions with `tools meetings items add --kind question`, which
 warns about a question whose text repeats another open question (name the time or quote the words instead), one that
-decides no item, and one with no priority. A speaker question that decides no item names every line that starts in its
-range with the answer, so give it the exact range, and use `--about text` (`about: "text"`) when it does not ask who
+decides no item, and one with no priority. A speaker question that decides no item gives the answer to the lines of its
+range that the clip plays, so give it the exact range, and use `--about text` (`about: "text"`) when it does not ask who
 speaks. Give each question `priority` (`--priority` or the batch field) on the scale of rule 4 above,
 (1 - confidence) x impact x reach, the one suggest uses: one unsure question is about 1 to 3, a cluster 6 or more.
 Listen asks the highest first, and one under `playback.listen.minPriority` (0.5) only with `--item`. The
