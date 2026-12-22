@@ -36,6 +36,8 @@ export interface HtmlAttrJsonOptions<T> {
     attribute: string;
     schema: z.ZodType<T>;
     key: (row: T) => string;
+    /** The source id in the raw value of a tile the schema (or the JSON parser) refused, when it can be read. */
+    refusedId?: (value: string) => string | undefined;
     /** A page with fewer unique rows makes the read not complete (default 1: an empty category page is suspect). */
     minPerPage?: number;
     /**
@@ -159,6 +161,15 @@ export const htmlAttrJson = defineSourceType(
                 const minPerPage = opts.minPerPage ?? 1;
                 const rows = new Map<string, HtmlAttrRow<T>>();
                 const skipped: Record<string, number> = {};
+                const refusedIds: string[] = [];
+                const refuse = (reason: string, value: string) => {
+                    skipped[reason] = (skipped[reason] ?? 0) + 1;
+                    const id = opts.refusedId?.(decodeEntities(value));
+
+                    if (id !== undefined) {
+                        refusedIds.push(id);
+                    }
+                };
                 let complete = true;
                 let examined = 0;
 
@@ -177,14 +188,14 @@ export const htmlAttrJson = defineSourceType(
                                 page: page.url,
                                 error: String(error),
                             });
-                            skipped.attr_json = (skipped.attr_json ?? 0) + 1;
+                            refuse("attr_json", match.value);
                             continue;
                         }
 
                         const result = opts.schema.safeParse(parsed);
 
                         if (!result.success) {
-                            skipped.attr_schema = (skipped.attr_schema ?? 0) + 1;
+                            refuse("attr_schema", match.value);
                             continue;
                         }
 
@@ -223,6 +234,7 @@ export const htmlAttrJson = defineSourceType(
                 return {
                     data: [...rows.values()],
                     coverage: { complete: pages.length > 0 && complete, skipped, examined },
+                    refusedIds,
                 };
             })
 );

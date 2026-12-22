@@ -16,6 +16,8 @@ export interface CompleteRead extends ReadBase {
     status: "ok";
     complete: true;
     listings: RawListing[];
+    /** Refused rows whose id could be read: the absence pass leaves them alone. In memory only, not in a snapshot. */
+    refusedIds?: string[];
 }
 
 /** A head read, a feed window, or a walk that was cut. Its rows are real. Absence from it means nothing. */

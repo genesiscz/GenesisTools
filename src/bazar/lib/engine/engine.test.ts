@@ -1095,6 +1095,29 @@ describe("brief", () => {
     });
 });
 
+describe("refused rows", () => {
+    test("a known listing a complete read refused stays active, one that is really absent is missing", async () => {
+        const source = fakeSource({ id: "bazos", lifecycle: "stock" });
+        // One row of three is under the row-share guard, which would turn the read partial.
+        const h = harness([source], testConfig([source], { run: { minRowsShare: 0 } }));
+        h.script.push(
+            read("complete", [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Pro", 30000), raw("3", "PS5 Slim", 9000)])
+        );
+        await h.run();
+        const refusing: ReadPlan = (input) => ({
+            ...read("complete", [raw("1", "PS5 Pro", 30000)])(input),
+            refusedIds: ["2", "not-known"],
+        });
+        h.script.push(refusing);
+        await h.run();
+        h.script.push(refusing);
+        await h.run();
+        expect(listing(h.db, "bazos", "2").state).toBe("active");
+        expect(listing(h.db, "bazos", "2").absent_reads).toBe(0);
+        expect(listing(h.db, "bazos", "3").state).toBe("gone");
+    });
+});
+
 describe("source health", () => {
     test("three failed runs send one health message, more failures send none, recovery sends one", async () => {
         const h = harness([fakeSource({ id: "bazos" })]);

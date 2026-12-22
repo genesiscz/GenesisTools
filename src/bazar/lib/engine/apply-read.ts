@@ -31,7 +31,7 @@ export function applyRead(input: {
     read: SourceRead;
     /** ROW_SHARE_GUARD when the row-share guard downgraded the read; stored as the read's error. */
     guard?: string | null;
-    /** Listing ids seen by any read of this run; this read adds to it. */
+    /** Listing ids any read of this run saw, refused rows with a readable id included; this read adds to it. */
     seen: Set<number>;
 }): ApplyReadResult {
     const { sql, runId, at, source, query, read } = input;
@@ -102,6 +102,15 @@ export function applyRead(input: {
             linkQuery(sql, { listingId, queryId: query.id, runId });
             input.seen.add(listingId);
             result.seenIds.push(listingId);
+        }
+
+        // A refused row is still on the page: no new fields for it, and the absence pass must not take it for gone.
+        for (const sourceId of read.complete ? (read.refusedIds ?? []) : []) {
+            const prev = getListingBySourceId(sql, source.id, sourceId);
+
+            if (prev) {
+                input.seen.add(prev.id);
+            }
         }
 
         if (read.complete && seeding) {

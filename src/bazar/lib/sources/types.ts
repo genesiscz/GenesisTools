@@ -1,4 +1,4 @@
-import type { Coverage, ListChain, ReadRequest, StepContext } from "@app/bazar/lib/pipeline/define";
+import type { ListChain, ReadRequest, StepContext, StepOutput } from "@app/bazar/lib/pipeline/define";
 import type { RawListing } from "@app/bazar/lib/types";
 import type { z } from "zod";
 
@@ -98,7 +98,7 @@ export interface Source<Id extends string = string> {
     read(
         input: { query: unknown; options: unknown; route: string; depth: "head" | "full" },
         ctx: StepContext
-    ): Promise<{ data: RawListing[]; coverage?: Partial<Coverage> }>;
+    ): Promise<StepOutput<RawListing[]>>;
     probe(
         input: { ids: readonly string[]; controlId: string | null; options: unknown },
         ctx: StepContext

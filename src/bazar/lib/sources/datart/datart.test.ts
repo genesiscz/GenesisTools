@@ -133,6 +133,19 @@ describe("datart gtm route", () => {
         expect(result.listings.map((listing) => listing.sourceId)).toContain("P1");
     });
 
+    test("a refused tile with a readable id is named on the complete read", async () => {
+        const tiles = categoryHtml({ ids: ids(0, 10), count: 10 });
+        const ctx = await categoryContext({
+            [PRO_URL]: tiles.replace("</body>", `<div data-gtm-data-product='{ "item_id": "BROKEN", '></div></body>`),
+        });
+        const result = await runRead(
+            { source: datart, query: {}, options: undefined, route: "gtm", depth: "full" },
+            ctx
+        );
+
+        expect(result).toMatchObject({ status: "ok", complete: true, refusedIds: ["BROKEN"] });
+    });
+
     test("a category page without tiles makes the read partial", async () => {
         const ctx = await categoryContext({ [PS5_URL]: "<html><body>nothing here</body></html>" });
         const result = await runRead(
