@@ -120,6 +120,8 @@ interface Selection {
     tier?: "strict" | "guess";
     /** Merges for this read alone: the other spellings of the seated people (`seatSpellings`). Nothing saves them. */
     spellings?: readonly PeopleMerge[];
+    /** The whole voices of other meetings (`wholeVoicesOf`), for the guess tier alone. The library holds none. */
+    voices?: readonly VoiceSample[];
 }
 
 export interface FrozenLearning extends Selection {
@@ -316,7 +318,8 @@ export function learningSnapshot(input: FrozenLearning) {
             excluded.push({ id: sample.id, reason });
             continue;
         }
-        if (checked) {
+        // The span of a whole voice is only a clip that a person can play, so it overlaps nothing.
+        if (checked && sample.origin !== "voice") {
             const family = families.get(sample.sourceSha) ?? [];
             if (
                 family.some(
@@ -405,10 +408,24 @@ function exclusionCounts(
     return counts;
 }
 
+/** The library with the whole voices of other meetings beside its samples. An empty library takes their model. */
+export function withWholeVoices(
+    view: VoiceLibrarySnapshot,
+    { model, voices }: { model: string; voices: readonly VoiceSample[] }
+): VoiceLibrarySnapshot {
+    return voices.length
+        ? { ...view, library: { ...view.library, model, samples: [...view.library.samples, ...voices] } }
+        : view;
+}
+
 /** Capture once. A retrospective caller must use an archived snapshot, never give today's directory an old date. */
 export function readLearningSnapshot(input: Selection & { store: MeetingStore }) {
     const saved = readVoiceLibrary();
-    const view = { ...saved, merges: [...saved.merges, ...(input.spellings ?? [])] };
+    const { model, voices = [] } = input;
+    const view = withWholeVoices(
+        { ...saved, merges: [...saved.merges, ...(input.spellings ?? [])] },
+        { model, voices }
+    );
     const journals: JournalEntry[] = [];
     const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
     const liveAssignments = new Map<string, readonly SpeakerAssignment[]>();

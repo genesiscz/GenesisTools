@@ -1,5 +1,6 @@
+import { channelCut } from "@genesiscz/utils/meetings/channel-cut";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
-import { voiceRuns } from "@genesiscz/utils/meetings/energy";
+import { type VoiceRun, voiceRuns } from "@genesiscz/utils/meetings/energy";
 import { nameKey } from "@genesiscz/utils/meetings/people";
 import {
     type MeetingItem,
@@ -10,12 +11,14 @@ import {
 } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { type DictionaryEntry, dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import { LAST_LINE_SEC, LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
+import { contradictionOf, settleContradiction } from "./engine/review/contradiction";
 import { parsePersonAnswer, personPresent, recordPeople, sentenceSegments } from "./listen-answers";
 import {
     heardKey,
@@ -163,6 +166,41 @@ export function propagateAnswer(
 
 /** A line shorter than this is one voice; a longer one is cut where the voice moves between the channels. */
 const SPLIT_LINE_MIN_SEC = 3;
+
+/** A stretch of a line with one voice, and its words. A whole line has no `words`: they are the line's own. */
+interface LinePart {
+    run: VoiceRun;
+    words?: { text: string; fromWord: number };
+}
+
+/**
+ * The parts of one line, each with its channel and its words. The recorder's own segments give the word where a room
+ * speaker and a call speaker change over (`channelCut`). Where they do not, the words follow the share of the time.
+ */
+function lineParts(
+    line: { text: string; fromSec: number; toSec: number },
+    segments: readonly EvidenceSegment[],
+    micShare: (fromSec: number, toSec: number) => number | undefined
+): LinePart[] {
+    const cut = channelCut(line, segments, micShare);
+
+    if (!cut) {
+        return voiceRuns(micShare, line.fromSec, line.toSec).map((run) => ({
+            run,
+            words: partWords(line.text, line, run),
+        }));
+    }
+
+    const words = line.text.split(/\s+/).filter(Boolean);
+    const part = (side: (typeof cut.sides)[number], from: number, to: number, fromSec: number, toSec: number) => ({
+        run: { fromSec, toSec, side },
+        words: { text: words.slice(from, to).join(" "), fromWord: from },
+    });
+    return [
+        part(cut.sides[0], 0, cut.fromWord, line.fromSec, cut.atSec),
+        part(cut.sides[1], cut.fromWord, words.length, cut.atSec, line.toSec),
+    ];
+}
 
 /** The words of a part of a line, by its place in the line's time: the transcript has no time per word. */
 function partWords(text: string, line: { fromSec: number; toSec: number }, part: { fromSec: number; toSec: number }) {
@@ -336,12 +374,19 @@ export function splitQuestion(
         transcript: TranscriptEntry[];
         now: string;
         micShare?: (fromSec: number, toSec: number) => number | undefined;
+        /** What the recorder wrote down on each channel: it gives the word where the other channel starts. */
+        segments?: readonly EvidenceSegment[];
     }
 ): QuestionItem[] {
     const question = record.items.find((item): item is QuestionItem => item.id === id && item.kind === "question");
 
     if (!question) {
         throw new Error(`${record.id} has no question ${id}`);
+    }
+
+    // Its lines are spread over the meeting and keep their name until one person is named.
+    if (contradictionOf(question)) {
+        return [];
     }
 
     const addressed = linesOf(options.transcript);
@@ -373,14 +418,15 @@ export function splitQuestion(
         const toSec = range || question.toSec <= startSec ? next : Math.min(next, question.toSec);
         return [{ entry, index, range, fromSec: startSec, toSec }];
     });
-    const parts = lines.flatMap((line) => {
-        const runs =
-            options.micShare && line.toSec - line.fromSec >= SPLIT_LINE_MIN_SEC
-                ? voiceRuns(options.micShare, line.fromSec, line.toSec)
+    const parts = lines.flatMap((line): Array<LinePart & { line: typeof line }> => {
+        const { fromSec, toSec, entry } = line;
+        const turns =
+            options.micShare && toSec - fromSec >= SPLIT_LINE_MIN_SEC
+                ? lineParts({ text: entry.text, fromSec, toSec }, options.segments ?? [], options.micShare)
                 : [];
-        return runs.length > 1
-            ? runs.map((run) => ({ line, run, whole: false }))
-            : [{ line, run: { fromSec: line.fromSec, toSec: line.toSec, side: "mixed" as const }, whole: true }];
+        return turns.length > 1
+            ? turns.map((turn) => ({ line, ...turn }))
+            : [{ line, run: { fromSec, toSec, side: "mixed" } }];
     });
 
     if (parts.length < 2) {
@@ -392,7 +438,7 @@ export function splitQuestion(
     const splitFrom = lineTurnSchema.safeParse(question.evidence?.lineTurn).data?.splitFrom ?? question.id;
 
     for (const range of ranges) {
-        if (parts.some((part) => part.line.range === range && !part.whole)) {
+        if (parts.some((part) => part.line.range === range && part.words)) {
             continue;
         }
 
@@ -400,11 +446,10 @@ export function splitQuestion(
         range.decidedAt = options.now;
     }
 
-    for (const { line, run, whole } of parts) {
-        const cut = whole ? undefined : partWords(line.entry.text, line, run);
+    for (const { line, run, words: cut } of parts) {
         const words = cut?.text ?? line.entry.text;
         const decided =
-            whole && line.range
+            !cut && line.range
                 ? meetingItemSchema.parse({
                       ...line.range,
                       id: nextId("i", record.items),
@@ -613,6 +658,13 @@ export function answerQuestion(
     const none = answer.toLowerCase() === NONE_OF_THESE;
     const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
 
+    const contradiction = contradictionOf(question);
+    if (contradiction && (none || (voices?.length ?? 0) > 1)) {
+        throw new AnswerWithoutLineError(
+            `${questionLabel(record, id)} asks who speaks on lines that have a name: answer it with one person, or skip it to keep ${nameOf(contradiction.answer)}`
+        );
+    }
+
     if (turn && voices && voices.length > 1) {
         throw new AnswerWithoutLineError(
             `${questionLabel(record, id)} plays one voice of a split line: answer it with one person`
@@ -636,6 +688,11 @@ export function answerQuestion(
 
     // A target struck from the answer leaves the question: it stays as it was, for its own decision.
     detachTargets({ question, except: options.except });
+
+    if (contradiction) {
+        settleContradiction({ record, question, contradiction, answer, now: options.now, name: nameOf });
+        return [];
+    }
 
     const ledger: Correction[] = [];
 

@@ -41,7 +41,13 @@ async function proposals(ref: string, opts: { json?: boolean }): Promise<void> {
         ui.header(`${record.title} (${record.id})${record.project ? `: project ${record.project}` : ""}`);
 
         if (view.proposals.projects.length === 0) {
-            ui.info("No project rule, paired person or title word points to a known project.");
+            ui.info("No project rule, person, title word or dictionary word points to a known project.");
+        }
+
+        if (view.proposals.likely && !record.project) {
+            ui.info(
+                `This looks like ${view.proposals.likely}. Set it: ${TOOL} assign apply ${record.id} --project '${view.proposals.likely}'`
+            );
         }
 
         for (const [i, proposal] of view.proposals.projects.entries()) {

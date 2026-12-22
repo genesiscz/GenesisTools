@@ -1,6 +1,7 @@
 import { isRosterControl, nameKey, type RoomDevice, rosterAccountKey } from "@genesiscz/utils/meetings/people";
 import { mappedMicrophone, withoutEmptyRemoteSeats } from "@genesiscz/utils/meetings/room-people";
 import { type MeetingSeats, microphoneSide, type SeatSpan, seatSpan } from "@genesiscz/utils/meetings/seats";
+import type { ChannelWords } from "@genesiscz/utils/transcribe/channel-words";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 
 export interface LineSpan {
@@ -66,6 +67,52 @@ export function energySideFor(shares: Shares): "mic" | "call" | undefined {
     }
 
     return energy >= CLEAR_ENERGY_SHARE ? "mic" : 1 - energy >= CLEAR_ENERGY_SHARE ? "call" : undefined;
+}
+
+/** What chose the channel of a line that the recorder's times and the sound leave open. */
+export type GuessChannel = "words" | "energy";
+
+/** One channel holds the words of a line when its segments have this share of them and lead the other by `lead`. */
+const CLEAR_WORDS = { share: 0.6, lead: 0.3 } as const;
+
+/** Under this many words the same words stand in the other channel's segments too often to choose a channel alone. */
+const WORDS_THAT_CHOOSE = 3;
+
+/** The channel whose own segments hold the line's words. */
+export function wordsSideFor(words: ChannelWords | undefined): "mic" | "call" | undefined {
+    if (!words) {
+        return undefined;
+    }
+
+    const side = words.mic >= words.call ? "mic" : "call";
+    const held = Math.max(words.mic, words.call);
+    return held >= CLEAR_WORDS.share && held - Math.min(words.mic, words.call) >= CLEAR_WORDS.lead ? side : undefined;
+}
+
+/**
+ * The channel to listen on, for a guess only, of a line that `channelFor` calls `mixed`: where the recorder wrote the
+ * line's words down, else where its sound clearly is (`energySideFor`). Two witnesses against each other choose
+ * nothing, because a line heard on the wrong channel gets another person's name.
+ */
+export function guessSideFor(
+    shares: Shares,
+    words: ChannelWords | undefined
+): { side: "mic" | "call"; channel: GuessChannel } | undefined {
+    if (channelFor(shares).side !== "mixed") {
+        return undefined;
+    }
+
+    const said = wordsSideFor(words);
+    const heard = energySideFor(shares);
+    if (said && heard && said !== heard) {
+        return undefined;
+    }
+
+    if (said && words!.words >= WORDS_THAT_CHOOSE) {
+        return { side: said, channel: "words" };
+    }
+
+    return heard && { side: heard, channel: "energy" };
 }
 
 export function isPredominantlyCall(channel: ChannelReading): boolean {

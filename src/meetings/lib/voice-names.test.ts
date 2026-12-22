@@ -17,7 +17,7 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { identifiedDepartures } from "./departure";
 import { duplicateMeeting } from "./duplicate";
-import { ENERGY_CHANNEL_CONFIDENCE } from "./engine/identity/MainVoice";
+import { CHANNEL_CONFIDENCE } from "./engine/identity/MainVoice";
 import { transcriptMarkdown } from "./export";
 import { itemWhat } from "./item-text";
 import { lineSpeakerFacts } from "./look";
@@ -1930,6 +1930,41 @@ test("group naming adds the group's name as a guess to a line that names nobody,
     ]);
 });
 
+test("a voice keeps the name that other meetings give it, whatever the answers of this meeting say", () => {
+    const named = (options: { answered: string; samples: "other" | "this" }) => {
+        const names: { all: Array<[string, string | undefined]>; alone: Array<[string, string | undefined]> } = {
+            all: [],
+            alone: [],
+        };
+        const samples = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+        const meeting = Object.values(samples.people)[0]!.samples[0]!.meeting;
+        nameByVoice({
+            ...settings,
+            naming: "group",
+            store: samples,
+            meeting: options.samples === "this" ? meeting : "a-later-meeting",
+            attended: [alice, bob],
+            // Every line of the voice is decided, so the run itself has no open line to name.
+            lines: [line([0.98, 0.05], { index: 0, group: "s1" }), line([0.97, 0.1], { index: 1, group: "s1" })],
+            answered: new Map([
+                [0, options.answered],
+                [1, options.answered],
+            ]),
+            groups: new Map([
+                ["s1", { vector: [0.98, 0.05], seconds: 60, seat: "mic", track: "source-mic", model: "fixture-model" }],
+            ]),
+            onGroupNames: (all, alone = []) => {
+                names.all.push(...all.map((one) => [one.group, one.person] as [string, string | undefined]));
+                names.alone.push(...alone.map((one) => [one.group, one.person] as [string, string | undefined]));
+            },
+        });
+        return names;
+    };
+    expect(named({ answered: "Bob Example", samples: "other" })).toEqual({ all: [], alone: [["s1", "Alice Example"]] });
+    // A sample of this meeting may come from the answer itself, so it names nobody here.
+    expect(named({ answered: "Bob Example", samples: "this" }).alone).toEqual([["s1", undefined]]);
+});
+
 test("group naming: the lines a person named in this meeting name their voice groups as guesses, and no saved sample is needed", () => {
     const stay = (person: string) => ({ person, seat: "mic" as const, fromSec: 0, toSec: 1000 });
     const at = (index: number) => ({ index, fromSec: index * 40, toSec: index * 40 + 30 });
@@ -2137,8 +2172,21 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
     });
     expect(byEnergy[4]!.person).toBeUndefined();
     // The channel can be the wrong one, and the certainty says so.
-    expect(byEnergy[3]!.score).toBeCloseTo(labels[3]!.score! * ENERGY_CHANNEL_CONFIDENCE, 6);
+    expect(byEnergy[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.energy, 6);
     expect(labels[3]!.channel).toBeUndefined();
+    // The recorder's words choose the channel better than the sound does, so the same line is more certain.
+    const byWords = nameByVoice({
+        ...input,
+        lines: [
+            ...single,
+            shared(3, 0.9, {
+                eligible: [],
+                mainVoice: { group: "s1", share: 0.9, channel: "words", eligible: ["Alice Example"] },
+            }),
+        ],
+    });
+    expect(byWords[3]).toMatchObject({ person: "Alice Example", reviewOnly: true, channel: "words" });
+    expect(byWords[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.words, 6);
 
     // A line a person decided gets no label, and a shared one is no answer for its main voice's group.
     const answered = new Map([[3, "Bob Example"]]);

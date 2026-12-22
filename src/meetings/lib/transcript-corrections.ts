@@ -39,12 +39,21 @@ import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import { contradictionOf } from "./engine/review/contradiction";
 import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
 import { voiceFindingOf } from "./engine/words/finding";
 import { openQuestions } from "./questions";
 import { needsSpeakerReview } from "./speaker-scores";
 import { diagnoseTermAddress } from "./term-address";
+
+/**
+ * The open questions whose lines the transcript shows as open. A question about a contradicted answer is none of them:
+ * its lines have a name, and nothing changes before somebody answers it.
+ */
+function doubtingQuestions(record: MeetingRecord) {
+    return openQuestions(record).filter((question) => !contradictionOf(question));
+}
 
 /**
  * The open questions as passages a transcript marks: a speaker question marks the label of the ranges it decides, a
@@ -67,7 +76,7 @@ function unclearPassages(
 ): UnclearPassage[] {
     const applied = opts.applied ?? (() => false);
     const people = (names: readonly string[]) => [...new Set(names.map(opts.name))];
-    const open = openQuestions(record);
+    const open = doubtingQuestions(record);
     const asked = new Set(open.flatMap((question) => question.decides));
     const confidenceOf = (item: MeetingItem) =>
         opts.fused && item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;
@@ -220,7 +229,7 @@ function withConfidence(readings: string[], confidence: number | undefined): str
 /** The items an open speaker question decides: their lines wait for the answer, whatever their confidence. */
 export function questionOwnedItems(record: MeetingRecord): Set<string> {
     return new Set(
-        openQuestions(record)
+        doubtingQuestions(record)
             .filter((question) => question.about === "speaker")
             .flatMap((question) => question.decides)
     );
@@ -564,7 +573,7 @@ export function correctTranscript(options: {
     // Only a question still open about a voice leaves a line's speaker uncertain; an answered one or a term question
     // does not.
     const rangesById = new Map(speakerRanges.map((range) => [range.id, range]));
-    const speakerQuestions = openQuestions(record)
+    const speakerQuestions = doubtingQuestions(record)
         .filter((question) => question.about === "speaker")
         .map((question) => ({
             question,

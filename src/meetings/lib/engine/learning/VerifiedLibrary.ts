@@ -159,6 +159,7 @@ export class VerifiedLibrary extends CurrentLibrary {
 
             return journaled(entry, sample, receipt.item) ? undefined : "unproven-source";
         };
+        const guessTier = input.tier === "guess";
         const byOrigin: Record<Origin, (sample: VoiceSample) => string | undefined> = {
             answer: decided,
             confirm: decided,
@@ -166,8 +167,9 @@ export class VerifiedLibrary extends CurrentLibrary {
             // `voices add` saves an enrolment only for a person, or after a person confirmed it (`confirmVoiceSample`).
             enrol: (sample) => (sample.acquiredBy === "manual" ? undefined : "unproven-source"),
             assign: assigned,
+            // Worked out from the record and its journal while it is read (`wholeVoicesOf`).
+            voice: () => (guessTier ? undefined : "guess-only"),
         };
-        const guessTier = input.tier === "guess";
         return (sample: VoiceSample) => {
             const evidence = proofs.get(sample.id);
             const proof = evidence?.[0];

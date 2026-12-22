@@ -1,5 +1,6 @@
 import {
     overlapsVoiceSource,
+    ownerKey,
     type SampleId,
     sourceClockMs,
     type VoiceOwner,
@@ -22,6 +23,11 @@ interface Voice {
 }
 
 function sameSound(a: VoiceSample, b: VoiceSample): boolean {
+    // A whole voice holds the sound of every line its person has on that side of the recording.
+    if ((a.origin === "voice" || b.origin === "voice") && a.sourceSha === b.sourceSha && a.seat === b.seat) {
+        return ownerKey(a.owner) === ownerKey(b.owner);
+    }
+
     return overlapsVoiceSource(a, {
         ...b.source,
         fromSec: b.fromSec,

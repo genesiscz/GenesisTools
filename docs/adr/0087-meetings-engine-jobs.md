@@ -62,6 +62,8 @@ its progress and its log, and for commands that say when they depend on it.
 - **Darwin background for the sound work.** See 7: it yields so much on a busy Mac that the work never ends in time.
 - **A sound or a popup at the end.** Guesses wait for a person; the row and the log are enough.
 - **An automatic retry of a failed job.** A run that fails for its own reason would fail again on every start.
+  Since 2026-12-22 one case is repeated once, inside the same job: a time limit stopped the analysis of the sound. The
+  voices that were found are kept ([0097](0097-meetings-kept-detections.md)), so only the stopped work runs again.
 
 ## Consequences
 

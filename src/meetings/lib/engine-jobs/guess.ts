@@ -1,6 +1,7 @@
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import { askWithVoices } from "../assign";
 import { resolveMode } from "../engine/modes/resolve";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
@@ -29,7 +30,7 @@ export type GuessResult = z.output<typeof resultSchema>;
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
     if (!record.project) {
-        return ["The meeting has no project, so no saved voice and only the global dictionary was used."];
+        return ["The meeting has no project, so its terms come from the global dictionary alone."];
     }
 
     return record.seats ? [] : ["No people are seated, so the names come from who may be in the call."];
@@ -45,6 +46,31 @@ export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSu
     return [...new Set(notes)];
 }
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What the run did with the voices, when no project said whose saved voices to compare. */
+export function voiceNote(
+    record: Pick<MeetingRecord, "project">,
+    voices: Awaited<ReturnType<typeof runSuggest>>["voices"]
+): string | undefined {
+    if (!voices?.saved) {
+        return record.project ? undefined : "No voice was compared with a saved voice.";
+    }
+
+    const compared =
+        voices.saved === "listed"
+            ? "The voices were compared with the saved voices of the people seen in the call."
+            : "Nothing says who was in the call, so each voice was compared with every saved voice.";
+    const people = count(voices.people, "person has a guess", "people have a guess");
+    return `${compared} ${people}, and ${count(voices.numbers, "voice keeps", "voices keep")} a number.`;
+}
+
+/** What two runs added together: the second one also closes items of the first. */
+function stillOpen(record: MeetingRecord | undefined, added: readonly MeetingItem[]): MeetingItem[] {
+    const ids = new Set(added.map((item) => item.id));
+    return (record?.items ?? []).filter((item) => ids.has(item.id) && item.status === "suggested");
+}
+
 function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: number } {
     const questions = fresh.filter((item) => item.kind === "question").length;
     return { guesses: fresh.length - questions, questions };
@@ -54,7 +80,8 @@ function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: nu
  * The run after a recording: `suggest` with every rule, in the mode saved for the meeting or its project, else
  * `automatic` (the row `finish` has, because nobody chose the older `legacy` default for a run nobody started). It
  * writes suggested items and applies none. No actor: nobody is asked and no window opens. An edit that lands while it
- * plans always wins; after the attempts of one `runSuggest` it tries once more, then the run fails.
+ * plans always wins; after the attempts of one `runSuggest` it tries once more, then the run fails. When a time limit
+ * stopped the analysis of the sound, it listens once more too.
  */
 export async function runGuess(options: {
     store: MeetingStore;
@@ -93,39 +120,56 @@ export async function runGuess(options: {
             },
             onProgress: (done, total) => tell({ kind: "lines", done, total }),
         });
-    let run: Awaited<ReturnType<typeof runSuggest>>;
-
-    try {
-        run = await attempt();
-    } catch (error) {
-        if (!(error instanceof StaleSuggestionError)) {
-            throw error;
-        }
-
-        tell({ kind: "note", text: "Someone edited the meeting during the run. The engine tries once more." });
-        step = undefined;
-
+    const settled = async () => {
         try {
-            run = await attempt();
-        } catch (second) {
-            throw second instanceof StaleSuggestionError
-                ? new Error("The meeting changed again while the engine worked, so it wrote nothing.", {
-                      cause: second,
-                  })
-                : second;
+            return await attempt();
+        } catch (error) {
+            if (!(error instanceof StaleSuggestionError)) {
+                throw error;
+            }
+
+            tell({ kind: "note", text: "Someone edited the meeting during the run. The engine tries once more." });
+            step = undefined;
+
+            try {
+                return await attempt();
+            } catch (second) {
+                throw second instanceof StaleSuggestionError
+                    ? new Error("The meeting changed again while the engine worked, so it wrote nothing.", {
+                          cause: second,
+                      })
+                    : second;
+            }
         }
+    };
+    const first = await settled();
+    let run = first;
+
+    if (first.unheard?.some(({ reason }) => reason === "deadline")) {
+        // The voices that were found are kept (ADR 0097), so this repeats only the work that was stopped.
+        tell({ kind: "note", text: "The sound took too long on a busy Mac. The engine listens once more." });
+        step = undefined;
+        run = await settled();
     }
 
     for (const text of run.warnings) {
         tell({ kind: "note", text });
     }
 
+    const heard = voiceNote(store.read(record.id) ?? record, run.voices);
+
+    if (heard) {
+        tell({ kind: "note", text: heard });
+        notes.push(heard);
+    }
+
+    await askWithVoices(store, record.id);
     const { witness = "off", calls = [] } = run.words ?? {};
     return {
-        ...counts(run.fresh),
+        ...counts(run === first ? run.fresh : stillOpen(store.read(record.id), [...first.fresh, ...run.fresh])),
         mode: run.mode.mode,
         words: witness,
-        calls: [...calls],
+        calls: [...new Set([...(first.words?.calls ?? []), ...calls])],
         notes: [...notes, ...unheardNotes(run.unheard ?? [])],
     };
 }

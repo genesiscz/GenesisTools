@@ -4,6 +4,8 @@ import type { GroupBand } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { VoiceFinding } from "../engine/words/finding";
 import type { MeetingSound, Seat } from "../sound";
+import type { GuessChannel } from "../speaker-eligibility";
+import type { CutPlacement } from "../voice-turns";
 
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
 export type SpeakerLabelerId = (typeof SPEAKER_LABELER_IDS)[number];
@@ -36,8 +38,8 @@ export interface LineLabel {
      * guess is shown and asks nothing: an answer about the group does not decide a line two people may share.
      */
     mainVoice?: number;
-    /** The recorder and the sound disagree about the line's channel, and the sound chose where it was heard. */
-    channel?: "energy";
+    /** The recorder's times and the sound disagree about the line's channel: this chose where it was heard. */
+    channel?: GuessChannel;
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
     groupBasis?: "answered";
     /** Group naming with the words witness: what the sound and the words say about the voice of this line. */
@@ -48,7 +50,7 @@ export interface LineLabel {
      */
     turns?: {
         segments: Array<{ fromWord: number; person: string; score: number }>;
-        placement: "words" | "share";
+        placement: CutPlacement;
     };
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */

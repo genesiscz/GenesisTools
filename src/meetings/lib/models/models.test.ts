@@ -25,7 +25,14 @@ import { nameVoicesProfile, nameVoicesWorker, type VoiceAsk } from "../compute/v
 import { modelWitness } from "../engine/words/model";
 import { listModelCalls, MODEL_CALLS_FOLDER, readModelCall } from "./call-log";
 import { askModel, type ModelDoorDeps, modelRunners } from "./door";
-import { modelSettings, parseModelSettingKey, resolveModels, resolveWords, setModelSetting } from "./settings";
+import {
+    modelSettings,
+    parseModelSettingKey,
+    resolveCutLines,
+    resolveModels,
+    resolveWords,
+    setModelSetting,
+} from "./settings";
 import { type ModelScope, nameVoicesTask } from "./types";
 
 let snapshot: ReturnType<typeof env.testing.snapshot>;
@@ -185,6 +192,16 @@ test("each setting resolves alone, a project before the global level before the 
 
     await setModelSetting({ config, key: "models.access", clear: true, project: "shop" });
     expect((await read("shop")).access).toEqual({ value: "off", from: "global" });
+
+    // Without a saved value, only a mode that names whole voices cuts a line that two people share.
+    const cuts = async (wholeVoices: boolean, project?: string) =>
+        resolveCutLines({ config: await config.read(), ...(project ? { project } : {}) }, wholeVoices);
+    expect(await cuts(true)).toEqual({ value: "on", from: "default" });
+    expect(await cuts(false)).toEqual({ value: "off", from: "default" });
+    await save("words.cutLines", "off");
+    await save("cutLines", "on", "shop");
+    expect(await cuts(true)).toEqual({ value: "off", from: "global" });
+    expect(await cuts(false, "shop")).toEqual({ value: "on", from: "project" });
 });
 
 test("a config from before these groups reads as it did, and one from a newer build keeps what this build does not know", async () => {
@@ -201,7 +218,7 @@ test("a config from before these groups reads as it did, and one from a newer bu
         version: 9,
         global: {
             models: { access: "team", runs: "cloud", log: "hash", budget: { usd: 3 } },
-            words: { witness: "ears" },
+            words: { witness: "ears", cutLines: "third" },
         },
         projects: { shop: { models: { access: "all", region: "eu" } } },
     };
@@ -211,6 +228,7 @@ test("a config from before these groups reads as it did, and one from a newer bu
     expect(resolved.access).toEqual({ value: "off", from: "global", unknown: "team" });
     expect(resolved.runs).toEqual({ value: "server", from: "global", unknown: "cloud" });
     expect(resolveWords({ config: await config.read() }).witness).toMatchObject({ value: "rules", unknown: "ears" });
+    expect(resolveCutLines({ config: await config.read() }, true)).toMatchObject({ value: "off", unknown: "third" });
 
     await save("models.name", "claude-sonnet-5", "shop");
     expect(SafeJSON.parse(readFileSync(config.path, "utf8"), { strict: true })).toEqual({

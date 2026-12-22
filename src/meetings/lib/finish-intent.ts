@@ -25,6 +25,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { keepHeardVoices } from "./engine/learning/whole-voices";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import {
@@ -337,6 +338,7 @@ export async function runFinishIntent(
                 engine,
                 rules: [...SUGGEST_RULES],
                 wordCheck: "off",
+                onVoices: (heard) => keepHeardVoices({ store, record, config: source.config, heard }),
             });
             changes = preview.changes;
             warnings = preview.warnings;

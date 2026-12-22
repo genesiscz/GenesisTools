@@ -78,6 +78,9 @@ export const meetingsModeSchema = z.enum(MEETINGS_MODES);
 /** Which witness names voices from the words that were said: none, local rules, or the rules and then a model. */
 export const WORDS_WITNESSES = ["off", "rules", "model"] as const;
 export type WordsWitnessName = (typeof WORDS_WITNESSES)[number];
+/** Whether a line that a room speaker and a call speaker share is shown cut in two. */
+export const CUT_LINES = ["on", "off"] as const;
+export type CutLines = (typeof CUT_LINES)[number];
 /** Where a model call of meetings runs: in this process on the owner's accounts, or on a server. */
 export const MODEL_RUNS = ["here", "server"] as const;
 export type ModelRuns = (typeof MODEL_RUNS)[number];
@@ -90,8 +93,8 @@ export type ModelLog = (typeof MODEL_LOGS)[number];
  * and what an unknown one means. An enum here would refuse the whole config over a value a newer build wrote.
  */
 const savedChoice = z.string().trim().min(1).optional();
-/** `global.words` and `projects.<name>.words`: which witness runs. */
-const wordsSchema = z.object({ witness: savedChoice });
+/** `global.words` and `projects.<name>.words`: which witness runs, and whether the recorder's words cut a line. */
+const wordsSchema = z.object({ witness: savedChoice, cutLines: savedChoice });
 /** `global.models` and `projects.<name>.models`: what any model call of meetings needs. A project overrides each key alone. */
 const modelsSchema = z.object({
     access: savedChoice,
@@ -118,6 +121,15 @@ const engineRunSchema = z.object({
     onBattery: z.string().trim().min(1).optional(),
 });
 
+/**
+ * Whether a meeting's whole voices teach a voice guess in other meetings (`meetings.voices.wholeVoices`, a project's own
+ * value in `projects.<name>.voices.wholeVoices`):
+ * - `off`: never (the default, and the only behaviour before the key existed);
+ * - `answers`: the voice group that a person's answer names, 30 seconds of speech or more.
+ */
+export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
+export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
     /** This project's own answer to `global.engine`; a key left out follows the global one. */
@@ -127,6 +139,8 @@ const projectSchema = z.object({
     words: wordsSchema.optional(),
     models: modelsSchema.optional(),
     match: projectMatchSchema.optional(),
+    /** This project's own answer to `meetings.voices.wholeVoices`; unset follows the one for every project. */
+    voices: z.object({ wholeVoices: z.enum(WHOLE_VOICE_SOURCES).optional() }).optional(),
     /** Labels a meeting of this project can carry, to group meetings finer than a project (shop: "Checkout 2.0"). */
     labels: strings,
     /** Where `meetings export` writes this project's polished meeting notes (a vault folder). Unset: it asks. */
@@ -925,6 +939,8 @@ const storedConfigSchema = z
                          * `VOICE_GUESS_SOURCES`.
                          */
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
+                        /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
+                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
                     })
                     .prefault({}),
             })

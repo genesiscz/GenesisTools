@@ -5,13 +5,18 @@ import type { ServiceLaunch } from "@genesiscz/utils/rpc/service-host";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { launchMeetingsService } from "../service/launch";
-import type { EngineJob, EngineJobTrigger } from "./job";
+import { type EngineJob, type EngineJobTrigger, isActive } from "./job";
 import { resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
 export type LaunchEngine = () => Promise<ServiceLaunch>;
+interface AfterOptions {
+    jobs?: EngineJobStore;
+    launch?: LaunchEngine;
+    config?: MeetingsConfigStore;
+}
 
 /** Starts the Meetings service, which runs the jobs; a running one hears the new job from the jobs folder. */
 export const launchEngineService: LaunchEngine = async () => {
@@ -60,7 +65,32 @@ export async function requestEngineJob(options: {
 export async function requestAfterRecording(
     store: MeetingStore,
     meeting: string,
-    options: { jobs?: EngineJobStore; launch?: LaunchEngine; config?: MeetingsConfigStore } = {}
+    options: AfterOptions = {}
+): Promise<EngineJob | undefined> {
+    return requestByItself(store, meeting, "recording-end", options);
+}
+
+/**
+ * A meeting the engine already worked on got its project: the project's dictionary and its proven samples now count, so
+ * the run after a recording runs once more, under the same setting. A run that still waits or works needs nothing: it
+ * reads the record when it starts, and an edit during it makes it try again. Never throws.
+ */
+export async function requestAfterProject(
+    store: MeetingStore,
+    meeting: string,
+    options: AfterOptions = {}
+): Promise<EngineJob | undefined> {
+    const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
+    return ended.length > 0 && ended.every((job) => !isActive(job))
+        ? requestByItself(store, meeting, "project-set", options)
+        : undefined;
+}
+
+async function requestByItself(
+    store: MeetingStore,
+    meeting: string,
+    trigger: EngineJobTrigger,
+    options: AfterOptions
 ): Promise<EngineJob | undefined> {
     try {
         const record = store.read(meeting);
@@ -81,13 +111,13 @@ export async function requestAfterRecording(
         const { job } = await requestEngineJob({
             store,
             meeting,
-            trigger: "recording-end",
+            trigger,
             ...(options.jobs ? { jobs: options.jobs } : {}),
             ...(launch === undefined ? {} : { launch }),
         });
         return job;
     } catch (error) {
-        log.warn({ error, meeting }, "the engine's run after this recording could not be added");
+        log.warn({ error, meeting, trigger }, "the engine's own run for this meeting could not be added");
         return undefined;
     }
 }

@@ -22,8 +22,9 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
-import { contradictingPerson, samePerson } from "./engine/learning/heard-voice";
+import { contradictedLines, contradictingPerson, type HeardMeeting } from "./engine/learning/heard-voice";
 import { windowKey } from "./engine/learning/material";
+import { replacedRange } from "./engine/review/contradiction";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { NONE_OF_THESE } from "./questions";
@@ -86,7 +87,7 @@ function stretchEnd(item: { toSec: number; evidence?: Record<string, unknown> })
 }
 
 /** answerQuestion stores several speakers as an ordered list joined with " + ", also on the decided range. */
-function singleSpeaker(name: string | undefined): name is string {
+export function singleSpeaker(name: string | undefined): name is string {
     return !!name?.trim() && !name.includes(" + ") && name.trim().toLowerCase() !== NONE_OF_THESE;
 }
 
@@ -95,7 +96,7 @@ function singleSpeaker(name: string | undefined): name is string {
  * confirm of speaker ranges the voice model named (P7, decision 2: "a confirm adds a sample"), each item listed by
  * hand. A confirm of every item above a confidence (`minConfidence`) is no one's ear and confirms nothing here.
  */
-function confirmedVoices(entry: JournalEntry, people: readonly string[]): ConfirmedVoice[] {
+export function confirmedVoices(entry: JournalEntry, people: readonly string[]): ConfirmedVoice[] {
     const action = entry.action;
     if (action.kind === "answer") {
         const question = entry.changes.map((change) => change.after).find((item) => item?.id === entry.question);
@@ -189,19 +190,10 @@ export interface VoiceTarget {
     /** Already journaled for this item and project; replay these windows without embedding them again. */
     saved?: VoicePrintChange[];
     /**
-     * The lines (by transcript index) that the engine's sampler heard as one whole voice, each with its side and span.
-     * Set for a line named by ear, which carries no measured window of its own: a line not listed gives no sample.
+     * The lines that the engine's sampler heard as one whole voice. Set for a line named by ear, which carries no
+     * measured window of its own: a line not listed gives no sample.
      */
-    cleanWindows?: ReadonlyMap<number, HeardLine>;
-}
-
-/** A line the sampler heard as one whole voice: the side and the span its clean window covers. */
-export interface HeardLine {
-    seat: Seat;
-    fromSec: number;
-    toSec: number;
-    /** The person whom the lines named by ear give the voice of the line. */
-    earNamed?: string;
+    cleanWindows?: HeardMeeting["cleanWindows"];
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
@@ -275,6 +267,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
         signal?: AbortSignal;
         planned?: (count: number) => void;
         checks?: VoiceSourceChecks;
+        /** The voice of every heard line, when the caller ran the recording stage. */
+        mains?: HeardMeeting["mains"];
     } = {}
 ) {
     const { dryRun, signal } = options;
@@ -298,8 +292,9 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
     const transcript = new TranscriptLines(meeting.transcript);
     const skipped = targets.map(() => new Map<string, number>());
     const merges = opened.peopleMerges;
-    const same = samePerson(merges);
-    const eligible = targets.map(({ entry, voice, saved, cleanWindows }, i) => {
+    const contradicted =
+        options.mains && contradictedLines({ items: opened.record.items, transcript, mains: options.mains, merges });
+    const eligible = targets.map(({ entry, voice, saved }, i) => {
         const owner = meetingVoiceOwner(opened.record, voice.person);
         const answer = { person: voice.person, act: entry.token };
         if (contradictingPerson({ items: opened.record.items, item: voice.item, answer, merges })) {
@@ -333,8 +328,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             if (!inside || line.endSec <= line.startSec) {
                 return [];
             }
-            const earNamed = cleanWindows?.get(line.index)?.earNamed;
-            if (earNamed && !same(earNamed, voice.person)) {
+
+            if (contradicted?.(line.index, answer)) {
                 skipped[i]!.set(CONTRADICTED, (skipped[i]!.get(CONTRADICTED) ?? 0) + 1);
                 return [];
             }
@@ -433,7 +428,7 @@ async function printsOf(options: {
     files?: Map<string, FileIdentity>;
     checks?: VoiceSourceChecks;
     versions?: ReadonlyMap<string, string>;
-    cleanWindows?: ReadonlyMap<number, HeardLine>;
+    cleanWindows?: HeardMeeting["cleanWindows"];
 }): Promise<VoicePrintChange[]> {
     const { project, entry, voice, hashes, cleanWindows } = options;
     const decided = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
@@ -645,6 +640,51 @@ export interface VoiceTransition {
     notRestored: VoicePrintChange[];
 }
 
+/**
+ * The samples of an answer about many lines that follow one of its ranges: the answer's own item is the question, which
+ * stays as it is when a later decision gives one range to somebody else. `removed` are the samples cut from the lines
+ * of that range, and `added` the ones that an Undo gives back.
+ */
+function rangeSamples(
+    change: JournalEntry["changes"][number],
+    options: { entry: JournalEntry; entryOf: (token: string) => JournalEntry | undefined; project?: string }
+): { removed: VoicePrintChange[]; added: VoicePrintChange[] } {
+    const { before, after } = change;
+    const range = after ?? before;
+    const speakerOf = (item: typeof before) =>
+        item?.kind === "speaker-range" && item.status === "confirmed" ? item.speaker : undefined;
+    const [was, is] = [speakerOf(before), speakerOf(after)];
+    if (range?.kind !== "speaker-range" || (was !== undefined && is !== undefined && sameName(was, is))) {
+        return { removed: [], added: [] };
+    }
+
+    // A new one-line range stands over a longer one, whose own decision does not change.
+    const tokenOf = (item: typeof before, other: typeof before) =>
+        item ? (speakerOf(item) === undefined ? undefined : item.decision?.token) : replacedRange(other)?.token;
+    // A sample starts inside its line, and the end of a range is the start of its last line.
+    const end = stretchEnd(range);
+    const cutHere = ({ fromSec }: VoicePrint) =>
+        fromSec >= range.fromSec - LINE_AT_TOLERANCE_SEC &&
+        (fromSec <= range.toSec + LINE_AT_TOLERANCE_SEC || fromSec < end);
+    const samples = (token: string | undefined, project?: string) => {
+        const answer = token === undefined || token === options.entry.token ? undefined : options.entryOf(token);
+        return answer?.action.kind === "answer"
+            ? journalVoices(answer, undefined, project).filter(
+                  (voice) => voice.item !== range.id && cutHere(voice.after)
+              )
+            : [];
+    };
+    return { removed: samples(tokenOf(before, after)), added: samples(tokenOf(after, before), options.project) };
+}
+
+/** Each sample once: a question and its range can both bring it. */
+function oncePerPrint(changes: readonly VoicePrintChange[]): VoicePrintChange[] {
+    return changes.filter(
+        (change, at) =>
+            changes.findIndex((other) => other.token === change.token && samePrint(other.after, change.after)) === at
+    );
+}
+
 /** `journal` lists the meeting's saved entries newest first; it is read only for a legacy replaced print. */
 export function transitionAnsweredVoiceSamples(options: {
     entry: JournalEntry;
@@ -652,21 +692,26 @@ export function transitionAnsweredVoiceSamples(options: {
     journal: () => readonly JournalEntry[];
     project?: string;
 }): VoiceTransition {
-    const removed: VoicePrintChange[] = [];
-    const added: VoicePrintChange[] = [];
+    const withdrawn: VoicePrintChange[] = [];
+    const restored: VoicePrintChange[] = [];
     for (const change of options.entry.changes) {
+        const samples = rangeSamples(change, options);
+        withdrawn.push(...samples.removed);
+        restored.push(...samples.added);
         const before = change.before?.status === "confirmed" ? change.before.decision?.token : undefined;
         const after = change.after?.status === "confirmed" ? change.after.decision?.token : undefined;
         if (before === after) {
             continue;
         }
         if (before) {
-            removed.push(...journalVoices(options.entryOf(before), change.id));
+            withdrawn.push(...journalVoices(options.entryOf(before), change.id));
         }
         if (after && after !== options.entry.token) {
-            added.push(...journalVoices(options.entryOf(after), change.id, options.project));
+            restored.push(...journalVoices(options.entryOf(after), change.id, options.project));
         }
     }
+    const removed = oncePerPrint(withdrawn);
+    const added = oncePerPrint(restored);
     const notRestored: VoicePrintChange[] = [];
     let newestFirst: JournalEntry[] | undefined;
     for (const [index, change] of removed.entries()) {

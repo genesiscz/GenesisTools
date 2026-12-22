@@ -542,7 +542,7 @@ export const modelsSettings = defineMethod({
     resultName:
         "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
     effect: "read",
-    doc: `Which witness reads the words (words.witness), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
+    doc: `Which witness reads the words (words.witness), whether a line that the room and the call share is cut in two (words.cutLines), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
 });
 export const modelsSet = defineMethod({
     name: "models.set",
@@ -636,9 +636,9 @@ export const assignProposals = defineMethod({
     name: "assign.proposals",
     params: z.object({}),
     result: z.unknown(),
-    resultName: "{ proposals: { projects, labels, calendars, folder }, calendarNotes, skipped }",
+    resultName: "{ proposals: { projects, likely?, labels, calendars, folder }, calendarNotes, skipped }",
     effect: "read",
-    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry, title words of earlier meetings), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
+    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry or among the recognised voices, people and title words of earlier meetings, words of its dictionary that were said), the project the meeting clearly looks like (likely: a guess, nothing is set), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
 });
 export const assignAsk = defineMethod({
     name: "assign.ask",

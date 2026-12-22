@@ -32,21 +32,23 @@ import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
-import type { GroupName } from "./engine/identity/GroupNaming";
+import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
+import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { voiceGuessSource } from "./engine/learning/guess-sources";
+import { voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
+import { type HeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { nameMeetingVoices } from "./engine/words/MeetingVoices";
-import { voiceLabels } from "./engine/words/VoiceNames";
+import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
-import { resolveWords } from "./models/settings";
+import { resolveCutLines, resolveWords } from "./models/settings";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";
@@ -187,6 +189,8 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     /** Which witness read the words beside the voices, and its logged model calls. Absent when none ran. */
     words?: SuggestInputs["wordsWitness"];
     unheard?: SuggestInputs["unheard"];
+    /** What the naming of whole voices did. Absent when no voice was compared or grouped. */
+    voices?: SuggestInputs["voiceSearch"];
 }> {
     const { store, record } = options;
     using _run = prof.section("run");
@@ -331,7 +335,16 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         inputs.wordCheck?.dispose();
     }
 
-    return { fresh, retired, warnings, config, mode, words: inputs.wordsWitness, unheard: inputs.unheard };
+    return {
+        fresh,
+        retired,
+        warnings,
+        config,
+        mode,
+        words: inputs.wordsWitness,
+        unheard: inputs.unheard,
+        voices: inputs.voiceSearch,
+    };
 }
 
 function suggestDeviceOffers(opened: OpenedMeeting, rules: SuggestRule[], config: MeetingsConfig) {
@@ -388,6 +401,7 @@ async function readSuggestInputs(
         measurements?: ComparisonInputs["measurements"];
         meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
+        onVoices?: PreviewOptions["onVoices"];
         onStep?: (step: EngineStep) => void;
     },
     warnings: string[],
@@ -607,6 +621,9 @@ async function readSuggestInputs(
                       engine: options.engine!,
                       opened,
                       inputs,
+                      cutLines:
+                          resolveCutLines({ config, project: record.project }, options.engine!.wholeVoices).value ===
+                          "on",
                       signal: options.signal,
                       capture: options.capture,
                       measurements: options.measurements,
@@ -637,7 +654,13 @@ async function readSuggestInputs(
         const enabled = config.global.speakerLabels.voice.enabled;
         const read =
             !options.learning && enabled
-                ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn, voiceGuessSource(config))
+                ? RecordingProfiles.read(
+                      store,
+                      record,
+                      options.engine.mode.parts.learn,
+                      voiceGuessSource(config),
+                      (project) => wholeVoicesTeach(config, project)
+                  )
                 : undefined;
         const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
         // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.
@@ -646,6 +669,7 @@ async function readSuggestInputs(
                 ? { groups: recording.voiceGroups(), guessLibrary: read?.guess?.voiceLibrary }
                 : {};
         const sound: GroupName[] = [];
+        const withoutAnswers: GroupName[] = [];
         const settings = profiles
             ? {
                   ...config.global.speakerLabels,
@@ -664,11 +688,24 @@ async function readSuggestInputs(
             assignmentMode: options.engine.assignment.labelMode,
             readVoiceLines: await recording.labelReader(),
             ...grouped,
-            onGroupNames: (names) => sound.push(...names),
+            onGroupNames: (names, alone = []) => {
+                sound.push(...names);
+                withoutAnswers.push(...alone);
+            },
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
         inputs.energyHearings = recording.report.energyHearings;
+        if (inputs.hearings.length) {
+            options.onVoices?.(
+                longVoicesOf({
+                    voices: recording.voiceGroups().voices.values(),
+                    hearings: inputs.hearings,
+                    transcript: meeting.transcript,
+                })
+            );
+        }
+
         const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
         inputs.microphoneGroups =
             selfName === undefined
@@ -679,6 +716,7 @@ async function readSuggestInputs(
                       selfName,
                       view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
                   });
+        let whole: VoiceNames | undefined;
         const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
         if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
             // A preview changes nothing and spends nothing, so it never asks a model.
@@ -691,6 +729,7 @@ async function readSuggestInputs(
                     config,
                     groups: grouped.groups,
                     sound,
+                    withoutAnswers,
                     microphone:
                         selfName !== undefined && inputs.microphoneGroups
                             ? microphoneVoices({
@@ -705,14 +744,52 @@ async function readSuggestInputs(
                     measured: inputs.measuredLines ?? [],
                     calls: inputs.localSpeech ?? [],
                     selfName: evidence?.selfName,
+                    library: () =>
+                        options.learning
+                            ? undefined
+                            : RecordingProfiles.everybody(
+                                  store,
+                                  record,
+                                  options.engine!.mode.parts.learn,
+                                  voiceGuessSource(config)
+                              )?.voiceLibrary(),
                     signal: options.signal,
                 })
             );
-            inputs.voiceNames = named.names;
+            whole = named.names;
+            inputs.voiceNames = whole;
+            inputs.voiceSearch = named.search;
             inputs.wordsWitness = { witness, calls: named.calls };
             inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
             warnings.push(...named.notes);
         }
+        const cuts = recording.channelCuts();
+        if (cuts.size > 0) {
+            const heard = new Map(sound.map((name) => [name.group, name]));
+            const cut = channelCutLabels({
+                labels: inputs.labels,
+                cuts,
+                seats: record.seats,
+                undone: undoneCuts(record.items),
+                textOf: (index) => meeting.transcript[index]?.text ?? "",
+                nameOf: (group) => {
+                    const voice = whole?.voices.get(group);
+                    if (voice) {
+                        const { person, confidence, agreement } = voice.name;
+                        const sure = agreement === "agreed" || soundIsSure(voice);
+                        return person === undefined ? undefined : { person, confidence, band: sure ? "sure" : "check" };
+                    }
+
+                    const name = heard.get(group);
+                    return name?.person && name.outcome !== "unknown"
+                        ? { person: name.person, confidence: name.confidence, band: groupBand(name) }
+                        : undefined;
+                },
+            });
+            inputs.labels = cut.labels;
+            log.debug({ meeting: record.id, found: cuts.size, refused: cut.refused }, "lines cut between the channels");
+        }
+
         inputs.channelAlternatives = recording.alternatives;
         recording.report.profiles = {
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
@@ -901,6 +978,8 @@ interface PreviewOptions {
     record: MeetingRecord;
     rules: SuggestRule[];
     signal?: AbortSignal;
+    /** Hears the long voices of the recording, beside a result that holds no vector. */
+    onVoices?: (heard: HeardVoices) => void;
 }
 
 /** Private only. Resolve the actual implementation once and derive the report from that engine. */

@@ -105,6 +105,31 @@ export function mergeDictionaries(levels: Array<DictionaryLevel | undefined>): R
     return { abbrExpansion, fuzzy, entries: [...byValue.values()] };
 }
 
+/**
+ * The words of `entries` a text holds, each under its correct spelling: a term or abbreviation itself, a spoken form of
+ * it, or a misheard spelling that a fix corrects. A `keep` entry only silences a check, so it counts for nothing.
+ */
+export function dictionaryWordsIn(text: string, entries: readonly DictionaryEntry[]): string[] {
+    const said = (forms: readonly string[]) => forms.some((form) => wholeWord(form, "iu").test(text));
+    const words = entries.flatMap((entry): string[] => {
+        switch (entry.type) {
+            case "fix":
+                return said([entry.value, entry.substitution]) ? [entry.substitution] : [];
+            case "abbr":
+                return said([entry.value]) ? [entry.value] : [];
+            case "term":
+                return said([entry.value, ...(entry.spoken ?? [])]) ? [entry.value] : [];
+            case "keep":
+                return [];
+            default: {
+                const never: never = entry;
+                return never;
+            }
+        }
+    });
+    return [...new Set(words)];
+}
+
 /** A word that sounds like a term or one of its spoken forms. */
 export interface FuzzyMatch {
     line: number;

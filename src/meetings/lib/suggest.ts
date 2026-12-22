@@ -2,7 +2,12 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { DEFAULT_APPLY_ABOVE, type SeatRetireMode, type WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import type { RoomDevice } from "@genesiscz/utils/meetings/people";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
-import { type MeetingItem, type MeetingRecord, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    meetingItemSchema,
+    speakerVoices,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -36,9 +41,11 @@ import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { UnheardSound } from "./engine/input/RecordingInputs";
 import type { Hearing } from "./engine/input/RecordingObservations";
 import { actionMentions } from "./engine/review/ActionMentions";
+import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import type { VoiceSearch } from "./engine/words/MeetingVoices";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
@@ -342,6 +349,8 @@ export interface SuggestInputs {
     channelAlternatives?: ReadonlyMap<number, Hearing>;
     /** Each voice of the recording named by its sound and by the words. One question decides a whole voice. */
     voiceNames?: VoiceNames;
+    /** What the naming of `voiceNames` compared and found. */
+    voiceSearch?: VoiceSearch;
     /** The witness that read the words for `voiceNames`, and the logged model calls it made. */
     wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
     /** The sound of the recording that this run could not hear. */
@@ -613,7 +622,7 @@ function buildSuggestions(
         meeting: options.meeting,
         selfName: selfNameForDeparture,
         presence: options.presence,
-        people: options.labels?.flatMap((row) => row.person ?? []),
+        people: options.labels?.flatMap((row) => (row.person ? speakerVoices(row.person) : [])),
     });
     const activity =
         assignment.activity && options.hearings
@@ -866,6 +875,21 @@ function buildSuggestions(
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
     }
+    // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
+    const contradictions =
+        options.hearings?.length && options.rules.some((rule) => rule !== "terms")
+            ? {
+                  record,
+                  transcript: options.meeting.transcript,
+                  hearings: options.hearings,
+                  voices: options.voiceNames,
+                  merges: options.peopleMerges ?? [],
+              }
+            : undefined;
+    if (contradictions) {
+        refreshContradictions(taken, contradictions);
+    }
+
     // A previous presentation hint must not survive a run that does not compute it again.
     for (const item of taken) {
         if (
@@ -943,7 +967,13 @@ function buildSuggestions(
     const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
     // A question about a whole voice decides the most lines, so it takes its place in the budget first.
     const wholeVoices = wholeVoiceQuestions(taken, context).filter((question) => proposals.ask(question));
-    const budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length);
+    const contradicted = contradictions
+        ? contradictedAnswers(taken, contradictions).filter((question) => proposals.ask(question))
+        : [];
+    const budget = Math.max(
+        0,
+        (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length - contradicted.length
+    );
     const review = policy.schedule({
         voiceQuestions,
         candidates,

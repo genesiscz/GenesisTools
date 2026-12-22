@@ -157,6 +157,7 @@ export class ListenSession {
                     this.micShare ??= split.micShare?.(record) ?? Promise.resolve(undefined);
                     return this.micShare;
                 },
+                segments: async (record) => (await split.segments?.(record)) ?? [],
             },
         });
         return {

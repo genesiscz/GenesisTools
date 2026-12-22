@@ -238,7 +238,20 @@ In the mode `automatic`, each anonymous voice of the recording gets one guess fo
 `agreed` (both say the same person) shows the name with its percentage and asks nothing. `voice-only`, `words-only`,
 `conflict` and `neither` ask one question for the whole voice. A voice nobody can name shows as `[Person 1]`. Every name
 here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
-else who attended, else the people of its project, else its calendar entry.
+else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
+
+A meeting without a project, or without a list of its people, compares each voice with every saved voice. Such a name
+needs 65 % and 30 seconds of speech; under that the voice keeps its number. When the call showed its people but the
+meeting has no project, only those people compete. The engine job's notes say which of the two ran. These names are
+guesses too, and no sample is added ([ADR 0096](../../docs/adr/0096-meetings-recording-without-a-project.md)).
+
+One old answer can name many lines at once, and some of them can hold another voice. When the voice of such lines has
+another name, one question asks about all of them together ("You gave 12 lines to Alice, and the voice in them is Bob's.
+Who speaks there?"). The name must come from evidence that the answer did not make: a line you named by ear, the samples of
+other meetings with the call and the words, or most of your other answers about the same voice. Another person takes
+exactly these lines, the first person keeps them, and so does a skip. The question comes once for each pair of people in
+a meeting, and Undo restores the lines and their voice samples. It takes one person, never "none of these" or a split.
+The conditions and the counts are in [ADR 0098](../../docs/adr/0098-meetings-contradicted-answers-ask-once.md).
 
 `evidence <meeting> --raw` prints the voices with their state, both witnesses, the rules and the quoted lines (`voices`).
 `transcript --format json` carries each line's `voiceGroup`. REPL: `await meetings.open(id).lines({ withSuggested: true })`
@@ -253,6 +266,7 @@ door with the settings below. Each key can be saved for every project and again 
 | Key | Values | Default |
 | --- | --- | --- |
 | `words.witness` | `off`, `rules` (local rules, nothing leaves this Mac), `model` | `rules` |
+| `words.cutLines` | `on`, `off` (one name for a line that the room and the call share) | `on` in the automatic mode, else `off` |
 | `models.access` | `off`, `subscriptions` (only flat-plan accounts), `all` (also an API account you name) | `subscriptions` |
 | `models.account` | `auto`, or the name of an account | `auto` |
 | `models.name` | a model id | the account's default model |
@@ -262,9 +276,16 @@ door with the settings below. Each key can be saved for every project and again 
 ```sh
 tools meetings models show --project work
 tools meetings models set access off --project work
+tools meetings models set cutLines off --project work
 tools meetings models calls last
 tools meetings models call last last
 ```
+
+`words.cutLines` decides what happens to a line in which a person in the room and a person on the call both speak. The
+recorder writes each channel down by itself, so its own segments give the word where the line changes hands. When the
+sound shows the same change, the line is shown as two guesses, each with its own percentage. Reject the cut to take it
+back: the next `suggest` gives the line one name and does not cut it again. The design is in
+[ADR 0093](../../docs/adr/0093-meetings-recorder-words-choose-a-channel-and-cut-a-line.md).
 
 With `subscriptions`, an API key is never used, also when every subscription is at its limit: the call is then refused
 with the reason. With `all`, an API account is used only when `models.account` names it, and each call can cost money.
@@ -473,8 +494,17 @@ its reasons, best first (`assign proposals` shows the same):
 | The source folder the meeting is in is paired with the project (`sources.wisprflow.match.<p>.folders`) | 100 |
 | An overlapping calendar entry is in one of the project's calendars (`match.calendar.calendars`) | 60 |
 | The title has one of the project's words (`match.title.words`) | 40 |
-| People paired with the project are on an overlapping entry, or in the transcript | 15 each, 60 at most |
+| People paired with the project are on an overlapping entry, in the transcript, or among the recognised voices | 15 each, 60 at most |
+| Other people who were in the project's earlier meetings more often than in any other project's | 10 each, 30 at most |
+| Words of the project's own dictionary were said, and no other dictionary has them | 5 each, 30 at most |
 | Title words the project's earlier meetings had | 8 each, 24 at most |
+
+When the best project leads the next one by 20 points or more, the question says "This looks like <project>". That is a
+guess: only an answer (or `assign apply`, `set --project`) sets a project. When the engine's own run then recognises
+voices that point to another project than the open question names first, the question is asked again with the new
+reasons and the old one is withdrawn, so one question stays open. A project that `assign` gives to a meeting the engine
+already worked on runs the engine once more, under `engine.afterRecording`, because the project's dictionary and samples
+now count.
 
 It also lists the calendar entries that overlap the meeting (Apple Calendar, which holds the synced Outlook and Teams
 accounts, merged with Wispr Flow's own calendar, which has the attendees' emails), the labels, and the Wispr folder
@@ -1000,6 +1030,11 @@ tools meetings voices rename "alice.example" --to "Example Alice (QT)" --yes
 
 The voice library joins two owner names only through an explicit people merge, even when the people list already shows them as one person by name. When two listed owners are such a pair, `voices` and `voices samples` print the merge that joins them, and `--json` carries it in `mergeHints[]` (`owners` and `command`). `people merge` accepts two spellings that the people list joins by name and keeps them as typed, so the voice library groups their samples.
 
+`voices backfill` cuts no sample from a line whose voice other answers, or lines named by ear, give to another person. A
+range that was decided before the engine wrote its voice into the record says nothing by itself, so for a meeting with
+such ranges the backfill first hears the whole recording (minutes per meeting, also with `--dry-run`). It changes no
+decided item.
+
 A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without
 an answered question. `meetings.voices.guessFrom` chooses which ones, for the whole library:
 
@@ -1020,6 +1055,31 @@ tools meetings config set meetings.voices.guessFrom enrolments
 tools meetings config set meetings.voices.guessFrom assignments
 tools meetings voices backfill --project harbor
 tools meetings config set meetings.voices.guessFrom answers
+```
+
+`meetings.voices.wholeVoices` decides whether an answer also teaches the whole voice that it names. A finish groups the
+lines of a recording by voice, and one voice can hold minutes of speech although no single line of it is clean enough
+for a sample.
+
+- `off` (the default): no. Nothing is kept, and every output is what it was before the key existed.
+- `answers`: a voice of 30 seconds or more that an answer names helps guesses in other meetings. Only an answer in the
+  window, on the command line or to an approved request counts. An answer in the `listen` session, a line named by
+  ear, an agent and a guess teach no whole voice.
+
+A project can have its own value (`projects.<name>.voices.wholeVoices`). It decides for the project's meetings both
+whether they teach and whether they guess from whole voices.
+
+With `answers`, a finish keeps the long voices of the recording in the meeting's folder (`evidence/heard-voices.json`).
+For a meeting finished earlier, `voices backfill <meeting>` hears it once, which takes minutes. The sample itself is
+never saved: each read works it out from the answers of the record, at most one per person, side and meeting. So an Undo
+retires it at once, and so does an answer or an ear-named line that gives the same voice to another person. The voice
+library's file never holds one, so `voices` does not list it, and an older GenesisTools ignores the kept voices. The
+decision and its measured effect are in `docs/adr/0094-meetings-whole-voice-of-an-answer.md`.
+
+```sh
+tools meetings config set meetings.voices.wholeVoices answers
+tools meetings config set projects.harbor.voices.wholeVoices off
+tools meetings voices backfill --project harbor
 ```
 
 `voices remove <person>` forgets samples, so a later eligible backfill can recover them. For a numbered selection, give the project and its one-based sample number. Omitting the number selects all of that person's samples in the project. When several projects or people match, use a project or a stable ID. To inspect and confirm a removal across invocations, pass the returned `planToken` with the same selector. A change to the selection or revision makes the plan stale. An all-project bulk removal requires this preview.

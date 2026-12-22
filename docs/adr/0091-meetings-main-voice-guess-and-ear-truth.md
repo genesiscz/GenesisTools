@@ -101,6 +101,7 @@ All runs on the Mac, in the worktree of this change, with the ledger of 2026-12-
 - Only an open range that a rule proposed gets a `heardVoice`. A range that was decided before this change, or that an
   agent stated, never gets one, also not in a later finish: after the as-is replays 0 of 120 decided ranges hold it. So
   the guard protects new answers, and not yet the meetings that are answered already.
+  Since [0094](0094-meetings-whole-voice-of-an-answer.md) an explicit backfill hears such a meeting for the guard.
 - A ledger that was built before this change has no answer identity. Its record rows count as `record` and never as
   `one-line`; `ledger.ts build` adds it.
 - What is left between `dominant-stretch` and the default is the answer that names many lines, and the voice library,

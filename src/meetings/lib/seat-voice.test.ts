@@ -1475,13 +1475,14 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
     const opened = OpenedMeeting.of(store, record);
     spyOn(opened, "energy").mockResolvedValue({
         calibration: { layout: "left-mic", segments: { mic: 1, system: 1 } },
-        share: Object.assign(() => undefined, { raw: () => undefined }),
+        share: Object.assign(() => undefined, { raw: (from: number) => (from < 6.5 ? 1 : 0) }),
     });
     const line = { label: "Speaker 1", text: "One line." };
     const engine = MeetingEngine.named("guarded");
     const request = {
         engine,
         opened,
+        cutLines: true,
         inputs: {
             record: {
                 ...record,
@@ -1503,7 +1504,27 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
                 // The recorder puts these on the call. The sound of the first is on the microphone, the other's is on both.
                 { ...line, index: 1, startSec: 1, endSec: 4, micShare: 0, energyMic: 0.9 },
                 { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
+                // The sound of this one is on both too, and the microphone's own segment holds its words.
+                { ...line, index: 3, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6, text: "Three red apples." },
+                // The room says the first words of this one and the call says the rest.
+                {
+                    ...line,
+                    index: 4,
+                    startSec: 5,
+                    endSec: 8,
+                    micShare: 0.5,
+                    text: "We plant the roses today. Who brings the water then?",
+                },
             ],
+            evidence: {
+                segments: [
+                    { startSec: 2, endSec: 5, channel: "mic", text: "three red apples" },
+                    { startSec: 2, endSec: 5, channel: "system", text: "something else entirely" },
+                    { startSec: 5, endSec: 6, channel: "mic", text: "we plant the roses today" },
+                    { startSec: 6.5, endSec: 8, channel: "system", text: "who brings the water then" },
+                ],
+                speaking: [],
+            },
         },
     } as unknown as Parameters<typeof RecordingInputs.prepare>[0];
     const heard = await RecordingInputs.prepare(request);
@@ -1527,13 +1548,32 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
     expect(slow.report.unheard).toEqual([{ reason: "deadline" }]);
     expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
     const voiceOfLine = heard.report.hearings[0]!.main!;
-    expect(heard.report.energyHearings).toHaveLength(1);
-    expect(heard.report.energyHearings[0]).toMatchObject({ index: 1, side: "mic", channel: "energy" });
-    expect(heard.report.energyHearings[0]).not.toHaveProperty("window");
-    expect(heard.report.energyHearings[0]).not.toHaveProperty("wholeVoice");
+    expect(heard.report.energyHearings).toMatchObject([
+        { index: 1, side: "mic", channel: "energy" },
+        { index: 3, side: "mic", channel: "words" },
+    ]);
+    for (const row of heard.report.energyHearings) {
+        expect(row).not.toHaveProperty("window");
+        expect(row).not.toHaveProperty("wholeVoice");
+    }
+
     const { lines, turns, mains } = heard.voiceGroups();
-    expect(lines.has(1) || turns.has(1)).toBe(false);
-    expect([...mains]).toEqual([[1, { group: voiceOfLine.group, share: 1, seconds: 3, channel: "energy" }]]);
+    expect([1, 3].some((index) => lines.has(index) || turns.has(index))).toBe(false);
+    const lent = { group: voiceOfLine.group, share: 1, seconds: 3 };
+    expect([...mains]).toEqual([
+        [1, { ...lent, channel: "energy" }],
+        [3, { ...lent, channel: "words" }],
+    ]);
+    // Each part is heard on its own channel. Nobody speaks on the call here, so the second part has no voice.
+    expect([...heard.channelCuts()]).toEqual([
+        [
+            4,
+            [
+                { side: "mic", fromSec: 5, toSec: 6.5, fromWord: 0, main: { ...lent, seconds: 1 } },
+                { side: "call", fromSec: 6.5, toSec: 8, fromWord: 5, main: undefined },
+            ],
+        ],
+    ]);
 });
 
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {

@@ -31,6 +31,14 @@ final class MeetingsUXTests: XCTestCase {
         }
         XCTAssertEqual(titles, ["Beta Project  (7 points)", "Alpha Project", "No project ✓"], "a proposed project is listed once, with its points")
         XCTAssertEqual(picked, ["Beta Project", "Alpha Project", nil], "each pick writes its project, and No project clears it")
+        let sent = #"{"proposals":{"projects":[{"project":"Beta Project","score":60,"because":["in wisprflow folder \"Beta\""]},{"project":"Alpha Project","score":8}],"likely":"Beta Project","labels":[]}}"#
+        let read = try JSONDecoder().decode(AssignProposals.self, from: Data(sent.utf8)).proposals
+        func notes(current: String?) -> [String] {
+            MeetingProjectPicker.items(current: current, proposed: read.projects, likely: read.likely, reading: false, known: [], select: { _ in })
+                .compactMap { if case .note(let text) = $0 { text.trimmingCharacters(in: .whitespaces) } else { nil } }
+        }
+        XCTAssertEqual(notes(current: nil), ["This looks like Beta Project", #"in wisprflow folder "Beta""#])
+        XCTAssertEqual(notes(current: "Alpha Project").first, "Proposed", "a meeting with a project gets no guess")
         for width in [300.0, 600.0] {
             // Drawn in a window: the menu button holds an AppKit view, which an ImageRenderer picture leaves out.
             let text = try MeetingQuestionPicture.text(ItemsTab(detail: detail, projectPicker: AnyView(picker)).frame(height: 240),

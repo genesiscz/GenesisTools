@@ -1,5 +1,5 @@
 import type { Seat, TrackKind } from "../../sound";
-import type { LineSpan } from "../../speaker-eligibility";
+import type { GuessChannel, LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
@@ -18,8 +18,8 @@ import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } 
 
 export interface Hearing extends LineSpan {
     side: Seat;
-    /** The recorder and the sound disagree about the channel, and the sound chose `side`. For a guess only. */
-    channel?: "energy";
+    /** The recorder's times and the sound disagree about the channel, and this chose `side`. For a guess only. */
+    channel?: GuessChannel;
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
     opposite?: "speech" | "clear" | "edge";
@@ -56,6 +56,8 @@ export interface HeardTurn {
     readonly fromSec: number;
     readonly toSec: number;
     readonly group: string;
+    /** The word the turn starts at, where the recorder's own segments say it. Without it the time places the cut. */
+    readonly fromWord?: number;
 }
 
 /** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */
@@ -70,6 +72,8 @@ export interface GroupVoiceRow extends TurnVoice {
     readonly track: TrackKind;
     /** The encoder of the vector, in the voice library's model id form; absent when the runtime did not say. */
     readonly model?: string;
+    /** The digest of the audio file the voice was heard in. */
+    readonly sourceSha?: string;
     /** The measured track the group belongs to. Each piece of a joined recording has groups of its own. */
     readonly recording?: string;
 }
@@ -120,6 +124,7 @@ export class RecordingObservations {
             group: acousticDigest([this.revision, voice.group]),
             seat: this.side,
             track: pcm.address.track,
+            sourceSha: pcm.address.sourceRevision,
             recording: this.revision,
             ...(route.embeddingDigest ? { model: `campplus:${route.embeddingDigest}` } : {}),
         }));

@@ -5,6 +5,8 @@ import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/r
 import { AudioDecodeStalledError, toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
+import { type ChannelCut, channelCut } from "@genesiscz/utils/meetings/channel-cut";
+import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
 import {
     type ChannelCalibration,
     type ChannelLayout,
@@ -20,19 +22,21 @@ import {
 } from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
+import { channelWords } from "@genesiscz/utils/transcribe/channel-words";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { probeAudio } from "../../audio";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { Seat } from "../../sound";
 import { recordSourceAudio } from "../../source-audio";
-import { channelFor, energySideFor } from "../../speaker-eligibility";
+import { channelFor, type GuessChannel, guessSideFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import { detectLimitMs } from "../diarization/Diarizer";
 import { KeptDetections } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
-import { type LentVoice, lendsItsName } from "../identity/MainVoice";
+import type { HeardPart } from "../identity/ChannelCuts";
+import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
 import { earNamedVoices } from "../learning/heard-voice";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
@@ -101,8 +105,9 @@ export interface RecordingReport {
     unheard: UnheardSound[];
     hearings: Hearing[];
     /**
-     * Lines without a channel, heard where their sound clearly is (`energySideFor`). They stand apart from `hearings`,
-     * because only a guess may read them: no sample, no support of a name, no vote for a voice.
+     * Lines without a channel, heard where the recorder wrote their words down, or else where their sound clearly is
+     * (`guessSideFor`; `Hearing.channel` says which). They stand apart from `hearings`, because only a guess may read
+     * them: no sample, no support of a name, no vote for a voice.
      */
     energyHearings: Hearing[];
 }
@@ -126,6 +131,8 @@ export function notCompared(reason: string): string {
 type Request = {
     measurements?: readonly PieceClockInput[];
     capture?: import("../diarization/RecordingCapture").RecordingCapture;
+    /** Cut a line that a room speaker and a call speaker share (`words.cutLines`). */
+    cutLines?: boolean;
     opened: OpenedMeeting;
     inputs: SuggestInputs;
     engine: MeetingEngine;
@@ -216,6 +223,8 @@ export class RecordingInputs {
     readonly groupVoices = new Map<string, GroupVoiceRow>();
     /** The grouping's turns inside each line heard as several voices, by line index. */
     private readonly lineTurns = new Map<number, HeardTurn[]>();
+    /** The lines that a room speaker and a call speaker share, with the main voice of each part on its own channel. */
+    private readonly cuts = new Map<number, { cut: ChannelCut; mains: Array<MainVoice | undefined> }>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -253,6 +262,41 @@ export class RecordingInputs {
         this.report.unavailable.push(sound.side ? `${sound.side} detector returned ${sound.reason}` : sound.reason);
     }
 
+    private cutLines(micShare: NonNullable<AcousticShare["raw"]>): void {
+        const { evidence, measuredLines } = this.request.inputs;
+        for (const { index, text, startSec: fromSec, endSec: toSec } of measuredLines ?? []) {
+            const cut = channelCut({ text, fromSec, toSec }, evidence?.segments ?? [], micShare);
+            if (cut) {
+                this.cuts.set(index, { cut, mains: [] });
+            }
+        }
+    }
+
+    /** Each line cut between the channels, in parts. */
+    channelCuts(): ReadonlyMap<number, readonly HeardPart[]> {
+        const lines = new Map(this.request.inputs.measuredLines?.map((line) => [line.index, line]));
+        return new Map(
+            [...this.cuts].map(([index, { cut, mains }]) => {
+                const { startSec, endSec } = lines.get(index)!;
+                const [first, second] = cut.sides;
+                return [
+                    index,
+                    [
+                        { side: first, fromSec: startSec, toSec: cut.atSec, fromWord: 0, main: mains[0] },
+                        { side: second, fromSec: cut.atSec, toSec: endSec, fromWord: cut.fromWord, main: mains[1] },
+                    ],
+                ];
+            })
+        );
+    }
+
+    /** The channel to listen on for a line that `channelFor` leaves mixed. */
+    private guessChannel(line: LineEvidence): { side: Seat; channel: GuessChannel } | undefined {
+        return channelFor(line).side === "mixed"
+            ? guessSideFor(line, channelWords(line, this.request.inputs.evidence?.segments ?? []))
+            : undefined;
+    }
+
     private countLine(reason: string, lines = 1) {
         const { lines: counts } = this.report.sampling;
         counts[reason] = (counts[reason] ?? 0) + lines;
@@ -283,7 +327,11 @@ export class RecordingInputs {
             this.lose({ reason: "missing local speech models" });
             return;
         }
-        const calibration = (await opened.energy()).calibration;
+        const { calibration, share } = await opened.energy();
+        if (this.request.cutLines && share?.raw) {
+            this.cutLines(share.raw);
+        }
+
         const layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
         const verified = layout !== undefined && layout !== "unknown";
         this.report.layout = layout;
@@ -400,6 +448,7 @@ export class RecordingInputs {
                 this.alternatives.clear();
                 this.groupVoices.clear();
                 this.lineTurns.clear();
+                this.cuts.clear();
                 this.report.hearings = [];
                 this.report.energyHearings = [];
                 this.report.tracks = [];
@@ -444,7 +493,10 @@ export class RecordingInputs {
         const zeroSec = piece.offsetMs / 1000;
         const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
         const lines = inPiece.filter((line) => channelFor(line).side === seat);
-        const byEnergy = inPiece.filter((line) => energySideFor(line) === seat);
+        const guessed = inPiece.flatMap((line) => {
+            const chosen = this.guessChannel(line);
+            return chosen?.side === seat ? [{ line, channel: chosen.channel }] : [];
+        });
         // A side with no line of its own is still the other side's opposite. Without its turns, every line of a
         // meeting that one side alone spoke in stays "opposite-unmeasured" and offers no clean window.
         if (!inPiece.length) {
@@ -530,12 +582,25 @@ export class RecordingInputs {
                 opposite.set(line.index, activity);
             }
         }
-        for (const line of byEnergy) {
+        for (const { line, channel } of guessed) {
             const span = { index: line.index, fromSec: line.startSec, toSec: line.endSec };
             const hearing = observation.observe(span, engine.sampler, echoes(line));
             if (hearing) {
                 const { window: _window, wholeVoice: _whole, ...heard } = hearing;
-                this.report.energyHearings.push({ ...heard, channel: "energy" });
+                this.report.energyHearings.push({ ...heard, channel });
+            }
+        }
+
+        for (const [index, parts] of this.channelCuts()) {
+            for (const [at, { side, fromSec, toSec }] of parts.entries()) {
+                if (side === seat && parts[0]!.fromSec >= zeroSec && parts[1]!.toSec <= piece.until) {
+                    // The sound of a part is on its own channel, so the echo of the whole line says nothing about it.
+                    this.cuts.get(index)!.mains[at] = observation.observe(
+                        { index, fromSec, toSec },
+                        engine.sampler,
+                        false
+                    )?.main;
+                }
             }
         }
 
@@ -577,8 +642,8 @@ export class RecordingInputs {
 
     /**
      * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, the turns of
-     * each line heard as several voices, and the main voice of each line without a group of its own. A line that only
-     * the sound gave a channel has a main voice and never a group.
+     * each line heard as several voices, and the main voice of each line without a group of its own. A line whose
+     * channel is chosen for a guess only has a main voice and never a group.
      */
     voiceGroups(): {
         voices: ReadonlyMap<string, GroupVoiceRow>;
@@ -602,7 +667,7 @@ export class RecordingInputs {
                 ),
                 ...this.report.energyHearings.flatMap((row) =>
                     row.main && lendsItsName(row.main)
-                        ? [[row.index, { ...row.main, channel: "energy" as const }] as const]
+                        ? [[row.index, { ...row.main, channel: row.channel }] as const]
                         : []
                 ),
             ]),

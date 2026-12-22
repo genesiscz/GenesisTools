@@ -388,7 +388,8 @@ struct MeetingProjectPicker: View {
         MenuButton(items: {
             // A meeting with a project reads its proposals only now (or on the hover before): say so in the menu.
             detail.ensureProposals()
-            return Self.items(current: current, proposed: detail.proposals.value?.proposals.projects ?? [],
+            let read = detail.proposals.value?.proposals
+            return Self.items(current: current, proposed: read?.projects ?? [], likely: read?.likely,
                               reading: detail.proposals.isLoading, known: known, select: select)
         }) {
             MeetingDetailView.pickerLabel(symbol: "folder", text: current ?? "No project", warn: current == nil)
@@ -399,8 +400,9 @@ struct MeetingProjectPicker: View {
         .accessibilityLabel("Project: \(current ?? "none")")
     }
 
-    /// The menu at the click: the proposed projects with their points, the other known projects, then "No project".
-    static func items(current: String?, proposed: [AssignProposals.Project], reading: Bool, known: [String],
+    /// The menu at the click: the proposed projects with their points and the first one's reasons, the other known
+    /// projects, then "No project".
+    static func items(current: String?, proposed: [AssignProposals.Project], likely: String? = nil, reading: Bool, known: [String],
                       select: @escaping (String?) -> Void) -> [MenuButtonItem] {
         var items: [MenuButtonItem] = []
         if proposed.isEmpty, reading {
@@ -408,11 +410,12 @@ struct MeetingProjectPicker: View {
             items.append(.divider)
         }
         if !proposed.isEmpty {
-            items.append(.note("Proposed"))
-            items += proposed.map { proposal in
-                .action("\(proposal.project)  (\(Int(proposal.score.rounded())) points)", checked: proposal.project == current) {
+            items.append(.note(current == nil ? likely.map { "This looks like \($0)" } ?? "Proposed" : "Proposed"))
+            for (index, proposal) in proposed.enumerated() {
+                items.append(.action("\(proposal.project)  (\(Int(proposal.score.rounded())) points)", checked: proposal.project == current) {
                     select(proposal.project)
-                }
+                })
+                if index == 0 { items += (proposal.because ?? []).prefix(3).map { .note("     \(Self.short($0))") } }
             }
             items.append(.divider)
         }
@@ -423,6 +426,9 @@ struct MeetingProjectPicker: View {
         items.append(.action("No project", checked: current == nil) { select(nil) })
         return items
     }
+
+    /// A menu is as wide as its longest line, and a reason can list many people.
+    private static func short(_ text: String) -> String { text.count > 80 ? String(text.prefix(78)) + "…" : text }
 }
 
 /// What the copy chip's title depends on: the source id and the list it is looked up in.

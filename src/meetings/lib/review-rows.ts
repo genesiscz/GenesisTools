@@ -12,6 +12,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { actorText } from "./decision-journal";
 import { guardedSpeakerReview, speakerReviewCandidate } from "./engine/evidence/attribution";
+import { contradictionOf } from "./engine/review/contradiction";
 import { itemWhat } from "./item-text";
 import { personPresent } from "./listen-answers";
 import { momentsInText } from "./moment-schema";
@@ -496,19 +497,26 @@ function questionChoices(record: MeetingRecord, question: QuestionItem): RowChoi
                   },
               ]
             : [];
-    const rest = ordered(answers);
+    // The two people of a contradicted answer stand first, whatever the scores of their ranges.
+    const contradiction = contradictionOf(question);
+    const rest = contradiction ? answers : ordered(answers);
 
     return [
         ...proposal,
         ...(offered ? [offered, ...rest.filter((choice) => choice !== offered)] : rest),
-        {
-            value: NONE_OF_THESE,
-            // A word question without a candidate has no "these": the same answer reads as what it does to the word.
-            label: answers.length === 0 && question.about !== "speaker" ? "Keep as heard" : "None of these",
-            role: "none",
-            action: answer(NONE_OF_THESE),
-        },
-        ...(question.about === "speaker"
+        // Its lines have a confirmed name: one person takes them, or they keep it.
+        ...(contradiction
+            ? []
+            : [
+                  {
+                      value: NONE_OF_THESE,
+                      // A word question without a candidate has no "these": the same answer reads as what it does to the word.
+                      label: answers.length === 0 && question.about !== "speaker" ? "Keep as heard" : "None of these",
+                      role: "none" as const,
+                      action: answer(NONE_OF_THESE),
+                  },
+              ]),
+        ...(question.about === "speaker" && !contradiction
             ? [{ value: "split", label: "Several voices", role: "split" as const, action: { kind: "split" as const } }]
             : []),
         { value: "skip", label: "Skip", role: "skip", action: { kind: "skip" } },

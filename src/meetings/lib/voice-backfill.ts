@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { logger } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore, projectNameSchema, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import {
     type MeetingRecord,
@@ -10,7 +11,9 @@ import {
 import { meetingVoiceOwner, readVoiceLibrary, sourceForVoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { DecisionJournal } from "./decision-journal";
-import { admitsGuess, voiceGuessSource } from "./engine/learning/guess-sources";
+import { admitsGuess, voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
+import { type HeardMeeting, heardMeetingOf, voteOf } from "./engine/learning/heard-voice";
+import { hasHeardVoices, keepHeardVoices, teachesWholeVoice } from "./engine/learning/whole-voices";
 import { resolveMode } from "./engine/modes/resolve";
 import { recordPeople } from "./listen-answers";
 import { OpenedMeeting } from "./opened-meeting";
@@ -19,7 +22,6 @@ import { overriddenSince } from "./speaker-assign";
 import {
     answeredVoiceTargets,
     assignedVoiceTargets,
-    type HeardLine,
     journalVoices,
     prepareVoicePrints,
     type VoicePrintChange,
@@ -29,6 +31,8 @@ import {
     voiceOrigin,
 } from "./voice-samples";
 import type { VoicesAccess } from "./voices";
+
+const { log } = logger.scoped("meetings-voice-backfill");
 
 export interface BackfillRow {
     meeting: string;
@@ -86,15 +90,17 @@ function assignmentStands(record: MeetingRecord, entry: BackfillDecision["entry"
 }
 
 /**
- * The sampler's clean window of each line (by transcript index) of a meeting: the finish run's recording stage, as a
- * preview that writes nothing. A line the sampler did not hear as one whole voice has no key.
+ * What the finish run's recording stage hears in a meeting, as a preview that changes no record. `keep` also keeps its
+ * long voices beside the meeting, where whole voices teach (`meetings.voices.wholeVoices`).
  */
-async function finishCleanWindows(
-    access: VoicesAccess,
-    record: MeetingRecord,
-    signal?: AbortSignal
-): Promise<ReadonlyMap<number, HeardLine>> {
-    // The finish engine is loaded only for a backfill of ear-named lines.
+async function hearMeeting(input: {
+    access: VoicesAccess;
+    record: MeetingRecord;
+    keep: boolean;
+    signal?: AbortSignal;
+}): Promise<HeardMeeting> {
+    const { access, record, keep, signal } = input;
+    // The finish engine is loaded only for a backfill that needs the voices of the meeting.
     const [{ previewForFinish }, { MeetingEngine }] = await Promise.all([
         import("./suggest-run"),
         import("./engine/MeetingEngine"),
@@ -109,18 +115,27 @@ async function finishCleanWindows(
         rules: ["speakers"],
         engine: MeetingEngine.named(mode.mode),
         signal,
+        ...(keep ? { onVoices: (heard) => keepHeardVoices({ store: access.store, record, config, heard }) } : {}),
     });
-    return new Map(
-        (result.recording?.hearings ?? []).flatMap((row) =>
-            row.cleanWindow
-                ? [
-                      [
-                          row.index,
-                          { seat: row.side, fromSec: row.fromSec, toSec: row.toSec, earNamed: row.earNamed },
-                      ] as const,
-                  ]
-                : []
-        )
+    if (!result.recording?.hearings.length) {
+        const why = result.recording?.unavailable.join("; ") || "no line has a channel";
+        throw new Error(`the recording could not be heard (${why})`);
+    }
+
+    return heardMeetingOf(result.recording.hearings);
+}
+
+/**
+ * Whether the guard of an answer's samples needs the voices of the meeting: a range that a person decided before ranges
+ * kept their voice says nothing by itself. Only a backfill that a person asked for hears a meeting for that, because it
+ * takes minutes; the learner after a decision and at a service start names its `tokens`.
+ */
+function guardNeedsHearing(record: MeetingRecord, active: readonly BackfillDecision[], job: LearningRun): boolean {
+    return (
+        job.acquiredBy !== "live" &&
+        !job.tokens &&
+        active.some((decision) => !decision.saved?.length) &&
+        record.items.some((item) => voteOf(item) && !item.evidence?.heardVoice)
     );
 }
 
@@ -173,17 +188,35 @@ async function prepareDecisions(
         }
     }
     const active = decisions.filter((decision) => !decision.skipped);
-    if (active.length) {
+    // A finish keeps the long voices itself. A meeting finished before the owner turned them on is heard once here.
+    const lacksVoices =
+        !dryRun &&
+        !!job.wholeVoices &&
+        !job.tokens &&
+        !hasHeardVoices(access.store, record.id) &&
+        journal.read(record.id).some(teachesWholeVoice);
+    if (active.length || lacksVoices) {
         const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), await access.config?.());
         try {
-            // A line named by ear has no measured window of its own: the sampler of a finish run decides it.
-            const byEar = active.filter((decision) => decision.entry.action.kind === "assign");
-            if (byEar.some((decision) => !decision.saved?.length)) {
-                const windows = await (job.cleanWindows ?? ((one) => finishCleanWindows(access, one, job.signal)))(
-                    record
-                );
-                for (const decision of byEar) {
-                    decision.cleanWindows = windows;
+            const byEar = active.some(({ entry, saved }) => entry.action.kind === "assign" && !saved?.length);
+            const heard =
+                byEar || lacksVoices || guardNeedsHearing(record, active, job)
+                    ? await (
+                          job.hear ?? ((one) => hearMeeting({ access, record: one, keep: !dryRun, signal: job.signal }))
+                      )(record).catch((error) => {
+                          job.signal?.throwIfAborted();
+                          if (byEar) {
+                              throw error;
+                          }
+
+                          // The answers still teach, and only the voices that the ranges kept can contradict them.
+                          log.warn({ error, meeting: record.id }, "a voice backfill could not hear the meeting");
+                          return undefined;
+                      })
+                    : undefined;
+            if (heard) {
+                for (const decision of active.filter(({ entry }) => entry.action.kind === "assign")) {
+                    decision.cleanWindows = heard.cleanWindows;
                 }
             }
 
@@ -191,6 +224,7 @@ async function prepareDecisions(
                 dryRun,
                 signal: job.signal,
                 checks,
+                mains: heard?.mains,
                 planned: (count) =>
                     job.progress?.({
                         done: 0,
@@ -232,8 +266,10 @@ export interface LearningRun {
      * named by ear; an explicit backfill reads it from the config when the caller gives none.
      */
     guessFrom?: VoiceGuessSource;
-    /** The sampler's clean windows of the meeting's lines (default: a finish preview). Tests give their own. */
-    cleanWindows?: (record: MeetingRecord) => Promise<ReadonlyMap<number, HeardLine>>;
+    /** Whether whole voices teach in the meeting's project; an explicit backfill reads it from the config. */
+    wholeVoices?: boolean;
+    /** What the recording stage hears in the meeting (default: a finish preview). Tests give their own. */
+    hear?: (record: MeetingRecord) => Promise<HeardMeeting>;
     progress?: (progress: { done: number; total: number; added: number; skipped: number; step: string }) => void;
     publishWhenFree?: (publish: () => Promise<BackfillRow[]>) => Promise<BackfillRow[]>;
 }
@@ -260,10 +296,10 @@ export async function learnMeetingVoices(options: {
 }): Promise<BackfillRow[]> {
     const { access, record, project, dryRun } = options;
     const job: LearningRun = { ...options.job };
-    if (job.acquiredBy !== "live" && !job.guessFrom) {
-        job.guessFrom = voiceGuessSource(
-            await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read())
-        );
+    if (job.acquiredBy !== "live" && (!job.guessFrom || job.wholeVoices === undefined)) {
+        const config = await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read());
+        job.guessFrom ??= voiceGuessSource(config);
+        job.wholeVoices ??= wholeVoicesTeach(config, project);
     }
     const journal = new DecisionJournal({ store: access.store });
     job.signal?.throwIfAborted();

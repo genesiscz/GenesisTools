@@ -12,6 +12,8 @@ import { aiConfigAccountListCommand } from "@genesiscz/utils/genesis-tools/tools
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    CUT_LINES,
+    type CutLines,
     type MeetingsConfig,
     type MeetingsConfigStore,
     MODEL_LOGS,
@@ -74,6 +76,13 @@ const CHOICE_WORDS = {
             description: "The rules run first, and a model reads the transcript only for the voices they leave open.",
         },
     } satisfies Record<WordsWitnessName, SettingWords>,
+    "words.cutLines": {
+        on: {
+            title: "Cut the line",
+            description: "Each part shows its own guess. Reject the cut, and the next run gives the line one name.",
+        },
+        off: { title: "Keep one name", description: "The whole line keeps one name, also when two people share it." },
+    } satisfies Record<CutLines, SettingWords>,
     "models.access": {
         off: { title: "Off", description: "No model call, on any account." },
         subscriptions: {
@@ -116,6 +125,12 @@ const SETTINGS: Record<ModelSettingKey, ModelSettingWords> = {
         description: "What reads the transcript to name voices, beside the sound.",
         fallback: "rules",
     },
+    "words.cutLines": {
+        title: "Lines of two people",
+        description:
+            "A line that a person in the room and a person on the call share. Unset, only the automatic mode cuts it.",
+        fallback: "on",
+    },
     "models.access": {
         title: "Accounts a model may use",
         description: "Which of your AI accounts meetings may spend.",
@@ -146,6 +161,8 @@ function savedAt(level: ConfigGroups["global"] | ConfigGroups["projects"][string
     switch (key) {
         case "words.witness":
             return level?.words?.witness;
+        case "words.cutLines":
+            return level?.words?.cutLines;
         case "models.access":
             return level?.models?.access;
         case "models.account":
@@ -180,6 +197,15 @@ export function resolveWords(input: ResolveInput): ResolvedWords {
         }),
         ...(input.project ? { project: input.project } : {}),
     };
+}
+
+/** Whether lines are cut between the channels. Unset, only a mode that names whole voices cuts them. */
+export function resolveCutLines(input: ResolveInput, wholeVoices: boolean): Resolved<CutLines> {
+    return chooseSetting("words.cutLines", levelsOf(input, "words.cutLines"), {
+        values: CUT_LINES,
+        fallback: wholeVoices ? "on" : "off",
+        whenUnknown: "off",
+    });
 }
 
 /** How a model may be asked, for one project or for a meeting without one. Each key resolves alone. */
@@ -269,6 +295,7 @@ export async function modelSettings(options: {
     const models = resolveModels(input);
     const resolved: Record<ModelSettingKey, Resolved<string | undefined>> = {
         "words.witness": words.witness,
+        "words.cutLines": resolveCutLines(input, true),
         "models.access": models.access,
         "models.account": models.account,
         "models.name": models.name,

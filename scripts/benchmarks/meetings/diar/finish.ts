@@ -3,7 +3,7 @@
  *
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
- *       [--ledger <ledger.json>] [--record blind|as-is] [--sample <sampler>] [--keep-replay]
+ *       [--ledger <ledger.json>] [--record blind|bare|as-is] [--sample <sampler>] [--keep-replay]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--ledger <ledger.json>] [--gate] [--out <report.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
@@ -19,6 +19,10 @@
  * registered voice sampler in place of the mode's own. The child also writes the sampler's view of every heard line to
  * BENCH/finish/<label>/hearings/<meeting>.json, which `windows.ts` reads. The replay copy is removed (`tools rm`) when
  * its result is saved; a failed run keeps it and prints its path, and `--keep-replay` keeps every one.
+ *
+ * `--record bare` is the blind record of a recording that nobody described: it also has no project, seats, participants,
+ * attendance, calendar and platform, and the source copy has no roster, no call display and no speaker names. Only the
+ * user's own name stays, where the source knows it.
  *
  * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
  * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
@@ -62,6 +66,7 @@ import { modes, substitute } from "../../../../src/meetings/lib/engine/modes";
 import { type SamplerId, samplers } from "../../../../src/meetings/lib/engine/sampling/registry";
 import { runFinishIntent } from "../../../../src/meetings/lib/finish-intent";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
+import { readSourceCopy, type SourceCopyRef, saveSourceCopy } from "../../../../src/meetings/lib/source-copy";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
@@ -90,7 +95,7 @@ import {
     piecesOf,
     rulesKey,
 } from "./rehearsal";
-import { settleReplayCopy } from "./replay-copy";
+import { bareRecord, bareSource, settleReplayCopy } from "./replay-copy";
 import type { TruthLedger } from "./types";
 import { dumpHearings } from "./windows";
 
@@ -178,16 +183,16 @@ function required(name: "scratch" | "arm" | "meeting" | "labels"): string {
     return value;
 }
 
-function recordMode(): "blind" | "as-is" {
+function recordMode(): "blind" | "bare" | "as-is" {
     const mode = args.record;
-    if (mode !== "blind" && mode !== "as-is") {
-        throw new Error("--record must be blind or as-is");
+    if (mode !== "blind" && mode !== "bare" && mode !== "as-is") {
+        throw new Error("--record must be blind, bare or as-is");
     }
 
     return mode;
 }
 
-/** `--library`, else `as-is` for a rehearsal (the whole library) and `cold` for a blind run. */
+/** `--library`, else `as-is` for a rehearsal (the whole library) and `cold` for a blind or bare run. */
 function libraryMode(): "cold" | "as-is" {
     const mode = args.library ?? (recordMode() === "as-is" ? "as-is" : "cold");
     if (mode !== "cold" && mode !== "as-is") {
@@ -297,6 +302,26 @@ function blindRecord(original: MeetingRecord, fromRoot: string, toRoot: string):
     });
 }
 
+/** Takes the names out of the replay's own source copies (`--record bare`): a joined meeting has one per recording. */
+function stripSourceCopies(folder: string): void {
+    const parts = join(folder, "source-copy", "recordings");
+    const recordings = existsSync(parts) ? readdirSync(parts).map((name) => join(parts, name)) : [];
+    for (const owner of [folder, ...recordings]) {
+        const ref = readJson<SourceCopyRef>(join(owner, "source-copy", "meeting.json"));
+        const meeting = readSourceCopy(owner, "meeting", ref)?.value;
+        if (!meeting) {
+            throw new Error(`${owner}: no source copy to strip`);
+        }
+
+        const { sourceId, sourceMeetingId } = ref;
+        const bare = bareSource({ meeting, evidence: readSourceCopy(owner, "evidence", ref)?.value });
+        saveSourceCopy(owner, "meeting", { sourceId, sourceMeetingId }, bare.meeting);
+        if (bare.evidence) {
+            saveSourceCopy(owner, "evidence", { sourceId, sourceMeetingId }, bare.evidence);
+        }
+    }
+}
+
 /** The folder of the source store that holds a record's audio, read from the record's own audio path. */
 function recordedRoot(record: MeetingRecord): string {
     const audio = Object.values(record.audio?.sources ?? {})[0];
@@ -404,10 +429,13 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         }
     }
 
-    writeJson(
-        join(folder, "meeting.json"),
-        asIs ? movedRecord(original, fromRoot, root) : blindRecord(original, fromRoot, root)
-    );
+    const blind = asIs ? movedRecord(original, fromRoot, root) : blindRecord(original, fromRoot, root);
+    const bare = recordMode() === "bare";
+    writeJson(join(folder, "meeting.json"), bare ? meetingRecordSchema.parse(bareRecord(blind)) : blind);
+    if (bare) {
+        stripSourceCopies(folder);
+    }
+
     const config = readJson<{ sources?: { wisprflow?: { autoRecord?: { enabled?: boolean } } } }>(
         join(root, "config.json")
     );
@@ -551,7 +579,7 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
     // A line the engine leaves alone shows the provider's label.
     const transcript = (await OpenedMeeting.of(store, record, linked).meeting()).transcript;
     const aligned = alignToSource({ raw: transcript, observed: observed.lines });
-    if (recordMode() === "blind") {
+    if (recordMode() !== "as-is") {
         // A fresh record shows each line once, or as the pieces of a line cut at its voice turns, from the line's start.
         const exact = transcript.filter((raw, index) => {
             const at = aligned[index];
@@ -670,6 +698,9 @@ function guessedName(shown: string): string {
     return /^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown;
 }
 
+/** A voice or a source label that shows its number (`[Person 2]`, `[Speaker 1: 90 %]`) names nobody. */
+const NUMBER = /^(?:Person|Speaker) \d+$/;
+
 function scoreMeeting(input: {
     lines: readonly LineResult[];
     truth: Map<number, string>;
@@ -683,7 +714,7 @@ function scoreMeeting(input: {
         tally.lines += 1;
         const line = lines[index];
         const shown = line?.shown ?? null;
-        if (!line || !shown) {
+        if (!line || !shown || NUMBER.test(guessedName(shown))) {
             tally.none += 1;
             continue;
         }

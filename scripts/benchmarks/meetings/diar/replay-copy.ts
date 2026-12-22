@@ -1,8 +1,69 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { execTool } from "@genesiscz/utils/cli/tools";
+import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 
 const REMOVE_TIMEOUT_MS = 120_000;
+
+/** What tells a finish who may be in the meeting. A recording that nobody described has none of it. */
+export function bareRecord(record: MeetingRecord): MeetingRecord {
+    return {
+        ...record,
+        project: undefined,
+        seats: undefined,
+        participants: [],
+        attendance: undefined,
+        calendar: undefined,
+        platform: undefined,
+        labels: [],
+    };
+}
+
+/**
+ * The provider's copy of a recording outside a call: no roster, no calendar, nobody shown speaking, and numbers for the
+ * speakers it named. The user's own name stays, as the provider knows it in 14 of 26 real recordings without a project.
+ */
+export function bareSource(input: { meeting: SourceMeeting; evidence?: MeetingEvidence | null }): {
+    meeting: SourceMeeting;
+    evidence?: MeetingEvidence | null;
+} {
+    const { meeting, evidence } = input;
+    const selves = new Set([
+        ...(evidence?.selfName ? [evidence.selfName] : []),
+        ...meeting.participants.flatMap((person) => (person.self ? [person.name] : [])),
+    ]);
+    const numbers = new Map<string, string>();
+    const label = (name: string) => {
+        if (selves.has(name)) {
+            return name;
+        }
+
+        const known = numbers.get(name) ?? `Speaker ${numbers.size + 1}`;
+        numbers.set(name, known);
+        return known;
+    };
+    return {
+        meeting: {
+            ...meeting,
+            participants: meeting.participants.filter((person) => person.self),
+            observations: [],
+            calendar: undefined,
+            transcript: meeting.transcript.map((line) => ({
+                ...line,
+                speaker: label(line.speaker),
+                suggestedSpeaker: undefined,
+            })),
+            speakers: meeting.speakers.map((person) => ({ ...person, name: label(person.name) })),
+        },
+        evidence: evidence && {
+            ...evidence,
+            platform: undefined,
+            speaking: [],
+            participants: evidence.participants?.filter((person) => person.self),
+        },
+    };
+}
 
 /** Deletes a replay copy through `tools rm`, with the user's own trash and rules, not those of the scratch home. */
 export async function removeReplayCopy(replay: string): Promise<void> {

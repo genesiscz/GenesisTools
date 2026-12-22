@@ -100,9 +100,17 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   answer names every line that holds this voice alone; a line it shares with others follows as a guess at the next
   `suggest`. A voice with too little speech asks nothing. Read the quoted lines before you answer
   such a question yourself, and never answer it from the percentage.
+- A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
+  while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
+  the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
+  <meeting> --item Q3`, or the window. `rows` and `await meetings.open(id).items.rows()` list it like any question.
 - `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
 - `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
   asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
+- A line that a room person and a call person share comes as two guesses (`voices`, `segments` and
+  `evidence.voiceTurns.placement: "channels"` on its range), cut at the word where the recorder's own segments change
+  channel. Reject the range when the cut is wrong: the line is not cut again. `tools meetings models set cutLines off`,
+  or `await meetings.models.set({ key: "words.cutLines", value: "off" })`, turns the cuts off.
 
 ## Two modes
 
@@ -190,11 +198,17 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
      (below). To select meetings directly, pass their IDs in place of
      `--project <p>`. Backfill can recover a line before seats are set, using the line's mic share. Add `--dry-run`
      to see counts per meeting and person. The matching REPL call is `await meetings.backfillVoices({ meetings: [meeting], dryRun: true })`. Repeating the command counts existing samples separately.
+     For a meeting that was answered before ranges kept their voice, it first hears the recording (minutes, also with
+     a dry run), so that the other answers about a voice can refuse a wrong sample.
    - Hand enrolments and lines a person named by ear (assignments) teach only voice guesses, and only when the owner
      chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
      Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
      from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
      `voices --json` names the decision and item that taught each sample in `samples[].decision`.
+   - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
+     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
+     owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
+     never change it yourself. An agent's answer never teaches a whole voice.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
      as `Speaker 1 (2)`, so two people never share one label; `tools meetings join <a> <b> --json` and
      `await meetings.join({ meetings: [a, b] })` name the map in `parts[].relabeled`.

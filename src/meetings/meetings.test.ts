@@ -67,6 +67,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { applyCorrections } from "@genesiscz/utils/transcribe/apply";
 import { findReadAloud } from "@genesiscz/utils/transcribe/doc-match";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import { groupTurns } from "@genesiscz/utils/transcribe/render";
 import { sameName, speakerStats } from "@genesiscz/utils/transcribe/speakers";
@@ -3553,6 +3554,29 @@ describe("several voices", () => {
             '"dvanáct třináct čtrnáct patnáct šestnáct" (00:11 to 00:16, on your microphone)'
         );
         expect(split.items[0]).toMatchObject({ status: "rejected" });
+    });
+
+    test("the recorder's own words place the cut, and the share of the time only where they do not", () => {
+        const slow = "ano přesně takhle jsme to chtěli.";
+        const quick = "dobře tak já to potom pošlu všem kolegům do konce týdne";
+        const parts = (segments: EvidenceSegment[]) =>
+            splitQuestion(question(0, 16), "i1", {
+                transcript: [line("Alice Example", 0, `${slow} ${quick}`)],
+                now,
+                micShare,
+                segments,
+            }).map((part) => [part.fromSec, part.toSec, part.question.split('"')[1], part.evidence?.lineTurn]);
+
+        expect(
+            parts([
+                { channel: "system", startSec: 0, endSec: 10, text: slow },
+                { channel: "mic", startSec: 11, endSec: 16, text: quick },
+            ])
+        ).toEqual([
+            [0, 11, slow, { transcriptLine: 0, fromWord: 0, splitFrom: "i1" }],
+            [11, 16, quick, { transcriptLine: 0, fromWord: 6, splitFrom: "i1" }],
+        ]);
+        expect(parts([]).map(([, , words]) => words)).not.toContain(slow);
     });
 
     test("a question that decides no range is cut at the lines inside it", () => {

@@ -16,6 +16,7 @@ import { type GroupAnchor, groupAnchors, nameGroupsByAnswers } from "./engine/id
 import {
     type GroupCandidate,
     type GroupName,
+    type GroupVoice,
     groupBand,
     groupNaming,
     nameGroupLines,
@@ -119,8 +120,15 @@ interface NamingInputs {
     /** `group` naming: the lines heard as several voices, cut at their turns when every turn's group has a name. */
     turnLines?: readonly TurnLine[];
     /** Group naming: receives the sound's name of every voice group, before any line or label uses it. */
-    onGroupNames?: (names: readonly GroupName[]) => void;
+    onGroupNames?: OnGroupNames;
 }
+
+/**
+ * The sound's name of every voice group with an open line. `withoutAnswers` holds the name of every group, also of one
+ * whose lines are all decided, from the samples of other meetings alone: nothing a person decided in this meeting is
+ * in it, so it can contradict an answer.
+ */
+export type OnGroupNames = (names: readonly GroupName[], withoutAnswers?: readonly GroupName[]) => void;
 
 interface WindowPrint {
     lineKey?: string;
@@ -348,6 +356,63 @@ function closestPrint(profile: Profile, target: Target): number {
     return Math.min(1, closest);
 }
 
+/**
+ * The better of a group's names from the two passes: samples of its own seat and track first, then samples of any seat,
+ * which never name for sure.
+ */
+function strongerPass(name: GroupName, wide: GroupName): GroupName {
+    if (name.outcome === "named" || wide.outcome === "unknown" || !wide.person) {
+        return name.outcome === "named" ? name : wide;
+    }
+
+    // Samples of the voice's own side say the same person: that match is the stronger one, and it may be sure.
+    if (name.outcome === "guess" && name.person && !name.basis && sameName(name.person, wide.person)) {
+        return name;
+    }
+
+    return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
+}
+
+/** Names every voice group from the samples of other meetings alone. A name by elimination compares nothing. */
+function namesWithoutAnswers(options: {
+    groups: NamingInputs["groups"];
+    model: string;
+    stays: readonly Stay[];
+    profiles: ReadonlyMap<string, Profile>;
+}): GroupName[] {
+    const { model, stays, profiles } = options;
+    const channels = new Map<string, { sample: VoiceVector; voices: GroupVoice[] }>();
+    for (const [group, given] of options.groups ?? []) {
+        const vector = unit([...given.vector]);
+        if (!vector || !model || given.model !== model) {
+            continue;
+        }
+
+        const sample = { seat: given.seat, track: given.track, model, vector };
+        const key = [sample.seat, sample.track, vector.length].join("\0");
+        const channel = channels.get(key) ?? { sample, voices: [] };
+        channel.voices.push({ group, vector, seconds: given.seconds });
+        channels.set(key, channel);
+    }
+
+    return [...channels.values()].flatMap(({ sample, voices }) => {
+        const people = new Set(stays.filter((stay) => stay.seat === sample.seat).map((stay) => stay.person));
+        const pass = (anySeat: boolean) =>
+            nameGroups({
+                groups: voices,
+                candidates: [...people].map((person) => ({
+                    person,
+                    prints: profilesOf({ profiles, person, sample, anySeat }).flatMap((profile) => profile.external),
+                })),
+                cohort: [],
+            });
+        const anySeat = pass(true);
+        return pass(false)
+            .map((name, i) => strongerPass(name, anySeat[i]!))
+            .filter((name) => name.basis !== "elimination");
+    });
+}
+
 /** Pure seat- and time-scoped proposals. Every excluded name needs a human answer. */
 /**
  * Where a sample of this meeting sits, so it is never compared with its own line: a sample saved under the meeting's
@@ -463,6 +528,10 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
         ]);
     }
 
+    options.onGroupNames?.(
+        [],
+        namesWithoutAnswers({ groups: options.groups, model: prints.store.model, stays, profiles })
+    );
     const labels = new Map<number, LineLabel>();
     const groupNames = new Map<string, TurnName>();
     for (const { sample, groups, anchors } of channels.values()) {
@@ -519,17 +588,7 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                 return agrees ? { ...answered, confidence: Math.max(answered.confidence, name.confidence) } : answered;
             }
 
-            const wide = anySeat[i]!;
-            if (name.outcome === "named" || wide.outcome === "unknown" || !wide.person) {
-                return name.outcome === "named" ? name : wide;
-            }
-
-            // Samples of the voice's own side say the same person: that match is the stronger one, and it may be sure.
-            if (name.outcome === "guess" && name.person && !name.basis && sameName(name.person, wide.person)) {
-                return name;
-            }
-
-            return { ...wide, outcome: "guess", basis: wide.basis ?? "any-seat" };
+            return strongerPass(name, anySeat[i]!);
         });
         options.onGroupNames?.(
             names.map((name) =>

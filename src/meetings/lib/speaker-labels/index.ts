@@ -9,12 +9,11 @@ import { profiler } from "@genesiscz/utils/profile";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { type Presence, sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { AttributionMode } from "../engine/evidence/attribution";
-import type { GroupName } from "../engine/identity/GroupNaming";
 import type { LearningSupport } from "../engine/learning/profile-view";
 import type { OpenedMeeting } from "../opened-meeting";
 import { seatSupportsName } from "../speaker-eligibility";
 import { LineSpeakers } from "../speaker-evidence";
-import type { VoiceGroups, VoiceLine } from "../voice-names";
+import type { OnGroupNames, VoiceGroups, VoiceLine } from "../voice-names";
 import { ENERGY_CALL_LEANS } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabeler, SpeakerLabelerId } from "./types";
 import { SPEAKER_LABELER_IDS } from "./types";
@@ -425,7 +424,7 @@ export async function preparePreviewLabels(options: {
     /** Group naming: the second library tier, whose prints may support a guess only. */
     guessLibrary?: () => VoiceLibrarySnapshot;
     /** Group naming: receives the sound's name of every voice group. */
-    onGroupNames?: (names: readonly GroupName[]) => void;
+    onGroupNames?: OnGroupNames;
 }) {
     const { opened, settings, presence, signal, measuredEnergy } = options;
     type VoiceSettings = typeof settings.voice;

@@ -2,8 +2,10 @@ import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { isPersonActor, type MeetingItem, type MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { isObject } from "@genesiscz/utils/object";
+import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import type { Seat } from "../../sound";
 import { mergeMatcher } from "../../speaker-scores";
 import { lendsItsName } from "../identity/MainVoice";
 import type { Hearing } from "../input/RecordingObservations";
@@ -15,6 +17,21 @@ import type { Hearing } from "../input/RecordingObservations";
 export interface HeardVoice {
     readonly group: string;
     readonly earNamed?: string;
+}
+
+/** A line the sampler heard as one whole voice: the side and the span its clean window covers. */
+export interface HeardLine {
+    readonly seat: Seat;
+    readonly fromSec: number;
+    readonly toSec: number;
+}
+
+/** What the recording stage of a finish heard in one meeting, by transcript index. */
+export interface HeardMeeting {
+    /** Only the lines with a clean window: a line named by ear gives a sample from these alone. */
+    readonly cleanWindows: ReadonlyMap<number, HeardLine>;
+    /** The voice that speaks most of each heard line. */
+    readonly mains: ReadonlyMap<number, HeardVoice>;
 }
 
 /** A group id is a SHA-256. Its start tells the few voices of one meeting apart and keeps the record small. */
@@ -94,6 +111,24 @@ function storedVoice(item: MeetingItem): HeardVoice | undefined {
     return { group: stored.group, ...(typeof stored.earNamed === "string" ? { earNamed: stored.earNamed } : {}) };
 }
 
+export function heardMeetingOf(hearings: readonly Hearing[]): HeardMeeting {
+    return {
+        cleanWindows: new Map(
+            hearings.flatMap((row) =>
+                row.cleanWindow
+                    ? [[row.index, { seat: row.side, fromSec: row.fromSec, toSec: row.toSec }] as const]
+                    : []
+            )
+        ),
+        mains: new Map(
+            hearings.flatMap((row) => {
+                const voice = heardVoiceOf(row);
+                return voice ? [[row.index, voice] as const] : [];
+            })
+        ),
+    };
+}
+
 /** The person a person's decision gives a range, with the act that did it. */
 export function voteOf(item: MeetingItem): Vote | undefined {
     if (item.kind !== "speaker-range" || item.status !== "confirmed" || !item.speaker || item.voices) {
@@ -136,4 +171,53 @@ export function contradictingPerson(input: {
     }
 
     return undefined;
+}
+
+/** The transcript lines a decided range is about: its own line for one second, else the lines of its label inside. */
+function linesOfRange(item: Extract<MeetingItem, { kind: "speaker-range" }>, transcript: TranscriptLines): number[] {
+    if (item.fromSec !== item.toSec) {
+        return transcript
+            .startingBetween(item.fromSec, item.toSec)
+            .flatMap(({ entry, index }) => (entry.speaker === item.label ? [index] : []));
+    }
+
+    const line = item.evidence?.transcriptLine;
+    const found = transcript.resolve(
+        { atSec: item.fromSec, ...(typeof line === "number" ? { line } : {}) },
+        (entry) => entry.speaker === item.label
+    );
+    return found.kind === "found" ? [found.index] : [];
+}
+
+/**
+ * The rule of `contradictingPerson` for one line, with the voices that a run of the recording stage hears now. A range
+ * that was decided before ranges kept their voice (`evidence.heardVoice`) counts too, and no decided item changes.
+ */
+export function contradictedLines(input: {
+    items: readonly MeetingItem[];
+    transcript: TranscriptLines;
+    mains: HeardMeeting["mains"];
+    merges: readonly PeopleMerge[];
+}): (line: number, answer: Vote) => boolean {
+    const same = samePerson(input.merges);
+    const votes = new Map<string, Vote[]>();
+    for (const item of input.items) {
+        const vote = voteOf(item);
+        if (!vote || item.kind !== "speaker-range") {
+            continue;
+        }
+
+        for (const line of linesOfRange(item, input.transcript)) {
+            const group = input.mains.get(line)?.group;
+            if (group) {
+                votes.set(group, [...(votes.get(group) ?? []), vote]);
+            }
+        }
+    }
+
+    return (line, answer) => {
+        const voice = input.mains.get(line);
+        const owner = voice && (voice.earNamed ?? majority([...(votes.get(voice.group) ?? []), answer], same));
+        return !!owner && !same(owner, answer.person);
+    };
 }
