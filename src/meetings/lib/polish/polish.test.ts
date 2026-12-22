@@ -517,6 +517,18 @@ describe("buildPolished", () => {
         const settledBuild = await buildPolished({ file: settled, store, linked });
         expect(readFileSync(settledBuild.outPath, "utf8")).not.toContain("### Not by ear");
 
+        // A pipe or a line break in an authored cell stays inside its cell, also a pipe the author escaped.
+        const piped = join(folder, "Planning-piped.polished.ts");
+        const people = [{ person: "Alice Example", role: "host | owner", seat: "room\nleft", present: "a \\| b" }];
+        writeFileSync(
+            piped,
+            `import { defineMeetingsPolished } from ${SafeJSON.stringify(POLISHED_MODULE)};\nexport default defineMeetingsPolished(${SafeJSON.stringify({ ...config, participants: people })});\n`
+        );
+        const pipedBuild = await buildPolished({ file: piped, store, linked });
+        expect(readFileSync(pipedBuild.outPath, "utf8")).toContain(
+            "| Alice Example | host \\| owner | room left | a \\| b |"
+        );
+
         // The phrases follow the file's language; a language with no block in the config writes English and says so.
         for (const [language, expected, warns] of [
             ["en", "- b) something else", false],
