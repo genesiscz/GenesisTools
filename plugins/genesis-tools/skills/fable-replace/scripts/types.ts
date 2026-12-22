@@ -180,7 +180,7 @@ export interface VerifyControl {
     /** A file name; the runner writes it into the probe folder, refusing an existing file. */
     probeName: string;
     probeContent: string;
-    /** The verify output must contain it, or the control is "missed". */
+    /** The verify must exit non-zero and print it with the probe there, or the control is "missed". */
     expectInOutput: string;
 }
 

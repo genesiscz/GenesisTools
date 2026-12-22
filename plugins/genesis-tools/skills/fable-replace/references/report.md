@@ -53,9 +53,9 @@ report too: `ok: false`, `exitCode`, `error`.
   or changed. Untouched lines may keep it.
 - **`--verify-control ts`** beside `--verify "tsc-rs --noEmit -p tsconfig.json"` (on the MCP tool
   `verifyControl: "ts"` beside `verify`) puts a probe with one type error beside the first
-  written file. The report's `verify.control` says what happened: `caught` (the verify reported
-  the probe, so its pass or fail counts) or `missed` (it did not, so the real verify never ran and
-  the run ends `unknown`, exit 3). No `control` key means no control was asked, and the verify
+  written file. The report's `verify.control` says what happened: `caught` (the verify failed on
+  the probe and reported it, so its pass or fail on the real files counts) or `missed` (it ended with
+  exit 0, or did not report the probe, so the real verify never ran and the run ends `unknown`, exit 3). No `control` key means no control was asked, and the verify
   result stands. It is also absent when the probe run could not be measured; then `verify.status` is `unknown`.
 - **Backups** go to the session's scratch folder: `/tmp/cc/<project>/<session>/fable-replace/`
   in a Claude session, `/tmp/codex/…` in Codex. `tools rm` clears it with the session.

@@ -311,8 +311,8 @@ const removeProbe = (probePath: string): string | null => {
 
 /**
  * Prove that the verify command covers `probeDir` before its green is trusted: write a known-bad probe there, run
- * the command once, and look for `expectInOutput` in what it printed. The probe never replaces an existing file,
- * and a finally block removes it, so a timeout or a throw leaves nothing behind. A run with no exit status is
+ * the command once. "caught" needs a non-zero exit AND `expectInOutput` in what it printed. The probe never
+ * replaces an existing file, and a finally block removes it, so a timeout or a throw leaves nothing behind. A run with no exit status is
  * "unknown", because a control that cannot finish says nothing about the folder.
  */
 export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlRun => {
@@ -381,6 +381,13 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
     if (run.exitCode === null) {
         const reason = `the verify control run has no exit status (${verifyUnknownReason(run)})`;
         return { state: "unknown", exitCode: null, outputTail, reason };
+    }
+
+    // The verify passes on exit 0, so a command that ends 0 with the broken file there cannot fail on a bad file,
+    // whatever it printed about it.
+    if (run.exitCode === 0) {
+        const reason = `${CONTROL_MISSED_REASON} ${probePath} as a failure: it ended with exit 0 although a broken file was there, so its green proves nothing. A pipe or "|| true" that hides the exit code is the usual cause`;
+        return { state: "missed", exitCode: run.exitCode, outputTail, reason };
     }
 
     if (!run.output.includes(expectInOutput)) {
