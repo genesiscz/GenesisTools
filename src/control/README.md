@@ -1358,6 +1358,7 @@ tools control config unset focusStealGuard
 | `control.privateApps` | password managers | Apps whose windows go to no model outside this Mac. |
 | `control.memory` | `on` | Keep the steps of a goal and do it again without a model. `off` also deletes them. |
 | `control.status` | `top` | Where a drive shows its step and its Stop button: `top`, `bottom` or `off`. |
+| `control.statusStay` | `short` | How long that window stays: `short` is 1.5 s, and 4 s after a problem. `long` is 5 s and 15 s. |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |
 | `scope` | `auto` | listen: AX scope (`auto`, `window`, `chrome`). |

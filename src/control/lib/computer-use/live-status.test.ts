@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import type { ControlStatusStay } from "@genesiscz/utils/ai/evaluation/settings";
 import { createStatus, type StatusLine, statusScreen } from "./live-status";
 
-function screen() {
+function screen(stay: ControlStatusStay = "short") {
     const lines: StatusLine[] = [];
     const state = { opened: 0, closed: 0, stop: () => {} };
     const status = createStatus(async (stop) => {
         state.opened++;
         state.stop = stop;
         return {
+            stay,
             write: (line) => void lines.push(line),
             close: () => void state.closed++,
         };
@@ -33,6 +35,20 @@ describe("the status of a run", () => {
         expect(last()).toMatchObject({ title: "Thinking", mark: "busy" });
         run.end({ ok: true, text: "Three items" });
         expect(last()).toMatchObject({ title: "Three items", mark: "ok", lingerMs: expect.any(Number) });
+    });
+
+    test("the setting says how long the last line stays, and a problem stays longer", async () => {
+        const stays: Array<number | undefined> = [];
+        for (const stay of ["short", "long"] as const) {
+            for (const ok of [true, false]) {
+                const { status, last } = screen(stay);
+                const run = status.begin("tidy the list");
+                await opened();
+                run.end({ ok });
+                stays.push(last()?.lingerMs);
+            }
+        }
+        expect(stays).toEqual([1500, 4000, 5000, 15_000]);
     });
 
     test("a short run and a plan that is dropped show nothing", async () => {
