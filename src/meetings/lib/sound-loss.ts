@@ -37,6 +37,50 @@ function uncovered(from: number, to: number, excluded: Interval[]): Interval[] {
     return result;
 }
 
+/** The length that the intervals cover together: a moment in two of them counts once. */
+function unionLength(intervals: readonly Interval[]): number {
+    let length = 0;
+    let end = -Infinity;
+    for (const [from, to] of intervals.toSorted(([a], [b]) => a - b)) {
+        length += Math.max(0, to - Math.max(from, end));
+        end = Math.max(end, to);
+    }
+
+    return length;
+}
+
+/** Seconds of sound that the recorder lost, per source. A source that lost none is absent. */
+export type LostSound = Partial<Record<AudioSource, number>>;
+
+/**
+ * Adds up what `audio.jsonl` says was lost: the spans of each sound file and the ones no file owns. Spans of two files
+ * over the same moment count once. A muted or paused stretch is no loss, and the writer keeps it out of the spans.
+ */
+export function lostSound(folder: string): LostSound {
+    const index = join(folder, AUDIO_INDEX);
+    const lost: Record<AudioSource, Interval[]> = { mic: [], system: [] };
+    for (const line of existsSync(index) ? readFileSync(index, "utf8").split("\n") : []) {
+        const raw = parseJSON<unknown>(line);
+        const row = savedRow.safeParse(raw);
+        const loss = row.success ? undefined : missingMedia.safeParse(raw);
+        const [source, zero, spans] = row.success
+            ? [row.data.source, audioRowZeroMs(row.data), row.data.lostSpans ?? []]
+            : loss?.success
+              ? [loss.data.source, Date.parse(loss.data.at), loss.data.lostSpans]
+              : [undefined, 0, []];
+        if (source) {
+            lost[source].push(...spans.map(([from, to]): Interval => [zero + from, zero + to]));
+        }
+    }
+
+    return Object.fromEntries(
+        AUDIO_SOURCES.flatMap((source) => {
+            const seconds = Math.round(unionLength(lost[source]) / 100) / 10;
+            return seconds > 0 ? [[source, seconds]] : [];
+        })
+    );
+}
+
 /** Runs with the recorder claim held, after all writers have closed and crash fragments have been salvaged.
  * Native writers can finish out of order. Compare the union of file times, never the order of JSON lines.
  */

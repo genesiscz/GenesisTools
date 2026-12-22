@@ -212,7 +212,12 @@ export const MEETING_OUTPUTS = {
     },
     show: {
         command: toolCommand("meetings", "show") + " <meeting> --json",
-        schema: meetingRecordSchema.extend({ voice: voiceReadiness }),
+        schema: meetingRecordSchema.extend({
+            voice: voiceReadiness,
+            screenPauses: z.array(z.record(z.string(), z.unknown())).optional(),
+            /** Seconds of sound the recorder lost, per source that lost any. */
+            lostSound: z.object({ mic: z.number().optional(), system: z.number().optional() }).optional(),
+        }),
     },
 } satisfies Record<MeetingOutputName, MeetingOutput>;
 

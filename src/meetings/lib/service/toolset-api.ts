@@ -1058,6 +1058,14 @@ export const thresholds = defineMethod({
     effect: "reversible",
     doc: `Return thresholds, changes, counts and warnings. Pass a meeting and set (name to number) to save globally, or preview: true to compare without saving. CLI: ${toolCommand("meetings", "thresholds")} [meeting] [--set name=value] [--preview] --json.`,
 });
+export const show = defineMethod({
+    name: "show",
+    params: seatsRpc.params.pick({ meeting: true }),
+    result: z.unknown(),
+    resultName: "ShowOutput",
+    effect: "read",
+    doc: `Return what ${toolCommand("meetings", "show")} <meeting> --json prints: the whole record with voice (readiness), screenPauses and lostSound (seconds of recorder sound lost per source, { mic?, system? }; absent when none was lost).`,
+});
 export const voiceReadiness = defineMethod({
     name: "voiceReadiness",
     params: seatsRpc.params.pick({ meeting: true }),
@@ -1334,6 +1342,7 @@ export const meetingsToolsetApi = defineApi({
         cancelVoiceJob,
         seats,
         thresholds,
+        show,
         voiceReadiness,
         voices,
         lineEligibility,

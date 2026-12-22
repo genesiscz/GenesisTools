@@ -1,5 +1,14 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { speakerEmbeddingOf } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
@@ -9,7 +18,7 @@ import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import * as audioSession from "@genesiscz/utils/screen-recorder/audio-session";
 import type { AudioSource } from "@genesiscz/utils/screen-recorder/control";
@@ -30,6 +39,7 @@ import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
+import { showText } from "./show-text";
 import * as soundModule from "./sound";
 import {
     type AudioRow,
@@ -383,6 +393,34 @@ test("duplicate mute events keep the first boundary until unmuted", () => {
         ],
     });
     expect(readAudioRows(folder).map((row) => row.lostSpans ?? [])).toEqual([[], [[1000, 3000]], []]);
+    expect(soundLoss.lostSound(folder)).toEqual({ mic: 2 });
+    expect(soundLoss.lostSound(join(folder, "no-recorder-sound"))).toEqual({});
+
+    // The same stretch of a second file counts once; a loss that no file owns counts too.
+    const at = (offset: number) => new Date(zero + offset).toISOString();
+    soundModule.appendAudioRow(folder, {
+        file: "audio/again.m4a",
+        source: "mic",
+        at: at(4000),
+        durationMs: 0,
+        mutedSpans: [],
+        lostSpans: [[1000, 2500]],
+    });
+    const row = { event: "sound-loss", source: "system", at: at(0), lostSpans: [[0, 1500]] };
+    appendFileSync(join(folder, "audio.jsonl"), `${SafeJSON.stringify(row)}\nnot a row\n`);
+    const lost = soundLoss.lostSound(folder);
+    expect(lost.system).toBe(1.5);
+    const record = meetingRecordSchema.parse({
+        id: "m",
+        title: "Planning",
+        start: at(0),
+        createdAt: at(0),
+        createdBy: "new",
+    });
+    expect(showText(record, { lostSound: lost })).toContain(
+        `- recorder sound lost: microphone ${lost.mic} s, computer sound 1.5 s`
+    );
+    expect(showText(record)).not.toContain("sound lost");
 });
 
 test("a failed or cancelled salvage leaves its track in the piece folder for the next pass", async () => {

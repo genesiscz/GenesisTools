@@ -100,6 +100,7 @@ import {
     screen,
     screenTimelineMethod,
     set,
+    type show,
     speakers,
     suggest,
     type thresholds,
@@ -111,6 +112,7 @@ import {
     type voices,
 } from "@app/meetings/lib/service/toolset-api";
 import { locateMeeting } from "@app/meetings/lib/shared";
+import { showJson } from "@app/meetings/lib/show-json";
 import { applyLocalSourceAudio, planLocalSourceAudio } from "@app/meetings/lib/source-audio-backfill";
 import { localMeetingTranscript } from "@app/meetings/lib/sources";
 import { isSuggestRule, SUGGEST_RULES } from "@app/meetings/lib/suggest";
@@ -235,6 +237,10 @@ export class MeetingsToolset extends ReplToolset {
                 seats: serviceCall("meeting.seats.suggest"),
                 thresholds: async (params: z.input<typeof thresholds.params> = {}) =>
                     withMeetingsClient((client) => readOrSetThresholds({ client, ...params })),
+                show: async ({ meeting }: z.input<typeof show.params>) =>
+                    withMeetingsClient(async (client) =>
+                        showJson(await client.call("meeting.show", { ref: meeting }), store)
+                    ),
                 voiceReadiness: async ({ meeting }: z.input<typeof voiceReadiness.params>) =>
                     withMeetingsClient(async (client) =>
                         readVoiceReadiness(await client.call("meeting.show", { ref: meeting }))

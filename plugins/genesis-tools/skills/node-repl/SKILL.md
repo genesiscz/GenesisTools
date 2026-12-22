@@ -25,6 +25,7 @@ in a fresh process). Bindings survive between `js` calls of the MCP server, neve
 | `meetings.join({ meetings: [a, b], dryRun })` | `tools meetings join <a> <b> --json` (`--dry-run`) |
 | `meetings.joinRepair({ meeting, dryRun })` (a meeting joined before 2026-11-25, or before the join kept its transcript) | `tools meetings join <meeting> --repair --json` (`--dry-run`) |
 | `meetings.thresholds({ meeting, set: { "term.applyAbove": 0.8 }, preview: true })` | `tools meetings thresholds <meeting> --set term.applyAbove=0.8 --preview --json` |
+| `meetings.show({ meeting })` | `tools meetings show <meeting> --json` |
 | `meetings.voiceReadiness({ meeting })` | The `voice` field of `tools meetings show <meeting> --json` |
 | `meetings.voices({ scope: "project", project })` | `tools meetings voices --project <p> --json` |
 
