@@ -98,6 +98,7 @@ describe("step language", () => {
         ]);
         expect(read('type "a click \\"b\\"" in "Note" done')).toEqual(['type "a click \\"b\\"" in "Note"', "done"]);
         expect(read("point 10 20point 30 40")).toEqual(["point 10 20", "point 30 40"]);
+        expect(read("lookpoint 10 20")).toEqual(["look", "point 10 20"]);
         // The model began its reply again.
         expect(read('click "Open report"click "Open report"')).toEqual(['click "Open report"']);
         expect(read('click "+"\nclick "+"')).toEqual(['click "+"', 'click "+"']);
