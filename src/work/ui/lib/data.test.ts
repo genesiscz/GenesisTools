@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
+import { enterRow } from "@app/work/ui/components/pickers/data";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
 import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -545,5 +546,17 @@ describe("notice levels on the settings page (w_5lsrxr8m)", () => {
         expect(stored()).toStrictEqual(before);
         // A write that changed nothing has no undo.
         expect(notifyRestoreParams(params, { changed: [], file: configPath })).toBeUndefined();
+    });
+});
+
+describe("the person picker's Enter", () => {
+    test("a name typed in full wins over a longer name listed first", () => {
+        const rows = [
+            { value: "Anna", face: { text: "Anna" } },
+            { value: "Ann", face: { text: "Ann" } },
+        ];
+
+        expect(enterRow(rows, "ann").row?.value).toBe("Ann");
+        expect(enterRow(rows, "an").row?.value).toBe("Anna");
     });
 });

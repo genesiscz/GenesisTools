@@ -144,9 +144,34 @@ function settleDepths(rows: PastedRow[]): PastedRow[] {
 
 /** One CSV line into its cells: commas (or the separator), double quotes around a cell, "" inside one. */
 export function csvCells(line: string, separator: string): string[] {
+    return scanCsv(line, separator).cells;
+}
+
+/** The records of a CSV: a quoted cell can hold line breaks, so a record goes on until its quotes close. */
+function csvRecords(lines: readonly string[], separator: string): { text: string; line: number; open: boolean }[] {
+    const records: { text: string; line: number; open: boolean }[] = [];
+
+    for (const [index, line] of lines.entries()) {
+        const last = records.at(-1);
+
+        if (last?.open) {
+            last.text = `${last.text}\n${line}`;
+            // Only the new line is read, inside the open quote: an unclosed one would else read the whole paste per line.
+            last.open = scanCsv(line, separator, true).open;
+            continue;
+        }
+
+        records.push({ text: line, line: index + 1, open: scanCsv(line, separator).open });
+    }
+
+    return records;
+}
+
+/** `inQuote` starts inside a quoted cell, for a line that goes on with one; `open` says that the text ends in one. */
+function scanCsv(line: string, separator: string, inQuote = false): { cells: string[]; open: boolean } {
     const cells: string[] = [];
     let cell = "";
-    let quoted = false;
+    let quoted = inQuote;
 
     for (let at = 0; at < line.length; at++) {
         const char = line[at];
@@ -172,7 +197,7 @@ export function csvCells(line: string, separator: string): string[] {
     }
 
     cells.push(cell.trim());
-    return cells;
+    return { cells, open: quoted };
 }
 
 const SEPARATORS = [",", "\t", ";"] as const;
@@ -209,9 +234,16 @@ function parseCsv(lines: readonly string[], separator: string, today: Date): Pas
 
     const rows: PastedRow[] = [];
 
-    for (const [index, line] of lines.slice(1).entries()) {
+    for (const record of csvRecords(lines.slice(1), separator)) {
+        const line = record.text;
+        const index = record.line - 1;
+
         if (line.trim() === "") {
             continue;
+        }
+
+        if (record.open) {
+            problems.push({ line: index + 2, message: "A quote is not closed, so the lines after it are one cell." });
         }
 
         const cells = csvCells(line, separator);

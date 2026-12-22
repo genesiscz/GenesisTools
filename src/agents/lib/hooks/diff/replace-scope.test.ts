@@ -16,7 +16,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { DEFAULT_HOOKS_CONFIG } from "../config";
 import { type HookPayload, replaceToolScope } from "../payload";
-import { capturePre, captureStart } from "./capture";
+import { capturePre, captureStart, preStatus } from "./capture";
 import { type CapturedEdit, runDiffPost } from "./run";
 
 /**
@@ -491,6 +491,24 @@ describe("a narrow capture in process", () => {
         });
 
         expect([decision.files, logged]).toEqual([[], []]);
+    });
+
+    test("neither pre hook prepares a status mode for a narrow call", async () => {
+        const { payload } = begin("no-status");
+        const prepared: string[] = [];
+        const prepare = async (options: { phase: string }) => {
+            prepared.push(options.phase);
+            return { read: () => ({ branch: null, entries: [] }) };
+        };
+
+        const deps = { prepare: prepare as never, eligible: () => true };
+
+        await preStatus(payload, diff, captureStart(payload, diff), deps);
+        expect(prepared).toEqual([]);
+
+        const whole = captureStart(payload, { ...diff, watchNamedPaths: false });
+        await preStatus(payload, diff, whole, deps);
+        expect(prepared).toEqual(["pre"]);
     });
 
     test("with the named-path pass off, the call keeps the whole snapshot", () => {

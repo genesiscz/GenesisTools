@@ -163,6 +163,8 @@ export function createViewsStore(options: {
                     },
                     (error: unknown) => {
                         console.debug("[work] the saved views could not be read from the server", error);
+                        // Read again with the next change: one failed start must not keep every edit in this browser.
+                        started = undefined;
                     }
                 )
                 .finally(() => {
@@ -174,9 +176,13 @@ export function createViewsStore(options: {
             const early = !ready;
             set(change(state.views));
             writes = writes
-                .then(() => store.start())
                 .then(() => {
-                    if (early) {
+                    const unread = state.source !== "server";
+                    return store.start().then(() => unread);
+                })
+                .then((unread) => {
+                    // What the server held replaced the list just now, so this change goes on top of it again.
+                    if (early || (unread && state.source === "server")) {
                         set(change(state.views));
                     }
 

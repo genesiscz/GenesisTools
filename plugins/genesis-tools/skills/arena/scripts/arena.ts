@@ -552,12 +552,6 @@ function isPrompt(row: Row): boolean {
     );
 }
 
-/**
- * One call per API response: a response split over several transcript rows shares one message id, and the
- * output count grows while it streams, so the usage of the last row of an id wins. The time stays the first
- * row's: that is when the request started, and when the prompt-cache window starts. `mainOnly` skips sidechain rows;
- * `from` and `to` (ms) keep the prompts and the whole calls that started inside a time window.
- */
 /** The lines of a file, read 1 MB at a time: a transcript of hundreds of MB is never one string in memory. */
 function* linesOf(file: string): Generator<string> {
     const fd = openSync(file, "r");
@@ -590,6 +584,12 @@ function* linesOf(file: string): Generator<string> {
     }
 }
 
+/**
+ * One call per API response: a response split over several transcript rows shares one message id, and the
+ * output count grows while it streams, so the usage of the last row of an id wins. The time stays the first
+ * row's: that is when the request started, and when the prompt-cache window starts. `mainOnly` skips sidechain rows;
+ * `from` and `to` (ms) keep the prompts and the whole calls that started inside a time window.
+ */
 export function readTranscript(
     file: string,
     opts: { mainOnly?: boolean; from?: number; to?: number } = {}
@@ -1288,6 +1288,11 @@ export function codeBlocks(text: string): CodeBlock[] {
         }
 
         if (/^\s*\/\/\s*@arena-end\s*$/.test(line) && open) {
+            // An empty block has no line range a caller could copy.
+            if (i < open.start) {
+                fail(`block "${open.name}" (line ${open.start - 1}) is empty`, 1);
+            }
+
             const body = lines.slice(open.start - 1, i).join("\n");
             const sha256 = new Bun.CryptoHasher("sha256").update(body).digest("hex");
             blocks.push({ name: open.name, target: open.target, start: open.start, end: i, sha256 });
@@ -1769,7 +1774,7 @@ export function seatUsage(
     usage.modelMismatch = Boolean(
         declaredModel &&
             usage.models.length > 0 &&
-            !usage.models.some((m) => m.toLowerCase().includes(declaredModel.toLowerCase()))
+            usage.models.some((m) => !m.toLowerCase().includes(declaredModel.toLowerCase()))
     );
 
     for (const start of starts.filter((s) => s.event === "resume")) {
@@ -2048,7 +2053,7 @@ if (import.meta.main) {
         blocks: cmdBlocks,
         usage: cmdUsage,
     };
-    const run = commands[command];
+    const run = Object.hasOwn(commands, command) ? commands[command] : undefined;
 
     if (!run) {
         fail(USAGE);

@@ -110,7 +110,7 @@ export class HeurekaClient {
         }
 
         return this.requests.get({
-            key: `resolve ${input.trim().toLowerCase()}`,
+            key: `resolve v${SEARCH_PARSER_VERSION} ${input.trim().toLowerCase()}`,
             maxAgeSeconds: HEUREKA_CACHE_SECONDS.resolve,
             derived: true,
             fetch: async () => {

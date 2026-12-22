@@ -3,6 +3,7 @@
  * repository's `genesis-tools.config.json`. A shape on disk changes only through a migration of this file.
  */
 import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-links";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
@@ -210,6 +211,11 @@ export function migrateWorkConfig(
     }
 
     let doc: Record<string, unknown> = object.data;
+    // Only a missing version means the first shape: "3" must not be migrated, and rewritten, as version 1.
+    if (doc.version !== undefined && (typeof doc.version !== "number" || !Number.isInteger(doc.version))) {
+        return { ok: false, problem: `"version" is not a whole number: ${SafeJSON.stringify(doc.version)}` };
+    }
+
     let version = typeof doc.version === "number" ? doc.version : 1;
     const migrated: string[] = [];
 

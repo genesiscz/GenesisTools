@@ -176,8 +176,15 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
         clauses.push("c.seq > ?");
         params.push(query.since);
     } else if (typeof query.since === "string") {
+        // The journal's stamps are UTC ISO text, so a time with another offset has to be rewritten to compare.
+        const at = Date.parse(query.since);
+
+        if (Number.isNaN(at)) {
+            throw new Error(`since "${query.since}" is neither a sequence number nor a time`);
+        }
+
         clauses.push("c.ts >= ?");
-        params.push(query.since);
+        params.push(new Date(at).toISOString());
     }
 
     if (query.before !== undefined) {

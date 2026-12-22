@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { attachmentFilePath } from "./attachments";
@@ -401,6 +401,12 @@ describe("the work store writes first (P6)", () => {
             expect(queued().n).toBeGreaterThan(0);
             flushHandoffCopies(db);
             expect(queued().n).toBe(0);
+            // The queue is empty because the events reached the log, not because they were dropped.
+            const logged = readdirSync(handoffLogDir(env.base), { recursive: true, withFileTypes: true })
+                .filter((entry) => entry.isFile())
+                .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
+                .join("");
+            expect(logged).toContain(id);
         } finally {
             db.close();
         }

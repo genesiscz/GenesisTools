@@ -568,7 +568,8 @@ for (const record of store.list()) {
                 record,
                 extras,
                 pass: args.pass,
-                rows: args.rows,
+                // --labels adds to the rows, so it asks for them.
+                rows: args.rows || args.labels,
                 labels: args.labels,
                 asIs: args["as-is"],
             })

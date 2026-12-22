@@ -76,6 +76,8 @@ export const leadRows = atom({ plugin: "genesis-tools-mods", key: "leadRows" }, 
 const sent = new Map<string, { id: string; description: string; code: string }>();
 /** Every script seen this session (the newest MAX_SCRIPTS), the truth the state members mirror. */
 const scripts = new Map<string, ScriptFacts>();
+/** Per script, the call noted last: past `MAX_CALLS` the last kept row is not the call before this one. */
+const lastCalls = new Map<string, ScriptCall>();
 /** Per script, how often each tool and input ran. */
 const seen = new Map<string, Map<string, { count: number; label: string }>>();
 /** Per loop, the failed one-line probes, whether the loop had its hint, and whether one is being handed to it. */
@@ -115,6 +117,7 @@ export function forgetScripts(): void {
     sent.clear();
     scripts.clear();
     seen.clear();
+    lastCalls.clear();
     probes.clear();
     writes.clear();
     leads.clear();
@@ -470,7 +473,7 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
 
     const path = typeof args.file_path === "string" ? args.file_path : undefined;
     const probe = isProbe(e.tool, args);
-    const previous = facts.calls.at(-1);
+    const previous = lastCalls.get(script.id) ?? facts.calls.at(-1);
     // `edit(path, [...])` sends one Edit per change: the run of edits of one file is one row, the first one. A first
     // edit that failed has no patch to draw the run with, so the next edit starts no run on it and draws its own row.
     const head =
@@ -525,6 +528,7 @@ export function noteScriptCall(ctx: NoteContext, e: ToolCallInput): ScriptCall |
 
     facts.total += 1;
     facts.byTool[e.tool] = (facts.byTool[e.tool] ?? 0) + 1;
+    lastCalls.set(script.id, call);
 
     if (facts.calls.length < MAX_CALLS) {
         facts.calls.push(call);
@@ -846,6 +850,7 @@ function remember(facts: ScriptFacts): void {
 
             scripts.delete(oldest);
             seen.delete(oldest);
+            lastCalls.delete(oldest);
 
             // Its calls leave the indexes too, which would otherwise grow with every call ever made. A row of such a
             // call finds its script in session state (`planRow`).

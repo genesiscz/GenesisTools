@@ -67,7 +67,7 @@ unique in the file still means that place when an op above it writes a copy of t
   last batch of a change. A failure is exit 3 and the files stay.
 - **`"none"`:** exactly your bytes.
 - `verify: "<command>"` runs any other command after the write. `verifyControl: "ts"` first proves that the command
-  reports a planted type error, so a green check that reads nothing is not trusted.
+  fails on a planted type error and reports it, so a green check that reads nothing is not trusted.
 
 ## Read the answer
 
@@ -75,7 +75,8 @@ unique in the file still means that place when an op above it writes a copy of t
 - `warnings`: read each one. A name nobody declares, a leftover (`test.only`, a conflict marker), an edit that changed
   nothing.
 - `types` and `tests`: a string that starts with `unknown:` is no verdict. Run the check yourself then.
-- **Failure** (`ok: false`): `exitCode` 1 is `missed`, nothing was written, and each line names what to re-read; 2 is
+- **Failure** (`ok: false`): `exitCode` 1 is `missed`, nothing was written (with `partial`, the files in `written`
+  were), and each line names what to re-read; 2 is
   refused before the run; 3 is written, but a check failed. After 3 send a small fix or `undo`. Never send the same
   edits again.
 - `report: "full"` answers every op with its lines and hashes (`references/report.md`).

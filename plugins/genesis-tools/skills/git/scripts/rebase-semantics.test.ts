@@ -723,7 +723,10 @@ describe.concurrent("4 tiers, the ledger, gates and exit codes", () => {
         });
         const before = await doc(fx.repo, verifyArgs(fx));
         const file = await log(fx.repo);
-        await run(fx.repo, ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file]);
+        const ack = ["ack", "gate:typecheck", "--exit", "0", "--tree", before.tree, "--log", file];
+        expect((await run(fx.repo, ack)).exitCode).toBe(0);
+        // The receipt closes the gate for its own command; without this the last line would pass with no receipt.
+        expect((await doc(fx.repo, verifyArgs(fx))).verdict).not.toBe("REVIEW");
         updateLedger(join(fx.repo.dir, ".git", "gt-semantics", fx.B), (ledger) => {
             for (const gate of ledger.gates) {
                 gate.cmd = "another command";
@@ -1384,6 +1387,44 @@ describe.concurrent("verify reads the site of a base-side row from R", () => {
 
         expect(rows.map((f) => `${f.tier} ${f.kind} ${f.path}`)).toEqual(["1 module-gone app/use.ts"]);
         expect(rows[0]!.sites.map((s) => s.line)).toEqual([2]);
+    });
+
+    test("a file R renamed is judged at its new path, and a file R deleted settles its row", async () => {
+        const kept = 'import { x } from "../lib/old";\nexport const y = x;\n';
+        const ported = 'import { x } from "../lib/new";\nexport const y = x;\n';
+        const verify = async (r: Record<string, string | null>) => {
+            const fx = await build({ ...gone, r });
+            const d = await doc(fx.repo, verifyArgs(fx));
+
+            return d.findings
+                .filter((f) => f.class === "RELIED_ON")
+                .map((f) => `${f.tier} ${f.path} ${f.sites.map((s) => `${s.path}:${s.line}`).join(",")}`);
+        };
+
+        expect(await verify({ "app/use.ts": null, "app/moved.ts": kept })).toEqual(["1 app/use.ts app/moved.ts:1"]);
+        // One folder deeper the old specifier names nothing: still broken.
+        expect(await verify({ "app/use.ts": null, "app/in/use.ts": kept })).toEqual(["1 app/use.ts app/in/use.ts:1"]);
+        expect(await verify({ "app/use.ts": null, "app/moved.ts": ported })).toEqual([
+            expect.stringMatching(/^3 app\/use\.ts /),
+        ]);
+        expect(await verify({ "app/use.ts": null })).toEqual([expect.stringMatching(/^3 app\/use\.ts /)]);
+    });
+
+    test("RELIED_ON name of a file R renamed stays tier 1 at its new path", async () => {
+        const lib = "export function load(): number {\n    return 1;\n}\nexport const stay = 2;\n";
+        const use = 'import { load, stay } from "../lib/actions";\nexport const z = load() + stay;\n';
+        const fx = await build({
+            o: { "lib/actions.ts": lib },
+            t: { "lib/actions.ts": "export const stay = 2;\n" },
+            b: { "app/x.ts": use },
+            r: { "app/x.ts": null, "app/moved.ts": use },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON" && f.kind === "name");
+
+        expect(rows.map((f) => `${f.tier} ${f.sites.map((s) => `${s.path}:${s.line}`).join(",")}`)).toEqual([
+            "1 app/moved.ts:1,app/moved.ts:2",
+        ]);
     });
 
     test("RELIED_ON name: a use R ported is tier 3; a use R kept stays tier 1 at R's line", async () => {

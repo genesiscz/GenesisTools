@@ -131,4 +131,7 @@ test("proxy snippets forward the chosen origin to the configured listener", () =
     expect(proxySnippet({ proxy: "caddy", server })).toContain(
         "share.example.com {\n    reverse_proxy http://127.0.0.1:3944"
     );
+    const custom = (publicOrigin: string) => proxySnippet({ proxy: "caddy", server: { ...server, publicOrigin } });
+    expect(custom("https://share.example.com:8443")).toStartWith("share.example.com:8443 {");
+    expect(custom("http://share.example.com")).toStartWith("http://share.example.com {");
 });

@@ -85,7 +85,7 @@ code mode (a REPL or a tool call reads the answer as data):
        --diff <level>    none: each file's header line; stat: the header with +N -M; full: the diff too. Unset:
                          full on a dry run, none on a real run; --quiet alone: stat; bare --diff: full on a real run.
        --verify-control ts   before --verify, plant a probe with one type error beside the first written file;
-                         a verify that does not report it ends unknown (exit 3) instead of a green pass.
+                         a verify that ends 0 with it, or does not report it, ends unknown (exit 3).
        --report short    with --json: where each file changed, what was added, warnings and the undo id, not the
                          full report (default full).
        --check <level>   fast (default): before the write, add and drop import lines the change needs, format the files
@@ -100,7 +100,8 @@ housekeeping (below the fold on purpose):
        bun cli.ts --stats [days]         # counts per outcome, tokens written and read back, tokens wasted on failed runs
        bun cli.ts --prune                # remove this session's backup dirs older than 12 h (every sweep does this too)
        bun cli.ts --prune --all-sessions # the same gate over every session's folder and the old <tmp>/fable-replace-* layout
-       Backups go to /tmp/cc/<project>/<session>/fable-replace in a Claude or Codex session, else to
+       Backups go to /tmp/cc/<project>/<session>/fable-replace in a Claude session (/tmp/codex/... in Codex,
+       /tmp/grok/... in Grok), else to
        <tmp>/fable-replace/<session>. FABLE_REPLACE_SCRATCH_ROOT replaces the root; FABLE_REPLACE_SESSION and
        FABLE_REPLACE_HARNESS (claude|codex|grok) name the session.
        Every real run (never --dry), rollback and prune is journaled to ~/.genesis-tools/fable-replace/journal.jsonl
@@ -221,7 +222,7 @@ for (let index = 0; index < argv.length; index += 1) {
     } else if (
         OPTIONAL_VALUE_FLAGS.includes(arg) &&
         argv[index + 1] !== undefined &&
-        !argv[index + 1].startsWith("--")
+        !argv[index + 1].startsWith("-")
     ) {
         index += 1;
     }
@@ -274,7 +275,8 @@ for (let i = 0; i < argv.length; i += 1) {
         }
     } else if (OPTIONAL_VALUE_FLAGS.includes(arg)) {
         flags.add(arg);
-        if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("--")) {
+        // A "-h" after an optional-value flag asks for help; it is not the value.
+        if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("-")) {
             values.set(arg, argv[i + 1]);
             i += 1;
         }
@@ -728,8 +730,9 @@ const withRetry = (
             file = path.join(scratchDir("retry", { cwd: input.runCwd }), SAVED_INPUT[input.door]);
             fs.writeFileSync(file, input.bytes);
         } catch (err) {
-            console.error(`could not save the input for the next call: ${errorText(err)}`);
-            return report;
+            const warning = `could not save the input for the next call: ${errorText(err)}`;
+            console.error(warning);
+            return { ...report, warnings: [...(report.warnings ?? []), warning] };
         }
     }
 
@@ -923,7 +926,10 @@ const runDoor = async (): Promise<void> => {
                     try {
                         fs.writeFileSync(path.join(backupDir, SAVED_INPUT[door]), text);
                     } catch (err) {
-                        console.error(`could not save the input beside the backup: ${String(err)}`);
+                        // --json prints no console line, so the report has to carry it.
+                        const warning = `could not save the input beside the backup: ${String(err)}`;
+                        specWarnings.push(warning);
+                        console.error(warning);
                     }
                 }
 

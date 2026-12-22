@@ -323,8 +323,15 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
    and names the stretch. Play the whole stretch with `tools meetings play <meeting> --at <from> --to <to>`. Listen reuses a
    person's answer when it covers every line, including answers on the source meeting of a copy. It asks about
    conflicting answers, partial coverage and lines the user has yet to decide. Use `--ask-known` to hear known
-   questions again. Spot-check results report the reused and newly asked answers separately. To relay an answer the
-   user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"`. A relayed answer (`listen --answer`, or
+   questions again. Spot-check results report the reused and newly asked answers separately. While the round runs, run
+   `tools meetings listen <meeting> --subscribe-answers` under your Monitor tool (or as a background command): it prints each answer as one JSON line the moment it is given and exits when the round ends,
+   so you act on each answer while the user is still listening. Do not poll the record. When the user reviews in the
+   Meetings window, add `--with-comments --follow`: the comments the user sends from a transcript selection arrive on
+   the same stream (`"type": "comment"`, with the text, the selected words and the transcript `target`; answer lines
+   then carry `"type": "answer"`), and the window names you as the listener while the command runs. Read each comment
+   after acknowledging it with `tools meetings comments read <meeting> <id>`. If the user withdrew it first, skip it.
+   `tools meetings rows <meeting> --json` shows the questions as the window does.
+   To relay an answer the user gives in chat: `tools meetings listen <meeting> --item Q12 --answer "<text>"`. A relayed answer (`listen --answer`, or
    `items confirm|reject --relayed`) is saved as your answer, opens a window that asks the user whether the answer is
    theirs, and prints a FOR AGENTS STOP block. After the user answers that window, run `tools meetings listen <meeting>
    --confirm-relayed <items...>` (REPL: `meetings.confirmRelayed({ meeting, items })`); several of your answers go into
@@ -343,14 +350,7 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
    (REPL: `meetings.voices.add({ meeting, fromSec, toSec, person, confirmed: true })`). From an agent it saves nothing
    yet: it opens a confirmation window for the user, with a Play clip button, and prints a `==== FOR AGENTS: STOP ====`
    block. Stop, ask the user to answer that window, and run the same command again after the user confirms. After
-   Not now, do not ask again for that stretch. At the same time run `tools meetings listen <meeting> --subscribe-answers` under your Monitor tool (or as a
-   background command): it prints each answer as one JSON line the moment it is given and exits when the round ends,
-   so you act on each answer while the user is still listening. Do not poll the record. When the user reviews in the
-   Meetings window, add `--with-comments --follow`: the comments the user sends from a transcript selection arrive on
-   the same stream (`"type": "comment"`, with the text, the selected words and the transcript `target`; answer lines
-   then carry `"type": "answer"`), and the window names you as the listener while the command runs. Read each comment
-   after acknowledging it with `tools meetings comments read <meeting> <id>`. If the user withdrew it first, skip it.
-   `tools meetings rows <meeting> --json` shows the questions as the window does.
+   Not now, do not ask again for that stretch.
 5. **The agent finishes.** Take the answers from the subscription (or `tools meetings items <meeting> --kind
    question`) and carry each one to the other lines with the same evidence. Ask what is still open in rounds (the `grilling` style): numbered questions
    with concrete quotes and timestamps, one recommendation each. Every question about a line the user can hear, in chat or

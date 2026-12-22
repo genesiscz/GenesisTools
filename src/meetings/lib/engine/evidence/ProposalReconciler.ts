@@ -61,7 +61,13 @@ export function statedNames(items: readonly MeetingItem[]) {
             item.speaker &&
             rangeStrength(item) >= RangeStrength.Stated
         ) {
-            byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item]);
+            const bucket = byLabel.get(item.label);
+
+            if (bucket) {
+                bucket.push(item);
+            } else {
+                byLabel.set(item.label, [item]);
+            }
         }
     }
 

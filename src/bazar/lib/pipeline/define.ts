@@ -21,6 +21,8 @@ export interface Coverage {
 export interface StepOutput<Out> {
     data: Out;
     coverage?: Partial<Coverage>;
+    /** Source ids of refused rows that could still be read: present on the page, so never absent. Not stored. */
+    refusedIds?: string[];
 }
 
 export interface HttpGetRequest {
@@ -164,7 +166,11 @@ function makeChain<In, Out>(kinds: readonly string[], run: StepRun<In, Out>): Ch
                 const first = await run(input, ctx);
                 const second = await step.run(first.data, ctx);
                 const base = mergeCoverage(emptyCoverage(), first.coverage, rowCount(first.data));
-                return { data: second.data, coverage: mergeCoverage(base, second.coverage, rowCount(second.data)) };
+                return {
+                    data: second.data,
+                    coverage: mergeCoverage(base, second.coverage, rowCount(second.data)),
+                    refusedIds: [...(first.refusedIds ?? []), ...(second.refusedIds ?? [])],
+                };
             });
         },
         normalize<Row>(this: Chain<In, readonly Row[]>, fn: Normalizer<Row>): ListChain<In> {
@@ -191,7 +197,11 @@ function makeChain<In, Out>(kinds: readonly string[], run: StepRun<In, Out>): Ch
 
                     const base = mergeCoverage(emptyCoverage(), result.coverage, result.data.length);
                     const extra: Partial<Coverage> = blocking ? { skipped, complete: false } : { skipped };
-                    return { data: listings, coverage: mergeCoverage(base, extra, listings.length) };
+                    return {
+                        data: listings,
+                        coverage: mergeCoverage(base, extra, listings.length),
+                        refusedIds: result.refusedIds,
+                    };
                 },
             };
         },

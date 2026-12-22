@@ -60,8 +60,14 @@ async function configuredArms(config: DiffStatusConfig): Promise<Array<{ arm: St
 async function driverState(id: WatchDriverId): Promise<{ driver: WatchDriverId; ok: boolean; detail: string }> {
     try {
         const driver = await WATCH_DRIVERS[id].load();
-        const available = await driver.available();
-        await driver.dispose();
+        let available: Awaited<ReturnType<typeof driver.available>>;
+
+        try {
+            available = await driver.available();
+        } finally {
+            await driver.dispose();
+        }
+
         return available.ok
             ? { driver: id, ok: true, detail: available.version }
             : { driver: id, ok: false, detail: available.reason };

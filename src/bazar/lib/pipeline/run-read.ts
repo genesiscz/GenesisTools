@@ -86,7 +86,15 @@ export async function runRead(input: RunReadInput, ctx: StepContext): Promise<So
         }
 
         if (depth === "full" && coverage.complete === true) {
-            return { ...base, finishedAt, coverage, status: "ok", complete: true, listings: output.data };
+            return {
+                ...base,
+                finishedAt,
+                coverage,
+                status: "ok",
+                complete: true,
+                listings: output.data,
+                refusedIds: output.refusedIds,
+            };
         }
 
         return {

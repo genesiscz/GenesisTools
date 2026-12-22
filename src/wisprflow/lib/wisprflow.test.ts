@@ -1299,10 +1299,11 @@ describe("an export imported from another Mac", () => {
     test("an export without raw files still names its recorder", async () => {
         const folder = exportFolder();
         rmSync(join(folder, "wispr-raw"), { recursive: true });
+        rmSync(join(folder, "upload.ogg"));
         const available = spyOn(local, "localAvailable").mockReturnValue(false);
 
         try {
-            await importExport({ folder, force: true });
+            expect((await importExport({ folder, force: true })).missing).toContain("upload.ogg");
             expect((await wisprflowSource.load(meetingId)).recordedBy).toEqual({
                 owner: false,
                 person: "Alice Example",

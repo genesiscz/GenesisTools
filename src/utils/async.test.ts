@@ -576,3 +576,15 @@ describe("mapPool", () => {
         await expect(run).rejects.toThrow("first");
     });
 });
+
+describe("a worker count that is not a number", () => {
+    it("still runs every item of mapPool, one at a time", async () => {
+        expect(await mapPool({ items: [1, 2], jobs: Number.NaN, task: async (item) => item * 2 })).toEqual([2, 4]);
+    });
+
+    it("is refused by concurrentMap, which would otherwise return nothing", async () => {
+        await expect(concurrentMap({ items: [1], fn: async (item) => item, concurrency: Number.NaN })).rejects.toThrow(
+            "concurrency must be >= 1"
+        );
+    });
+});

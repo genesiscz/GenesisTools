@@ -958,9 +958,8 @@ test("an abandoned render answers at once while its part still waits, and the pa
     const stop = new AbortController();
     let release: (text: string) => void = () => undefined;
     let fail: (error: Error) => void = () => undefined;
-    const part = new Promise<string>((resolve, reject) => {
+    const part = new Promise<string>((resolve) => {
         release = resolve;
-        fail = reject;
     });
     const drawing = stoppable(
         stop.signal,
@@ -974,10 +973,24 @@ test("an abandoned render answers at once while its part still waits, and the pa
     expect(await drawing).toBe("abandoned");
     expect(Date.now() - at).toBeLessThan(20);
 
-    // The part ends after the answer: neither its value nor a rejection reaches anyone.
+    // The part ends after the answer: its value reaches nobody.
     release("late");
-    fail(new Error("$.fs.read aborted"));
     expect(await drawing).toBe("abandoned");
+
+    // A promise settles once, so the late rejection needs a part of its own. One that nobody handles fails the run.
+    const again = new AbortController();
+    const rejected = stoppable(
+        again.signal,
+        () =>
+            new Promise<string>((_resolve, reject) => {
+                fail = reject;
+            }),
+        () => "abandoned"
+    );
+    again.abort();
+    expect(await rejected).toBe("abandoned");
+    fail(new Error("$.fs.read aborted"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 test("a render that ends before any abort answers its drawing, and one abandoned before it starts never starts", async () => {

@@ -249,7 +249,7 @@ export function undeclaredKeys(value: unknown, schema: JsonSchema, path = "$"): 
     }
 
     return Object.entries(value).flatMap(([key, child]) => {
-        const declared = properties?.[key] ?? extra;
+        const declared = properties && Object.hasOwn(properties, key) ? properties[key] : extra;
         if (!declared) {
             return schema.additionalProperties === true ? [] : [`${path}.${key}`];
         }

@@ -519,7 +519,8 @@ export async function checkCodeModePair(input: {
             ? { name: "copy runs without Code Mode", status: "fail", detail: turns(copyAfter) }
             : {
                   name: "copy runs without Code Mode",
-                  status: copyAfter.rows > 0 ? "ok" : "info",
+                  // A prompt and an API error say nothing about the mode: only an ordinary tool call does.
+                  status: copyAfter.otherTools > 0 ? "ok" : "info",
                   detail: copyAfter.rows > 0 ? turns(copyAfter) : "not resumed yet",
               },
         {

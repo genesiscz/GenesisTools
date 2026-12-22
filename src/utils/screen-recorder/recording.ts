@@ -447,6 +447,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
     /** The never-capture handling the kind chose before the loop, read once after `beforeLoop`. */
     private neverCaptureSetup?: NeverCaptureSetup;
     private blockers?: CaptureBlockersStatus;
+    private reportedSoundPath?: AudioSystemPath;
     /**
      * The frame source each capture target's newest capture reported (a follow-focus capture has one target whatever
      * display it shows), and why it streamed.
@@ -764,6 +765,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return;
         }
 
+        // Kept apart from the status: the path can be reported before there is a status to hold it.
+        this.reportedSoundPath = change.sound ?? this.reportedSoundPath;
+
         if (change.target !== undefined && change.frames) {
             this.frameSources.set(change.target, {
                 frames: change.frames,
@@ -807,7 +811,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             apps,
             action: setup.action,
             frames: frames ?? "stream",
-            sound: change.sound ?? before?.sound ?? "stream",
+            sound: change.sound ?? this.reportedSoundPath ?? before?.sound ?? "stream",
             quit: before?.quit ?? [],
             ...(why ? { streamReason: why } : {}),
             ...(paced?.everySec !== undefined

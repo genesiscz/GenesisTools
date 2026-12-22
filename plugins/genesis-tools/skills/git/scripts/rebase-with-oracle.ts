@@ -628,7 +628,7 @@ function main(argv: string[]): number {
     }
 
     const head = git(cwd, ["log", "--oneline", "-1"]).stdout.trim().slice(0, 80);
-    const onTop = git(cwd, ["rev-list", "--count", `${base}..HEAD`]).stdout.trim();
+    const onTop = git(cwd, ["rev-list", "--count", `${baseSha}..HEAD`]).stdout.trim();
     const headTree = git(cwd, ["rev-parse", "HEAD^{tree}"]).stdout.trim();
     process.stdout.write(`=== rebase finished; stops=${stops} ===\n${head}\ncommits on top of ${base}: ${onTop}\n`);
 
@@ -642,8 +642,8 @@ function main(argv: string[]): number {
     }
 
     try {
-        printLineAudit(cwd, base, preTip, upstreamSha);
-        printLostLines(cwd, base, preTip, upstreamSha);
+        printLineAudit(cwd, baseSha, preTip, upstreamSha);
+        printLostLines(cwd, baseSha, preTip, upstreamSha);
     } catch (err) {
         process.stderr.write(`::error:: audit failed: ${err instanceof Error ? err.message : String(err)}\n`);
         return 1;

@@ -340,7 +340,8 @@ export async function concurrentMap<T, R>({
     concurrency = 5,
     onError,
 }: ConcurrentMapOptions<T, R>): Promise<Map<T, R>> {
-    if (concurrency < 1) {
+    // `!(>= 1)` also refuses NaN, which would end the loop after one empty batch and report success.
+    if (!(concurrency >= 1)) {
         throw new Error(`concurrentMap: concurrency must be >= 1, got ${concurrency}`);
     }
     const result = new Map<T, R>();
@@ -404,7 +405,9 @@ export async function mapPool<T, R>({
         }
     }
 
-    await Promise.allSettled(Array.from({ length: Math.max(1, Math.min(jobs, items.length)) }, worker));
+    // NaN survives the clamp and would start no worker, so the pool would report success without running anything.
+    const workers = Number.isNaN(jobs) ? 1 : Math.max(1, Math.min(jobs, items.length));
+    await Promise.allSettled(Array.from({ length: workers }, worker));
 
     if (failed) {
         throw firstError;

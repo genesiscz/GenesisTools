@@ -31,6 +31,15 @@ const tagsReply = z.object({
     ),
 });
 
+/** The row Enter takes: the person whose name was typed in full, else the first suggestion. */
+export function enterRow<R extends { value: string; face: { text: string } }>(
+    rows: readonly R[],
+    needle: string
+): { row: R | undefined; exact: boolean } {
+    const exact = rows.find((row) => row.value.toLowerCase() === needle || row.face.text.toLowerCase() === needle);
+    return { row: exact ?? rows[0], exact: exact !== undefined };
+}
+
 export function sameTag(a: string, b: string): boolean {
     return a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 }

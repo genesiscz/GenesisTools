@@ -625,11 +625,11 @@ function baseTests(a: Analysis): void {
 
             if (why) {
                 const f = lyingMock(a, p, res.path, ref.line, "branch", why);
-                siteFromR(a, f, `mocks ${res.path} with a lie`, (rText) => lyingMockLines(a, p, res.path, rText));
+                siteFromR(a, f, `mocks ${res.path} with a lie`, (rText, at) => lyingMockLines(a, at, res.path, rText));
             } else {
                 staleTest(a, p, `imports ${res.path}, which the branch changed`, {
                     unit: res.path,
-                    lines: (rText) => refsTo(a, p, res.path, rText).map((r) => r.line),
+                    lines: (rText, at) => refsTo(a, at, res.path, rText).map((r) => r.line),
                 });
             }
         }

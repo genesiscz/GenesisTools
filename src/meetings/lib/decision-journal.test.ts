@@ -6828,6 +6828,20 @@ describe("relayed answers: the user confirms what an agent relayed (D443)", () =
         expect(door.posted[0]?.rows).toHaveLength(3);
     });
 
+    test("an answer no row can show whole is not offered for confirmation", async () => {
+        const fx = await fixture([question("i1")]);
+        await fx.journal.apply({
+            meeting: fx.meeting.id,
+            action: { kind: "answer", question: "i1", answer: "A".repeat(600) },
+            actor: relayer,
+        });
+        const { journal } = requestJournal();
+        const door = personDoor(journal);
+        const result = await confirmRun(fx, ["Q1"], door, journal);
+        expect(result.skipped.map((row) => row.reason).join()).toContain("too long to show whole");
+        expect(door.posted).toHaveLength(0);
+    });
+
     test("a list recovers each accepted row and asks only for what the person has never seen", async () => {
         const fx = await relayQuestions();
         const { journal } = requestJournal();

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { registerCatalogCommands } from "../commands/catalog";
 import { AlzaApi } from "./api";
 import {
+    campaignSegment,
     cardToSummary,
     categoryListingPath,
     getDeals,
@@ -106,6 +107,14 @@ describe("categoryListingPath", () => {
 
     test("keeps a campaign suffix before the page", () => {
         expect(categoryListingPath({ categoryId: 18886023, suffix: "y0" }, 2)).toBe("/18886023-y0-p2.htm");
+    });
+
+    test("refuses a suffix or a campaign code that would change the URL", () => {
+        expect(() => categoryListingPath({ categoryId: 1, suffix: "y0?a=1" }, 1)).toThrow("Not a category URL segment");
+        expect(() => campaignSegment("  ")).toThrow("Not a campaign code");
+        expect(() => campaignSegment("y0/x")).toThrow("Not a campaign code");
+        expect(campaignSegment(" Y0 ")).toBe("y0");
+        expect(campaignSegment("0")).toBe("y0");
     });
 });
 
@@ -473,6 +482,19 @@ describe("category --all", () => {
         expect(http.requests).toHaveLength(9);
         expect(http.requests[0].url).toBe("https://www.alza.cz/18886023-y0.htm");
         expect(new Set(http.requests.map((r) => r.url)).has("https://www.alza.cz/18886023-y0-p9.htm")).toBe(true);
+    });
+
+    test("a pager that names only the next page is followed to the end", async () => {
+        const http = new CannedHttp((req) => {
+            const n = Number(/-p(\d+)\.htm/.exec(req.url)?.[1] ?? 1);
+            const next = n < 3 ? `<a href="/18886023-y0-p${n + 1}.htm">${n + 1}</a>` : "";
+            const cards = Array.from({ length: 24 }, (_, i) => card(n * 100 + i)).join("");
+            return { status: 200, url: req.url, headers: {}, text: n <= 3 ? `${cards}${next}` : "" };
+        });
+        const listing = await listCategory(new AlzaApi({ http }), { categoryId: 18886023, suffix: "y0", all: true });
+        expect(listing.items).toHaveLength(3 * 24);
+        expect(listing.hasMore).toBe(false);
+        expect(http.requests).toHaveLength(3);
     });
 
     test("a repeated run is served from the disk cache: zero requests, counted as hits", async () => {

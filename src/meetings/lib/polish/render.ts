@@ -1,6 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { json2md } from "@genesiscz/utils/json2md";
-import { escapeInline, escapeUrl } from "@genesiscz/utils/json2md/escape";
+import { escapeCell, escapeInline, escapeUrl } from "@genesiscz/utils/json2md/escape";
 import {
     type MeetingsPolishedConfig,
     POLISHED_SECTIONS,
@@ -72,9 +72,9 @@ function shortText(text: string): string {
 }
 
 function table(header: string[], align: string[], rows: string[][]): string {
-    return [`| ${header.join(" | ")} |`, `|${align.join("|")}|`, ...rows.map((row) => `| ${row.join(" | ")} |`)].join(
-        "\n"
-    );
+    // An author may have escaped a pipe already, so it is taken back before every pipe is escaped once.
+    const cells = (row: string[]) => row.map((cell) => escapeCell(cell.replaceAll("\\|", "|"))).join(" | ");
+    return [`| ${header.join(" | ")} |`, `|${align.join("|")}|`, ...rows.map((row) => `| ${cells(row)} |`)].join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -494,8 +494,10 @@ function questionsSection(input: {
     const { config, parts, times, text } = input;
     const asked = parts.filter((part) => part.questions.length > 0);
     const words = (config.unresolved ?? []).filter((entry) => entry.heard !== undefined);
+    // A word the screen settled and the record keeps waits for no answer.
+    const waiting = words.filter((entry) => !(entry.screen?.resolved && entry.screen.stored));
 
-    if (asked.length === 0 && words.length === 0) {
+    if (asked.length === 0 && waiting.length === 0) {
         return undefined;
     }
 
@@ -526,11 +528,11 @@ function questionsSection(input: {
         blocks.push(`### Open (${part.questions.length}, record ${part.record.id})`, rows.join("\n"));
     }
 
-    if (words.length > 0) {
-        const settled = words.some((entry) => entry.screen?.resolved && entry.screen.stored);
+    if (waiting.length > 0) {
+        const settled = waiting.length < words.length;
         blocks.push(
             "### Not by ear",
-            `- The unclear words ${words[0]!.id} to ${words.at(-1)!.id}${settled ? " that are not marked ✅" : ""}: answer "U3 b)" in the chat.`
+            `- The unclear words ${words[0]!.id} to ${words.at(-1)!.id}${settled ? " that are not marked ✅" : ""}: answer "${waiting[0]!.id} b)" in the chat.`
         );
     }
 

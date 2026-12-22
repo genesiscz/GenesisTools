@@ -579,6 +579,29 @@ describe("runOnce", () => {
         expect(asked).toEqual([]);
     });
 
+    test("a listing that just answered alive is not asked again by the same run's active fill", async () => {
+        const asked: string[][] = [];
+        const bulk = fakeSource({
+            id: "bazos",
+            bulkProbe: true,
+            probe: (ids) => {
+                asked.push([...ids]);
+                return ids.map((sourceId) => ({
+                    sourceId,
+                    state: "alive",
+                    listing: raw(sourceId, "PS5 Pro", 30000),
+                }));
+            },
+        });
+        const h = harness([bulk], testConfig([bulk], { run: { confirmPerRun: 5, minRowsShare: 0 } }));
+        h.script.push(read("complete", [raw("1", "PS5 Pro", 30000)]));
+        await h.run();
+        asked.length = 0;
+        h.script.push(read("complete", []));
+        await h.run();
+        expect(asked).toEqual([["1"]]);
+    });
+
     test("every source's missing listings are probed before a bulkProbe source fills the budget with active ones", async () => {
         const asked: Record<string, string[][]> = { bazos: [], sbazar: [] };
         const make = (id: "bazos" | "sbazar", bulkProbe: boolean) =>
@@ -1069,6 +1092,29 @@ describe("brief", () => {
         expect(brief.next.ackEventId).toBe(shownMaxId);
         expect(brief.next.ack).toContain("cursor ack monitor-ps5 --event");
         expect(brief.coverage.bazos.removalsKnown).toBe("yes");
+    });
+});
+
+describe("refused rows", () => {
+    test("a known listing a complete read refused stays active, one that is really absent is missing", async () => {
+        const source = fakeSource({ id: "bazos", lifecycle: "stock" });
+        // One row of three is under the row-share guard, which would turn the read partial.
+        const h = harness([source], testConfig([source], { run: { minRowsShare: 0 } }));
+        h.script.push(
+            read("complete", [raw("1", "PS5 Pro", 30000), raw("2", "PS5 Pro", 30000), raw("3", "PS5 Slim", 9000)])
+        );
+        await h.run();
+        const refusing: ReadPlan = (input) => ({
+            ...read("complete", [raw("1", "PS5 Pro", 30000)])(input),
+            refusedIds: ["2", "not-known"],
+        });
+        h.script.push(refusing);
+        await h.run();
+        h.script.push(refusing);
+        await h.run();
+        expect(listing(h.db, "bazos", "2").state).toBe("active");
+        expect(listing(h.db, "bazos", "2").absent_reads).toBe(0);
+        expect(listing(h.db, "bazos", "3").state).toBe("gone");
     });
 });
 

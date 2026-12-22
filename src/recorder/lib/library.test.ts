@@ -351,10 +351,10 @@ describe("display ops: each display is a row, the movie shows one per segment", 
         ]);
         // A switch never passes its neighbour: that would overwrite the segment between them.
         expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 10, to: 25 }])).toThrow(
-            "cannot pass the one at 20 s"
+            "cannot reach or pass the one at 20 s"
         );
         expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 20, to: 5 }])).toThrow(
-            "cannot pass the one at 10 s"
+            "cannot reach or pass the one at 10 s"
         );
         // The second op moves a switch the first op made.
         expect(
@@ -390,6 +390,26 @@ describe("display ops: each display is a row, the movie shows one per segment", 
         expect(() => displayOpOverrides(ranges, frames, [{ op: "switchDisplay", display: 1, from: 9, to: 3 }])).toThrow(
             "ends (3 s) before it starts (9 s)"
         );
+    });
+
+    it("refuses to move a switch onto its neighbour, which would erase the segment between them", () => {
+        expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 10, to: 20 }])).toThrow(
+            "cannot reach or pass the one at 20 s"
+        );
+        expect(() => displayOpOverrides(ranges, frames, [{ op: "moveDisplaySwitch", at: 20, to: 10 }])).toThrow(
+            "cannot reach or pass the one at 10 s"
+        );
+    });
+
+    it("hides a segment behind a display that has a picture from its start", () => {
+        const shown = [
+            { fromUs: 0, toUs: 10_000_000, displayId: 1 },
+            { fromUs: 10_000_000, toUs: 20_000_000, displayId: 2 },
+        ];
+        const late = [frame(1, 0), frame(2, 5), frame(3, 0)];
+        expect(displayOpOverrides(shown, late, [{ op: "hideDisplay", display: 1, from: 0, to: 10 }])).toEqual([
+            { fromUs: 0, toUs: 10_000_000, displayId: 3 },
+        ]);
     });
 
     it("rejects displays without a frame in the interval and checks both neighbouring replacements", () => {

@@ -31,7 +31,10 @@ export interface PurchasedGoods {
     url?: string;
     /** How many orders held it, as Alza counts them. */
     orders: number;
-    /** The archived orders that held it, newest first (active orders are not read). */
+    /**
+     * The archived orders that held it, newest first (active orders are not read). An order that the product's own
+     * link names and the archive does not hold comes last.
+     */
     orderIds: string[];
     /** Pieces over those orders. */
     pieces?: number;

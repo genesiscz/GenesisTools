@@ -117,6 +117,16 @@ describe("explainRuleErrors flags", () => {
             typeFields: [],
         });
 
+    test("a refusal without flags shows the server's message", () => {
+        const text = explainRuleErrors({
+            type: "Bug",
+            errors: [{ referenceName: "Custom.Field", flags: [], message: "The sprint is closed." }],
+            typeFields: null,
+        });
+
+        expect(text).toContain("Custom.Field: The sprint is closed.");
+    });
+
     test("an old value is the reason a field must change, a new one the reason it must keep the old", () => {
         expect(refused("invalidOldValue")).toContain("  Custom.Field: must change");
         expect(refused("invalidNotOldValue")).toContain("  Custom.Field: must keep its old value");
@@ -137,8 +147,8 @@ describe("createWorkItemExplained", () => {
         const api = refusingApi(RULE_BODY, async () => TYPE_FIELDS);
         const attempt = createWorkItemExplained({ api, type: "Bug", operations: [] });
 
-        expect(attempt).rejects.toBeInstanceOf(WorkItemRuleError);
-        expect(attempt).rejects.toThrow("allowed: 1 - Critical | 2 - High");
+        await expect(attempt).rejects.toBeInstanceOf(WorkItemRuleError);
+        await expect(attempt).rejects.toThrow("allowed: 1 - Critical | 2 - High");
     });
 
     test("the refusal is still explained when the fields cannot be read", async () => {
@@ -146,7 +156,7 @@ describe("createWorkItemExplained", () => {
             throw new Error("offline");
         });
 
-        expect(createWorkItemExplained({ api, type: "Bug", operations: [] })).rejects.toThrow(
+        await expect(createWorkItemExplained({ api, type: "Bug", operations: [] })).rejects.toThrow(
             "The allowed values are missing"
         );
     });
@@ -154,6 +164,8 @@ describe("createWorkItemExplained", () => {
     test("any other 400 is thrown as it came", async () => {
         const api = refusingApi(SafeJSON.stringify({ message: "VS402371" }), async () => TYPE_FIELDS);
 
-        expect(createWorkItemExplained({ api, type: "Bug", operations: [] })).rejects.toBeInstanceOf(AdoHttpError);
+        await expect(createWorkItemExplained({ api, type: "Bug", operations: [] })).rejects.toBeInstanceOf(
+            AdoHttpError
+        );
     });
 });

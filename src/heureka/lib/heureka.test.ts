@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { RequestCache } from "@genesiscz/utils/storage/request-cache";
 import { heurekaFetchSource } from "./browser";
+import { HeurekaClient } from "./heureka";
 import { looksLikeUrl, parseProductUrl } from "./product-url";
 import { matchScore, parsePriceRange, parseSearchHtml, rankByQuery } from "./search";
 import { priceStats } from "./stats";
@@ -135,6 +137,18 @@ describe("price stats", () => {
             allTimeLow: undefined,
         });
     });
+});
+
+test("a product a query resolved to under an older parser is resolved again", async () => {
+    const requests = new RequestCache("heureka-test", `resolve-${Date.now()}`);
+    const stale = { url: "https://a.heureka.cz/old/", categorySlug: "a", productSlug: "old" };
+    await requests.get({ key: "resolve mixer", maxAgeSeconds: 600, derived: true, fetch: async () => stale });
+    const client = new HeurekaClient({ requests });
+    spyOn(client, "search").mockResolvedValue([
+        { name: "Mixer", url: "https://a.heureka.cz/new/", categorySlug: "a", productSlug: "new" },
+    ]);
+
+    expect((await client.resolve("mixer")).url).toBe("https://a.heureka.cz/new/");
 });
 
 test("the in-tab request sends nothing once the tab left www.heureka.cz", async () => {

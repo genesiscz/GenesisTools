@@ -2527,6 +2527,60 @@ describe("anchors and project moves", () => {
     });
 });
 
+describe("edit, move and ifRev corners", () => {
+    test("a type change is judged on the text the same edit leaves", async () => {
+        const c = ctx("s1");
+        // An item of another project, so its rules are the ones `loadRules` gives.
+        const id = await spotted({ ...c, project: "Side" }, "a", { type: "idea" });
+        const configPath = join(makeTempDir("work-type-rules-"), "config.json");
+        const set = await setWorkConfigValue({
+            configPath,
+            path: "global.rules.types.task.fields.acceptance.level",
+            value: "required",
+        });
+        expect(set.ok).toBe(true);
+        const judged = { ...c, loadRules: projectRuleLoader({ project: "Proj", configPath }) };
+
+        expect((await write(judged, { verb: "edit", ref: id, type: "task" })).ok).toBe(false);
+        const supplied = await write(judged, { verb: "edit", ref: id, type: "task", acceptance: "- [ ] it works" });
+        expect(supplied.ok).toBe(true);
+    });
+
+    test("a move between two bounds that hold other items takes a free rank", async () => {
+        const c = ctx("s1");
+        const [a, b, far, d] = [
+            await spotted(c, "a"),
+            await spotted(c, "b"),
+            await spotted(c, "far"),
+            await spotted(c, "d"),
+        ];
+        const rank = (id: string) => selectItem(db, id)?.rank ?? "";
+        expect((await write(c, { verb: "move", ref: d, after: a, before: far })).ok).toBe(true);
+        expect(rank(a) < rank(d) && rank(d) < rank(b)).toBe(true);
+    });
+
+    test("the after cursor of a top list pages in the manual order of its first page", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        const page = (after?: string) => {
+            const result = listItems(db, { top: true, project: "Proj", limit: 1, ...(after ? { after } : {}) });
+            return result.ok ? result.rows.map((row) => row.ref) : [];
+        };
+
+        expect([page(), page(d), page(a), page(b)]).toEqual([[d], [a], [b], []]);
+    });
+
+    test("an ifRev ahead of the item names no changed fields", async () => {
+        const c = ctx("s1");
+        const id = await spotted(c);
+        expect((await write(c, { verb: "edit", ref: id, title: "seen" })).ok).toBe(true);
+        const reply = await write(c, { verb: "edit", ref: id, title: "later", ifRev: 99 });
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics[0]?.data).toMatchObject({ fields: [] });
+    });
+});
+
 /** A row made straight in the journal, for the states and shapes a verb does not reach in one step. */
 function seed(id: string, type: ItemType, state: ItemState, ts = "2026-11-17T20:00:00.000Z"): void {
     applyChange(db, {

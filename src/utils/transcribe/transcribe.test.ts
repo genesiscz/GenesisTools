@@ -629,6 +629,25 @@ describe("transcriptMarkdown", () => {
     });
 });
 
+describe("groupTurns on a joined meeting", () => {
+    const part = (sourceMeetingId: string, startSec: number, endSec: number) => ({
+        ...line("Alice Example", startSec, "Ano."),
+        endSec,
+        sourceMeetingId,
+    });
+
+    test("marks a gap only where time passed between the two recordings", () => {
+        expect(groupTurns([part("a", 0, 10), part("b", 30, 40)]).map((turn) => turn.gapBefore)).toEqual([
+            undefined,
+            { fromSec: 10, toSec: 30 },
+        ]);
+
+        for (const start of [10, 8]) {
+            expect(groupTurns([part("a", 0, 10), part("b", start, 40)]).some((turn) => turn.gapBefore)).toBe(false);
+        }
+    });
+});
+
 describe("suspectsCallout", () => {
     const suspects: TermSuggestion[] = [
         {

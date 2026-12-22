@@ -12,8 +12,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { diffFor, keepsCommand, loadHooksConfig, megabytes } from "../lib/hooks/config";
 import { guardRules, logCustomRuleProblems } from "../lib/hooks/custom-rules";
-import { capturePre, captureStart } from "../lib/hooks/diff/capture";
-import { gitReads, prepareStatus, type StatusCall, statusEligible } from "../lib/hooks/diff/status/prepare";
+import { capturePre, captureStart, preStatus } from "../lib/hooks/diff/capture";
 import { evaluateGuard } from "../lib/hooks/guard";
 import { settleGuardVerdict } from "../lib/hooks/guard-metrics";
 import { logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
@@ -72,19 +71,7 @@ const diff = diffFor(config, payload.harness);
 if (!denied && diff.enabled) {
     // The status reads come first and may be async (an RPC, a shadow run); the capture itself stays synchronous.
     const start = captureStart(payload, diff);
-    const statusCall: StatusCall = {
-        harness: payload.harness,
-        sessionId: payload.sessionId ?? "",
-        toolUseId: payload.toolUseId ?? "",
-        command: payload.command,
-        dir: payload.cwd,
-    };
-    const need = start.readOnly ? "deletions" : "all";
-    // A narrow call reads no status at all, so no status mode is prepared for it.
-    const status =
-        !start.scope && statusEligible(statusCall, { background: false, deferred: false })
-            ? await prepareStatus({ phase: "pre", roots: start.roots, need, call: statusCall, config: diff.status })
-            : gitReads(need);
+    const status = await preStatus(payload, diff, start);
     const capture = capturePre(payload, diff, { start, status });
 
     logDecision(

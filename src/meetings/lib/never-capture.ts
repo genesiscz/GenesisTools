@@ -96,7 +96,9 @@ export async function startNeverCapture(options: {
             });
             log.warn(
                 { error, action: settings.action, frameSource: plan.frameSource, preferTap: plan.preferTap },
-                "the never-capture windows could not be read; the recording plans as if one were there"
+                settings.action === "ignore"
+                    ? "the never-capture windows could not be read; the setting ignores them, so the recording streams"
+                    : "the never-capture windows could not be read; the recording plans as if one were there"
             );
 
             if (settings.action === "ignore") {

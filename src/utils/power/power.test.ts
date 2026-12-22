@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { BatterySignal, PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { buildPowerView, parseAssume, toPolicyOp } from "./api";
 import { BUILTIN_PRESETS, checkGateKey, gateInfo, listGates } from "./catalog";
-import { conditionText } from "./conditions";
+import { conditionText, evaluateCondition } from "./conditions";
 import { decide, describeHold, neededSignals, OUTER_DECISION_TTL_MS } from "./decide";
 import { diffSnapshots, policyThresholds } from "./events";
 import { parseConditionText, parsePolicy, policyRevision, presetDef, withSeededGates } from "./policy";
@@ -12,7 +12,7 @@ const NOW = 1_800_000_000_000;
 const NO_OVERRIDES: GateOverrides = { force: false, ci: false, outer: null };
 
 function battery(input: {
-    source: "ac" | "battery";
+    source: BatterySignal["source"];
     percent: number;
     adapterWatts?: number;
     wallWatts?: number;
@@ -596,5 +596,20 @@ describe("api", () => {
             rule: { preset: "off" },
         });
         expect(() => toPolicyOp({ op: "clear-gate", key: "pre-push.placeholder-check" })).toThrow("never held");
+    });
+});
+
+describe("power sources and assumptions read exactly", () => {
+    test("a rule for wall power does not match while a UPS feeds the Mac", () => {
+        const ups = snap({ battery: { ok: true, value: battery({ source: "ups", percent: 80 }) } });
+        const ac = snap({ battery: { ok: true, value: battery({ source: "ac", percent: 80 }) } });
+
+        expect(evaluateCondition({ on: "ac" }, ups).match).toBe(false);
+        expect(evaluateCondition({ on: "battery" }, ups).match).toBe(false);
+        expect(evaluateCondition({ on: "ac" }, ac).match).toBe(true);
+    });
+
+    test.each(["adapter=30=40", "ac=battery", "lid-closed=false", "hot=no"])("parseAssume refuses %s", (text) => {
+        expect(parseAssume(text).ok).toBe(false);
     });
 });

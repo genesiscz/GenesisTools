@@ -161,6 +161,31 @@ test("missing meeting names only the searched store; locate is the explicit sear
     }
 });
 
+test("listen refuses --ask-again without --confirm-relayed", async () => {
+    const human = spyOn(ui, "err").mockImplementation(() => {});
+
+    try {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "listen" });
+        await program.parseAsync(["listen", "any-meeting", "--ask-again"], { from: "user" });
+        expect(process.exitCode).toBe(1);
+        expect(human.mock.calls.at(-1)?.[0]).toBe("--ask-again goes with --confirm-relayed <items...>.");
+    } finally {
+        human.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
+test("the toolset's evidence refuses the raw-only options outside raw mode", async () => {
+    const { evidence } = await import("./service/toolset-api");
+
+    for (const options of [{}, { table: true }]) {
+        expect(evidence.params.safeParse({ ...options, screenLines: 0 }).success).toBe(false);
+    }
+
+    expect(evidence.params.safeParse({ raw: true, screenLines: 0 }).success).toBe(true);
+});
+
 test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
     const shared = await import("./shared");
     const { locateMeeting, SCRATCH_SCAN } = shared;

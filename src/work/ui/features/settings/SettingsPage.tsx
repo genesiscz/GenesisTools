@@ -56,6 +56,7 @@ import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search"
 import {
     BOARD_CARD_FIELDS,
     DETAIL_PLACEMENTS,
+    followGlobalPatch,
     type SettingsScope,
     useWorkSettings,
     type WebSettings,
@@ -178,10 +179,10 @@ function keepOrder<T extends string>(current: readonly T[], picked: readonly str
 }
 
 /** The whole settings document as the store holds it, for export and for an undo of a reset. */
-function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server" } {
+function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server"; hasMine: boolean } {
     const store = workSettingsStore();
     const state = useSyncExternalStore(store.subscribe, store.get, store.get);
-    return { doc: state.doc, source: state.source };
+    return { doc: state.doc, source: state.source, hasMine: state.mine !== null };
 }
 
 /**
@@ -409,7 +410,7 @@ function SettingsGroups() {
     const { settings, updateSettings } = useWorkSettings();
     const theme = useDashboardTheme("work");
     const projects = useQuery(workQuery("projects", {}));
-    const { doc } = useSettingsDoc();
+    const { doc, hasMine } = useSettingsDoc();
     const [scope, setScope] = useState(EVERYWHERE);
     const scoped = useWorkSettings(scope === EVERYWHERE ? undefined : scope);
     const scopedSettings = scoped.settings;
@@ -607,14 +608,7 @@ function SettingsGroups() {
                             type="button"
                             className="work-link"
                             onClick={() => {
-                                // Writing the global values over the own ones makes the scope follow them again.
-                                const back: Partial<WebSettings> = {};
-
-                                for (const key of Object.keys(own) as (keyof WebSettings)[]) {
-                                    Object.assign(back, { [key]: doc.global[key] });
-                                }
-
-                                writeScoped(back);
+                                writeScoped(followGlobalPatch(own, { global: doc.global, hasMine }));
                             }}
                         >
                             Follow the settings for every project again
