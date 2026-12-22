@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 
 export interface EvalTask {
     id: string;
@@ -25,7 +26,7 @@ const gitOutput = (dir: string, ...args: string[]): string =>
 /** The environment without the variables that would point git at an outer repository (a run inside a hook). */
 const ownRepository = (): NodeJS.ProcessEnv =>
     Object.fromEntries(
-        Object.entries(process.env).filter(
+        Object.entries(env.testing.snapshot()).filter(
             ([key]) => !["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].includes(key)
         )
     );
@@ -44,8 +45,9 @@ const commit = (dir: string, files: Files, title: string): void => {
 };
 
 /** What the program printed; null when it did not end with exit 0. */
-const output = (dir: string, args: string[]): string | null => {
-    const run = spawnSync("bun", args, { cwd: dir, encoding: "utf8" });
+export const output = (dir: string, args: string[], timeoutMs = 60_000): string | null => {
+    // A program that an agent left in a loop is a failed one; without a limit the whole evaluation would wait for it.
+    const run = spawnSync("bun", args, { cwd: dir, encoding: "utf8", timeout: timeoutMs });
     return run.status === 0 ? run.stdout : null;
 };
 
