@@ -114,3 +114,10 @@ lines. Nobody answers a question in it.
 - `left-over` does not see a name that only the words give, because the words are read after the facts.
 - The people who mute or share one account are the weak point of the call window. A changed call app stops the marks, and then
   the witnesses that read it say nothing.
+
+## Note, 2026-12-23 00:55: a meeting without a project teaches and guesses too
+
+The first line of the consequences no longer holds. A voice that the facts of a meeting without a project name for sure
+teaches, and such a meeting guesses from taught voices, always with the basis `everybody`
+([0128](0128-meetings-one-question-for-a-voice-of-several-meetings.md) has the numbers). The side rule of point 7 holds
+there too.

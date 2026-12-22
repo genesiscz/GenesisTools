@@ -12,7 +12,7 @@ import { chooseSetting, type Resolved, savedSetting } from "../../settings/level
 /** In the blind replay no meeting got a judged line wrong by it, and fewer voices asked (ADR 0125). */
 export const VOICE_WITNESSES_DEFAULT: VoiceWitnessUse = "teach";
 
-/** On the judged voices no group joined two people, and 15 of 64 open questions about voices went away (ADR 0128). */
+/** On the judged voices no group joined two people, and 16 of 90 open questions about voices wait (ADR 0128). */
 export const VOICE_UNKNOWN_DEFAULT: VoiceUnknownAsks = "once";
 
 /** The sample origins a person saved without an answered question. Neither can prove a confirmed item. */

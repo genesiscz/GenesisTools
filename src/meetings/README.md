@@ -41,7 +41,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `decide <meeting> --action '<json>' [--reason <text>] [--plan] [--json]` | Plan or apply any typed journal action, including respell, assign and scoped/replacement answers, through the service or the same in-process adapter. `--plan` writes nothing. Applying refuses a decision already made by another caller. |
 | `journal <meeting> [--item i42\|Q12] [--limit <n>] [--json]` | Who decided what in the meeting, when and why, newest first: one entry per decision (a person in the window, a person in `listen`, a person at the command line, an agent with its harness and session, a rule), with its reason and the items it changed. An Undo names the entry it undid. Comments sent to the listening agent are entries too (kind `comment`). `--json` prints `{ meeting, entries }` |
 | `jobs [list] [--meeting <m>] [--active] [--json]`, `jobs show\|log\|follow\|cancel <job>`, `jobs start <meeting> [--follow] [--on-power]` | What the engine does by itself after a recording (see "After a recording"): each job, why it waits, its step and what it said. `--on-power` is for many meetings at once: such a job runs only on power and after every other job. `follow` prints the lines live and exits 0 when the job is done, 1 when it failed or was cancelled. `<job>` is an id, a unique start of it, or a meeting id. REPL: `meetings.jobs.list/show/log/start/cancel` |
-| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `sources.recorder.words.afterRecording` or `ownWords` (`when-missing`, `off`; one value for every meeting, so not with `--project`), `engine.afterAnswers` (`guess`, `off`), `engine.otherMeetings` (`guess`, `off`), `engine.onBattery` (`wait`, `run`), `engine.afterFinish` (`off`, `summary`) and `meetings.voices.witnesses` or `witnesses` (`teach`, `name`, `off`; one value for every meeting), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
+| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `sources.recorder.words.afterRecording` or `ownWords` (`when-missing`, `off`; one value for every meeting, so not with `--project`), `engine.afterAnswers` (`guess`, `off`), `engine.otherMeetings` (`guess`, `off`), `engine.onBattery` (`wait`, `run`), `engine.afterFinish` (`off`, `summary`) `meetings.voices.witnesses` or `witnesses` (`teach`, `name`, `off`; one value for every meeting) and `meetings.voices.unknown` or `unknown` (`once`, `each`; one value for every meeting), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
 | `serve [--detach] [--status] [--stop] [--no-idle]` | The Meetings service: the one owner of the meetings store while it runs, which the window, the CLI and agents reach over `<genesis-tools>/meetings-service/service.sock` (`service.json` beside it names its pid and checkout). A command finds it by itself and answers in its own process when none runs, with the same output. It exits after 10 minutes with no connection and when its code changes. `--stop` stops it (none running is no failure). The settings page's library is on it too: `projects.add`, `projects.rename`, `projects.remove`, `projects.labels`, `projects.unpair`, `projects.preview`, `dictionary.show`, `dictionary.add`, `dictionary.remove`, `dictionary.test` and `config.edit`, which `projects`, `dictionary` and `config edit` call with the same output |
 | `reopen <meeting> --actor agent --since <time> [--plan] [--json]` | Preview with `--plan` first. The command undoes active agent journal decisions since an inclusive date, timestamp or local time, newest first. It skips copied history, prior Undo entries, comments and library corrections. It cannot rewind unjournaled model runs. Each token commits separately. A concurrent change can stop the sequence. |
 | `reopen <meeting> <ids…> [--token <token>] [--reason <text>] [--json]` | Put confirmed or rejected items back to suggested (the Undo of confirm and reject). `--token` undoes one decision, by the token that `confirm --json` or `reject --json` printed; when another decision changed one of its items since, it is refused with `[item-changed]`. A question is reopened only by `listen`, and a confirm's line in the corrections ledger stays |
@@ -153,8 +153,8 @@ with `job-running` while it runs. `--wait` on any of them waits for the job firs
 ### After your answers
 
 An answer names the lines that its clip played, and an answer about a whole voice also gives the voice's other lines the
-name as a guess. The voice library learns less than that: the sound of the clip alone, unless
-`meetings.voices.wholeVoices` is on.
+name as a guess. The voice library learns less than that: the sound of the clip alone. The whole voice helps guesses when
+`meetings.voices.wholeVoices` is on, when several meetings have the voice, or when the meeting has no project.
 
 A minute after your last statement about who speaks (an answer, an assignment, a split, a confirm or a rejection of a
 speaker, or the Undo of one), the engine guesses the other lines again by itself. The end of a
@@ -319,8 +319,8 @@ Your answer saves the first sample.
 
 `meetings.voices.witnesses` decides what the facts may do, for every meeting:
 
-- `teach` (the default): they name voices, and such a voice of 30 seconds or more also helps to guess in later meetings
-  of a project. It is never saved as a sample, it never supports a name that is applied, and your answer replaces it.
+- `teach` (the default): they name voices, and such a voice of 30 seconds or more also helps to guess in later meetings.
+  It is never saved as a sample, it never supports a name that is applied, and your answer replaces it.
 - `name`: they name voices of their own meeting only.
 - `off`: they name nobody. The name that the call or the transcript shows on a voice stays a guess, as before.
 
@@ -329,6 +329,31 @@ tools meetings jobs set witnesses name
 ```
 
 The measured share of right names for each fact is in `docs/adr/0125-meetings-witnesses-name-and-teach.md`.
+
+#### One question for a voice of several meetings
+
+The engine compares the voices that nobody knows for sure over all meetings. When one of them speaks in several, one
+meeting asks: "This voice speaks in 5 meetings, 42 minutes in all. Who is it?" The other meetings keep `Person 1`, or their
+guess, and `meetings show` says where the question is open. They ask nothing.
+
+- Your answer names the voice in its own meeting. The engine then compares the voice in the other meetings again and
+  shows the name there as a guess with a percentage. When it finds somebody else there, or nobody, that meeting asks.
+- When you skip the question, or say that it is somebody else, the next meeting asks.
+- Undo takes the answer back in all of them.
+
+```sh
+tools meetings voices unknown
+tools meetings voices unknown --meeting harbor-sync --json
+tools meetings voices apart 3f9c21ab04de
+tools meetings voices apart 3f9c21ab04de 77b0e1c2d3f4 --undo
+tools meetings jobs set unknown each
+```
+
+`voices unknown` lists each unknown person with the meetings, the minutes, a place to listen to and the voice ids. When
+two voices are not the same person, `voices apart` says so. Without other ids it means all voices that this one is joined
+with. Each of them then asks for itself, and that is kept. `each` turns this off: every meeting asks. REPL:
+`meetings.voices.unknown({ meeting })`, `meetings.voices.apart({ voice, from, undo })`. The measured numbers are in
+`docs/adr/0128-meetings-one-question-for-a-voice-of-several-meetings.md`.
 
 **The percentage belongs to the line, not only to the voice.** It starts from what the voice's name is worth and gets
 lower for each other voice in the line and for a short sound. A voice named at 97 % that speaks alone for four seconds
@@ -1440,15 +1465,17 @@ tools meetings config set meetings.voices.guessFrom answers
 lines of a recording by voice, and one voice can hold minutes of speech although no single line of it is clean enough
 for a sample.
 
-- `off` (the default): no. An answer teaches the sound of its clip alone.
+- Not set (the default): only where nothing else carries the answer on. That is in a meeting without a project, which
+  saves no voice sample, and about [a voice of several meetings](#one-question-for-a-voice-of-several-meetings).
+- `off`: no. An answer teaches the sound of its clip alone.
 - `answers`: a voice of 30 seconds or more that an answer names helps guesses in other meetings. Only an answer in the
   window, on the command line or to an approved request counts. An answer in the `listen` session, a line named by
   ear, an agent and a guess teach no whole voice.
 
 A project can have its own value (`projects.<name>.voices.wholeVoices`). It decides for the project's meetings both
-whether they teach and whether they guess from whole voices.
+whether they teach and whether they guess from whole voices. A meeting without a project follows the general value.
 
-With `answers`, or with `meetings.voices.witnesses` at `teach`, a finish and a run of guesses keep the long voices of the
+Unless this is `off` and `meetings.voices.witnesses` is not `teach`, a finish and a run of guesses keep the long voices of the
 recording in the meeting's folder (`evidence/heard-voices.json`).
 For a meeting finished earlier, `voices backfill <meeting>` hears it once, which takes minutes. The sample itself is
 never saved: each read works it out from the answers of the record, at most one per person, side and meeting. So an Undo

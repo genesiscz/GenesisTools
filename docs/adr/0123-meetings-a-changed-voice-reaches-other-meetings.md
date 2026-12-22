@@ -140,3 +140,8 @@ hundreds of lines without a name. The gain of one more sample is small once the 
   one from the answers too when it is close to them, so the look does not count it. It can miss a second voice that is not.
 - Whole voices (`meetings.voices.wholeVoices`, off by default) are not in the comparison.
 - Two people merged into one start no run, because no sample changed.
+
+## Note, 2026-12-23 00:56: an answer about a shared voice starts the same run
+
+The job `voices` also comes to a meeting whose question waited for the answer of another one
+([0128](0128-meetings-one-question-for-a-voice-of-several-meetings.md)). It says so as its reason.
