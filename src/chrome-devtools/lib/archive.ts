@@ -4,6 +4,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { CdpLike } from "@genesiscz/utils/chrome-devtools/cdp-like";
 import { callInPage } from "@genesiscz/utils/chrome-devtools/evaluate";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalIso } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -290,7 +291,7 @@ function readmeOf(run: Omit<ArchiveRun, "readme">, writtenAt: Date): string {
     const lines = [
         "# Page archive",
         "",
-        `Written ${formatLocalIso(writtenAt).slice(0, 16).replace("T", " ")} by \`tools chrome-devtools archive\`. One folder per page with page.png, page.mhtml, page.html, page.txt and meta.json.`,
+        `Written ${formatLocalIso(writtenAt).slice(0, 16).replace("T", " ")} by \`${toolCommand("chrome-devtools archive")}\`. One folder per page with page.png, page.mhtml, page.html, page.txt and meta.json.`,
         "",
     ];
     for (const row of run.pages) {

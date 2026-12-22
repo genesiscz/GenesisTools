@@ -147,7 +147,7 @@ export function registerBatteryCommand(program: Command): void {
         .description("One status line per tick and one event line per transition (Ctrl-C stops)")
         .option("--every <duration>", "time between reads (min 1s)", "5s")
         .option("--for <duration>", "stop after this long")
-        .option("--record", "write samples and events into tools metrics")
+        .option("--record", `write samples and events into ${toolCommand("metrics")}`)
         .option("--json", "one JSON line per tick and per event")
         .action(async (opts: { every: string; for?: string; record?: boolean; json?: boolean }) => {
             const everyMs = unwrap(parseDurationFlag({ flag: "--every", text: opts.every, minMs: 1_000 }));
@@ -169,7 +169,7 @@ export function registerBatteryCommand(program: Command): void {
 
     battery
         .command("sample")
-        .description("Record one power reading into tools metrics (the sampler daemon task runs this)")
+        .description(`Record one power reading into ${toolCommand("metrics")} (the sampler daemon task runs this)`)
         .action(async () => {
             let snapshot: PowerSnapshot;
             try {

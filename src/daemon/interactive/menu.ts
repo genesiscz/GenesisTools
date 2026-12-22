@@ -142,7 +142,7 @@ async function addTask(): Promise<void> {
         return;
     }
 
-    await saveEditedTask(edited, "tools daemon (menu)");
+    await saveEditedTask(edited, `${toolCommand("daemon")} (menu)`);
     p.log.success(`Task "${edited.task.name}" created`);
 }
 

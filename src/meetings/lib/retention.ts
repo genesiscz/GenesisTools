@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { PROXY_FILE } from "@app/recorder/lib/proxy";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -275,7 +276,7 @@ export function pruneCaptures(
     if (left.length > 0) {
         log.warn(
             { left: left.length, sample: left.slice(0, 3), meetings: plans.length, days: options.days },
-            "capture retention left paths in place: the tools rm rules move them only with the owner's approval (tools rm -n <path> names the rule)"
+            `capture retention left paths in place: the ${toolCommand("rm")} rules move them only with the owner's approval (${toolCommand("rm", "-n")} <path> names the rule)`
         );
     }
 
