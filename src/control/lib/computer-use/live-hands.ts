@@ -7,7 +7,7 @@ import { type Control, type Page, showsText, type Wanted } from "./live-page";
 import { samePlace } from "./live-place";
 import { secretField } from "./live-privacy";
 import { Halt, Reach, type Sent, type StepReceipt } from "./live-reach";
-import { foldText, isTrash, riskyKey, riskyText, secretText } from "./live-risk";
+import { foldText, isTrash, plainWords, riskyKey, riskyText, secretText } from "./live-risk";
 import type { ActionStep, ClickKind, ControlName, ScriptStep, Spot } from "./live-script";
 import type { ComputerState, ComputerUse } from "./session";
 
@@ -115,9 +115,34 @@ export class Hands extends Reach {
     private home?: { pid: number; window: number };
     /** A step from memory presses its switch only when it is as it was then. */
     private expectedSwitch?: boolean;
+    /** The switches this run pressed, and in which list. */
+    private readonly switched = new Map<string, number>();
+    private list = 0;
+
+    /** The planner starts to write another list. After new words of the user a switch may go back. */
+    nextList({ newWords = false } = {}) {
+        this.list++;
+        if (newWords) {
+            this.switched.clear();
+        }
+    }
 
     get kept() {
         return this.keeping && { name: this.keeping.name, length: this.keeping.text.length };
+    }
+
+    /**
+     * A control that the goal names, that came up after the planner read the window, and that no step used. A name of
+     * one word does not count: "Open" is too often only a word of the goal.
+     */
+    overlooked(): Control | undefined {
+        const said = plainWords(this.plan.goal);
+        const read = new Set(this.seen?.controls.map(({ name }) => name));
+        return this.page.controls.find(({ name, pressable, editable }) => {
+            const words = plainWords(name);
+            const isNew = (pressable || editable) && !read.has(name) && !this.used.has(name);
+            return isNew && words.trim().includes(" ") && said.includes(words);
+        });
     }
 
     /** Throws a Halt when the step cannot go on. The receipt says what was sent, also after a throw. */
@@ -223,6 +248,16 @@ export class Hands extends Reach {
         if (this.expectedSwitch !== undefined && this.expectedSwitch !== before) {
             throw new Halt("hold", `${say(first.name)} is ${before ? "on" : "off"} already.`);
         }
+        const key = `${this.page.state.window.id} ${first.nth} ${first.name}`;
+        const list = this.switched.get(key);
+        if (before !== undefined && list !== undefined && list !== this.list) {
+            // A planner that means it writes the same step again, and then it runs.
+            this.switched.delete(key);
+            throw new Halt(
+                "hold",
+                `${say(first.name)} is ${before ? "on" : "off"} now, because this run pressed it. One more press puts it back.`
+            );
+        }
         this.receipt.was = before;
         const change: Change =
             before === undefined
@@ -241,6 +276,9 @@ export class Hands extends Reach {
             }
             return isChecked(control) ? press(control) : this.tap(control);
         });
+        if (before !== undefined) {
+            this.switched.set(key, this.list);
+        }
         this.changed(change);
     }
 
@@ -609,6 +647,7 @@ export class Hands extends Reach {
                 this.sent(reply.opened === "dialog");
                 this.sinceSeen++;
                 receipt.reactMs = typeof reply.reactMs === "number" ? reply.reactMs : undefined;
+                this.used.add(target.name);
                 this.changed({ kind: "other", step: `Click ${say(target.name)}` });
                 return;
             }

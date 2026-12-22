@@ -3,7 +3,7 @@ import { DEFAULT_CONTROL_MEMORY, loadJevSettings } from "@genesiscz/utils/ai/eva
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { z } from "zod";
-import { foldText } from "./live-risk";
+import { plainWords } from "./live-risk";
 import { readStep, type ScriptStep } from "./live-script";
 
 const log = logger.child({ component: "control:memory" });
@@ -57,11 +57,6 @@ const storedPlans = z.object({ version: z.literal(1), plans: z.record(z.string()
 type StoredPlans = z.infer<typeof storedPlans>;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
-const words = (text: string) =>
-    ` ${foldText(text)
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter(Boolean)
-        .join(" ")} `;
 
 /** The names a step depends on. Nothing for a step that is not kept: a typed text, or a place in one picture. */
 function namesOf(step: ScriptStep): string[] | undefined {
@@ -94,7 +89,7 @@ function namesOf(step: ScriptStep): string[] | undefined {
 
 /** Undefined when this list must not be kept. Else whether the goal names everything in it. */
 export function readKnown(goal: string, steps: KnownStep[]): { given: boolean } | undefined {
-    const said = words(goal);
+    const said = plainWords(goal);
     let given = true;
     for (const { line } of steps) {
         const step = readStep(line);
@@ -103,7 +98,7 @@ export function readKnown(goal: string, steps: KnownStep[]): { given: boolean } 
             return undefined;
         }
         given &&= names.every(
-            (name) => !name.startsWith("#") && words(name).trim() !== "" && said.includes(words(name))
+            (name) => !name.startsWith("#") && plainWords(name).trim() !== "" && said.includes(plainWords(name))
         );
     }
 
@@ -114,7 +109,7 @@ function openPlans(value: unknown): StoredPlans["plans"] {
     return storedPlans.safeParse(value).data?.plans ?? {};
 }
 
-const keyOf = ({ goal, app }: PlanRequest) => digest(`${app}\n${words(goal)}`);
+const keyOf = ({ goal, app }: PlanRequest) => digest(`${app}\n${plainWords(goal)}`);
 
 /** In a file only this user can read. It holds names of controls, and neither the goal nor a text that was typed. */
 export function filePlanMemory(storage = new Storage("control"), now = Date.now): PlanMemory {

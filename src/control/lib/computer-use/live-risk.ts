@@ -70,6 +70,14 @@ export function foldText(text: string) {
     return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/gu, "l").replace(/Ł/gu, "L").toLowerCase();
 }
 
+/** The words alone, each between two spaces, so that `includes` finds a name only as whole words. */
+export function plainWords(text: string) {
+    return ` ${foldText(text)
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean)
+        .join(" ")} `;
+}
+
 /** True when a control with this text may do something that cannot be undone, or when nobody can tell. */
 export function riskyText(text: string) {
     const plain = foldText(text);
