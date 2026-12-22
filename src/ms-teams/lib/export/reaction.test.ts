@@ -14,6 +14,12 @@ describe("reactions", () => {
         expect(reactionEmoji("companylogo")).toBe("companylogo");
     });
 
+    test("a name that only looks like a known one keeps its name", () => {
+        for (const name of ["constructor", "toString", "ffffff_x", "dead_beef"]) {
+            expect(reactionEmoji(name)).toBe(name);
+        }
+    });
+
     test("the line shows a count only above one", () => {
         expect(
             reactionsLine([

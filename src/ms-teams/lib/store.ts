@@ -78,6 +78,7 @@ export class TeamsCache {
         this.db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
             text, content=messages, content_rowid=rowid, tokenize='unicode61'
         )`);
+        this.addClientMessageIdColumn();
         this.migrateMessagesToRetainedSchema();
         this.createMessageIndexAndTriggers();
         this.db.run(`CREATE TABLE IF NOT EXISTS people (
@@ -115,6 +116,15 @@ export class TeamsCache {
             subject TEXT NOT NULL,
             PRIMARY KEY (call_id, at, kind, subject)
         )`);
+    }
+
+    /** Older stores have no client_message_id; the next sync fills it for every message still in the Teams cache. */
+    private addClientMessageIdColumn(): void {
+        const columns = this.db.query(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
+
+        if (!columns.some((c) => c.name === "client_message_id")) {
+            this.db.run(`ALTER TABLE messages ADD COLUMN client_message_id TEXT`);
+        }
     }
 
     /**
@@ -272,6 +282,7 @@ export class TeamsCache {
                     msg.id,
                     msg.conversationId,
                     msg.sequenceId,
+                    msg.clientMessageId,
                     msg.version,
                     msg.originalArrivalTime,
                     msg.fromMri,
@@ -714,6 +725,7 @@ export class TeamsCache {
 
 const MESSAGE_CONTENT_COLUMNS = [
     "sequence_id",
+    "client_message_id",
     "version",
     "original_arrival_time",
     "from_mri",
@@ -734,6 +746,7 @@ function messagesTableSql(table: string): string {
         id TEXT NOT NULL,
         conversation_id TEXT NOT NULL,
         sequence_id INTEGER,
+        client_message_id TEXT,
         version INTEGER,
         original_arrival_time INTEGER NOT NULL,
         from_mri TEXT,
@@ -802,6 +815,7 @@ function mapMessageRow(row: Record<string, unknown>): MessageRow {
         id: String(row.id),
         conversationId: String(row.conversation_id),
         sequenceId: typeof row.sequence_id === "number" ? row.sequence_id : null,
+        clientMessageId: row.client_message_id ? String(row.client_message_id) : null,
         version: typeof row.version === "number" ? row.version : null,
         originalArrivalTime: Number(row.original_arrival_time),
         fromMri: row.from_mri ? String(row.from_mri) : null,

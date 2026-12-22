@@ -33,16 +33,25 @@ describe("replyFromHtml", () => {
     });
 });
 
+describe("replyFromHtml on a preview with line breaks", () => {
+    test("keeps the words of two lines apart", () => {
+        const html =
+            '<blockquote itemtype="http://schema.skype.com/Reply"><p itemprop="preview">first<br>second</p></blockquote>';
+        expect(replyFromHtml({ html, replyToId: "1" })?.excerpt).toBe("first second");
+    });
+});
+
 describe("dropPendingCopies", () => {
-    const delivered = { sequenceId: 578, fromMri: "8:orgid:me", text: "same  text", originalArrivalTime: 1_000_065 };
-    const pending = { sequenceId: 0, fromMri: "8:orgid:me", text: "same text", originalArrivalTime: 1_000_000 };
+    const delivered = { sequenceId: 578, fromMri: "8:orgid:me", clientMessageId: "111" };
+    const pending = { sequenceId: 0, fromMri: "8:orgid:me", clientMessageId: "111" };
 
     test("drops the local copy of a delivered message", () => {
         expect(dropPendingCopies([pending, delivered])).toEqual([delivered]);
     });
 
-    test("keeps a message that was never delivered", () => {
-        const unsent = { ...pending, text: "other text" };
-        expect(dropPendingCopies([unsent, delivered])).toEqual([unsent, delivered]);
+    test("keeps a message that was never delivered, however much it looks like a delivered one", () => {
+        const unsent = { ...pending, clientMessageId: "222" };
+        const unknown = { ...pending, clientMessageId: null };
+        expect(dropPendingCopies([unsent, unknown, delivered])).toEqual([unsent, unknown, delivered]);
     });
 });
