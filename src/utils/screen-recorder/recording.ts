@@ -767,7 +767,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             apps,
             action: setup.action,
             frames: frames ?? "stream",
-            sound: change.sound ?? before?.sound ?? "stream",
+            sound: this.sound.sources.includes("system") ? (change.sound ?? before?.sound ?? "stream") : "none",
             quit: before?.quit ?? [],
             ...(why ? { streamReason: why } : {}),
             ...(paced?.everySec !== undefined

@@ -68,8 +68,8 @@ export interface NeverCaptureStart {
 export async function startNeverCapture(options: {
     recorder: FrameRecorder;
     settings: NeverCaptureSettings;
-    /** The recording has a continuous sound session with the system sound (the tap is possible). */
-    soundSession: boolean;
+    /** How the recording takes the system sound: in its continuous session (the tap is possible), in the pieces, or not. */
+    systemSound: "session" | "pieces" | "none";
     onQuit?: (apps: CaptureBlocker[]) => void;
 }): Promise<NeverCaptureStart | undefined> {
     const { recorder, settings } = options;
@@ -152,7 +152,12 @@ export async function startNeverCapture(options: {
                       apps: blockers.map(statusApp),
                       action: settings.action,
                       frames: plan.frameSource === "auto" && blockers.length > 0 ? "screenshot" : "stream",
-                      sound: plan.preferTap && options.soundSession ? "tap" : "stream",
+                      sound:
+                          options.systemSound === "none"
+                              ? "none"
+                              : plan.preferTap && options.systemSound === "session"
+                                ? "tap"
+                                : "stream",
                       quit: quit.map((app) => ({
                           name: app.name,
                           ...(app.bundleId ? { bundleId: app.bundleId } : {}),
@@ -217,16 +222,17 @@ export async function relaunchQuitApps(options: {
 /** The `record status` lines of a recording's never-capture status. */
 export function captureBlockersStatusLines(status: CaptureBlockersStatus, relaunch: boolean): string[] {
     const frames = status.frames === "screenshot" ? "Frames come by screenshot" : "Frames come from the capture stream";
-    const sound =
-        status.sound === "tap"
-            ? "the system sound through the audio tap"
-            : "the system sound through the display stream";
+    const sound = {
+        tap: ", the system sound through the audio tap",
+        stream: ", the system sound through the display stream",
+        none: "",
+    }[status.sound];
     const apps = status.apps.length > 0 ? appsOnDisplays(status.apps) : "none left on the displays";
     // The apps are every one seen since the start; the newest capture found none of them on screen.
     const lines = [
         status.frames === "stream" && status.streamReason === "no-window"
-            ? `Never-capture windows seen in this recording: ${apps}. None was on screen when the newest capture started, so frames come from the capture stream, ${sound}.`
-            : `Never-capture windows: ${apps}. ${frames}, ${sound}.`,
+            ? `Never-capture windows seen in this recording: ${apps}. None was on screen when the newest capture started, so frames come from the capture stream${sound}.`
+            : `Never-capture windows: ${apps}. ${frames}${sound}.`,
     ];
 
     if (status.screenshotPace) {

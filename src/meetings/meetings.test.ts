@@ -4957,7 +4957,7 @@ describe("the meetings recorder loop", () => {
                 apps: [{ name: "Shade", bundleId: "com.example.shade", displays: [1] }],
                 action: "quit",
                 frames: "screenshot",
-                sound: "stream",
+                sound: "none",
                 quit: [{ name: "Dimmer", bundleId: "com.example.dimmer", path: "/Applications/Dimmer.app" }],
             });
             expect(run.state.warning ?? "").not.toContain("Never-capture");
