@@ -1,5 +1,6 @@
 import { formatDateTime, formatLocalDate, formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { escapeMarkdown } from "@genesiscz/utils/markdown/escape";
 import type { MessageRow } from "./types";
 
 export type ExportFormat = "json" | "csv" | "txt" | "md";
@@ -150,11 +151,6 @@ function markdownStream(title: string, senderNames: Map<string, string> | undefi
         },
         end: () => "\n",
     };
-}
-
-/** Backslash-escapes every ASCII punctuation character, which CommonMark allows for each of them. */
-export function escapeMarkdown(text: string): string {
-    return text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
 }
 
 function incomingLabel(message: ExportRow, title: string, senderNames: Map<string, string> | undefined): string {
