@@ -47,6 +47,8 @@ import {
     meetingSummaryRead,
     meetingsMethod,
     meetingsSearch,
+    meetingTranscribeMake,
+    meetingTranscribePreview,
     meetingVoice,
     momentSave,
     voiceBackfill,
@@ -133,6 +135,16 @@ export const summaryMake = defineMethod({
     ...meetingSummaryMake,
     name: "summaryMake",
     doc: `Send a meeting's transcript to the model that the meetings model settings allow and save the summary, meetings.summaryMake({ meeting, replace? }). Only when the user asked for a summary; read summaryPreview first. Without replace: true a saved summary stays and nothing is sent. { made: false, code, text } says why there is none. CLI twin: ${toolCommand("meetings", "summary")} <meeting> --make --yes.`,
+});
+export const transcribePreview = defineMethod({
+    ...meetingTranscribePreview,
+    name: "transcribePreview",
+    doc: `What writing our own recorder's sound down would do, meetings.transcribePreview({ meeting: "last" }): model, seconds of sound, usd (0 for a local model, null when unknown), use ("lines": the words become the transcript; "comparison": another source owns the lines and nothing changes), replaces, and refusal when nothing would run. It runs no model. CLI twin: ${toolCommand("meetings", "transcribe")} <meeting> --dry-run.`,
+});
+export const transcribe = defineMethod({
+    ...meetingTranscribeMake,
+    name: "transcribe",
+    doc: `Write our own recorder's sound down with the local model, meetings.transcribe({ meeting, language? }): the transcript of a recording that no other source has. It takes minutes; a stopped run goes on where it was. Read transcribePreview first. Name a provider that is not local only when the user asked for it: the sound leaves this Mac and can cost money. Lines with answers on them are never replaced. CLI twin: ${toolCommand("meetings", "transcribe")} <meeting>.`,
 });
 export const open = defineMethod({
     name: "open",
@@ -1412,6 +1424,8 @@ export const meetingsToolsetApi = defineApi({
         summary,
         summaryPreview,
         summaryMake,
+        transcribePreview,
+        transcribe,
         levels,
         schemaMethod,
         open,

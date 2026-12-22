@@ -14,6 +14,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `new --source wisprflow:<id>` | Create it from a source's meeting: title, times, people, the calendar entry |
 | `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `show` also says how many seconds of sound the recorder lost, per source (`lostSound` in the JSON; a muted or paused stretch is no loss), and which exported and polished files are older than the last change of a speaker's name (`olderExports`): such a file can still show a name that was corrected. REPL: `meetings.show({ meeting })`. `--limit` keeps the newest n, after `--project` |
 | `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`. REPL: `meetings.search(words)` |
+| `transcribe <meeting> [--dry-run] [--language <code>] [--provider <name>] [--model <model>] [-y] [--json]` | Write our own recorder's sound down: the transcript of a recording that no other source has. The local model is the default and free. `--dry-run` prints the model, the minutes and the price. See [Our own words](#our-own-words). REPL: `meetings.transcribePreview({ meeting })`, `meetings.transcribe({ meeting })` |
 | `summary <meeting> [--json]`, `summary <meeting> --make [-y]` | The saved summary: decisions, asks with their owner, open questions, each with the lines that show it. `--make` asks a model for a new one, after a preview of the cost. See [A summary of a meeting](#a-summary-of-a-meeting). REPL: `meetings.summary({ meeting })`, `.summaryPreview`, `.summaryMake` |
 | `set <meeting> --project <name> \| --title <text>` | Change a field |
 | `set <meeting> [--unset-seats] [--unset-speaker-labels] [--unset-assignments]` | Clear the specified speaker decisions in one reversible step. Unsetting seats restores the missing value, distinct from an explicitly empty room. Meeting tags stay. Use `journal <meeting>` and `reopen <meeting> --token <token>` for Undo. |
@@ -766,6 +767,39 @@ Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class na
   first and ours fill the gaps it left (`global.sources.prefer.speaking`).
 
 `tools meetings call-window` shows the same reading now; in the node REPL it is `meetings.callWindow()`.
+
+### Our own words
+
+A recording that no other source wrote down gets its transcript from our own two tracks.
+
+```bash
+tools meetings transcribe last --dry-run   # the model, the minutes and the price
+tools meetings transcribe last
+```
+
+- Each track is written down alone, and only where somebody speaks. So the side of each line is known: `Speaker 1` is
+  the microphone and `Speaker 2` is the call. The engine separates and names the voices after that, as in every meeting.
+- Where the microphone only hears the loudspeakers, it gives no words. The call's own track has them.
+- The words become the lines only when no other source owns them. Else they are kept in `own-transcript.json` for
+  comparison, and nothing in the meeting changes.
+- The model is the local default of `tools transcribe` (`onnx-community/whisper-large-v3-turbo`). It needs the `local-hf`
+  account (`tools ai config account add --provider local-hf --name local-hf`), and the first run downloads the model. A
+  provider that costs money runs only when you name it with `--provider`, and the command asks first.
+- A run that stopped goes on where it was: the finished pieces are in `evidence/own-words.json`.
+- Lines with an answer, a name or a comment on them are never replaced by a new run.
+- The two tracks are also saved as one file in `audio/` (`two-channels-*.ogg`), because the voice comparison reads that
+  shape. `audioRetentionDays` removes it together with the tracks.
+
+After a recording this happens by itself, in the same background job as the engine's guesses. The job waits 30 minutes
+for another source, and longer while a source has a meeting of the same time that is not linked yet. Then it makes the
+words, once. It waits for power and for a running recording like every engine job (`engine.onBattery`). The settings, with
+`tools meetings config set <path> <json>`:
+
+- `sources.recorder.words.afterRecording`: `when-missing` (default) or `off`.
+- `sources.recorder.words.language`: a code such as `cs`, or `auto`. Without it, `global.language`.
+
+A source that is linked later does not replace our lines, so no answer on them is lost. Its readings fill what our own
+recording does not know ([ADR 0114](../../docs/adr/0114-meetings-a-list-of-sources.md)).
 
 ### Autostart
 

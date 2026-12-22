@@ -65,6 +65,7 @@ import {
     toneSoundSchema,
 } from "../moment-schema";
 import type { MeetingsOverview } from "../overview";
+import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { TRACK_KINDS } from "../sound";
@@ -258,6 +259,26 @@ export const meetingSummaryMake = defineMethod({
     result: summaryMadeSchema,
     resultName: "{ made: true, summary } | { made: false, code, text, call? }",
     doc: "Send the meeting's transcript to the model that the meetings model settings allow, and save its summary. Call it only when the user asked for a summary. Without replace: true a saved summary stays and nothing is sent. A refusal is a value with its code. CLI twin: meetings summary --make.",
+    effect: "destructive",
+    mcp: { openWorld: true },
+});
+
+export const meetingTranscribePreview = defineMethod({
+    name: "meeting.transcribe.preview",
+    params: ownWordsParamsSchema,
+    result: ownWordsPlanSchema,
+    resultName:
+        "{ meeting, title, provider, model, remote, language, seconds, speechMeasured, usd, use, replaces?, refusal? }",
+    doc: "What writing our own recorder's sound down would do: the model, the seconds of sound, the price (0 for a local model, null when unknown), whether the words become the lines (use: lines) or are only kept for comparison because another source owns the lines, what they replace, and why nothing would run. It runs no model and writes nothing. CLI twin: meetings transcribe --dry-run.",
+    effect: "read",
+});
+
+export const meetingTranscribeMake = defineMethod({
+    name: "meeting.transcribe",
+    params: ownWordsParamsSchema,
+    result: ownWordsMadeSchema,
+    resultName: "{ meeting, use, lines, model, readSec }",
+    doc: "Write our own recorder's sound down with the local model: a recording without another source gets its transcript, and then the engine's job. It takes minutes. A run that stopped goes on where it was. Name a provider that is not local only when the user asked for it: the sound goes to a server and can cost money. Lines with answers on them are never replaced. CLI twin: meetings transcribe.",
     effect: "destructive",
     mcp: { openWorld: true },
 });
@@ -2345,6 +2366,8 @@ export const meetingsApi = defineApi({
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,
+        meetingTranscribePreview,
+        meetingTranscribeMake,
         wordTimingsGenerate,
         revisions,
         decisionPlan,

@@ -462,6 +462,9 @@ export class MeetingsToolset extends ReplToolset {
                 summaryPreview: serviceCall("meeting.summary.preview"),
                 summaryMake: async (params: MeetingsParams<"meeting.summary.make">) =>
                     withMeetingsClient((client) => client.call("meeting.summary.make", params), { role: "agent" }),
+                transcribePreview: serviceCall("meeting.transcribe.preview"),
+                transcribe: async (params: MeetingsParams<"meeting.transcribe">) =>
+                    withMeetingsClient((client) => client.call("meeting.transcribe", params), { role: "agent" }),
                 look: async (input: z.input<typeof look.params>) => lookMeeting(store, input),
                 measure: async ({ meeting }: z.input<typeof measure.params>) => {
                     // lazy, like exportMeeting: the room-call scorer loads only for a measurement

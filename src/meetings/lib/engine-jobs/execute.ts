@@ -8,8 +8,11 @@ import type { EngineJobTrigger } from "./job";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
-/** A background run may yield for long while the Mac is busy; past this it is stuck. */
-const RUN_DEADLINE_MS = 2 * 60 * 60_000;
+/**
+ * A background run may yield for long while the Mac is busy; past this it is stuck. The words of our own recording can
+ * take as long as the meeting did, and a run that ends here goes on from its saved clips when somebody starts it again.
+ */
+const RUN_DEADLINE_MS = 6 * 60 * 60_000;
 /** What a stopped run gets to stop its own workers before it is killed. */
 const STOP_GRACE_MS = 5_000;
 

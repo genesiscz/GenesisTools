@@ -7,12 +7,13 @@ import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/reco
 import type { MeetingEvidence, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { CallTimeline } from "../call-timeline";
 import { MEETING_PLATFORMS } from "../platforms";
-import { hasClockStep, meetingSound, readAudioRows, readSoundClock, SOUND_CLOCK_FILE } from "../sound";
+import { hasClockStep, readSoundClock, SOUND_CLOCK_FILE } from "../sound";
 import { NativeCallWindow } from "./call-window";
 import { readOwnChannels } from "./channels";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { followedCall, liveCall } from "./live-call";
 import { CALL_READINGS_FILE, readOwnReadings } from "./readings";
+import { recorderTracksOf } from "./recorder-tracks";
 import { readOwnWords } from "./words";
 
 /**
@@ -34,6 +35,8 @@ export function ownRecordingSource(store: MeetingStore): TranscriptSource {
     return {
         id: "recorder",
         label: "Our own recording",
+        // The file of our two tracks (`writeTwoChannels`).
+        sourceLayout: "left-mic",
         facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         load: async (id) => {
             const record = recordOf(id);
@@ -135,16 +138,4 @@ function ownEvidence(options: {
         files: names.map((name) => ({ name: basename(name), bytes: statSync(join(folder, name)).size })),
         coverage: { channels: channels?.coverage ?? [], speaking: readings?.coverage ?? [] },
     };
-}
-
-/** Our tracks alone: another source's sound needs a probe of its file, and nothing here reads it. */
-function recorderTracksOf(folder: string, timelineZeroMs: number) {
-    const clock = readSoundClock(folder);
-    return meetingSound({
-        folder,
-        timelineZeroMs,
-        rows: readAudioRows(folder),
-        ...(clock ? { clock } : {}),
-        tracks: "best",
-    }).tracks;
 }

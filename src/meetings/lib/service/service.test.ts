@@ -4354,6 +4354,13 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "meeting.summary.make", { meeting: "nope" });
     await ask(
         window,
+        "meeting.transcribe.preview",
+        { meeting: REVIEW.id },
+        "What writing our own recording down would do; this meeting has none, and refusal says so."
+    );
+    await ask(window, "meeting.transcribe", { meeting: "nope" });
+    await ask(
+        window,
         "models.call",
         { meeting: REVIEW.id, id: "last" },
         "One call with its texts; a call whose log was off has none."

@@ -5,6 +5,7 @@ import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { LiveRecording, MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
+import { wantsOwnWords } from "../own-recording/setting";
 import { readRecorderState } from "../recorder-shared";
 import { type LinkedSource, linkedSource, meetingSource, providerSourceIds } from "../sources";
 import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode, quietMs } from "./job";
@@ -17,6 +18,14 @@ const SETTLED_AFTER_MS = 10 * 60_000;
 /** A job whose transcript never comes ends after this long, so the list does not fill with jobs that cannot run. */
 export const TRANSCRIPT_WITHIN_MS = 48 * 60 * 60_000;
 
+/**
+ * A source can take this long to give its meeting, and once our own words are the lines they stay (ADR 0114). So the job
+ * writes a recording down only after this time, and only when no source has a meeting of the same time.
+ */
+export const OTHER_SOURCE_WITHIN_MS = 30 * 60_000;
+/** How long before our recording a source's meeting may have started and still be the same call. */
+const SAME_CALL_BEFORE_MS = 4 * 60 * 60_000;
+
 /** What a transcript check found: lines and an end, lines that may still grow, or none. */
 export type TranscriptState = "ended" | "growing" | "none";
 
@@ -26,6 +35,8 @@ export interface EngineJobFacts {
     recording(): Promise<boolean>;
     onBattery(): Promise<boolean>;
     transcript(record: MeetingRecord): Promise<TranscriptState>;
+    /** A source has a meeting of the same time that no record has yet: its lines can still come to this one. */
+    unlinkedMeeting(record: MeetingRecord): Promise<boolean>;
 }
 
 type OpenSource = (id: MeetingSourceId) => Promise<TranscriptSource>;
@@ -89,6 +100,32 @@ export function engineJobFacts(options: {
                 return "none";
             }
         },
+        unlinkedMeeting: async (record) => {
+            const fromMs = Date.parse(record.start);
+            const toMs = record.end ? Date.parse(record.end) : Date.now();
+            const range = { from: new Date(fromMs - SAME_CALL_BEFORE_MS), to: new Date(toMs) };
+
+            for (const id of providerSourceIds()) {
+                try {
+                    const meetings = await (await (options.sources ?? meetingSource)(id)).meetingsBetween(range);
+                    const same = meetings?.filter(
+                        ({ start, end }) =>
+                            Date.parse(start) < toMs && (end ? Date.parse(end) > fromMs : Date.parse(start) >= fromMs)
+                    );
+                    const linked = same?.length
+                        ? new Set(store.list().map(({ sources }) => sources[id]?.meetingId))
+                        : undefined;
+
+                    if (same?.some(({ sourceMeetingId }) => !linked?.has(sourceMeetingId))) {
+                        return true;
+                    }
+                } catch (error) {
+                    log.debug({ error, source: id }, "a source's meetings do not read; it counts as having none");
+                }
+            }
+
+            return false;
+        },
     };
 }
 
@@ -121,8 +158,11 @@ export async function jobReadiness(input: {
     const setting = resolveEngineRun({ record, config });
 
     const afterAnswers = job.trigger === "answers";
+    const ownWords = wantsOwnWords(store, record, config);
+    const off = automatic && (afterAnswers ? setting.afterAnswers : setting.afterRecording).value === "off";
 
-    if (automatic && (afterAnswers ? setting.afterAnswers : setting.afterRecording).value === "off") {
+    // Words that are missing are their own reason for the run after a recording, whatever the guesses are set to.
+    if (off && (afterAnswers || !ownWords)) {
         const what = afterAnswers ? "your answers" : "a recording";
         return { kind: "cancel", text: `The run after ${what} was turned off in the settings.` };
     }
@@ -143,6 +183,13 @@ export async function jobReadiness(input: {
     const ageMs = now.getTime() - Date.parse(job.queuedAt);
 
     if (transcript === "ended" || (transcript === "growing" && ageMs >= SETTLED_AFTER_MS)) {
+        return { kind: "ready" };
+    }
+
+    // Somebody who asks for the run waits for it, so only a run by itself gives another source its time.
+    const itsTimeIsOver = !automatic || ageMs >= OTHER_SOURCE_WITHIN_MS;
+
+    if (ownWords && transcript === "none" && itsTimeIsOver && !(await facts.unlinkedMeeting(record))) {
         return { kind: "ready" };
     }
 

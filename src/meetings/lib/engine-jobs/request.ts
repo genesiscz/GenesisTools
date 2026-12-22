@@ -5,6 +5,7 @@ import type { ServiceLaunch } from "@genesiscz/utils/rpc/service-host";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { isInTestTempRoot, isTestProcess } from "@genesiscz/utils/test-process";
 import type { JournalEntry } from "../decision-actions";
+import { wantsOwnWords } from "../own-recording/setting";
 import { openQuestions } from "../questions";
 import { launchMeetingsService, meetingsServiceDir } from "../service/launch";
 import { type EngineJob, type EngineJobTrigger, isActive, quietMs } from "./job";
@@ -70,7 +71,8 @@ export async function requestEngineJob(options: {
 
 /**
  * The end of a recording, whoever saw it: the recorder, a source link, the watcher that closed an interrupted one. It
- * adds a job unless the project or the global setting says `off`. A store outside the normal home keeps the job for
+ * adds a job unless the project or the global setting says `off`, and also then when the recording has no transcript and
+ * its own setting asks for one. A store outside the normal home keeps the job for
  * the next service somebody starts there and launches none, as it gets no watcher either. Never throws: a recording
  * must end whatever the engine does.
  */
@@ -209,7 +211,7 @@ async function requestByItself(
         const { afterRecording, afterAnswers } = resolveEngineRun({ record, config });
         const setting = trigger === "answers" ? afterAnswers : afterRecording;
 
-        if (setting.value === "off") {
+        if (setting.value === "off" && (trigger === "answers" || !wantsOwnWords(store, record, config))) {
             log.info({ meeting, trigger, from: setting.from }, "the engine's own run is off");
             return undefined;
         }

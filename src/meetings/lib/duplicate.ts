@@ -257,6 +257,7 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
 
                         closeCopiedListeners(to);
                         repointPaths(record, from, to);
+                        repointOwnRecording(record, original.id);
                     } catch (error) {
                         try {
                             rollback();
@@ -316,6 +317,17 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
         ...(omittedFromId ? { omittedFromId } : {}),
         ...(kept ? { kept } : {}),
     };
+}
+
+/** Our own recording is in the meeting's folder, so its source is the copy itself and not the original. */
+function repointOwnRecording({ id, sources, audio }: MeetingRecord, from: string): void {
+    if (sources.recorder?.meetingId === from) {
+        sources.recorder.meetingId = id;
+    }
+
+    if (audio?.sources?.recorder?.sourceMeetingId === from) {
+        audio.sources.recorder.sourceMeetingId = id;
+    }
 }
 
 /** Repoints record paths from `from` to `to`, preserving history and opaque context revision content. */

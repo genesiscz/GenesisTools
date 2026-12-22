@@ -486,6 +486,9 @@ describe("toolset method names", () => {
             expect(describeMethod([api], `meetings.${name}`)).toContain("meetings summary");
         }
         expect(api.methods.find((method) => method.name === "summary")?.effect).toBe("read");
+        for (const name of ["transcribePreview", "transcribe"]) {
+            expect(describeMethod([api], `meetings.${name}`)).toContain("meetings transcribe");
+        }
         expect(api.methods.find((method) => method.name === "summaryMake")?.effect).toBe("destructive");
         expect(describeMethod([api], "meetings.polish.check")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.polish.check")).toContain("--check");

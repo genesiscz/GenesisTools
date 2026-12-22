@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { concurrentMap } from "@genesiscz/utils/async";
-import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { EvidenceSpan } from "@genesiscz/utils/meetings/sources";
@@ -15,6 +14,7 @@ import type { SoundPiece, SoundTrack } from "../sound";
 import { ECHO_CELL_SEC, ECHO_RATE, ECHO_REACH_SEC } from "./echo-path";
 import { OWN_CHANNELS_FILE } from "./files";
 import { type EchoPair, FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
+import { decodePiece } from "./track-sound";
 
 const { log } = logger.scoped("meetings-own-channels");
 
@@ -187,31 +187,12 @@ const ECHO_SHARE = 0.5;
 const ECHO_RULE = 1;
 /** Two pieces that touch by less than this are neighbours of different minutes. */
 const MIN_SHARED_SEC = 1;
-/** The decoder's longest window; also a good length for the fit of one room response. */
+/** A good length for the fit of one room response. */
 const WINDOW_SEC = 60;
 /** Twenty pieces are ten minutes of both tracks: a stop loses no more than their work. */
 const BATCH = 20;
 const DECODERS = 4;
 const SAVE_LOCK_MS = 30_000;
-
-/** A piece at `SPEECH_RATE`, both channels of a stereo file mixed. */
-async function decodePiece({ piece }: OwnPiece, signal?: AbortSignal): Promise<Float32Array> {
-    const parts: Float32Array[] = [];
-    for (let fromSec = 0; fromSec < piece.durationSec; fromSec += WINDOW_SEC) {
-        const toSec = Math.min(piece.durationSec, fromSec + WINDOW_SEC);
-        parts.push(await toFloat32AudioWindow(piece.path, { fromSec, toSec, decoderThreads: 1, signal }));
-    }
-
-    const samples = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of parts) {
-        samples.set(part, at);
-        at += part.length;
-    }
-
-    // A decoder can pass full scale by a little, and the model refuses that.
-    return samples.map((value) => Math.max(-1, Math.min(1, value)));
-}
 
 function lowRate(samples: Float32Array): Float32Array {
     const step = SPEECH_RATE / ECHO_RATE;
@@ -362,7 +343,7 @@ export async function measureOwnChannels(options: {
         const decoded = await concurrentMap({
             items: needed,
             concurrency: DECODERS,
-            fn: (own) => decodePiece(own, signal),
+            fn: ({ piece }) => decodePiece(piece, signal),
             onError: ({ file }, error) => {
                 if (!signal?.aborted) {
                     log.warn({ error, file }, "a piece of our own recording does not decode");

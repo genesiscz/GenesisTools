@@ -27,6 +27,18 @@ hold all the words, without case or accents, with names and terms corrected. Nar
 `--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
 `tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
 
+## A recording without a transcript
+
+`tools meetings transcribe <meeting>` (REPL: `meetings.transcribe({ meeting })`) writes our own recorder's sound down with
+a local model, for a recording that no other source has. Read the preview first: `--dry-run`, or
+`meetings.transcribePreview({ meeting })`. It takes minutes, and a stopped run goes on where it was. After a recording the
+engine's job does this by itself, so check `tools meetings jobs --meeting <meeting>` before you start one.
+
+- 🛑 `--provider <name>` of a cloud provider sends the sound to a server and can cost money. Use it only when the user
+  names the provider.
+- The words come from a speech model and hold mistakes, most of all in names and terms. Do not quote one as exact.
+- `use: "comparison"` means that another source owns the lines: nothing in the meeting changed.
+
 ## The summary of a meeting
 
 `tools meetings summary <meeting> --json` (REPL: `meetings.summary({ meeting })`) reads the saved summary: `decisions`,

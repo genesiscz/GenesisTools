@@ -1,13 +1,24 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SoundPiece, SoundTrack } from "../sound";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
+import { Storage } from "@genesiscz/utils/storage/storage";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import { OpenedMeeting } from "../opened-meeting";
+import { appendAudioRow, type SoundPiece, type SoundTrack } from "../sound";
+import { sourceRefOf } from "../sources";
 import { DECODE_RATE, noise, writePcm16 } from "../testing/signals";
+import { prepareOwnRecording } from "./after-recording";
 import { measureOwnChannels, readOwnChannels } from "./channels";
 import { ECHO_CELL_SEC, ECHO_RATE, echoShares } from "./echo-path";
-import { OWN_CHANNELS_FILE } from "./files";
+import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
+import { ownRecordingSource } from "./source";
+import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
+import type { OpenSpeechWriter } from "./write-down";
 
 const ROOM_HZ = 330;
 const CALL_HZ = 520;
@@ -248,5 +259,267 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
 
         await Bun.write(join(folder, OWN_CHANNELS_FILE), '{"version":1,');
         expect(readOwnChannels(folder, tracks)).toBeUndefined();
+    });
+});
+
+/** Writes each tone down as the name of who makes it, and counts the clips and the models. */
+function toneWriter(options: { failsAt?: number } = {}) {
+    const seen = { clips: 0, opened: 0, closed: 0 };
+    const open: OpenSpeechWriter = () => {
+        seen.opened += 1;
+        return {
+            write: async (samples) => {
+                seen.clips += 1;
+
+                if (seen.clips === options.failsAt) {
+                    throw new Error("the model stopped");
+                }
+
+                const cell = SPEECH_RATE / 10;
+                const loud = Array.from({ length: Math.floor(samples.length / cell) }, (_, index) =>
+                    samples.subarray(index * cell, (index + 1) * cell).some((value) => Math.abs(value) > 0.02)
+                );
+                return loud.flatMap((now, index) => {
+                    if (!now || loud[index - 1]) {
+                        return [];
+                    }
+
+                    const length = loud.slice(index).findIndex((later) => !later);
+                    const end = length < 0 ? loud.length : index + length;
+                    const part = samples.subarray((index + 1) * cell, (end - 1) * cell);
+                    const crossings = part.filter((value, at) => at > 0 && value > 0 !== part[at - 1]! > 0).length;
+                    const hz = crossings / 2 / (part.length / SPEECH_RATE);
+                    return [{ text: hz > 400 ? "call" : "room", fromSec: index / 10, toSec: end / 10 }];
+                });
+            },
+            close: () => {
+                seen.closed += 1;
+            },
+        };
+    };
+    return { seen, open };
+}
+
+describe("speech in clips", () => {
+    const heard = (startSec: number, endSec: number, channel: "mic" | "system" = "mic") => ({
+        startSec,
+        endSec,
+        channel,
+    });
+
+    test("a clip fills up to 28 s, a long silence in it is one second, and the other side has its own clips", () => {
+        const clips = clipsOf(
+            [heard(1, 3), heard(2, 9, "system"), heard(60, 70), heard(70.3, 80), heard(90, 101)],
+            "mic"
+        );
+        expect(clips.map(({ parts }) => parts.map(({ fromSec, toSec }) => [fromSec, toSec]))).toEqual([
+            [
+                [0.8, 3.2],
+                [59.8, 80.2],
+            ],
+            [[89.8, 101.2]],
+        ]);
+        expect(clips[0]!.parts[1]!.atSec).toBeCloseTo(3.4);
+        expect(clips[0]!.seconds).toBeCloseTo(23.8);
+    });
+});
+
+let stores = 0;
+
+describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
+    const START = "2026-11-02T15:00:00.000Z";
+
+    async function recorded(options: {
+        mic: Float32Array;
+        call?: Float32Array;
+        sources?: Record<string, { meetingId: string }>;
+    }) {
+        stores += 1;
+        const store = new MeetingStore(new Storage(`meetings-own-words-${process.pid}-${stores}`));
+        const { id } = await store.create(
+            { title: "Planning", start: START, createdBy: "new", sources: options.sources ?? {} },
+            { command: "new", change: "test" }
+        );
+        await store.update(id, { command: "test", change: "recorded" }, (record) => {
+            record.recording = { status: "stopped" };
+        });
+        const folder = store.folder(id);
+        mkdirSync(join(folder, "audio"), { recursive: true });
+
+        for (const [source, samples] of [
+            ["mic", options.mic],
+            ["system", options.call],
+        ] as const) {
+            if (samples) {
+                const file = join("audio", `${source}.wav`);
+                await writePcm16(join(folder, file), [samples]);
+                const durationMs = (samples.length / DECODE_RATE) * 1000;
+                appendAudioRow(folder, { file, source, at: START, durationMs, mutedSpans: [] });
+            }
+        }
+
+        const load = async () => ({
+            sourceMeetingId: id,
+            title: "Planning",
+            start: START,
+            participants: [],
+            speakers: [],
+            transcript: [{ speaker: "Speaker 1", startSec: 1, text: "Their line." }],
+            folders: [],
+        });
+        const other = {
+            source: { ...ownRecordingSource(store), id: "wisprflow" as const, load },
+            sourceMeetingId: id,
+        };
+        const opened = () => OpenedMeeting.of(store, store.read(id)!, options.sources ? other : undefined);
+        const run = (open: OpenSpeechWriter) =>
+            transcribeOwnRecording({ opened: opened(), listener: new ToneListener(), openWriter: open });
+        return { store, id, folder, opened, run, other };
+    }
+
+    const said = (lines: readonly TranscriptEntry[]) =>
+        lines.map(({ startSec, speaker, text }) => [Math.round(startSec! * 2) / 2, speaker, text]);
+
+    /** A person at the desk, then somebody in the call, whom the microphone hears from the loudspeakers. */
+    const mic = () =>
+        tones(40, [
+            [1, 5, ROOM_HZ, 0.3],
+            [8, 13, CALL_HZ, 0.08, 0.1],
+            [30, 34, ROOM_HZ, 0.3],
+        ]);
+    const call = () => tones(40, [[8, 13, CALL_HZ, 0.3]]);
+
+    test("a recording without another source gets its lines, their side and its clock in one change, and an echo gives no words", async () => {
+        const { store, id, folder, opened, run } = await recorded({ mic: mic(), call: call() });
+        const history = store.read(id)!.history.length;
+        expect(await planOwnWords({ opened: opened() })).toMatchObject({
+            provider: "local-hf",
+            remote: false,
+            usd: 0,
+            seconds: 80,
+            speechMeasured: false,
+            use: "lines",
+        });
+
+        const { open, seen } = toneWriter();
+        expect(await run(open)).toMatchObject({ use: "lines" });
+        const record = store.read(id)!;
+        expect(said((await opened().meeting()).transcript)).toEqual([
+            [1, "Speaker 1", "room"],
+            [8, "Speaker 2", "call"],
+            [30, "Speaker 1", "room"],
+        ]);
+        expect(sourceRefOf(record)).toEqual({ sourceId: "recorder", sourceMeetingId: id });
+        expect(record.recording?.clock).toEqual({ source: "recorder", startedAt: START });
+        expect(existsSync(record.audio!.sources!.recorder!.path)).toBe(true);
+        expect(record.history).toHaveLength(history + 1);
+        expect(seen).toEqual({ clips: 2, opened: 1, closed: 1 });
+        expect((await planOwnWords({ opened: opened() })).seconds).toBeLessThan(20);
+        expect(readOwnWords(folder)?.transcript).toHaveLength(3);
+    });
+
+    test("another source keeps its lines: our words are saved beside them and the record does not change", async () => {
+        const { store, id, folder, run } = await recorded({
+            mic: mic(),
+            call: call(),
+            sources: { wisprflow: { meetingId: "abc" } },
+        });
+        await store.update(id, { command: "test", change: "clock" }, (record) => {
+            record.recording!.clock = { source: "wisprflow", startedAt: START };
+        });
+        const before = readFileSync(store.path(id), "utf8");
+        expect(await run(toneWriter().open)).toMatchObject({ use: "comparison" });
+        expect(readdirSync(join(folder, "audio")).toSorted()).toEqual(["mic.wav", "system.wav"]);
+        expect(readFileSync(store.path(id), "utf8")).toBe(before);
+        expect(readOwnWords(folder)?.transcript).toHaveLength(3);
+    });
+
+    test("a run that stopped goes on with the clips that are left, and changes nothing before its end", async () => {
+        const { store, id, folder, opened, run } = await recorded({ mic: mic(), call: call() });
+        const before = readFileSync(store.path(id), "utf8");
+        const stops = toneWriter({ failsAt: 2 });
+        await expect(run(stops.open)).rejects.toThrow("the model stopped");
+        expect(stops.seen.closed).toBe(1);
+        expect(existsSync(join(folder, OWN_TRANSCRIPT_FILE))).toBe(false);
+        expect(readFileSync(store.path(id), "utf8")).toBe(before);
+
+        const rest = toneWriter();
+        await run(rest.open);
+        expect(rest.seen.clips).toBe(1);
+        const again = toneWriter();
+        expect(await run(again.open)).toMatchObject({ readSec: 0 });
+        expect(again.seen.opened).toBe(0);
+
+        // Another language is another hearing: the reader of the meeting gets the new lines, not its saved copy.
+        expect(said((await opened().meeting()).transcript)[0]).toEqual([1, "Speaker 1", "room"]);
+        await transcribeOwnRecording({
+            opened: opened(),
+            listener: new ToneListener(),
+            language: "en",
+            openWriter: () => ({
+                write: async () => [{ text: "Other words.", fromSec: 0, toSec: 1 }],
+                close: () => undefined,
+            }),
+        });
+        expect((await opened().meeting()).transcript[0]?.text).toBe("Other words.");
+    });
+
+    test("lines with a person's answer on them are never replaced", async () => {
+        const { store, id, folder, opened, run } = await recorded({ mic: mic(), call: call() });
+        await run(toneWriter().open);
+        await store.update(id, { command: "test", change: "a person named the call" }, (record) => {
+            record.speakers.labels["Speaker 2"] = "Bob Example";
+        });
+        const words = readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8");
+        expect((await planOwnWords({ opened: opened() })).refusal).toContain("1 answer stands on them");
+        await expect(run(toneWriter().open)).rejects.toThrow("1 answer stands on them");
+        expect(readFileSync(join(folder, OWN_TRANSCRIPT_FILE), "utf8")).toBe(words);
+        expect(store.read(id)?.speakers.labels).toEqual({ "Speaker 2": "Bob Example" });
+    });
+
+    test("the job writes down what no source did, and else measures our channels only where the owner gives none", async () => {
+        const step = async (all: Awaited<ReturnType<typeof recorded>>, segments?: MeetingEvidence["segments"]) => {
+            const evidence = async () => (segments ? { segments, speaking: [], files: [] } : null);
+            const asked: string[] = [];
+            const done = await prepareOwnRecording({
+                store: all.store,
+                record: all.store.read(all.id)!,
+                config: meetingsConfigSchema.parse({}),
+                signal: new AbortController().signal,
+                onProgress: () => undefined,
+                ...(segments ? { linked: { ...all.other, source: { ...all.other.source, evidence } } } : {}),
+                transcribe: async () => {
+                    asked.push("words");
+                    return { transcript: [], model: "fake", madeAt: START, use: "nothing", readSec: 0 };
+                },
+                measure: async ({ tracks }) => {
+                    asked.push(`channels of ${tracks.length}`);
+                    return undefined;
+                },
+            });
+            return { asked, lines: done.lines };
+        };
+        const alone = await recorded({ mic: mic(), call: call() });
+        expect(await step(alone)).toEqual({ asked: ["words"], lines: false });
+
+        const linked = await recorded({ mic: mic(), call: call(), sources: { wisprflow: { meetingId: "abc" } } });
+        expect(await step(linked, [])).toEqual({ asked: ["channels of 2"], lines: true });
+        expect(await step(linked, [{ startSec: 0, endSec: 5, channel: "mic" }])).toEqual({ asked: [], lines: true });
+    });
+
+    test("only a microphone gives lines, silence gives none, and no sound is refused", async () => {
+        const alone = await recorded({ mic: tones(8, [[1, 5, ROOM_HZ, 0.3]]) });
+        await alone.run(toneWriter().open);
+        expect(said((await alone.opened().meeting()).transcript)).toEqual([[1, "Speaker 1", "room"]]);
+
+        const silent = await recorded({ mic: new Float32Array(8 * DECODE_RATE) });
+        const { open, seen } = toneWriter();
+        expect(await silent.run(open)).toMatchObject({ use: "nothing" });
+        expect(seen.opened).toBe(0);
+        expect(sourceRefOf(silent.store.read(silent.id)!)).toBeUndefined();
+
+        rmSync(join(alone.folder, "audio"), { recursive: true });
+        rmSync(join(silent.folder, "audio"), { recursive: true });
+        await expect(silent.run(open)).rejects.toThrow("has no sound of our own recorder");
     });
 });

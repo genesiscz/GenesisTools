@@ -407,6 +407,15 @@ export class MeetingEngineJobs {
                     save({ set: { progress: { done, total, step } }, line: `Step ${done + 1} of ${total}: ${step}.` });
                 } else if (event.kind === "note") {
                     save({ line: event.text });
+                } else if (event.kind === "words") {
+                    const now = Date.now();
+
+                    if (now - linesAt >= LINES_EVERY_MS || event.done >= event.total) {
+                        linesAt = now;
+                        const minutes = (sec: number) => Math.ceil(sec / 60);
+                        const step = `Writing our own recording down, minute ${minutes(event.done)} of ${minutes(event.total)}`;
+                        save({ set: { progress: { done: 0, total, step } } });
+                    }
                 } else if (event.kind === "lines") {
                     const now = Date.now();
 

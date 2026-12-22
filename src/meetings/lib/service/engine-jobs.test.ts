@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MEETINGS_REGISTRARS } from "@app/meetings/registrars";
@@ -18,9 +18,22 @@ import { notCompared } from "../engine/input/RecordingInputs";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
-import { heldNote, missingNotes, notKeptNote, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
+import {
+    type GuessEvent,
+    heldNote,
+    missingNotes,
+    notKeptNote,
+    runGuess,
+    unheardNotes,
+    voiceNote,
+} from "../engine-jobs/guess";
 import { ENGINE_STEPS, type EngineJob, type EngineJobTrigger, jobLine } from "../engine-jobs/job";
-import { type EngineJobFacts, engineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
+import {
+    type EngineJobFacts,
+    engineJobFacts,
+    OTHER_SOURCE_WITHIN_MS,
+    TRANSCRIPT_WITHIN_MS,
+} from "../engine-jobs/readiness";
 import {
     endAnswerWait,
     QUIET_AFTER_ANSWER_MS,
@@ -32,6 +45,8 @@ import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetti
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
 import { createEngineWaker } from "../engine-jobs/wake";
 import { setMeetingFields } from "../meeting-fields";
+import { ownRecordingSource } from "../own-recording/source";
+import { appendAudioRow } from "../sound";
 import { StaleSuggestionError } from "../suggest";
 import type { RunSuggestOptions, runSuggest } from "../suggest-run";
 import { InProcessMeetingsClient } from "./client";
@@ -58,11 +73,17 @@ async function rig(options: Partial<MeetingEngineJobsOptions> = {}) {
             { title, start: "2026-03-02T09:00:00Z", createdBy: "new", ...(project ? { project } : {}) },
             { command: "new", change: "fixture" }
         );
-    const is = { recording: false, battery: false, transcript: "ended" as "ended" | "growing" | "none" };
+    const is = {
+        recording: false,
+        battery: false,
+        transcript: "ended" as "ended" | "growing" | "none",
+        unlinked: false,
+    };
     const facts: EngineJobFacts = {
         recording: async () => is.recording,
         onBattery: async () => is.battery,
         transcript: async () => is.transcript,
+        unlinkedMeeting: async () => is.unlinked,
     };
     const runs: Array<{
         meeting: string;
@@ -163,7 +184,10 @@ describe("the setting", () => {
     });
 
     test("a config from before the key reads without one", () => {
-        expect(meetingsConfigSchema.parse({ projects: { work: {} } }).global.engine).toEqual({});
+        const config = meetingsConfigSchema.parse({ projects: { work: {} } });
+        expect(config.global.engine).toEqual({});
+        // A key that appears by itself is another config for each finished review, and starts it again.
+        expect("words" in config.sources.recorder).toBe(false);
     });
 
     test("a value a newer version saved runs as the careful choice and is named", () => {
@@ -331,6 +355,130 @@ describe("what a job waits for", () => {
         pass(TRANSCRIPT_WITHIN_MS);
         await engine.wake();
         expect(jobs.read(job.id)).toMatchObject({ state: "cancelled", error: expect.stringContaining("48 hours") });
+    });
+
+    describe("a recording that no source wrote down", () => {
+        const recorded = async (options: Partial<MeetingEngineJobsOptions> = {}) => {
+            const all = await rig(options);
+            all.is.transcript = "none";
+            const { id } = await all.create("Planning");
+            mkdirSync(all.store.folder(id), { recursive: true });
+            appendAudioRow(all.store.folder(id), {
+                file: "audio/mic.m4a",
+                source: "mic",
+                at: "2026-03-02T09:00:00Z",
+                durationMs: 60_000,
+                mutedSpans: [],
+            });
+            return { ...all, id };
+        };
+
+        test("waits half an hour for another source, and longer while one has a meeting of that time", async () => {
+            const { id, is, jobs, engine, runs, running, pass } = await recorded();
+            const { job } = await jobs.request({ meeting: id, trigger: "recording-end" });
+            const waits = { state: "waiting", waitsFor: { code: "transcript" } };
+            await engine.wake();
+            expect(jobs.read(job.id)).toMatchObject(waits);
+            is.unlinked = true;
+            pass(OTHER_SOURCE_WITHIN_MS);
+            await engine.wake();
+            expect(jobs.read(job.id)).toMatchObject(waits);
+            expect(engine.busy).toBe(false);
+            is.unlinked = false;
+            await engine.wake();
+            await running(1);
+            runs[0]!.finish();
+            await engine.settled();
+            expect(jobs.read(job.id)?.state).toBe("done");
+        });
+
+        test("a source's meeting of the same time counts until some record has it", async () => {
+            const { store, create, id } = await recorded();
+            await store.update(id, { command: "test", change: "end" }, (record) => {
+                record.end = "2026-03-02T09:30:00Z";
+            });
+            const facts = (start: string, end?: string) =>
+                engineJobFacts({
+                    store,
+                    config: async () => meetingsConfigSchema.parse({}),
+                    sources: async () => ({
+                        ...ownRecordingSource(store),
+                        meetingsBetween: async () => [
+                            {
+                                sourceMeetingId: "abc",
+                                title: "Call",
+                                start,
+                                ...(end ? { end } : {}),
+                                hasTranscript: true,
+                            },
+                        ],
+                    }),
+                }).unlinkedMeeting(store.read(id)!);
+            expect(await facts("2026-03-02T08:50:00Z", "2026-03-02T09:20:00Z")).toBe(true);
+            expect(await facts("2026-03-02T09:10:00Z")).toBe(true);
+            expect(await facts("2026-03-02T08:00:00Z", "2026-03-02T08:55:00Z")).toBe(false);
+            expect(await facts("2026-03-02T08:00:00Z")).toBe(false);
+
+            const other = await create("Other");
+            await store.update(other.id, { command: "test", change: "link" }, (record) => {
+                record.sources = { wisprflow: { meetingId: "abc" } };
+            });
+            expect(await facts("2026-03-02T08:50:00Z", "2026-03-02T09:20:00Z")).toBe(false);
+        });
+
+        test("a person's start does not wait for another source", async () => {
+            const { id, jobs, engine, runs, running } = await recorded();
+            await jobs.request({ meeting: id, trigger: "person" });
+            await engine.wake();
+            await running(1);
+            runs[0]!.finish();
+            await engine.settled();
+        });
+
+        test("off waits for a transcript as before, and guesses that are off do not stop the words", async () => {
+            const { id, jobs, engine, runs, running, pass, config } = await recorded();
+            const off = { sources: { recorder: { words: { afterRecording: "off" } } } };
+            config.current = meetingsConfigSchema.parse(off);
+            const { job } = await jobs.request({ meeting: id, trigger: "recording-end" });
+            pass(OTHER_SOURCE_WITHIN_MS);
+            await engine.wake();
+            expect(jobs.read(job.id)).toMatchObject({ state: "waiting", waitsFor: { code: "transcript" } });
+
+            config.current = meetingsConfigSchema.parse({ global: { engine: { afterRecording: "off" } } });
+            await engine.wake();
+            await running(1);
+            runs[0]!.finish();
+            await engine.settled();
+        });
+
+        test("the run makes the words first, says so, and ends there when the guesses are off", async () => {
+            const { id, store } = await recorded();
+            await new MeetingsConfigStore().update((raw) => {
+                raw.global = { engine: { afterRecording: "off" } };
+            });
+            const told: GuessEvent[] = [];
+            const suggest = mock(async () => {
+                throw new Error("no guesses were asked for");
+            });
+            const result = await runGuess({
+                store,
+                meeting: id,
+                trigger: "recording-end",
+                signal: new AbortController().signal,
+                tell: (event) => told.push(event),
+                suggest,
+                own: async ({ onProgress }) => {
+                    onProgress(30, 60);
+                    return { lines: true, notes: ["The lines come from our own recording."] };
+                },
+            });
+            expect(result).toMatchObject({ guesses: 0, notes: ["The lines come from our own recording."] });
+            expect(told).toEqual([
+                { kind: "words", done: 30, total: 60 },
+                { kind: "note", text: "The lines come from our own recording." },
+            ]);
+            expect(suggest).not.toHaveBeenCalled();
+        });
     });
 
     test("turning the setting off, or deleting the meeting, ends a waiting job", async () => {

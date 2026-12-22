@@ -45,6 +45,7 @@ const TREES: LazyRegistrar[] = [
     { names: ["attendance"], load: async () => (await import("./commands/attendance")).registerAttendanceCommand },
     { names: ["record", "screen"], load: async () => (await import("./commands/record")).registerRecordCommands },
     { names: ["call-window"], load: async () => (await import("./commands/call-window")).registerCallWindowCommand },
+    { names: ["transcribe"], load: async () => (await import("./commands/transcribe")).registerTranscribeCommand },
     { names: ["screen-note"], load: async () => (await import("./commands/screen-note")).registerScreenNoteCommand },
     { names: ["ocr"], load: async () => (await import("./commands/ocr")).registerOcrCommand },
     { names: ["frames"], load: async () => (await import("./commands/frames")).registerFramesCommand },

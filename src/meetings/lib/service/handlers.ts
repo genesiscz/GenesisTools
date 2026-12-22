@@ -29,6 +29,8 @@ import { meetingListRow, selectMeetings } from "../list-rows";
 import { listModelCalls, readModelCall } from "../models/call-log";
 import type { ModelDoorDeps } from "../models/door";
 import { OpenedMeeting } from "../opened-meeting";
+import type { Listener } from "../own-recording/listen";
+import type { OpenSpeechWriter } from "../own-recording/write-down";
 import { projectRequired } from "../project";
 import type { SuggestionReads } from "../project-suggestions";
 import { missingMeetingMessage, TOOL } from "../shared";
@@ -121,6 +123,8 @@ export interface MeetingsHandlerDeps {
     localSourceAudio?: LocalSourceAudioAccess;
     /** The AI accounts and the model call of a summary; tests give fakes and reach no provider. */
     models?: Pick<ModelDoorDeps, "accounts" | "snapshots" | "call">;
+    /** Tests pass a fake model, so nothing is written down for real. */
+    ownWords?: { openWriter: OpenSpeechWriter; listener: Listener };
     /** Optional isolated cache/inference dependencies for word-timing generation tests. */
     wordTimings?: Pick<WordTimingGenerateDeps, "cache" | "modelFiles" | "infer">;
     /** The meetings store (a test passes a scratch one). */
@@ -345,6 +349,13 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         models: { ...deps.models, ...(deps.configStore ? { config: deps.configStore() } : {}) },
     });
 
+    const ownWordsInput = async ({ meeting, ...choice }: MeetingsParsedParams<"meeting.transcribe">) => {
+        const store = storeOf();
+        const record = recordOf(store, meeting);
+        const config = await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read());
+        return { opened: OpenedMeeting.of(store, record, deps.linkedSource?.(record), config), ...choice };
+    };
+
     return {
         hello: (params, context) => context.hello(params),
         "meetings.list": (params) => {
@@ -377,6 +388,37 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 ...(replace ? { replace } : {}),
                 ...(context.signal ? { signal: context.signal } : {}),
             });
+        },
+        "meeting.transcribe.preview": async (params) => {
+            const { planOwnWords } = await import("../own-recording/words");
+            return planOwnWords(await ownWordsInput(params));
+        },
+        "meeting.transcribe": async (params, context) => {
+            const { transcribeOwnRecording } = await import("../own-recording/words");
+            const input = await ownWordsInput(params);
+            const { store, record } = input.opened;
+            refuseWhileJobRuns(store, record.id);
+            context.progress?.({ label: "Finding the speech" });
+            const { use, transcript, model, readSec } = await transcribeOwnRecording({
+                ...input,
+                ...deps.ownWords,
+                ...(context.signal ? { signal: context.signal } : {}),
+                onProgress: (doneSec, totalSec) =>
+                    context.progress?.({
+                        fraction: totalSec > 0 ? doneSec / totalSec : 1,
+                        label: `Writing down minute ${Math.ceil(doneSec / 60)} of ${Math.ceil(totalSec / 60)}`,
+                    }),
+            });
+
+            if (use === "lines") {
+                context.emit?.("meeting.changed", { meeting: record.id, parts: ["show", "speakers", "transcript"] });
+
+                if (record.end) {
+                    await requestAfterRecording(store, record.id);
+                }
+            }
+
+            return { meeting: record.id, use, lines: transcript.length, model, readSec: Math.round(readSec) };
         },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
         "meeting.seats.suggest": async (params) => {
