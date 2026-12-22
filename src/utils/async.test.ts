@@ -12,6 +12,7 @@ import {
     throttle,
     withTimeout,
 } from "./async";
+import { SharedReads } from "./shared-reads";
 
 // Bun supports advanceTimersByTime at runtime but the type definitions are incomplete
 declare module "bun:test" {
@@ -627,5 +628,79 @@ describe("a worker count that is not a number", () => {
         await expect(concurrentMap({ items: [1], fn: async (item) => item, concurrency: Number.NaN })).rejects.toThrow(
             "concurrency must be >= 1"
         );
+    });
+});
+
+describe("SharedReads", () => {
+    const deferred = () => {
+        const { promise, resolve, reject } = Promise.withResolvers<string>();
+        return { promise, resolve, reject };
+    };
+
+    test("a caller that gives up ends only its own wait, and the next caller joins the same read", async () => {
+        const reads = new SharedReads<string>({ limit: 2, idleMs: 60_000 });
+        const slow = deferred();
+        let loads = 0;
+        const load = () => {
+            loads++;
+            return slow.promise;
+        };
+        const first = new AbortController();
+        const gone = reads.use({ id: "a", key: "1", load, signal: first.signal }, async (value) => value);
+        first.abort(new Error("the slider moved"));
+        await expect(gone).rejects.toThrow("the slider moved");
+
+        const next = reads.use({ id: "a", key: "1", load }, async (value) => `${value} used`);
+        slow.resolve("read");
+        expect(await next).toBe("read used");
+        expect(loads).toBe(1);
+        expect(await reads.use({ id: "a", key: "2", load: async () => "other" }, async (value) => value)).toBe("other");
+    });
+
+    test("a read that nobody waits for stops when another one starts, and a failed read is not kept", async () => {
+        const reads = new SharedReads<string>({ limit: 2, idleMs: 60_000 });
+        let stopped: AbortSignal | undefined;
+        const caller = new AbortController();
+        const gone = reads.use(
+            {
+                id: "a",
+                key: "1",
+                load: (signal) => {
+                    stopped = signal;
+                    return deferred().promise;
+                },
+                signal: caller.signal,
+            },
+            async (value) => value
+        );
+        caller.abort();
+        await expect(gone).rejects.toThrow();
+        expect(stopped?.aborted).toBe(false);
+
+        const failing = reads.use(
+            { id: "b", key: "1", load: () => Promise.reject(new Error("no file")) },
+            async () => 0
+        );
+        await expect(failing).rejects.toThrow("no file");
+        expect(stopped?.aborted).toBe(true);
+        expect(await reads.use({ id: "b", key: "1", load: async () => "again" }, async (value) => value)).toBe("again");
+    });
+
+    test("a value over the limit is disposed after its last user, and an idle one after its time", async () => {
+        const disposed: string[] = [];
+        const reads = new SharedReads<string>({ limit: 1, idleMs: 5, dispose: (value) => disposed.push(value) });
+        const work = deferred();
+        const using = reads.use({ id: "a", key: "1", load: async () => "a" }, () => work.promise);
+        const hold = deferred();
+        const later = reads.use({ id: "b", key: "1", load: async () => "b" }, () => hold.promise);
+        await Bun.sleep(0);
+        expect(disposed).toEqual([]);
+        work.resolve("done");
+        await using;
+        expect(disposed).toEqual(["a"]);
+        hold.resolve("done");
+        await later;
+        await Bun.sleep(20);
+        expect(disposed).toEqual(["a", "b"]);
     });
 });

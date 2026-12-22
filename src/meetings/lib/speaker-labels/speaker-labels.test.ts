@@ -375,7 +375,7 @@ describe("suggest runner word settings", () => {
         spies.push(measure);
         opened.record.mode = "automatic";
         const preview = await previewSuggestionRuns(opened, config, draft);
-        expect(preview.warnings.join(" ")).toContain("Preview plans with the legacy mode. This meeting runs automatic");
+        expect(preview.warnings.join(" ")).not.toContain("legacy");
         expect(measure.mock.calls).toContainEqual([
             meeting.transcript,
             { segments: [], speaking: [] },

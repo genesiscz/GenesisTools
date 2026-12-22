@@ -307,6 +307,10 @@ test("lowering and raising the dictionary cutoff adds and removes the same timed
         };
         raw.languages = { cs: { wordCheck: "off" }, sk: { wordCheck: "off" } };
     });
+    // The preview plans in the mode of the meeting. Without a word check, only `legacy` proposes a single word.
+    await store.update(REVIEW.id, { command: "fixture", change: "mode" }, (record) => {
+        record.mode = "legacy";
+    });
     const client = new InProcessMeetingsClient({
         deps: { store: () => store, configStore: () => config, linkedSource },
     });

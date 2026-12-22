@@ -88,6 +88,8 @@ export async function nameMeetingVoices(options: {
     selfName?: string;
     /** Every saved voice that may support a guess. Absent when the comparison of voices is off. */
     library?: () => VoiceLibrarySnapshot | undefined;
+    /** How each person talks in the other meetings, from a caller that names the voices more than once. */
+    profiles?: () => ReturnType<typeof wordProfiles>;
     signal?: AbortSignal;
 }) {
     const { opened, meeting, config } = options;
@@ -128,7 +130,7 @@ export async function nameMeetingVoices(options: {
     const taken = new Set(saved.map((name) => name.group));
     const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
     const people = peopleWith(saved.flatMap((name) => name.person ?? []));
-    const profileOf = wordProfiles({ store, record });
+    const profileOf = options.profiles?.() ?? wordProfiles({ store, record });
     const result = await nameVoices({
         witness: options.witness,
         language: config.global.language,

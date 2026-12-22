@@ -50,15 +50,18 @@ export function captureSuggestionRevision({
     record,
     screen,
     profileHistory,
+    settings = true,
 }: {
     store: MeetingStore;
     record: MeetingRecord;
     screen?: boolean;
     profileHistory?: boolean;
+    /** False: the caller compares the settings by their values. */
+    settings?: boolean;
 }) {
     const folder = store.folder(record.id);
     const paths = [
-        new MeetingsConfigStore().path,
+        ...(settings ? [new MeetingsConfigStore().path] : []),
         ...["clock", "meeting", "evidence"].map((name) => join(folder, SOURCE_COPY_FOLDER, `${name}.json`)),
         join(folder, "decisions.ndjson"),
         ...(screen ? [frameIndexPath(folder), ocrPath(folder)] : []),

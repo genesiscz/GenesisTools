@@ -184,6 +184,16 @@ function numeric(config: MeetingsConfig, path: string): number {
     return value;
 }
 
+/** The config with every threshold at 0: what is left decides what a preview has to read again. */
+export function withoutThresholds(config: MeetingsConfig): MeetingsConfig {
+    const rest = structuredClone(config);
+    for (const { path } of catalog) {
+        setAt(rest, path.split("."), 0);
+    }
+
+    return rest;
+}
+
 export async function readOrSetThresholds(options: {
     client: MeetingsClient;
     meeting?: string;

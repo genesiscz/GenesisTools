@@ -48,5 +48,6 @@ to print it.
 
 - A project that saves `automatic` makes `suggest` decode the recording, which costs time on every run.
 - An older build drops the saved `mode` of a meeting when it rewrites that record, as with any field it does not know.
-- The settings preview of thresholds (`previewSuggestionRuns`) still plans with the `legacy` rules.
+- The settings preview of thresholds (`previewSuggestionRuns`) plans in the mode of the meeting's next finish. It reads
+  the recording once and never starts the detector, so a meeting that no finish has heard yet is previewed without voices.
 - The Swift window has no picker for the mode yet; it is tracked as a work item.

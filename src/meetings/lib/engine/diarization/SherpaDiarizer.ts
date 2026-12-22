@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
 import { type Detection, type Diarizer, detectLimitMs, type TurnRequest } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
+import { NOT_HEARD } from "./KeptDetections";
 import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
 import { capturedTurns, type TurnResult } from "./turns";
@@ -108,7 +109,16 @@ export class SherpaDiarizer implements Diarizer {
     readonly needsProjection = true;
     protected readonly grouping: z.infer<typeof groupingMethod> = "native";
 
-    async detect({ pcm, models, signal, timeoutMs, capture, kept, bounds }: NativeRequest): Promise<Detection> {
+    async detect({
+        pcm,
+        models,
+        signal,
+        timeoutMs,
+        capture,
+        kept,
+        heardOnly,
+        bounds,
+    }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -151,6 +161,11 @@ export class SherpaDiarizer implements Diarizer {
             if (known) {
                 return known;
             }
+
+            if (heardOnly) {
+                return { kind: "unavailable", reason: NOT_HEARD };
+            }
+
             stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
                 [

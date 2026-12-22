@@ -554,14 +554,29 @@ export function speakerStats(
     return { timed, speakers, hints };
 }
 
+/** A meeting compares the same few names on each of its lines, so their words are kept. */
+const NAME_WORDS_KEPT = 2000;
+const keptNameWords = new Map<string, ReadonlySet<string>>();
+
 /** Lower case, no diacritics, no "(company)" suffix, as a set of words. */
-function nameWords(name: string): Set<string> {
+function nameWords(name: string): ReadonlySet<string> {
+    const kept = keptNameWords.get(name);
+    if (kept) {
+        return kept;
+    }
+
     const plain = name
         .normalize("NFD")
         .replace(/\p{M}/gu, "")
         .replace(/\([^)]*\)/g, " ")
         .toLowerCase();
-    return new Set(plain.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+    const words = new Set(plain.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+    if (keptNameWords.size >= NAME_WORDS_KEPT) {
+        keptNameWords.clear();
+    }
+
+    keptNameWords.set(name, words);
+    return words;
 }
 
 /**
