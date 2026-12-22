@@ -16,7 +16,7 @@
  * The export format id stays `room-truth-v1` (`ledger.ts` reads it). The answers in the browser are kept per seed,
  * so a second page with another seed starts empty.
  */
-import { Button, Card, Hero, Page, Section, SegmentedControl } from "@artifact/kit";
+import { Badge, Button, Card, Hero, Page, Section, SegmentedControl } from "@artifact/kit";
 import { useEffect, useRef, useState } from "react";
 import raw from "./RoomTruth.items.json";
 
@@ -27,6 +27,8 @@ interface Item {
     clipFrom: number;
     lead: number;
     audio: string;
+    /** The name that is saved for this sound now. The page says when the answer is another one. */
+    saved?: string;
 }
 
 interface Meeting {
@@ -45,6 +47,8 @@ interface PageData {
     /** What this page asks and how its lines were picked, when it is not the random pick of room lines. */
     title?: string;
     about?: string;
+    /** What the answers are for, when it is more than the score of a voice grouping. */
+    purpose?: string;
     meetings: Meeting[];
 }
 
@@ -65,6 +69,9 @@ const OTHER = [
 const keyOf = (meeting: string, line: number) => `${meeting}#${line}`;
 const time = (s: number) => new Date(1000 * s).toISOString().slice(11, 19);
 const label = (name: string) => (name === data.me ? `${name} (me)` : name);
+const differs = (item: Item, answer: string | undefined) =>
+    !!answer && item.saved !== undefined && answer !== item.saved && answer !== "cannot-tell";
+const hasSaved = data.meetings.some((m) => m.items.some((item) => item.saved !== undefined));
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
 const minutes = data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + i.to - i.from, 0), 0) / 60;
 
@@ -196,6 +203,10 @@ export default function RoomTruth() {
             return answer ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, answer }] : [];
         })
     );
+    const different = data.meetings.reduce(
+        (sum, m) => sum + m.items.filter((item) => differs(item, answers[keyOf(m.meeting, item.line)])).length,
+        0
+    );
     const output = JSON.stringify({ check: "room-truth-v1", answers: rows }, null, 2);
 
     function answer(meeting: string, line: number, value: string) {
@@ -216,7 +227,7 @@ export default function RoomTruth() {
     return (
         <Page look="document" width="max-w-5xl" title={TITLE}>
             <Hero
-                kicker={`${total} lines from ${data.meetings.length} meetings · about ${Math.round(minutes)} minutes of line audio · scoring only`}
+                kicker={`${total} lines from ${data.meetings.length} meetings · about ${Math.round(minutes)} minutes of line audio · ${data.purpose ?? "scoring only"}`}
                 title={TITLE}
                 subtitle={ABOUT}
             />
@@ -228,6 +239,7 @@ export default function RoomTruth() {
                             options={[
                                 { value: "all", label: "All lines" },
                                 { value: "open", label: "Unanswered" },
+                                ...(hasSaved ? [{ value: "different", label: "Not the saved name" }] : []),
                             ]}
                             value={view}
                             onChange={setView}
@@ -245,7 +257,8 @@ export default function RoomTruth() {
                                     {meeting.items.map((item) => {
                                         number += 1;
                                         const value = answers[keyOf(meeting.meeting, item.line)] ?? "";
-                                        if (view === "open" && value) {
+                                        const other = differs(item, value);
+                                        if ((view === "open" && value) || (view === "different" && !other)) {
                                             return null;
                                         }
 
@@ -258,6 +271,13 @@ export default function RoomTruth() {
                                                 <p className="font-semibold">
                                                     {`${number}. ${meeting.date}, ${time(item.from)}`}
                                                 </p>
+                                                {item.saved !== undefined && (
+                                                    <p className="flex flex-wrap items-center gap-2">
+                                                        <span>{`Saved as ${label(item.saved)}`}</span>
+                                                        {other && <Badge tone="err">Not the saved name</Badge>}
+                                                        {value === item.saved && <Badge tone="ok">Matches</Badge>}
+                                                    </p>
+                                                )}
                                                 <Player item={item} number={number} />
                                                 <Choice
                                                     meeting={meeting}
@@ -277,6 +297,7 @@ export default function RoomTruth() {
                     <Card kicker="Private · Local only" title={`${rows.length} of ${total} answered`}>
                         <div className="space-y-4">
                             <p>Answer as many as you like, then export. The file holds every answered line.</p>
+                            {hasSaved && <p>{`Answers that are not the saved name: ${different}`}</p>}
                             <Button variant="primary" disabled={!rows.length} onClick={exportAnswers}>
                                 Export answers
                             </Button>

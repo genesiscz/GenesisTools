@@ -8,10 +8,11 @@
  *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>] [--tracks]
  *   bun scripts/benchmarks/meetings/diar/listen.ts page --cache <dir> --people <file.json> --out <data.json>
  *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219] [--me <the owner's name>]
- *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec?, channel? }` rows, also lines that
+ *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec?, channel?, saved? }` rows, also lines that
  *        already hold a name: a second hearing of lines where the voice and the record disagree; a row with its own
  *        times needs no candidate line, and a meeting without a row is left out. `channel` is `mic` (the default),
- *        `call` or `both`; the last two need a meeting that was prepared with `--tracks`)
+ *        `call` or `both`; the last two need a meeting that was prepared with `--tracks`. `saved` is the name that the
+ *        store holds for this sound now: the page shows it, and marks an answer that is another name)
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
@@ -22,7 +23,8 @@
  * `--people` maps a record id to `{ date, room: string[], call: string[] }`, the choices of that meeting. It holds
  * real names, so it lives outside the repository, like the page data it produces. `--me` is the owner's name as
  * the choices spell it; the page marks that choice "(me)". `--title` and `--about` replace the heading and the text
- * below it, for a page whose lines were not picked at random from the room side. The page itself is `listen-page/RoomTruth.tsx`, and
+ * below it, for a page whose lines were not picked at random from the room side; `--purpose` says what the answers are
+ * for. `apply-voices.ts` gives the answers to the store. The page itself is `listen-page/RoomTruth.tsx`, and
  * its header holds the steps from the data file to the checked HTML file.
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -72,6 +74,7 @@ const args = parseArgs({
         tracks: { type: "boolean", default: false },
         title: { type: "string" },
         about: { type: "string" },
+        purpose: { type: "string" },
     },
 }).values;
 
@@ -104,6 +107,8 @@ interface OnlyRow {
     fromSec?: number;
     toSec?: number;
     channel?: Channel;
+    /** The name that is saved for this sound now; the page shows it and marks an answer that differs. */
+    saved?: string;
 }
 
 interface People {
@@ -429,6 +434,7 @@ async function page(): Promise<void> {
             const from = Math.max(0, line.fromSec - CONTEXT_SEC);
             const lead = line.fromSec - from;
             const seconds = Math.min(prepared.durationSec, line.toSec + CONTEXT_SEC) - from;
+            const row = only?.get(`${id}#${line.index}`);
             items.push({
                 line: line.index,
                 from: line.fromSec,
@@ -436,11 +442,12 @@ async function page(): Promise<void> {
                 clipFrom: from,
                 lead,
                 audio: await opus({
-                    tracks: clipTracks(prepared, only?.get(`${id}#${line.index}`)?.channel),
+                    tracks: clipTracks(prepared, row?.channel),
                     fromSec: from,
                     seconds,
                     file: join(clips, `${line.index}.webm`),
                 }),
+                ...(row?.saved ? { saved: row.saved } : {}),
             });
         }
         meetings.push({ meeting: id, date: choices.date, room: choices.room, call: choices.call, items });
@@ -455,6 +462,7 @@ async function page(): Promise<void> {
         ...(args.me ? { me: args.me } : {}),
         ...(args.title ? { title: args.title } : {}),
         ...(args.about ? { about: args.about } : {}),
+        ...(args.purpose ? { purpose: args.purpose } : {}),
         meetings,
     });
 }
