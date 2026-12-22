@@ -1380,6 +1380,18 @@ test("question impact counts distinct lines and words and includes unasked range
     });
 });
 
+test("a question whose line got a confirmed name since it was asked adds nothing to the lines of the same doubt", async () => {
+    const { store, deps } = await questionRowsFixture();
+    await store.update(REVIEW.id, { command: "fixture", change: "a name for the line of i6" }, (record) => {
+        const asked = Date.parse(record.items.find((item) => item.id === "i6")!.suggestedAt);
+        record.items = record.items.map((item) =>
+            item.id === "i3" ? { ...item, status: "confirmed", decidedAt: new Date(asked + 1000).toISOString() } : item
+        );
+    });
+    const result = await readRows({ meeting: REVIEW.id }, store, deps);
+    expect(result.questionDetails?.find((row) => row.id === "i5")?.impact.sameDoubtLines).toBe(3);
+});
+
 test("answered rows name the lines actually raised by that answer after reopening the journal", async () => {
     const { store, deps } = await questionRowsFixture();
     await new DecisionJournal({ store, listenBelow: 0.9, ledger: () => undefined }).apply({

@@ -21,6 +21,7 @@ import { DecisionJournal } from "../decision-journal";
 import { type DecidedLine, decidedLines, itemLines, personPresent } from "../listen-answers";
 import { localSpeechDuring } from "../local-speech";
 import { attendanceDetail, attendanceWarning, OpenedMeeting } from "../opened-meeting";
+import { openQuestions } from "../questions";
 import { compactEvidence, rawMeeting } from "../raw";
 import { screenTimeline } from "../screen-timeline";
 import { configShowRead, overviewRead, rowsRead, speakerStatsRead } from "../window-reads";
@@ -127,7 +128,7 @@ export async function readRows(
         return question.id;
     };
     const doubts = new Map<string, Set<number>>();
-    for (const question of questions.filter((one) => one.status === "suggested")) {
+    for (const question of openQuestions(record)) {
         const key = doubtKey(question);
         const indexes = doubts.get(key) ?? new Set<number>();
         for (const line of decidedById.get(question.id) ?? []) {
