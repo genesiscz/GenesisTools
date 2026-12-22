@@ -29,6 +29,17 @@ export function unionLength(spans: Array<[number, number]>): number {
     return total;
 }
 
+/** The parts of a line in which the recorder wrote down words: its segments, cut at the ends of the line. */
+export function saidWithin(
+    line: { fromSec: number; toSec: number },
+    segments: ReadonlyArray<{ startSec: number; endSec: number }>
+): Stretch[] {
+    return segments
+        .map(({ startSec, endSec }) => ({ from: Math.max(line.fromSec, startSec), to: Math.min(line.toSec, endSec) }))
+        .filter(({ from, to }) => to > from)
+        .sort((a, b) => a.from - b.from);
+}
+
 /** The group covering more than half of the stretch (else null), and the length any group covers. */
 export function coverOf(stretch: Stretch, turns: readonly GroupedStretch[]): { group: string | null; covered: number } {
     const length = stretch.to - stretch.from;
@@ -135,10 +146,37 @@ export interface TruthSpan {
     person: string;
     fromSec: number;
     toSec: number;
+    /** Where the recorder wrote down words of the line. Absent when it wrote none, or in an older `lines.json`. */
+    said?: readonly Stretch[];
 }
 
 /**
- * A line belongs to the hypothesis speaker that covers more than half of it; an uncovered line is a group of its own
+ * What a line is scored on. `segments`: the time of its words, and the whole span only for a line without them. The
+ * transcript has whole seconds and lets a line end where the next one starts, so a span also holds the pause after the
+ * words, which no voice can cover. `span`: the whole line, the rule of every number before 2026-12-22.
+ */
+export const LINE_TIMES = ["segments", "span"] as const;
+export type LineTime = (typeof LINE_TIMES)[number];
+
+/** The group covering more than half of all the stretches together, else null. */
+function groupOver(stretches: readonly Stretch[], turns: readonly GroupedStretch[]): string | null {
+    const length = unionLength(stretches.map(({ from, to }) => [from, to]));
+    const inside = stretches.flatMap((stretch) =>
+        turns.flatMap((turn) => {
+            const from = Math.max(turn.from, stretch.from);
+            const to = Math.min(turn.to, stretch.to);
+            return to > from ? [{ group: turn.group, span: [from, to] as [number, number] }] : [];
+        })
+    );
+    const cover = [...Map.groupBy(inside, (part) => part.group)].map(([group, parts]) => ({
+        group,
+        size: unionLength(parts.map((part) => part.span)),
+    }));
+    return cover.find(({ size }) => size > length / 2)?.group ?? null;
+}
+
+/**
+ * A line belongs to the hypothesis speaker that covers more than half of its time (`LineTime`); an uncovered line is a group of its own
  * in the pair count. `groups` counts the distinct hypothesis speakers the truth lines fall into. A precision or recall
  * without a pair to judge is 0.
  */
@@ -148,9 +186,14 @@ export function scoreLines(input: {
     diarizer: string;
     lines: readonly TruthSpan[];
     turns: readonly SpeakerTurn[];
+    time?: LineTime;
 }): LineScore {
     const turns = input.turns.map((turn) => ({ from: turn.start, to: turn.end, group: turn.speaker }));
-    const groupOf = input.lines.map((line) => coverOf({ from: line.fromSec, to: line.toSec }, turns).group);
+    const saidOf = (line: TruthSpan) => (input.time === "span" ? undefined : line.said);
+    const groupOf = input.lines.map((line) => {
+        const said = saidOf(line);
+        return said ? groupOver(said, turns) : coverOf({ from: line.fromSec, to: line.toSec }, turns).group;
+    });
     const names = new Map<string, number>();
     const clusterOf = new Map<number, number>();
     for (const [i, group] of groupOf.entries()) {
@@ -175,5 +218,6 @@ export function scoreLines(input: {
         pairRecall: recall ?? 0,
         pairF1: f1,
         uncovered: groupOf.filter((group) => group === null).length,
+        onSegments: input.lines.filter((line) => saidOf(line)).length,
     };
 }

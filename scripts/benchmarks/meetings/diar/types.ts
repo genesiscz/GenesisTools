@@ -158,6 +158,8 @@ export interface LineScore {
     readonly pairPrecision: number;
     readonly pairRecall: number;
     readonly pairF1: number;
-    /** Lines no group covers for more than half of their speech. */
+    /** Lines no group covers for more than half of their time. */
     readonly uncovered: number;
+    /** Lines scored on the recorder's segments; the others are scored on their whole span. */
+    readonly onSegments: number;
 }

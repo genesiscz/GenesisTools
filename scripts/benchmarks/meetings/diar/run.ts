@@ -8,6 +8,7 @@
  *   bun scripts/benchmarks/meetings/diar/run.ts score --corpus ami-sdm --split test --hypothesis <diarizer or tool>
  *       --out <report.json> [--collar 0] [--skip-overlap]
  *   bun scripts/benchmarks/meetings/diar/run.ts lines --hypothesis <diarizer or tool> --out <report.json>
+ *       [--line-time segments|span]
  *
  * `diarize` runs one child process per item (`diarize-one`), `--jobs` at a time, so each item's wall time and peak
  * memory are its own. A refusal or a failure is written as an item with `failed`, and `score` counts it as all
@@ -15,6 +16,10 @@
  * requires). Without `--max-voices` an item gets the bound production would pass: an own meeting its room seats plus
  * one (written by `prepare`), AMI none. `--max-voices` gives every item that roster bound instead (only the `global`
  * diarizer reads it); `--label` names the hypothesis folder, so a bounded run does not replace the plain one.
+ *
+ * `lines` scores a line on the recorder's microphone segments inside it, and on its whole span when it has none; each
+ * row says how many lines had them. `--line-time span` gives the numbers of reports written before 2026-12-22. A
+ * `lines.json` without `said` was prepared before that: run `prepare --corpus own` again.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +33,7 @@ import { decodeTrack } from "../../../../src/meetings/lib/engine/input/Recording
 import { benchRoot, corpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
 import { TRUTH_PARTS } from "./ledger";
-import { scoreLines } from "./lines";
+import { LINE_TIMES, type LineTime, scoreLines } from "./lines";
 import { ownCorpus, ownLinesByTruth, wavSeconds } from "./own";
 import { formatRttm, parseRttm } from "./rttm";
 import type { BenchReport, BenchRow, CorpusSplit, DerOptions, Hypothesis, LineScore, SpeakerTurn } from "./types";
@@ -56,6 +61,7 @@ const { values: args } = parseArgs({
         "skip-overlap": { type: "boolean", default: false },
         "max-voices": { type: "string" },
         label: { type: "string" },
+        "line-time": { type: "string", default: "segments" },
     },
 });
 
@@ -341,7 +347,17 @@ async function score(): Promise<void> {
     }
 }
 
+function lineTime(): LineTime {
+    const time = LINE_TIMES.find((one) => one === args["line-time"]);
+    if (!time) {
+        throw new Error(`--line-time must be one of: ${LINE_TIMES.join(", ")}`);
+    }
+
+    return time;
+}
+
 async function lines(): Promise<void> {
+    const time = lineTime();
     const tool = required("hypothesis");
     const dir = hypothesisDir({ tool, corpus: ownCorpus.id, split: "test" });
     const runFile = join(dir, "run.json");
@@ -359,7 +375,7 @@ async function lines(): Promise<void> {
         const lines = ownLinesByTruth(item.id);
         for (const truth of TRUTH_PARTS) {
             if (lines[truth].length) {
-                rows.push(scoreLines({ meeting: item.id, truth, diarizer: tool, lines: lines[truth], turns }));
+                rows.push(scoreLines({ meeting: item.id, truth, diarizer: tool, lines: lines[truth], turns, time }));
             }
         }
     }
@@ -369,7 +385,8 @@ async function lines(): Promise<void> {
         commit: run.commit ?? "unknown",
         scorer: commit(),
         ranAt: new Date().toISOString(),
-        rule: "a line belongs to the hypothesis speaker covering more than half of it; pairs of room truth lines of one part of the truth (ear decides)",
+        lineTime: time,
+        rule: "a line belongs to the hypothesis speaker covering more than half of its time; pairs of room truth lines of one part of the truth (ear decides)",
         failedOrMissing: missing,
         rows,
     });
@@ -379,7 +396,7 @@ async function lines(): Promise<void> {
 
     for (const row of rows) {
         out.log.info(
-            `${row.meeting}, ${row.truth}: ${row.lines} lines, ${row.people} people, ${row.groups} groups, pair F1 ${row.pairF1.toFixed(3)} (P ${row.pairPrecision.toFixed(3)}, R ${row.pairRecall.toFixed(3)}), uncovered ${row.uncovered}`
+            `${row.meeting}, ${row.truth}: ${row.lines} lines, ${row.people} people, ${row.groups} groups, pair F1 ${row.pairF1.toFixed(3)} (P ${row.pairPrecision.toFixed(3)}, R ${row.pairRecall.toFixed(3)}), uncovered ${row.uncovered}, timed by ${row.onSegments === row.lines ? "recorder segments" : row.onSegments ? `recorder segments on ${row.onSegments} lines, line span on ${row.lines - row.onSegments}` : "line span"}`
         );
     }
 }

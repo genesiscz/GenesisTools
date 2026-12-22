@@ -9,7 +9,8 @@
  *   BENCH/own/<meeting id>/mic.wav    the microphone channel on the record's clock, 16 kHz mono; second 0 of the
  *                                     file is second 0 of the transcript, and a piece without a calibrated layout
  *                                     is silence
- *   BENCH/own/<meeting id>/lines.json the room truth lines with anonymous people (P1, P2) and record seconds
+ *   BENCH/own/<meeting id>/lines.json the room truth lines with anonymous people (P1, P2), record seconds and the
+ *                                     recorder's own microphone segments inside each line (`said`)
  *
  * The truth comes from BENCH/truth/ledger.json when it holds rows for the meeting, else from `collectTruth`.
  */
@@ -32,6 +33,7 @@ import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
 import { conflictsOf, inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import { type Stretch, saidWithin, type TruthSpan } from "./lines";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -50,6 +52,7 @@ export interface RoomLine {
     piece: number;
     fromSample: number;
     toSample: number;
+    said: Stretch[];
 }
 
 export interface Piece {
@@ -92,7 +95,7 @@ export interface OwnLines {
     people: number;
     /** The roster bound of the room side, as `RecordingInputs` builds it; absent when the record seats nobody there. */
     maxVoices?: number;
-    lines: Array<{ line: number; person: string; fromSec: number; toSec: number; micShare: number }>;
+    lines: Array<TruthSpan & { line: number; micShare: number }>;
 }
 
 /** Person per transcript line, by meeting id. */
@@ -165,6 +168,7 @@ export async function roomTruth(input: {
 
     const shares = new Map((await channelLines(opened)).map((line) => [line.index, line.channel?.micShare ?? null]));
     const sides = { room: 0, call: 0, between: 0, unmeasured: 0 };
+    const heard = (await opened.sourceEvidence())?.segments.filter((segment) => segment.channel === "mic") ?? [];
     const people = new Map<string, string>();
     const labels = new Map<string, string>();
     const room: RoomLine[] = [];
@@ -215,6 +219,7 @@ export async function roomTruth(input: {
             piece: pieceIndex,
             fromSample,
             toSample,
+            said: saidWithin(span, heard),
         });
     }
 
@@ -446,6 +451,7 @@ export const ownCorpus: Corpus = {
                     fromSec: line.fromSec,
                     toSec: line.toSec,
                     micShare: line.micShare,
+                    ...(line.said.length ? { said: line.said } : {}),
                 })),
             };
             const file = benchPath("own", meeting.id, "lines.json");
