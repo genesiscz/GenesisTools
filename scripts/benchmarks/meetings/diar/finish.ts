@@ -103,7 +103,8 @@ import { bareRecord, bareSource, settleReplayCopy, stopReplayMetrics } from "./r
 import type { TruthLedger } from "./types";
 import { dumpHearings } from "./windows";
 
-const CHILD_TIMEOUT_MS = 20 * 60_000;
+/** A meeting of two hours takes about 10 minutes on a free Mac, and more than 20 beside other work. */
+const CHILD_TIMEOUT_MS = 60 * 60_000;
 /** A ledger meeting with fewer truth lines than this says nothing on its own. */
 const MIN_LEDGER_LINES = 6;
 /** Files of a meeting folder a finish reads. Journals, clips and earlier voice caches stay behind. */
