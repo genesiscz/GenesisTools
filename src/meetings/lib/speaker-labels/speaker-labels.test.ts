@@ -2064,16 +2064,17 @@ describe("voice support on seat lines", () => {
                 format: "json",
                 withSuggested: true,
             }).entries[0];
-            return {
-                agreeing: held.items.find((item) => item.id === "i1")?.evidence?.agreeing,
-                speaker: shown?.speaker,
-            };
+            const kept = held.items.find((item) => item.id === "i1");
+            // The agent's own confidence and rules stay the agent's in the record the pass planned.
+            if (kept) {
+                expect(kept).toMatchObject({ confidence: 0.5, rules: [MeetingRule.Agent] });
+            }
+
+            return { agreeing: kept?.evidence?.agreeing, speaker: shown?.speaker };
         };
 
         // The agent said 50 %, the voice led its rival by 0.3 with 0.6: together 0.8, over the 0.7 threshold.
         expect(pass({ label: voice(0.3) })).toEqual({ agreeing: { voice: 0.6 }, speaker: alice });
-        // The agent's own confidence and rules stay the agent's.
-        expect(stated).toMatchObject({ confidence: 0.5, rules: [MeetingRule.Agent] });
 
         // Negative controls: a voice with no rival, a lead under speakerLabels.fusion.voiceMargin, fusion off, and a
         // rule's range that named the person on the line before the agent stated it (the agent could have read it).
