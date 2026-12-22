@@ -168,6 +168,7 @@ export function createCodeSearchCommand(): Command {
                 }
 
                 out.error(chalk.red(`Error: ${errorMessage}`));
+                await out.flush();
                 process.exit(1);
             }
         });
