@@ -559,7 +559,7 @@ describe("the requests around an edit", () => {
     test("--temporarily answers how the command ended and leaves the old bytes, for a pass and for a fail", async () => {
         const edit = { file: "value.ts", find: "value = 1", replace: "value = 2" };
         const passed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], edit);
-        expect(passed).toMatchObject({ status: 0, answer: { ok: true, exitCode: 0, restored: 1 } });
+        expect(passed).toMatchObject({ status: 0, answer: { ok: true, exitCode: 0, commandExit: 0, restored: 1 } });
 
         const unchecked = await ask(
             ["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`, "--check", "none"],
@@ -575,6 +575,9 @@ describe("the requests around an edit", () => {
         const wrong = { ...edit, replace: "value = 3" };
         const failed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], wrong);
         expect(failed).toMatchObject({ status: 1, answer: { ok: false, exitCode: 1, expected: "pass" } });
+        // exitCode is the CLI's status, as in every other answer: the command's 3 does not mean "files stay written".
+        const three = await ask(["--edits", "-", "--temporarily", "exit 3"], edit);
+        expect(three).toMatchObject({ status: 1, answer: { exitCode: 1, commandExit: 3 } });
         expect(read("around/value.ts")).toBe("export const value = 1;\n");
     });
 
@@ -655,6 +658,9 @@ describe("the requests around an edit", () => {
             ["--edits", "-", "--expect", "fail"],
             ["--edits", "-", "--temporarily", "true", "--dry"],
             ["--conflicts", "--undo", "x"],
+            ["--undo", "x", "--dry"],
+            ["--conflicts", "--verify", "true"],
+            ["--prove", "-", "--check", "full"],
             ["--edits", "-", "--only", "c1-0000"],
             ["--edits", "-", "--check", "slow"],
             ["--edits", "-", "--time-limit-ms", "2m"],

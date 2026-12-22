@@ -44,7 +44,7 @@ report too: `ok: false`, `exitCode`, `error`.
   CLI: `full` on a dry run, `none` on a real run; `--quiet` alone gives `stat`, and a bare `--diff`
   gives `full` on a real run. Unset on the MCP tool: `stat`, on a dry run and a real run alike. A
   FileEdit's own `diff` wins, and a module rename asks `full` for each file.
-- **Rewrite a whole file** with `{ kind: "rewrite", content, expectSha256 }`, the only op of its
+- **Rewrite a whole file** with `{ kind: "rewrite", content, expectSha256 }`, the first op of its
   file. In code mode, dry-run it without `expectSha256` first: that report's `sha256Before` for
   the file is the hash, so send it as `expectSha256` on the real run. A real run without the hash
   is refused (exit 2). In a shell, `shasum -a 256 <file>` gives the same hash. When the file

@@ -688,6 +688,16 @@ function failureSummary(report: Record<string, unknown>, stderr: string[], inlin
 
 /** What to do after a failure with a short report. Its fields carry the reasons, so this never repeats them. */
 function nextStep(report: Record<string, unknown>, args: Record<string, unknown>): string {
+    // A temporary run keeps nothing: exit 3 there means a restore was blocked, whatever the command ended with.
+    if (args.temporarily !== undefined && report.commandExit !== undefined) {
+        if (Array.isArray(report.blocked) && report.blocked.length > 0) {
+            return "The files in blocked stay changed: put each back from the backup it names before you go on.";
+        }
+
+        const command = report.commandExit === null ? "gave no exit status" : `exited ${String(report.commandExit)}`;
+        return `Every file is back as it was. The command ${command}; read output.`;
+    }
+
     if (report.exitCode === 3) {
         const undo =
             typeof report.undo === "string" ? `, or take the run back with { cwd, undo: "${report.undo}" }` : "";
@@ -696,6 +706,11 @@ function nextStep(report: Record<string, unknown>, args: Record<string, unknown>
 
     if (typeof report.retry !== "string") {
         return "";
+    }
+
+    // No file door takes answers to conflicts: editsFile beside resolve is two doors, and the call is refused.
+    if (args.resolve !== undefined) {
+        return "Nothing was written. Change only what failed, then send the call again with resolve and edits inline.";
     }
 
     const door = Object.values(RETRY_DOORS).find(({ field }) => args[field] !== undefined);
