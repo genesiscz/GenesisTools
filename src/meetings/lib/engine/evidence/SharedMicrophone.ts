@@ -90,7 +90,9 @@ export function microphoneGroups(input: {
 }): MicrophoneGroup[] {
     const { view, selfName } = input;
     const prints =
-        view && predictionPrints({ scope: "all", owners: [meetingVoiceOwner(input.record, selfName)], view });
+        // What this rule says is a guess, so a sample that may only support a guess counts too.
+        view &&
+        predictionPrints({ scope: "all", owners: [meetingVoiceOwner(input.record, selfName)], view, tier: "guess" });
     const pooled = prints && poolVoice(prints.samples.map(({ embedding }) => ({ vector: embedding, seconds: 1 })));
     const own = pooled && unitOf(pooled.vector);
     return [...input.groups].flatMap((row) => {
