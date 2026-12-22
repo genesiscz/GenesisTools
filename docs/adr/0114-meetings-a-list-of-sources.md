@@ -1,0 +1,60 @@
+---
+status: Accepted
+date: 2026-12-22 18:33
+---
+
+# A meeting reads its facts from a list of sources, and one source owns its lines
+
+A meeting read everything from one source: the first block of `record.sources`. In practice that was Wispr Flow. Our own
+recorder kept the microphone and the call beside it on most meetings, and no rule about speakers could use them. A
+meeting that only our recorder recorded had no evidence at all. A second call app, or a second recorder, would have
+met the same wall.
+
+## Decision
+
+1. **A meeting has a list of sources** (`sourceRefsOf`, `linkedSources`). A source says which facts it can give:
+   words, channels, speaking marks, participants, sound, a live recording.
+2. **One source owns the lines.** It is the first block with a `meetingId`, as before. Answers, guesses and questions are
+   saved by line, so a second source never adds, moves or replaces one. The owner never changes by itself. A provider
+   that is linked later to a meeting with our own words is a second source: it changes neither the start of the
+   meeting nor the saved copy of the lines.
+3. **Our own recording is a source with the id `recorder`.** Its files in the meeting folder prove it, so the record gets
+   no new field, and an older build reads every record. It has a block only when its own words are the lines.
+4. **The list is read in one place**, `OpenedMeeting.sourceEvidence()`. It asks every source, moves each answer to the
+   clock of the lines, and gives the rules one piece of evidence, as before.
+5. **Facts are combined by gap, never by sum** (`combinedEvidence`). The preferred source answers where it listened. The next
+   one fills what is left. A failed read is a gap, because "nobody speaks" and "nothing was read" are two facts. The
+   order is a setting per fact (`global.sources.prefer`).
+6. **One source gives back the same object.** A meeting with one source keeps its evidence byte for byte.
+7. **A second source that fails never breaks a meeting.** It is logged and left out, and `evidenceParts()` names the reason.
+
+A worked example with invented people. Wispr Flow owns the lines of a call. From minute 10 to minute 12 another window
+covered the call, so its reads failed. Our recorder read the window by another way and saw Bob speak. The lines of
+these two minutes now count Bob. Everywhere else the readings of our recorder are not used, although they exist.
+
+## Who reads the owner, and who reads the list
+
+- **The owner of the lines:** every reader of the transcript, its labels, its word list, its calendar and its folders; the
+  join and the merge (they move lines); the copy of the provider's sound; the name of a start alert.
+- **The list:** the evidence of the rules, the finish (from this Mac only), and the revision that tells the window to read
+  again.
+
+## Rejected
+
+- **A list in each rule.** About 30 places read the segments and the speaking marks. Each one would need the order, the
+  clock and the gaps.
+- **A union of the readings.** Two sources read the same window, and the rules count readings. One observation would
+  count twice.
+- **A block for our recording in every record.** The files say it already, and a block with a `meetingId` would compete for
+  the lines.
+- **Fill the time after a reading expired.** A reading counts for at most ten seconds, so Wispr Flow has such holes. It
+  states no coverage, and that means the whole meeting. A change here needs a measurement first.
+
+## Consequences
+
+- Our recording as the second source is read only when its files exist: a check for two files per meeting.
+- The saved copy of a second provider is in `source-copy/recordings/<id>/`, beside the copy of the lines.
+- A meeting with lines from its own recording can be the target of a merge, not the meeting that goes away.
+- The new settings change the revision of a review that waits for an answer, as every new setting does. Such a review
+  starts again.
+- `scripts/benchmarks/meetings/evidence-parity.ts` proves point 6 on a clone of a store.
