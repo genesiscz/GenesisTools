@@ -49,10 +49,10 @@ import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
-import { doubtfulSamples } from "./engine/learning/doubtful-samples";
+import { judgeSamples } from "./engine/learning/doubtful-samples";
 import { heardSamples } from "./engine/learning/heard-samples";
 import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
-import { answerLineHasSeveralVoices, answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
+import { answerLineHasSeveralVoices, otherLineCheck } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
 import { OpenedMeeting } from "./opened-meeting";
@@ -97,12 +97,14 @@ export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceS
     words: string;
     title?: string;
     transferred: boolean;
-    /** The other person this sample sounds like (`doubtfulSamples`): it supports no name until a person corrects it. */
+    /** The other person this sample sounds like (`judgeSamples`): it supports no name until a person corrects it. */
     soundsLike?: string;
-    /** Its answer was about other lines (`answerWasAboutOtherLines`): it supports no name. */
+    /** Its answer was about other lines (`otherLineCheck`): it supports no name. */
     otherLine?: true;
     /** A person heard several voices on its line (`answerLineHasSeveralVoices`): it supports no name. */
     severalVoices?: true;
+    /** How many heard samples it was compared with: those of `soundsLike`, else those of its own person, who it is near. */
+    nearHeard?: number;
     /** A person played it and named its owner (`heardSamples`): neither mark above applies. */
     heard?: true;
     available: boolean;
@@ -308,26 +310,24 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             return person !== undefined && same(person, sample.owner.name) ? [sample.id] : [];
         })
     );
-    // Both read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
-    // A sample of another line counts nowhere, so it doubts no other one, as in `RecordingProfiles.read`.
-    const otherLines = new Set(
-        library.samples.flatMap((sample) => {
-            const { record } = sourceOf(sample.meeting);
-            return record && !heard.has(sample.id) && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
-        })
-    );
     const mixed = new Set(
         library.samples.flatMap((sample) => {
             const { record } = sourceOf(sample.meeting);
             return record && !heard.has(sample.id) && answerLineHasSeveralVoices(record, sample) ? [sample.id] : [];
         })
     );
-    const doubtful = doubtfulSamples(
-        library.samples.filter(
-            (sample) =>
-                !otherLines.has(sample.id) && !mixed.has(sample.id) && !refused(library, sample.source, sample.owner)
-        ),
-        samePersonOwner(view)
+    // Read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
+    const isOfOtherLine = otherLineCheck(options.store);
+    const judged = judgeSamples(
+        library.samples.filter((sample) => !mixed.has(sample.id) && !refused(library, sample.source, sample.owner)),
+        {
+            same: samePersonOwner(view),
+            heard: (sample) => heard.has(sample.id),
+            otherLine: (sample) => {
+                const { record } = sourceOf(sample.meeting);
+                return !!record && !heard.has(sample.id) && isOfOtherLine(record, sample);
+            },
+        }
     );
     const decisions = new Map(
         view.library.receipts.flatMap((row) =>
@@ -363,12 +363,13 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 }
             }
             const decision = decisions.get(sample.id);
-            const soundsLike = heard.has(sample.id) ? undefined : doubtful.get(sample.id)?.name;
+            const { soundsLike, otherLine, nearHeard } = judged.get(sample.id) ?? {};
             samples.push({
                 ...sample,
                 ...(decision ? { decision } : {}),
-                ...(soundsLike ? { soundsLike } : {}),
-                ...(otherLines.has(sample.id) ? { otherLine: true as const } : {}),
+                ...(soundsLike ? { soundsLike: soundsLike.name } : {}),
+                ...(otherLine ? { otherLine } : {}),
+                ...(nearHeard ? { nearHeard } : {}),
                 ...(mixed.has(sample.id) ? { severalVoices: true as const } : {}),
                 ...(heard.has(sample.id) ? { heard: true as const } : {}),
                 sample: index + 1,

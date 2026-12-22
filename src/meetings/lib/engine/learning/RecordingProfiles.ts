@@ -9,6 +9,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
+    SOURCE_COPY_FOLDER,
     toJoinedSec,
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
@@ -20,13 +21,14 @@ import {
     type SampleId,
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
-import { LINE_AT_TOLERANCE_SEC } from "@genesiscz/utils/transcribe/lines";
+import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { recordPeople } from "../../listen-answers";
+import { copiedTranscript } from "../../sources";
 import { standingAssignment } from "../../speaker-assign";
-import { doubtfulSamples } from "./doubtful-samples";
+import { judgeSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
 import { heardSamples } from "./heard-samples";
-import { contradictingPerson, samePerson, stretchLeavesLead } from "./heard-voice";
+import { contradictingPerson, linesOfRange, samePerson, stretchLeavesLead } from "./heard-voice";
 import { learningMaterialDigest, provesCut, stretchOf } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
 import { samePersonOwner, seatSpellings } from "./voice-owners";
@@ -59,6 +61,7 @@ export class RecordingProfiles {
             .flatMap((id) => [
                 store.path(id),
                 join(store.folder(id), "decisions.ndjson"),
+                join(store.folder(id), SOURCE_COPY_FOLDER, "meeting.json"),
                 join(store.folder(id), "voice-backfill.ndjson"),
             ]);
     }
@@ -112,22 +115,26 @@ export class RecordingProfiles {
             }
         }
 
-        // Only samples that may count can doubt another one: no sample of this recording, and none a person withdrew.
-        const usable = view.library.samples.filter(
-            (sample) => !withheld.has(sample.id) && !refused(view.library, sample.source, sample.owner)
-        );
+        // Only samples that may count judge another one: no sample of this recording, and none a person withdrew.
         const samePeople = samePersonOwner(view);
-        const byId = new Map(usable.map((sample) => [sample.id, sample]));
-        for (const id of doubtfulSamples(usable, samePeople).keys()) {
-            if (wasHeard(byId.get(id)!)) {
-                refusals.set(id, "heard");
-                continue;
+        const isOfOtherLine = (sample: VoiceSample) => refusals.get(sample.id) === "line-not-decided";
+        const compared = view.library.samples.filter(
+            (sample) =>
+                (!withheld.has(sample.id) || isOfOtherLine(sample)) &&
+                !refused(view.library, sample.source, sample.owner)
+        );
+        const judged = judgeSamples(compared, { same: samePeople, heard: wasHeard, otherLine: isOfOtherLine });
+        for (const [id, { soundsLike, nearHeard, settled }] of judged) {
+            if (soundsLike) {
+                refusals.set(id, "sounds-like-another");
+                withheld.set(id, "sounds-like-another");
+            } else if (settled) {
+                refusals.set(id, nearHeard ? "near-heard" : "heard");
+                withheld.delete(id);
             }
-
-            refusals.set(id, "sounds-like-another");
-            withheld.set(id, "sounds-like-another");
         }
 
+        const usable = compared.filter((sample) => !withheld.has(sample.id));
         const heard = wholeVoices(project)
             ? store
                   .list()
@@ -138,10 +145,10 @@ export class RecordingProfiles {
         const voices = heard.flatMap((one) => (one.model === model ? [one.sample] : []));
         // The samples can doubt a whole voice. A whole voice never changes which samples count.
         const doubted = voices.length
-            ? doubtfulSamples([...usable.filter((sample) => !withheld.has(sample.id)), ...voices], samePeople)
+            ? judgeSamples([...usable, ...voices], { same: samePeople, heard: wasHeard, otherLine: () => false })
             : undefined;
         for (const sample of voices) {
-            if (doubted?.has(sample.id)) {
+            if (doubted?.get(sample.id)?.soundsLike) {
                 withheld.set(sample.id, "sounds-like-another");
             } else {
                 guessProofs.push(proofOf(sample, model));
@@ -243,7 +250,7 @@ export type ProofRefusal =
     | "in-whole-voice"
     /** The ear-named lines or most answers about the sample's voice name another person. */
     | "contradicted"
-    /** The sample's voice is nearer to another person's samples than to its own person's (`doubtfulSamples`). */
+    /** The sample's voice is nearer to another person's samples than to its own person's (`judgeSamples`). */
     | "sounds-like-another"
     /** From the old store: no learn receipt, but its item is confirmed now and names the sample's person. */
     | "migrated"
@@ -259,7 +266,9 @@ export type ProofRefusal =
     /** A person named the line by ear (a line assignment), and the owner admits assignments as guesses. */
     | "ear-named"
     /** A check doubts the sample, and a person who played it named its owner (`heardSamples`). */
-    | "heard";
+    | "heard"
+    /** A check doubts the sample, and it is nearest to the samples of its own person that somebody heard. */
+    | "near-heard";
 
 /**
  * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
@@ -280,6 +289,7 @@ const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "hand-enrolled",
     "ear-named",
     "heard",
+    "near-heard",
 ]);
 
 /** Doubts about whose voice a sample holds. A person who played the sample settles them. */
@@ -296,8 +306,35 @@ const PERSON_REFUSAL = { enrol: "hand-enrolled", assign: "ear-named" } as const 
     ProofRefusal
 >;
 
-/** Whether a question's answer decided a line that starts at `atSec`. A question without targets decides its stretch. */
-function decidesAt(items: ReadonlyMap<string, MeetingItem>, target: MeetingItem, atSec: number): boolean {
+/** The record that a sample came from, with what its checks read. */
+interface SampleRecord {
+    record: MeetingRecord;
+    items: ReadonlyMap<string, MeetingItem>;
+    /** The transcript on its own labels. Undefined when the record keeps no copy of its source. */
+    transcript(): TranscriptLines | undefined;
+}
+
+function sampleRecord(store: MeetingStore, record: MeetingRecord): SampleRecord {
+    let read: { lines?: TranscriptLines } | undefined;
+    return {
+        record,
+        items: new Map(record.items.map((item) => [item.id, item])),
+        transcript: () => {
+            if (!read) {
+                const entries = copiedTranscript(record, store);
+                read = entries ? { lines: new TranscriptLines(entries) } : {};
+            }
+
+            return read.lines;
+        },
+    };
+}
+
+/**
+ * Whether a question's answer decided the line at `atSec`. A question without targets decides its stretch. The seconds
+ * of a range also hold lines of other labels, so the transcript says which lines are its own.
+ */
+function decidesAt({ items, transcript }: SampleRecord, target: MeetingItem, atSec: number): boolean {
     if (target.kind !== "question") {
         return true;
     }
@@ -306,12 +343,23 @@ function decidesAt(items: ReadonlyMap<string, MeetingItem>, target: MeetingItem,
         const item = items.get(id);
         return item?.kind === "speaker-range" ? [item] : [];
     });
-    return (
-        !ranges.length ||
-        ranges.some(
-            ({ fromSec, toSec }) => atSec >= fromSec - LINE_AT_TOLERANCE_SEC && atSec <= toSec + LINE_AT_TOLERANCE_SEC
-        )
+    if (!ranges.length) {
+        return true;
+    }
+
+    const inside = ranges.some(
+        ({ fromSec, toSec }) => atSec >= fromSec - LINE_AT_TOLERANCE_SEC && atSec <= toSec + LINE_AT_TOLERANCE_SEC
     );
+    const lines = inside ? transcript() : undefined;
+    if (!lines) {
+        return inside;
+    }
+
+    const at = lines.at(atSec);
+    const own = at.kind === "found" ? [at.index] : at.kind === "ambiguous" ? at.indexes : [];
+    const decided = new Set(ranges.flatMap((range) => linesOfRange(range, lines)));
+    // A source that times its lines anew leaves no line at the second: then the seconds alone answer.
+    return !own.length || !decided.size || own.some((index) => decided.has(index));
 }
 
 /** A sample without its voice: where it was cut from and which decision taught it. */
@@ -322,19 +370,23 @@ type SampleSource = Omit<VoiceSample, "embedding">;
  * another person is no proof: a new name for a person moves every sample, and nobody hears them.
  */
 function ofAnotherLine(
-    { record, items }: { record: MeetingRecord; items: ReadonlyMap<string, MeetingItem> },
+    source: SampleRecord,
     { sample, target }: { sample: SampleSource; target: MeetingItem }
 ): boolean {
-    const offsetMs = joinAliases(record).get(sample.meeting) ?? 0;
-    return !provenBy(target, sample) && !decidesAt(items, target, toJoinedSec(sample.fromSec, offsetMs));
+    const offsetMs = joinAliases(source.record).get(sample.meeting) ?? 0;
+    return !provenBy(target, sample) && !decidesAt(source, target, toJoinedSec(sample.fromSec, offsetMs));
 }
 
-/** Whether a sample of this record counts nowhere because its answer was about other lines (`line-not-decided`). */
-export function answerWasAboutOtherLines(record: MeetingRecord, sample: SampleSource): boolean {
-    const items = new Map(record.items.map((item) => [item.id, item]));
-    const address = sample.question ? sampleItemIn(record, sample, sample.question) : undefined;
-    const target = address && items.get(address.item);
-    return target?.status === "confirmed" && ofAnotherLine({ record, items }, { sample, target });
+/** Whether a sample of a record is one of a line that its answer did not decide (`line-not-decided`). */
+export function otherLineCheck(store: MeetingStore): (record: MeetingRecord, sample: SampleSource) => boolean {
+    const sources = new Map<string, SampleRecord>();
+    return (record, sample) => {
+        const source = sources.get(record.id) ?? sampleRecord(store, record);
+        sources.set(record.id, source);
+        const address = sample.question ? sampleItemIn(record, sample, sample.question) : undefined;
+        const target = address && source.items.get(address.item);
+        return target?.status === "confirmed" && ofAnotherLine(source, { sample, target });
+    };
 }
 
 /**
@@ -390,9 +442,8 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
         ])
     );
     interface Prior {
-        record?: MeetingRecord;
+        source?: SampleRecord;
         root?: string;
-        items: Map<string, MeetingItem>;
         heard?: ReturnType<typeof heardSamples>;
     }
     const priors = new Map<string, Prior>();
@@ -403,14 +454,13 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
             const own = safeId(id) ? store.read(id) : undefined;
             const found =
                 own ?? (safeId(id) ? joinedAway(store, id, () => (listed ??= store.list()))?.record : undefined);
-            row = { items: new Map() };
+            row = {};
 
             if (found && (!own || found.id === id)) {
                 try {
                     row = {
-                        record: found,
+                        source: sampleRecord(store, found),
                         root: voiceRootMeeting(store, found),
-                        items: new Map(found.items.map((item) => [item.id, item])),
                     };
                 } catch (error) {
                     // An old record with a broken copy history cannot prove it is another recording.
@@ -429,9 +479,9 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
     const { merges } = new PeopleBook({ storage: store.storage }).read();
     const same = samePerson(merges);
     const heard = (sample: VoiceSample) => {
-        const source = prior(sample.meeting);
-        source.heard ??= source.record ? heardSamples(store, source.record.id) : new Map();
-        const person = source.heard.get(sample.id);
+        const row = prior(sample.meeting);
+        row.heard ??= row.source ? heardSamples(store, row.source.record.id) : new Map();
+        const person = row.heard.get(sample.id);
         return person !== undefined && same(person, sample.owner.name);
     };
     const check = (sample: VoiceSample): ProofRefusal | undefined => {
@@ -439,12 +489,12 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
             return "same-recording";
         }
 
-        const source = prior(sample.meeting);
-        if (!source.record) {
+        const { source, root: sourceRoot } = prior(sample.meeting);
+        if (!source) {
             return "source-meeting-missing";
         }
 
-        if (source.root === root) {
+        if (sourceRoot === root) {
             return "same-recording";
         }
 
@@ -484,11 +534,11 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
             return clean === false ? "clean-window-false" : "clean-window-other";
         }
 
-        if (ofSeveralVoices({ record: source.record, items: source.items }, { sample, target })) {
+        if (ofSeveralVoices(source, { sample, target })) {
             return "clean-window-false";
         }
 
-        if (ofAnotherLine({ record: source.record, items: source.items }, { sample, target })) {
+        if (ofAnotherLine(source, { sample, target })) {
             return "line-not-decided";
         }
 
