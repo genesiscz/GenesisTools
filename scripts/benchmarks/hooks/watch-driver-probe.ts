@@ -256,6 +256,13 @@ async function parent(): Promise<void> {
         `driver ${id}: ${available.ok ? `available, ${available.version}` : `not available (${available.reason})`}`
     );
     const daemon = driver.facts.outlivesProcess ? startPrivateWatchman(scratch) : null;
+    // Without a private daemon the child would reach the user's own Watchman and its watches.
+    if (driver.facts.outlivesProcess && !daemon) {
+        out.println(`driver ${id}: no private daemon started, so the probe did not run`);
+        process.exitCode = 1;
+        return;
+    }
+
     const childEnv: Record<string, string | undefined> = { ...env.getProcessEnv() };
 
     if (daemon) {
