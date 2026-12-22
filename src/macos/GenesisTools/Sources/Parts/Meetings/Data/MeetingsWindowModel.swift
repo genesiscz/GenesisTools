@@ -69,6 +69,15 @@ extension MeetingsCLI.Failure {
         return report
     }
 
+    /// A read that failed, shown where its data should be: `what` ("The log did not load") with the reason, Try again,
+    /// Details and Report a bug. Without `what` the reason stands alone, where the pane itself names what is missing.
+    @MainActor
+    func inline(_ what: String? = nil, form: FailureInline.Form = .compact, retry: @escaping @MainActor () -> Void) -> FailureInline {
+        var shown = what.map { report(outcome: $0) } ?? report()
+        if let what { shown.headline = FailureLog.sentence("\(what): \(sentence)") ?? "\(what): \(sentence)" }
+        return FailureInline(shown, form: form, retry: retry)
+    }
+
     /// "Details" on a notice pill: the failure window on this failure, with Try again.
     @MainActor
     func detailsFix(retry: (@MainActor () -> Void)? = nil) -> NoticeFix {
@@ -104,13 +113,15 @@ struct MeetingsUnread: Equatable {
     let source: Source
     let failure: MeetingsCLI.Failure
 
-    var text: String {
+    var what: String {
         switch source {
-        case .proposals: return "The proposed projects did not load: \(failure.sentence)"
-        case .projects: return "The known projects did not load, so the picker lists only the proposals: \(failure.sentence)"
-        case .projectSettings: return "The project's settings did not load: \(failure.sentence)"
+        case .proposals: return "The proposed projects did not load"
+        case .projects: return "The known projects did not load, so the picker lists only the proposals"
+        case .projectSettings: return "The project's settings did not load"
         }
     }
+
+    var text: String { "\(what): \(failure.sentence)" }
 
     static func of(_ reads: [(Source, MeetingsCLI.Failure?)]) -> [MeetingsUnread] {
         reads.compactMap { source, failure in failure.map { MeetingsUnread(source: source, failure: $0) } }
@@ -498,9 +509,19 @@ final class MeetingsWindowModel {
         }
     }
 
+    /// Opens a meeting from a place that is not its list (the engine's runs, a notice, a link). The people and a project's
+    /// voices show no meeting, so from there the window goes to All meetings; every other place stays.
+    func open(meeting: String, tab: MeetingDetailModel.Tab? = nil) {
+        switch place {
+        case .contacts, .projectVoices: place = .all
+        case .needs, .all, .project: break
+        }
+        select(meeting, tab: tab)
+    }
+
     /// Opens a meeting with its summary beside it.
     func showSummary(of meeting: String) {
-        select(meeting)
+        open(meeting: meeting)
         detail?.showSummary()
     }
 

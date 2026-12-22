@@ -41,8 +41,11 @@ enum MeetingsCLI {
     }
 
     /// Runs `tools meetings <args>`; stdout on success. A nonzero exit throws its last stderr line as the sentence.
-    static func run(_ args: [String], timeoutSeconds: Int = 60) async throws -> Data {
-        guard mayRun() else {
+    /// `gate` is the environment that decides whether the call may start (`mayRun`); the command itself inherits this
+    /// process's own.
+    static func run(_ args: [String], timeoutSeconds: Int = 60,
+                    gate: [String: String] = ProcessInfo.processInfo.environment) async throws -> Data {
+        guard mayRun(environment: gate) else {
             throw Failure(sentence: "The meetings command did not start.",
                           detail: "A test started tools meetings \(args.joined(separator: " ")) without a command of its own.")
         }

@@ -70,8 +70,7 @@ struct EngineSettingRows: View {
         let rows = model.rows(source)
         VStack(alignment: .leading, spacing: 12) {
             if let failure = state.failure {
-                NoticePill(text: "These settings did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { reload() }, failure.detailsFix { reload() }])
+                failure.inline("These settings did not load") { reload() }
             } else if rows.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -93,8 +92,6 @@ private struct EngineSettingControl: View {
     let row: EngineSettingRow
     let model: EngineSettingsModel
     let source: EngineSettingsModel.Source
-    /// The pick that waits for a yes, because its calls cost money.
-    @State private var asksCost = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -122,11 +119,11 @@ private struct EngineSettingControl: View {
             }
         }
         .disabled(model.isSaving(row))
-        .alert(EngineSettingsModel.costTitle, isPresented: $asksCost) {
+        .alert(EngineSettingsModel.costTitle, isPresented: asksCost, presenting: model.costQuestion) { question in
             // lint-rules-ignore: short list (one row per engine setting, eight today, in a settings card)
-            Button("Use API Accounts") { save("all") }
+            Button("Use API Accounts") { Task { await model.save(question.row, question.value, in: question.source) } }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(EngineSettingsModel.costText)
         }
     }
@@ -145,12 +142,12 @@ private struct EngineSettingControl: View {
         return options
     }
 
-    private func pick(_ value: String?) {
-        if EngineSettingsModel.costsMoney(row, value) { asksCost = true } else { save(value) }
+    private var asksCost: Binding<Bool> {
+        Binding(get: { model.costQuestion?.row.key == row.key }, set: { if !$0 { model.costQuestion = nil } })
     }
 
-    private func save(_ value: String?) {
-        Task { await model.save(row, value, in: source) }
+    private func pick(_ value: String?) {
+        Task { await model.pick(row, value, in: source) }
     }
 }
 

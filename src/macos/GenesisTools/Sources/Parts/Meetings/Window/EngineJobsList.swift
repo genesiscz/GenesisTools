@@ -1,7 +1,8 @@
 import GenesisToolsHost
 import SwiftUI
 
-/// The toolbar's item for the engine: it stands there only while a run waits or works, or a failed one was not seen.
+/// The toolbar's item for the engine: it stands there only while a run waits or works, a failed one was not seen, or
+/// the list did not load.
 struct EngineJobsToolbarItem: View {
     @Bindable var window: MeetingsWindowModel
     @Environment(\.colorScheme) private var scheme
@@ -20,7 +21,7 @@ struct EngineJobsToolbarItem: View {
                            title: { jobs.title(of: $0) },
                            open: { job in
                                jobs.isListOpen = false
-                               window.select(job.meeting)
+                               window.open(meeting: job.meeting)
                            },
                            cancel: { jobs.cancel($0) }, retry: { jobs.load() })
         }
@@ -28,13 +29,14 @@ struct EngineJobsToolbarItem: View {
 }
 
 extension EngineJobsModel.Summary {
-    /// The one phase the toolbar names: work first, then a failure, then a wait.
-    var phase: EngineJob.Phase { running ? .running : failed > 0 ? .failed : active > 0 ? .waiting : .done }
+    /// The one phase the toolbar names: work first, then a failure, then a wait, then a list that did not load.
+    var phase: EngineJob.Phase { running ? .running : failed > 0 ? .failed : active > 0 ? .waiting : unread ? .failed : .done }
 
     var words: String {
         if running { return active > 1 ? "Engine works, \(active - 1) waiting" : "Engine works" }
         if failed > 0 { return failed == 1 ? "Engine run failed" : "\(failed) engine runs failed" }
-        return active > 1 ? "\(active) engine runs wait" : active == 1 ? "Engine waits" : "Engine runs"
+        if active > 0 { return active > 1 ? "\(active) engine runs wait" : "Engine waits" }
+        return unread ? "Engine runs did not load" : "Engine runs"
     }
 }
 
@@ -63,8 +65,7 @@ struct EngineJobsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let failure {
-                NoticePill(text: "The runs did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { retry() }, failure.detailsFix(retry: retry)])
+                failure.inline("The runs did not load", retry: retry)
                     .padding(.horizontal, 6)
             }
             if active.isEmpty, recent.isEmpty, failure == nil {

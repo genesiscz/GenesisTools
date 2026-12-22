@@ -212,7 +212,7 @@ struct EngineGateNote: View {
                 Text(EngineJobsModel.gateText).font(.system(size: 11.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Show Progress", action: showProgress)
-                    .buttonStyle(.link).font(.system(size: 11.5))
+                    .buttonStyle(.genHoverPlain()).foregroundStyle(Color(nsColor: .linkColor)).font(.system(size: 11.5))
                     .instantTooltip("Open the log of the run")
                     .accessibilityIdentifier("meetings.engine.gate.progress")
             }

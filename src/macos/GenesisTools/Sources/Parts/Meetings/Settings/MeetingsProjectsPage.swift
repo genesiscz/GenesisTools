@@ -385,9 +385,7 @@ private struct FromMeetingsList: View {
                 }
             }
             if let failure = state?.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadMeetingPeople(project) },
-                                   failure.detailsFix { model.loadMeetingPeople(project) }])
+                failure.inline("The people of its meetings did not load") { model.loadMeetingPeople(project) }
             }
             if state?.value == nil, state?.failure == nil {
                 HStack(spacing: 8) {
@@ -440,9 +438,7 @@ private struct WouldMatchCard: View {
     var body: some View {
         NativeSettingsCard("Would match", subtitle: "The last 20 meetings against the rules below, while you edit them.") {
             if let failure = model.preview.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadPreview() },
-                                   failure.detailsFix { model.loadPreview() }])
+                failure.inline("The matches did not load") { model.loadPreview() }
             }
             if let rows = model.preview.value {
                 if rows.isEmpty {
@@ -784,9 +780,7 @@ struct MeetingsDictionaryPage: View {
 
             NativeSettingsCard("Entries", subtitle: entriesSubtitle) {
                 if let failure = model.dictionary.failure {
-                    NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                               fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadDictionary() },
-                                   failure.detailsFix { model.loadDictionary() }])
+                    failure.inline("The dictionary did not load") { model.loadDictionary() }
                 }
                 let entries = model.dictionary.value?.entries ?? []
                 if entries.isEmpty, model.dictionary.value != nil {

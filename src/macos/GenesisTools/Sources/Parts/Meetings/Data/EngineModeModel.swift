@@ -133,11 +133,12 @@ final class EngineModeModel {
         saveFailure = nil
         do {
             let next = try await call(target, mode.map { .save($0) } ?? .clear)
-            guard current == generation else { return }
-            state = .loaded(next)
+            // The mode is saved even when this picker shows another project by now, so its open meetings hear of it first.
             if case .project(let project) = target {
                 NotificationCenter.default.post(name: Self.projectModeSaved, object: project)
             }
+            guard current == generation else { return }
+            state = .loaded(next)
         } catch {
             guard current == generation else { return }
             saveFailure = asFailure(error)

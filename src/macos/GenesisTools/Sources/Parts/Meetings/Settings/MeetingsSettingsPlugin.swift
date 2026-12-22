@@ -121,9 +121,7 @@ struct MeetingsSettingsFrame<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if let failure = model.settings.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { model.load(reads) },
-                                   failure.detailsFix { model.load(reads) }])
+                failure.inline("The settings did not load") { model.load(reads) }
             }
             if let settings = model.settings.value {
                 content(settings)
@@ -422,9 +420,7 @@ struct MeetingsWindowPage: View {
                                 change: changeEngine, reset: resetEngine)
                 .nativeSettingsAnchor(MeetingsSettingsPages.anchor(forSection: "links"))
         } else if let failure = model.settings.failure {
-            NoticePill(text: "The clip and tone settings did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                       fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadSettings() },
-                                   failure.detailsFix { model.loadSettings() }])
+            failure.inline("The clip and tone settings did not load") { model.loadSettings() }
         } else {
             NativeSettingsCard("Clip and Tone") {
                 HStack(spacing: 8) {

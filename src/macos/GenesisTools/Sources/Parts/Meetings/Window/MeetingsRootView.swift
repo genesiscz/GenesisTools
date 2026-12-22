@@ -264,9 +264,7 @@ private struct MeetingsContactsPane: View {
         let answer = people.known.value
         VStack(spacing: 0) {
             if let failure = people.known.failure {
-                NoticePill(text: "The people did not load: \(failure.sentence)", more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { people.load() },
-                                   failure.detailsFix { people.load() }])
+                failure.inline("The people did not load") { people.load() }
                     .padding(10)
             }
             MeetingsContactsView(
@@ -401,9 +399,7 @@ private struct MeetingsListPane: View {
             if case .project(let name) = model.place {
                 // A failed config read is not an empty project: the summary shows only data that was read.
                 if let unread = MeetingsUnread.of([(.projectSettings, model.settings.failure)]).first {
-                    NoticePill(text: unread.text, more: unread.failure.detail, tone: .error,
-                               fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadSettings() },
-                                       unread.failure.detailsFix { model.loadSettings() }])
+                    unread.failure.inline(unread.what) { model.loadSettings() }
                         .padding(10)
                 }
                 if let settings = model.settings.value {
@@ -416,9 +412,7 @@ private struct MeetingsListPane: View {
                 Divider()
             }
             if let failure = model.overview.failure {
-                NoticePill(text: failure.sentence, more: failure.detail, tone: .error,
-                           fixes: [.button("Retry", symbol: "arrow.clockwise") { model.loadOverview() },
-                                   failure.detailsFix { model.loadOverview() }])
+                failure.inline("The meetings did not load") { model.loadOverview() }
                     .padding(10)
             }
             content

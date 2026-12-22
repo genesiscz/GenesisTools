@@ -287,6 +287,8 @@ final class MeetingsEngineModeTests: XCTestCase {
     func testARefusedSaveKeepsTheSavedValueAndSaysWhy() async throws {
         let read = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
                                                                       try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)))
+        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                         try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).last?.result)))
         var asked: [MeetingsAPI.ModeChange] = []
         var refuse = true
         let model = EngineModeModel { _, change in
@@ -294,7 +296,7 @@ final class MeetingsEngineModeTests: XCTestCase {
             if change != .read, refuse {
                 throw MeetingsCLI.Failure(sentence: "The config is locked by another write.", detail: "config.lock held", code: "failed")
             }
-            return read
+            return change == .clear ? cleared : read
         }
         await model.load(.project("Atlas"))
         XCTAssertEqual(model.shown, "automatic")
@@ -309,8 +311,15 @@ final class MeetingsEngineModeTests: XCTestCase {
         await model.pick(nil)
         XCTAssertEqual(asked.last, .clear, "Default clears the saved mode")
         XCTAssertNil(model.saveFailure)
+        XCTAssertNil(model.shown, "the control shows that this level saves none")
+        await model.pick(nil)
+        XCTAssertEqual(asked.count, 3, "a second clear writes nothing")
         await model.pick("automatic")
-        XCTAssertEqual(asked.count, 3, "a pick of the value already saved writes nothing")
+        XCTAssertEqual(asked.last, .save("automatic"), "the value that was cleared is a new save")
+        XCTAssertEqual(asked.count, 4)
+        XCTAssertEqual(model.shown, "automatic")
+        await model.pick("automatic")
+        XCTAssertEqual(asked.count, 4, "a pick of the value already saved writes nothing")
     }
 
     /// A saved project mode is announced with the project name, so an open meeting of it reads its mode again; a
@@ -339,6 +348,35 @@ final class MeetingsEngineModeTests: XCTestCase {
         await model.load(.meeting(Self.review))
         await model.pick("guarded")
         XCTAssertEqual(announced, ["Atlas"], "a meeting saves only its own mode")
+    }
+
+    /// The sidebar can show another project before the answer of a save arrives: the mode is saved all the same, so the
+    /// open meetings of the first project must still read theirs again, and the picker keeps what it shows now.
+    func testAProjectModeSavedAfterThePickerMovedOnIsStillAnnounced() async throws {
+        let read = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                      try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)))
+        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                         try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).last?.result)))
+        var announced: [String] = []
+        let token = NotificationCenter.default.addObserver(forName: EngineModeModel.projectModeSaved, object: nil, queue: nil) { saved in
+            announced.append(saved.object as? String ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        var answer: CheckedContinuation<Void, Never>?
+        let model = EngineModeModel { target, change in
+            if change != .read { await withCheckedContinuation { answer = $0 } }
+            return target == .project("Atlas") ? read : cleared
+        }
+        await model.load(.project("Atlas"))
+        let save = Task { await model.pick("legacy") }
+        let asked = await waitUntil(5) { answer != nil }
+        XCTAssertTrue(asked)
+        await model.load(.project("Orchard"))
+        try XCTUnwrap(answer).resume()
+        await save.value
+        XCTAssertEqual(announced, ["Atlas"])
+        XCTAssertEqual(model.target, .project("Orchard"))
+        XCTAssertNil(model.shown, "the late answer of Atlas does not show on Orchard")
     }
 
     /// A failed read is an error state with the reason, never an empty menu.

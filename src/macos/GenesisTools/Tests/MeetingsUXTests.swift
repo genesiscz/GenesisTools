@@ -149,7 +149,8 @@ final class MeetingsUXTests: XCTestCase {
         XCTAssertTrue(MeetingsCLI.mayRun(environment: ["GENESIS_TOOLS_BIN": "/tmp/tools"], inTest: true))
         XCTAssertTrue(MeetingsCLI.mayRun(environment: [:], inTest: false))
         do {
-            _ = try await MeetingsCLI.run(["rows", "a", "--json"])
+            // Its own empty gate: the shell that runs the tests may name a command of its own.
+            _ = try await MeetingsCLI.run(["rows", "a", "--json"], gate: [:])
             XCTFail("the command ran")
         } catch {
             XCTAssertEqual((error as? MeetingsCLI.Failure)?.sentence, "The meetings command did not start.")

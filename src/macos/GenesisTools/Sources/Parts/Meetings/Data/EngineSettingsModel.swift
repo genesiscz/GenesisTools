@@ -12,6 +12,13 @@ final class EngineSettingsModel {
     typealias Read = @MainActor (Source, String?) async throws -> EngineSettingsReport
     typealias Write = @MainActor (Source, EngineSettingChange) async throws -> EngineSettingsReport
 
+    /// A pick that waits for a yes, because its calls cost money.
+    struct CostQuestion: Equatable {
+        let source: Source
+        let row: EngineSettingRow
+        let value: String?
+    }
+
     /// Posted after a level saved; the sections of the projects read again then, because they name the global values.
     static let saved = Notification.Name("meetings.engine.settingsSaved")
 
@@ -22,9 +29,13 @@ final class EngineSettingsModel {
     private(set) var pending: [String: String?] = [:]
     /// Why a row was not saved, by its key.
     private(set) var failures: [String: MeetingsCLI.Failure] = [:]
+    /// The pick on screen as a question; nil when none waits.
+    var costQuestion: CostQuestion?
     @ObservationIgnored private let read: Read
     @ObservationIgnored private let write: Write
-    @ObservationIgnored private var generation = 0
+    /// Bumped by every read and save of a report: a read that began earlier is dropped. One count for each report, so a
+    /// save of the one never drops the read of the other.
+    @ObservationIgnored private var generations: [Source: Int] = [:]
 
     init(project: String?, read: @escaping Read, write: @escaping Write) {
         self.project = project
@@ -73,19 +84,20 @@ final class EngineSettingsModel {
     func rows(_ source: Source) -> [EngineSettingRow] { reports[source]?.value?.settings ?? [] }
 
     func load() async {
-        generation += 1
-        let current = generation
         for source in Source.allCases {
+            generations[source, default: 0] += 1
             reports[source] = .loading(previous: reports[source]?.value)
         }
+        let current = generations
         for source in Source.allCases {
+            guard current[source] == generations[source] else { continue }
             let next: Loadable<EngineSettingsReport>
             do {
                 next = .loaded(try await read(source, project))
             } catch {
                 next = .failed(asFailure(error), previous: reports[source]?.value)
             }
-            guard current == generation else { return }
+            guard current[source] == generations[source] else { continue }
             reports[source] = next
         }
     }
@@ -103,6 +115,16 @@ final class EngineSettingsModel {
         project == nil ? row.fallback : row.saved?.global ?? row.fallback
     }
 
+    /// A pick on the page: it saves at once, or waits in `costQuestion` for a yes when it lets calls cost money.
+    func pick(_ row: EngineSettingRow, _ value: String?, in source: Source) async {
+        guard value != saved(row) else { return }
+        if costsMoney(row, value) {
+            costQuestion = CostQuestion(source: source, row: row, value: value)
+        } else {
+            await save(row, value, in: source)
+        }
+    }
+
     /// Saves `value` on this level, or clears the level with nil. A refusal keeps the saved value and says why.
     func save(_ row: EngineSettingRow, _ value: String?, in source: Source) async {
         guard !isSaving(row), value != saved(row) else { return }
@@ -112,7 +134,7 @@ final class EngineSettingsModel {
         do {
             let answer = try await write(source, EngineSettingChange(key: row.key, value: value, clear: value == nil ? true : nil,
                                                                      project: project))
-            generation += 1
+            generations[source, default: 0] += 1
             reports[source] = .loaded(answer)
             NotificationCenter.default.post(name: Self.saved, object: self)
         } catch is CancellationError {
@@ -124,9 +146,10 @@ final class EngineSettingsModel {
 
     // MARK: Words
 
-    /// Whether a pick lets the engine use an account that charges money for each call: the page asks first.
-    static func costsMoney(_ row: EngineSettingRow, _ value: String?) -> Bool {
-        row.key == "models.access" && value == "all"
+    /// Whether a pick lets the engine use an account that charges money for each call: the page asks first. A cleared
+    /// level runs what it inherits, so that value decides.
+    func costsMoney(_ row: EngineSettingRow, _ value: String?) -> Bool {
+        row.key == "models.access" && (value ?? inherited(row)) == "all"
     }
 
     static let costTitle = "Let the engine use API accounts?"

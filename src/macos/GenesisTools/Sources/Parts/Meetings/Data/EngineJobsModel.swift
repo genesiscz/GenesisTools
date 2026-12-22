@@ -14,7 +14,9 @@ final class EngineJobsModel {
         /// The failed runs nobody has seen yet.
         var failed = 0
         var running = false
-        var isEmpty: Bool { active == 0 && failed == 0 }
+        /// The last read of the list failed: the item stays, because its list holds the reason and Try again.
+        var unread = false
+        var isEmpty: Bool { active == 0 && failed == 0 && !unread }
     }
 
     @ObservationIgnored private weak var window: MeetingsWindowModel?
@@ -66,7 +68,11 @@ final class EngineJobsModel {
         read = Task {
             if let service, await !service.answers(MeetingsAPI.JobsList.name) {
                 guard !Task.isCancelled else { return }
+                // This service never says that a run ended, so a run known from before would block the meeting for good.
                 isSupported = false
+                failure = nil
+                duringRead.removeAll()
+                show([])
                 read = nil
                 return
             }
@@ -83,6 +89,7 @@ final class EngineJobsModel {
             } catch {
                 guard !Task.isCancelled else { return }
                 failure = asFailure(error)
+                summarize()
                 HubPerf.log("meetings.jobs: the list did not load (\(asFailure(error).sentence))")
             }
             duringRead.removeAll()
@@ -118,7 +125,8 @@ final class EngineJobsModel {
 
     private func summarize() {
         let active = all.filter(\.isActive)
-        let next = Summary(active: active.count, failed: unseenFailures.count, running: active.contains { $0.phase == .running })
+        let next = Summary(active: active.count, failed: unseenFailures.count, running: active.contains { $0.phase == .running },
+                           unread: failure != nil)
         if summary != next { summary = next }
         let meetings = Set(active.map(\.meeting))
         if activeMeetings != meetings { activeMeetings = meetings }
