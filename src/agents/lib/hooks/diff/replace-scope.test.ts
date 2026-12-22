@@ -66,7 +66,7 @@ function gitShim(): string {
 }
 
 function git(cwd: string, args: string[]): void {
-    const run = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+    const run = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: process.env });
 
     if (run.status !== 0) {
         throw new Error(`git ${args.join(" ")}: ${run.stderr}`);

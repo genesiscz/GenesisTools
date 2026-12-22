@@ -4,7 +4,14 @@ import type { HarnessName, HookOutcome, HooksConfig } from "./config";
 import { resolveModel } from "./model";
 import { LONG_MISREAD_DOWNGRADE, resolveOutcome } from "./outcome";
 import type { HookPayload } from "./payload";
-import { HARNESS_HOOK_FACTS, hookCallerFacts, isTerminalTool, normalizeEvent } from "./payload";
+import {
+    HARNESS_HOOK_FACTS,
+    hookCallerFacts,
+    isReplaceTool,
+    isTerminalTool,
+    normalizeEvent,
+    replaceToolRuns,
+} from "./payload";
 import { MAIN_LOOP, readHookState, safeSessionId } from "./state";
 
 export interface GuardViolation extends ShellViolation {
@@ -287,13 +294,33 @@ function explainedEarlierIn(payload: HookPayload, explained: Record<string, numb
     };
 }
 
-/** `null` means the guard has nothing to say: no rule fired, or this is not a shell call. */
+/** The command a call runs and the folder it runs in: a typed command, or the ones a replace call runs around its edits. */
+function guardedCommand(payload: HookPayload): { command: string; cwd: string } {
+    if (isTerminalTool(payload.tool)) {
+        return { command: payload.command, cwd: payload.cwd };
+    }
+
+    if (!isReplaceTool(payload.tool)) {
+        return { command: "", cwd: payload.cwd };
+    }
+
+    const cwd = payload.toolInput?.cwd;
+
+    return {
+        command: replaceToolRuns(payload.toolInput).join("\n"),
+        cwd: typeof cwd === "string" ? cwd : payload.cwd,
+    };
+}
+
+/** `null` means the guard has nothing to say: no rule fired, or the call runs no shell command. */
 export function evaluateGuard(
     payload: HookPayload,
     config: HooksConfig,
     rules?: readonly ShellRule[]
 ): GuardVerdict | null {
-    if (!config.guard.enabled || !isTerminalTool(payload.tool) || payload.command.length === 0) {
+    const { command, cwd } = guardedCommand(payload);
+
+    if (!config.guard.enabled || command.length === 0) {
         return null;
     }
 
@@ -305,11 +332,11 @@ export function evaluateGuard(
     const state = sessionId ? readHookState(sessionId).guard : null;
     const loop = guardLoop(payload);
     const explainedEarlier = explainedEarlierIn(payload, state?.explained[loop] ?? {});
-    const verdict = evaluateCommand(payload.command, config, {
+    const verdict = evaluateCommand(command, config, {
         model: modelFor(payload, config),
         harness: payload.harness,
         contextCounts: state?.contextNotes ?? {},
-        cwd: payload.cwd,
+        cwd,
         rules,
         explainedEarlier,
         seenRecently: seenRecentlyIn({

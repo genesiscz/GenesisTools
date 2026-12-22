@@ -210,8 +210,9 @@ which has no shell heredoc and should parse no human text.
   file, and for a failure the reason with the lines to read again. `report: "full"` answers the CLI's whole report
   (`exitCode` 0 to 3, `files`, `written`, `backupDir`, `verify`). `isError` follows `ok`. A CLI that prints no
   report gives an error answer with its exit code and the end of its output.
-- The backup goes to the calling session's scratch folder: the child gets `FABLE_REPLACE_SESSION` (the `sessionId`
-  input, else the gateway's caller) and `FABLE_REPLACE_HARNESS` (the caller's harness).
+- The backup goes to the calling session's scratch folder: the child gets `FABLE_REPLACE_SESSION` (the gateway's
+  caller; the `sessionId` input counts only when the caller is unknown) and `FABLE_REPLACE_HARNESS` (the caller's harness).
+- The shell guard reads the commands of a call (`verify`, `temporarily`, the test of `prove`) as it reads a typed one.
 - `genesis_replace_find` takes `cwd`, `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts`, and
   answers the report `{v, pattern, roots, total, files: [{file, count, declares}]}`. It writes nothing.
 

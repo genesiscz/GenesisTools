@@ -253,7 +253,7 @@ describe("genesis_replace with a fake spawner", () => {
         expect(calls).toHaveLength(0);
     });
 
-    test("the calling session and its harness reach the child's environment; the sessionId input wins", async () => {
+    test("the calling session and its harness reach the child's environment; sessionId counts for an unknown caller", async () => {
         const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify(runReport()) });
         const caller = { agent: "claude-code" as const, sessionId: "session-alpha", cwd: null };
 
@@ -261,9 +261,14 @@ describe("genesis_replace with a fake spawner", () => {
         await runAsCaller(caller, () =>
             handleGenesisReplace({ cwd: CWD, edits: EDITS, sessionId: "session-beta" }, { spawn })
         );
+        const unknown = { agent: "claude-code" as const, sessionId: null, cwd: null };
+        await runAsCaller(unknown, () =>
+            handleGenesisReplace({ cwd: CWD, edits: EDITS, sessionId: "session-beta" }, { spawn })
+        );
 
-        expect(calls.map((call) => call.env.FABLE_REPLACE_SESSION)).toEqual(["session-alpha", "session-beta"]);
-        expect(calls.map((call) => call.env.FABLE_REPLACE_HARNESS)).toEqual(["claude", "claude"]);
+        const sessions = calls.map((call) => call.env.FABLE_REPLACE_SESSION);
+        expect(sessions).toEqual(["session-alpha", "session-alpha", "session-beta"]);
+        expect(calls.map((call) => call.env.FABLE_REPLACE_HARNESS)).toEqual(["claude", "claude", "claude"]);
     });
 
     test("in a caller scope the process's own harness session variables never reach the child", async () => {
