@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import { callWork, type WorkSession } from "../handlers";
@@ -1034,6 +1035,13 @@ describe("the connector methods", () => {
         fake.pull = async () => {
             throw new Error("read failed");
         };
+        const planned = session(true);
+        const dry = await callWork(
+            "sync",
+            { resolve: "all", take: "theirs" },
+            { ...planned, call: { ...planned.call, dryRun: true } }
+        );
+        expect(SafeJSON.stringify(dry)).toContain("for 1 item(s)");
         const reply = await callWork("sync", { resolve: "all", take: "theirs" }, session(true));
         expect(reply.ok && reply.data).toMatchObject({ failed: 2 });
         expect(reply.ok && reply.data).toMatchObject({
