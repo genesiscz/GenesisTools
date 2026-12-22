@@ -466,6 +466,21 @@ export class TeamsCache {
             .all(SafeJSON.stringify(threadIds));
     }
 
+    /** The meeting chats with a trace of a call (a call message or a web-log thread link) between two times. */
+    meetingChatsWithCall(range: { fromMs: number; toMs: number }): string[] {
+        return this.db
+            .query<{ id: string }, [number, number, number, number]>(`
+            SELECT id FROM conversations WHERE type = 'meeting' AND id IN (
+                SELECT conversation_id FROM messages
+                WHERE message_type = 'Event/Call' AND original_arrival_time BETWEEN ? AND ?
+                UNION
+                SELECT subject FROM call_log_events WHERE kind = 'thread-link' AND at BETWEEN ? AND ?
+            ) ORDER BY id
+        `)
+            .all(range.fromMs, range.toMs, range.fromMs, range.toMs)
+            .map((row) => row.id);
+    }
+
     counts(): { conversations: number; messages: number; people: number; calls: number; activity: number } {
         const one = (table: string) => {
             const row = this.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };

@@ -1,10 +1,11 @@
-import { buildMeetingAttendance } from "@app/ms-teams/lib/attendance";
+import { buildMeetingAttendance, meetingCallsNear } from "@app/ms-teams/lib/attendance";
 import { openCache } from "@app/ms-teams/lib/cache";
 import { readCallLogEvents } from "@app/ms-teams/lib/call-log";
 import { printConversations } from "@app/ms-teams/lib/display";
 import { liveWebLogRoot } from "@app/ms-teams/lib/paths";
 import { mergeShowQuery, parseShowQuery } from "@app/ms-teams/lib/query";
 import { resolveConversation } from "@app/ms-teams/lib/resolve-chat";
+import type { TeamsCache } from "@app/ms-teams/lib/store";
 import type { AttendanceRow, MeetingAttendance } from "@app/ms-teams/lib/types";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
@@ -12,6 +13,88 @@ import { out } from "@genesiscz/utils/logger";
 import { type AttendanceCandidates, formatAttendanceCandidates } from "@genesiscz/utils/meetings/attendance-candidates";
 import { createBoxTable, renderCliHeader, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+
+interface AttendanceOptions {
+    id?: string;
+    call?: string;
+    at?: string;
+    within?: string;
+    json?: boolean;
+}
+
+const DEFAULT_WITHIN_MINUTES = 10;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** The time `--at` asks about, or nothing without it. A title, an id or a call names the meeting another way. */
+function callTime(query: string[], opts: AttendanceOptions): { atMs: number; withinMs: number } | undefined {
+    if (opts.at === undefined) {
+        if (opts.within !== undefined) {
+            throw new Error("--within needs --at <ISO time>.");
+        }
+
+        return undefined;
+    }
+
+    if (query.join("").trim() || opts.id || opts.call) {
+        throw new Error("--at finds the call by its start time: leave out the title, --id and --call.");
+    }
+
+    const atMs = ISO_TIME.test(opts.at) ? Date.parse(opts.at) : Number.NaN;
+
+    if (!Number.isFinite(atMs)) {
+        throw new Error(`Invalid --at ${opts.at}. Use an ISO time, for example 2026-03-02T10:00:00Z.`);
+    }
+
+    const minutes = opts.within === undefined ? DEFAULT_WITHIN_MINUTES : Number(opts.within);
+
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+        throw new Error(`Invalid --within ${opts.within}. Use a number of minutes above 0.`);
+    }
+
+    return { atMs, withinMs: minutes * 60_000 };
+}
+
+/** Exactly one call near the time is the answer; several are a choice, each with the command that picks it. */
+function printAttendanceNear(cache: TeamsCache, near: { atMs: number; withinMs: number }, json?: boolean): void {
+    const calls = meetingCallsNear({ cache, liveEvents: readCallLogEvents(liveWebLogRoot()), ...near });
+    const [only, second] = calls;
+
+    if (only && !second) {
+        if (json) {
+            out.result([only]);
+        } else {
+            printAttendance(only);
+        }
+
+        return;
+    }
+
+    const candidates = calls.map(({ meeting, observer }) => {
+        const startedAt = meeting.startedAt ?? observer.joinedAt;
+        return {
+            id: meeting.id,
+            title: meeting.title,
+            lastCallAt: startedAt === null ? null : new Date(startedAt).toISOString(),
+            participantCount: cache.getConversation(meeting.id)?.memberCount ?? 0,
+            command: toolCommand("ms-teams", "meetings", "attendance", "--id", meeting.id, "--call", meeting.callId),
+        };
+    });
+    printCandidates({ status: candidates.length ? "ambiguous" : "none", candidates }, json);
+}
+
+function printCandidates(response: AttendanceCandidates, json?: boolean): void {
+    if (json) {
+        out.result(response);
+    } else {
+        out.println(formatAttendanceCandidates(response.candidates));
+
+        if (!response.candidates.length) {
+            out.println(toolCommand("ms-teams", "meetings", "list"));
+        }
+    }
+
+    process.exitCode = 1;
+}
 
 export function registerMeetingsCommand(program: Command): void {
     const meetings = program
@@ -33,12 +116,23 @@ export function registerMeetingsCommand(program: Command): void {
         .description("Who was in each call of a meeting chat, with join and leave times")
         .option("--id <threadId>", "Exact conversation id")
         .option("--call <callId>", "Only this call of the meeting chat")
+        .option("--at <time>", "Without a title: the call that started near this ISO time")
+        .option(
+            "--within <minutes>",
+            `With --at: how far from it the call may start (default ${DEFAULT_WITHIN_MINUTES})`
+        )
         .option("--json", "Machine-readable JSON")
         .action((queryParts: string[], _opts: unknown, command: Command) => {
-            const opts: { id?: string; call?: string; json?: boolean } = command.optsWithGlobals();
+            const opts: AttendanceOptions = command.optsWithGlobals();
+            const near = callTime(queryParts ?? [], opts);
             const cache = openCache();
 
             try {
+                if (near) {
+                    printAttendanceNear(cache, near, opts.json);
+                    return;
+                }
+
                 const query = mergeShowQuery(parseShowQuery((queryParts ?? []).join(" ")), { id: opts.id });
                 const resolved = resolveConversation(cache, { ...query, allMatches: true });
 
@@ -59,15 +153,7 @@ export function registerMeetingsCommand(program: Command): void {
                             ),
                         })),
                     };
-                    if (opts.json) {
-                        out.result(response);
-                    } else {
-                        out.println(formatAttendanceCandidates(response.candidates));
-                        if (!rows.length) {
-                            out.println(toolCommand("ms-teams", "meetings", "list"));
-                        }
-                    }
-                    process.exitCode = 1;
+                    printCandidates(response, opts.json);
                     return;
                 }
 

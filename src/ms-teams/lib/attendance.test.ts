@@ -1,11 +1,13 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import { formatAttendanceCandidates } from "@genesiscz/utils/meetings/attendance-candidates";
 import { Command } from "commander";
 import { registerMeetingsCommand } from "../commands/meetings";
 import { buildMeetingAttendance, intervalsFromEvents, observerFromEvents, parseCallEndedMessage } from "./attendance";
 import * as cacheModule from "./cache";
+import * as callLogModule from "./call-log";
 import { parseCallLogFile, parseCallLogMessage } from "./call-log";
 import { TeamsCache } from "./store";
 import type { CallLogEvent, ConversationRow } from "./types";
@@ -144,6 +146,97 @@ describe("attendance candidate output", () => {
         const missing = runAttendance("Glass Orchard", true);
         expect(missing.exitCode).toBe(1);
         expect(SafeJSON.parse(missing.stdout, { strict: true })).toEqual({ status: "none", candidates: [] });
+    });
+});
+
+describe("w_kq5d83cz: attendance --at finds a call by its start time", () => {
+    const chatOf = (id: string, topic: string) => ({
+        id,
+        type: "meeting",
+        threadProperties: { topic },
+        members: [{ id: ADA }, { id: BOB }],
+    });
+    const ended = (options: { callId: string; start: string; end: string; people: string[] }) => ({
+        id: `end-${options.callId}`,
+        messageType: "Event/Call",
+        originalArrivalTime: t(options.end),
+        content: `<ended/><partlist>${options.people.map((id) => `<part identity="${id}"><name>${id}</name><displayName>${id === ADA ? "Ada Lovelace" : "Bob"}</displayName></part>`).join("")}</partlist><conversationStartTime>03/02/2026 ${options.start}</conversationStartTime><callId>${options.callId}</callId>`,
+    });
+
+    function run(...args: string[]) {
+        const cache = new TeamsCache(":memory:");
+        const both = [ADA, BOB];
+        cache.ingestDump({
+            conversations: [chatOf("chat-one", "Paper Kite"), chatOf("chat-two", "Pocket Atlas")],
+            profiles: [],
+            calls: [],
+            replychains: [
+                {
+                    conversationId: "chat-one",
+                    messageMap: {
+                        a: ended({ callId: "call-a", start: "10:04:00", end: "13:30:00", people: both }),
+                        alone: ended({ callId: "call-alone", start: "10:01:00", end: "10:02:00", people: [ADA] }),
+                    },
+                },
+                {
+                    conversationId: "chat-two",
+                    messageMap: { b: ended({ callId: "call-b", start: "10:20:00", end: "10:50:00", people: both }) },
+                },
+            ],
+            activity: [],
+        });
+        const open = spyOn(cacheModule, "openCache").mockReturnValue(cache);
+        const live = spyOn(callLogModule, "readCallLogEvents").mockReturnValue([]);
+        const result = spyOn(out, "result").mockImplementation(() => {});
+        const saved = process.exitCode;
+
+        try {
+            process.exitCode = 0;
+            const program = new Command();
+            registerMeetingsCommand(program);
+            program.parse(["meetings", "attendance", ...args, "--json"], { from: "user" });
+            return { exitCode: Number(process.exitCode), answer: result.mock.calls[0]?.[0] };
+        } finally {
+            process.exitCode = saved ?? 0;
+            result.mockRestore();
+            live.mockRestore();
+            open.mockRestore();
+        }
+    }
+
+    test("one call with more than one person is the answer, also when it ended hours later", () => {
+        const { exitCode, answer } = run("--at", "2026-03-02T10:00:00Z");
+        expect(exitCode).toBe(0);
+        expect(answer).toMatchObject([
+            { meeting: { id: "chat-one", callId: "call-a" }, attendance: [{ name: "Ada Lovelace" }, { name: "Bob" }] },
+        ]);
+    });
+
+    test("several calls are the candidates answer, nearest first, and none is status none", () => {
+        const several = run("--at", "2026-03-02T10:00:00Z", "--within", "25");
+        expect(several.exitCode).toBe(1);
+        expect(several.answer).toMatchObject({
+            status: "ambiguous",
+            candidates: [
+                {
+                    id: "chat-one",
+                    lastCallAt: "2026-03-02T10:04:00.000Z",
+                    command: "tools ms-teams meetings attendance --id chat-one --call call-a",
+                },
+                { id: "chat-two" },
+            ],
+        });
+        const none = run("--at", "2026-03-02T09:00:00Z");
+        expect(none).toEqual({ exitCode: 1, answer: { status: "none", candidates: [] } });
+    });
+
+    test("a title, an id, a bad time and a lone --within are refused", () => {
+        const at = ["--at", "2026-03-02T10:00:00Z"];
+        expect(() => run("Paper Kite", ...at)).toThrow("leave out the title");
+        expect(() => run("--id", "chat-one", ...at)).toThrow("leave out the title");
+        expect(() => run("--at", "yesterday")).toThrow("Invalid --at");
+        expect(() => run(...at, "--within", "0")).toThrow("Invalid --within");
+        expect(() => run("Paper Kite", "--within", "5")).toThrow("--within needs --at");
     });
 });
 
