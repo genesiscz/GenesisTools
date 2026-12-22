@@ -81,6 +81,11 @@ and some of those are wrong themselves, so the two are never added.
   minute had 43 seconds, and an answer about it would name six lines.
 - After this run two numbers changed: the words alone claim at most 85 % (18 of 21 ear lines), not 100 %, and the limit
   went from 30 to 60 seconds. Neither moves a name or a question of these meetings.
+- On 2026-12-22 the weight of an answered call went from 0.6 to 0.8. Until then the search counted some answers twice,
+  depending on which of the two voices speaks more, and the weight was fitted with that error. Counted once at 0.6, one
+  room voice of a meeting lost its right name (13 of 296 judged lines). At 0.8 the 35 fitting meetings give 25 right and
+  5 wrong voices (25 and 6 with the error), the five test meetings do not change, and the 13 lines are back. From 0.85
+  on a voice of the test meetings gets a wrong name.
 
 Without seats, on six recordings (`experiments/2026-12-22-p11/lead` of the meetings benchmarks: three that never had
 seats, three benchmark meetings with their seats taken away, all from saved voice groups, folder `seatless-2026-12-22`). Joined without rule 8, the
