@@ -20,9 +20,12 @@ public struct ObservedTreeError: Error, LocalizedError {
     /// An element went away during the walk (kAXErrorInvalidUIElement): a live window re-rendered.
     /// A moment, not an empty subtree, so a reader may read the whole tree again.
     public let vanished: Bool
-    public init(_ message: String, vanished: Bool = false) {
+    /// The app has the window, and the screen does not show it: it just opens, just closed, or is on another space.
+    public let offscreen: Bool
+    public init(_ message: String, vanished: Bool = false, offscreen: Bool = false) {
         self.message = message
         self.vanished = vanished
+        self.offscreen = offscreen
     }
     public var errorDescription: String? { message }
 

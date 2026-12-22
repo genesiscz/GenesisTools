@@ -158,7 +158,7 @@ private func describeOutsideWindow(point: CGPoint, window: ObservedWindow) -> St
 
 /// Where a window is right now, while it is on screen and still owned by `pid`; nil once it closed, hid or changed owner.
 /// An `--allow-outside` drag reads it at every step: the window may move with the drag, but it must stay this window.
-private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
+func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
     let listed = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[CFString: Any]] ?? []
     for info in listed {
         guard (info[kCGWindowNumber] as? CGWindowID) == id, (info[kCGWindowOwnerPID] as? pid_t) == pid,
@@ -237,13 +237,16 @@ func cmdLiveSession(appName: String) {
                 fflush(stdout)
                 return
             }
-            if op == "menu" || op == "react" {
+            if op == "menu" || op == "react" || op == "chase" {
                 _ = userInput.begin(gate: inputGate)
                 defer { userInput.end() }
                 let rest = Array(argv.dropFirst())
                 guard let liveNotifications else { errorExit("observe the live application before acting") }
-                liveReply(op == "menu" ? liveNotifications.menu(rest, launch: launch, gate: inputGate)
-                    : liveNotifications.react(rest, launch: launch, gate: inputGate))
+                switch op {
+                case "menu": liveReply(liveNotifications.menu(rest, launch: launch, gate: inputGate))
+                case "react": liveReply(liveNotifications.react(rest, launch: launch, gate: inputGate))
+                default: liveReply(liveNotifications.chase(rest, frames: frames, launch: launch, gate: inputGate))
+                }
                 fflush(stdout)
                 return
             }
@@ -516,7 +519,7 @@ private func workflowOpenMenuItems(_ pid: pid_t) -> [String] {
 
 /// The element of this app under `point`, from a hit test rooted at the app, so the answer is never
 /// another app's window on top.
-private func workflowElement(at point: CGPoint, pid: pid_t) -> AXUIElement? {
+func workflowElement(at point: CGPoint, pid: pid_t) -> AXUIElement? {
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &hit) == .success,
           let hit else { return nil }
@@ -561,7 +564,8 @@ private func observedWindow(_ ax: AXUIElement, pid: pid_t) throws -> ObservedWin
             frameMatches: workflowSameFrame(bounds, frame))
     }
     guard matches.count == 1, let id = matches[0][kCGWindowNumber] as? CGWindowID else {
-        throw ObservedTreeError("selected AX window has \(matches.count) matching on-screen CG windows; refusing an ambiguous or offscreen screenshot")
+        throw ObservedTreeError("selected AX window has \(matches.count) matching on-screen CG windows; refusing an ambiguous or offscreen screenshot",
+                                offscreen: matches.isEmpty)
     }
     // Matching a frame is safe only when exactly one AX window owns it too.
     if nativeID == nil {
@@ -1175,6 +1179,8 @@ func cmdSee(appName _: String) {
         liveReply(["ok": false, "error": unstable.message, "changedElements": unstable.changes])
         // A live session stays up: nothing was sent, and its caller reads again.
         if liveArguments == nil { exit(1) }
+    } catch let gone as ObservedTreeError where gone.offscreen && liveArguments != nil {
+        liveReply(["ok": false, "refusal": "window_gone", "error": gone.message, "windows": liveWindows(windows, candidates)])
     } catch {
         workflowFailure(error)
     }
