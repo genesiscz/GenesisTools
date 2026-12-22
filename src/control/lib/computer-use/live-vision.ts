@@ -39,6 +39,7 @@ const response = z.object({
 
 export class AppleVision implements VisionAdapter {
     private worker?: JsonLineTransport;
+    private turn = 0;
     constructor(
         private readonly start: (signal: AbortSignal) => Promise<JsonLineTransport> = async (signal) => {
             const binary = await ensureBinaryAsync({ signal });
@@ -74,9 +75,12 @@ export class AppleVision implements VisionAdapter {
             throw new Error("Vision worker unavailable");
         }
         await requireControlModels();
+        const turn = ++this.turn;
         const reply = response.safeParse(
             await this.worker.request({
-                input: { path: fileURLToPath(frame.url), pngHash: frame.pngHash, prompt, codes },
+                input: { turn, path: fileURLToPath(frame.url), pngHash: frame.pngHash, prompt, codes },
+                // An obsolete picture ends this turn only. The process and its warm sessions stay.
+                cancelInput: { cancel: turn },
                 signal,
                 timeoutMs,
             })
