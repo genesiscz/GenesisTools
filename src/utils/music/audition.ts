@@ -58,6 +58,10 @@ export async function auditionMusic(options: {
         throw new Error("Audition needs 2 to 10 files, 0 to 120 seconds each, and a nonnegative start");
     }
 
+    if (options.match && seconds < 0.4) {
+        throw new Error("A match needs at least 0.4 seconds of each file, the shortest time a loudness meter reads");
+    }
+
     const files = options.files.map((file) => resolve(file));
 
     if (files.includes(resolve(options.output))) {

@@ -78,13 +78,9 @@ export function leadVoices(chords: number[][], low = 52, high = 76): number[][] 
                 return near < low ? near + 12 : near > high ? near - 12 : near;
             })
             .sort((a, b) => a - b)
-            // Two tones on one key become an octave.
-            .map((note, i, all) => (i > 0 && note === all[i - 1] ? note + 12 : note));
+            // Two tones on one key become an octave, inside the window.
+            .map((note, i, all) => (i > 0 && note === all[i - 1] ? note + (note + 12 <= high ? 12 : -12) : note))
+            .sort((a, b) => a - b);
         return last;
     });
-}
-
-/** Spread `hits` as evenly as they go over `steps` (Bjorklund): 3 over 8 is the tresillo, x..x..x. */
-export function euclid(hits: number, steps: number, turn = 0): boolean[] {
-    return Array.from({ length: steps }, (_, i) => (((i + turn) % steps) * hits) % steps < hits);
 }

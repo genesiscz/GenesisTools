@@ -55,7 +55,9 @@ function number(value: string): number {
     return result;
 }
 
-const numbers = (value: string) => value.split(",").map(number);
+/** `Number("")` is 0, so an empty entry would mean the start of the file. */
+const numbers = (value: string) =>
+    value.split(",").map((entry) => number(entry.trim() === "" ? "an empty entry" : entry));
 const addNumbers = (value: string, before?: number[]) => [...(before ?? []), ...numbers(value)];
 
 program

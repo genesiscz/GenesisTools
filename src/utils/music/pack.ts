@@ -36,6 +36,13 @@ export async function exportSamplePack(options: {
     const seed = options.seed ?? 1;
     const bpm = options.bpm ?? 174;
     const files: string[] = [];
+    // Read first: a tempo or a seed that a break refuses must fail before the first file is written.
+    const breaks = GROOVE_NAMES.flatMap((groove) =>
+        KIT_NAMES.map((kit) => ({
+            name: `breaks/${groove}-${kit}-${bpm}bpm.wav`,
+            source: sourceSchema.parse({ kind: "break", groove, kit, bpm, take: seed }),
+        }))
+    );
     const save = async (name: string, sound: Stereo) => {
         await musicCheckpoint();
         applyTrim(sound, { peak: -1 });
@@ -55,13 +62,9 @@ export async function exportSamplePack(options: {
         }
     }
 
-    for (const groove of GROOVE_NAMES) {
-        for (const kit of KIT_NAMES) {
-            const source = sourceSchema.parse({ kind: "break", groove, kit, bpm, take: seed });
-
-            if (source.kind === "break") {
-                await save(`breaks/${groove}-${kit}-${bpm}bpm.wav`, await recordBreak(source));
-            }
+    for (const { name, source } of breaks) {
+        if (source.kind === "break") {
+            await save(name, await recordBreak(source));
         }
     }
 

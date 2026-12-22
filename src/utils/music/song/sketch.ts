@@ -173,13 +173,16 @@ export class Sketch {
     }): Score {
         const end = this.at(options.bars);
         const seconds = end + (options.tail ?? 5);
+        // A duck may name a part that never plays, so such a part stays in the score.
+        const strips = [...[...this.voices.values()].map(({ setup }) => setup), ...options.buses];
+        const ducks = new Set(strips.flatMap((strip) => strip.effects?.duck?.by ?? []));
         const parts = [...this.voices].flatMap(([name, { setup, lanes }]) => {
             const notes = this.notes(name)
                 .filter((note) => note.at < seconds - 0.05)
                 .map((note) => ({ ...note, duration: Math.min(note.duration, seconds - note.at) }))
                 .sort((a, b) => a.at - b.at);
 
-            if (notes.length === 0) {
+            if (notes.length === 0 && !ducks.has(name)) {
                 return [];
             }
 
