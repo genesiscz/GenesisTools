@@ -1147,6 +1147,10 @@ test("the pair check passes a clean move and fails a changed row and REPL in the
     );
     expect((await run())["conversation copied whole"]).toBe("fail");
     writeFileSync(copyPath, wholeCopy);
+    appendFileSync(copyPath, `${line({ type: "user", sessionId: FORK_ID, message: { content: "go on" } })}\n`);
+    expect((await run())["copy runs without Code Mode"]).toBe("info");
+    appendFileSync(copyPath, `${line({ ...tool("Read"), sessionId: FORK_ID })}\n`);
+    expect((await run())["copy runs without Code Mode"]).toBe("ok");
     appendFileSync(copyPath, `${line({ ...tool("REPL"), sessionId: FORK_ID })}\n`);
     expect((await run())["copy runs without Code Mode"]).toBe("fail");
 
