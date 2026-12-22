@@ -220,6 +220,14 @@ describe("outline", () => {
         expect(refs({ project: "Other" })).toEqual(["B1", "A2", "B9", "A3"]);
     });
 
+    test("a top whose parent is elsewhere still takes in what it reaches through another project", () => {
+        make("B0", { project: "Other" });
+        make("A1", { parent: "B0" });
+        make("B1", { project: "Other", parent: "A1" });
+        make("A2", { parent: "B1" });
+        expect(refs({ project: "App" })).toEqual(["A1", "B1", "A2"]);
+    });
+
     test("a loop through a member reference ends", () => {
         make("h", { type: "handoff" });
         make("t");

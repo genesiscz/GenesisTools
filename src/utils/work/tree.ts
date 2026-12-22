@@ -340,13 +340,21 @@ function rootsIn(graph: Graph, project: string | undefined): string[] {
     const candidates = project === undefined ? [...graph.items.values()] : (graph.byProject.get(project) ?? []);
     const tops = candidates.filter((item) => !(graph.above.get(item.id) ?? []).some((edge) => inScope(edge.above)));
     const reached = new Set<string>();
-    const queue = tops.filter((item) => !graph.above.has(item.id)).map((item) => item.id);
 
-    for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
-        for (const edge of graph.below.get(id) ?? []) {
-            if (!reached.has(edge.below)) {
-                reached.add(edge.below);
-                queue.push(edge.below);
+    // Every top seeds the walk, also one whose parent is in another project; a loop never hides its own seed.
+    for (const top of tops) {
+        if (reached.has(top.id)) {
+            continue;
+        }
+
+        const queue = [top.id];
+
+        for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+            for (const edge of graph.below.get(id) ?? []) {
+                if (edge.below !== top.id && !reached.has(edge.below)) {
+                    reached.add(edge.below);
+                    queue.push(edge.below);
+                }
             }
         }
     }
