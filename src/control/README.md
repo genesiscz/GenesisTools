@@ -69,7 +69,8 @@ prints exactly what it would get and does nothing; `--save-picture <file>` adds 
 out. A step that cannot be undone asks on the screen first; `--confirm refuse` ends the run there. Other flags:
 `--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose`, `--no-instant`,
 `--timeout <seconds>`, `--json`. It exits 1 when the task is not done. `--guide <folder>` writes the steps that ran as
-`guide.md` with a marked picture for each control, to show a person how it is done. The same from code, with all options:
+`guide.md` with a marked picture for each control, to show a person how it is done. A goal that worked before runs again
+from its kept steps, without a model, when the window is the same; `--no-instant` asks the model anyway. The same from code, with all options:
 [Drive a window from a goal](../computer-use/README.md#drive-a-window-from-a-goal).
 
 A drive that takes longer than 0.7 s shows a small window at the top of the screen: the step it does now, the next one,
@@ -1347,6 +1348,7 @@ tools control config unset focusStealGuard
 | `provider` | `typesafe` | Evaluation provider for each permitted Jev call (`vercel` or `typesafe`). |
 | `control.models` | `subscriptions` | Which models `drive` may use. See [Model access](#model-access). |
 | `control.privateApps` | password managers | Apps whose windows go to no model outside this Mac. |
+| `control.memory` | `on` | Keep the steps of a goal and do it again without a model. `off` also deletes them. |
 | `control.status` | `top` | Where a drive shows its step and its Stop button: `top`, `bottom` or `off`. |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |

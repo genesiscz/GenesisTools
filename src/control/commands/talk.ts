@@ -69,6 +69,7 @@ async function talk(flags: TalkFlags) {
         { ComputerUse },
         { PlannerKeeper },
         { nativeStatus },
+        { filePlanMemory },
         { LiveTalkHost },
         { Talk },
         { ensureBinaryAsync, axCommandLine },
@@ -78,6 +79,7 @@ async function talk(flags: TalkFlags) {
         import("../lib/computer-use/session"),
         import("../lib/computer-use/live-planner-kept"),
         import("../lib/computer-use/live-status"),
+        import("../lib/computer-use/live-memory"),
         import("../lib/talk-host"),
         import("../lib/computer-use/live-talk"),
         import("../lib/runner"),
@@ -86,7 +88,11 @@ async function talk(flags: TalkFlags) {
     ]);
     const model = modelFor({ ...flags, warm: flags.warm && flags.model.startsWith("openai-sub/") });
     const planners = new PlannerKeeper();
-    const computer = new ComputerUse({ livePlanner: planners.lease, liveStatus: nativeStatus });
+    const computer = new ComputerUse({
+        livePlanner: planners.lease,
+        liveStatus: nativeStatus,
+        liveMemory: filePlanMemory(),
+    });
     if (model.kind !== "apple") {
         planners.warm(model);
     }

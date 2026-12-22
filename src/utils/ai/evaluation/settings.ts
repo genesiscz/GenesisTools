@@ -27,6 +27,9 @@ export const DEFAULT_CONTROL_MODELS: ControlModelMode = DEFAULT_MODEL_ACCESS;
 export const CONTROL_STATUS_PLACES = ["top", "bottom", "off"] as const;
 export type ControlStatusPlace = (typeof CONTROL_STATUS_PLACES)[number];
 export const DEFAULT_CONTROL_STATUS: ControlStatusPlace = "top";
+/** Whether a run of `control` keeps the steps of a goal and does the same goal again without a model. */
+export const CONTROL_MEMORY_MODES = ["on", "off"] as const;
+export const DEFAULT_CONTROL_MEMORY: (typeof CONTROL_MEMORY_MODES)[number] = "on";
 
 export const jevSettingsSchema = z
     .object({
@@ -49,6 +52,7 @@ export const jevSettingsSchema = z
                 models: z.enum(CONTROL_MODEL_MODES),
                 privateApps: z.array(z.string().min(1).max(300)).max(200),
                 status: z.enum(CONTROL_STATUS_PLACES),
+                memory: z.enum(CONTROL_MEMORY_MODES),
             })
             .partial(),
     })
@@ -61,7 +65,8 @@ export type JevSettingKey =
     | "browser.port"
     | "control.models"
     | "control.privateApps"
-    | "control.status";
+    | "control.status"
+    | "control.memory";
 
 export interface SettingSpec {
     key: JevSettingKey;
@@ -135,6 +140,12 @@ export const JEV_SETTINGS: readonly SettingSpec[] = [
         fallback: DEFAULT_CONTROL_STATUS,
     },
     {
+        key: "control.memory",
+        describe: "keep the steps of a goal and do it again without a model; off also deletes what was kept",
+        values: CONTROL_MEMORY_MODES,
+        fallback: DEFAULT_CONTROL_MEMORY,
+    },
+    {
         key: "cursorOverlay",
         describe: "draw the cursor overlay where an act landed, so a watching human sees it",
         values: ["on", "off"],
@@ -175,6 +186,10 @@ export function settingAt(settings: JevSettings, key: JevSettingKey): string | n
     if (key === "control.status") {
         return settings.control?.status;
     }
+
+    if (key === "control.memory") {
+        return settings.control?.memory;
+    }
     return settings[key];
 }
 
@@ -198,6 +213,10 @@ function withSetting(settings: JevSettings, key: JevSettingKey, value: string | 
     if (key === "control.status") {
         return { ...settings, control: { ...settings.control, status: z.enum(CONTROL_STATUS_PLACES).parse(value) } };
     }
+
+    if (key === "control.memory") {
+        return { ...settings, control: { ...settings.control, memory: z.enum(CONTROL_MEMORY_MODES).parse(value) } };
+    }
     return { ...settings, [key]: value };
 }
 
@@ -208,12 +227,18 @@ function withoutSetting(settings: JevSettings, key: JevSettingKey): JevSettings 
         return Object.keys(browser).length === 0 ? omit(settings, "browser") : { ...settings, browser };
     }
 
-    if (key === "control.models" || key === "control.privateApps" || key === "control.status") {
+    if (
+        key === "control.models" ||
+        key === "control.privateApps" ||
+        key === "control.status" ||
+        key === "control.memory"
+    ) {
         const control = { ...settings.control };
         const field = {
             "control.models": "models",
             "control.privateApps": "privateApps",
             "control.status": "status",
+            "control.memory": "memory",
         } as const;
         delete control[field[key]];
         return Object.keys(control).length === 0 ? omit(settings, "control") : { ...settings, control };

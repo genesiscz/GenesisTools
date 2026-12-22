@@ -116,7 +116,7 @@ export const driveSchema = z
             .boolean()
             .default(true)
             .describe(
-                "Run a goal that names one plain command (scroll down, next tab, click Save, a menu item, in English or Czech) at once and without a model. Not used when until or guide is set"
+                "Run a goal that names one plain command (scroll down, next tab, click Save, a menu item, in English or Czech) at once and without a model, and a goal that worked before from its kept steps. A plain command is not used when until or guide is set"
             ),
     })
     .strict();
