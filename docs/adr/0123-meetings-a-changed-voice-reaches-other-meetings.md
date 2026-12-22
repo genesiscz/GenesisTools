@@ -46,6 +46,13 @@ until somebody started a run.
 7. **The job says why** (`reason`): "The voice of Alice got better in another meeting", or "was corrected".
 8. **`engine.otherMeetings`** is `guess` (the default) or `off`, global or for one project.
 
+9. **A correction reaches only the guesses that rest on the sample** (added 2026-12-22). A guess of the engine that checks
+   each sample counts when the sample was usable, was saved before the meeting was written last, and is of another
+   recording. An older guess, which took every saved sample, counts by the name alone, as before. In a move the person who
+   gains the sample loses nothing. A name that an agent confirmed still opens by the person and the time
+   ([0118](0118-meetings-agent-confirm-rests-on-samples.md)). On a copy of the owner's store, the rejection of a sample
+   that counts for nobody deleted 87 to 244 guesses before this rule, and none after it (8 samples tried).
+
 A worked example with invented people. The owner answers two questions in Monday's meeting and names Cyril. Until now
 the library had one sample of Cyril, and now it has three. Ten minutes later the engine compares twelve older meetings. In
 two of them a voice that was nobody is now Cyril, so these two run. The other ten keep their names and cost nothing.

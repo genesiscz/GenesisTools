@@ -21,6 +21,7 @@ import {
     renameVoiceOwner,
     voiceQuality,
     voiceSample,
+    voiceScopes,
 } from "../voices";
 import type { MeetingsParsedParams, MeetingsResult, VOICES_METHODS } from "./api";
 import { actorOfCall, guessAgain } from "./decision-handlers";
@@ -235,10 +236,8 @@ export function voicesHandlers(
             return result;
         },
         "voices.remove": async (params, context) => {
-            const predictionScope = (
-                await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read())
-            ).global.speakerLabels.voice.sampleScope;
-            const request = { ...access, ...params, predictionScope };
+            const config = () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read();
+            const request = { ...access, ...params, ...(await voiceScopes({ config })) };
             const result = params.preview ? planVoiceRemoval(request) : await removeVoice(request);
             if (!params.preview) {
                 if ("token" in result && typeof result.token === "string") {

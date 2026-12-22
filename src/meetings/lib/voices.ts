@@ -5,7 +5,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
-import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, MeetingsConfigStore, type VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { samePerson } from "@genesiscz/utils/meetings/people";
 import { type KnownPerson, type PeopleDirectory, PeopleError } from "@genesiscz/utils/meetings/people-directory";
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -16,7 +16,6 @@ import {
     toJoinedSec,
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
-import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { roomSeatNames, seatIntervalsFor } from "@genesiscz/utils/meetings/seats";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import {
@@ -47,13 +46,15 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
 import { judgeSamples } from "./engine/learning/doubtful-samples";
+import { voiceGuessSource } from "./engine/learning/guess-sources";
 import { heardSamples } from "./engine/learning/heard-samples";
 import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
-import { answerLineHasSeveralVoices, otherLineCheck } from "./engine/learning/RecordingProfiles";
+import { answerLineHasSeveralVoices, otherLineCheck, RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
 import { noteVoiceChange } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
+import { guessesOnSamples } from "./lost-guesses";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -669,59 +670,66 @@ export async function voiceSample(
 
 type Correction = ReturnType<typeof correctVoiceSample>;
 type Affected = { meeting: string; item: string; fromSec: number; toSec: number; confirmed?: true };
-type CorrectionOptions = VoicesAccess & {
-    planToken?: string;
-    preview?: boolean;
+/** The settings that say which samples a guess may count. A preview reads them once for the correction after it. */
+export interface VoiceScopes {
     predictionScope?: "all" | "project";
-    /** Who corrects, when the caller is not this process. */
-    actor?: DecisionActor;
-};
+    guessFrom?: VoiceGuessSource;
+}
+type CorrectionOptions = VoicesAccess &
+    VoiceScopes & {
+        planToken?: string;
+        preview?: boolean;
+        /** Who corrects, when the caller is not this process. */
+        actor?: DecisionActor;
+    };
 
-function impact(
-    records: Iterable<MeetingRecord>,
-    receipt: Correction,
-    scope: "all" | "project",
-    view: VoiceLibrarySnapshot
-) {
-    const changed = [...receipt.before, ...receipt.after];
+/** What decides which names of a meeting rest on samples: one reading for all meetings. */
+interface SampleReach {
+    scope: "all" | "project";
+    same: ReturnType<typeof samePersonOwner>;
+    guesses: Pick<Parameters<typeof guessesOnSamples>[1], "names" | "usable">;
+}
+
+function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnapshot): SampleReach {
     const directory = groupedOwners(view);
-    const lost = lostSamples(receipt);
-    const same = samePersonOwner(view);
+    let usable: ReadonlySet<SampleId> | undefined;
+    return {
+        scope: options.predictionScope ?? predictionScope(),
+        same: samePersonOwner(view),
+        guesses: {
+            names: (name, { owner }) =>
+                sameName(name, owner.name) || directory.select({ name }) === directory.binding(owner),
+            // Every meeting with samples is read for this, so it waits for a guess that depends on it. A caller that
+            // does not say what may teach gets the widest answer: then a correction opens a guess too many.
+            usable: ({ id }) => {
+                usable ??= new Set(
+                    RecordingProfiles.usable(options.store, options.guessFrom ?? "assignments").library.samples.map(
+                        (sample) => sample.id
+                    )
+                );
+                return usable.has(id);
+            },
+        },
+    };
+}
+
+/** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
+function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
+    const by = { lost: lostSamples(receipt), scope: reach.scope, same: reach.same };
     return Array.from(records)
         .flatMap((record) => {
             if (!record.project) {
                 return [];
             }
-            const reopened = reopenedIn(record, { lost, scope, same });
-            const bindings = changed.filter((s) => scope === "all" || s.project === record.project);
-            const retired = record.items.flatMap((item): Affected[] => {
-                if (
-                    item.kind !== "speaker-range" ||
-                    item.status !== "suggested" ||
-                    !item.rules.includes(MeetingRule.VoiceEmbedding) ||
-                    // It is open because of a correction, and the Undo of that one needs it in place.
-                    item.evidence?.note === SAMPLE_LOST_NOTE
-                ) {
-                    return [];
-                }
-                const next = item.evidence?.next;
-                const rival =
-                    next && typeof next === "object" && "person" in next && typeof next.person === "string"
-                        ? next.person
-                        : undefined;
-                const names = [item.speaker, rival, ...(item.candidates ?? [])];
-                const affected = bindings.some((s) =>
-                    names.some(
-                        (name) =>
-                            name &&
-                            (sameName(name, s.owner.name) || directory.select({ name }) === directory.binding(s.owner))
-                    )
-                );
-                return affected
-                    ? [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
-                    : [];
-            });
-            return [...retired, ...reopened];
+
+            const samples = receipt.before.filter((s) => reach.scope === "all" || s.project === record.project);
+            const retired = guessesOnSamples(record, { ...reach.guesses, samples }).flatMap((item): Affected[] =>
+                // It is open because of a correction, and the Undo of that one needs it in place.
+                item.evidence?.note === SAMPLE_LOST_NOTE
+                    ? []
+                    : [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
+            );
+            return [...retired, ...reopenedIn(record, by)];
         })
         .sort(byMeetingAndItem);
 }
@@ -749,8 +757,8 @@ function reopenedIn(
 
 function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
     const receipt = previewVoiceCorrection(view.library, action);
-    const scope = options.predictionScope ?? predictionScope();
-    const affected = impact(options.store.list(), receipt, scope, view);
+    const reach = sampleReach(options, view);
+    const affected = impact(options.store.list(), receipt, reach);
     const ids = [...new Set([...receipt.before, ...receipt.after].map((s) => s.id))];
     const planToken = sha256Json([
         view.library.revision,
@@ -758,9 +766,9 @@ function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, 
         receipt.addedRefusals.map((r) => r.source),
         ids,
         affected,
-        scope,
+        reach.scope,
     ]);
-    return { receipt, affected, scope, ids, planToken };
+    return { receipt, affected, reach, ids, planToken };
 }
 
 /** Why a question was closed when a voice correction retired every suggestion it decided. */
@@ -846,7 +854,7 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     await options.store.withRecords({
         ids: affected.map((row) => row.meeting),
         fn: async (records, update) => {
-            if (!isDeepStrictEqual(impact(records.values(), receipt, plan.scope, view), affected)) {
+            if (!isDeepStrictEqual(impact(records.values(), receipt, plan.reach), affected)) {
                 throw new Error("Stale voice proposal preview. Preview again.");
             }
             await withSavedRecords(options.store, records.keys(), async () => {
@@ -951,8 +959,13 @@ function correctionRefusal(error: unknown): { status: "stale" | "refused"; reaso
     return { status: reason.startsWith("Stale") ? "stale" : "refused", reason };
 }
 
-async function samplePredictionScope(options: VoicesAccess) {
-    return (await (options.config?.() ?? new MeetingsConfigStore().read())).global.speakerLabels.voice.sampleScope;
+/** `VoiceScopes` as the config says them. */
+export async function voiceScopes(options: Pick<VoicesAccess, "config">): Promise<Required<VoiceScopes>> {
+    const config = await (options.config?.() ?? new MeetingsConfigStore().read());
+    return {
+        predictionScope: config.global.speakerLabels.voice.sampleScope,
+        guessFrom: voiceGuessSource(config),
+    };
 }
 
 /** What `voices recheck` found, or did: the confirms of agents that rest on samples a correction took from a person. */
@@ -980,7 +993,7 @@ export async function recheckVoiceConfirms(
     const view = readVoiceLibrary();
     const same = samePersonOwner(view);
     const lost = lostSoFar(view, same);
-    const by = { lost, scope: await samplePredictionScope(options), same };
+    const by = { lost, scope: (await voiceScopes(options)).predictionScope, same };
     const find = (records: Iterable<MeetingRecord>) =>
         Array.from(records)
             .flatMap((record) => reopenedIn(record, by))
@@ -1084,8 +1097,7 @@ export async function editVoice(options: CorrectionOptions & { action: VoiceCorr
         if ("id" in action && options.person && !view.library.receipts.some((r) => r.token === action.token)) {
             select(view, { person: options.person, id: action.id }, false);
         }
-        const predictionScope = await samplePredictionScope(options);
-        return await applyCorrection({ ...options, predictionScope }, view, action);
+        return await applyCorrection({ ...options, ...(await voiceScopes(options)) }, view, action);
     } catch (error) {
         return correctionRefusal(error);
     }
@@ -1194,9 +1206,8 @@ export async function renameVoiceOwner(
     }
 
     try {
-        const predictionScope = await samplePredictionScope(options);
         const action: VoiceCorrection = { kind: "rename", ids, to, ...(options.token ? { token: options.token } : {}) };
-        const result = await applyCorrection({ ...options, predictionScope }, view, action);
+        const result = await applyCorrection({ ...options, ...(await voiceScopes(options)) }, view, action);
         const undo =
             result.status === "applied" ? { undo: { method: "voices.undo" as const, token: result.token } } : {};
         return { ...result, mechanism: "rekey" as const, from, to, ...undo };
@@ -1206,7 +1217,7 @@ export async function renameVoiceOwner(
 }
 
 const removalPreviews = new WeakMap<Selection, string>();
-export function planVoiceRemoval(options: VoicesAccess & Selection & { predictionScope?: "all" | "project" }) {
+export function planVoiceRemoval(options: VoicesAccess & Selection & VoiceScopes) {
     const view = readVoiceLibrary();
     const selected = select(view, options, true);
     const ids = selected.map((s) => s.id);
@@ -1223,7 +1234,7 @@ export function planVoiceRemoval(options: VoicesAccess & Selection & { predictio
     };
 }
 
-export async function removeVoice(options: VoicesAccess & Selection & { predictionScope?: "all" | "project" }) {
+export async function removeVoice(options: VoicesAccess & Selection & VoiceScopes) {
     const view = readVoiceLibrary();
     const selected = select(view, options, true);
     const ids = selected.map((s) => s.id);
