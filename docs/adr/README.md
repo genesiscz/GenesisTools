@@ -197,4 +197,4 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
-| 0107 | [YouTube downloads drive yt-dlp with one process per track](0107-youtube-download-per-track-yt-dlp.md) | Accepted | 2026-12-07 |
+| 0108 | [YouTube downloads drive yt-dlp with one process per track](0108-youtube-download-per-track-yt-dlp.md) | Accepted | 2026-12-07 |
