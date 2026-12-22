@@ -424,18 +424,21 @@ describe("work toolset", () => {
         try {
             const { work } = (await new WorkToolset().load(ctx)) as { work: WorkGlobal };
             const finish = { ref: id, proof: "merged" };
-            expect((await work.finish(finish)).diagnostics[0].code).toBe("ROLE_REFUSED");
+            // The refused finish parks the item as fixed, so its own move is the first row.
+            expect((await work.finish(finish)).diagnostics[0].code).toBe("AWAITS_OWNER");
+            const parked = stamps();
+            expect(parked).toHaveLength(1);
 
             const why = "the owner asked to close it";
             expect((await work.finish({ ...finish, override: why, dryRun: true })).ok).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ dryRun: true, override: why });
-            expect(stamps()).toEqual([]);
+            expect(stamps()).toEqual(parked);
 
             expect(
                 (await work.finish({ ...finish, override: why, ownerSaid: "yes, finish it", requestId: "r-1" })).ok
             ).toBe(true);
             expect(open.mock.calls.at(-1)?.[0]).toEqual({ request: "r-1", ownerSaid: "yes, finish it", override: why });
-            const stamp = stamps()[0]?.stamp ?? "";
+            const stamp = stamps().at(-1)?.stamp ?? "";
             expect(stamp).toContain('"role-override"');
             expect(stamp).toContain(why);
             expect(stamp).toContain("yes, finish it");

@@ -546,6 +546,8 @@ describe("toolsets", () => {
             "browser.close": "destructive · user",
             // A batch can hold a pair or a push, so it reaches the user like them.
             "work.batch": "reversible · user",
+            // A mention can notify a worker, and a trigger check can deliver a reminder.
+            "work.comment": "reversible · user",
             "work.pair": "reversible · user",
             "work.reopen": "reversible · user",
             "work.sync": "reversible · user",
