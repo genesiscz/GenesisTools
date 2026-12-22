@@ -66,3 +66,9 @@ is not found, because there is nothing to compare it with.
 - **`microphoneCaptureDeviceID` with `updateConfiguration`.** Rejected: see 5.
 - **Restart the sound session with the new device.** Rejected: a restart takes about half a second, starts a new file for
   the system sound too, and the supervisor allows one in a minute.
+- **A usual level that is remembered from earlier recordings, to find a microphone that is quiet from the start**
+  (added 2026-12-23 00:13). Rejected after a measurement: 26 recordings with the same built-in microphone and 30 or more
+  level readings while the call was silent. Loud speech (the 90th percentile) has a median of about -21 dBFS over the
+  recordings, and the quietest six are at -30 and -31 dBFS. The limit of 20 dB finds none of them. A limit of 9 dB finds
+  six of 26, and there the person only sat further away. The microphone that follows the call is the answer to a
+  recording with the wrong device.
