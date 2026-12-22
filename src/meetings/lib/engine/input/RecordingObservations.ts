@@ -56,6 +56,8 @@ export interface HeardTurn {
     readonly fromSec: number;
     readonly toSec: number;
     readonly group: string;
+    /** The word the turn starts at, where the recorder's own segments say it. Without it the time places the cut. */
+    readonly fromWord?: number;
 }
 
 /** Report only: seconds of the sampler's intervals and of its refused intervals, by reason. */

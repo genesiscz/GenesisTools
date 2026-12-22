@@ -101,6 +101,10 @@ about themselves, how the person talks in confirmed lines of other meetings). No
 - `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
 - `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
   asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
+- A line that a room person and a call person share comes as two guesses (`voices`, `segments` and
+  `evidence.voiceTurns.placement: "channels"` on its range), cut at the word where the recorder's own segments change
+  channel. Reject the range when the cut is wrong: the line is not cut again. `tools meetings models set cutLines off`,
+  or `await meetings.models.set({ key: "words.cutLines", value: "off" })`, turns the cuts off.
 
 ## Two modes
 

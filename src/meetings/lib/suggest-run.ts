@@ -32,7 +32,8 @@ import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
-import type { GroupName } from "./engine/identity/GroupNaming";
+import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
+import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
@@ -43,11 +44,11 @@ import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
 import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { nameMeetingVoices } from "./engine/words/MeetingVoices";
-import { voiceLabels } from "./engine/words/VoiceNames";
+import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
 import type { EngineStep } from "./engine-jobs/job";
 import { indicatorGapLine, indicatorGapSummary, indicatorGaps } from "./indicator-facts";
 import { localSpeechDuring } from "./local-speech";
-import { resolveWords } from "./models/settings";
+import { resolveCutLines, resolveWords } from "./models/settings";
 import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";
@@ -619,6 +620,9 @@ async function readSuggestInputs(
                       engine: options.engine!,
                       opened,
                       inputs,
+                      cutLines:
+                          resolveCutLines({ config, project: record.project }, options.engine!.wholeVoices).value ===
+                          "on",
                       signal: options.signal,
                       capture: options.capture,
                       measurements: options.measurements,
@@ -707,6 +711,7 @@ async function readSuggestInputs(
                       selfName,
                       view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
                   });
+        let whole: VoiceNames | undefined;
         const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
         if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
             // A preview changes nothing and spends nothing, so it never asks a model.
@@ -745,12 +750,40 @@ async function readSuggestInputs(
                     signal: options.signal,
                 })
             );
-            inputs.voiceNames = named.names;
+            whole = named.names;
+            inputs.voiceNames = whole;
             inputs.voiceSearch = named.search;
             inputs.wordsWitness = { witness, calls: named.calls };
             inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
             warnings.push(...named.notes);
         }
+        const cuts = recording.channelCuts();
+        if (cuts.size > 0) {
+            const heard = new Map(sound.map((name) => [name.group, name]));
+            const cut = channelCutLabels({
+                labels: inputs.labels,
+                cuts,
+                seats: record.seats,
+                undone: undoneCuts(record.items),
+                textOf: (index) => meeting.transcript[index]?.text ?? "",
+                nameOf: (group) => {
+                    const voice = whole?.voices.get(group);
+                    if (voice) {
+                        const { person, confidence, agreement } = voice.name;
+                        const sure = agreement === "agreed" || soundIsSure(voice);
+                        return person === undefined ? undefined : { person, confidence, band: sure ? "sure" : "check" };
+                    }
+
+                    const name = heard.get(group);
+                    return name?.person && name.outcome !== "unknown"
+                        ? { person: name.person, confidence: name.confidence, band: groupBand(name) }
+                        : undefined;
+                },
+            });
+            inputs.labels = cut.labels;
+            log.debug({ meeting: record.id, found: cuts.size, refused: cut.refused }, "lines cut between the channels");
+        }
+
         inputs.channelAlternatives = recording.alternatives;
         recording.report.profiles = {
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",

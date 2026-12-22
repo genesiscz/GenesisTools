@@ -1386,13 +1386,14 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
     const opened = OpenedMeeting.of(store, record);
     spyOn(opened, "energy").mockResolvedValue({
         calibration: { layout: "left-mic", segments: { mic: 1, system: 1 } },
-        share: Object.assign(() => undefined, { raw: () => undefined }),
+        share: Object.assign(() => undefined, { raw: (from: number) => (from < 6.5 ? 1 : 0) }),
     });
     const line = { label: "Speaker 1", text: "One line." };
     const engine = MeetingEngine.named("guarded");
     const request = {
         engine,
         opened,
+        cutLines: true,
         inputs: {
             record: {
                 ...record,
@@ -1416,11 +1417,22 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
                 { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
                 // The sound of this one is on both too, and the microphone's own segment holds its words.
                 { ...line, index: 3, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6, text: "Three red apples." },
+                // The room says the first words of this one and the call says the rest.
+                {
+                    ...line,
+                    index: 4,
+                    startSec: 5,
+                    endSec: 8,
+                    micShare: 0.5,
+                    text: "We plant the roses today. Who brings the water then?",
+                },
             ],
             evidence: {
                 segments: [
                     { startSec: 2, endSec: 5, channel: "mic", text: "three red apples" },
                     { startSec: 2, endSec: 5, channel: "system", text: "something else entirely" },
+                    { startSec: 5, endSec: 6, channel: "mic", text: "we plant the roses today" },
+                    { startSec: 6.5, endSec: 8, channel: "system", text: "who brings the water then" },
                 ],
                 speaking: [],
             },
@@ -1462,6 +1474,16 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
     expect([...mains]).toEqual([
         [1, { ...lent, channel: "energy" }],
         [3, { ...lent, channel: "words" }],
+    ]);
+    // Each part is heard on its own channel. Nobody speaks on the call here, so the second part has no voice.
+    expect([...heard.channelCuts()]).toEqual([
+        [
+            4,
+            [
+                { side: "mic", fromSec: 5, toSec: 6.5, fromWord: 0, main: { ...lent, seconds: 1 } },
+                { side: "call", fromSec: 6.5, toSec: 8, fromWord: 5, main: undefined },
+            ],
+        ],
     ]);
 });
 

@@ -20,7 +20,8 @@ interface SpokenLine {
     endSec: number;
 }
 
-function wordsOf(text: string): string[] {
+/** The words of a text as the recorder and the transcript compare: no accents, no case, no marks. */
+export function spokenWords(text: string): string[] {
     return foldWord(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
@@ -44,7 +45,7 @@ function sharedInOrder(a: readonly string[], b: readonly string[]): number {
  * each segment is read alone and with the next one of its channel. Undefined for a line without a word.
  */
 export function channelWords(line: SpokenLine, segments: readonly EvidenceSegment[]): ChannelWords | undefined {
-    const spoken = wordsOf(line.text);
+    const spoken = spokenWords(line.text);
     if (!spoken.length) {
         return undefined;
     }
@@ -57,7 +58,7 @@ export function channelWords(line: SpokenLine, segments: readonly EvidenceSegmen
                     segment.endSec > line.startSec - NEAR_SEC &&
                     segment.startSec < line.endSec + NEAR_SEC
             )
-            .map((segment) => wordsOf(segment.text ?? ""));
+            .map((segment) => spokenWords(segment.text ?? ""));
         const held = near.map((words, at) => sharedInOrder(spoken, [...words, ...(near[at + 1] ?? [])]));
         return Math.max(0, ...held) / spoken.length;
     };

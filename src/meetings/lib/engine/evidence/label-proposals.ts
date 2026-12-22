@@ -17,6 +17,7 @@ import type { LineLabel } from "../../speaker-labels/types";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
+import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
 import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
@@ -103,6 +104,7 @@ export function labeledItems(options: {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
     const { record, meeting } = options;
+    retireStaleCuts(record.items, options.labels);
     const spans = new TranscriptLines(meeting.transcript);
     const proposed = new Map<number, NewItem>();
     const strangers = new Map<number, { owner: string; stretch: number }>();
@@ -148,11 +150,13 @@ export function labeledItems(options: {
 
         // A range a person or an agent stated names this line: the pass may agree with it, never give the line to
         // anyone else, whatever the stated range's age or confidence. A line cut at its voice turns stands only where an
-        // open question asks about every stated name of the line and the cut hears each of their voices (ADR 0078).
+        // open question asks about every stated name of the line and the cut hears each of their voices (ADR 0078). A
+        // cut between the channels needs no question: the recorder's words and the sound prove it (ADR 0093).
         const voices = label.turns && turnVoices(label.turns.segments);
         if (voices) {
-            const asked = askedAt(entry.speaker, at, label.index);
-            if (!asked.length || !asked.every((name) => hearsEvery(voices, name))) {
+            const proven = label.turns!.placement === CHANNEL_PLACEMENT;
+            const names = (proven ? statedAt : askedAt)(entry.speaker, at, label.index);
+            if ((!proven && !names.length) || !names.every((name) => hearsEvery(voices, name))) {
                 continue;
             }
         } else if (
@@ -490,23 +494,30 @@ export function labeledItems(options: {
                         winner.kind === "speaker-range" &&
                         !!winner.speaker &&
                         !!item.speaker &&
-                        !sameName(winner.speaker, item.speaker) &&
+                        // The joined name of a cut holds every word of the one name it takes the place of.
+                        (channelCutLine(winner) === undefined
+                            ? !sameName(winner.speaker, item.speaker)
+                            : winner.speaker !== item.speaker) &&
                         entry.startSec !== undefined &&
                         covers(item, entry.speaker, entry.startSec)
                     );
                 }))
     );
     const previous = replaced.map((item) => ({ ...item, evidence: { ...item.evidence } }));
+    const cut = [...proposed].flatMap(([index, item]) => (channelCutLine(item) === undefined ? [] : [index]));
     for (const item of replaced) {
+        const on = (index: number) => {
+            const line = meeting.transcript[index]!;
+            return line.startSec !== undefined && covers(item, line.speaker, line.startSec);
+        };
         item.status = "rejected";
         item.evidence = {
             ...item.evidence,
-            retired: [...strangers.keys()].some((i) => {
-                const line = meeting.transcript[i]!;
-                return line.startSec !== undefined && covers(item, line.speaker, line.startSec);
-            })
+            retired: [...strangers.keys()].some(on)
                 ? "not-the-seat-person"
-                : "independent-voice",
+                : cut.some(on)
+                  ? CHANNEL_CUT_RETIREMENT
+                  : "independent-voice",
         };
     }
     const retained = [...options.found, ...previous].flatMap((item): NewItem[] => {

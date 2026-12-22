@@ -258,6 +258,7 @@ door with the settings below. Each key can be saved for every project and again 
 | Key | Values | Default |
 | --- | --- | --- |
 | `words.witness` | `off`, `rules` (local rules, nothing leaves this Mac), `model` | `rules` |
+| `words.cutLines` | `on`, `off` (one name for a line that the room and the call share) | `on` in the automatic mode, else `off` |
 | `models.access` | `off`, `subscriptions` (only flat-plan accounts), `all` (also an API account you name) | `subscriptions` |
 | `models.account` | `auto`, or the name of an account | `auto` |
 | `models.name` | a model id | the account's default model |
@@ -267,9 +268,16 @@ door with the settings below. Each key can be saved for every project and again 
 ```sh
 tools meetings models show --project work
 tools meetings models set access off --project work
+tools meetings models set cutLines off --project work
 tools meetings models calls last
 tools meetings models call last last
 ```
+
+`words.cutLines` decides what happens to a line in which a person in the room and a person on the call both speak. The
+recorder writes each channel down by itself, so its own segments give the word where the line changes hands. When the
+sound shows the same change, the line is shown as two guesses, each with its own percentage. Reject the cut to take it
+back: the next `suggest` gives the line one name and does not cut it again. The design is in
+[ADR 0093](../../docs/adr/0093-meetings-recorder-words-choose-a-channel-and-cut-a-line.md).
 
 With `subscriptions`, an API key is never used, also when every subscription is at its limit: the call is then refused
 with the reason. With `all`, an API account is used only when `models.account` names it, and each call can cost money.

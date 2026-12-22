@@ -7,6 +7,7 @@ import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { hearsEvery } from "../../voice-turns";
+import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
 import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
@@ -124,6 +125,9 @@ function automated(item: MeetingItem) {
         !item.rules.includes(MeetingRule.User)
     );
 }
+
+/** `evidence.retired` of a range that comes back when a later run finds it again. */
+const REVIVED: ReadonlySet<unknown> = new Set(["speaker-eligibility", CHANNEL_CUT_RETIREMENT]);
 
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */
@@ -317,17 +321,14 @@ export class ProposalReconciler {
         ) {
             prior.evidence = { ...prior.evidence, learning: item.evidence.learning };
         }
-        const retiredByEligibility =
-            prior?.status === "rejected" && prior.evidence?.retired === "speaker-eligibility" && !prior.decidedAt;
+        const retiredByRule = prior?.status === "rejected" && REVIVED.has(prior.evidence?.retired) && !prior.decidedAt;
         if (
             prior?.kind === "speaker-range" &&
             item.kind === "speaker-range" &&
             (renamed ||
-                ((prior.status === "suggested" || retiredByEligibility) &&
+                ((prior.status === "suggested" || retiredByRule) &&
                     automated(prior) &&
-                    (retiredByEligibility ||
-                        item.evidence?.reviewOnly === true ||
-                        prior.evidence?.reviewOnly === true)))
+                    (retiredByRule || item.evidence?.reviewOnly === true || prior.evidence?.reviewOnly === true)))
         ) {
             prior.status = "suggested";
             if (item.speaker) {

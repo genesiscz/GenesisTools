@@ -5,6 +5,7 @@ import type { LearningSupport } from "../engine/learning/profile-view";
 import type { VoiceFinding } from "../engine/words/finding";
 import type { MeetingSound, Seat } from "../sound";
 import type { GuessChannel } from "../speaker-eligibility";
+import type { CutPlacement } from "../voice-turns";
 
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
 export type SpeakerLabelerId = (typeof SPEAKER_LABELER_IDS)[number];
@@ -49,7 +50,7 @@ export interface LineLabel {
      */
     turns?: {
         segments: Array<{ fromWord: number; person: string; score: number }>;
-        placement: "words" | "share";
+        placement: CutPlacement;
     };
     reviewOnly?: boolean;
     /** Distance below the voice match threshold for the closest enrolled seat-mate. */

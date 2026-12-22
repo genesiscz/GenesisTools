@@ -10,6 +10,7 @@ import { FILLER_WORDS } from "@genesiscz/utils/recording-editor/transcript-cuts"
 import * as atomicFile from "@genesiscz/utils/storage/atomic-file";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
+import { channelCut } from "./channel-cut";
 import {
     fillerListsOf,
     languageSettings,
@@ -2317,4 +2318,27 @@ describe("one participant per person", () => {
         expect(live("user@example.com")).toBe("Jan Novák");
         expect(live("Jan Novák")).toBe("Jan Novák");
     });
+});
+
+test("channelCut cuts a line where the recorder's channels and the sound both change", () => {
+    const segment = (channel: "mic" | "system", startSec: number, text: string) => ({
+        channel,
+        startSec,
+        endSec: startSec + 4,
+        text,
+    });
+    const line = { fromSec: 100, toSec: 110, text: "Tak to pošlete v pátek. Hm, dobře, já to v pátek otestuju." };
+    const call = segment("system", 99, "tak to pošlete v pátek");
+    const room = segment("mic", 105, "dobře já to v pátek otestuji");
+    const share = (fromSec: number) => (fromSec < 105.5 ? 0.1 : 0.9);
+    // The word that neither channel wrote down goes to the second part, because a sentence ends before it.
+    expect(channelCut(line, [call, room], share)).toEqual({ fromWord: 5, atSec: 105.5, sides: ["call", "mic"] });
+    expect(channelCut(line, [call, room], (from) => 1 - share(from))).toBeUndefined();
+    expect(channelCut(line, [call, room], () => 0.9)).toBeUndefined();
+    expect(channelCut(line, [call, room], () => undefined)).toBeUndefined();
+    // One channel holds the whole line, or the other side has too few words of its own.
+    expect(channelCut(line, [segment("system", 99, line.text), room], share)).toBeUndefined();
+    expect(channelCut(line, [call, segment("mic", 105, "já to")], share)).toBeUndefined();
+    // The same words in another minute are another moment.
+    expect(channelCut(line, [call, { ...room, startSec: 200, endSec: 204 }], share)).toBeUndefined();
 });

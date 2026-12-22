@@ -542,7 +542,7 @@ export const modelsSettings = defineMethod({
     resultName:
         "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
     effect: "read",
-    doc: `Which witness reads the words (words.witness), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
+    doc: `Which witness reads the words (words.witness), whether a line that the room and the call share is cut in two (words.cutLines), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
 });
 export const modelsSet = defineMethod({
     name: "models.set",

@@ -54,11 +54,16 @@ export interface TurnSegment {
     score: number;
 }
 
+export type CutPlacement = "words" | "share" | "channels";
+
 /** A line cut at its voice turns: each piece named by the group that speaks it, as a guess. */
 export interface SegmentedLine {
     segments: TurnSegment[];
-    /** `words`: the cuts follow the line's word times; `share`: the cuts sit at the share of the line's speech time. */
-    placement: "words" | "share";
+    /**
+     * `words`: the cuts follow the line's word times; `share`: the cuts sit at the share of the line's speech time;
+     * `channels`: the recorder wrote each side of the cut down on its own channel (`channelCut`).
+     */
+    placement: CutPlacement;
     /** The lowest segment confidence: the line's guess is as sure as its least sure voice. */
     score: number;
     band: GroupBand;
@@ -77,6 +82,7 @@ export type TurnRefusal =
 
 interface Run {
     fromSec: number;
+    fromWord?: number;
     person: string;
     score: number;
     band: GroupBand;
@@ -85,7 +91,7 @@ interface Run {
 /**
  * The guess for a line the grouping heard as several voices. Every turn of `minTurnSec` or more must have a name, the
  * turns of one person in a row are one segment, a person who speaks again after another leaves the line uncut, each
- * segment starts at the word where its turn starts (by word times when every word has one, else by the share of the
+ * segment starts at the word where its turn starts (the turn's own `fromWord` when it has one, else by word times when every word has one, else by the share of the
  * speech time over the words' letters), a cut in a transcript that marks its sentences moves to the nearest sentence
  * start, and a piece of fewer than `minWords` words joins the piece before it. A line that cannot be cut so says why
  * (`TurnRefusal`).
@@ -122,7 +128,13 @@ export function segmentLine(input: {
             continue;
         }
 
-        runs.push({ fromSec: turn.fromSec, person: name.person, score: name.confidence, band: name.band });
+        runs.push({
+            fromSec: turn.fromSec,
+            fromWord: turn.fromWord,
+            person: name.person,
+            score: name.confidence,
+            band: name.band,
+        });
     }
     if (distinctPeople(runs) < 2) {
         return { refused: "one-voice" };
@@ -143,7 +155,8 @@ export function segmentLine(input: {
             (word) => word.range.location <= span.from && word.range.location + word.range.length >= span.to
         )
     );
-    const placement = spans.length > 0 && timed.every(Boolean) ? "words" : "share";
+    const placed = runs.every((run) => run.fromWord !== undefined);
+    const placement = placed ? "channels" : spans.length > 0 && timed.every(Boolean) ? "words" : "share";
     const startOf =
         placement === "words"
             ? (sec: number) => timed.findIndex((word) => (word!.startSec + word!.endSec) / 2 >= sec)
@@ -151,7 +164,7 @@ export function segmentLine(input: {
 
     let segments: TurnSegment[] = [];
     for (const [index, run] of runs.entries()) {
-        const found = index === 0 ? 0 : startOf(run.fromSec);
+        const found = index === 0 ? 0 : (run.fromWord ?? startOf(run.fromSec));
         const heard = found < 0 ? spans.length : found;
         // A later turn that starts at or before the previous cut, or after the last word, has no words of its own.
         const ownWords = (at: number) => at < spans.length && (segments.length === 0 || at > segments.at(-1)!.fromWord);
@@ -159,7 +172,8 @@ export function segmentLine(input: {
             continue;
         }
 
-        const fromWord = index > 0 && input.punctuated ? sentenceStart(spans, heard, rule.sentenceWords) : heard;
+        const fromWord =
+            index > 0 && input.punctuated && !placed ? sentenceStart(spans, heard, rule.sentenceWords) : heard;
         if (fromWord < 0) {
             return { refused: "no-sentence-end" };
         }
@@ -186,7 +200,7 @@ export function segmentLine(input: {
         segments,
         placement,
         score: Math.min(...segments.map((segment) => segment.score)),
-        band: placement === "words" && !bands.has("check") ? "sure" : "check",
+        band: placement !== "share" && !bands.has("check") ? "sure" : "check",
     };
 }
 

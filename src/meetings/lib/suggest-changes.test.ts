@@ -12,9 +12,11 @@ import { MutedCallLines } from "./call-mutes";
 import { taughtSpellings } from "./dictionary-suggest";
 import { labeledItems } from "./engine/evidence/label-proposals";
 import { LegacyAgreement } from "./engine/evidence/SpeakerAgreement";
+import { channelCutLabels, type HeardPart, undoneCuts } from "./engine/identity/ChannelCuts";
 import { addQualityQuestions } from "./listen-quality";
 import { groupSpeakerQuestions, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
+import type { LineLabel } from "./speaker-labels/types";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
 import { ordinary } from "./testing/scenarios";
@@ -477,6 +479,122 @@ test("a line cut at its voice turns is proposed only where an open question asks
         item.evidence = { ...item.evidence, retired: VOICE_TURNS_RETIREMENT };
     }
     expect(cutLines(retired)).toEqual(cutLines(record));
+});
+
+test("a line that a room speaker and a call speaker share is cut in two guesses, in place of its one name", () => {
+    const now = "2026-11-01T09:00:00Z";
+    const [alice, bob, carol] = ["Alice Example", "Bob Example", "Carol Example"];
+    const at = [0, 10, 20, 30, 40];
+    const range = (id: string, line: number, more: object) => ({
+        id,
+        kind: "speaker-range",
+        label: "Speaker 1",
+        fromSec: at[line],
+        toSec: at[line],
+        suggestedAt: now,
+        ...more,
+    });
+    const record = meetingRecordSchema.parse({
+        id: "channels",
+        title: "Planning",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [{ name: alice, self: true }, { name: bob }, { name: carol }],
+        seats: { room: [alice], remote: [{ name: bob }, { name: carol }] },
+        items: [
+            range("i1", 1, { status: "confirmed", speaker: bob, rules: ["user"], evidence: { transcriptLine: 1 } }),
+            range("i2", 2, {
+                status: "rejected",
+                speaker: `${bob} + ${alice}`,
+                rules: ["R17"],
+                decidedAt: now,
+                evidence: { transcriptLine: 2, voiceTurns: { placement: "channels", scores: [0.9, 0.95] } },
+            }),
+        ],
+    });
+    const text = "We ship on Friday. Fine, I test it then.";
+    const meeting: SourceMeeting = {
+        title: "Planning",
+        sourceMeetingId: "channels",
+        start: now,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: at.map((startSec) => ({ speaker: "Speaker 1", startSec, text })),
+    };
+    const parts = (index: number, group: string, share = 1): HeardPart[] => [
+        { side: "call", fromSec: at[index]!, toSec: at[index]! + 4, fromWord: 0, main: { group, share, seconds: 3 } },
+        { side: "mic", fromSec: at[index]! + 4, toSec: at[index]! + 8, fromWord: 4 },
+    ];
+    // The seat names each of these lines after the owner alone, with an applied name.
+    const labels = at.map((_, index) => ({
+        index,
+        labeler: "seat" as const,
+        seat: "mic" as const,
+        reason: "seat-of-one" as const,
+        person: alice,
+        score: 0.95,
+    }));
+    const cut = channelCutLabels({
+        labels,
+        cuts: new Map(
+            [0, 1, 2, 3, 4].map((index) => [index, parts(index, index === 3 ? "s9" : "s1", index === 4 ? 0.5 : 1)])
+        ),
+        seats: record.seats,
+        nameOf: (group) => (group === "s1" ? { person: bob, confidence: 0.9, band: "check" } : undefined),
+        undone: undoneCuts(record.items),
+        textOf: (index) => meeting.transcript[index]!.text,
+    });
+    // Line 2's cut was taken back by a person. Nobody names the voice of line 3, and line 4 has no clear voice.
+    expect(cut.refused).toEqual({ undone: [2], "unnamed-group": [3, 4] });
+    expect(cut.labels.filter((label) => !label.turns)).toEqual([labels[2]!, labels[3]!, labels[4]!]);
+
+    const items = labeledItems({ agreement: new LegacyAgreement(), record, meeting, found: [], labels: cut.labels });
+    expect(items.filter((item) => item.evidence?.transcriptLine === 1)).toEqual([]);
+    expect(items.find((item) => item.evidence?.transcriptLine === 0)).toMatchObject({
+        speaker: `${bob} + ${alice}`,
+        segments: [
+            { fromWord: 0, speaker: bob },
+            { fromWord: 4, speaker: alice },
+        ],
+        confidence: 0.9,
+        evidence: { reviewOnly: true, voiceTurns: { placement: "channels", scores: [0.9, 0.95] } },
+    });
+
+    // A cut takes the place of a name an earlier run saved. A run without the cut brings that name back, and the
+    // next cut comes back too, each under its own id.
+    const run = (current: MeetingRecord, given: LineLabel[]) => {
+        const next = structuredClone(current);
+        applySuggestionChanges(
+            next,
+            planSuggestions({
+                record: next,
+                meeting,
+                labels: given,
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                rules: ["speakers"],
+                now,
+            })
+        );
+        return next;
+    };
+    const onLine = (current: MeetingRecord, line: number) =>
+        current.items.flatMap((item) =>
+            item.kind === "speaker-range" && item.evidence?.transcriptLine === line && item.status === "suggested"
+                ? [`${item.id} ${item.speaker}`]
+                : []
+        );
+    const whole = run(record, labels);
+    const [single] = onLine(whole, 0);
+    expect(single).toEndWith(` ${alice}`);
+    const cutRun = run(whole, cut.labels);
+    const [both] = onLine(cutRun, 0);
+    expect(onLine(cutRun, 0)).toEqual([expect.stringMatching(/ Bob Example \+ Alice Example$/)]);
+    const again = run(cutRun, labels);
+    expect(onLine(again, 0)).toEqual([single!]);
+    expect(onLine(run(again, cut.labels), 0)).toEqual([both!]);
 });
 
 describe("callers read line eligibility when it is given", () => {

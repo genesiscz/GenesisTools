@@ -5802,6 +5802,27 @@
               ]
             },
             {
+              "key": "words.cutLines",
+              "title": "Lines of two people",
+              "description": "A line that a person in the room and a person on the call share. Unset, only the automatic mode cuts it.",
+              "fallback": "on",
+              "value": "on",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "on",
+                  "title": "Cut the line",
+                  "description": "Each part shows its own guess. Reject the cut, and the next run gives the line one name."
+                },
+                {
+                  "id": "off",
+                  "title": "Keep one name",
+                  "description": "The whole line keeps one name, also when two people share it."
+                }
+              ]
+            },
+            {
               "key": "models.access",
               "title": "Accounts a model may use",
               "description": "Which of your AI accounts meetings may spend.",
@@ -5939,6 +5960,27 @@
                   "id": "model",
                   "title": "Rules, then a model",
                   "description": "The rules run first, and a model reads the transcript only for the voices they leave open."
+                }
+              ]
+            },
+            {
+              "key": "words.cutLines",
+              "title": "Lines of two people",
+              "description": "A line that a person in the room and a person on the call share. Unset, only the automatic mode cuts it.",
+              "fallback": "on",
+              "value": "on",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "on",
+                  "title": "Cut the line",
+                  "description": "Each part shows its own guess. Reject the cut, and the next run gives the line one name."
+                },
+                {
+                  "id": "off",
+                  "title": "Keep one name",
+                  "description": "The whole line keeps one name, also when two people share it."
                 }
               ]
             },
@@ -6082,6 +6124,27 @@
                   "id": "model",
                   "title": "Rules, then a model",
                   "description": "The rules run first, and a model reads the transcript only for the voices they leave open."
+                }
+              ]
+            },
+            {
+              "key": "words.cutLines",
+              "title": "Lines of two people",
+              "description": "A line that a person in the room and a person on the call share. Unset, only the automatic mode cuts it.",
+              "fallback": "on",
+              "value": "on",
+              "from": "default",
+              "saved": {},
+              "choices": [
+                {
+                  "id": "on",
+                  "title": "Cut the line",
+                  "description": "Each part shows its own guess. Reject the cut, and the next run gives the line one name."
+                },
+                {
+                  "id": "off",
+                  "title": "Keep one name",
+                  "description": "The whole line keeps one name, also when two people share it."
                 }
               ]
             },

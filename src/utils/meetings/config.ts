@@ -78,6 +78,9 @@ export const meetingsModeSchema = z.enum(MEETINGS_MODES);
 /** Which witness names voices from the words that were said: none, local rules, or the rules and then a model. */
 export const WORDS_WITNESSES = ["off", "rules", "model"] as const;
 export type WordsWitnessName = (typeof WORDS_WITNESSES)[number];
+/** Whether a line that a room speaker and a call speaker share is shown cut in two. */
+export const CUT_LINES = ["on", "off"] as const;
+export type CutLines = (typeof CUT_LINES)[number];
 /** Where a model call of meetings runs: in this process on the owner's accounts, or on a server. */
 export const MODEL_RUNS = ["here", "server"] as const;
 export type ModelRuns = (typeof MODEL_RUNS)[number];
@@ -90,8 +93,8 @@ export type ModelLog = (typeof MODEL_LOGS)[number];
  * and what an unknown one means. An enum here would refuse the whole config over a value a newer build wrote.
  */
 const savedChoice = z.string().trim().min(1).optional();
-/** `global.words` and `projects.<name>.words`: which witness runs. */
-const wordsSchema = z.object({ witness: savedChoice });
+/** `global.words` and `projects.<name>.words`: which witness runs, and whether the recorder's words cut a line. */
+const wordsSchema = z.object({ witness: savedChoice, cutLines: savedChoice });
 /** `global.models` and `projects.<name>.models`: what any model call of meetings needs. A project overrides each key alone. */
 const modelsSchema = z.object({
     access: savedChoice,

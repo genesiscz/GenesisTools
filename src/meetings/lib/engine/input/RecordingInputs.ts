@@ -5,6 +5,8 @@ import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/r
 import { AudioDecodeStalledError, toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
+import { type ChannelCut, channelCut } from "@genesiscz/utils/meetings/channel-cut";
+import type { AcousticShare } from "@genesiscz/utils/meetings/echo";
 import {
     type ChannelCalibration,
     type ChannelLayout,
@@ -33,7 +35,8 @@ import type { SuggestInputs } from "../../suggest";
 import { detectLimitMs } from "../diarization/Diarizer";
 import { KeptDetections } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
-import { type LentVoice, lendsItsName } from "../identity/MainVoice";
+import type { HeardPart } from "../identity/ChannelCuts";
+import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
 import { earNamedVoices } from "../learning/heard-voice";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
@@ -128,6 +131,8 @@ export function notCompared(reason: string): string {
 type Request = {
     measurements?: readonly PieceClockInput[];
     capture?: import("../diarization/RecordingCapture").RecordingCapture;
+    /** Cut a line that a room speaker and a call speaker share (`words.cutLines`). */
+    cutLines?: boolean;
     opened: OpenedMeeting;
     inputs: SuggestInputs;
     engine: MeetingEngine;
@@ -212,6 +217,8 @@ export class RecordingInputs {
     readonly groupVoices = new Map<string, GroupVoiceRow>();
     /** The grouping's turns inside each line heard as several voices, by line index. */
     private readonly lineTurns = new Map<number, HeardTurn[]>();
+    /** The lines that a room speaker and a call speaker share, with the main voice of each part on its own channel. */
+    private readonly cuts = new Map<number, { cut: ChannelCut; mains: Array<MainVoice | undefined> }>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
     readonly report: RecordingReport;
 
@@ -247,6 +254,34 @@ export class RecordingInputs {
     private lose(sound: UnheardSound) {
         this.report.unheard.push(sound);
         this.report.unavailable.push(sound.side ? `${sound.side} detector returned ${sound.reason}` : sound.reason);
+    }
+
+    private cutLines(micShare: NonNullable<AcousticShare["raw"]>): void {
+        const { evidence, measuredLines } = this.request.inputs;
+        for (const { index, text, startSec: fromSec, endSec: toSec } of measuredLines ?? []) {
+            const cut = channelCut({ text, fromSec, toSec }, evidence?.segments ?? [], micShare);
+            if (cut) {
+                this.cuts.set(index, { cut, mains: [] });
+            }
+        }
+    }
+
+    /** Each line cut between the channels, in parts. */
+    channelCuts(): ReadonlyMap<number, readonly HeardPart[]> {
+        const lines = new Map(this.request.inputs.measuredLines?.map((line) => [line.index, line]));
+        return new Map(
+            [...this.cuts].map(([index, { cut, mains }]) => {
+                const { startSec, endSec } = lines.get(index)!;
+                const [first, second] = cut.sides;
+                return [
+                    index,
+                    [
+                        { side: first, fromSec: startSec, toSec: cut.atSec, fromWord: 0, main: mains[0] },
+                        { side: second, fromSec: cut.atSec, toSec: endSec, fromWord: cut.fromWord, main: mains[1] },
+                    ],
+                ];
+            })
+        );
     }
 
     /** The channel to listen on for a line that `channelFor` leaves mixed. */
@@ -286,7 +321,11 @@ export class RecordingInputs {
             this.lose({ reason: "missing local speech models" });
             return;
         }
-        const calibration = (await opened.energy()).calibration;
+        const { calibration, share } = await opened.energy();
+        if (this.request.cutLines && share?.raw) {
+            this.cutLines(share.raw);
+        }
+
         const layout = calibration?.layout ?? inputs.record.evidence?.channels?.layout;
         const verified = layout !== undefined && layout !== "unknown";
         this.report.layout = layout;
@@ -403,6 +442,7 @@ export class RecordingInputs {
                 this.alternatives.clear();
                 this.groupVoices.clear();
                 this.lineTurns.clear();
+                this.cuts.clear();
                 this.report.hearings = [];
                 this.report.energyHearings = [];
                 this.report.tracks = [];
@@ -534,6 +574,19 @@ export class RecordingInputs {
             if (hearing) {
                 const { window: _window, wholeVoice: _whole, ...heard } = hearing;
                 this.report.energyHearings.push({ ...heard, channel });
+            }
+        }
+
+        for (const [index, parts] of this.channelCuts()) {
+            for (const [at, { side, fromSec, toSec }] of parts.entries()) {
+                if (side === seat && parts[0]!.fromSec >= zeroSec && parts[1]!.toSec <= piece.until) {
+                    // The sound of a part is on its own channel, so the echo of the whole line says nothing about it.
+                    this.cuts.get(index)!.mains[at] = observation.observe(
+                        { index, fromSec, toSec },
+                        engine.sampler,
+                        false
+                    )?.main;
+                }
             }
         }
 

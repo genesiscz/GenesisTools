@@ -3451,6 +3451,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         await expect(meetings.models.set({ key: "models.access", value: "everything" })).rejects.toThrow("everything");
         await meetings.projects.labels({ project: "repl-models", add: ["Kickoff"] });
         await meetings.models.set({ key: "models.log", value: "off", project: "repl-models" });
+        await meetings.models.set({ key: "words.cutLines", value: "off", project: "repl-models" });
         const store = new MeetingStore();
         const record = await store.create(
             { title: "Models", start: "2026-11-02T15:00:00.000Z", createdBy: "new", project: "repl-models" },
@@ -3461,6 +3462,8 @@ describe("live recording settings from the movies and meetings toolsets", () => 
             from: "project",
         });
         expect(settingOf(await meetings.models.settings(), "models.log")?.from).toBe("default");
+        const cutLines = settingOf(await meetings.models.settings({ project: "repl-models" }), "words.cutLines");
+        expect(cutLines).toEqual({ value: "off", from: "project" });
 
         expect(await meetings.models.calls({ meeting: record.id })).toEqual({
             meeting: record.id,
