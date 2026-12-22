@@ -19,7 +19,7 @@ import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
 import { ownRecordingSource } from "./source";
 import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
-import type { OpenSpeechWriter } from "./write-down";
+import { type OpenSpeechWriter, openModelWriter } from "./write-down";
 
 const ROOM_HZ = 330;
 const CALL_HZ = 520;
@@ -350,6 +350,16 @@ describe("an echo that only the words show", () => {
 });
 
 let stores = 0;
+
+test("a speech model that cannot start says why, also when it is gone before it read the clip", async () => {
+    const writer = openModelWriter({ provider: "no-such-provider", model: "none", language: "auto" });
+
+    try {
+        await expect(writer.write(new Float32Array(60 * 16_000))).rejects.toThrow(/no-such-provider/);
+    } finally {
+        writer.close();
+    }
+});
 
 describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
     const START = "2026-11-02T15:00:00.000Z";

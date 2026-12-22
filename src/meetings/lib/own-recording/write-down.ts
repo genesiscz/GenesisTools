@@ -58,10 +58,16 @@ export const openModelWriter: OpenSpeechWriter = ({ provider, model, language, s
 
     return {
         async write(samples) {
-            child.stdin.write(
-                `${Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString("base64")}\n`
-            );
-            await child.stdin.flush();
+            try {
+                child.stdin.write(
+                    `${Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString("base64")}\n`
+                );
+                await child.stdin.flush();
+            } catch (error) {
+                // A model that cannot start is gone before it reads the clip. Its last answer below says why.
+                log.debug({ error }, "the speech model took no sound");
+            }
+
             const timer = setTimeout(() => child.kill("SIGKILL"), limitMs);
 
             try {
