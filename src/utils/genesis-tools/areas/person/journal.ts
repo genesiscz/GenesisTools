@@ -513,6 +513,10 @@ export function createRequestJournal(
         });
     }
 
+    function byPostTime(a: ScanRow, b: ScanRow): number {
+        return a.postedAt.localeCompare(b.postedAt);
+    }
+
     function belongsTo(name: string, id: string): boolean {
         return name === requestFileName(id) || name === `${encodeURIComponent(id)}.jsonl`;
     }
@@ -619,16 +623,18 @@ export function createRequestJournal(
 
             // A whole list returns every view anyway, so its scan keeps the settled views it reads; a page loads
             // only its own rows.
-            const rows = scan({ withSettledViews: limit === undefined }).sort((a, b) =>
-                a.postedAt.localeCompare(b.postedAt)
-            );
+            const rows = scan({ withSettledViews: limit === undefined }).sort(byPostTime);
             const page = limit === undefined ? rows : rows.slice(-limit);
             return page.flatMap((row) => {
                 const view = row.view ?? settledView(row.name);
                 return view ? [view] : [];
             });
         },
-        pending: () => scan().flatMap((row) => (row.view?.outcome.status === "pending" ? [row.view] : [])),
+        // Post order, not folder order: a file system lists a folder in an order of its own.
+        pending: () =>
+            scan()
+                .sort(byPostTime)
+                .flatMap((row) => (row.view?.outcome.status === "pending" ? [row.view] : [])),
         append: (id, event) => writeEvents(id, [event]),
         settle: (id, status, reason = null, detail = {}) =>
             serialized(id, async () => {
