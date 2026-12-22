@@ -27,7 +27,8 @@ export interface GroupName {
     /**
      * Why a guess names `person` without a match against prints of the group's own seat and track: `elimination` is
      * the only attendee without prints, given the only substantial group that no printed person took; `any-seat`
-     * matched only with the person's prints from another seat (the engine path sets it); `answered` comes from lines
+     * matched only with the person's prints from another seat (the engine path sets it); `everybody` matched one of all
+     * saved voices, because nothing says who was there (`LibraryNames`); `answered` comes from lines
      * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
      * its lines (`CallGroupNames`); `channel` is the owner, as the only voice at the owner's microphone that nobody
      * else has (`SharedMicrophone`). Absent: that match.
@@ -35,7 +36,7 @@ export interface GroupName {
     readonly basis?: GroupBasis;
 }
 
-export const GROUP_BASES = ["elimination", "any-seat", "answered", "call", "channel"] as const;
+export const GROUP_BASES = ["elimination", "any-seat", "answered", "call", "channel", "everybody"] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */

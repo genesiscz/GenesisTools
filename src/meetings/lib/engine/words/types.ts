@@ -23,6 +23,8 @@ export interface WordsInput {
     readonly language: string;
     /** Everybody who may be in the meeting. The order means nothing. */
     readonly people: readonly WordsPerson[];
+    /** The list holds only the people somebody recognised, so any voice can belong to a person who is not on it. */
+    readonly open?: boolean;
     readonly lines: readonly WordsLine[];
     /**
      * Whose the voices at the microphone are, when no seat says who sits there: the owner's, another person's, or not

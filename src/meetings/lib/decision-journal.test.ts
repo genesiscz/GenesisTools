@@ -522,6 +522,12 @@ describe("speaker answers and their project voice prints", () => {
             expect(view({ ...next, start: "2026-11-08T17:00:00Z" })?.guess?.eligible).toBe(1);
             expect(view({ ...next, id: fx.meeting.id })?.guess).toBeUndefined();
             expect(view({ ...next, voiceRootMeeting: fx.meeting.id })?.guess).toBeUndefined();
+            // A recording without a project and without people reads everybody, for guesses alone, never itself.
+            const everybody = (record: MeetingRecord) => RecordingProfiles.everybody(fx.store, record, "verified");
+            const unknown = { ...next, project: undefined, participants: [], seats: undefined };
+            expect(everybody(unknown)?.eligible).toBe(1);
+            expect(everybody(next)?.eligible).toBe(1);
+            expect(everybody({ ...unknown, id: fx.meeting.id })).toBeUndefined();
             const { captureSuggestionRevision } = await import("./engine/input/snapshot");
             const guard = captureSuggestionRevision({ store: fx.store, record: next, profileHistory: true });
             const other = captureSuggestionRevision({

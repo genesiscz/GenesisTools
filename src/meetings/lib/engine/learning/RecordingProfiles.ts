@@ -170,7 +170,29 @@ export class RecordingProfiles {
             },
         };
     }
+
+    /**
+     * The guess tier with everybody in the library as a candidate, for a recording whose people nobody listed. The same
+     * checks run, and the strict tier of this read is dropped: a sample found this way can never apply a name.
+     */
+    static everybody(
+        store: MeetingStore,
+        record: MeetingRecord,
+        policy: LearningSupport["policy"],
+        guessFrom: VoiceGuessSource = "answers"
+    ) {
+        const names = new Set(readVoiceLibrary().library.samples.map((sample) => sample.owner.name));
+        const listed: MeetingRecord = {
+            ...record,
+            project: NO_PROJECT,
+            participants: [...record.participants, ...[...names].map((name) => ({ name, from: [] }))],
+        };
+        return this.read(store, listed, policy, guessFrom)?.guess;
+    }
 }
+
+/** No project has this name, so every sample is one of another project and none reaches the strict tier. */
+const NO_PROJECT = "no-project";
 
 /** Why the library offers a sample no proof for this meeting. The date and the project are checked last, so a
  * sample refused only for them says so. */

@@ -722,6 +722,15 @@ async function readSuggestInputs(
                     measured: inputs.measuredLines ?? [],
                     calls: inputs.localSpeech ?? [],
                     selfName: evidence?.selfName,
+                    library: () =>
+                        options.learning
+                            ? undefined
+                            : RecordingProfiles.everybody(
+                                  store,
+                                  record,
+                                  options.engine!.mode.parts.learn,
+                                  voiceGuessSource(config)
+                              )?.voiceLibrary(),
                     signal: options.signal,
                 })
             );

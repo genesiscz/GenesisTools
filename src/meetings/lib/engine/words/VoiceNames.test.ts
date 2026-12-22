@@ -5,8 +5,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { OpenedMeeting } from "../../opened-meeting";
 import { saveSourceCopy } from "../../source-copy";
 import { sourceRefOf } from "../../sources";
 import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
@@ -20,6 +22,7 @@ import { MeetingEngine } from "../MeetingEngine";
 import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
 import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
 import { voiceFindingOf } from "./finding";
+import { nameMeetingVoices } from "./MeetingVoices";
 import { wordProfiles } from "./ProfileCache";
 import { possiblePeople, speechOutputNames } from "./people";
 import { PROFILE_MIN_LINES, profileFeatures, wordProfile } from "./profile";
@@ -137,8 +140,9 @@ describe("possiblePeople", () => {
             items: [],
             ...rest,
         });
-    const list = (from: ReturnType<typeof record>, project: string[] = []) =>
+    const list = (from: ReturnType<typeof record>, project: string[] = [], voices: string[] = []) =>
         possiblePeople({
+            voices,
             record: from,
             participants: [],
             project: project.map((name) => ({ name })),
@@ -166,6 +170,16 @@ describe("possiblePeople", () => {
         });
         expect(list(record(calendar)).from).toBe("calendar");
         expect(list(record())).toEqual({ from: "nobody", people: [{ name: OWNER, self: true }] });
+        // The people the sound recognised come last, and the owner's own voice alone is no list.
+        expect(list(record(calendar), [], [ALICE]).from).toBe("calendar");
+        expect(list(record(), [], [ALICE, OWNER])).toEqual({
+            from: "voices",
+            people: [
+                { name: ALICE, self: false },
+                { name: OWNER, self: true },
+            ],
+        });
+        expect(list(record(), [], [OWNER]).from).toBe("nobody");
     });
 
     test("this Mac's own voice is nobody, and alone it does not hide the next source", () => {
@@ -389,6 +403,21 @@ describe("at a microphone without seats", () => {
         expect(states((await at(calls, microphone)).names).R2).toEqual(["words-only", TOMAS]);
     });
 
+    test("a verb form names nobody when the list holds only the people the sound recognised", async () => {
+        const rows = [
+            ["C1", "Já jsem to včera dodělal."],
+            ["C2", "Já jsem to včera psala a potom jsem volala."],
+        ] as const;
+        const people = PEOPLE.filter((person) => !person.self);
+        const c2 = async (from: NameVoicesInput["people"]["from"]) => {
+            const heard = [sound("C1", TOMAS, { basis: "everybody" })];
+            const { names } = await name({ ...talk(rows), sound: heard, people: { from, people }, profiled: people });
+            return states(names).C2;
+        };
+        expect(await c2("attendance")).toEqual(["words-only", ALICE]);
+        expect(await c2("voices")).toEqual(["neither", undefined]);
+    });
+
     test("a model that gives the owner's name to another voice is not heard", async () => {
         const { names } = await name({
             ...talk([["R2", "Dobře."]]),
@@ -398,6 +427,105 @@ describe("at a microphone without seats", () => {
             model: () => ({ id: "model", name: async () => ({ names: [says("R2", OWNER, "model", 0.9)] }) }),
         });
         expect(states(names)).toEqual({ R2: ["neither", undefined] });
+    });
+});
+
+describe("saved voices without a project", () => {
+    const track = { seat: "call" as const, track: "system" as const, sourceSha: "a".repeat(64), fromSec: 0, toSec: 5 };
+    const sample = (person: string, at: number, embedding: number[]) => ({
+        ...track,
+        id: `vs_${at}` as const,
+        owner: { name: person },
+        project: "shop",
+        origin: "answer" as const,
+        acquiredBy: "live" as const,
+        meeting: "earlier",
+        embedding,
+        confirmedAt: START,
+        source: { rootMeeting: "earlier", lineKey: `${at}`, recordingKey: "earlier" },
+    });
+    const library: VoiceLibrarySnapshot = {
+        library: {
+            version: 2,
+            revision: 1,
+            model: "m",
+            samples: [sample(OWNER, 0, [1, 0, 0]), sample(ALICE, 1, [0, 1, 0])],
+            rejected: [],
+            imports: [],
+            receipts: [],
+        },
+        conflicts: [],
+        merges: [],
+        knownOwners: [],
+    };
+    const { transcript, groups } = talk([
+        ["R1", "Dobře."],
+        ["R2", "Uvidíme."],
+        ["C1", "Možná."],
+        ["C2", "Tak jo."],
+    ]);
+    const vectors: Record<string, number[]> = { R1: [1, 0, 0], R2: [1, 0.1, 0], C1: [0, 1, 0], C2: [0, 0, 1] };
+    const voices = new Map(
+        [...groups.voices].map(([id, voice]) => [id, { ...voice, vector: vectors[id]!, seconds: ASK_MIN_SECONDS }])
+    );
+    const heard = async (record: Record<string, unknown> = {}) => {
+        const { names } = await nameMeetingVoices({
+            witness: "rules",
+            opened: OpenedMeeting.of(
+                new MeetingStore(new Storage(`meetings-saved-voices-${process.pid}`)),
+                meetingRecordSchema.parse({
+                    id: "planning",
+                    title: "Planning",
+                    start: START,
+                    createdAt: START,
+                    createdBy: "new",
+                    items: [],
+                    ...record,
+                })
+            ),
+            meeting: {
+                title: "Planning",
+                sourceMeetingId: "planning",
+                start: START,
+                participants: [],
+                speakers: [],
+                folders: [],
+                transcript,
+            },
+            config: meetingsConfigSchema.parse({
+                projects: { shop: { match: { people: [{ name: TOMAS, pairedBy: [{ kind: "manual", at: START }] }] } } },
+            }),
+            groups: { ...groups, voices },
+            sound: [],
+            microphone: new Map([
+                ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
+                ["R2", { voice: "other" }],
+            ]),
+            measured: [],
+            calls: [],
+            selfName: OWNER,
+            library: () => library,
+        });
+        const people: Record<string, string | undefined> = Object.fromEntries(
+            [...names.voices].map(([id, { name: one }]) => [id, one.person])
+        );
+        return { names, people };
+    };
+
+    test("the known person is a guess, the stranger a number, and nobody but the owner's voice is the owner", async () => {
+        const { names, people } = await heard();
+        expect(people).toEqual({ R1: OWNER, R2: undefined, C1: ALICE, C2: undefined });
+        expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
+        // The people paired with a project do not hide a voice of somebody else.
+        expect((await heard({ project: "shop" })).people.C1).toBe(ALICE);
+    });
+
+    test("somebody seen in the meeting closes the list, and a project with such a list is left to the voice pass", async () => {
+        const matched = async (record: Record<string, unknown>) =>
+            (await heard(record)).names.voices.get("C1")!.finding.sound?.person;
+        expect(await matched({ participants: [{ name: TOMAS }] })).toBeUndefined();
+        expect(await matched({ participants: [{ name: ALICE }] })).toBe(ALICE);
+        expect(await matched({ project: "shop", participants: [{ name: ALICE }] })).toBeUndefined();
     });
 });
 

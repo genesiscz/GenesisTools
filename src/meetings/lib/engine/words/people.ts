@@ -57,8 +57,9 @@ export function speechOutputNames(options: {
 
 /**
  * Everybody who may speak in a meeting: its seats, else who attended or was named in it, else the people of its
- * project, else its calendar entry. The first source that names somebody besides the owner gives the list, so a long
- * list of a project never competes with the people who were there. The owner is always on it.
+ * project, else its calendar entry, else the people whose saved voice the recording holds. The first source that names
+ * somebody besides the owner gives the list, so a long list of a project never competes with the people who were there.
+ * The owner is always on it.
  */
 export function possiblePeople(options: {
     record: MeetingRecord;
@@ -66,6 +67,8 @@ export function possiblePeople(options: {
     selfName?: string;
     /** The people paired with the meeting's project. */
     project: ReadonlyArray<{ readonly name: string }>;
+    /** The people the sound found among all saved voices. The list then says who was heard, not who else was there. */
+    voices?: readonly string[];
     /** Not a person: a room device, a control of the call, this Mac's own voice. */
     excluded: (name: string) => boolean;
     /** The one name a person stands under in this meeting. */
@@ -89,6 +92,7 @@ export function possiblePeople(options: {
         ],
         ["project", options.project.map((person) => person.name)],
         ["calendar", [...(calendar?.people ?? []).map((person) => person.name), ...(calendar?.attendees ?? [])]],
+        ["voices", options.voices ?? []],
     ];
     for (const [from, names] of sources) {
         const list: string[] = [];

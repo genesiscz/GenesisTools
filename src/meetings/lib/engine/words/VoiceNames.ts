@@ -80,6 +80,7 @@ export async function nameVoices(
     const words: WordsInput = {
         language: input.language,
         people: input.profiled,
+        open: people.from === "voices",
         lines: input.transcript.map(({ text }, line) => {
             const voice = groups.lines.get(line);
             const side = (voice === undefined ? undefined : groups.voices.get(voice)?.seat) ?? "call";

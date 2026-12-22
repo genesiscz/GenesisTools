@@ -110,11 +110,12 @@ function ownerSeat(
 
 /**
  * Another voice at a microphone that no seat describes can belong to somebody who is not on the list: the list says who
- * joined the call, not who sat in the room. A verb form or a way of talking then only rules a person out.
+ * joined the call, not who sat in the room. So can every voice when the list holds only the people who were recognised. A
+ * verb form or a way of talking then only rules a person out.
  */
-function listIsOpen(voice: string, { microphone }: WordsInput): boolean {
+function listIsOpen(voice: string, { microphone, open }: WordsInput): boolean {
     const heard = microphone?.get(voice);
-    return heard === "other" || heard === "unknown";
+    return open === true || heard === "other" || heard === "unknown";
 }
 
 /** What the lines of one voice say for or against each person, without the other voices. */

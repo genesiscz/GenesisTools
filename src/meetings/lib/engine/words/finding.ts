@@ -5,7 +5,7 @@ import { AGREEMENTS, type JoinedName, soundName } from "./agreement";
 import type { WordsName } from "./types";
 
 /** Where the list of possible people came from, the surest first. */
-export const PEOPLE_SOURCES = ["seats", "attendance", "project", "calendar", "nobody"] as const;
+export const PEOPLE_SOURCES = ["seats", "attendance", "project", "calendar", "voices", "nobody"] as const;
 export type PeopleSource = (typeof PEOPLE_SOURCES)[number];
 
 /** The lines a finding quotes for one rule. */
@@ -37,7 +37,8 @@ export function voiceFindingOf(evidence: Record<string, unknown> | undefined): V
 
 /** The list of people reaches past the seats and the attendance, so a line's own choices cannot hold the name. */
 export function namedPastSeats(finding: Pick<VoiceFinding, "people"> | undefined): boolean {
-    return finding?.people === "project" || finding?.people === "calendar";
+    const { people } = finding ?? {};
+    return people === "project" || people === "calendar" || people === "voices";
 }
 
 export function voiceFinding(options: {
