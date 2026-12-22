@@ -400,8 +400,8 @@ struct MeetingProjectPicker: View {
         .accessibilityLabel("Project: \(current ?? "none")")
     }
 
-    /// The menu at the click: the proposed projects with their points and the first one's reasons, the other known
-    /// projects, then "No project".
+    /// The menu at the click: the proposed projects with their points, each with its strongest reasons under it, the
+    /// other known projects, then "No project".
     static func items(current: String?, proposed: [AssignProposals.Project], likely: String? = nil, reading: Bool, known: [String],
                       select: @escaping (String?) -> Void) -> [MenuButtonItem] {
         var items: [MenuButtonItem] = []
@@ -411,11 +411,11 @@ struct MeetingProjectPicker: View {
         }
         if !proposed.isEmpty {
             items.append(.note(current == nil ? likely.map { "This looks like \($0)" } ?? "Proposed" : "Proposed"))
-            for (index, proposal) in proposed.enumerated() {
+            for proposal in proposed {
                 items.append(.action("\(proposal.project)  (\(Int(proposal.score.rounded())) points)", checked: proposal.project == current) {
                     select(proposal.project)
                 })
-                if index == 0 { items += (proposal.because ?? []).prefix(3).map { .note("     \(Self.short($0))") } }
+                items += (proposal.because ?? []).prefix(3).map { .note("     \(Self.short($0))") }
             }
             items.append(.divider)
         }

@@ -31,14 +31,25 @@ final class MeetingsUXTests: XCTestCase {
         }
         XCTAssertEqual(titles, ["Beta Project  (7 points)", "Alpha Project", "No project ✓"], "a proposed project is listed once, with its points")
         XCTAssertEqual(picked, ["Beta Project", "Alpha Project", nil], "each pick writes its project, and No project clears it")
-        let sent = #"{"proposals":{"projects":[{"project":"Beta Project","score":60,"because":["in wisprflow folder \"Beta\""]},{"project":"Alpha Project","score":8}],"likely":"Beta Project","labels":[]}}"#
-        let read = try JSONDecoder().decode(AssignProposals.self, from: Data(sent.utf8)).proposals
-        func notes(current: String?) -> [String] {
-            MeetingProjectPicker.items(current: current, proposed: read.projects, likely: read.likely, reading: false, known: [], select: { _ in })
-                .compactMap { if case .note(let text) = $0 { text.trimmingCharacters(in: .whitespaces) } else { nil } }
+        let sent = #"{"proposals":{"projects":[{"project":"Beta Project","score":60,"because":["in wisprflow folder \"Beta\""]},{"project":"Alpha Project","score":8,"because":["title words \"budget\" as in 2 earlier meeting(s)"]}],"likely":"Beta Project","labels":[]}}"#
+        func lines(_ json: String, current: String?) throws -> [String] {
+            let read = try JSONDecoder().decode(AssignProposals.self, from: Data(json.utf8)).proposals
+            return MeetingProjectPicker.items(current: current, proposed: read.projects, likely: read.likely, reading: false, known: [], select: { _ in })
+                .compactMap {
+                    switch $0 {
+                    case .note(let text): text.trimmingCharacters(in: .whitespaces)
+                    case .action(let title, _, _, _, _, _, _): title
+                    default: nil
+                    }
+                }
         }
-        XCTAssertEqual(notes(current: nil), ["This looks like Beta Project", #"in wisprflow folder "Beta""#])
-        XCTAssertEqual(notes(current: "Alpha Project").first, "Proposed", "a meeting with a project gets no guess")
+        XCTAssertEqual(try lines(sent, current: nil),
+                       ["This looks like Beta Project", "Beta Project  (60 points)", #"in wisprflow folder "Beta""#,
+                        "Alpha Project  (8 points)", #"title words "budget" as in 2 earlier meeting(s)"#, "No project"],
+                       "every proposed project has its reasons right under it")
+        XCTAssertEqual(try lines(sent, current: "Alpha Project").first, "Proposed", "a meeting with a project gets no guess")
+        let old = #"{"proposals":{"projects":[{"project":"Alpha Project","score":8}],"labels":[]}}"#
+        XCTAssertEqual(try lines(old, current: nil), ["Proposed", "Alpha Project  (8 points)", "No project"], "an answer without the fields still reads")
         for width in [300.0, 600.0] {
             // Drawn in a window: the menu button holds an AppKit view, which an ImageRenderer picture leaves out.
             let text = try MeetingQuestionPicture.text(ItemsTab(detail: detail, projectPicker: AnyView(picker)).frame(height: 240),
