@@ -421,6 +421,7 @@ async function runWithContexts(
                         options: optionsOf(source, sourceConfig),
                         controlId: controlIds.get(source.id) ?? null,
                         phase,
+                        notProbedSince: startedAt,
                     },
                     contexts.of(source)
                 );
