@@ -313,6 +313,8 @@ export async function exchangeOAuthCode(codeInput: string, _verifier?: string) {
 }
 
 const PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
+/** The usage poll waits for this read, and its daemon task ends after 60 s. */
+const PROFILE_TIMEOUT_MS = 10_000;
 
 export async function fetchOAuthProfile(accessToken: string): Promise<OAuthProfileResponse | undefined> {
     try {
@@ -322,12 +324,17 @@ export async function fetchOAuthProfile(accessToken: string): Promise<OAuthProfi
                 "anthropic-beta": "oauth-2025-04-20",
                 Accept: "application/json",
             },
+            signal: AbortSignal.timeout(PROFILE_TIMEOUT_MS),
         });
+
         if (!res.ok) {
+            logger.debug({ status: res.status }, "[claude] the OAuth profile request was refused");
             return undefined;
         }
+
         return (await res.json()) as OAuthProfileResponse;
-    } catch {
+    } catch (error) {
+        logger.debug({ error }, "[claude] the OAuth profile request failed");
         return undefined;
     }
 }

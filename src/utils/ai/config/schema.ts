@@ -159,6 +159,8 @@ export const accountEntrySchema = z.looseObject({
     subscriptionStatus: z.string().optional(),
     /** When the two fields above were last read (Unix ms). */
     subscriptionCheckedAt: z.number().optional(),
+    /** When a profile read with the long-lived token last failed (Unix ms); the next one waits a day. */
+    longLivedProfileFailedAt: z.number().optional(),
     /**
      * When a live probe CONTRADICTED the stored plan reading: the org still
      * permits OAuth, so it cannot be the dead free org the plan fields describe.

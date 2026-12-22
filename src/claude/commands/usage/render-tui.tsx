@@ -2,11 +2,9 @@ import "@genesiscz/utils/ink/react-production";
 import { alertChannels } from "@app/ai/lib/usage/alert-channels";
 import { SessionsView } from "@app/claude/commands/usage/components/sessions/sessions-view";
 import { anthropicPresenters } from "@app/claude/commands/usage/presenter";
-import { refreshAccountLabels } from "@app/claude/lib/config";
 import { renderFullScreen } from "@genesiscz/utils/ink";
 import { UsageDashboard } from "@genesiscz/utils/ink/usage-dashboard/app";
 import { buildUsageDataSource } from "@genesiscz/utils/ink/usage-dashboard/source";
-import { logger } from "@genesiscz/utils/logger";
 
 export interface RenderUsageTuiOptions {
     accountFilter?: string[];
@@ -22,11 +20,6 @@ export interface RenderUsageTuiOptions {
  * it reads Claude Code's own transcript files rather than anything a provider reports.
  */
 export async function renderUsageTui(opts: RenderUsageTuiOptions = {}): Promise<void> {
-    // Best-effort and deliberately not awaited, exactly as the old poller ran it on mount:
-    // account labels come from the OAuth profile, and without this an account renamed at
-    // Anthropic keeps its stale label in the Overview until something else refreshes it.
-    void refreshAccountLabels().catch((err) => logger.debug({ err }, "[claude-usage] refreshAccountLabels failed"));
-
     const source = await buildUsageDataSource({
         providers: ["anthropic-sub"],
         presenters: { "anthropic-sub": anthropicPresenters },
