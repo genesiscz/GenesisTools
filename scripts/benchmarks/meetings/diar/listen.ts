@@ -8,11 +8,13 @@
  *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>] [--tracks]
  *   bun scripts/benchmarks/meetings/diar/listen.ts page --cache <dir> --people <file.json> --out <data.json>
  *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219] [--me <the owner's name>]
- *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec?, channel?, saved? }` rows, also lines that
- *        already hold a name: a second hearing of lines where the voice and the record disagree; a row with its own
- *        times needs no candidate line, and a meeting without a row is left out. `channel` is `mic` (the default),
- *        `call` or `both`; the last two need a meeting that was prepared with `--tracks`. `saved` is the name that the
- *        store holds for this sound now: the page shows it, and marks an answer that is another name)
+ *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec?, channel?, saved?, savedBefore? }` rows,
+ *        also lines that already hold a name: a second hearing of lines where the voice and the record disagree; a row
+ *        with its own times needs no candidate line, and a meeting without a row is left out. `channel` is `mic` (the
+ *        default), `call` or `both`; the last two need a meeting that was prepared with `--tracks`. `saved` is
+ *        `{ name, note? }`, the name that the store holds for this sound now: the page shows it, and marks an answer that
+ *        is another name. `savedBefore` is the name before the last change of the store, for a page that asks whether
+ *        the change was right; `--saved-label` and `--saved-before-label` name the two)
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
@@ -75,6 +77,8 @@ const args = parseArgs({
         title: { type: "string" },
         about: { type: "string" },
         purpose: { type: "string" },
+        "saved-label": { type: "string" },
+        "saved-before-label": { type: "string" },
     },
 }).values;
 
@@ -101,6 +105,13 @@ interface Prepared {
 
 type Channel = "mic" | "call" | "both";
 
+/** A name as the store shows it: empty when it names nobody, `several` for several people. */
+interface SavedName {
+    name: string;
+    /** How sure the store is, in words for the owner: "a guess of 62 %". */
+    note?: string;
+}
+
 interface OnlyRow {
     meeting: string;
     line: number;
@@ -108,7 +119,8 @@ interface OnlyRow {
     toSec?: number;
     channel?: Channel;
     /** The name that is saved for this sound now; the page shows it and marks an answer that differs. */
-    saved?: string;
+    saved?: SavedName;
+    savedBefore?: SavedName;
 }
 
 interface People {
@@ -384,6 +396,16 @@ function clipTracks(prepared: { id: string; mic: string; call?: string }, channe
     return channel === "call" ? [prepared.call] : [prepared.mic, prepared.call];
 }
 
+/** A saved name that no choice spells the same way would mark every answer as another name. */
+function checkSpelling(options: { row: OnlyRow; choices: People }): void {
+    const known = new Set(["", "several", "someone-else", ...options.choices.room, ...options.choices.call]);
+    for (const saved of [options.row.saved, options.row.savedBefore]) {
+        if (saved && !known.has(saved.name)) {
+            throw new Error(`${options.row.meeting} line ${options.row.line}: no choice is spelled "${saved.name}"`);
+        }
+    }
+}
+
 /** The side a clip lets the owner hear. A clip of both channels has a voice of either one. */
 const SIDE_OF: Record<Channel, "room" | "call" | "unknown"> = { mic: "room", call: "call", both: "unknown" };
 
@@ -438,6 +460,10 @@ async function page(): Promise<void> {
             const lead = line.fromSec - from;
             const seconds = Math.min(prepared.durationSec, line.toSec + CONTEXT_SEC) - from;
             const row = only?.get(`${id}#${line.index}`);
+            if (row) {
+                checkSpelling({ row, choices });
+            }
+
             items.push({
                 line: line.index,
                 from: line.fromSec,
@@ -452,6 +478,7 @@ async function page(): Promise<void> {
                     file: join(clips, `${line.index}.webm`),
                 }),
                 ...(row?.saved ? { saved: row.saved } : {}),
+                ...(row?.savedBefore ? { savedBefore: row.savedBefore } : {}),
             });
         }
         meetings.push({ meeting: id, date: choices.date, room: choices.room, call: choices.call, items });
@@ -467,6 +494,8 @@ async function page(): Promise<void> {
         ...(args.title ? { title: args.title } : {}),
         ...(args.about ? { about: args.about } : {}),
         ...(args.purpose ? { purpose: args.purpose } : {}),
+        ...(args["saved-label"] ? { savedLabel: args["saved-label"] } : {}),
+        ...(args["saved-before-label"] ? { savedBeforeLabel: args["saved-before-label"] } : {}),
         meetings,
     });
 }
