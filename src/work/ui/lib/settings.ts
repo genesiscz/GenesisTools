@@ -567,6 +567,17 @@ export function patchDoc(
     return { ...doc, global: parseSettings({ ...doc.global, ...fields }) };
 }
 
+/**
+ * The patch that makes a project follow the global settings again: each own key is removed, so a later global change
+ * reaches it. With a person's own document the button cannot remove the store's override, so it copies the values.
+ */
+export function followGlobalPatch(
+    own: Partial<WebSettings>,
+    { global, hasMine }: { global: WebSettings; hasMine: boolean }
+): Partial<WebSettings> {
+    return Object.fromEntries(Object.keys(own).map((key) => [key, hasMine ? Reflect.get(global, key) : undefined]));
+}
+
 export interface SettingsStorage {
     read(key: string): string | null;
     write(key: string, value: string): void;

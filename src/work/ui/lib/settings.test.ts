@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
     createWorkSettingsStore,
+    followGlobalPatch,
     type MineSettingsDoc,
     parseMineDoc,
     parseSettings,
     parseSettingsDoc,
+    patchDoc,
     type SettingsStorage,
     settingsFor,
     WEB_SETTINGS_KEY,
@@ -100,6 +102,22 @@ describe("settingsFor: four layers", () => {
         expect(settings.activityTime).toBe("time");
         expect(settings.density).toBe("comfortable");
         expect(settings.look).toBe(WORK_SETTINGS_DEFAULTS.look);
+    });
+});
+
+describe("following the global settings again", () => {
+    test("a project drops its own keys, so a later global change reaches it", () => {
+        const own = STORE_DOC.projects["atlas-web"];
+        const followed = patchDoc(
+            STORE_DOC,
+            followGlobalPatch(own, { global: STORE_DOC.global, hasMine: false }),
+            "project",
+            "atlas-web"
+        );
+        const later = patchDoc(followed, { density: "compact", treeOpenLevels: 2 }, "global");
+
+        expect(followed.projects["atlas-web"]).toBeUndefined();
+        expect(settingsFor(later, "atlas-web").treeOpenLevels).toBe(2);
     });
 });
 
