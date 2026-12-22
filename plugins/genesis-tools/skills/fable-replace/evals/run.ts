@@ -21,8 +21,15 @@ const flag = (name: string, fallback: string): string => {
 };
 const root = flag("root", join(tmpdir(), "fable-replace-evals"));
 const model = flag("model", "claude-sonnet-5-6");
-const arms = ["plain", "tool"].filter((arm) => ["", arm].includes(flag("arm", "")));
+const ARMS = ["plain", "tool"];
+const arms = ARMS.filter((arm) => ["", arm].includes(flag("arm", "")));
 const tasks = TASKS.filter((task) => ["", task.id].includes(flag("task", "")));
+if (arms.length === 0 || tasks.length === 0) {
+    const ids = TASKS.map((task) => task.id).join(", ");
+    console.error(`--arm takes ${ARMS.join(" or ")}, --task takes one of ${ids}. Nothing was run.`);
+    process.exit(2);
+}
+
 const out = flag("out", join(root, "result.json"));
 
 const RULE =

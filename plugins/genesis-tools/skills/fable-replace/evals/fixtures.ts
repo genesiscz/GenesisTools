@@ -14,8 +14,21 @@ export interface EvalTask {
 type Files = Record<string, string>;
 
 const git = (dir: string, ...args: string[]): number =>
-    spawnSync("git", ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", ...args], { cwd: dir }).status ??
-    1;
+    spawnSync("git", ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", ...args], {
+        cwd: dir,
+        env: ownRepository(),
+    }).status ?? 1;
+
+const gitOutput = (dir: string, ...args: string[]): string =>
+    spawnSync("git", args, { cwd: dir, encoding: "utf8", env: ownRepository() }).stdout;
+
+/** The environment without the variables that would point git at an outer repository (a run inside a hook). */
+const ownRepository = (): NodeJS.ProcessEnv =>
+    Object.fromEntries(
+        Object.entries(process.env).filter(
+            ([key]) => !["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"].includes(key)
+        )
+    );
 
 const put = (dir: string, files: Files): void => {
     for (const [file, content] of Object.entries(files)) {
@@ -29,6 +42,25 @@ const commit = (dir: string, files: Files, title: string): void => {
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", title);
 };
+
+/** What the program printed; null when it did not end with exit 0. */
+const output = (dir: string, args: string[]): string | null => {
+    const run = spawnSync("bun", args, { cwd: dir, encoding: "utf8" });
+    return run.status === 0 ? run.stdout : null;
+};
+
+/** The output of the untouched program, kept for the judge. A program that fails at setup proves nothing later. */
+const recordOutput = (dir: string): void => {
+    const printed = output(dir, ["src/check.ts"]);
+    if (printed === null) {
+        throw new Error(`src/check.ts of the new repository does not run: ${dir}`);
+    }
+
+    writeFileSync(join(dir, ".git", "eval-hash"), printed);
+};
+
+const outputChanged = (dir: string): boolean =>
+    output(dir, ["src/check.ts"]) !== readFileSync(join(dir, ".git", "eval-hash"), "utf8");
 
 export const read = (dir: string, file: string): string => {
     const path = join(dir, file);
@@ -136,7 +168,7 @@ const renameTask: EvalTask = {
             "",
         ].join("\n");
         start(dir, files);
-        writeFileSync(join(dir, ".git", "eval-hash"), spawnSync("bun", ["src/check.ts"], { cwd: dir }).stdout);
+        recordOutput(dir);
     },
     faults(dir) {
         const code = SCREENS.map((name) => read(dir, `src/screens/${name}.ts`)).join("\n");
@@ -144,15 +176,18 @@ const renameTask: EvalTask = {
             ...(read(dir, "src/money/format.ts").includes("function formatMoney(")
                 ? []
                 : ["formatMoney is not declared"]),
+            // Only a call shows the signature: the old two parameters type-check and print the same text.
+            ...(output(dir, [
+                "-e",
+                'import { formatMoney } from "./src/money/format"; console.log(formatMoney({ amount: 1234, currency: "EUR" }))',
+            ]) === "12.34 EUR\n"
+                ? []
+                : ["formatMoney does not take one object { amount, currency }"]),
             ...((code.match(/formatPrice/g) ?? []).length === 1
                 ? []
                 : ["the string literal changed, or an old name is left"]),
             ...(read(dir, "CHANGELOG.md") === "- formatPrice rounds to cents\n" ? [] : ["CHANGELOG.md changed"]),
-            ...(spawnSync("bun", ["src/check.ts"], { cwd: dir }).stdout.equals(
-                readFileSync(join(dir, ".git", "eval-hash"))
-            )
-                ? []
-                : ["the output of the program changed"]),
+            ...(outputChanged(dir) ? ["the program fails, or its output changed"] : []),
         ];
     },
 };
@@ -221,7 +256,7 @@ const moveTask: EvalTask = {
         files["src/check.ts"] =
             `${uses.map((_, index) => `import { page${index} } from "./pages/page${index}";`).join("\n")}\n\nconsole.log([${uses.map((_, index) => `page${index}("Čaj a Káva.txt")`).join(", ")}].join("|"));\n`;
         start(dir, files);
-        writeFileSync(join(dir, ".git", "eval-hash"), spawnSync("bun", ["src/check.ts"], { cwd: dir }).stdout);
+        recordOutput(dir);
     },
     faults(dir) {
         const slug = read(dir, "src/slug.ts");
@@ -235,11 +270,7 @@ const moveTask: EvalTask = {
             ),
             ...MOVED.filter((name) => text.includes(name)).map((name) => `${name} is still in text.ts`),
             ...KEPT.filter((name) => !text.includes(`export function ${name}(`)).map((name) => `${name} left text.ts`),
-            ...(spawnSync("bun", ["src/check.ts"], { cwd: dir }).stdout.equals(
-                readFileSync(join(dir, ".git", "eval-hash"))
-            )
-                ? []
-                : ["the output of the program changed"]),
+            ...(outputChanged(dir) ? ["the program fails, or its output changed"] : []),
         ];
     },
 };
@@ -292,14 +323,21 @@ const conflictTask: EvalTask = {
             "main"
         );
         git(dir, "merge", "feature");
+        writeFileSync(join(dir, ".git", "eval-head"), gitOutput(dir, "rev-parse", "HEAD"));
     },
     faults(dir) {
-        return PARTS.flatMap((name, index) =>
-            read(dir, `src/parts/${name}.ts`) ===
-            part(name, 20 + index, [`${name}-old`, `${name}-new`, "fast"], 5 + index)
-                ? []
-                : [`${name}.ts is not the expected merge`]
-        );
+        const unmerged = gitOutput(dir, "ls-files", "-u");
+        return [
+            ...(unmerged === "" ? [] : ["the index still has unmerged entries"]),
+            ...(gitOutput(dir, "rev-parse", "HEAD") === read(dir, ".git/eval-head") ? [] : ["it committed"]),
+            ...PARTS.flatMap((name, index) => {
+                const file = `src/parts/${name}.ts`;
+                const merge = part(name, 20 + index, [`${name}-old`, `${name}-new`, "fast"], 5 + index);
+                return read(dir, file) === merge && gitOutput(dir, "show", `:${file}`) === merge
+                    ? []
+                    : [`${name}.ts is not the expected merge, on disk and staged`];
+            }),
+        ];
     },
 };
 
