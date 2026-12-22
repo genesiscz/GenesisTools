@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { PlannerModel } from "./live-contract";
 import type { LivePlanner, PlanRequest } from "./live-planner";
 import { PlannerKeeper } from "./live-planner-kept";
+import { SecondRequestPlanner } from "./live-planner-late";
 
 const model: PlannerModel = { kind: "session", model: "openai-sub/test", share_window: true };
 
@@ -106,5 +107,83 @@ describe("PlannerKeeper", () => {
         keeper.close();
         await Bun.sleep(0);
         expect(made).toEqual([{ prepared: 0, closed: 1, usable: true }]);
+    });
+});
+
+describe("SecondRequestPlanner", () => {
+    const LATE = 20;
+
+    /** Writes `text` after `afterMs`, or stays silent until it is cancelled. */
+    function writer(text: string, afterMs: number) {
+        const calls: PlanRequest[] = [];
+        const planner: LivePlanner = {
+            async plan(asked) {
+                calls.push(asked);
+                await new Promise<void>((resolve, reject) => {
+                    const timer = Number.isFinite(afterMs) ? setTimeout(resolve, afterMs) : undefined;
+                    asked.signal.addEventListener("abort", () => {
+                        clearTimeout(timer);
+                        reject(asked.signal.reason);
+                    });
+                });
+
+                if (text === "fail") {
+                    throw new Error(`failed after ${afterMs}`);
+                }
+
+                asked.onText(text);
+                return { totalMs: 1, sentBytes: 1 };
+            },
+            close() {},
+        };
+        return { planner, calls };
+    }
+
+    async function ask(first: LivePlanner, second: LivePlanner, extra: Partial<PlanRequest> = {}) {
+        const read: string[] = [];
+        const planner = new SecondRequestPlanner(first, second, LATE);
+        const receipt = await planner.plan(request({ onText: (chunk) => read.push(chunk), ...extra }));
+        return { read, receipt };
+    }
+
+    test("a silent request is asked again, and only the one that writes is read", async () => {
+        const first = writer("first", Number.POSITIVE_INFINITY);
+        const second = writer("second", 1);
+        const { read, receipt } = await ask(first.planner, second.planner);
+        expect(read).toEqual(["second"]);
+        expect(receipt.secondRequest).toBe(true);
+        expect(receipt.firstTextMs).toBeGreaterThanOrEqual(LATE - 2);
+        expect(first.calls[0].signal.aborted).toBe(true);
+        expect(second.calls[0].prompt).toBe("GOAL");
+    });
+
+    test("a request that writes in time is the only one", async () => {
+        const second = writer("second", 1);
+        const { read, receipt } = await ask(writer("first", 1).planner, second.planner);
+        expect(read).toEqual(["first"]);
+        expect(receipt).not.toHaveProperty("secondRequest");
+        await Bun.sleep(LATE * 2);
+        expect(second.calls).toHaveLength(0);
+    });
+
+    test("the first request still counts when it writes before the second one", async () => {
+        const second = writer("second", 5_000);
+        const { read } = await ask(writer("first", LATE * 2).planner, second.planner);
+        expect(read).toEqual(["first"]);
+        expect(second.calls[0].signal.aborted).toBe(true);
+    });
+
+    test("a failure of both is the failure of the first, and a cancel ends both", async () => {
+        const failed = ask(writer("fail", LATE * 2).planner, writer("fail", 1).planner);
+        await expect(failed).rejects.toThrow(`failed after ${LATE * 2}`);
+
+        const first = writer("first", Number.POSITIVE_INFINITY);
+        const second = writer("second", Number.POSITIVE_INFINITY);
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(new Error("the user stopped it")), LATE * 2);
+        await expect(ask(first.planner, second.planner, { signal: stop.signal })).rejects.toThrow(
+            "the user stopped it"
+        );
+        expect([first, second].every(({ calls }) => calls[0].signal.aborted)).toBe(true);
     });
 });

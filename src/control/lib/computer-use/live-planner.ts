@@ -1,6 +1,7 @@
 import { profiler } from "@genesiscz/utils/profile";
 import { controlChatAccount, controlChatTarget } from "../model-policy";
 import type { PlannerModel } from "./live-contract";
+import { SecondRequestPlanner } from "./live-planner-late";
 import { SessionPlanner } from "./live-planner-session";
 import { scriptGuide } from "./live-script";
 import type { VisionFrame } from "./live-vision";
@@ -22,6 +23,8 @@ export interface PlanReceipt {
     firstTextMs?: number;
     totalMs: number;
     sentBytes: number;
+    /** The first request stayed silent, so the same question went out a second time. */
+    secondRequest?: boolean;
 }
 
 /** Writes steps for the live queue. It never touches the window and never sees a native reference. */
@@ -121,8 +124,10 @@ export class ChatPlanner implements LivePlanner {
 }
 
 const planners: { [K in PlannerModel["kind"]]: (model: string) => LivePlanner } = {
-    chat: (model) => new ChatPlanner(model),
-    session: (model) => new SessionPlanner({ model, system: plannerSystem }),
+    chat: (model) => new SecondRequestPlanner(new ChatPlanner(model)),
+    // A conversation writes one plan at a time, so its second request is a normal one beside it.
+    session: (model) =>
+        new SecondRequestPlanner(new SessionPlanner({ model, system: plannerSystem }), new ChatPlanner(model)),
 };
 
 export const livePlanner: PlannerFactory = async ({ kind, model }) => {

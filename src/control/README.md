@@ -88,6 +88,10 @@ first. Flags of its own: `--app <name>` (stay in one app), `--language <codes>` 
 `--input mic|-|<file>` (16-bit mono, 16 kHz), `--capsule on|off` (the small voice window), `--no-warm` (a new
 conversation with the model for each plan), and `--json`. It needs macOS 26 or later.
 
+A model outside this Mac sometimes stays silent for 20 to 30 s (5 of 126 requests on 2026-12-22). After 3.5 s without a
+word the same question goes out a second time, and the answer that comes first is used. That is one more request on your
+account, and `secondRequest` in the `--json` result names the round.
+
 ### Read-only discovery (selector commands)
 
 | Command | What it does |
