@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
-import { idSchema, ownerSchema } from "@genesiscz/utils/meetings/voice-library";
+import { idSchema, ownerSchema, type VoiceSample } from "@genesiscz/utils/meetings/voice-library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -110,6 +110,19 @@ export class VoiceRounds {
 
     open(): VoiceRound | undefined {
         return this.read().round;
+    }
+
+    /**
+     * Whether a sample that is gone now could support a guess, as far as the last look says. A sample that is newer than
+     * that look, or no look at all, counts as one that could.
+     */
+    counted({ id, confirmedAt }: Pick<VoiceSample, "id" | "confirmedAt">): boolean {
+        const { usable, round } = this.read();
+        return (
+            !usable ||
+            usable.some((row) => row.id === id) ||
+            (round !== undefined && Date.parse(confirmedAt) >= Date.parse(round.since))
+        );
     }
 
     async note(options: {

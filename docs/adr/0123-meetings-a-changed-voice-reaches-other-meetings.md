@@ -60,6 +60,12 @@ until somebody started a run.
    disadvantage: until a run, a line can show a name that rests on a wrong sample. The other choice, a full run for each such
    meeting, takes minutes of CPU for a meeting that nobody opened.
 
+11. **The Undo of an answer does what a correction does** (added 2026-12-22), and so does another answer to the same
+   question: both take the samples of the answer out of the library. The guesses of other meetings that rest on them, and
+   the names that an agent confirmed from the voice (0118), are open again under the token of that decision. The Undo of
+   the Undo puts them back. The library cannot check a sample that is gone, so the samples of the last look say whether it
+   counted. The meeting of the answer itself is left to its own run.
+
 A worked example with invented people. The owner answers two questions in Monday's meeting and names Cyril. Until now
 the library had one sample of Cyril, and now it has three. Ten minutes later the engine compares twelve older meetings. In
 two of them a voice that was nobody is now Cyril, so these two run. The other ten keep their names and cost nothing.

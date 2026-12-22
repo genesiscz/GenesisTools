@@ -32,6 +32,7 @@ import {
     readVoiceLibrary,
     refused,
     type SampleId,
+    sameLine,
     sourceForVoicePrint,
     type VoiceCorrection,
     type VoiceLibrarySnapshot,
@@ -44,7 +45,7 @@ import {
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { ItemChange } from "./decision-actions";
+import type { ItemChange, JournalEntry } from "./decision-actions";
 import { judgeSamples } from "./engine/learning/doubtful-samples";
 import { voiceGuessSource } from "./engine/learning/guess-sources";
 import { heardSamples } from "./engine/learning/heard-samples";
@@ -52,7 +53,7 @@ import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
 import { answerLineHasSeveralVoices, otherLineCheck, RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
-import { noteVoiceChange } from "./engine-jobs/voice-round";
+import { noteVoiceChange, VoiceRounds } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
 import { GUESS_LOST_NOTE, guessesOnSamples, openGuess } from "./lost-guesses";
 import { OpenedMeeting } from "./opened-meeting";
@@ -715,14 +716,23 @@ function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnap
 
 /** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
 function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
-    const by = { lost: lostSamples(receipt), scope: reach.scope, same: reach.same };
+    return namesOnSamples(records, { changed: receipt.before, lost: lostSamples(receipt) }, reach);
+}
+
+/** `changed`: the samples whose guesses are open now. `lost`: those that their person does not have any more. */
+function namesOnSamples(
+    records: Iterable<MeetingRecord>,
+    { changed, lost }: { changed: readonly VoiceSample[]; lost: readonly LostSample[] },
+    reach: SampleReach
+): Affected[] {
+    const by = { lost, scope: reach.scope, same: reach.same };
     return Array.from(records)
         .flatMap((record) => {
             if (!record.project) {
                 return [];
             }
 
-            const samples = receipt.before.filter((s) => reach.scope === "all" || s.project === record.project);
+            const samples = changed.filter((s) => reach.scope === "all" || s.project === record.project);
             const guesses = guessesOnSamples(record, { ...reach.guesses, samples }).flatMap((item): Affected[] =>
                 // It is open because of a correction, and the Undo of that one needs it in place.
                 item.evidence?.note === SAMPLE_LOST_NOTE || item.evidence?.note === GUESS_LOST_NOTE
@@ -880,6 +890,98 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
         ...(options.config ? { config: options.config } : {}),
     });
     return { ...result, ...(restored.length > 0 ? { restored } : {}), status: "applied" as const };
+}
+
+/**
+ * A decision took voice samples back (the Undo of an answer, or another answer to the same question), or an Undo of that
+ * Undo brought them back. The names of other meetings follow, as after a correction of the library: what rests on a lost
+ * sample is open again, under the token of that decision, and its Undo puts it back. The meeting itself is left alone:
+ * no recording is compared with its own samples, and the run after its answers reads it anyway. Never throws, because
+ * the decision is saved.
+ */
+export async function followSamples(
+    options: Pick<VoicesAccess, "store" | "config"> & { entry: JournalEntry; removed: VoiceSample[]; added: number }
+): Promise<void> {
+    const { store, entry, removed, added } = options;
+    const kind = "voice-correction";
+    try {
+        const { DecisionJournal } = await import("./decision-journal");
+        const journal = new DecisionJournal({ store });
+        const undone = added > 0 && entry.action.kind === "revert" ? entry.action.token : undefined;
+        const noted = undone ? meetingsNoting({ store, journal, token: undone, kind }) : [];
+        const back = noted.filter((meeting) => meeting !== entry.meeting);
+        const { restored } =
+            undone && back.length > 0
+                ? await undoNoted({ journal, meetings: back, token: undone, kind, actor: entry.actor })
+                : { restored: [] };
+
+        const view = readVoiceLibrary();
+        const same = samePersonOwner(view);
+        // The new answer can teach the same line for the same person again.
+        const lost = removed.filter(
+            (sample) =>
+                !view.library.samples.some(
+                    (row) => sameLine(row.source, sample.source) && same(row.owner, sample.owner)
+                )
+        );
+        const opened = lost.length > 0 ? await openNames({ ...options, lost, view }) : [];
+        if (opened.length > 0 || restored.length > 0) {
+            log.info({ meeting: entry.meeting, opened: opened.length, restored: restored.length }, "names followed");
+            await noteVoiceChange({
+                meeting: entry.meeting,
+                at: entry.at,
+                emptied: opened,
+                restored,
+                ...(options.config ? { config: options.config } : {}),
+            });
+        }
+    } catch (error) {
+        log.warn(
+            { error, meeting: entry.meeting },
+            "the names that rest on a sample that was taken back stay as they are"
+        );
+    }
+}
+
+/** Opens the names of other meetings that rest on these samples. Returns the meetings that it changed. */
+async function openNames(options: {
+    store: MeetingStore;
+    config?: VoicesAccess["config"];
+    entry: JournalEntry;
+    lost: readonly VoiceSample[];
+    view: VoiceLibrarySnapshot;
+}): Promise<string[]> {
+    const { store, entry, lost, view } = options;
+    const rounds = new VoiceRounds();
+    const counted = new Map(lost.map((sample) => [sample.id, rounds.counted(sample)]));
+    const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
+    // The library does not hold these samples any more, so nothing can check them again.
+    const reach = { ...rest, guesses: { ...guesses, usable: ({ id }: VoiceSample) => counted.get(id) !== false } };
+    const find = (records: MeetingRecord[]) =>
+        namesOnSamples(records, { changed: lost, lost: lost.map((sample) => ({ sample })) }, reach);
+    const affected = find(store.list().filter((record) => record.id !== entry.meeting));
+    if (affected.length === 0) {
+        return [];
+    }
+
+    const { changed } = await writeNoted({
+        store,
+        meetings: [...new Set(affected.map((row) => row.meeting))],
+        command: "voices follow",
+        change: "open the names that rest on a voice sample that was taken back",
+        reason: "the answer that gave a voice sample was taken back in another meeting",
+        token: entry.token,
+        actor: entry.actor,
+        // The names are looked for again in the locked record, so nothing here can be stale.
+        check: () => {},
+        mutate: (record, correction) => ({
+            kind: "voice-correction",
+            correction,
+            retired: [],
+            reopened: openAgain(record, find([record])),
+        }),
+    });
+    return changed;
 }
 
 /** A migrated attachment only proves a channel span. Pin a transcript address when both the original

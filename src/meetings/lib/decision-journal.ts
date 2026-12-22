@@ -118,7 +118,12 @@ import {
 } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { decisionLedger, ledgerEntryFor, lineOf, type NameDeciders, renameKey } from "./transcript-corrections";
-import { publishVoiceChanges, transitionAnsweredVoiceSamples, type VoicePrintChange } from "./voice-samples";
+import {
+    publishVoiceChanges,
+    transitionAnsweredVoiceSamples,
+    type VoicePrintChange,
+    type VoiceTransition,
+} from "./voice-samples";
 
 const { log } = logger.scoped("meetings-journal");
 const backfilledEntry = journalEntrySchema.pick({ meeting: true, token: true, voices: true });
@@ -2855,6 +2860,7 @@ export class DecisionJournal {
         }
 
         let takeBack = (): void => {};
+        let moved: Pick<VoiceTransition, "removed" | "added"> | undefined;
         const unwrite = () => revertDictionaryChanges(this.dictionaryConfig(), dictionary, meeting);
 
         try {
@@ -2879,6 +2885,7 @@ export class DecisionJournal {
                                 meeting: () => copiedMeeting(current, this.options.store),
                             });
                             const undoVoices = voices.rollback;
+                            moved = voices;
                             const people = [...new Set(voices.notRestored.map((change) => change.person))];
                             if (people.length) {
                                 result.warnings = [
@@ -2919,6 +2926,14 @@ export class DecisionJournal {
 
         if (!result.entry) {
             await unwrite();
+        }
+
+        if (result.entry && moved && (moved.removed.length > 0 || (moved.added > 0 && action.kind === "revert"))) {
+            // Loaded here: the voice library's doors import this module.
+            const { followSamples } = await import("./voices");
+            const { removed, added } = moved;
+            const config = () => this.dictionaryConfig().read();
+            await followSamples({ store, config, entry: result.entry, removed, added });
         }
 
         return result;

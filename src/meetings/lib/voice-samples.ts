@@ -15,6 +15,7 @@ import {
     type SampleSource,
     sourceForVoicePrint,
     type VoiceOwner,
+    type VoiceSample,
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
 import type { VoicePrint } from "@genesiscz/utils/meetings/voice-store";
@@ -777,6 +778,9 @@ export interface VoiceTransition {
     rollback: () => void;
     /** Withdrawn legacy confirmations whose replaced print stayed out, since its own confirmation is not live. */
     notRestored: VoicePrintChange[];
+    /** The samples that left the library, and how many came into it. */
+    removed: VoiceSample[];
+    added: number;
 }
 
 type SpeakerRange = Extract<MeetingItem, { kind: "speaker-range" }>;
@@ -924,7 +928,7 @@ export function transitionAnsweredVoiceSamples(options: {
             return result?.status === "added" ? [{ ...change, id: result.id }] : [];
         });
     }
-    return { rollback: batch.rollback, notRestored };
+    return { rollback: batch.rollback, notRestored, removed: batch.removed, added: batch.added };
 }
 
 export function replayAnsweredVoiceSamples(entries: readonly JournalEntry[]): void {
