@@ -55,6 +55,7 @@ import { z } from "zod";
 import { prepareFindings } from "./add-findings";
 import { ANSWER_LOG_FILE, type AnswerEvent, appendAnswerEvent, appendAnswerEvents, roundRunning } from "./answer-log";
 import {
+    type AnswerRecheckAction,
     type CommentAction,
     type Decided,
     type DecisionAction,
@@ -144,8 +145,8 @@ export {
 } from "./decision-actions";
 
 /** The actions that change the record; a `comment` entry is history only (`note`). */
-// A comment and a voice correction are noted (`note`), never run: their writers changed the record themselves.
-type RecordAction = Exclude<JournalAction, { kind: "comment" | "voice-correction" }>;
+// The others are noted (`note`), never run: their writers changed the record themselves.
+type RecordAction = Exclude<JournalAction, { kind: "comment" | "voice-correction" | "answer-recheck" }>;
 type JournalActionKind = RecordAction["kind"];
 type ActionOf<K extends JournalActionKind> = Extract<RecordAction, { kind: K }>;
 
@@ -336,7 +337,8 @@ function stored(value: unknown): unknown {
     return value;
 }
 
-function same(a: unknown, b: unknown): boolean {
+/** Whether two values are the same once they are stored. */
+export function same(a: unknown, b: unknown): boolean {
     return isDeepStrictEqual(stored(a), stored(b));
 }
 
@@ -1459,7 +1461,8 @@ export function planAgentReverts(record: MeetingRecord, newestFirst: readonly Jo
             entry.revertedBy ||
             entry.action.kind === "revert" ||
             entry.action.kind === "comment" ||
-            entry.action.kind === "voice-correction"
+            entry.action.kind === "voice-correction" ||
+            entry.action.kind === "answer-recheck"
         ) {
             continue;
         }
@@ -2259,7 +2262,7 @@ export class DecisionJournal {
      */
     note(request: {
         meeting: string;
-        action: CommentAction | VoiceCorrectionAction;
+        action: CommentAction | VoiceCorrectionAction | AnswerRecheckAction;
         actor: DecisionActor;
         reason?: string;
         /** The entry's token when the caller owns one (a voice correction's), so its Undo finds the entry. */

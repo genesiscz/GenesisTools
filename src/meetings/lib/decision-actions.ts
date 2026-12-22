@@ -259,11 +259,27 @@ export const voiceCorrectionActionSchema = z.object({
 });
 export type VoiceCorrectionAction = z.infer<typeof voiceCorrectionActionSchema>;
 
+/**
+ * `items recheck` took back what answers of the past had named outside the clip of their question (ADR 0116). The entry has the same
+ * token in every meeting of one run, and `items recheck --undo <token>` finds it.
+ */
+export const answerRecheckActionSchema = z.object({
+    kind: z.literal("answer-recheck"),
+    /** The ranges that an answer had confirmed and that hold only their played lines now, or none. */
+    opened: z.array(z.string()),
+    /** The guesses that an answer had raised, back in their state before it. */
+    lowered: z.array(z.string()),
+    /** The questions that are open again: an answer had settled them, or its own clip plays none of their lines. */
+    asked: z.array(z.string()),
+});
+export type AnswerRecheckAction = z.infer<typeof answerRecheckActionSchema>;
+
 export const journalActionSchema = z.discriminatedUnion("kind", [
     ...DECISION_ACTION_OPTIONS,
     revertActionSchema,
     commentActionSchema,
     voiceCorrectionActionSchema,
+    answerRecheckActionSchema,
 ]);
 export type JournalAction = z.infer<typeof journalActionSchema>;
 

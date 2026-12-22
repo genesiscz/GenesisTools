@@ -245,7 +245,10 @@ settle as many other lines as possible. On the example meeting this cut 250 cand
    with the same evidence (the same live voice, the same people present, the same top candidates).
 5. **One answer, what it heard**: a speaker answer names the lines that its clip plays (30 s at most) and no other
    range. The rest of a long stretch keeps its guess. The rest of a voice, when the question is about a whole voice,
-   takes the name as a guess (67 % after one heard line). A word answer also answers every other open question on the same heard words, so one word is never
+   takes the name as a guess (67 % after one heard line). Answers from before 2026-12-22 named every line of their
+   question: `tools meetings items recheck` lists the lines outside the clip, and `--apply` makes them guesses again,
+   with a backup and an undo command. An older clip was not cut, so the user can have heard some of them: show the
+   counts and the meetings it could not check (`skipped`) before you apply it, and give the undo command after. A word answer also answers every other open question on the same heard words, so one word is never
    asked twice; the `answered` event lists those questions in `settled`.
 6. **Budget**: about 12 questions per meeting; the user can say "enough". A split does not count: its parts come next
    and share its place. The rest stay suggestions and render as

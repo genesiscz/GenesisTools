@@ -78,6 +78,14 @@ function whatText(record: MeetingRecord, entry: JournalReadEntry): string {
             return `set ${(entry.fields ?? []).map((field) => `${field.field} ${fieldText(field.after)}`).join(", ")}`;
         case "voice-correction":
             return `voice correction ${action.correction.slice(0, 8)}${action.retired.length > 0 ? ` retired ${named(record, action.retired)}` : ""}${action.reopened?.length ? ` made ${named(record, action.reopened)} a suggestion again` : ""}`;
+        case "answer-recheck": {
+            const done = [
+                ...(action.opened.length > 0 ? [`${named(record, action.opened)} hold only what a clip played`] : []),
+                ...(action.lowered.length > 0 ? [`${named(record, action.lowered)} lost a raised guess`] : []),
+                ...(action.asked.length > 0 ? [`${named(record, action.asked)} asked again`] : []),
+            ];
+            return `recheck of old answers: ${done.join(", ")}`;
+        }
         case "comment":
             return `told the listening agent: ${action.comments.map((comment) => `"${comment.text.trim()}"`).join(", ")}`;
         case "unsupported":

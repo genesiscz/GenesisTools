@@ -756,6 +756,9 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "decision.revert": async (params, context) =>
             (await decisions()).revertDecision(params, context, storeOf(), deps),
         "journal.read": async (params) => (await decisions()).readJournal(params, storeOf()),
+        "items.recheck": async (params, context) => (await decisions()).recheckItems(params, context, storeOf(), deps),
+        "items.undoRecheck": async (params, context) =>
+            (await decisions()).undoRecheckItems(params, context, storeOf()),
         // The Moments load the engine and the OCR readers only when a call plays.
         "moment.plan": async (params) => (await moments()).planMomentCall(params, storeOf(), deps),
         "moment.clip": async (params, context) => (await moments()).clipMomentCall(params, context, storeOf(), deps),

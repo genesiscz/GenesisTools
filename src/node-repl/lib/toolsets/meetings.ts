@@ -326,6 +326,11 @@ export class MeetingsToolset extends ReplToolset {
                     }
                     return result;
                 },
+                items: {
+                    recheck: (params: MeetingsParams<"items.recheck"> = {}) =>
+                        withMeetingsClient((client) => client.call("items.recheck", params)),
+                    undoRecheck: serviceCall("items.undoRecheck"),
+                },
                 voices: Object.assign(
                     async (input: z.input<typeof voices.params>) => {
                         const scope =

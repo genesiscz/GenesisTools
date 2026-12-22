@@ -28,6 +28,8 @@ import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
+    itemsRecheck,
+    itemsUndoRecheck,
     jobsCancel,
     jobsList,
     jobsLog,
@@ -1309,6 +1311,17 @@ export const voiceLibraryMethods = {
     }),
 };
 
+export const answerMethods = {
+    recheck: defineMethod({
+        ...itemsRecheck,
+        doc: `Return what answers from before 2026-12-22 named outside the clip of their speaker question (a person can have heard some of it, because a clip was not cut then): { status, items, meetings, total: { lines, raised, questions, meetings, skipped }, skipped, planToken }. Every meeting, or { meeting }. Saves nothing; { apply: true } makes those lines guesses again after a backup and returns the token for items.undoRecheck. A line that a person decided in another way never changes. CLI: ${toolCommand("meetings items recheck")} [<meeting>] [--apply] --json.`,
+    }),
+    undoRecheck: defineMethod({
+        ...itemsUndoRecheck,
+        doc: `Give back every item that one items.recheck changed: { token, restored, refused }. CLI: ${toolCommand("meetings items recheck")} --undo <token> --json.`,
+    }),
+};
+
 export const jobsMethods = {
     list: defineMethod({
         ...jobsList,
@@ -1369,6 +1382,7 @@ export const meetingsToolsetApi = defineApi({
         joinRepair,
         confirmRelayed,
         ...Object.values(voiceLibraryMethods),
+        ...Object.values(answerMethods),
         ...Object.values(jobsMethods),
         list,
         search,
