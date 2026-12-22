@@ -283,6 +283,28 @@ export function savedMeetingSource(record: MeetingRecord, store: MeetingStore): 
     return source && { source, sourceMeetingId: ref.sourceMeetingId };
 }
 
+/**
+ * Brings the record's copy to what its source on this Mac says now, before a step that reads only the copy. A copy made
+ * right after a call holds the source's draft: 16 of 73 meetings kept one, with "Me" on every line, while the window
+ * showed the final speakers. A source that cannot answer from this Mac leaves the copy as it is, and so does a joined
+ * record, which owns its copy.
+ */
+export async function refreshSavedSource(record: MeetingRecord, store: MeetingStore): Promise<void> {
+    const saved = record.join ? undefined : savedMeetingSource(record, store);
+
+    if (!saved || inRecordFolder(saved.source.id)) {
+        return;
+    }
+
+    try {
+        const { source, sourceMeetingId } = await linkedSource(record, store);
+        await source.load(sourceMeetingId);
+        await Promise.all([source.evidence(sourceMeetingId), source.recordingClock(sourceMeetingId)]);
+    } catch (error) {
+        log.warn({ error, meeting: record.id }, "the saved source copy could not be brought up to date");
+    }
+}
+
 /** A saved answer always wins during local completion. No provider dictionary or live evidence calls. */
 export async function localCompletionSource(
     record: MeetingRecord,

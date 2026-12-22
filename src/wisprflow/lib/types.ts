@@ -32,6 +32,11 @@ export interface Meeting extends MeetingSummary {
     speakerRenamePending?: boolean;
     /** Set when the app's refined transcript stops before the recording does; the rest is unrefined live text. */
     transcriptGap?: TranscriptGap;
+    /**
+     * True while the app has only its live lines, or has recorded more since it last refined them. Once it is done it
+     * replaces them: another number of lines, and speakers where the live lines name only the channel.
+     */
+    transcriptDraft?: boolean;
 }
 
 export interface TranscriptGap {

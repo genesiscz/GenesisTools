@@ -30,6 +30,11 @@ export interface SourceMeeting {
     /** The diarized speakers with their number and who named them (platform, llm, self). */
     speakers: Participant[];
     transcript: TranscriptEntry[];
+    /**
+     * Set while the source still works on the transcript: it replaces these lines, with another count and other
+     * speakers, when it is done. Nothing should be planned on a draft that can wait.
+     */
+    draft?: true;
     /** The calendar event the source links the meeting to, when it has one. */
     calendar?: MeetingCalendar;
     /** Words that help a project match: the source's folders, for example. */

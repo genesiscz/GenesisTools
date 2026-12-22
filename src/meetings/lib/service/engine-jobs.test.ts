@@ -33,6 +33,7 @@ import {
     engineJobFacts,
     OTHER_SOURCE_WITHIN_MS,
     TRANSCRIPT_WITHIN_MS,
+    type TranscriptState,
 } from "../engine-jobs/readiness";
 import {
     endAnswerWait,
@@ -76,7 +77,7 @@ async function rig(options: Partial<MeetingEngineJobsOptions> = {}) {
     const is = {
         recording: false,
         battery: false,
-        transcript: "ended" as "ended" | "growing" | "none",
+        transcript: "ended" as TranscriptState,
         unlinked: false,
     };
     const facts: EngineJobFacts = {
@@ -355,6 +356,40 @@ describe("what a job waits for", () => {
         pass(TRANSCRIPT_WITHIN_MS);
         await engine.wake();
         expect(jobs.read(job.id)).toMatchObject({ state: "cancelled", error: expect.stringContaining("48 hours") });
+    });
+
+    test("a run by itself waits for the final lines of a draft; a run somebody asked for takes the draft", async () => {
+        const { create, is, jobs, engine, runs, running, pass } = await rig();
+        const itself = await create("By itself");
+        is.transcript = "draft";
+        await jobs.request({ meeting: itself.id, trigger: "recording-end" });
+        pass(60 * 60_000);
+        await engine.wake();
+        expect(jobs.activeFor(itself.id)?.waitsFor?.code).toBe("transcript");
+        is.transcript = "ended";
+        await engine.wake();
+        await running(1);
+        runs[0]!.finish();
+        await engine.settled();
+
+        const asked = await create("Asked");
+        is.transcript = "draft";
+        await jobs.request({ meeting: asked.id, trigger: "person" });
+        pass(10 * 60_000);
+        await engine.wake();
+        await running(2);
+        runs[1]!.finish();
+        await engine.settled();
+
+        // A source that never finishes its text does not hold the run for ever.
+        const never = await create("Never final");
+        await jobs.request({ meeting: never.id, trigger: "recording-end" });
+        pass(TRANSCRIPT_WITHIN_MS);
+        await engine.wake();
+        await running(3);
+        runs[2]!.finish();
+        await engine.settled();
+        expect(jobs.list().map((job) => job.state)).toEqual(["done", "done", "done"]);
     });
 
     describe("a recording that no source wrote down", () => {

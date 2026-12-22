@@ -185,6 +185,40 @@ describe("a meeting read from the app or the MCP", () => {
         }
     });
 
+    test("live lines are a draft until the app wrote its refined text for the last stop", () => {
+        const dir = wisprFolder([{ id: "m1", speakerMap: MENTION_SPEAKERS }]);
+        const folder = join(dir, "meetings", "m1");
+        const draft = () => local.getLocalMeeting("m1", dir)?.transcriptDraft;
+        mkdirSync(folder, { recursive: true });
+
+        try {
+            // Nothing said yet is no draft.
+            expect(draft()).toBeUndefined();
+            writeFileSync(
+                join(folder, "live.ndjson"),
+                `${SafeJSON.stringify({ id: "l1", startRecordingMs: 5000, endRecordingMs: 6000, text: "Hello.", source: "mic" })}\n`
+            );
+            expect(draft()).toBe(true);
+            writeFileSync(
+                join(folder, "refined.ndjson"),
+                `${SafeJSON.stringify({ id: "e1", timestamp: "0:05", text: "Hello.", speaker: { id: 1 } })}\n`
+            );
+            expect(draft()).toBeUndefined();
+
+            // The recording went on after the refined text was written.
+            const db = new Database(join(dir, "flow.sqlite"));
+            db.run("ALTER TABLE Meetings ADD COLUMN latestRecordingStopSeq INTEGER");
+            db.run("ALTER TABLE Meetings ADD COLUMN refinePipelineRanThroughStopSeq INTEGER");
+            db.run("UPDATE Meetings SET latestRecordingStopSeq = 2, refinePipelineRanThroughStopSeq = 1");
+            expect(draft()).toBe(true);
+            db.run("UPDATE Meetings SET refinePipelineRanThroughStopSeq = 2");
+            db.close();
+            expect(draft()).toBeUndefined();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test("the MCP reader turns every mention in the summary, the notes and the excerpt into a name", async () => {
         const reply = (value: unknown) => ({ content: [{ type: "text", text: SafeJSON.stringify(value) }] });
         const meeting = await mcp.getMcpMeeting("m1", { transcript: false }, (run) =>

@@ -26,8 +26,11 @@ export const OTHER_SOURCE_WITHIN_MS = 30 * 60_000;
 /** How long before our recording a source's meeting may have started and still be the same call. */
 const SAME_CALL_BEFORE_MS = 4 * 60 * 60_000;
 
-/** What a transcript check found: lines and an end, lines that may still grow, or none. */
-export type TranscriptState = "ended" | "growing" | "none";
+/**
+ * What a transcript check found: lines and an end, lines that may still grow, lines the source replaces when it is
+ * done with them, or none.
+ */
+export type TranscriptState = "ended" | "growing" | "draft" | "none";
 
 /** The readings a job waits for. Tests inject them; none of them writes. */
 export interface EngineJobFacts {
@@ -89,6 +92,10 @@ export function engineJobFacts(options: {
 
                 if (meeting.transcript.length === 0) {
                     return "none";
+                }
+
+                if (meeting.draft) {
+                    return "draft";
                 }
 
                 return meeting.end || record.end ? "ended" : "growing";
@@ -182,7 +189,11 @@ export async function jobReadiness(input: {
     const transcript = await facts.transcript(record);
     const ageMs = now.getTime() - Date.parse(job.queuedAt);
 
-    if (transcript === "ended" || (transcript === "growing" && ageMs >= SETTLED_AFTER_MS)) {
+    // Names planned on a draft sit on lines that are gone when the source is done (seen 20 seconds to 24 hours after the
+    // end), so a run by itself waits for the final lines. Somebody who asks for the run gets it on what is there.
+    const settledAfterMs = transcript === "draft" && automatic ? TRANSCRIPT_WITHIN_MS : SETTLED_AFTER_MS;
+
+    if (transcript === "ended" || (transcript !== "none" && ageMs >= settledAfterMs)) {
         return { kind: "ready" };
     }
 

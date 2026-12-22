@@ -63,6 +63,7 @@ const meetingSchema = z.object({
     participants: z.array(participantSchema),
     transcript: z.array(entrySchema),
     speakerRenamePending: z.boolean().optional(),
+    transcriptDraft: z.boolean().optional(),
     transcriptGap: z
         .object({ refinedUntilSec: z.number(), liveUntilSec: z.number(), appendedLines: z.number() })
         .nullish()

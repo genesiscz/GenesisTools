@@ -73,6 +73,9 @@ recent meeting, check whether that run is over: `tools meetings jobs --meeting <
 `await meetings.jobs.list({ meeting })`. A job row says its `state`, why it waits (`waitsFor.text`), its step
 (`progress`) and what it left (`result`, with `notes` on what the meeting lacked).
 
+A run that starts by itself waits for the final lines: a meeting app writes a draft during the call and replaces it
+minutes after the end, with other lines and other speakers. Do not decide lines of a meeting that ended minutes ago.
+
 | CLI | REPL |
 |---|---|
 | `jobs follow <job>` (live, exit 0 done, 1 failed or cancelled) | `meetings.jobs.log(id, after)` and `meetings.jobs.show(id)` |

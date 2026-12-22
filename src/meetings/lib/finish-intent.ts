@@ -38,7 +38,7 @@ import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
-import { localCompletionSource, otherSources } from "./sources";
+import { localCompletionSource, otherSources, refreshSavedSource } from "./sources";
 import {
     applySuggestionChanges,
     StaleSuggestionError,
@@ -115,6 +115,7 @@ function readReceipt(file: string): Receipt | undefined {
 
 /** `config` is passed by a second read of the same meeting, so what the config warns about is printed once. */
 async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?: MeetingsConfig) {
+    await refreshSavedSource(record, store);
     const linked = await localCompletionSource(record, store);
     const { source } = linked;
     const words = await source.dictionary();

@@ -182,6 +182,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0119 | [After a round of answers the engine guesses again by itself](0119-meetings-the-engine-guesses-again-after-answers.md) | Accepted | 2026-12-22 | An answer names only what was played, and nothing started the run that names the other lines |
 | 0120 | [The clock of our own tracks has a step where the source stopped and went on](0120-meetings-the-clock-of-our-tracks-has-steps.md) | Accepted | 2026-12-22 | One source closed a hole of 15.8 seconds, and our tracks played the wrong seconds for the 54 minutes after it |
 | 0121 | [The percentage of a line counts how its voice speaks there, and a name of the source is one witness](0121-meetings-a-percentage-counts-the-line.md) | Accepted | 2026-12-22 | Guesses between 80 and 89 % were right on 68 %, and the source's name was right on 3 of 144 lines with another person's voice |
+| 0122 | [The engine waits for the final lines of a source, and a finish reads them](0122-meetings-the-engine-waits-for-the-final-lines.md) | Accepted | 2026-12-22 | 16 of 73 meetings kept the app's draft, with "Me" on every line, and the run after a recording could name lines that were gone a minute later |
 
 ## Live computer use
 

@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -23,6 +24,7 @@ import { faceTimePlatform } from "./platforms/facetime";
 import { showText } from "./show-text";
 import { preserveSourceAudio } from "./source-audio";
 import { copyBackedSource, copyOnlySource, ownedCopySource, readSourceCopy, saveSourceCopy } from "./source-copy";
+import { localCompletionSource, refreshSavedSource } from "./sources";
 import { speakerStatsRead } from "./window-reads";
 
 let stores = 0;
@@ -1464,7 +1466,7 @@ describe("the record's own copy of its source", () => {
     });
 
     test("a saved-source read requires a local copy and never inherits the provider word list", async () => {
-        const { savedMeetingSource, localCompletionSource } = await import("./sources");
+        const { savedMeetingSource } = await import("./sources");
         const { makeCall, ordinary } = await import("./testing/scenarios");
         const { store, record } = await newRecord();
         expect(savedMeetingSource(record, store)).toBeUndefined();
@@ -1491,6 +1493,42 @@ describe("the record's own copy of its source", () => {
             } finally {
                 reload.mockRestore();
             }
+        }
+    });
+
+    test("a source that lost its lines never empties the copy", async () => {
+        const { store, record } = await newRecord();
+        const folder = store.folder(record.id);
+        const meeting = await copyBackedSource(fakeSource(), folder).load("abc");
+        const emptied: TranscriptSource = { ...fakeSource(), load: async () => ({ ...meeting, transcript: [] }) };
+        expect((await copyBackedSource(emptied, folder).load("abc")).transcript).toHaveLength(2);
+        expect(readSourceCopy(folder, "meeting", ref)?.value.transcript).toHaveLength(2);
+    });
+
+    test("a step that reads only the copy first takes the final lines the source wrote after a draft", async () => {
+        const { store, record } = await newRecord({ sources: { wisprflow: { meetingId: "abc" } } });
+        const folder = store.folder(record.id);
+        const final = await fakeSource().load("abc");
+        const line = { speaker: "Me", startSec: 0, text: "Ahoj. Čau." };
+        saveSourceCopy(folder, "meeting", ref, { ...final, draft: true, transcript: [line] });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue(final);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const saved = async () => (await (await localCompletionSource(record, store)).source.load("abc")).transcript;
+
+        try {
+            expect(await saved()).toEqual([line]);
+            await refreshSavedSource(record, store);
+            expect(await saved()).toEqual(final.transcript);
+            // It stays on this Mac, and a source that cannot answer leaves the copy.
+            expect(load.mock.calls[0]?.[1]).toEqual({ remote: false });
+            load.mockRejectedValue(new Error("the app is gone"));
+            await refreshSavedSource(record, store);
+            expect(await saved()).toEqual(final.transcript);
+        } finally {
+            load.mockRestore();
+            evidence.mockRestore();
+            clock.mockRestore();
         }
     });
 

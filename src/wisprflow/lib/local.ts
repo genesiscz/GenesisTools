@@ -43,6 +43,9 @@ interface MeetingRow {
     speakerMapPendingPush: number;
     shareSlug: string | null;
     isDeleted: number;
+    /** The stops of the recording, and the last one the refined text covers. Absent in an older app. */
+    latestRecordingStopSeq?: number | null;
+    refinePipelineRanThroughStopSeq?: number | null;
 }
 
 interface RefinedLine {
@@ -272,6 +275,13 @@ export function localMeetingRevision(id: string): string | undefined {
     });
 }
 
+/** Whether the app still has to write (or write again) the refined text of the lines it gives now. */
+function isDraft(row: MeetingRow, refinedLines: number, lines: number): boolean {
+    const { latestRecordingStopSeq: stops, refinePipelineRanThroughStopSeq: refined } = row;
+    const recordedMore = typeof stops === "number" && typeof refined === "number" && stops > refined;
+    return lines > 0 && (refinedLines === 0 || recordedMore);
+}
+
 export function getLocalMeeting(id: string, dir = WISPR_DIR): Meeting | undefined {
     return withDb((db) => {
         const row = db.query<MeetingRow, [string]>("SELECT * FROM Meetings WHERE id = ?").get(id);
@@ -294,6 +304,7 @@ export function getLocalMeeting(id: string, dir = WISPR_DIR): Meeting | undefine
             { id, entries: transcript.length, corrections: edits.size, speakers: participants.length, gap },
             "read local meeting"
         );
+        const draft = isDraft(row, refined.length, transcript.length);
 
         return {
             ...toSummary(db, row, dir),
@@ -303,6 +314,7 @@ export function getLocalMeeting(id: string, dir = WISPR_DIR): Meeting | undefine
             transcript,
             speakerRenamePending: row.speakerMapPendingPush === 1,
             transcriptGap: gap,
+            ...(draft ? { transcriptDraft: true } : {}),
         };
     }, dir);
 }
