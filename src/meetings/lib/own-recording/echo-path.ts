@@ -2,8 +2,8 @@ import { correlateEcho } from "@genesiscz/utils/meetings/echo";
 
 /**
  * How much of the microphone's sound is the call from the loudspeakers. `correlateEcho` knows one delay and one gain,
- * and in a room that explains little: the walls answer for a quarter of a second, and the median echo of ten
- * recordings correlated below 0.4. So its delay is the start, and a short room response is fitted from there. What the
+ * and in a room that explains little: the walls answer for a quarter of a second, and in seven recordings
+ * with loudspeakers most of the echo stayed far below the limit. So its delay is the start, and a short room response is fitted from there. What the
  * response predicts is echo; a voice in the room is what is left.
  */
 
