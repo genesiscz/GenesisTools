@@ -289,4 +289,28 @@ describe("pre-push hook reads the pushed commit", () => {
         put("scripts/ci/logging-guard.sh", "exit 0\n");
         expect(again(good).output).not.toContain(reused);
     }, 60_000);
+
+    test("a source file that another process edits during the stages leaves no receipt, also when the edit is taken back", () => {
+        const { root, git, put, base } = hookRepo();
+        // The dashboard lint is the first stage after the start is taken: it plays the other process.
+        const script = (command: string) =>
+            `{ "private": true, "scripts": { "lint:dashboard": "${command}", "typecheck": "bun scripts/ci/typecheck.ts" } }\n`;
+        put("package.json", script("cp src/types.txt .git/kept && echo ok > src/types.txt"));
+        put("src/types.txt", "BROKEN\n");
+        const broken = commitAll(git, "breaks the types");
+
+        // The stages read the other process's fix, so this run passes on files the commit does not hold.
+        expect(push(root, broken, base).code).toBe(0);
+        git("checkout", "--", "src/types.txt");
+        const retry = push(root, broken, base);
+        expect(retry.output).not.toContain("already passed every stage");
+
+        git("checkout", "--", "src/types.txt");
+        put("package.json", script("cp src/app.txt .git/kept && echo x > src/app.txt && cp .git/kept src/app.txt"));
+        put("src/types.txt", "ok\n");
+        const good = commitAll(git, "takes its edit back");
+        expect(push(root, good, base).code).toBe(0);
+        expect(git("status", "--porcelain")).toBe("");
+        expect(push(root, good, base).output).not.toContain("already passed every stage");
+    }, 60_000);
 });
