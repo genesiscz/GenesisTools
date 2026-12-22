@@ -582,12 +582,19 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     return { clauses, params };
 }
 
-/** The ORDER BY of each list order. The `after` cursor pages only by creation. */
+/** The ORDER BY of each list order. */
 const ORDER_BY = {
     created: "created_ts, id",
     manual: SIBLING_ORDER,
     updated: "updated_ts DESC, id DESC",
     due: "json_extract(fields, '$.due') IS NULL, json_extract(fields, '$.due'), created_ts, id",
+} as const;
+
+/** The sort key of each order the `after` cursor pages in: the same terms as its ORDER BY, none of them null. */
+const CURSOR_KEY = {
+    created: "created_ts, id",
+    manual: "rank IS NULL, COALESCE(rank, ''), created_ts, id",
+    due: "json_extract(fields, '$.due') IS NULL, COALESCE(json_extract(fields, '$.due'), ''), created_ts, id",
 } as const;
 
 /** One indexed query; rows carry no relations. */
@@ -603,8 +610,13 @@ export function countItems(db: Database, filter: ListFilter): number {
 export function selectItems(db: Database, filter: ListFilter): Item[] {
     const { clauses, params } = filterClauses(filter);
 
+    // The cursor follows the order of the first page, else a later page skips and repeats items. `updated` has no
+    // cursor: the handler refuses it, and here it pages by creation.
+    const order = filter.order ?? "created";
+    const paged = order === "updated" ? "created" : order;
+
     if (filter.after !== undefined) {
-        clauses.push("(created_ts, id) > (SELECT created_ts, id FROM items WHERE id = ?)");
+        clauses.push(`(${CURSOR_KEY[paged]}) > (SELECT ${CURSOR_KEY[paged]} FROM items WHERE id = ?)`);
         params.push(filter.after);
     }
 
@@ -612,9 +624,9 @@ export function selectItems(db: Database, filter: ListFilter): Item[] {
     const requested = filter.limit ?? 500;
     const limit = Number.isFinite(requested) ? Math.max(0, Math.min(5000, Math.trunc(requested))) : 500;
     params.push(limit);
-    const order = filter.after === undefined ? ORDER_BY[filter.order ?? "created"] : ORDER_BY.created;
+    const orderBy = ORDER_BY[filter.after === undefined ? order : paged];
     return db
-        .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY ${order} LIMIT ?`)
+        .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY ${orderBy} LIMIT ?`)
         .all(...params)
         .map(rowToItem);
 }

@@ -264,7 +264,7 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "start after this item ref in creation order; incompatible with under and with order updated"
+                    "start after this item ref in the order of the list (creation order by default); incompatible with under and with order updated"
                 ),
             order: z
                 .enum(["created", "updated", "rank", "due"])

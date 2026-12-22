@@ -2559,6 +2559,18 @@ describe("edit, move and ifRev corners", () => {
         expect(rank(a) < rank(d) && rank(d) < rank(b)).toBe(true);
     });
 
+    test("the after cursor of a top list pages in the manual order of its first page", async () => {
+        const c = ctx("s1");
+        const [a, b, d] = [await spotted(c, "a"), await spotted(c, "b"), await spotted(c, "d")];
+        expect((await write(c, { verb: "move", ref: d, before: a })).ok).toBe(true);
+        const page = (after?: string) => {
+            const result = listItems(db, { top: true, project: "Proj", limit: 1, ...(after ? { after } : {}) });
+            return result.ok ? result.rows.map((row) => row.ref) : [];
+        };
+
+        expect([page(), page(d), page(a), page(b)]).toEqual([[d], [a], [b], []]);
+    });
+
     test("an ifRev ahead of the item names no changed fields", async () => {
         const c = ctx("s1");
         const id = await spotted(c);
