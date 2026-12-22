@@ -108,6 +108,7 @@ import { previewTone } from "./moment-handlers";
 import { voicesHandlers } from "./people-handlers";
 import { readRows } from "./reads-handlers";
 import { MEETINGS_CALL_BEAT_MS, type MeetingsServiceOptions, progressBeat, startMeetingsService } from "./service";
+import { verifiedHello } from "./verified-caller";
 
 /** The code stamp of the tests' service and callers, so the fixture's hello does not name a checkout's path. */
 const CODE = "0123456789ab";
@@ -1708,6 +1709,19 @@ const agentHello: MeetingsHello = {
     protocol: MEETINGS_PROTOCOL,
     code: CODE,
 };
+
+/** A client of its own on the service's socket, as a script writes one: it sends its calls and prints the last answer. */
+const SOCKET_SCRIPT = `
+const calls = JSON.parse(process.env.MEETINGS_CALLS);
+const socket = require("node:net").connect(process.env.MEETINGS_SOCKET);
+let text = "";
+socket.on("data", (chunk) => {
+    text += chunk;
+    const last = text.split("\\n").find((line) => line && JSON.parse(line).id === calls.length);
+    if (last) { process.stdout.write(last); socket.end(); }
+});
+for (const call of calls) socket.write(JSON.stringify({ jsonrpc: "2.0", ...call }) + "\\n");
+`;
 
 /** The error a call rejects with. */
 async function failure(call: Promise<unknown>): Promise<Error> {
@@ -3335,6 +3349,54 @@ describe("the Meetings service's connections", () => {
         // A person's --confirmed stays their own word and asks no journal.
         expect((await call(person, declined)).message).toContain("the sample reached the voice store");
         expect(saved).toHaveBeenCalledTimes(2);
+        // A script that an agent runs and that says it is a person: the service reads the process, not the hello.
+        const scripted = (role: MeetingsHello["role"]) => {
+            const script = Bun.spawn([process.execPath, "-e", SOCKET_SCRIPT], {
+                env: {
+                    ...env.getProcessEnv(),
+                    CLAUDECODE: "1",
+                    CLAUDE_CODE_SESSION_ID: agentHello.session,
+                    MEETINGS_SOCKET: service.entry.socket,
+                    MEETINGS_CALLS: SafeJSON.stringify([
+                        { id: 1, method: "hello", params: { role, protocol: MEETINGS_PROTOCOL } },
+                        { id: 2, method: "voice.enroll", params: { ...declined, confirmed: true } },
+                    ]),
+                },
+                stdout: "pipe",
+                stderr: "inherit",
+            });
+            return new Response(script.stdout).text();
+        };
+        for (const answer of await Promise.all([scripted("cli"), scripted("window")])) {
+            expect(answer).toContain("only the user can confirm an agent's voice sample");
+        }
+        expect(saved).toHaveBeenCalledTimes(2);
+    });
+
+    test("the window an agent's shell opened stays the user's; the same variables in a script make it that agent's", () => {
+        const app = "/Users/alex/Applications/GenesisTools.app/Contents/MacOS/GenesisTools";
+        const asked: Array<boolean | undefined> = [];
+        const reads = (executable: string) => ({
+            self: 1,
+            executable: () => executable,
+            behind: (pid: number, options?: { environment?: boolean }) => {
+                asked.push(options?.environment);
+                return options?.environment
+                    ? { harness: "codex", sessionId: "s1", pid, by: "environment" as const }
+                    : null;
+            },
+        });
+        const window: MeetingsHello = { role: "window", protocol: MEETINGS_PROTOCOL };
+
+        expect(verifiedHello(window, 50, reads(app))).toEqual(window);
+        expect(verifiedHello(window, 50, reads("/opt/bun"))).toEqual({ ...window, harness: "codex", session: "s1" });
+        expect(verifiedHello(hello, 50, reads(app))).toMatchObject({ role: "cli", harness: "codex" });
+        expect(asked).toEqual([false, true, true]);
+        // The service's own process, an unknown peer and a caller that names its harness are taken at their word.
+        expect(verifiedHello(hello, 1, reads(app))).toBe(hello);
+        expect(verifiedHello(hello, null, reads(app))).toBe(hello);
+        expect(verifiedHello(agentHello, 50, reads(app))).toBe(agentHello);
+        expect(asked).toHaveLength(3);
     });
 
     test("a relayed decision the user confirmed goes through decision.apply's own handler and names the user (D443)", async () => {

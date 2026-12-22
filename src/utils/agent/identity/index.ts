@@ -25,7 +25,14 @@ import type {
 
 export { hostLabel, resolveEnvHost } from "./env";
 export { clearGitFactsCache, gitCommonRoot } from "./git";
-export { callerSessionReadable, type PeerCaller, readPeerCaller } from "./peer";
+export {
+    type AgentBehind,
+    type AgentBehindOptions,
+    agentBehindProcess,
+    callerSessionReadable,
+    type PeerCaller,
+    readPeerCaller,
+} from "./peer";
 export { CALLER_SOURCES } from "./sources";
 export type * from "./types";
 
