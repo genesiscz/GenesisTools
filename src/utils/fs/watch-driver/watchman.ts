@@ -259,6 +259,19 @@ export function watchmanDriver(
                 continue;
             }
 
+            // The questions above waited on the daemon: this process or another may have opened the root meanwhile.
+            if (!gone && (inUse.get(root) ?? 0) > 0) {
+                kept.push({ root, reason: "in-use" });
+                continue;
+            }
+
+            const latest = ledgerOf().read()[root];
+
+            if (!gone && latest && now() - latest.lastUsedAt < options.idleMs) {
+                kept.push({ root, reason: "recent" });
+                continue;
+            }
+
             if (!options.dryRun) {
                 try {
                     await send((c, done) => c.command(["watch-del", root], done), { timeoutMs: openMs });

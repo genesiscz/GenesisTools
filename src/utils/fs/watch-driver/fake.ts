@@ -8,7 +8,6 @@ interface FakeRoot {
     pendingLoss: WatchLoss | null;
     holds: number;
     releases: Array<() => void>;
-    closed: boolean;
 }
 
 export type FakeWatchDriver = WatchDriver & {
@@ -39,7 +38,6 @@ export function fakeDriver(): FakeWatchDriver {
                 pendingLoss: null,
                 holds: 0,
                 releases: [],
-                closed: false,
             };
             roots.set(root, state);
         }
@@ -48,6 +46,10 @@ export function fakeDriver(): FakeWatchDriver {
     };
 
     const waitForRelease = (state: FakeRoot, fenceMs: number, signal?: AbortSignal): Promise<boolean> => {
+        if (signal?.aborted) {
+            return Promise.resolve(false);
+        }
+
         if (state.holds === 0) {
             return Promise.resolve(true);
         }
@@ -74,7 +76,8 @@ export function fakeDriver(): FakeWatchDriver {
 
     const watchedRoot = (root: string): WatchedRoot => {
         const state = stateOf(root);
-        state.closed = false;
+        // Per handle: a root opened again must not bring an earlier, closed handle back to life.
+        let closed = false;
 
         return {
             get instance() {
@@ -83,7 +86,7 @@ export function fakeDriver(): FakeWatchDriver {
             async changesSince(since, options): Promise<WatchChanges> {
                 const started = performance.now();
 
-                if (state.closed) {
+                if (closed) {
                     return { kind: "lost", reason: "closed" };
                 }
 
@@ -122,7 +125,7 @@ export function fakeDriver(): FakeWatchDriver {
                 return { kind: "changes", clock, changes, fenceMs };
             },
             async close() {
-                state.closed = true;
+                closed = true;
             },
         };
     };

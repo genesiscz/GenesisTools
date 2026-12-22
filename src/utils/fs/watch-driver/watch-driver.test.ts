@@ -297,3 +297,64 @@ describe("the watchman driver releases only the idle watches it added", () => {
         expect(ledger.read()).toEqual({});
     });
 });
+
+describe("the fake driver's handles", () => {
+    const spec = { root: "/repo", gitDir: "/repo/.git" };
+
+    it("answers an already aborted fence as timed out, held or not", async () => {
+        const driver = fakeDriver();
+        const opened = await driver.open(spec);
+
+        if (!opened.ok) {
+            throw new Error(opened.detail);
+        }
+
+        const signal = AbortSignal.abort();
+        const answer = await opened.watched.changesSince(null, { fenceMs: 10, signal });
+        expect(answer).toMatchObject({ kind: "lost", reason: "fence-timeout" });
+    });
+
+    it("keeps a closed handle closed after the root is opened again", async () => {
+        const driver = fakeDriver();
+        const first = await driver.open(spec);
+
+        if (!first.ok) {
+            throw new Error(first.detail);
+        }
+
+        await first.watched.close();
+        await driver.open(spec);
+
+        expect(await first.watched.changesSince(null, { fenceMs: 10 })).toMatchObject({ reason: "closed" });
+    });
+});
+
+describe("the watchman driver's release and a root taken up while it asks", () => {
+    it("keeps the root instead of running watch-del", async () => {
+        const daemon = new FakeDaemon();
+        const ledger = memoryLedger({ "/ours": { addedAt: 0, lastUsedAt: 0 } });
+        daemon.roots.add("/ours");
+        const client = daemon.client();
+        const driver = watchmanDriver({
+            ledger,
+            now: () => 1_000_000,
+            exists: () => true,
+            client: () => ({
+                ...client,
+                command(args, done) {
+                    // Another process uses the root while this one waits for the daemon.
+                    if (args[0] === "trigger-list") {
+                        ledger.touch("/ours", 1_000_000);
+                    }
+
+                    client.command(args, done);
+                },
+            }),
+        });
+
+        const answer = await driver.release({ idleMs: 60_000 });
+
+        expect(answer.ok && answer.kept).toEqual([{ root: "/ours", reason: "recent" }]);
+        expect(daemon.roots.has("/ours")).toBe(true);
+    });
+});
