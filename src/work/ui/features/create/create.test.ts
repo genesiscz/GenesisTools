@@ -22,6 +22,17 @@ import {
 } from "./draft";
 import { parseEstimate, parseQuickAdd, withoutToken } from "./quick-add";
 
+describe("a pasted CSV", () => {
+    it("a quoted cell keeps its line breaks, and the next row stays a row", () => {
+        const pasted = parsePaste('title,body\nFirst,"line one\nline two"\nSecond,plain');
+
+        expect(pasted.rows.map((row) => [row.title, row.body, row.line])).toEqual([
+            ["First", "line one\nline two", 2],
+            ["Second", "plain", 4],
+        ]);
+    });
+});
+
 describe("linesInSelection", () => {
     it("picks the lines a rendered selection covers, in the block it was made in, and the one line a part names", () => {
         const lines = splitLines({
