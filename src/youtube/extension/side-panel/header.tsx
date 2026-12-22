@@ -1,6 +1,7 @@
 import { useMe } from "@ext/api.hooks";
-import { usePanelPlacement } from "@ext/placement-store";
-import { ChevronDown, ChevronUp, Settings } from "lucide-react";
+import { DrawerCloseContext } from "@ext/side-panel/panel-shell";
+import { ChevronDown, ChevronUp, Settings, X } from "lucide-react";
+import { useContext } from "react";
 
 /** 💎 balance pill — renders only while `GET /users/me` succeeds (logged in);
  *  live-updates through the `["me"]` invalidations after ask/generate/topup. */
@@ -31,8 +32,8 @@ export function Header({
     onToggleCollapse: () => void;
     onOpenSettings?: () => void;
 }) {
-    // In the drawer the fold button gives way to the drawer's own close button.
-    const docked = usePanelPlacement() === "docked";
+    // In the drawer the fold button gives way to the button that closes it.
+    const closeDrawer = useContext(DrawerCloseContext);
     const Icon = collapsed ? ChevronDown : ChevronUp;
     return (
         <header className="flex items-center justify-between px-4 py-2.5">
@@ -54,7 +55,17 @@ export function Header({
                         <Settings className="size-3.5" strokeWidth={2} />
                     </button>
                 ) : null}
-                {docked ? null : (
+                {closeDrawer ? (
+                    <button
+                        type="button"
+                        onClick={closeDrawer}
+                        aria-label="Close the panel"
+                        title="Close"
+                        className="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/6 hover:text-foreground"
+                    >
+                        <X className="size-4" aria-hidden />
+                    </button>
+                ) : (
                     <button
                         type="button"
                         onClick={onToggleCollapse}
