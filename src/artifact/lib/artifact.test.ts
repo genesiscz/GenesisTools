@@ -1324,6 +1324,7 @@ test("publishes the built artifact to a paired server and reuses its id on repub
         expect((await listPublishedArtifacts())[0]?.stale).toBe(true);
         await publishArtifact(input);
         expect((await listPublishedArtifacts())[0]?.stale).toBe(false);
+        expect(await (await fetch(url)).text()).toContain("fixture-changed-script");
 
         const later = new Date(Date.now() + 5000);
         utimesSync(entry, later, later);
