@@ -60,6 +60,9 @@ hidden and under the owner that it had. The other played samples had the owner t
 - **The repaired library** (178 samples, 93 heard, 85 not): no sample changes sides, and the same 167 samples support
   guesses. 69 of the 85 are now trusted because of heard samples, and 5 are doubted with a name (4 of them had none).
   The gain is for the samples that come next.
+- **A blind replay of three meetings** (`scripts/benchmarks/meetings/diar/finish.ts`, `--library cold --record blind
+  --arm global`, the repaired library, this change against `f7ecdeaa48`): all 2,544 lines have the same name and state.
+  By ear 58 lines are right and 6 wrong before and after, with 9 questions both times.
 
 ## Clips with several people
 
