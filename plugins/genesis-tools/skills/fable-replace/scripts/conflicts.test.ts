@@ -1,15 +1,18 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { listConflicts, resolveConflicts } from "./conflicts";
+import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
 import { run } from "./sweep-many-files";
 import type { FileEdit } from "./types";
 
 // listConflicts and resolveConflicts on real repositories: merge, rebase, cherry-pick, revert and stash pop. The
 // listing comes from the three git stages; resolving plans FileEdits that the engine writes, so git add stays with the
 // caller. The tests build each conflict with git itself, so the markers are the ones git really writes.
+
+// Most cases run a dozen git processes; a loaded machine needs more than the default five seconds.
+setDefaultTimeout(60_000);
 
 const ENV_KEYS = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 const saved = new Map<string, string | undefined>();
@@ -85,7 +88,17 @@ const apply = (r: Repo, files: Contents): void => {
 };
 
 /** A base commit on main, "theirs" on branch feature, "ours" on main; then feature is merged into main. */
-const merged = (base: Contents, ours: Contents, theirs: Contents, setup?: (r: Repo) => void): Repo => {
+const merged = ({
+    base,
+    ours,
+    theirs,
+    setup,
+}: {
+    base: Contents;
+    ours: Contents;
+    theirs: Contents;
+    setup?: (r: Repo) => void;
+}): Repo => {
     const r = repo();
     setup?.(r);
     apply(r, base);
@@ -112,7 +125,7 @@ const THEIRS = lines("const a = 1;", "const b = 200;", "const c = 3;");
 
 describe("listing", () => {
     test("a merge with an edit-edit block: kind, line, diffs against the base, named sides", () => {
-        const r = merged({ "a.ts": BASE }, { "a.ts": OURS }, { "a.ts": THEIRS });
+        const r = merged({ base: { "a.ts": BASE }, ours: { "a.ts": OURS }, theirs: { "a.ts": THEIRS } });
         const list = listConflicts({ cwd: r.dir });
         expect(list.operation).toBe("merge");
         expect(list.ours).toContain("main");
@@ -130,11 +143,11 @@ describe("listing", () => {
     });
 
     test("both-insert has an empty base, delete-edit is named, and ids count across files", () => {
-        const r = merged(
-            { "a.txt": lines("top", "end"), "b.txt": lines("top", "old", "end") },
-            { "a.txt": lines("top", "mine", "end"), "b.txt": lines("top", "end") },
-            { "a.txt": lines("top", "yours", "end"), "b.txt": lines("top", "old changed", "end") }
-        );
+        const r = merged({
+            base: { "a.txt": lines("top", "end"), "b.txt": lines("top", "old", "end") },
+            ours: { "a.txt": lines("top", "mine", "end"), "b.txt": lines("top", "end") },
+            theirs: { "a.txt": lines("top", "yours", "end"), "b.txt": lines("top", "old changed", "end") },
+        });
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts.map((c) => [c.file, c.kind])).toEqual([
             ["a.txt", "both-insert"],
@@ -146,20 +159,24 @@ describe("listing", () => {
     });
 
     test("a file added on both sides is a both-insert", () => {
-        const r = merged({ "k.txt": "k\n" }, { "new.txt": "mine\n" }, { "new.txt": "yours\n" });
+        const r = merged({ base: { "k.txt": "k\n" }, ours: { "new.txt": "mine\n" }, theirs: { "new.txt": "yours\n" } });
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         expect([c.file, c.kind, c.ours, c.theirs]).toEqual(["new.txt", "both-insert", "mine", "yours"]);
     });
 
     test("inside names the enclosing declaration", () => {
         const fn = (v: string): string => lines("export function total(x: number) {", `    return x ${v};`, "}");
-        const r = merged({ "a.ts": fn("+ 0") }, { "a.ts": fn("+ 1") }, { "a.ts": fn("+ 2") });
+        const r = merged({ base: { "a.ts": fn("+ 0") }, ours: { "a.ts": fn("+ 1") }, theirs: { "a.ts": fn("+ 2") } });
         expect(listConflicts({ cwd: r.dir }).conflicts[0].inside).toBe("function total");
     });
 
     test("a block over 60 lines is cut in the middle with a count", () => {
         const many = (p: string): string => lines("top", ...Array.from({ length: 100 }, (_, i) => p + i), "end");
-        const r = merged({ "a.txt": lines("top", "end") }, { "a.txt": many("o") }, { "a.txt": many("t") });
+        const r = merged({
+            base: { "a.txt": lines("top", "end") },
+            ours: { "a.txt": many("o") },
+            theirs: { "a.txt": many("t") },
+        });
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         const shown = c.ours.split("\n");
         expect(shown.length).toBeLessThan(62);
@@ -175,11 +192,11 @@ describe("listing", () => {
     });
 
     test("a cwd below the root: paths are relative to it, and the whole repository is listed", () => {
-        const r = merged(
-            { "sub dir/a.txt": "x\n", "b.txt": "x\n" },
-            { "sub dir/a.txt": "o\n", "b.txt": "o\n" },
-            { "sub dir/a.txt": "t\n", "b.txt": "t\n" }
-        );
+        const r = merged({
+            base: { "sub dir/a.txt": "x\n", "b.txt": "x\n" },
+            ours: { "sub dir/a.txt": "o\n", "b.txt": "o\n" },
+            theirs: { "sub dir/a.txt": "t\n", "b.txt": "t\n" },
+        });
         const list = listConflicts({ cwd: path.join(r.dir, "sub dir") });
         expect(list.conflicts.map((c) => c.file).sort()).toEqual([path.join("..", "b.txt"), "a.txt"]);
     });
@@ -187,11 +204,11 @@ describe("listing", () => {
     test("delete on one side, binary, lockfile and generated files have no blocks, only a reason", () => {
         const bin = (n: number): Buffer => Buffer.from([0, 1, n, 0]);
         const gen = (v: string): string => lines("// @generated", `export const v = ${v};`);
-        const r = merged(
-            { "gone.txt": "x\n", "bun.lock": "a\n", "g.ts": gen("0"), "i.bin": bin(1) },
-            { "gone.txt": null, "bun.lock": "o\n", "g.ts": gen("1"), "i.bin": bin(2) },
-            { "gone.txt": "changed\n", "bun.lock": "t\n", "g.ts": gen("2"), "i.bin": bin(3) }
-        );
+        const r = merged({
+            base: { "gone.txt": "x\n", "bun.lock": "a\n", "g.ts": gen("0"), "i.bin": bin(1) },
+            ours: { "gone.txt": null, "bun.lock": "o\n", "g.ts": gen("1"), "i.bin": bin(2) },
+            theirs: { "gone.txt": "changed\n", "bun.lock": "t\n", "g.ts": gen("2"), "i.bin": bin(3) },
+        });
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
         const why = new Map(list.files.map((f) => [f.file, f.reason]));
@@ -254,7 +271,11 @@ describe("listing", () => {
 
     test("conflicts that git splits around shared lines are each listed and resolved alone", async () => {
         const file = (a: string, b: string): string => lines("s", "{", a, "}", "", "{", b, "}", "e");
-        const r = merged({ "a.txt": file("1", "2") }, { "a.txt": file("o1", "o2") }, { "a.txt": file("t1", "t2") });
+        const r = merged({
+            base: { "a.txt": file("1", "2") },
+            ours: { "a.txt": file("o1", "o2") },
+            theirs: { "a.txt": file("t1", "t2") },
+        });
         const list = listConflicts({ cwd: r.dir });
         expect(list.files).toEqual([]);
         const resolve: Record<string, "ours" | "theirs"> = {};
@@ -266,8 +287,13 @@ describe("listing", () => {
     });
 
     test("a file that git merged without markers is never called resolved", () => {
-        const r = merged({ "a.txt": "x\n" }, { "a.txt": "o\n" }, { "a.txt": "t\n" }, (x) => {
-            x.put(".gitattributes", "a.txt -merge\n");
+        const r = merged({
+            base: { "a.txt": "x\n" },
+            ours: { "a.txt": "o\n" },
+            theirs: { "a.txt": "t\n" },
+            setup: (x) => {
+                x.put(".gitattributes", "a.txt -merge\n");
+            },
         });
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
@@ -276,7 +302,7 @@ describe("listing", () => {
     });
 
     test("an unmerged file that is missing from disk is named", () => {
-        const r = merged({ "a.txt": "x\n" }, { "a.txt": "o\n" }, { "a.txt": "t\n" });
+        const r = merged({ base: { "a.txt": "x\n" }, ours: { "a.txt": "o\n" }, theirs: { "a.txt": "t\n" } });
         fs.unlinkSync(path.join(r.dir, "a.txt"));
         expect(listConflicts({ cwd: r.dir }).files[0].reason).toContain("missing");
     });
@@ -295,7 +321,7 @@ describe("listing", () => {
     });
 
     test("a missing git binary is an error, never an empty list", () => {
-        const r = merged({ "a.txt": "x\n" }, { "a.txt": "o\n" }, { "a.txt": "t\n" });
+        const r = merged({ base: { "a.txt": "x\n" }, ours: { "a.txt": "o\n" }, theirs: { "a.txt": "t\n" } });
         const before = process.env.PATH;
         process.env.PATH = path.join(root, "nothing");
         try {
@@ -310,7 +336,11 @@ describe("the working file decides what is open", () => {
     const two = (a: string, b: string): string => lines("s", a, "m1", "m2", "m3", "m4", "m5", b, "e");
 
     test("a block answered by hand is not listed, and the other keeps its own place", () => {
-        const r = merged({ "a.txt": two("1", "2") }, { "a.txt": two("o1", "o2") }, { "a.txt": two("t1", "t2") });
+        const r = merged({
+            base: { "a.txt": two("1", "2") },
+            ours: { "a.txt": two("o1", "o2") },
+            theirs: { "a.txt": two("t1", "t2") },
+        });
         expect(listConflicts({ cwd: r.dir }).conflicts).toHaveLength(2);
         r.put("a.txt", r.read("a.txt").replace(/<<<<<<<[^\n]*\no1\n=======\nt1\n>>>>>>>[^\n]*\n/, "by hand\n"));
         const list = listConflicts({ cwd: r.dir });
@@ -319,7 +349,7 @@ describe("the working file decides what is open", () => {
     });
 
     test("an edit inside the markers is not listed and not overwritten", () => {
-        const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
+        const r = merged({ base: { "a.txt": BASE }, ours: { "a.txt": OURS }, theirs: { "a.txt": THEIRS } });
         r.put("a.txt", r.read("a.txt").replace("const b = 20;\n", "const b = 21; // mine\n"));
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
@@ -327,7 +357,7 @@ describe("the working file decides what is open", () => {
     });
 
     test("a whole side deleted inside the markers is noticed", () => {
-        const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
+        const r = merged({ base: { "a.txt": BASE }, ours: { "a.txt": OURS }, theirs: { "a.txt": THEIRS } });
         r.put("a.txt", r.read("a.txt").replace("const b = 20;\n", ""));
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
@@ -336,7 +366,11 @@ describe("the working file decides what is open", () => {
 
     test("a line removed from one side inside the markers is noticed", () => {
         const many = (p: string): string => lines("top", `${p}1`, `${p}2`, "end");
-        const r = merged({ "a.txt": many("b") }, { "a.txt": many("o") }, { "a.txt": many("t") });
+        const r = merged({
+            base: { "a.txt": many("b") },
+            ours: { "a.txt": many("o") },
+            theirs: { "a.txt": many("t") },
+        });
         r.put("a.txt", r.read("a.txt").replace("o1\n", ""));
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
@@ -344,7 +378,7 @@ describe("the working file decides what is open", () => {
     });
 
     test("an unclosed block puts the whole file aside", () => {
-        const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
+        const r = merged({ base: { "a.txt": BASE }, ours: { "a.txt": OURS }, theirs: { "a.txt": THEIRS } });
         r.put("a.txt", r.read("a.txt").replace(/>>>>>>>[^\n]*\n/, ""));
         const list = listConflicts({ cwd: r.dir });
         expect(list.conflicts).toEqual([]);
@@ -352,7 +386,7 @@ describe("the working file decides what is open", () => {
     });
 
     test("an edit outside the markers survives the resolve", async () => {
-        const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
+        const r = merged({ base: { "a.txt": BASE }, ours: { "a.txt": OURS }, theirs: { "a.txt": THEIRS } });
         r.put("a.txt", `// note\n${r.read("a.txt")}`);
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         await write(r.dir, resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "theirs" } }).edits);
@@ -360,8 +394,67 @@ describe("the working file decides what is open", () => {
     });
 });
 
+describe("a block that was edited by hand stays closed", () => {
+    const two = (a: string, b: string): string => lines("s", a, "m1", "m2", "m3", "m4", "m5", b, "e");
+    const twoBlocks = (): Repo =>
+        merged({
+            base: { "a.txt": two("1", "2") },
+            ours: { "a.txt": two("o1", "o2") },
+            theirs: { "a.txt": two("t1", "t2") },
+        });
+
+    test("a side copied from another block is not accepted because each line is somewhere in its stage", () => {
+        const r = twoBlocks();
+        r.put("a.txt", r.read("a.txt").replace("o1\n", "o2\n"));
+        const list = listConflicts({ cwd: r.dir });
+        expect(list.conflicts.map((c) => c.theirs.includes("t2"))).toEqual([true]);
+        expect(list.files[0]?.reason).toContain("does not match the git stages");
+
+        const block = (side: string): string => lines("{", side, "}", "gap1", "gap2", "gap3", "gap4");
+        const file = (a: string, b: string): string => block(a) + block(b);
+        const same = merged({
+            base: { "a.txt": file("1", "2") },
+            ours: { "a.txt": file("o1", "o2") },
+            theirs: { "a.txt": file("t1", "t2") },
+        });
+        same.put("a.txt", same.read("a.txt").replace("o1\n", "o2\n"));
+        expect(listConflicts({ cwd: same.dir }).conflicts.map((c) => c.theirs.includes("t2"))).toEqual([true]);
+    });
+
+    test("an edit of the diff3 base alone closes the block, and an untouched one stays open", () => {
+        const diff3 = (): Repo =>
+            merged({
+                base: { "a.txt": "a\nb\nc\n" },
+                ours: { "a.txt": "a\no\nc\n" },
+                theirs: { "a.txt": "a\nt\nc\n" },
+                setup: (r) => {
+                    r.git("config", "merge.conflictStyle", "diff3");
+                },
+            });
+        expect(listConflicts({ cwd: diff3().dir }).conflicts).toHaveLength(1);
+        for (const written of ["B, edited\n", ""]) {
+            const r = diff3();
+            r.put("a.txt", r.read("a.txt").replace("\nb\n=", `\n${written}=`));
+            expect(listConflicts({ cwd: r.dir }).conflicts).toEqual([]);
+        }
+    });
+
+    test("a repeated answer for one of two equal blocks is refused, not given to the other", async () => {
+        const r = merged({
+            base: { "a.txt": two("x", "x") },
+            ours: { "a.txt": two("o", "o") },
+            theirs: { "a.txt": two("t", "t") },
+        });
+        const [first] = listConflicts({ cwd: r.dir }).conflicts;
+        const answer = { [first.id]: "ours" as const };
+        await write(r.dir, resolveConflicts({ cwd: r.dir, resolve: answer }).edits);
+        expect(() => resolveConflicts({ cwd: r.dir, resolve: answer })).toThrow("no open conflict");
+    });
+});
+
 describe("resolving", () => {
-    const one = (ours = OURS, theirs = THEIRS): Repo => merged({ "a.ts": BASE }, { "a.ts": ours }, { "a.ts": theirs });
+    const one = (ours = OURS, theirs = THEIRS): Repo =>
+        merged({ base: { "a.ts": BASE }, ours: { "a.ts": ours }, theirs: { "a.ts": theirs } });
 
     test("a choice that leaves code that does not parse is refused, although the file with markers never parsed", async () => {
         const r = one();
@@ -383,7 +476,7 @@ describe("resolving", () => {
             [{ text: "" }, lines("const a = 1;", "const c = 3;")],
         ];
         for (const [choice, expected] of wanted) {
-            const r = merged({ "a.txt": BASE }, { "a.txt": OURS }, { "a.txt": THEIRS });
+            const r = merged({ base: { "a.txt": BASE }, ours: { "a.txt": OURS }, theirs: { "a.txt": THEIRS } });
             const [c] = listConflicts({ cwd: r.dir }).conflicts;
             const plan = resolveConflicts({ cwd: r.dir, resolve: { [c.id]: choice } });
             expect(plan.open).toEqual([]);
@@ -411,7 +504,11 @@ describe("resolving", () => {
         );
 
     test("two added functions that share their closing lines both get them", async () => {
-        const r = merged({ "a.test.ts": added() }, { "a.test.ts": added("ours") }, { "a.test.ts": added("theirs") });
+        const r = merged({
+            base: { "a.test.ts": added() },
+            ours: { "a.test.ts": added("ours") },
+            theirs: { "a.test.ts": added("theirs") },
+        });
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         expect(c.kind).toBe("both-insert");
         expect(c.ours.split("\n").at(-1)).toBe("        ours();");
@@ -423,23 +520,28 @@ describe("resolving", () => {
     });
 
     test("lines go between two sides only when they close what both sides open", () => {
-        const joinedOf = (file: string, base: string, ours: string, theirs: string) => {
-            const r = merged({ [file]: base }, { [file]: ours }, { [file]: theirs });
+        const joinedOf = ({ file, base, ours, theirs }: Record<"file" | "base" | "ours" | "theirs", string>) => {
+            const r = merged({ base: { [file]: base }, ours: { [file]: ours }, theirs: { [file]: theirs } });
             const [c] = listConflicts({ cwd: r.dir }).conflicts;
             return resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours-then-theirs" } }).joined;
         };
         // Whole statements, a file that is no code, and one side that opens more than the other.
         expect(
-            joinedOf("a.ts", lines("a();", "z();"), lines("a();", "o();", "z();"), lines("a();", "t();", "z();"))
+            joinedOf({
+                file: "a.ts",
+                base: lines("a();", "z();"),
+                ours: lines("a();", "o();", "z();"),
+                theirs: lines("a();", "t();", "z();"),
+            })
         ).toEqual([]);
-        expect(joinedOf("a.txt", added(), added("ours"), added("theirs"))).toEqual([]);
+        expect(joinedOf({ file: "a.txt", base: added(), ours: added("ours"), theirs: added("theirs") })).toEqual([]);
         expect(
-            joinedOf(
-                "a.ts",
-                lines("a();", "});"),
-                lines("a();", "o(() => {", "  x();", "});"),
-                lines("a();", "t(() => { if (y) {", "  x();", "});")
-            )
+            joinedOf({
+                file: "a.ts",
+                base: lines("a();", "});"),
+                ours: lines("a();", "o(() => {", "  x();", "});"),
+                theirs: lines("a();", "t(() => { if (y) {", "  x();", "});"),
+            })
         ).toEqual([]);
     });
 
@@ -458,7 +560,11 @@ describe("resolving", () => {
 
     test("an unanswered block stays open while the answered one is written", async () => {
         const two = (a: string, b: string): string => lines("s", a, "m1", "m2", "m3", "m4", "m5", b, "e");
-        const r = merged({ "a.txt": two("1", "2") }, { "a.txt": two("o1", "o2") }, { "a.txt": two("t1", "t2") });
+        const r = merged({
+            base: { "a.txt": two("1", "2") },
+            ours: { "a.txt": two("o1", "o2") },
+            theirs: { "a.txt": two("t1", "t2") },
+        });
         const [first, second] = listConflicts({ cwd: r.dir }).conflicts;
         const plan = resolveConflicts({ cwd: r.dir, resolve: { [second.id]: "theirs" } });
         expect(plan.open).toEqual([first.id]);
@@ -487,11 +593,11 @@ describe("resolving", () => {
     });
 
     test("delete-edit: taking the deleting side removes the lines", async () => {
-        const r = merged(
-            { "b.txt": lines("top", "old", "end") },
-            { "b.txt": lines("top", "end") },
-            { "b.txt": lines("top", "new", "end") }
-        );
+        const r = merged({
+            base: { "b.txt": lines("top", "old", "end") },
+            ours: { "b.txt": lines("top", "end") },
+            theirs: { "b.txt": lines("top", "new", "end") },
+        });
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         const plan = resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours" } });
         await write(r.dir, plan.edits);
@@ -501,15 +607,22 @@ describe("resolving", () => {
 });
 
 describe("bytes stay as they are", () => {
-    const check = async (
-        base: string,
-        ours: string,
-        theirs: string,
-        choice: "ours" | "theirs" | "ours-then-theirs" | { text: string },
-        expected: string,
-        setup?: (r: Repo) => void
-    ): Promise<void> => {
-        const r = merged({ "a.txt": base }, { "a.txt": ours }, { "a.txt": theirs }, setup);
+    const check = async ({
+        base,
+        ours,
+        theirs,
+        choice,
+        expected,
+        setup,
+    }: {
+        base: string;
+        ours: string;
+        theirs: string;
+        choice: ConflictChoice;
+        expected: string;
+        setup?: (r: Repo) => void;
+    }): Promise<void> => {
+        const r = merged({ base: { "a.txt": base }, ours: { "a.txt": ours }, theirs: { "a.txt": theirs }, setup });
         const list = listConflicts({ cwd: r.dir });
         expect(list.files).toEqual([]);
         expect(list.conflicts).toHaveLength(1);
@@ -519,50 +632,112 @@ describe("bytes stay as they are", () => {
     };
 
     test("CRLF", async () => {
-        await check("a\r\nb\r\nc\r\n", "a\r\no\r\nc\r\n", "a\r\nt\r\nc\r\n", "theirs", "a\r\nt\r\nc\r\n");
-        await check("a\r\nb\r\nc\r\n", "a\r\no\r\nc\r\n", "a\r\nt\r\nc\r\n", { text: "x\ny" }, "a\r\nx\r\ny\r\nc\r\n");
+        await check({
+            base: "a\r\nb\r\nc\r\n",
+            ours: "a\r\no\r\nc\r\n",
+            theirs: "a\r\nt\r\nc\r\n",
+            choice: "theirs",
+            expected: "a\r\nt\r\nc\r\n",
+        });
+        await check({
+            base: "a\r\nb\r\nc\r\n",
+            ours: "a\r\no\r\nc\r\n",
+            theirs: "a\r\nt\r\nc\r\n",
+            choice: { text: "x\ny" },
+            expected: "a\r\nx\r\ny\r\nc\r\n",
+        });
     });
 
     test("no final newline on the sides", async () => {
-        await check("a\nb", "a\no", "a\nt", "ours", "a\no");
-        await check("a\nb", "a\no", "a\nt", "ours-then-theirs", "a\no\nt");
-        await check("a\nb", "a\no", "a\nt", { text: "z" }, "a\nz");
-        await check("a\r\nb", "a\r\no", "a\r\nt", "theirs", "a\r\nt");
-        await check("a\nb", "a", "a\nt", "ours", "a");
+        await check({ base: "a\nb", ours: "a\no", theirs: "a\nt", choice: "ours", expected: "a\no" });
+        await check({ base: "a\nb", ours: "a\no", theirs: "a\nt", choice: "ours-then-theirs", expected: "a\no\nt" });
+        await check({ base: "a\nb", ours: "a\no", theirs: "a\nt", choice: { text: "z" }, expected: "a\nz" });
+        await check({ base: "a\r\nb", ours: "a\r\no", theirs: "a\r\nt", choice: "theirs", expected: "a\r\nt" });
+        await check({ base: "a\nb", ours: "a", theirs: "a\nt", choice: "ours", expected: "a" });
     });
 
     test("a BOM on the first line", async () => {
         const bom = "\uFEFF";
-        await check(`${bom}b\nz\n`, `${bom}o\nz\n`, `${bom}t\nz\n`, "theirs", `${bom}t\nz\n`);
-        await check(`${bom}b\nz\n`, `${bom}o\nz\n`, `${bom}t\nz\n`, "ours-then-theirs", `${bom}o\nt\nz\n`);
-        await check(`${bom}b\nz\n`, `${bom}o\nz\n`, `${bom}t\nz\n`, { text: "w" }, `${bom}w\nz\n`);
+        await check({
+            base: `${bom}b\nz\n`,
+            ours: `${bom}o\nz\n`,
+            theirs: `${bom}t\nz\n`,
+            choice: "theirs",
+            expected: `${bom}t\nz\n`,
+        });
+        await check({
+            base: `${bom}b\nz\n`,
+            ours: `${bom}o\nz\n`,
+            theirs: `${bom}t\nz\n`,
+            choice: "ours-then-theirs",
+            expected: `${bom}o\nt\nz\n`,
+        });
+        await check({
+            base: `${bom}b\nz\n`,
+            ours: `${bom}o\nz\n`,
+            theirs: `${bom}t\nz\n`,
+            choice: { text: "w" },
+            expected: `${bom}w\nz\n`,
+        });
+    });
+
+    test("a U+FEFF inside the first line is content and stays", async () => {
+        const inner = "o\uFEFFo\nz\n";
+        await check({ base: "b\nz\n", ours: inner, theirs: "t\nz\n", choice: "ours", expected: inner });
     });
 
     test("a file with ======= and <<<<<<< in its own text", async () => {
         const doc = (v: string): string =>
             lines("Title", "=======", "<<<<<<< HEAD", "keep", v, "=======", "tail", ">>>>>>> x", "end");
         const conflicted = (v: string): string => lines("Title", "=======", v, "=======", "end");
-        await check(conflicted("b"), conflicted("o"), conflicted("t"), "theirs", conflicted("t"));
-        await check(doc("b"), doc("o"), doc("t"), "ours", doc("o"));
+        await check({
+            base: conflicted("b"),
+            ours: conflicted("o"),
+            theirs: conflicted("t"),
+            choice: "theirs",
+            expected: conflicted("t"),
+        });
+        await check({ base: doc("b"), ours: doc("o"), theirs: doc("t"), choice: "ours", expected: doc("o") });
     });
 
     test("conflict-marker-size from the attributes", async () => {
-        await check("a\nb\n", "a\no\n", "a\nt\n", "theirs", "a\nt\n", (r) => {
-            r.put(".gitattributes", "*.txt conflict-marker-size=12\n");
+        await check({
+            base: "a\nb\n",
+            ours: "a\no\n",
+            theirs: "a\nt\n",
+            choice: "theirs",
+            expected: "a\nt\n",
+            setup: (r) => {
+                r.put(".gitattributes", "*.txt conflict-marker-size=12\n");
+            },
         });
     });
 
     test("diff3 style markers in the working file", async () => {
-        await check("a\nb\nc\n", "a\no\nc\n", "a\nt\nc\n", "ours", "a\no\nc\n", (r) => {
-            r.git("config", "merge.conflictStyle", "diff3");
+        await check({
+            base: "a\nb\nc\n",
+            ours: "a\no\nc\n",
+            theirs: "a\nt\nc\n",
+            choice: "ours",
+            expected: "a\no\nc\n",
+            setup: (r) => {
+                r.git("config", "merge.conflictStyle", "diff3");
+            },
         });
-        await check("a\nb\nc\n", "a\no\nc\n", "a\nt\nc\n", "theirs", "a\nt\nc\n", (r) => {
-            r.git("config", "merge.conflictStyle", "zdiff3");
+        await check({
+            base: "a\nb\nc\n",
+            ours: "a\no\nc\n",
+            theirs: "a\nt\nc\n",
+            choice: "theirs",
+            expected: "a\nt\nc\n",
+            setup: (r) => {
+                r.git("config", "merge.conflictStyle", "zdiff3");
+            },
         });
     });
 
     test("an emptied file, and a side that is an empty file", async () => {
-        const r = merged({ "a.txt": "b\n" }, { "a.txt": "" }, { "a.txt": "t\n" });
+        const r = merged({ base: { "a.txt": "b\n" }, ours: { "a.txt": "" }, theirs: { "a.txt": "t\n" } });
         const [c] = listConflicts({ cwd: r.dir }).conflicts;
         expect(c.kind).toBe("delete-edit");
         await write(r.dir, resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours" } }).edits);
