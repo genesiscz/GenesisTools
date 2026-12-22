@@ -6890,6 +6890,7 @@ In setup, the target picker sets `RecordingSetup.target`. Record starts the coun
 The model stays in `starting(take:)` until it receives the first frame for that take.
 During `recording`, the bar shows the clock, Pause and Stop. During `paused`, it offers Resume and Stop.
 The picker resumes only a pause that it starts. Stop enters `finishing`.
+A click on the bar never takes the keyboard from the recorded app; a click in its countdown field does.
 A successful stop enters `done`. The full recorder offers Open in editor, Show in Finder and New recording.
 The widget sends the file to `ScreenRecordingHost.onUse`. A failed start enters `failed`.
 

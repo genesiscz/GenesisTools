@@ -25,7 +25,8 @@ final class RecordingBarTestHost {
             .onPreferenceChange(RecordingBarProbe.Controls.self) { [weak self] in self?.controls = $0 })
         window.alphaValue = 0
         window.level = .init(rawValue: -1000)
-        (window as? NSPanel)?.becomesKeyOnlyIfNeeded = true
+        // Fails here, before a click, when the bar loses its rule: a click would then take the keyboard from the Mac.
+        try XCTUnwrap((window as? NSPanel)?.becomesKeyOnlyIfNeeded == true ? window : nil, "the bar asks for the keyboard at every click")
         if !window.isVisible { window.orderInForSnapshot() }
         // Whether the window is key here depends on the Mac's focus state, not on the bar; `press` checks only that
         // a click never makes it key.
@@ -313,6 +314,17 @@ final class RecordingBarViewTests: XCTestCase {
         let reason = try XCTUnwrap(f.model.capabilities.reasonUnavailable["camera"])
         XCTAssertEqual(reason, "The camera starts with the recording.")
         XCTAssertTrue(camera.hint.contains(reason), camera.hint)
+    }
+
+    /// The countdown is typed, so its field is the one place of the bar where a click asks for the keyboard.
+    func testOnlyATextFieldOfTheBarAsksForTheKeyboard() async throws {
+        let f = try fixture(expanded: true)
+        try await assertBar(f, shows: ["record"] + expandedControls)
+        func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+        let content = try XCTUnwrap(f.panel.window.contentView)
+        XCTAssertFalse(content.needsPanelToBecomeKey, "the bar itself leaves the keyboard with the recorded app")
+        let field = try XCTUnwrap(views(content).compactMap { $0 as? NSTextField }.first(where: \.isEditable), "the countdown field")
+        XCTAssertTrue(field.needsPanelToBecomeKey, "typing the countdown needs the keyboard")
     }
 
     func testExpandedSetupShowsEveryOptionAndExplainsADisabledOne() async throws {

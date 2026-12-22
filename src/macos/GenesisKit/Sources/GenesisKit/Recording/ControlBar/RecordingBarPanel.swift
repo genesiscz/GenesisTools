@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The shortcuts belong to this panel. The recording target keeps its own keyboard while the bar is in the background.
+/// The shortcuts belong to this panel while it holds the keyboard: after `show(focus: true)`, or a click in one of its
+/// text fields. Any other click acts and leaves the keyboard with the app that is recorded.
 private final class RecordingBarWindow: NSPanel {
     var shortcut: ((NSEvent) -> Bool)?
     var escape: (() -> Void)?
@@ -22,6 +23,12 @@ private final class RecordingBarWindow: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) { escape?() }
+}
+
+/// The bar's content. SwiftUI's hosting view asks for the keyboard at a click on some controls, and then the next Space
+/// typed for the recorded app paused the recording. A text field is a view of its own and still asks for it.
+private final class RecordingBarHostingView: FirstMouseHostingView<AnyView> {
+    override var needsPanelToBecomeKey: Bool { false }
 }
 
 /// One window for setup, countdown, the live take and its result. Create it before starting capture and include
@@ -76,7 +83,8 @@ public final class RecordingBarPanel {
         let content = view.fixedSize().onGeometryChange(for: CGSize.self, of: { $0.size }) {
             [weak self] size in DispatchQueue.main.async { self?.resize(to: size) }
         }
-        let hosting = FirstMouseHostingView(rootView: AnyView(RecordingBarRoot(motion: motion, content: content)))
+        let hosting = RecordingBarHostingView(rootView: AnyView(RecordingBarRoot(motion: motion, content: content)))
+        panel.becomesKeyOnlyIfNeeded = true
         panel.contentView = hosting
         let size = RecordingPickerPanel.measure(hosting)
         resize(to: size)

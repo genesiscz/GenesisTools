@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A hosting view that acts on the first click: a panel that never becomes key gets every click as a first click,
 /// and AppKit drops it before SwiftUI sees it unless the view accepts it.
-final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
