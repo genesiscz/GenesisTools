@@ -126,6 +126,77 @@ Use `computer.close_session({app})` to dispose of a retained live session.
   races only capture when a visual target or expectation needs it. A covered AX element
   takes precedence over coordinates. Both visual options are off by default.
 
+#### Drive a window from a goal
+
+Use `drive` when you know the outcome and the next control depends on the picture. Give it a
+trusted, non-sensitive window. The model can click a wrong target, including an unlabelled region.
+An automatic filter for common risky labels cannot tell what an arbitrary control will do.
+
+```ts
+const result = await computer.run_live({
+    session: { app, window_id, timeout_ms: 20000 },
+    drive: { goal: "Show the most recent report. Finish when Quarterly report appears." },
+});
+nodeRepl.write(result);
+```
+
+For the moving target in the repository fixture, ask for repeated clicks and supply a stop
+condition. To reproduce it with a real Apple model, run
+`bun src/control/scripts/live-smoke.ts --background-only --visual-drive`. It opens its own
+temporary app, checks three hits on the shuffled square, then closes that app.
+
+```ts
+const live = computer.live({ app, window_id, timeout_ms: 20000 });
+try {
+    const result = await live.drive({
+        goal: "Click Show shapes, then keep clicking the square until Complete appears.",
+        until: { target: { identifier: "result" }, value: "Complete" },
+    });
+    nodeRepl.write({ status: result.status, trace: result.trace, metrics: result.metrics });
+} finally {
+    live.close();
+}
+```
+
+- **For questions**, use `drive: {goal: "Which column has the highest value?", max_actions: 0}`.
+  Zero enforces read-only operation. A trailing question mark or a recognized English question
+  opener also selects read-only mode. The reply is in `answer` and is a model interpretation.
+- **For actions**, the controller finds controls in Accessibility (AX) and the image. It can press,
+  scroll an observed scroll area, or set a field to a double-quoted literal in the goal. The model can
+  also point inside the window. Set `allow_points: false` to disable all coordinate actions. Use
+  `session.perception: "ocr"` for Vision text regions and OCR stop conditions. The default budget
+  is eight action attempts, configurable from zero through sixteen, and twenty model turns.
+- **For verification**, `until` accepts the same condition as a live step. It takes precedence over
+  the goal text. Without it, a final sentence such as `Finish when Complete appears.` or
+  `Stop when "Draft saved" is visible.` checks an exact, case-sensitive AX static text value.
+  `status: "verified"` records which test passed in `verifiedBy`. Without a check, success has
+  `status: "reported"` and relies on the model. `completed` counts dispatched actions with an
+  accepted refresh. A stopped task may already have changed the app. Inspect `trace[].effect`
+  before deciding what to do next.
+- **For speed**, a literal first click on a unique visible button can skip inference. For explicit
+  repeat requests such as "keep clicking", an `until` condition enables matching a moved, uniquely
+  recognizable colored object against its original appearance. This applies to canvases with no
+  actionable AX or OCR targets. Every click still requires current pixels and window identity.
+  Tracking is a heuristic. Position-dependent or changing instructions are better expressed as
+  separate goals.
+- **For timing**, `metrics.elapsedMs` covers the operation. For each attempted action,
+  `trace[].elapsedMs` covers capture through the native reply. `inferenceMs` measures generation on
+  Apple or the chat request on a configured provider. `modelMs` also includes worker communication.
+  These intervals overlap. Stale and interrupted predictions consume time without producing input.
+
+The default `drive.model` is `{ kind: "apple" }`. It needs macOS 27, a build with the vision-capable
+Foundation Models SDK and an available on-device model. Accessibility and Screen Recording access
+are required. The window stream defaults to 10 fps during inference. It wakes the controller on
+changes. The model sees individual current color screenshots. A new picture can interrupt an
+obsolete request. Continuous repainting may exhaust the budget.
+
+To use another image-capable model, set
+`drive.model: { kind: "chat", model: "openai-sub/gpt-6-luna", share_window: true }`.
+This opts into sending **the entire window screenshot**, the goal, and for actions, visible text,
+target descriptions and recent actions to the selected provider. Charges may apply. The image
+can include private data even when AX text is filtered. There is no automatic provider fallback.
+Omit `session.planner` and `session.jev` for drive calls. They control text decisions only.
+
 #### Predict the next steps while the app works
 
 `live.predict({goal, prefix, choices})` starts one decision after the first observation. While
@@ -167,7 +238,7 @@ const result = await computer.run_live({ session, predict });
 nodeRepl.write(result);
 ```
 
-Pass either `steps` or `predict` to MCP's `run_live`. The persistent equivalent is
+Pass one of `steps`, `drive` or `predict` to MCP's `run_live`. The persistent equivalent is
 `const live = computer.live(session)` followed by `await live.predict(predict)`. Close it in
 a `finally` block. The prefix and any one branch together may have up to 50 steps and share
 a deadline. Supply 1–32 uniquely described choices. Predictions reject nested model fallbacks.
@@ -180,7 +251,7 @@ the remaining wait. Timings exclude the admission read. No estimate of saved wal
 | Session planner | When to use it |
 | --- | --- |
 | `{kind: "apple"}` | Default for explicit prediction. Requires macOS 26+, an SDK with Foundation Models and an available on-device model. A separate local worker uses constrained selection and a fresh transcript per call. |
-| `{kind: "jev", provider: "typesafe"}` | Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
+| `{kind: "jev", provider: "typesafe"}` | Requires `control.models=all`. Use a scored choice with the existing probability, margin and confidence checks. `"vercel"` is also supported. |
 | `{kind: "chat", model: "openai-sub/gpt-6-luna"}` | Use a configured GenesisTools model reference. Substitute another configured chat model to change providers. The entire answer must contain one allowed ID and END, or END alone to abstain. |
 
 No automatic failover occurs. Only the Apple path is guaranteed to stay on device. Jev and
@@ -370,7 +441,18 @@ on `get_app_state`. Cached pages keep the original observation timestamp and rej
 
 ### AI use
 
-Ordinary UI calls use no AI. Live predictions and exact-miss fallbacks use the
+Model use is optional. Exact actions and readback work with `tools control config set control.models off`.
+The [shared control policy](../control/README.md#model-access) defaults to `subscriptions`, which
+allows on-device Apple and subscription accounts. For example, `openai-sub/gpt-6-luna` can use a
+configured subscription. A metered account for the same model is blocked.
+
+Run `tools control config set control.models all` only if you want to permit API charges,
+including Jev through TypeSafe or Vercel. Restore the default with
+`tools control config unset control.models`. API opt-in and screenshot sharing are independent.
+A chat vision request still needs `share_window: true`, including on a subscription.
+
+Ordinary UI calls use no AI. [Visual goals](#drive-a-window-from-a-goal) use the on-device model
+or an explicitly selected vision provider. Live predictions and exact-miss fallbacks use the
 [session planner](#predict-the-next-steps-while-the-app-works). `live.stream` uses its own explicit
 chat model. Existing semantic commands use Jev through TypeSafe or Vercel when explicitly enabled.
 

@@ -30,13 +30,20 @@ private func pointerTakeover() -> Bool {
     return userTookOver(pointer: pointer, displays: activeDisplayBounds(), enabled: takeoverCheckEnabled)
 }
 
+/// Set by a live session: its caller can give up while a request is still posting.
+var liveShutdown: LiveShutdown?
+
+private func inputStopRequested() -> Bool {
+    liveShutdown?.stopRequested == true || pointerTakeover()
+}
+
 /// The gate every synthetic event of this process passes through.
-private(set) var inputGate = SyntheticInputGate(tookOver: pointerTakeover)
+private(set) var inputGate = SyntheticInputGate(tookOver: inputStopRequested)
 private(set) var foregroundInputGate = ForegroundInputGate(check: checkForegroundAllowed)
 
 /// Admission and posted-event accounting belong to one command, even in a resident process.
 func resetLiveInputGates() {
-    inputGate = SyntheticInputGate(tookOver: pointerTakeover)
+    inputGate = SyntheticInputGate(tookOver: inputStopRequested)
     foregroundInputGate = ForegroundInputGate(check: checkForegroundAllowed)
 }
 

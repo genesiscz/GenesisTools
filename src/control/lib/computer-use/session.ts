@@ -44,7 +44,7 @@ import {
 import { type AxResult, runAxAsync } from "../runner";
 import { diffSnapshots, type SnapshotDiff } from "../snapshot-diff";
 import { LiveSession } from "./live";
-import { LiveBridge } from "./live-bridge";
+import { LiveBridge, UNSTABLE_OBSERVATION } from "./live-bridge";
 import { liveOptions } from "./live-contract";
 import type { LiveDecisionAdapter } from "./live-decision";
 import type { ChoiceProvider } from "./live-provider";
@@ -805,7 +805,7 @@ export class ComputerUse {
                 let result: AxResult = { ok: false, error: "Observation did not settle." };
                 for (let attempt = 0; attempt < 4; attempt++) {
                     result = await this.native.run({ args, timeoutMs: budget.remaining(), signal: budget.signal });
-                    if (result.ok || !result.error?.includes("UI changed during observation") || attempt === 3) {
+                    if (result.ok || !result.error?.includes(UNSTABLE_OBSERVATION) || attempt === 3) {
                         break;
                     }
                     logger.debug({ app: options.app, attempt }, "Waiting for a stable read-only observation");

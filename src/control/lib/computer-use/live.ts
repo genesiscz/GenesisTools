@@ -372,7 +372,8 @@ export class LiveSession {
                     yield step;
                 }
             },
-            signal
+            signal,
+            "stream"
         );
     }
 
@@ -380,7 +381,7 @@ export class LiveSession {
         plan: LiveStep[],
         source: (budget: OperationBudget) => Iterable<ScheduledStep> | AsyncIterable<ScheduledStep>,
         signal?: AbortSignal,
-        mode: "run" | "learn" | "predict" = "run"
+        mode: "run" | "learn" | "predict" | "stream" = "run"
     ) {
         for (const step of plan) {
             if (step.op !== "click" || !step.fallback) {
@@ -410,7 +411,8 @@ export class LiveSession {
             try {
                 const first = plan[0];
                 const needsImage =
-                    mode !== "predict" && (first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect));
+                    (mode === "run" || mode === "learn") &&
+                    (first.op === "click_ocr" || (first.op === "wait" && "ocr" in first.expect));
                 let state = await this.read(budget, needsImage);
                 for await (const step of source(budget)) {
                     budget.remaining();
@@ -424,6 +426,15 @@ export class LiveSession {
                         }
                         continue;
                     }
+
+                    if (mode === "stream") {
+                        // The model answered after the last read, and a streamed step carries no guard of its own.
+                        state = await this.read(
+                            budget,
+                            step.op === "click_ocr" || ("expect" in step && "ocr" in step.expect)
+                        );
+                    }
+
                     let expected: Condition;
                     if (step.op === "click_ocr") {
                         expected = step.expect;

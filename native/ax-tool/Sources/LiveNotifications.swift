@@ -84,16 +84,14 @@ final class LiveNotifications: @unchecked Sendable {
             return waitForSignal(milliseconds: milliseconds)
         }
         let element = elements[index]
-        let end = ProcessInfo.processInfo.systemUptime + Double(milliseconds) / 1000
         let start = revision
-        var delay = 16
-        while revision == start {
-            guard let raw = axAttribute(element, "AXValue"), snapshotValue(raw) == prior else { break }
-            let remaining = Int((end - ProcessInfo.processInfo.systemUptime) * 1000)
-            if remaining <= 0 { break }
-            if waitForSignal(milliseconds: min(delay, remaining)) != start { break }
-            delay = min(64, delay * 2)
-        }
+        pollWhileUnchanged(milliseconds: milliseconds, interrupted: { revision != start }, unchanged: { timeout in
+            // 0 puts the process default back: a later action on this reference needs the longer timeout.
+            AXUIElementSetMessagingTimeout(element, timeout)
+            defer { AXUIElementSetMessagingTimeout(element, 0) }
+            guard let raw = axAttribute(element, "AXValue") else { return false }
+            return snapshotValue(raw) == prior
+        }, signalled: { waitForSignal(milliseconds: $0) != start })
         return revision
     }
 

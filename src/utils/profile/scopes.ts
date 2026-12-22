@@ -70,6 +70,8 @@ export const PROFILER_SCOPE_NAMES = [
     "agent-context",
     // `tools metrics` service: each spool drain, ingest batch, query and events read.
     "metrics",
+    // One line per phase of a live control turn: capture, grounding, model, validation, dispatch.
+    "control-live",
     "control-native",
     "control-overlay",
     "control-simulator",

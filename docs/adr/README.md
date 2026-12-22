@@ -142,3 +142,11 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0057 | [Keep a tag a word on the item and add a registry of facts about the word](0057-tag-registry.md) | Accepted | 2026-12-08 | UX round P1 |
 | 0058 | [Keep the dashboard's UI state in work.db, one revisioned row per namespaced key](0058-ui-state-in-work-db.md) | Accepted | 2026-12-08 | UX round P4 |
 | 0059 | [Attachments are pointers, and a pasted file is a copy in the work store's folder](0059-work-attachments-as-pointers.md) | Accepted | 2026-12-09 | UX round F2 |
+
+## Live computer use
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0082 | [Keep one native process per live application](0082-live-control.md) | Accepted | 2026-12-19 |
+| 0083 | [Separate model selection from native delivery](0083-live-decisions.md) | Accepted | 2026-12-19 |
+| 0084 | [Generate actions from window observations](0084-live-vision.md) | Accepted | 2026-12-19 |
