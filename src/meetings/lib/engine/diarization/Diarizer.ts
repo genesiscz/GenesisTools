@@ -1,4 +1,5 @@
 import type { PhysicalSpan, VerifiedPcm } from "../signal/VerifiedPcm";
+import type { DetectionMemory } from "./KeptDetections";
 import type { AnonymousTurn, TurnResult } from "./turns";
 import type { VoiceBounds } from "./VoiceLinker";
 
@@ -15,6 +16,8 @@ export interface TurnRequest {
     readonly bounds?: VoiceBounds;
     /** Local replay only. A capture carries measured, anonymous turns, never an identity. */
     readonly capture?: import("./RecordingCapture").RecordingCapture;
+    /** What the meeting already knows of its recordings: read before the detector starts, and it keeps a new one. */
+    readonly kept?: DetectionMemory;
     readonly timeoutMs: number;
     readonly signal?: AbortSignal;
 }

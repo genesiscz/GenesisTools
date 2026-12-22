@@ -30,6 +30,7 @@ import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import { detectLimitMs } from "../diarization/Diarizer";
+import { KeptDetections } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { type LentVoice, lendsItsName } from "../identity/MainVoice";
 import { earNamedVoices } from "../learning/heard-voice";
@@ -442,6 +443,7 @@ export class RecordingInputs {
                         bounds: voiceBounds(inputs.record.seats, seat, mergeMatcher(this.request.opened.peopleMerges)),
                         timeoutMs: detectLimitMs(sampleCount / rate),
                         capture: this.request.capture,
+                        kept: KeptDetections.of(this.request.opened.store.folder(this.request.opened.record.id)),
                     },
                     signal,
                 })

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AnonymousTurn } from "./turns";
 
 const rate = 16000;
@@ -380,6 +383,116 @@ test("a longer track gets more time from the detector, and the native route take
     };
     expect(await refusal(longest)).toContain("missing local models");
     expect(await refusal(longest + 1)).toBe("unsupported route, sandbox or budget");
+});
+
+describe("kept detections", () => {
+    const origin = {
+        sourceRevision: "f".repeat(64),
+        pieceId: "row",
+        track: "source-mic" as const,
+        channel: 0 as const,
+        decodeOrigin: "decode-0",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: "base",
+    };
+    const digests = { embeddingDigest: "c".repeat(64), segmentationDigest: "d".repeat(64) };
+    const versions = () => ["1.0.0", "1.0.0"];
+
+    async function kept() {
+        const { KEPT_DETECTIONS_FILE, KeptDetections } = await import("./KeptDetections");
+        const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+        const file = join(mkdtempSync(join(tmpdir(), "kept-detections-")), KEPT_DETECTIONS_FILE);
+        const pcm = VerifiedPcm.create(new Float32Array(rate), origin);
+        const found = {
+            kind: "ok" as const,
+            turns: [turn("0", [0, 1])],
+            overlap: "unknown" as const,
+            pcmDigest: pcm.address.pcmDigest,
+            voices: [{ group: "0", vector: [0.25, -0.5], seconds: 1 }],
+        };
+        const key = { address: pcm.address, backend: "global", ...digests, maxVoices: 3 };
+        return { KeptDetections, VerifiedPcm, file, pcm, found, key };
+    }
+
+    test("another reader of the meeting finds what one run heard, and a silent channel too", async () => {
+        const { KeptDetections, VerifiedPcm, file, found, key } = await kept();
+        const call = VerifiedPcm.create(new Float32Array(rate).fill(0.1), {
+            ...origin,
+            track: "source-call",
+            channel: 1,
+        });
+        const silent = {
+            kind: "empty" as const,
+            reason: "silence" as const,
+            turns: [] as const,
+            pcmDigest: call.address.pcmDigest,
+        };
+        const silentKey = { ...key, address: call.address };
+        await Promise.all([
+            new KeptDetections(file, versions).keep(key, { ...found, child: { pid: 1, exit: 0 } }),
+            new KeptDetections(file, versions).keep(silentKey, silent),
+        ]);
+        expect(await new KeptDetections(file, versions).find(key)).toEqual(found);
+        expect(await new KeptDetections(file, versions).find(silentKey)).toEqual(silent);
+        expect(statSync(file).mode & 0o077).toBe(0);
+    });
+
+    test("another sound, voice bound, model, diarizer or runtime listens again", async () => {
+        const { KeptDetections, VerifiedPcm, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        await store.keep(key, found);
+        const louder = VerifiedPcm.create(new Float32Array(rate).fill(0.1), origin);
+        for (const other of [
+            { ...key, address: louder.address },
+            { ...key, maxVoices: 4 },
+            { ...key, maxVoices: undefined },
+            { ...key, embeddingDigest: "e".repeat(64) },
+            { ...key, backend: "sherpa" },
+        ]) {
+            expect(await store.find(other)).toBeUndefined();
+        }
+        expect(await new KeptDetections(file, () => ["1.0.0", "1.0.1"]).find(key)).toBeUndefined();
+        expect(await new KeptDetections(file, () => undefined).find(key)).toBeUndefined();
+    });
+
+    test("a stopped run is never kept, and a damaged file is a miss that the next run repairs", async () => {
+        const { KeptDetections, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        await store.keep(key, { kind: "cancelled", reason: "deadline" });
+        expect(existsSync(file)).toBe(false);
+        await store.keep(key, found);
+        const text = readFileSync(file, "utf8");
+        writeFileSync(file, text.replace("0.25", "0.75"));
+        expect(await store.find(key)).toBeUndefined();
+        writeFileSync(file, text.slice(0, 40));
+        expect(await store.find(key)).toBeUndefined();
+        await store.keep(key, found);
+        expect(await store.find(key)).toEqual(found);
+    });
+
+    test("the native diarizer answers from the kept detection and starts no worker", async () => {
+        const { pcm, found } = await kept();
+        const { SherpaDiarizer } = await import("./SherpaDiarizer");
+        const model = join(mkdtempSync(join(tmpdir(), "kept-model-")), "model.onnx");
+        writeFileSync(model, "not a model");
+        const asked: string[] = [];
+        const request = { pcm, models: { segmentation: model, embedding: model }, timeoutMs: 1000, lines: [] };
+        const answer = await new SherpaDiarizer().detect({
+            ...request,
+            kept: {
+                find: async (key) => {
+                    asked.push(key.backend);
+                    return found;
+                },
+                keep: async () => {
+                    throw new Error("nothing new was heard");
+                },
+            },
+        });
+        expect(answer).toBe(found);
+        expect(asked).toEqual(["sherpa"]);
+    });
 });
 
 test("a recording capture cannot follow a changed model, clock, signal, channel or voice bound", async () => {

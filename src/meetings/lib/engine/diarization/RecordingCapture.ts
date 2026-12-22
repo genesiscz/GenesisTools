@@ -7,41 +7,43 @@ import { recordingGrid } from "./RecordingTurns";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const span = z.strictObject({ fromSample: z.number().int().nonnegative(), toSample: z.number().int().positive() });
+/** A detection as it is saved: without the worker process that made it. */
+export const detectionSchema = z.strictObject({
+    kind: z.literal("ok"),
+    turns: z
+        .array(span.extend({ group: z.string().regex(/^\d+$/) }))
+        .min(1)
+        .max(10000),
+    overlap: z.literal("unknown"),
+    overlapWarnings: z.array(span).max(5000).optional(),
+    voices: z
+        .array(
+            z.strictObject({
+                group: z.string().regex(/^\d+$/),
+                vector: z.array(z.number()).min(1).max(4096),
+                seconds: z.number().nonnegative(),
+            })
+        )
+        .max(64)
+        .optional(),
+    pcmDigest: digest,
+    runtime: z
+        .strictObject({
+            backend: z.string(),
+            version: z.string(),
+            nativeDigest: digest,
+            embeddingDigest: digest,
+            segmentationDigest: digest,
+            settings: z.record(z.string(), z.unknown()),
+        })
+        .optional(),
+});
 const entries = z
     .array(
         z.strictObject({
             key: digest,
             digest,
-            value: z.strictObject({
-                kind: z.literal("ok"),
-                turns: z
-                    .array(span.extend({ group: z.string().regex(/^\d+$/) }))
-                    .min(1)
-                    .max(10000),
-                overlap: z.literal("unknown"),
-                overlapWarnings: z.array(span).max(5000).optional(),
-                voices: z
-                    .array(
-                        z.strictObject({
-                            group: z.string().regex(/^\d+$/),
-                            vector: z.array(z.number()).min(1).max(4096),
-                            seconds: z.number().nonnegative(),
-                        })
-                    )
-                    .max(64)
-                    .optional(),
-                pcmDigest: digest,
-                runtime: z
-                    .strictObject({
-                        backend: z.string(),
-                        version: z.string(),
-                        nativeDigest: digest,
-                        embeddingDigest: digest,
-                        segmentationDigest: digest,
-                        settings: z.record(z.string(), z.unknown()),
-                    })
-                    .optional(),
-            }),
+            value: detectionSchema,
         })
     )
     .max(32);

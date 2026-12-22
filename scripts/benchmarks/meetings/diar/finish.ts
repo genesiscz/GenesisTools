@@ -44,7 +44,7 @@
  * learn into the replay store's library, never into the user's.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -55,6 +55,7 @@ import { type MeetingRecord, MeetingStore, meetingRecordSchema } from "@genesisc
 import { voiceLibrarySchema } from "@genesiscz/utils/meetings/voice-library";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import type { RecordingReport } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { modes, substitute } from "../../../../src/meetings/lib/engine/modes";
@@ -335,6 +336,11 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
     if (asIs) {
         mkdirSync(root, { recursive: true, mode: 0o700 });
         cloneInto(join(sourceRoot, meeting), folder);
+        // The voices an earlier run found: a replay measures the grouping of this code, so it must listen itself.
+        const kept = join(folder, "evidence", KEPT_DETECTIONS_FILE);
+        if (existsSync(kept)) {
+            unlinkSync(kept);
+        }
     } else {
         mkdirSync(join(folder, "evidence"), { recursive: true, mode: 0o700 });
     }

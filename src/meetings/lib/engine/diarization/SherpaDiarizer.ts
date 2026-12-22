@@ -108,7 +108,7 @@ export class SherpaDiarizer implements Diarizer {
     readonly needsProjection = true;
     protected readonly grouping: z.infer<typeof groupingMethod> = "native";
 
-    async detect({ pcm, models, signal, timeoutMs, capture, bounds }: NativeRequest): Promise<Detection> {
+    async detect({ pcm, models, signal, timeoutMs, capture, kept, bounds }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
             return { kind: "cancelled", reason: "aborted" };
         }
@@ -136,15 +136,20 @@ export class SherpaDiarizer implements Diarizer {
             if (frameCheck && expectedSegmentation !== frameModelDigest) {
                 return { kind: "unavailable", reason: "incompatible frame model" };
             }
+            const key = {
+                address: pcm.address,
+                backend: this.id,
+                embeddingDigest: expectedEmbedding,
+                segmentationDigest: expectedSegmentation,
+                maxVoices,
+            };
             if (capture) {
                 stage = "incompatible recording capture";
-                return capture.lookup({
-                    address: pcm.address,
-                    backend: this.id,
-                    embeddingDigest: expectedEmbedding,
-                    segmentationDigest: expectedSegmentation,
-                    maxVoices,
-                });
+                return capture.lookup(key);
+            }
+            const known = await kept?.find(key);
+            if (known) {
+                return known;
             }
             stage = frameCheck ? "frame runtime or native worker unavailable" : "native worker unavailable";
             const proc = Bun.spawn(
@@ -227,7 +232,7 @@ export class SherpaDiarizer implements Diarizer {
                     end = span.toSample;
                     return Object.freeze({ fromSample: origin + span.fromSample, toSample: origin + span.toSample });
                 });
-                return {
+                const found: Detection = {
                     ...nativeSegments(pcm, segments),
                     ...(result.data.clipped ? { clippedEnds: result.data.clipped } : {}),
                     ...(overlapWarnings ? { overlapWarnings: Object.freeze(overlapWarnings) } : {}),
@@ -263,6 +268,8 @@ export class SherpaDiarizer implements Diarizer {
                     },
                     child,
                 };
+                await kept?.keep(key, found);
+                return found;
             } finally {
                 clearTimeout(timer);
                 signal?.removeEventListener("abort", stop);
