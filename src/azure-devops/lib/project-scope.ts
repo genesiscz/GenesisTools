@@ -1,6 +1,7 @@
 import { adoOrganizationOf } from "@app/azure-devops/lib/comments";
 import type { AzureConfig } from "@app/azure-devops/types";
 import { logger } from "@genesiscz/utils/logger";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 
 function safeDecode(value: string): string {
     try {
@@ -88,7 +89,7 @@ export function scopeConfigToProject<T extends AzureConfig>(
 
 /** ` --project "<name>"` when the config was scoped away from the configured project, else "". */
 export function projectFlagHint(scoped: AzureConfig, configured: AzureConfig): string {
-    return sameProject(scoped.project, configured.project) ? "" : ` --project "${scoped.project}"`;
+    return sameProject(scoped.project, configured.project) ? "" : ` --project ${shellWord(scoped.project)}`;
 }
 
 /**

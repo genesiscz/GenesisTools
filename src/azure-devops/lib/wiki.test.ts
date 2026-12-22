@@ -27,6 +27,7 @@ import {
     toPageChange,
     toSearchRows,
     type WikiTreeRow,
+    wikiGetArgs,
 } from "@app/azure-devops/lib/wiki";
 import type { AzureConfig } from "@app/azure-devops/types";
 import { logger } from "@genesiscz/utils/logger";
@@ -1084,4 +1085,10 @@ describe("diffWikiPage", () => {
             "No commit 'zzz' in the last 0 versions of /Projects/Feature"
         );
     });
+});
+
+test("the copied read command keeps a server page path and wiki name literal", () => {
+    expect(wikiGetArgs({ pagePath: '/Notes/$(id) "x"', wiki: "Acme.wiki" })).toBe(
+        "'/Notes/$(id) \"x\"' --wiki Acme.wiki"
+    );
 });

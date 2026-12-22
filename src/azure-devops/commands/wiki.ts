@@ -13,11 +13,13 @@ import {
     stripHighlightTags,
     toPageChange,
     toSearchRows,
+    wikiGetArgs,
 } from "@app/azure-devops/lib/wiki";
 import { requireConfig } from "@app/azure-devops/utils";
 import { suggestEnumFlag } from "@genesiscz/utils/cli";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { createBoxTable, renderCliHeader, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import pc from "picocolors";
@@ -150,7 +152,7 @@ export function registerWikiCommand(program: Command): void {
 
                 out.println(
                     pc.dim(
-                        `\n  ${rows.length} page(s) · read one: ${TOOL} wiki get <id|path> --wiki "${picked.name}"${projectFlagHint(config, configured)}`
+                        `\n  ${rows.length} page(s) · read one: ${TOOL} wiki get <id|path> --wiki ${shellWord(picked.name)}${projectFlagHint(config, configured)}`
                     )
                 );
 
@@ -287,7 +289,7 @@ export function registerWikiCommand(program: Command): void {
                 out.println(table.toString());
                 out.println(
                     pc.dim(
-                        `\n  Read one: ${TOOL} wiki get "${rows[0].pagePath}" --wiki "${rows[0].wiki}"${projectFlagHint(config, configured)}`
+                        `\n  Read one: ${TOOL} wiki get ${wikiGetArgs(rows[0])}${projectFlagHint(config, configured)}`
                     )
                 );
             }
