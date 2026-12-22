@@ -1081,12 +1081,19 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         const checked = await prewriteChecks({
             rewrite,
             cwd,
-            files: [...byTarget].map(([abs, plan]) => ({
-                file: plan.edit.renameTo ?? plan.edit.file,
-                abs,
-                before: plan.diskBefore === null ? null : plan.before,
-                after: plan.after ?? "",
-            })),
+            deadline: opts.deadline,
+            files: [...byTarget].map(([abs, plan]) => {
+                const after = plan.after ?? "";
+                const otherFormat = path.extname(abs) !== path.extname(plan.abs);
+                const resolved = CONFLICT_MARKER_RE.test(plan.before) && !CONFLICT_MARKER_RE.test(after);
+                return {
+                    file: plan.edit.renameTo ?? plan.edit.file,
+                    abs,
+                    before: plan.diskBefore === null ? null : plan.before,
+                    after,
+                    ...(otherFormat || resolved ? { judgedAlone: true as const } : {}),
+                };
+            }),
         });
         for (const refusal of checked.refusals) {
             const plan = [...byTarget.values()].find((p) => (p.edit.renameTo ?? p.edit.file) === refusal.file);

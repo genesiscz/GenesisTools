@@ -263,6 +263,31 @@ describe("one op", () => {
     });
 });
 
+test("check fast past the deadline writes the caller's text and names what it did not look at", async () => {
+    put("numbers.ts", "export const one = 1;\n");
+    put("use.ts", 'import { one } from "./numbers";\n\nexport const sum = one;\n');
+    const report = await sweep([{ file: "use.ts", ops: [{ find: "sum = one;", replace: "sum = two;" }] }], {
+        deadline: Date.now() - 1,
+    });
+
+    expect(report.ok).toBe(true);
+    expect(read("use.ts")).toBe('import { one } from "./numbers";\n\nexport const sum = two;\n');
+    expect(report.warnings?.join("\n")).toContain("imports unknown");
+});
+
+test("broken data is not excused by a source in another format or with conflict markers", async () => {
+    put("note.txt", "plain text\n");
+    put("x.json", '<<<<<<< ours\n{"a":1}\n=======\n{"a":2}\n>>>>>>> theirs\n');
+    const renamed = await refusedReport([{ file: "note.txt", renameTo: path.join(dir, "note.json") }]);
+    expect(renamed.ok).toBe(false);
+    const conflicted = await refusedReport([
+        { file: "x.json", ops: [{ find: read("x.json"), replace: '{"a":1,}\n' }] },
+    ]);
+    expect(conflicted.ok).toBe(false);
+    expect(read("note.txt")).toBe("plain text\n");
+    expect(read("x.json")).toContain("<<<<<<<");
+});
+
 test("past the deadline a verify command is unknown, not passed, and the undo works", async () => {
     put("a.txt", "one\n");
     const backupDir = path.join(dir, "undo");

@@ -407,6 +407,9 @@ describe("genesis_replace with a fake spawner", () => {
         const limited = calls.map(({ argv }) => argv.includes("--time-limit-ms"));
         expect(limited).toEqual([false, false, true, false, true, true, true, false]);
         expect(calls[7].argv).not.toContain("--check");
+
+        await handleGenesisReplace({ cwd: CWD, edits: EDITS, check: "fast" }, { spawn });
+        expect(calls.at(-1)?.argv.slice(-4)).toEqual(["--check", "fast", "--time-limit-ms", "90000"]);
     });
 
     test("a short failure keeps its reasons in its fields, and the summary says only what to do next", async () => {

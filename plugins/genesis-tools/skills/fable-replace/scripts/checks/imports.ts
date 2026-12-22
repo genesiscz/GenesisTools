@@ -15,6 +15,7 @@ import {
     createResolver,
     fileStyle,
     type ImportStatement,
+    maskNonCode,
     mergeNamed,
     type NamedSpecifier,
     parseImports,
@@ -60,6 +61,16 @@ interface Missing {
     /** The first added line that uses it, in the content the ops leave. */
     line: number;
     typeOnly: boolean;
+    /** Set when this run removed the import that bound the name: it says where the name comes from. */
+    removed?: RemovedImport;
+}
+
+interface RemovedImport {
+    specifier: string;
+    kind: BindingKind;
+    /** The name the module exports it under; `default` for a default binding. */
+    imported: string;
+    attributes?: string;
 }
 
 interface Analysis {
@@ -74,6 +85,8 @@ interface Analysis {
 
 interface Addition {
     name: string;
+    /** The exported name, when the local one is an alias of it. */
+    imported?: string;
     kind: BindingKind;
     module: string;
     specifier: string;
@@ -247,6 +260,31 @@ const lineUsing = (text: string, name: string): number => {
     return lines.findIndex((line) => !/^\s*(\/\/|\/?\*|import\b)/.test(line) && word.test(line)) + 1 || 1;
 };
 
+/** Where each import binding of `text` comes from, by its local name. */
+const bindingsOf = (tools: Tools, text: string, file: string): Map<string, RemovedImport> => {
+    const found = new Map<string, RemovedImport>();
+    for (const { keyword, specifier, attributes, defaultName, namespace, named } of tools.reader.imports(text, file)) {
+        if (keyword !== "import") {
+            continue;
+        }
+
+        const from = { specifier, attributes };
+        if (defaultName !== undefined) {
+            found.set(defaultName, { ...from, kind: "default", imported: "default" });
+        }
+
+        if (namespace !== undefined) {
+            found.set(namespace, { ...from, kind: "namespace", imported: namespace });
+        }
+
+        for (const { local, imported } of named ?? []) {
+            found.set(local, { ...from, kind: imported === "default" ? "default" : "named", imported });
+        }
+    }
+
+    return found;
+};
+
 const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
     const { after, abs } = file;
     const before = file.before ?? "";
@@ -298,6 +336,11 @@ const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
         if (!missing.has(name) && !boundAfter.all.has(name) && usesAfter(name) && !isGlobal(name)) {
             missing.set(name, { name, line: lineUsing(after, name), typeOnly: isTypeOnly(name) });
         }
+    }
+
+    const importedBefore = oldParses ? bindingsOf(tools, before, abs) : new Map<string, RemovedImport>();
+    for (const wanted of missing.values()) {
+        wanted.removed = importedBefore.get(wanted.name);
     }
 
     const unused = new Set<string>();
@@ -372,6 +415,56 @@ const closeBy = (tools: Tools, dir: string, near: string[]): string[] => [
     ...new Set([...neighbours(tools, dir, near), ...[...tools.planned.keys()].filter((abs) => CODE_FILE.test(abs))]),
 ];
 
+/** Whether a module file still gives `name`. True where that cannot be told: a package, a CommonJS file. */
+const exportsName = (tools: Tools, abs: string, name: string, seen = new Set<string>()): boolean => {
+    if (!CODE_FILE.test(abs) || DECLARATION_FILE.test(abs) || abs.includes(`${sep}node_modules${sep}`)) {
+        return true;
+    }
+
+    const text = seen.has(abs) ? null : readSource(tools, abs);
+    seen.add(abs);
+    if (text === null) {
+        return false;
+    }
+
+    const masked = maskNonCode(text);
+    if (parseProblem(abs, text) !== null || /\bmodule\.exports\b|\bexports\.|\bexport\s*=/.test(masked)) {
+        return true;
+    }
+
+    // `export { a, b as c }`, with or without `from`, types too.
+    const listed = [...masked.matchAll(/\bexport\s*(?:type\s*)?\{([^}]*)\}/g)].flatMap(([, list]) =>
+        list.split(",").map((entry) => entry.trim().split(/\s+/))
+    );
+    // `export default interface X` has no value and no name of its own for the two readers below.
+    if (listed.some((words) => words.at(-1) === name) || (name === "default" && /\bexport\s+default\b/.test(masked))) {
+        return true;
+    }
+
+    const word = identifierPattern(name);
+    const renamed = listed.some((words) => words.at(-3) === name && words.at(-2) === "as");
+    if (
+        new Bun.Transpiler({ loader: loaderOf(abs) }).scan(text.replace(/^\uFEFF/, "")).exports.includes(name) ||
+        (!renamed && tools.reader.declarations(text, abs).names.get(name)?.exported === true) ||
+        new RegExp(`\\bexport\\s*\\*\\s*as\\s+${word}`, "u").test(masked)
+    ) {
+        return true;
+    }
+
+    // `export *` passes every name on, the default one never.
+    return (
+        name !== "default" &&
+        tools.reader.imports(text, abs).some((statement) => {
+            if (statement.keyword !== "export" || !statement.star || statement.namespace !== undefined) {
+                return false;
+            }
+
+            const next = moduleOf(tools, abs, statement.specifier);
+            return next !== null && (next.abs === null || exportsName(tools, next.abs, name, seen));
+        })
+    );
+};
+
 /** The files that can know one of `names`; `failed` says why the repository itself could not be searched. */
 const searchFiles = (
     tools: Tools,
@@ -381,7 +474,8 @@ const searchFiles = (
         asked,
         names,
         near,
-    }: { root: string | null; dir: string; asked: string; names: string[]; near: string[] }
+        timeoutMs,
+    }: { root: string | null; dir: string; asked: string; names: string[]; near: string[]; timeoutMs: number }
 ): { files: string[]; failed?: string } => {
     if (root === null) {
         return { files: closeBy(tools, dir, near) };
@@ -404,7 +498,7 @@ const searchFiles = (
         {
             cwd: root,
             encoding: "utf8",
-            timeout: SEARCH_TIMEOUT_MS,
+            timeout: timeoutMs,
             maxBuffer: 64 * 1024 * 1024,
             env: { ...process.env },
         }
@@ -590,6 +684,36 @@ const spellingFor = (tools: Tools, target: Analysis, sources: Source[]): string 
     return best ?? (abs === null ? sources[0].specifier : relativeTo(tools, target, abs));
 };
 
+/** A name whose import this run removed comes back from the module it came from, or not at all. */
+const restoredSource = (
+    tools: Tools,
+    target: Analysis,
+    missing: Missing,
+    { specifier, kind, imported, attributes }: RemovedImport
+): Addition | null => {
+    const found = moduleOf(tools, target.file.abs, specifier);
+    let why: string | null = null;
+    if (found === null) {
+        why = "which does not resolve from here";
+    } else if (attributes !== undefined) {
+        why = "with import attributes";
+    } else if (found.abs !== null && kind !== "namespace" && !exportsName(tools, found.abs, imported)) {
+        why = "which no longer exports it";
+    }
+
+    if (found === null || why !== null) {
+        tools.warnings.push({
+            file: target.file.file,
+            line: missing.line,
+            text: `${missing.name} was imported from ${JSON.stringify(specifier)}, ${why}: not imported, add the one you mean`,
+        });
+        return null;
+    }
+
+    const { name, typeOnly } = missing;
+    return { name, imported: kind === "named" ? imported : name, kind, module: found.module, specifier, typeOnly };
+};
+
 const chooseSource = (
     tools: Tools,
     target: Analysis,
@@ -597,6 +721,10 @@ const chooseSource = (
     importers: (Source & { from: string })[],
     exporters: Source[]
 ): Addition | null => {
+    if (missing.removed !== undefined) {
+        return restoredSource(tools, target, missing, missing.removed);
+    }
+
     const own = target.file.abs;
     // A package or alias spelling names what it resolves to from this file, not from the file that wrote it:
     // another tsconfig can point the same words elsewhere.
@@ -710,11 +838,10 @@ const runsAtLoad = (tools: Tools, abs: string): boolean =>
     !abs.includes(`${sep}node_modules${sep}`) &&
     runsAtLoadText(readSource(tools, abs) ?? "", { initializers: false });
 
-const specifierEntry = (name: string, typed: boolean): NamedSpecifier => ({
-    raw: typed ? `type ${name}` : name,
-    imported: name,
-    local: name,
-});
+const specifierEntry = ({ name, imported = name }: Addition, typed: boolean): NamedSpecifier => {
+    const binding = imported === name ? name : `${imported} as ${name}`;
+    return { raw: typed ? `type ${binding}` : binding, imported, local: name };
+};
 
 /** One statement as this run leaves it. */
 interface Draft {
@@ -807,7 +934,9 @@ const joinStatement = (
             draft.namespace === undefined &&
             moduleOf(tools, target.file.abs, draft.statement.specifier)?.module === addition.module &&
             (addition.typeOnly || !draft.typeOnly) &&
-            (addition.kind === "named" || (draft.defaultName === undefined && !draft.typeOnly))
+            (addition.kind === "named"
+                ? !(draft.typeOnly && draft.defaultName !== undefined)
+                : draft.defaultName === undefined && !draft.typeOnly)
     );
     const draft = candidates.find((candidate) => candidate.typeOnly === addition.typeOnly) ?? candidates[0];
     if (draft === undefined) {
@@ -818,7 +947,7 @@ const joinStatement = (
         draft.defaultName = addition.name;
     } else {
         const typed = addition.typeOnly && !draft.typeOnly && marker !== null;
-        draft.named = mergeNamed(draft.named ?? [], [specifierEntry(addition.name, typed)]);
+        draft.named = mergeNamed(draft.named ?? [], [specifierEntry(addition, typed)]);
     }
 
     const quote = draft.statement.quote;
@@ -872,11 +1001,23 @@ const newStatements = (
         groups.set(key, [...(groups.get(key) ?? []), addition]);
     }
 
-    return [...groups.values()].map((group) => {
+    // `import type` takes a default binding or named ones, never both.
+    const statements = [...groups.values()].flatMap((group) => {
+        const split =
+            marker === "statement" &&
+            group.every((addition) => addition.typeOnly) &&
+            group.some((addition) => addition.kind === "default") &&
+            group.some((addition) => addition.kind === "named");
+        return split
+            ? [group.filter((one) => one.kind === "default"), group.filter((one) => one.kind !== "default")]
+            : [group];
+    });
+
+    return statements.map((group) => {
         const typeOnly = marker === "statement" && group.every((addition) => addition.typeOnly);
         const named = group
             .filter((addition) => addition.kind === "named")
-            .map((addition) => specifierEntry(addition.name, addition.typeOnly && !typeOnly && marker !== null));
+            .map((addition) => specifierEntry(addition, addition.typeOnly && !typeOnly && marker !== null));
         const head = {
             keyword: "import",
             typeOnly,
@@ -1097,7 +1238,22 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
         planned,
         warnings: result.warnings,
     };
-    const analyses = eligible.flatMap((file) => analyse(tools, file) ?? []);
+    const { deadline = Number.POSITIVE_INFINITY } = input;
+    const late = (): boolean => Date.now() >= deadline;
+    const unknown = (file: string): void => {
+        result.warnings.push({
+            file,
+            text: "imports unknown: the time limit of the run ran out, so it is written as you gave it",
+        });
+    };
+    const analyses = eligible.flatMap((file) => {
+        if (late()) {
+            unknown(file.file);
+            return [];
+        }
+
+        return analyse(tools, file) ?? [];
+    });
     // Without the global names, `Record` and a missing import look the same.
     const wanting = analyses.find((analysis) => analysis.missing.length > 0);
     if (wanting !== undefined && libraryGlobals() === null) {
@@ -1142,13 +1298,26 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
         /** The files that name one of the names, or null when the repository was not searched. */
         files: string[] | null;
         failed?: string;
+        /** The time limit ran out before the search was done. */
+        cut?: true;
         importers: Map<string, (Source & { from: string })[]>;
         exporters: Map<string, Source[]>;
     }
     const knowledge = new Map(
         [...places].map(([key, place]): [string, Known] => {
             const names = [...place.names];
-            const { files, failed } = searchFiles(tools, { ...place, names });
+            const cut: Known = { files: null, cut: true, importers: new Map(), exporters: new Map() };
+            if (late()) {
+                return [key, cut];
+            }
+
+            // At least 1 ms: a timeout of 0 is none.
+            const timeoutMs = Math.max(1, Math.min(SEARCH_TIMEOUT_MS, Math.ceil(deadline - Date.now())));
+            const { files, failed } = searchFiles(tools, { ...place, names, timeoutMs });
+            if (late()) {
+                return [key, cut];
+            }
+
             const importers = importersOf(tools, files, names);
             const unimported = names.filter((name) => !importers.has(name));
             const exporters = exportersOf(tools, files, unimported);
@@ -1159,6 +1328,11 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
 
     for (const analysis of analyses) {
         const known = analysis.missing.length === 0 ? undefined : knowledge.get(placeOf(analysis).key);
+        if (known?.cut) {
+            unknown(analysis.file.file);
+            continue;
+        }
+
         const additions: Addition[] = [];
         if (known !== undefined) {
             const unsearched: Missing[] = [];
@@ -1173,11 +1347,9 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
                 );
                 if (addition !== null) {
                     additions.push(addition);
+                } else if (result.warnings.length > warned) {
                 } else if (known.failed !== undefined) {
-                    // A name that got its own warning above is told already.
-                    if (result.warnings.length === warned) {
-                        unsearched.push(missing);
-                    }
+                    unsearched.push(missing);
                 } else if (
                     known.files !== null &&
                     !known.files.some(

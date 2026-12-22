@@ -763,7 +763,12 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
     const verifyControl = optionalChoice(tool, args, "verifyControl", VERIFY_CONTROLS);
     const sessionId = optionalString(tool, args, "sessionId");
     const temporary = temporaryRun(tool, args);
-    const waits = check === "full" || verify !== undefined || temporary.length > 0 || args.prove !== undefined;
+    const waits =
+        check === "full" ||
+        check === "fast" ||
+        verify !== undefined ||
+        temporary.length > 0 ||
+        args.prove !== undefined;
     const flags = [
         ...door.flags,
         "--json",
