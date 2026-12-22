@@ -15,6 +15,7 @@ import {
     useSummary,
     useUpdateSettings,
 } from "@ext/api.hooks";
+import { initialCollapse } from "@ext/placement";
 import { usePanelPlacement } from "@ext/placement-store";
 import { pausePlayer, seekPlayerTo } from "@ext/player-control";
 import { loadUiLang } from "@ext/shared/i18n";
@@ -58,12 +59,17 @@ export function SidePanel({ target }: { target: PanelTarget }) {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
+    // Undefined until this browser's storage answered.
+    const [storedCollapse, setStoredCollapse] = useState<boolean | null>();
+    const toggledRef = useRef(false);
+
     useEffect(() => {
-        void getPanelCollapsed().then((stored) => {
-            if (stored !== null) {
-                setCollapsed(stored);
-            }
-        });
+        getPanelCollapsed()
+            .catch((error: unknown) => {
+                logger.debug({ error }, "side panel: the remembered fold could not be read");
+                return null;
+            })
+            .then(setStoredCollapse);
     }, []);
 
     // Panel behavior rules (spec §6): seed the initial tab + collapse from the
@@ -71,25 +77,31 @@ export function SidePanel({ target }: { target: PanelTarget }) {
     // fights the user's own clicks afterward.
     const seededPanelRef = useRef(false);
     useEffect(() => {
-        if (seededPanelRef.current || !settings.data) {
+        if (seededPanelRef.current || storedCollapse === undefined) {
+            return;
+        }
+
+        // Without the account's answer (signed out, no server) this browser's fold is all there is.
+        const panel = settings.data?.settings.panel ?? {};
+        const collapse = initialCollapse({ account: panel, stored: storedCollapse });
+
+        if (collapse !== null && !toggledRef.current) {
+            setCollapsed(collapse);
+        }
+
+        if (!settings.data) {
             return;
         }
 
         seededPanelRef.current = true;
-        const panel = settings.data.settings.panel ?? {};
 
         if (panel.defaultTab && isVideoDetailTab(panel.defaultTab)) {
             setActive(panel.defaultTab);
         }
-
-        if (panel.autoOpen === false) {
-            setCollapsed(true);
-        } else if (typeof panel.collapsed === "boolean") {
-            setCollapsed(panel.collapsed);
-        }
-    }, [settings.data]);
+    }, [settings.data, storedCollapse]);
 
     const toggleCollapse = useCallback(() => {
+        toggledRef.current = true;
         setCollapsed((prev) => {
             const next = !prev;
 
@@ -334,8 +346,19 @@ function VideoPanel({
     const activeJobIdsRef = useRef<Set<number>>(runningJobs.get(videoId) ?? new Set());
     runningJobs.set(videoId, activeJobIdsRef.current);
 
+    // The job set outlives this panel, so an answer that comes after it left belongs to the panel that took its place.
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
     useEffect(() => {
         onBusyChange(pipelineProgress === null ? null : "Working");
+        return () => onBusyChange(null);
     }, [pipelineProgress, onBusyChange]);
     // Streaming summary:partial payloads (kept past job:completed so the
     // refetched query swaps content in without a flash of emptiness).
@@ -483,7 +506,7 @@ function VideoPanel({
                 void send<{ job: PipelineJob }>({ type: "api:getJob", id: jobId }).then(({ job }) => {
                     // Stale-response guard: the WS handler may have already
                     // removed this job — a late poll must not resurrect the bar.
-                    if (!activeJobIdsRef.current.has(job.id)) {
+                    if (!mountedRef.current || !activeJobIdsRef.current.has(job.id)) {
                         return;
                     }
 

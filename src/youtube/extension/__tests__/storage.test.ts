@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { getExtensionConfig, setExtensionConfig } from "@ext/shared/storage";
+import {
+    getExtensionConfig,
+    getPlacementPreferences,
+    patchPlacementPreferences,
+    setExtensionConfig,
+} from "@ext/shared/storage";
 import { WEB_SERVICES } from "@genesiscz/utils/ui/dashboards";
 import manifest from "../manifest.json";
 
@@ -63,6 +68,13 @@ describe("extension storage", () => {
         expect(store.apiBaseUrl).toBe("http://localhost:9999");
     });
 
+    it("changes one placement field and keeps what another tab saved in the other", async () => {
+        installStorage({ panelPlacement: { where: "docked", showInFullscreen: false } });
+
+        await patchPlacementPreferences({ showInFullscreen: true });
+
+        expect(await getPlacementPreferences()).toEqual({ where: "docked", showInFullscreen: true });
+    });
     it("persists and reads back a service key", async () => {
         const store = installStorage({ apiBaseUrl: "https://vps.example.com/yt" });
 

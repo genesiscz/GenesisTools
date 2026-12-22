@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
     type BoxSnapshot,
     decidePlacement,
+    initialCollapse,
     insertHarmedPage,
     type PageLayout,
     rectsOverlapSubstantially,
@@ -130,6 +131,19 @@ describe("panel target", () => {
     });
 });
 
+describe("initialCollapse", () => {
+    it("follows one order: never open by itself, this browser's fold, the account's fold", () => {
+        expect(initialCollapse({ account: { autoOpen: false, collapsed: false }, stored: false })).toBe(true);
+        expect(initialCollapse({ account: { collapsed: true }, stored: false })).toBe(false);
+        expect(initialCollapse({ account: { collapsed: true }, stored: null })).toBe(true);
+        expect(initialCollapse({ account: {}, stored: null })).toBeNull();
+    });
+
+    it("leaves this browser's fold out when the account turned remembering off", () => {
+        expect(initialCollapse({ account: { rememberCollapse: false }, stored: true })).toBeNull();
+        expect(initialCollapse({ account: { rememberCollapse: false, collapsed: false }, stored: true })).toBe(false);
+    });
+});
 describe("parsePlacementPreferences", () => {
     it("falls back to the defaults for anything unknown", () => {
         expect(parsePlacementPreferences({ where: "nonsense" })).toEqual({ where: "auto", showInFullscreen: false });

@@ -1,5 +1,10 @@
 import { DEFAULT_PLACEMENT_PREFERENCES, type PlacementPreferences, type PlacementWhere } from "@ext/placement";
-import { getPlacementPreferences, setPlacementPreferences } from "@ext/shared/storage";
+import {
+    getPlacementPreferences,
+    PLACEMENT_STORAGE_KEY,
+    parsePlacementPreferences,
+    patchPlacementPreferences,
+} from "@ext/shared/storage";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@genesiscz/utils/ui/components/select";
 import { useEffect, useState } from "react";
 
@@ -15,12 +20,21 @@ export function PlacementSettings() {
 
     useEffect(() => {
         void getPlacementPreferences().then(setPreferences);
+
+        // The same settings can be open in another tab.
+        function onStorageChange(changes: Record<string, chrome.storage.StorageChange>): void {
+            if (PLACEMENT_STORAGE_KEY in changes) {
+                setPreferences(parsePlacementPreferences(changes[PLACEMENT_STORAGE_KEY].newValue));
+            }
+        }
+
+        chrome.storage.onChanged.addListener(onStorageChange);
+        return () => chrome.storage.onChanged.removeListener(onStorageChange);
     }, []);
 
     function change(patch: Partial<PlacementPreferences>): void {
-        const next = { ...preferences, ...patch };
-        setPreferences(next);
-        void setPlacementPreferences(next);
+        setPreferences((current) => ({ ...current, ...patch }));
+        void patchPlacementPreferences(patch);
     }
 
     return (
