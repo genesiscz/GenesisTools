@@ -166,7 +166,7 @@ describe("Report of a scan", () => {
 });
 
 describe("Swift candidates for answers and cut words", () => {
-    it("lists state set from an awaited answer, unless something is compared near it", () => {
+    it("lists state set from an awaited answer, unless it stays local until something is compared", () => {
         const output = scanFolder("./ux-scan.ts", {
             "Loose.swift": "func load() async {\n    rows = try? await client.fetch(query)\n}\n",
             "Later.swift":
@@ -179,13 +179,29 @@ describe("Swift candidates for answers and cut words", () => {
                 "    guard mine == generation else { return }",
                 "}",
             ].join("\n"),
+            "Held.swift": [
+                "func load() async {",
+                "    let answer = await client.fetch(query)",
+                "    guard mine == generation else { return }",
+                "    rows = answer.rows",
+                "}",
+            ].join("\n"),
+            "Early.swift": [
+                "func load() async {",
+                "    let answer = await client.fetch(query)",
+                "    rows = answer.rows",
+                "    guard mine == generation else { return }",
+                "}",
+            ].join("\n"),
             "Ignored.swift": "func send() async {\n    _ = try? await client.post(text)\n}\n",
         });
         const found = blockOf(output, "late-answer");
         expect(found).toContain("Loose.swift:2");
         expect(found).toContain("Later.swift:2");
         expect(found).not.toContain("Local.swift");
-        expect(found).not.toContain("Guarded.swift");
+        expect(found).toContain("Guarded.swift:3");
+        expect(found).toContain("Early.swift:2");
+        expect(found).not.toContain("Held.swift");
         expect(found).not.toContain("Ignored.swift");
     });
 
@@ -218,10 +234,13 @@ describe("Web candidates for raw ids", () => {
                 "<div data-session={row.sessionId} />",
                 "<span>{row.sessionId}</span>",
                 "<li key={row.sessionId}>{row.sessionId}</li>",
+                "<div><CopyButton text={row.sessionId} />{row.sessionId}</div>",
+                "<CopyButton onCopy={() => done()} text={row.sessionId} />",
             ].join("\n"),
         });
         const found = blockOf(output, "raw-id");
-        expect(found).toStartWith("2]");
+        expect(found).toStartWith("3]");
+        expect(found).toContain("Row.tsx:6");
         expect(found).toContain("Row.tsx:4");
         expect(found).toContain("Row.tsx:5");
     });

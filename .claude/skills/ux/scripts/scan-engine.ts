@@ -14,6 +14,8 @@ export interface Check {
     hint: string;
     /** Drop a hit when this matches within `near` lines of it (the case is already handled there). */
     unless?: RegExp;
+    /** Drop a hit when this says the lines after it handle the case: for a rule where the order of lines matters. */
+    handled?: (lines: string[], at: number) => boolean;
     /** Keep a hit only when this also matches within `near` lines of it (the defect needs both). */
     with?: RegExp;
     near?: number;
@@ -124,7 +126,7 @@ export function scan(set: ScanSet, files: string[], max: number): string {
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
-                if (source.isComment(line.trimStart()) || !check.pattern.test(line)) {
+                if (source.isComment(line.trimStart()) || !check.pattern.test(line) || check.handled?.(lines, i)) {
                     continue;
                 }
 

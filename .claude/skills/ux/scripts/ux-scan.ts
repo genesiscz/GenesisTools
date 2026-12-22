@@ -8,6 +8,18 @@
  */
 import { type Check, type CountFact, runCli, type ScanSet } from "./scan-engine.ts";
 
+/** The answer stays in a local until a comparison: only then can the comparison stop a late one. */
+function isGuardedBeforeWrite(lines: string[], at: number): boolean {
+    if (!/^\s*let\b/.test(lines[at])) {
+        return false;
+    }
+
+    const guard = /[gG]eneration|[tT]oken|[rR]evision|[sS]equence|[eE]poch|isCancelled|guard .*==/;
+    const write = /^\s*(self\??\.)?(?!let\b|var\b|return\b)\w+\s*=\s*[^=\s]/;
+    const next = lines.slice(at + 1, at + 9).find((line) => guard.test(line) || write.test(line));
+    return next !== undefined && guard.test(next);
+}
+
 const CHECKS: Check[] = [
     // Pointer and targets
     {
@@ -125,7 +137,7 @@ const CHECKS: Check[] = [
         name: "late-answer",
         pattern: /^\s*(let \w+(: [^=]+)?|(self\??\.)?(?!_\s)\w+)\s*=\s*\(?(try[?!]?\s+)?await\b/,
         hint: "state set from an awaited answer: can an older call land after a newer one, a newer pick or typed text?",
-        unless: /[gG]eneration|[tT]oken|[rR]evision|[sS]equence|[eE]poch|isCancelled|guard .*==/,
+        handled: isGuardedBeforeWrite,
         with: /^\s*(self\??\.)?(?!let\b|var\b|return\b)\w+\s*=\s*[^=\s]/m,
         near: 8,
     },
