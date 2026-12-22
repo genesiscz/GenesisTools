@@ -3,6 +3,7 @@
  * a markdown list, a standup text, refs, CSV and JSON of the rows on screen. Every function is pure, so the menus and
  * their tests read one set of rules.
  */
+
 import { workerText } from "@app/work/ui/components/worker-face";
 import { WAIT_KIND_LABEL } from "@app/work/ui/features/detail/waits-model";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/column-words";
@@ -11,6 +12,7 @@ import { dayKey } from "@app/work/ui/lib/dates";
 import { blockersOf } from "@app/work/ui/lib/outline";
 import { decodedSegment } from "@app/work/ui/lib/search";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { neutralizeCsvFormula } from "@genesiscz/utils/csv";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
@@ -271,7 +273,8 @@ export function csvColumns(columns: readonly string[]): string[] {
 }
 
 function csvCell(value: string): string {
-    return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+    const text = neutralizeCsvFormula(value);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /** CSV of the rows: the given columns an export knows, in their order and with the grid's words, one line per row. */

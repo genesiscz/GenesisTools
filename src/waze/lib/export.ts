@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "@genesiscz/utils/csv";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { alertLabel } from "./alerts";
 import type { CorridorAlert, CorridorJam, LatLon, RouteAlternative } from "./types";
@@ -33,7 +34,8 @@ function xml(text: string): string {
 }
 
 function csvCell(value: string | number | undefined): string {
-    const text = value === undefined ? "" : String(value);
+    // Street and label text comes from other drivers: a string is neutralised, a number such as a longitude is not.
+    const text = typeof value === "string" ? neutralizeCsvFormula(value) : value === undefined ? "" : String(value);
     return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

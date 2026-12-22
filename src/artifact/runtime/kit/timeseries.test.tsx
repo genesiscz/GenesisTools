@@ -1051,3 +1051,7 @@ describe("round 11 auto-theme canvas colors", () => {
         }
     });
 });
+
+test("a series label that reads as a formula is exported as text", () => {
+    expect(toCsv([{ label: "=1+1", points: [[T0, 1]] }], [T0, T0 + MINUTE]).split("\n")[0]).toBe("time,'=1+1");
+});

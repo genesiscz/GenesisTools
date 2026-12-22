@@ -75,6 +75,11 @@ describe("exports", () => {
         expect(rowsAsCsv(rows, ["state"]).split("\r\n")[0]).toBe("Title,State");
     });
 
+    test("CSV shows a title that reads as a formula as text", () => {
+        const formula = node("w_f", { title: '=HYPERLINK("http://x","go")' });
+        expect(rowsAsCsv([formula], ["title"]).split("\r\n")[1]).toBe(`"'=HYPERLINK(""http://x"",""go"")"`);
+    });
+
     test("CSV writes the columns the list shows, in its order and with its words", () => {
         const row = node("w_d", {
             severity: "high",

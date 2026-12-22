@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "@genesiscz/utils/csv";
 import { composeHash, hashSegments } from "./hash";
 
 /**
@@ -1083,7 +1084,8 @@ export interface CsvSeries {
     points: readonly TsPoint[];
 }
 
-function csvCell(s: string): string {
+function csvCell(value: string): string {
+    const s = neutralizeCsvFormula(value);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
