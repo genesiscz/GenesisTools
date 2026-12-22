@@ -291,11 +291,15 @@ describe("pre-push hook reads the pushed commit", () => {
     }, 60_000);
 
     test("a source file that another process edits during the stages leaves no receipt, also when the edit is taken back", () => {
-        const { root, git, put, base } = hookRepo();
-        // The dashboard lint is the first stage after the start is taken: it plays the other process.
-        const script = (command: string) =>
-            `{ "private": true, "scripts": { "lint:dashboard": "${command}", "typecheck": "bun scripts/ci/typecheck.ts" } }\n`;
-        put("package.json", script("cp src/types.txt .git/kept && echo ok > src/types.txt"));
+        const { root, git, put } = hookRepo();
+        // The dashboard lint is the first stage after the start is taken: it plays the other process. The pushed
+        // commits hold no JSON, so no Biome that may be on PATH judges this fixture's layout.
+        put(
+            "package.json",
+            '{ "private": true, "scripts": { "lint:dashboard": "sh scripts/ci/other-process.sh", "typecheck": "bun scripts/ci/typecheck.ts" } }\n'
+        );
+        const base = commitAll(git, "another process edits during the stages");
+        put("scripts/ci/other-process.sh", "cp src/types.txt .git/kept && echo ok > src/types.txt\n");
         put("src/types.txt", "BROKEN\n");
         const broken = commitAll(git, "breaks the types");
 
@@ -306,7 +310,10 @@ describe("pre-push hook reads the pushed commit", () => {
         expect(retry.output).not.toContain("already passed every stage");
 
         git("checkout", "--", "src/types.txt");
-        put("package.json", script("cp src/app.txt .git/kept && echo x > src/app.txt && cp .git/kept src/app.txt"));
+        put(
+            "scripts/ci/other-process.sh",
+            "cp src/app.txt .git/kept && echo x > src/app.txt && cp .git/kept src/app.txt\n"
+        );
         put("src/types.txt", "ok\n");
         const good = commitAll(git, "takes its edit back");
         expect(push(root, good, base).code).toBe(0);

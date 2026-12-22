@@ -407,16 +407,16 @@ describe("monitor report", () => {
                 sweepTtlMs: 0,
                 ...extra,
             });
+        const sweptAt = (): number =>
+            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
+                .agents.claude.sweepAt;
         run({});
-        const before = statSync(join(storage.getCacheDir(), "monitor-cache.json")).mtimeMs;
+        const before = sweptAt();
 
         const cut = run({ sweepBudgetMs: 0 });
         expect(cut.recentFiles).toBe(3);
         expect(cut.today.cost).toBeCloseTo(3.48, 5);
-        const sweptAt = SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), {
-            strict: true,
-        }).agents.claude.sweepAt;
-        expect(sweptAt).toBeLessThanOrEqual(before);
+        expect(sweptAt()).toBeLessThanOrEqual(before);
         expect(run({}).recentFiles).toBe(3);
     });
 
