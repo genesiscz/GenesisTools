@@ -606,7 +606,10 @@ extension MeetingDetailModel {
             }
             if changed.parts.contains("transcript") { transcriptChanged() }
             if changed.parts.contains("summary") { summary.refresh() }
-            if changed.parts.contains("speakers"), speakers != .idle { readSpeakers(quiet: true) }
+            if changed.parts.contains("speakers") {
+                if speakers != .idle { readSpeakers(quiet: true) }
+                sourcesChanged()
+            }
             if changed.parts.contains("timeline"), timeline != .idle { readTimeline(quiet: true) }
         case .wordTimingsChanged:
             transcriptChanged()

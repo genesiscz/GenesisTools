@@ -18,6 +18,20 @@ private enum LibraryFixture {
 }
 
 final class MeetingsLibraryAPITests: XCTestCase {
+    func testTheSourcesOfAMeetingDecodeAsTheServiceSendsThem() throws {
+        let example = try XCTUnwrap(LibraryFixture.examples().first { $0["method"] as? String == MeetingsAPI.Sources.name })
+        try roundTrip(MeetingsAPI.Sources.Params.self,
+                      try XCTUnwrap((example["request"] as? [String: Any])?["params"] as? [String: Any]), MeetingsAPI.Sources.name)
+        let report = try MeetingsService.decode(MeetingSourcesReport.self,
+                                                try XCTUnwrap((example["reply"] as? [String: Any])?["result"]))
+        XCTAssertEqual(report.sources.map(\.ownsWords), [true])
+        XCTAssertEqual(report.sources.first?.facts.map(\.fact), ["words", "channels", "speaking", "participants", "sound"])
+        XCTAssertEqual(report.sources.first?.facts.last?.state, .whole)
+        XCTAssertEqual(report.incomplete, ["channels"])
+        XCTAssertFalse(report.isPlain, "a fact is missing")
+        XCTAssertFalse(report.summary.isEmpty)
+    }
+
     func testSeatDecisionAndProjectRoleRoundTrip() throws {
         let seats = MeetingSeats(room: ["Alice"], remote: [.init(name: "Carol", label: "Call", fromSec: 10, toSec: 20)], microphones: [.init(id: "self", people: ["Alice"])])
         var action = DecisionAction(kind: "set")

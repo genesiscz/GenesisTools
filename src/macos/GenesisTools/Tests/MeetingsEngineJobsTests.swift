@@ -477,6 +477,78 @@ enum SummaryJSON {
     static let replacing = preview(#","replaces":{"madeAt":"2026-01-12T14:02:00.000Z","state":"current"}"#)
 }
 
+enum SourcesJSON {
+    static func fact(_ fact: String, _ label: String, _ state: String, _ text: String) -> String {
+        #"{"fact":"\#(fact)","label":"\#(label)","state":"\#(state)","text":"\#(text)"}"#
+    }
+
+    static func report(_ sources: [String], incomplete: String = "", summary: String) -> String {
+        #"{"meeting":"a","lengthSec":3480,"sources":[\#(sources.joined(separator: ","))],"incomplete":[\#(incomplete)],"summary":"\#(summary)"}"#
+    }
+
+    static let whole = source("orchard-notes", "Orchard Notes", owns: true, [
+        fact("words", "Words", "whole", "412 lines, from 00:03 to 57:40."), fact("channels", "Microphone or call", "whole", "Known for all 58 minutes."),
+        fact("speaking", "Speaking marks", "whole", "Read for all 58 minutes."), fact("participants", "People in the call", "whole", "4 people."),
+        fact("sound", "Sound", "whole", "The microphone and the call, for all 58 minutes."),
+    ])
+    static let part = source("orchard-notes", "Orchard Notes", owns: true, [
+        fact("words", "Words", "whole", "412 lines, from 00:03 to 57:40."), fact("channels", "Microphone or call", "whole", "Known for all 58 minutes."),
+        fact("speaking", "Speaking marks", "part",
+             "Read for 41 of 58 minutes. The call window was covered for 9 minutes. The call window was not found for 8 minutes."),
+        fact("participants", "People in the call", "whole", "4 people."), fact("sound", "Sound", "none", "None on this Mac."),
+    ])
+    static let own = source("recorder", "Our own recording", owns: false, [
+        fact("words", "Words", "none", "The transcript has the words of Orchard Notes."),
+        fact("channels", "Microphone or call", "none", "Not measured for this meeting."),
+        fact("speaking", "Speaking marks", "none", "Not read in this meeting."),
+        fact("participants", "People in the call", "none", "Nobody was read from the call."),
+        fact("sound", "Sound", "part", "The microphone for 57 of 58 minutes, the call for 12 of 58 minutes."),
+    ])
+
+    private static func source(_ id: String, _ label: String, owns: Bool, _ facts: [String]) -> String {
+        #"{"id":"\#(id)","label":"\#(label)","ownsWords":\#(owns),"facts":[\#(facts.joined(separator: ","))]}"#
+    }
+
+    static let plain = report([whole], summary: "Words from Orchard Notes.")
+    static let missing = report([part], incomplete: #""speaking","sound""#, summary: "Words from Orchard Notes. Not complete: speaking marks, sound.")
+    static let two = report([part, own], incomplete: #""speaking","sound""#,
+                            summary: "Words from Orchard Notes. Also: Our own recording. Not complete: speaking marks, sound.")
+}
+
+@MainActor
+final class MeetingsSourcesTests: XCTestCase {
+    private func report(_ text: String) throws -> MeetingSourcesReport { try EngineJSON.decode(MeetingSourcesReport.self, text) }
+
+    func testTheBlockIsClosedOnlyForOneSourceThatLacksNothing() throws {
+        let detail = MeetingDetailModel(id: "a", window: nil)
+        XCTAssertFalse(detail.sourcesAreOpen(try report(SourcesJSON.plain), setting: .auto))
+        XCTAssertTrue(detail.sourcesAreOpen(try report(SourcesJSON.missing), setting: .auto))
+        XCTAssertTrue(detail.sourcesAreOpen(try report(SourcesJSON.two), setting: .auto))
+        XCTAssertTrue(detail.sourcesAreOpen(try report(SourcesJSON.plain), setting: .always))
+        XCTAssertFalse(detail.sourcesAreOpen(try report(SourcesJSON.two), setting: .never))
+        detail.sourcesOpen = false
+        XCTAssertFalse(detail.sourcesAreOpen(try report(SourcesJSON.two), setting: .always), "what the reader did last wins")
+    }
+
+    func testAStateOfANewerServiceReadsAsAPart() throws {
+        let fact = try EngineJSON.decode(MeetingSourcesReport.Fact.self, SourcesJSON.fact("sound", "Sound", "mostly", "Most of it."))
+        XCTAssertEqual(fact.state, .part)
+    }
+
+    /// Behind another tab a change waits for the next show, so no read runs that nobody sees.
+    func testAChangeBehindAnotherTabWaitsForTheContextTab() throws {
+        let detail = MeetingDetailModel(id: "a", window: nil)
+        detail.sourcesChanged()
+        XCTAssertFalse(detail.sourcesStale, "nothing was read yet")
+        detail.sources = .loaded(try report(SourcesJSON.plain))
+        detail.receive(.meetingChanged(try EngineJSON.decode(MeetingsAPI.MeetingChanged.self, #"{"meeting":"a","parts":["timeline"]}"#)))
+        XCTAssertFalse(detail.sourcesStale)
+        detail.sourcesChanged()
+        XCTAssertTrue(detail.sourcesStale)
+        XCTAssertEqual(detail.sources, .loaded(try report(SourcesJSON.plain)))
+    }
+}
+
 @MainActor
 final class MeetingsSummaryTests: XCTestCase {
     private func read(_ text: String) throws -> SummaryRead { try EngineJSON.decode(SummaryRead.self, text) }
@@ -888,6 +960,26 @@ final class MeetingsEnginePictures: XCTestCase {
                 try write(window, frame, to: folder.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
         }
+    }
+
+    /// The Sources block of the Context tab: closed for one source that lacks nothing, open for a hole and for two sources,
+    /// at a normal width and in the narrowest column; then on the tab itself.
+    func testTheSourcesBlock() throws {
+        _ = try folder()
+        for (name, text, open) in [("plain", SourcesJSON.plain, false), ("missing", SourcesJSON.missing, true), ("two", SourcesJSON.two, true)] {
+            let report = try EngineJSON.decode(MeetingSourcesReport.self, text)
+            for width in [CGFloat(438), 760] {
+                try picture("sources-\(name)-\(Int(width))", width: width, height: open ? 290 : 44) {
+                    MeetingSourcesBlock(report: report, isOpen: .constant(open)).padding(8).frame(maxHeight: .infinity, alignment: .top)
+                }
+            }
+        }
+        let detail = MeetingDetailModel(id: "a", window: nil)
+        detail.settleDecisionRecord(try EngineJSON.decode(MeetingRecordView.self, #"""
+        {"id":"a","title":"Weekly planning","labels":[],"start":"2026-01-12T10:00:00Z","items":[],"speakers":{"labels":{}},"sources":{},"context":[]}
+        """#))
+        detail.sources = .loaded(try EngineJSON.decode(MeetingSourcesReport.self, SourcesJSON.two))
+        try picture("sources-tab", width: 860, height: 620) { ContextTab(detail: detail) }
     }
 
     /// Each state of the Summary pane: beside the meeting (320 pt), and alone in the narrowest column (438 pt).

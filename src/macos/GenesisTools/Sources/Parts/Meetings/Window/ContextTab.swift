@@ -45,6 +45,7 @@ struct ContextTab: View {
                     Task { await mode.load(.meeting(record.id)) }
                 }
                 Divider()
+                MeetingSourcesSection(detail: detail)
                 if record.context.isEmpty {
                     EmptyState(symbol: "doc.on.doc", text: "No context yet",
                                detail: "Drop a file here, or add a file, a link or a note above.", actionTitle: "Add files…") { chooseFiles() }

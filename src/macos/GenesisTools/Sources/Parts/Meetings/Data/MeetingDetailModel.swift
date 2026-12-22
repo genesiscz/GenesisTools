@@ -51,6 +51,13 @@ final class MeetingDetailModel {
     /// `meeting.speakers`: talk time per label with its spans (the Speakers tab's lanes, R40) and the hints.
     private(set) var speakers: Loadable<MeetingsAPI.MeetingSpeakers.Result> = .idle
     private(set) var proposals: Loadable<AssignProposals> = .idle
+    /// `meeting.sources`: what each source gave (MeetingDetailModel+Sources.swift).
+    var sources: Loadable<MeetingSourcesReport> = .idle
+    @ObservationIgnored var sourcesGeneration = 0
+    /// The sources changed while another tab showed: the next show of the Context tab reads them quietly.
+    @ObservationIgnored var sourcesStale = false
+    /// The reader opened or closed the Sources block of this meeting; nil follows the window's setting.
+    var sourcesOpen: Bool?
     /// Item ids with a command in flight: their buttons wait, so a second press cannot run it twice.
     var busyItems: Set<String> = []
     var busy: Set<String> = []
@@ -102,7 +109,7 @@ final class MeetingDetailModel {
     }
 
     /// A part of the pane with a `meetings revisions` token.
-    enum RevisionPart: Hashable { case record, transcript, speakers, timeline }
+    enum RevisionPart: Hashable { case record, transcript, speakers, timeline, sources }
     /// The token each part was read at. A return to the window reads a part again only when its token changed; a part
     /// read without one (the first open) reads on the first return and keeps a token from then on.
     @ObservationIgnored private var readAt: [RevisionPart: String] = [:]
@@ -249,7 +256,7 @@ final class MeetingDetailModel {
         case .screen: if case .idle = timeline { loadTimeline() }
         case .speakers: if case .idle = speakers { loadSpeakers() }
         case .items: if case .idle = rows { loadRows() }
-        case .context: break
+        case .context: ensureSources()
         }
     }
 
@@ -604,6 +611,8 @@ final class MeetingDetailModel {
             if recordStale || force { self.readRecord(quiet: true) }
             if self.transcript != .idle, self.mustRead(.transcript, revisions?.transcript) || force { self.readTranscript(quiet: true) }
             if self.speakers != .idle, self.mustRead(.speakers, revisions?.speakers) || force { self.readSpeakers(quiet: true) }
+            // The speakers' token changes with the record, each source and the saved measurements: all the report reads.
+            if self.sources != .idle, self.mustRead(.sources, revisions?.speakers) || force { self.sourcesChanged() }
             if self.timeline != .idle,
                self.mustRead(.timeline, Self.timelineToken(revisions?.timeline, lines: MeetingsPreferences.timelineLines())) || force {
                 self.readTimeline(quiet: true)
