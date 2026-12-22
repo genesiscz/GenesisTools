@@ -1140,8 +1140,15 @@ describe("the service host (service-host.ts)", () => {
 
     test("stop signals the verified service process and waits until it is gone", async () => {
         const dir = mkdtempSync(join(tmpdir(), "rpc-host-"));
-        const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore", env: process.env });
+        const child = Bun.spawn(["sh", "-c", "echo up; read line"], {
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "ignore",
+            env: process.env,
+        });
         opened.push({ close: () => child.kill() });
+        // Before its first output the process may still be starting, and Linux then shows another command for it.
+        await child.stdout.getReader().read();
         const pidCommand = readProcessCommand(child.pid);
         const entry = {
             version: 1,
