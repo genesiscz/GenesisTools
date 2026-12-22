@@ -632,7 +632,11 @@ function buildBriefIn(input: BuildBriefInput): { brief: Brief; full: Brief | nul
         coverage: windowCoverage(sql, { window, sources: input.sources, now: input.now }),
         summary: summaryOf({ sql, profileId: input.profileId, targets: input.targets, changes }),
     };
-    const label = window.spec.mode === "cursor" ? window.spec.name : window.spec.mode;
+    // The lower bound is part of the name, so two windows with one head never write over each other's file.
+    const label =
+        window.spec.mode === "cursor"
+            ? `${window.spec.name}.after-${window.afterEventId}`
+            : `${window.spec.mode}.from-${window.baselineRunId}`;
     const briefPath = input.save
         ? briefFilePath({ profile: input.profileId, headRunId: window.headRunId, label, root: input.briefRoot })
         : null;

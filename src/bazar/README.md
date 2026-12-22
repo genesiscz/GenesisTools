@@ -33,7 +33,7 @@ Writers (each writes the one thing its name says):
   plan and writes nothing
 - `config set <key> <value>`, `daemon install|uninstall`
 
-Readers (never write; a missing database reads as empty):
+Readers (never write the database; a missing database reads as empty; only `brief --save` writes a file):
 
 - `brief --profile ps5 (--cursor <name> | --runs <n> | --since 36h | --since-run <id>) --json [--save] [--max-bytes 48000]`:
   `--json` prints the agent's bounded JSON; without it the command prints a short human summary

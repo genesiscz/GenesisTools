@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BriefBudgetError, briefFilePath, buildBrief, medianOf } from "@app/bazar/lib/brief";
 import { PROFILES } from "@app/bazar/lib/profiles/index";
 import { openBazarDb, type Sql } from "@app/bazar/lib/store/db";
@@ -72,6 +75,27 @@ describe("buildBrief", () => {
             expect(brief.next.verdict).toContain("--db /scratch/bazar.db");
         } finally {
             db.close();
+        }
+    });
+
+    test("two saved windows with one head keep two brief files", () => {
+        const db = openBazarDb({ path: ":memory:" });
+        const briefRoot = mkdtempSync(join(tmpdir(), "bazar-briefs-"));
+
+        try {
+            seedRun(db.raw);
+            db.raw
+                .query(
+                    "INSERT INTO runs (id, started_at, finished_at, trigger, tool_version) VALUES (2, ?, ?, 'manual', '1')"
+                )
+                .run(at, at);
+            const input = { sql: db.raw, profileId: "ps5", profile, targets: [], sources: ["bazos"], now: new Date() };
+            const one = buildBrief({ ...input, window: { mode: "runs", n: 1 }, save: true, briefRoot });
+            const two = buildBrief({ ...input, window: { mode: "runs", n: 2 }, save: true, briefRoot });
+            expect(one.brief.briefPath).not.toBe(two.brief.briefPath);
+        } finally {
+            db.close();
+            rmSync(briefRoot, { recursive: true, force: true });
         }
     });
 
