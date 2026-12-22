@@ -173,6 +173,16 @@ test("listen refuses --ask-again without --confirm-relayed", async () => {
     }
 });
 
+test("the toolset's evidence refuses the raw-only options outside raw mode", async () => {
+    const { evidence } = await import("./service/toolset-api");
+
+    for (const options of [{}, { table: true }]) {
+        expect(evidence.params.safeParse({ ...options, screenLines: 0 }).success).toBe(false);
+    }
+
+    expect(evidence.params.safeParse({ raw: true, screenLines: 0 }).success).toBe(true);
+});
+
 test("locate says the scratch search stopped at its folder bound, never that no store holds the id", async () => {
     const shared = await import("./shared");
     const { locateMeeting, SCRATCH_SCAN } = shared;

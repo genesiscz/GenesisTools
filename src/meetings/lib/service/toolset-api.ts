@@ -241,7 +241,7 @@ export const evidence = defineMethod({
         .refine(
             (options) =>
                 (options.wordCheck === undefined && options.screenLines === undefined) ||
-                (options.from === undefined && options.to === undefined),
+                (options.raw === true && options.from === undefined && options.to === undefined),
             { message: "wordCheck and screenLines go with raw without from/to; a window returns the per-line evidence" }
         ),
     result: z.unknown(),
@@ -1162,7 +1162,7 @@ export const joinRepair = defineMethod({
     resultName:
         "{ meeting, dryRun, repaired, reason?, slot?, sound?: { pieces, rows, levels, recordings: [{ record, offsetMs }] }, joinedFile?, transcript?: { lines }, lines?: { moved, unplaced, ambiguous }, journal?: { moved, unplaced, ambiguous }, retirements?: { restored, stayed }, backup? }",
     effect: "reversible",
-    doc: `Bring a joined meeting to what join writes now. The later recording's sound of a meeting joined before 2026-11-25 moves into the joined record's folder: its recorder files and rows, its measured clock as its own entry, its source recording as a piece of one source file of the whole meeting (the gap silence). A meeting joined before its transcript was copied gets the joined transcript as its own copy (transcript.lines): each recording read once, so no later read asks the recordings' sources. It also moves the line addresses (an item's transcriptLine) that such a join left on the later recording's own lines onto the joined transcript's lines, each checked against the line it names, and writes each recording's firstLine (lines: { moved, unplaced }). It checks the decision journal the same way on every run, also on a record repaired before: the line addresses of the item snapshots an Undo puts back, of the findings an add saved and of the lines an assign named (journal: { moved, unplaced }). When a naming pass ran between such a join and the address repair, it judged a later recording's range by the line its stale address named and set aside some for speaker-eligibility: the repair judges those again with a naming pass planned (never saved) on their own line, once, and makes the ones it keeps suggestions again (retirements: { restored, stayed }; a dry run judges them only on a meeting that keeps its copy); a range a person or an agent decided is never touched. Every folder it touches is cloned into a backup first; a second run changes nothing (repaired: false). CLI twin: ${toolCommand("meetings", "join")} <meeting> --repair [--dry-run] --json.`,
+    doc: `Bring a joined meeting to what join writes now. The later recording's sound of a meeting joined before 2026-11-25 moves into the joined record's folder: its recorder files and rows, its measured clock as its own entry, its source recording as a piece of one source file of the whole meeting (the gap silence). A meeting joined before its transcript was copied gets the joined transcript as its own copy (transcript.lines): each recording read once, so no later read asks the recordings' sources. It also moves the line addresses (an item's transcriptLine) that such a join left on the later recording's own lines onto the joined transcript's lines, each checked against the line it names, and writes each recording's firstLine (lines: { moved, unplaced, ambiguous }; an address that fits two lines counts as ambiguous and stays as it is). It checks the decision journal the same way on every run, also on a record repaired before: the line addresses of the item snapshots an Undo puts back, of the findings an add saved and of the lines an assign named (journal: { moved, unplaced, ambiguous }). When a naming pass ran between such a join and the address repair, it judged a later recording's range by the line its stale address named and set aside some for speaker-eligibility: the repair judges those again with a naming pass planned (never saved) on their own line, once, and makes the ones it keeps suggestions again (retirements: { restored, stayed }; a dry run judges them only on a meeting that keeps its copy); a range a person or an agent decided is never touched. Every folder it touches is cloned into a backup first; a second run changes nothing (repaired: false). CLI twin: ${toolCommand("meetings", "join")} <meeting> --repair [--dry-run] --json.`,
 });
 
 export const confirmRelayed = defineMethod({
@@ -1205,7 +1205,7 @@ export const voiceLibraryMethods = {
     }),
     list: defineMethod({
         ...voicesList,
-        doc: `Return people, confirmed samples, learnt voices and conflicts in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
+        doc: `Return people, confirmed samples, learnt voices, conflicts and mergeHints (two owners that look like one person, with the command that merges them) in the requested scope, as in ${toolCommand("meetings voices")} [--project <p> | --meeting <id> | --all] --json.`,
     }),
     sample: defineMethod({
         ...voicesSample,
