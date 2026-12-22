@@ -61,7 +61,7 @@ import {
 
 /** What a handler knows of its call. */
 export interface MeetingsCallContext {
-    /** Who the connection said it is; set by `hello`. */
+    /** Who the connection said it is, with the agent the service found behind its process; set by `hello`. */
     caller?: MeetingsHello;
     signal?: AbortSignal;
     /** `hello` answers through the adapter that owns the connection. */
@@ -277,7 +277,8 @@ function changedPeople<T>(value: T, context: MeetingsCallContext): T {
 /**
  * D443 in the service, so every client gets it (the CLI, the REPL, a script on the socket): an agent's enrolment saves
  * only when the user confirmed this interval, person and channel in the confirmation window. A person's --confirmed
- * (the command line, the window) stays their own word.
+ * (the command line, the window) stays their own word. A socket client that names no harness is a person only when
+ * the service finds no agent behind its process (`verifiedHello`).
  */
 async function refuseUnconfirmedEnrolment(options: {
     params: MeetingsParsedParams<"voice.enroll">;

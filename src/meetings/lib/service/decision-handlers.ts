@@ -201,7 +201,7 @@ export function readJournal(
 
 /**
  * Who decides on this call: the window or a listen round as their role says; a caller in an agent session (its hello
- * names the harness) as that agent; a command without a harness in its hello as this process when it runs here (it
+ * names the harness, or the service found one behind its process: `verifiedHello`) as that agent; a command without a harness in its hello as this process when it runs here (it
  * reads its own agent identity, as the CLI did before the service), else as a person at the command line.
  */
 export function actorOfCall(context: Pick<MeetingsCallContext, "caller" | "local">): DecisionActor {

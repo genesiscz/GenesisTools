@@ -325,6 +325,9 @@ describe("the JSON-RPC socket server, both directions", () => {
             echoed: { atSeconds: 2 },
         });
         expect(connections.map((each) => each.state.role)).toEqual(["host", undefined]);
+        // The kernel names the process of each connection; Windows answers null.
+        const own = process.platform === "win32" ? null : process.pid;
+        expect(connections.map((each) => each.peerPid)).toEqual([own, own]);
     });
 
     test("progress restarts the caller's deadline and reaches it; a cancel stops the other side's work", async () => {

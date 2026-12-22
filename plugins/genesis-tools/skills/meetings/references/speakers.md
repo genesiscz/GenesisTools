@@ -112,7 +112,8 @@ confirmed single-speaker example. Pick the physical channel from the calibrated 
 From an agent, `voice enroll` and the REPL `voiceEnroll` first ask the user in a confirmation window, print a FOR AGENTS
 STOP block, and enrol only when the same call runs again after the user confirmed. The service checks it too: its
 `voice.enroll` from an agent connection (a script on the socket included) saves only an interval the user confirmed in
-that window, and refuses anything else with `wrong-actor` and the command to run.
+that window, and refuses anything else with `wrong-actor` and the command to run. The service reads the process behind
+the connection and its parents, so a script that an agent runs is that agent also when its `hello` says `cli` or `window`.
 `voice score` reads enrolments; `voice collect` explicitly stores per-line scores for `suggest` and Listen. Weak,
 ambiguous, short, quiet or incompatible-model samples stay unknown. A cosine score is not a probability. A `voice`
 rule records accepted model evidence and its candidate scores separately from E1. Room and Listen share the canonical
