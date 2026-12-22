@@ -40,7 +40,14 @@ percentage.
 7. **A guess stays a guess.** Nothing here applies a name, teaches a voice or changes a confirmed line. The evidence of
    each guess keeps the state, both witnesses, the rules and up to three line numbers. `evidence --raw`, the service's
    transcript answer and the REPL's `lines()` give the same list of voices (`words/report.ts`).
-8. **Only `automatic`.** The identity part `whole-voice` turns this on. `three-pass` keeps `group-voice`, because an
+8. **At a microphone without seats the sound speaks first** ([0090](0090-meetings-voices-at-a-shared-microphone.md)).
+   The only voice there is the owner, and so is the one that matches the owner's samples among several. Neither asks.
+   Any other voice there is never the owner, whatever the words or a model say. It can also belong to somebody who is
+   not on the list, because the list says who joined the call and not who sat in the room. So a verb form or a way of
+   talking only rules a person out there, and only a call that the voice answers can name it.
+9. **A line keeps one entry.** When a voice gets another name, or loses its name, in a later run, the entry of each
+   line and the open question about the voice change in place and keep their ids.
+10. **Only `automatic`.** The identity part `whole-voice` turns this on. `three-pass` keeps `group-voice`, because an
    agent judges the speakers there.
 
 ## Numbers
@@ -73,6 +80,14 @@ and some of those are wrong themselves, so the two are never added.
   minute had 43 seconds, and an answer about it would name six lines.
 - After this run two numbers changed: the words alone claim at most 85 % (18 of 21 ear lines), not 100 %, and the limit
   went from 30 to 60 seconds. Neither moves a name or a question of these meetings.
+
+Without seats, on six recordings (`experiments/2026-12-22-p11/lead` of the meetings benchmarks: three that never had
+seats, three benchmark meetings with their seats taken away, all from saved voice groups). Joined without rule 8, the
+owner's own voice asked who it is in 5 of 6, and the unnamed voice next to it asked twice. With the rule: no question
+about the owner, one for each other voice, 18 questions to 11. A verb form or a way of talking as a reason for a name
+gave 20 right and 15 wrong ear lines of other people, 13 of the wrong ones in one meeting where the list held a single
+other person. Without it: 8 right, 2 wrong, 25 open. Of 32 ear lines of other people at the microphone 1 shows the
+owner, as before.
 
 The model layer was scored on five meetings with blind answers a model had given before (18 of 23 voices with text
 agreed, 83 right and 3 wrong on ear truth, 6 questions, against 16, 72 and 3, and 8 for the rules with the profile). The

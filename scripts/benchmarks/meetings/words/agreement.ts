@@ -20,7 +20,7 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { voiceFindingOf } from "../../../../src/meetings/lib/engine/words/finding";
 import { benchPath, setBenchRoot } from "../diar/corpus";
-import { canonicalNames, truthOf } from "../diar/ledger";
+import { canonicalNames, truthOf, truthPart } from "../diar/ledger";
 import { requireScratchHome } from "../diar/own";
 import type { LineResult } from "../diar/rehearsal";
 import type { TruthLedger } from "../diar/types";
@@ -33,7 +33,6 @@ setBenchRoot(genesisToolsDirIn(homedir(), "benchmarks", "meetings"));
 const store = new MeetingStore();
 const canonical = canonicalNames(store.root);
 const ledger = readJson<TruthLedger>(benchPath("truth", "ledger.json"));
-const TRUTHS: Readonly<Record<string, readonly string[]>> = { ear: ["page", "listening"], record: ["record"] };
 
 function readJson<T>(file: string): T {
     return SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as T;
@@ -117,11 +116,9 @@ for (const label of (args.labels ?? "").split(",").filter(Boolean)) {
         const owner = record?.participants.find((person) => person.self)?.name;
         const states = replayStates(label, meeting);
         const own: Tallies = new Map();
-        for (const [name, sources] of Object.entries(TRUTHS)) {
-            const truth = truthOf(
-                { ...ledger, lines: ledger.lines.filter((row) => sources.includes(row.source)) },
-                meeting
-            );
+        const known = truthOf(ledger, meeting);
+        for (const name of ["ear", "record"] as const) {
+            const truth = truthPart(known, name);
             const roster = [...(record?.participants.map((person) => person.name) ?? []), ...truth.values()];
             for (const [index, person] of truth) {
                 const shown = personShown(run.lines[index], roster);

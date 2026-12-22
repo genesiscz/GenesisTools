@@ -31,6 +31,8 @@ this mode by itself: nobody has said yet who was in the room.
    The answer decides the lines that the voice speaks alone. It lends its name to the lines that the voice speaks for
    the most part as a guess, with the confidence of an answered group (`answeredShare`) lowered by the share of the
    line (`mainVoiceConfidence`). The voice pass cannot do this here, because it needs seats.
+   In `automatic` the question about the whole voice of [0088](0088-meetings-words-witness-and-agreement.md) takes the
+   place of this one, and the two never ask about the same voice.
 6. **The plan reads cosines, not vectors** (`SuggestInputs.microphoneGroups`), so a test or a replay needs no sound.
 
 ## Results
