@@ -665,7 +665,8 @@ export class RecordingInputs {
 
     /**
      * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, the turns of
-     * each line heard as several voices, and the main voice of each line without a group of its own. A line whose
+     * each line heard as several voices, how much the one voice of a line speaks in it, and the main voice of each line
+     * without a group of its own. A line whose
      * channel is chosen for a guess only has a main voice and never a group.
      */
     voiceGroups(): {
@@ -673,6 +674,7 @@ export class RecordingInputs {
         lines: ReadonlyMap<number, string>;
         turns: ReadonlyMap<number, readonly HeardTurn[]>;
         mains: ReadonlyMap<number, LentVoice>;
+        own: ReadonlyMap<number, MainVoice>;
     } {
         return {
             voices: this.groupVoices,
@@ -680,6 +682,11 @@ export class RecordingInputs {
             lines: new Map(
                 this.report.hearings.flatMap((row) =>
                     row.group === undefined ? [] : [[row.index, row.group] as const]
+                )
+            ),
+            own: new Map(
+                this.report.hearings.flatMap((row) =>
+                    row.group !== undefined && row.main ? [[row.index, row.main] as const] : []
                 )
             ),
             mains: new Map([

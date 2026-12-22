@@ -2045,7 +2045,7 @@ test("group naming: a voice whose own lines are all answered still lends its per
         line([0.02, 1], { ...at(2), group: "s2" }),
         line([0.05, 0.99], { ...at(3), group: "s2" }),
     ];
-    const led = line([], { ...at(4), channels: [], mainVoice: { group: "s1", share: 0.9 } });
+    const led = line([], { ...at(4), channels: [], mainVoice: { group: "s1", share: 0.9, seconds: 9 } });
     const named = (lines: VoiceLine[], people: string[]) => {
         const groups = new Map<string, string | undefined>();
         const answered = new Map(people.map((person, index) => [index, person]));
@@ -2188,6 +2188,40 @@ test("group naming cuts a line heard as several voices at its turns, each piece 
     expect(askedCut(["Alice Example + Bob Example"])?.person).toBe("Alice Example + Bob Example");
 });
 
+test("group naming: a short sound of a voice lowers the certainty of its line, never the name or the voice's own certainty", () => {
+    const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
+    const heard = (seconds: number) => {
+        const groups: number[] = [];
+        const lines = [1, 2].map((index) =>
+            line([1, 0.02 * index], {
+                index,
+                fromSec: index * 10,
+                toSec: index * 10 + 8,
+                group: "s1",
+                ownVoice: { group: "s1", share: 1, seconds: index === 1 ? 8 : seconds },
+            })
+        );
+        const [long, short] = nameByVoice({
+            ...settings,
+            // No line names itself here, so each one shows what its group says.
+            gate: { ...settings.gate, score: 2, loneScore: 2, unsampledScore: 2 },
+            store,
+            lines,
+            attended: [alice, bob],
+            naming: "group" as const,
+            onGroupNames: (names) => groups.push(...names.map((name) => name.confidence)),
+        });
+        return { long: long!, short: short!, group: groups[0]! };
+    };
+    const { long, short, group } = heard(0.5);
+    expect([long.person, short.person]).toEqual(["Alice Example", "Alice Example"]);
+    expect(long.score).toBeCloseTo(group, 3);
+    expect(short.score! / group).toBeCloseTo(0.537, 2);
+    // The voice stays as sure as it was, so a short line opens no question about it.
+    expect(short.band).toBe(long.band!);
+    expect(heard(6).group).toBe(group);
+});
+
 test("group naming: a line where a second voice is heard for a moment takes a guess from its main voice, and changes nothing else", () => {
     const store = storeOf({ "Alice Example": [[1, 0]], "Bob Example": [[0, 1]] });
     const at = (index: number) => ({ index, fromSec: index * 10, toSec: index * 10 + 8 });
@@ -2198,7 +2232,7 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
     ];
     // The grouping hears two voices here, so the reader embeds no vector of the line.
     const shared = (index: number, share: number, fields: Partial<VoiceLine> = {}) =>
-        line([], { ...at(index), channels: [], mainVoice: { group: "s1", share }, ...fields });
+        line([], { ...at(index), channels: [], mainVoice: { group: "s1", share, seconds: 5 }, ...fields });
     const input = { ...settings, store, attended: [alice, bob], naming: "group" as const };
     const before = nameByVoice({ ...input, lines: single });
     const labels = nameByVoice({
@@ -2208,7 +2242,7 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
             shared(3, 0.9),
             shared(4, 0.6),
             shared(5, 0.9, { eligible: ["Bob Example"] }),
-            shared(6, 0.9, { mainVoice: { group: "s9", share: 0.9 } }),
+            shared(6, 0.9, { mainVoice: { group: "s9", share: 0.9, seconds: 5 } }),
         ],
     });
 
@@ -2222,9 +2256,9 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
         voiceGroup: "s1",
         mainVoice: 0.9,
     });
-    // The rest of the speech lowers the certainty by half of its share.
-    expect(labels[3]!.score).toBeCloseTo(group.score! * 0.95, 6);
-    expect(labels[4]!.score).toBeCloseTo(group.score! * 0.8, 6);
+    // Every other voice in the line lowers the certainty, and more than by its own share.
+    expect(labels[3]!.score! / group.score!).toBeCloseTo(0.863, 2);
+    expect(labels[4]!.score! / group.score!).toBeCloseTo(0.489, 2);
     // Nobody who cannot have spoken the line, and no name from a group that has none.
     expect(labels[5]!.person).toBeUndefined();
     expect(labels[6]!.person).toBeUndefined();
@@ -2234,7 +2268,7 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
     const chosen = (index: number, eligible: string[]) =>
         shared(index, 0.9, {
             eligible: [],
-            mainVoice: { group: "s1", share: 0.9, channel: "energy", eligible },
+            mainVoice: { group: "s1", share: 0.9, seconds: 5, channel: "energy", eligible },
         });
     const byEnergy = nameByVoice({
         ...input,
@@ -2258,7 +2292,7 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
             ...single,
             shared(3, 0.9, {
                 eligible: [],
-                mainVoice: { group: "s1", share: 0.9, channel: "words", eligible: ["Alice Example"] },
+                mainVoice: { group: "s1", share: 0.9, seconds: 5, channel: "words", eligible: ["Alice Example"] },
             }),
         ],
     });

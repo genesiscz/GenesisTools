@@ -199,9 +199,9 @@ export class SharedMicrophone {
                     answer && !isOwner(answer.person)
                         ? {
                               person: answer.person,
-                              confidence: single
-                                  ? answer.confidence
-                                  : mainVoiceConfidence(answer.confidence, { ...row.main!, channel: row.channel }),
+                              confidence: row.main
+                                  ? mainVoiceConfidence(answer.confidence, { ...row.main, channel: row.channel })
+                                  : answer.confidence,
                           }
                         : undefined;
                 return lineOf({ single, clear, named }, owned);

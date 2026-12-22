@@ -3,6 +3,7 @@ import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-libra
 import { groupAnchors, nameGroupsByAnswers } from "./GroupAnchors";
 import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
 import { nameGroupsByLibrary, openList } from "./LibraryNames";
+import { CHANNEL_CONFIDENCE, mainVoiceConfidence } from "./MainVoice";
 
 const DIMENSION = 64;
 
@@ -446,5 +447,31 @@ describe("nameGroupsByLibrary", () => {
         expect(names([voice("a", heard(alice)), voice("b", heard(bob))], ["Alice Example", "Karel Example"])).toEqual([
             ["a", "Alice Example", "guess", "any-seat"],
         ]);
+    });
+});
+
+describe("the confidence of a line that takes its voice's name", () => {
+    const line = (share: number, seconds: number) => mainVoiceConfidence(0.97, { share, seconds });
+
+    test("a long line of one voice is worth the voice's name, a short sound or a second voice less", () => {
+        expect(line(1, 6)).toBeCloseTo(0.97, 3);
+        expect(line(1, 2)).toBeCloseTo(0.925, 2);
+        expect(line(1, 0.5)).toBeCloseTo(0.52, 2);
+        expect(line(0.9, 6)).toBeCloseTo(0.837, 2);
+        expect(line(0.6, 6)).toBeCloseTo(0.474, 2);
+        expect(mainVoiceConfidence(0.97, { share: 1, seconds: 6, channel: "words" })).toBeCloseTo(
+            0.97 * CHANNEL_CONFIDENCE.words,
+            3
+        );
+    });
+
+    test("less evidence never gives more, and no line is worth more than its voice", () => {
+        const steps = Array.from({ length: 20 }, (_, step) => (step + 1) / 20);
+        for (const [at, step] of steps.entries()) {
+            const before = steps[at - 1] ?? 0;
+            expect(line(step, 3)).toBeGreaterThan(line(before, 3));
+            expect(line(0.8, step * 8)).toBeGreaterThan(line(0.8, before * 8));
+            expect(line(step, step * 8)).toBeLessThanOrEqual(0.97);
+        }
     });
 });

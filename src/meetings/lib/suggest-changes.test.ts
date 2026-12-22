@@ -609,8 +609,12 @@ test("a line that a room speaker and a call speaker share is cut in two guesses,
             { fromWord: 0, speaker: bob },
             { fromWord: 4, speaker: alice },
         ],
-        confidence: 0.9,
-        evidence: { reviewOnly: true, voiceTurns: { placement: "channels", scores: [0.9, 0.95] } },
+        // The voice of the first part speaks it alone for 3 seconds. The second part has the only person of its seat.
+        confidence: expect.closeTo(0.891, 3),
+        evidence: {
+            reviewOnly: true,
+            voiceTurns: { placement: "channels", scores: [expect.closeTo(0.891, 3), 0.95] },
+        },
     });
 
     // A recorder that names the speakers itself gives such a line one name too. The cut stands when it hears that person.
@@ -638,7 +642,7 @@ test("a line that a room speaker and a call speaker share is cut in two guesses,
         });
         return shown.entries.slice(0, 2).map((line) => line.speaker);
     };
-    expect(named(alice)).toEqual(["[Bob Example: 90 %]", "[Alice Example: 95 %]"]);
+    expect(named(alice)).toEqual(["[Bob Example: 89 %]", "[Alice Example: 95 %]"]);
     expect(named(carol)[0]).toBe(carol);
 
     // A cut takes the place of a name an earlier run saved. A run without the cut brings that name back, and the
@@ -2752,8 +2756,8 @@ describe("several voices at a microphone that no seat describes", () => {
         const guessed = await run({ ...data, record: await answered(first, first.open[0]!.id, guest) });
         expect(guessed.open).toEqual([]);
         for (const line of mostly(guessed.entries)) {
-            // 1 of 1 answered lines (2 / 3), and the voice speaks 80 % of this one.
-            expect(line).toMatchObject({ suggestedSpeaker: guest, confidence: 0.6 });
+            // 1 of 1 answered lines (2 / 3), and the voice speaks 80 % of this one, for 3 seconds.
+            expect(line).toMatchObject({ suggestedSpeaker: guest, confidence: 0.48 });
         }
 
         expect((await run({ ...data, record: guessed.record })).record.items).toEqual(guessed.record.items);

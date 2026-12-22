@@ -642,12 +642,14 @@ export function voiceLabeler(options: {
                 ? read.map((line) => {
                       const group = options.groups?.lines.get(line.index);
                       const main = group === undefined ? options.groups?.mains?.get(line.index) : undefined;
+                      const own = group === undefined ? undefined : options.groups?.own?.get(line.index);
                       const sourceLabel = context.answered?.size ? spoken?.[line.index]?.speaker : undefined;
                       return group === undefined && main === undefined && sourceLabel === undefined
                           ? line
                           : {
                                 ...line,
                                 ...(group === undefined ? {} : { group }),
+                                ...(own === undefined ? {} : { ownVoice: own }),
                                 ...(main === undefined
                                     ? {}
                                     : {

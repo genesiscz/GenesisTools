@@ -57,13 +57,35 @@ export function mainVoiceOf(
  */
 export const CHANNEL_CONFIDENCE: Readonly<Record<GuessChannel, number>> = Object.freeze({ words: 0.96, energy: 0.92 });
 
+export interface LineVoiceRule {
+    /** The power of the main voice's share. The rest of the speech is another person, or a mistake of the grouping. */
+    readonly share: number;
+    /** A voice that speaks this long keeps 63 % of its confidence, one of three times as long 95 %. */
+    readonly seconds: number;
+}
+
 /**
- * The confidence of a line that takes its group's name from its main voice. The rest of the speech is another person
- * or a mistake of the grouping, so half of its share is lost. On 47 ear-named lines of the owner's meetings this
- * claims 94.5 % on average where 45 lines (95.7 %) were right; the plain share claims 89 %, and no loss 100 %.
+ * Fitted on 194 guesses of seven meetings that a person judged by ear (ADR 0120). A line of several people counts as
+ * wrong. Without the lines of any one meeting the fit gives 1.0 to 1.8 and 0.60 to 0.75 s.
  */
-export function mainVoiceConfidence(group: number, { share, channel }: Pick<LentVoice, "share" | "channel">): number {
-    return group * ((1 + share) / 2) * (channel ? CHANNEL_CONFIDENCE[channel] : 1);
+export const lineVoiceRule: LineVoiceRule = Object.freeze({ share: 1.4, seconds: 0.65 });
+
+/**
+ * The confidence of a line that takes the name of its voice: what the voice's name is worth, less for every other
+ * voice in the line and less for a short sound. It is the one place that does this. The seconds of the second voice
+ * and of the overlap add nothing to the share, so they are not in it.
+ */
+export function mainVoiceConfidence(
+    group: number,
+    { share, seconds, channel }: Pick<LentVoice, "share" | "seconds" | "channel">,
+    rule: LineVoiceRule = lineVoiceRule
+): number {
+    return (
+        group *
+        share ** rule.share *
+        (1 - Math.exp(-seconds / rule.seconds)) *
+        (channel ? CHANNEL_CONFIDENCE[channel] : 1)
+    );
 }
 
 /** Whether a line's main voice is clear enough to lend the line its group's name as a guess. */

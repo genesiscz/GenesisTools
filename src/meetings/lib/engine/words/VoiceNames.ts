@@ -196,14 +196,15 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
 
         const main = groups.lines.has(index) ? undefined : groups.mains?.get(index);
         const { person, agreement } = named.name;
-        const score = main ? mainVoiceConfidence(named.name.confidence, main) : named.name.confidence;
+        const heard = main ?? groups.own?.get(index);
+        const score = heard ? mainVoiceConfidence(named.name.confidence, heard) : named.name.confidence;
         const answered = named.finding.sound?.basis === "answered";
         const sure = agreement === "agreed" || soundIsSure(named);
         byLine.set(index, {
             labeler: "voice",
             index,
             seat,
-            ...(person === undefined ? {} : { person, score }),
+            ...(person === undefined ? {} : { person, score, voiceConfidence: named.name.confidence }),
             band: sure && score >= SURE_CONFIDENCE ? "sure" : "check",
             voiceGroup: voice,
             ...(main ? { mainVoice: main.share } : {}),
