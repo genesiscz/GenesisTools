@@ -1976,7 +1976,7 @@ export const voicesRemove = defineMethod({
     name: "voices.remove",
     params: voiceSelectionSchema.extend({ preview: z.boolean().optional(), planToken: z.string().optional() }).strict(),
     result: voiceRemovalSchema,
-    doc: "With preview, read which suggested lines lose a voice name without writing. Otherwise retire those suggestions across the project before removing the person's samples, or one numbered sample. Human-confirmed names remain.",
+    doc: "With preview, read which suggested lines rest on the samples without writing. Otherwise open those suggestions again (they stay as guesses until a run compares the voice) before removing the person's samples, or one numbered sample. Human-confirmed names remain.",
     effect: "reversible",
 });
 export const voicesSample = defineMethod({
@@ -2011,7 +2011,7 @@ const correctionResult = z.union([
         planToken: z.string(),
         ids: z.array(idSchema),
         affected: voiceAffectedSchema,
-        /** After an undo: the meetings whose retired voice suggestions the journal put back. */
+        /** After an undo: the meetings whose voice suggestions the journal put back as they were. */
         restored: z.array(z.string()).optional(),
     }),
     z.object({ status: z.enum(["stale", "refused"]), reason: z.string() }),

@@ -19,6 +19,7 @@ import {
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { DecisionJournal } from "./decision-journal";
+import { GUESS_LOST_NOTE } from "./lost-guesses";
 import { editVoice, recheckVoiceConfirms } from "./voices";
 
 let original: string;
@@ -202,7 +203,14 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(prediction()).toEqual(stored.filter((sample) => sample.id !== suspect));
     expect(prediction().map((sample) => sample.id)).toContain(anchor);
     const reopened = new MeetingStore();
-    expect(reopened.read(future.id)?.items).toEqual(futureBefore.items.filter((item) => item.id !== "i1"));
+    // The guess keeps its line until a run looks again: a meeting without saved voices gets no run by itself.
+    expect(reopened.read(future.id)?.items).toEqual(
+        futureBefore.items.map((item) =>
+            item.id === "i1"
+                ? { ...item, evidence: { ...item.evidence, reviewOnly: true, note: GUESS_LOST_NOTE } }
+                : item
+        )
+    );
     expect(
         new DecisionJournal({ store: reopened }).read(future.id).map((entry) => [entry.token, entry.action.kind])
     ).toEqual([
@@ -212,9 +220,13 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
         { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
     ]);
+    // A second correction leaves the open guess to the first one, whose Undo needs it as it is.
+    const second = await editVoice({ store, config, action: { kind: "remove", ids: [anchor] }, preview: true });
+    expect(second).toMatchObject({ status: "preview", affected: [] });
     // Its Undo gives the guess back, so that meeting needs no run for it any more.
     const undone = await editVoice({ store, config, action: { kind: "revert", correction: action.token } });
     expect(undone).toMatchObject({ status: "applied", restored: [future.id] });
+    expect(store.read(future.id)?.items).toEqual(futureBefore.items);
     expect(new VoiceRounds().open()?.emptied).toBeUndefined();
 });
 

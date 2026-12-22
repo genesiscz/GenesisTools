@@ -19,6 +19,7 @@ import { channelCutLabels, type HeardPart, undoneCuts } from "./engine/identity/
 import { selectReviewQuestions } from "./engine/review/material-questions";
 import { holdOpenQuestions } from "./held-questions";
 import { addQualityQuestions } from "./listen-quality";
+import { GUESS_LOST_NOTE, LOST_GUESS_RETIREMENT, openGuess } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
@@ -3304,6 +3305,34 @@ describe("a name that the source program wrote is one witness", () => {
             },
         });
         expect(shown(run(assigned))).toEqual([alice, alice, alice, alice]);
+    });
+
+    test("a guess whose sample was corrected stays until a run compares its voice, then it is made again or goes away", () => {
+        // The source names nobody, so the voice is the one reason for the guess of line 0.
+        const room = { ...meeting, transcript: meeting.transcript.map((line) => ({ ...line, speaker: "Room" })) };
+        const alone = { voiceNames: undefined, meeting: room };
+        const first = run(planned([]), alone);
+        const guess = (record: MeetingRecord) =>
+            record.items.flatMap((item) => (item.kind === "speaker-range" && item.fromSec === 0 ? [item] : []));
+        const [made] = guess(first);
+        expect(made).toMatchObject({ speaker: bob, status: "suggested" });
+        const corrected = structuredClone(first);
+        openGuess(guess(corrected)[0]!);
+
+        const rerun = (record: MeetingRecord, found: LineLabel[]) => guess(run(record, { ...alone, labels: found }));
+        // This run compared no voice, so it knows nothing about the line.
+        expect(rerun(corrected, [])).toMatchObject([
+            { id: made!.id, status: "suggested", evidence: { note: GUESS_LOST_NOTE, reviewOnly: true } },
+        ]);
+        const [again] = rerun(corrected, labels);
+        expect(again).toMatchObject({ id: made!.id, status: "suggested", speaker: bob });
+        expect(again!.evidence).not.toHaveProperty("note");
+        const lost = run(corrected, { ...alone, labels: labels.slice(1) });
+        expect(guess(lost)).toMatchObject([
+            { id: made!.id, status: "rejected", evidence: { retired: LOST_GUESS_RETIREMENT } },
+        ]);
+        // One more sample later gives the name again, on the same item.
+        expect(rerun(lost, labels)).toMatchObject([{ id: made!.id, status: "suggested", speaker: bob }]);
     });
 
     test("a guess that a later run does not make goes away, and comes back under its own id", () => {

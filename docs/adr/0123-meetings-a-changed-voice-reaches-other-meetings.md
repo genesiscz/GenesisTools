@@ -29,11 +29,11 @@ until somebody started a run.
    today, because seats, the call and the meeting's own answers name voices too. A voice whose lines read that name
    already does not count. Neither does a voice with fewer than three lines that a run may still name, or the voice of a
    person whom three or more answers of that meeting name.
-   **A meeting where a correction deleted guesses always runs**: the names may be the same, but they are gone. An Undo
-   that gives the guesses back takes the meeting off this list.
+   **A meeting where a correction opened guesses always runs** (item 10): the names may be the same, but only a run can
+   say so. An Undo that gives the guesses back takes the meeting off this list.
 5. **What is left out, and why:**
    - its project says `off`;
-   - its own answers came last, so its own run knew everything (not when a correction deleted guesses there);
+   - its own answers came last, so its own run knew everything (not when a correction opened guesses there);
    - it is a copy of another recording, which exists to compare two ways of work;
    - the engine compares no saved voice there: the meeting has a project and a list of its people, but no seats;
    - no changed person can speak there: not a participant, not in a seat, not shown as a guess, and the people of the
@@ -52,6 +52,13 @@ until somebody started a run.
    gains the sample loses nothing. A name that an agent confirmed still opens by the person and the time
    ([0118](0118-meetings-agent-confirm-rests-on-samples.md)). On a copy of the owner's store, the rejection of a sample
    that counts for nobody deleted 87 to 244 guesses before this rule, and none after it (8 samples tried).
+
+10. **A guess that rests on a corrected sample stays on its line, open and marked** (added 2026-12-22, before it was
+   deleted). It shows with its percentage, and its question stays open. A run that compares the voice of the line makes the
+   guess again, gives another name or takes it away. A meeting whose voices are not saved gets no run by itself, and a deleted
+   guess never came back there: 21 of the 26 meetings with voice guesses in the copy of the store are such meetings. The
+   disadvantage: until a run, a line can show a name that rests on a wrong sample. The other choice, a full run for each such
+   meeting, takes minutes of CPU for a meeting that nobody opened.
 
 A worked example with invented people. The owner answers two questions in Monday's meeting and names Cyril. Until now
 the library had one sample of Cyril, and now it has three. Ten minutes later the engine compares twelve older meetings. In

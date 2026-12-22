@@ -59,6 +59,7 @@ import { ocrPath } from "../frame-index";
 import { joinedCopyRef } from "../joined-source";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
+import { GUESS_LOST_NOTE } from "../lost-guesses";
 import { writeModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
 import { confirmVoiceSample } from "../person-door";
@@ -950,7 +951,11 @@ test("P2 scoped voice selection pins legacy numbers, rolls back failed correctio
         expect(get("winter").map((s) => s.id)).toEqual(yIds);
         expect(get("spring").some((s) => s.id === xId)).toBe(false);
         for (const r of [x, y]) {
-            expect(store.read(r.id)!.items.map((i) => i.id)).toEqual(["i2", "i3"]);
+            expect(store.read(r.id)!.items.map((i) => [i.id, i.evidence?.note])).toEqual([
+                ["i1", GUESS_LOST_NOTE],
+                ["i2", undefined],
+                ["i3", undefined],
+            ]);
         }
         expect(await client.call("voices.undo", { token: removed.token! })).toMatchObject({
             status: "applied",
@@ -976,7 +981,7 @@ test("P2 scoped voice selection pins legacy numbers, rolls back failed correctio
     }
 });
 
-test("voice descriptors validate the shared handlers: lists and removal previews write nothing; removal retires suggested names", async () => {
+test("voice descriptors validate the shared handlers: lists and removal previews write nothing; removal opens suggested names", async () => {
     const { store, linkedSource } = scratchStore();
     const record = await store.create(
         { title: "Voices", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-voice-fixture" },
@@ -1040,14 +1045,16 @@ test("voice descriptors validate the shared handlers: lists and removal previews
         table.call("voices.sample", { project: record.project, person: "Alice Example", sample: 0 }, context)
     ).rejects.toThrow();
     await table.call("voices.remove", { project: record.project, person: "Alice Example" }, context);
-    expect(new MeetingStore(store.storage).read(record.id)?.items).toEqual([]);
+    expect(new MeetingStore(store.storage).read(record.id)?.items).toMatchObject([
+        { id: "i1", status: "suggested", evidence: { note: GUESS_LOST_NOTE } },
+    ]);
     expect(readVoiceStore(record.project!).people["Alice Example"]).toBeUndefined();
     for (const name of ["voices.list", "voices.preview", "voices.sample"]) {
         expect(VOICES_METHODS.find((method) => method.name === name)?.effect).toBe("read");
     }
 });
 
-test("a voice move journals the suggestions it retires, closes a question left deciding nothing, and its undo puts both back", async () => {
+test("a voice move journals the suggestions it opens, leaves their questions open, and its undo puts them back", async () => {
     const { store, linkedSource } = scratchStore();
     const record = await store.create(
         { title: "Voices", start: "2026-11-01T10:00:00Z", createdBy: "new", project: "service-voice-journal-fixture" },
@@ -1082,7 +1089,7 @@ test("a voice move journals the suggestions it retires, closes a question left d
             range("i1", 1),
             range("i2", 11),
             range("i3", 21),
-            // i4 decides only retired suggestions; i5 also decides one that stays.
+            // i4 decides only suggestions of the moved voice; i5 also decides another one.
             asks("i4", ["i1", "i2"]),
             asks("i5", ["i3", "i6"]),
             { ...range("i6", 31), speaker: "Carol Example", rules: [MeetingRule.Attendance] },
@@ -1122,19 +1129,23 @@ test("a voice move journals the suggestions it retires, closes a question left d
     }
 
     expect(moved.affected.map((row) => row.item)).toEqual(["i1", "i2", "i3"]);
-    expect(items().map((item) => [item.id, item.status])).toEqual([
-        ["i4", "rejected"],
-        ["i5", "suggested"],
-        ["i6", "suggested"],
+    expect(items().map((item) => [item.id, item.status, item.evidence?.note])).toEqual([
+        ["i1", "suggested", GUESS_LOST_NOTE],
+        ["i2", "suggested", GUESS_LOST_NOTE],
+        ["i3", "suggested", GUESS_LOST_NOTE],
+        ["i4", "suggested", undefined],
+        ["i5", "suggested", undefined],
+        ["i6", "suggested", undefined],
     ]);
-    // No open question is left that decides nothing.
-    expect(
-        items().filter((item) => item.kind === "question" && item.status === "suggested" && !item.decides.length)
-    ).toEqual([]);
     const journal = new DecisionJournal({ store });
     const entry = journal.read(record.id).find((one) => one.token === moved.token);
-    expect(entry?.action).toEqual({ kind: "voice-correction", correction: moved.token, retired: ["i1", "i2", "i3"] });
-    expect(entry?.changes.map((change) => change.id).sort()).toEqual(["i1", "i2", "i3", "i4", "i5"]);
+    expect(entry?.action).toEqual({
+        kind: "voice-correction",
+        correction: moved.token,
+        retired: [],
+        reopened: ["i1", "i2", "i3"],
+    });
+    expect(entry?.changes.map((change) => change.id).sort()).toEqual(["i1", "i2", "i3"]);
 
     const undone = voicesUndo.result.parse(await table.call("voices.undo", { token: moved.token }, context));
     expect(undone).toMatchObject({ status: "applied", restored: [record.id] });

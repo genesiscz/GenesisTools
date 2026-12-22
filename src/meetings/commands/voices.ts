@@ -280,12 +280,14 @@ function printCorrection(result: MeetingsResult<"voices.move">, json?: boolean) 
         process.exitCode = 1;
     } else if (!json) {
         const reopened = result.affected.filter((row) => row.confirmed).length;
+        const guesses = result.affected.length - reopened;
         out.println(
             [
                 `${result.status}: ${result.ids.join(", ")}`,
                 ...(reopened > 0
                     ? [`${reopened} names that agents confirmed from this voice are suggestions again.`]
                     : []),
+                ...(guesses > 0 ? [`${guesses} guesses stay open until a run compares their voice again.`] : []),
                 ...("restored" in result && result.restored ? [`Put back in ${result.restored.length} meetings.`] : []),
                 `Correction token: ${result.token}`,
             ].join("\n")
@@ -685,7 +687,7 @@ export function registerVoicesCommand(program: Command): void {
 
     voices
         .command("remove <person>")
-        .description("Forget selected samples and retire the affected suggestions")
+        .description("Forget selected samples and open the suggestions that rest on them again")
         .option("--project <name>", "project for the removal", oneSelection)
         .option("--all", "preview and confirm a bulk removal across projects")
         .option("--sample <id|number>", "remove one stable ID or project sample number", oneSelection)

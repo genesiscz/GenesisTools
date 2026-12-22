@@ -2,9 +2,18 @@ import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/recor
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { VoiceSample } from "@genesiscz/utils/meetings/voice-library";
 
-/** The guesses that rest on a voice sample. A sample that supported no guess takes none away (ADR 0123). */
+/**
+ * The guesses that rest on a voice sample that its person lost (ADR 0123). Such a guess stays on its line, open and
+ * marked, until a run compares the voice of that line again: a meeting whose voices are not saved gets no run by itself,
+ * and a deleted guess would never come back there.
+ */
 
 type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
+
+/** `evidence.note` of a guess that a run has to make again. */
+export const GUESS_LOST_NOTE = "a voice sample behind this guess was corrected or taken back after it was made";
+/** `evidence.retired` of such a guess that a run did not make again. */
+export const LOST_GUESS_RETIREMENT = "the voice samples that are left do not give this name";
 
 /** Whether the engine that checks each sample made this guess (`GroupNaming`). An older guess took every saved sample. */
 function comparedWithCheckedSamples(item: RangeItem): boolean {
@@ -45,4 +54,29 @@ export function guessesOnSamples(
                 (!comparedWithCheckedSamples(item) || (sample.meeting !== record.id && options.usable(sample)))
         );
     });
+}
+
+/** The guess as an open one that shows with its percentage, whatever that is. */
+export function openGuess(item: RangeItem): void {
+    item.evidence = { ...item.evidence, reviewOnly: true, note: GUESS_LOST_NOTE };
+}
+
+/**
+ * Takes away the marked guesses that this run did not make again, on the lines whose voice it compared. A guess that it
+ * made again has new evidence, without the mark.
+ */
+export function retireLostGuesses(items: readonly MeetingItem[], compared: (line: number) => boolean): void {
+    for (const item of items) {
+        const line = item.evidence?.transcriptLine;
+        if (
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            item.evidence?.note === GUESS_LOST_NOTE &&
+            typeof line === "number" &&
+            compared(line)
+        ) {
+            item.status = "rejected";
+            item.evidence = { ...item.evidence, retired: LOST_GUESS_RETIREMENT };
+        }
+    }
 }

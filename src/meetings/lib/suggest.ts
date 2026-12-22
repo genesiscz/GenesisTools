@@ -56,6 +56,7 @@ import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
 import { type LocalSpeech, localSpeechLines } from "./local-speech";
+import { retireLostGuesses } from "./lost-guesses";
 import type { NewItem } from "./new-item";
 import { personStays, rosterPresence, speechAfter } from "./person-stays";
 import {
@@ -858,6 +859,9 @@ function buildSuggestions(
         fusion: options.fusion,
     });
     const { taken } = proposals;
+    // The sides that this run heard, or every line when an older labeler compared the lines by themselves.
+    const byLine = !options.hearings?.length && options.labels?.some((label) => label.labeler === "voice");
+    retireLostGuesses(taken, (line) => byLine || attribution.heard?.has(line) === true);
 
     // Only the unsure items that matter become questions for `tools meetings listen`, clustered and ranked.
     const policy = reviewPolicies.create(options.reviewPolicy ?? "ordinary");

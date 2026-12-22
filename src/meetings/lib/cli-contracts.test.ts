@@ -48,6 +48,7 @@ import { duplicateMeeting } from "./duplicate";
 import { FRAME_INDEX_FILE } from "./frame-index";
 import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
+import { GUESS_LOST_NOTE } from "./lost-guesses";
 import * as doorModule from "./models/door";
 import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
@@ -5146,7 +5147,7 @@ test("voice reads suppress a failed clock measurement without letting the base l
     expect((await opened.sound()).slice({ seat: "mic", fromSec: 1, toSec: 3, purpose: "voice" })).toBeUndefined();
 });
 
-test("sample reads use the confirmed track and hash; removal invalidates project suggestions but preserves decisions", async () => {
+test("sample reads use the confirmed track and hash; removal opens project suggestions but preserves decisions", async () => {
     const store = new MeetingStore(new Storage("voice-removal-fixture"));
     const project = "remove-voice-fixture";
     const create = (title: string) =>
@@ -5262,7 +5263,10 @@ test("sample reads use the confirmed track and hash; removal invalidates project
     await removeVoice({ store, project, person: p6Alice.person });
     expect(readVoiceStore(project).people[p6Alice.person]).toBeUndefined();
     for (const record of [first, second]) {
-        expect(new MeetingStore(store.storage).read(record.id)?.items.map((item) => item.id)).toEqual(["i2"]);
+        expect(new MeetingStore(store.storage).read(record.id)?.items).toMatchObject([
+            { id: "i1", status: "suggested", evidence: { note: GUESS_LOST_NOTE } },
+            { id: "i2", status: "confirmed" },
+        ]);
     }
 });
 

@@ -327,7 +327,7 @@ function namesThatChange(
 /** Why the meeting runs, for a person who never opened it today. */
 export function reasonText(people: readonly ChangedVoice[]): string {
     if (people.length === 0) {
-        return "The correction of a voice sample took guesses away in this meeting.";
+        return "The correction of a voice sample left guesses open in this meeting.";
     }
 
     const names = people.map(({ owner }) => owner.name);
@@ -344,7 +344,7 @@ export function reasonText(people: readonly ChangedVoice[]): string {
  * Which meetings a round of answers and corrections changes. It reads and changes nothing. The cheap questions come
  * first, and the last one is the comparison itself: the kept voices of the meeting are named once with the samples of
  * before the round and once with those of now, and the new name is compared with what the lines show. Only a meeting
- * where a name would change is worth a run, which decodes the whole sound again. A meeting where a correction took the guesses away always runs, because they are gone.
+ * where a name would change is worth a run, which decodes the whole sound again. A meeting where a correction opened guesses always runs, because only a run closes them.
  */
 export async function planVoiceRound(options: {
     store: MeetingStore;

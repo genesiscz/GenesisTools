@@ -1814,7 +1814,7 @@ describe("a changed voice", () => {
                 });
             expect((await look([])).meetings).toEqual([]);
             expect((await look([meeting])).meetings).toEqual([{ meeting, reason: reasonText([]) }]);
-            expect(reasonText([])).toBe("The correction of a voice sample took guesses away in this meeting.");
+            expect(reasonText([])).toBe("The correction of a voice sample left guesses open in this meeting.");
         });
 
         test("a sample that supports no guess starts nothing, and a lost one asks where its name is shown", async () => {

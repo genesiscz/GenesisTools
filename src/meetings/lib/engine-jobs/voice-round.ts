@@ -32,7 +32,7 @@ const roundSchema = z.object({
     last: z.string(),
     /** When each meeting was decided in last. */
     meetings: z.record(z.string(), z.string()),
-    /** The meetings where a correction took guesses away. They have no name on these lines until a run. */
+    /** The meetings where guesses are open because their sample was corrected. A run makes them again. */
     emptied: z.array(z.string()).optional(),
 });
 export type VoiceRound = z.output<typeof roundSchema>;
@@ -165,7 +165,7 @@ export class VoiceRounds {
 export async function noteVoiceChange(options: {
     meeting?: string;
     at?: string;
-    /** The meetings where a correction took guesses away, and those where its Undo put them back. */
+    /** The meetings where a correction opened guesses, and those where its Undo put them back. */
     emptied?: readonly string[];
     restored?: readonly string[];
     config?: () => Promise<MeetingsConfig>;

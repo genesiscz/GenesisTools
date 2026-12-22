@@ -159,8 +159,8 @@ For example, suppose a sample under Mica Vale sounds unlike the other clips. If 
 alone, move the sample to Lark. If the owner can rule out Mica but cannot name the speaker, reject it as
 `wrong-person`. If both voices overlap, choose `several-voices`. For an unusable recording choose `bad-audio`.
 If the owner just wants to forget this example, removal leaves the source eligible for later backfill.
-Keep the applied receipt to undo that decision. A library correction can retire affected voice suggestions while
-preserving human-confirmed transcript decisions.
+Keep the applied receipt to undo that decision. A library correction opens the voice suggestions that rest on the sample
+and preserves human-confirmed transcript decisions.
 
 ## Inputs the agent still gathers
 

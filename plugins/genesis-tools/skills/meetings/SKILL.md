@@ -590,7 +590,8 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Which lines did answers from before 2026-12-22 name outside the clip of their question? | `items recheck --json`, then `items recheck --apply --json` | `meetings.items.recheck()`, then `meetings.items.recheck({ apply: true })` |
 | Undo that recheck of answers. | `items recheck --undo "$token" --json` | `meetings.items.undoRecheck({ token })` |
 
-A correction also opens the names that agents confirmed from the voice alone while the person had the sample
+A correction keeps the guesses that rest on the sample, open and marked (`evidence.note`), until a run compares their
+voice again. In a meeting whose voices are not saved that is the next full run. A correction also opens the names that agents confirmed from the voice alone while the person had the sample
 (`confirmed: true` in `affected`): they are suggestions again, and the next guess run decides them. So do not confirm a
 name because its voice score is high. Confirm it when something else supports it: the words, the attendance, the owner.
 

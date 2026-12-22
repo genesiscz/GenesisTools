@@ -54,7 +54,7 @@ import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
 import { noteVoiceChange } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
-import { guessesOnSamples } from "./lost-guesses";
+import { GUESS_LOST_NOTE, guessesOnSamples, openGuess } from "./lost-guesses";
 import { OpenedMeeting } from "./opened-meeting";
 import {
     type MeetingSound,
@@ -723,13 +723,13 @@ function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: Sa
             }
 
             const samples = receipt.before.filter((s) => reach.scope === "all" || s.project === record.project);
-            const retired = guessesOnSamples(record, { ...reach.guesses, samples }).flatMap((item): Affected[] =>
+            const guesses = guessesOnSamples(record, { ...reach.guesses, samples }).flatMap((item): Affected[] =>
                 // It is open because of a correction, and the Undo of that one needs it in place.
-                item.evidence?.note === SAMPLE_LOST_NOTE
+                item.evidence?.note === SAMPLE_LOST_NOTE || item.evidence?.note === GUESS_LOST_NOTE
                     ? []
                     : [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
             );
-            return [...retired, ...reopenedIn(record, by)];
+            return [...guesses, ...reopenedIn(record, by)];
         })
         .sort(byMeetingAndItem);
 }
@@ -771,9 +771,6 @@ function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, 
     return { receipt, affected, reach, ids, planToken };
 }
 
-/** Why a question was closed when a voice correction retired every suggestion it decided. */
-export const VOICE_CORRECTION_RETIREMENT = "a voice library correction retired every item it decides";
-
 function noteOpened(options: {
     journal: import("./decision-journal").DecisionJournal;
     journaled: readonly JournaledMeeting[];
@@ -783,14 +780,9 @@ function noteOpened(options: {
 }): void {
     const { journal, token, actor, reason } = options;
 
-    for (const { meeting, changes, retired, reopened } of options.journaled) {
+    for (const { meeting, changes, reopened } of options.journaled) {
         if (changes.length > 0) {
-            const action = {
-                kind: "voice-correction" as const,
-                correction: token,
-                retired,
-                ...(reopened.length > 0 ? { reopened } : {}),
-            };
+            const action = { kind: "voice-correction" as const, correction: token, retired: [], reopened };
             journal.note({ meeting, token, action, actor, reason, changes });
         }
     }
@@ -799,39 +791,20 @@ function noteOpened(options: {
 interface JournaledMeeting {
     meeting: string;
     changes: ItemChange[];
-    retired: string[];
     reopened: string[];
 }
 
-/** Takes the affected suggestions out of one record, puts the affected confirms back to suggestions, and says what changed. */
-function openAgain(record: MeetingRecord, affected: readonly Affected[]): Omit<JournaledMeeting, "changes"> {
-    const own = affected.filter((row) => row.meeting === record.id);
-    const remove = new Set(own.filter((row) => !row.confirmed).map((row) => row.item));
-    const reopen = new Set(own.filter((row) => row.confirmed).map((row) => row.item));
-    record.items = record.items.filter((item) => !remove.has(item.id));
-
+/** Marks the affected guesses of one record as open and puts its affected confirms back to suggestions. */
+function openAgain(record: MeetingRecord, affected: readonly Affected[]): string[] {
+    const own = new Map(affected.flatMap((row) => (row.meeting === record.id ? [[row.item, row]] : [])));
     for (const item of record.items) {
-        if (item.kind === "speaker-range" && reopen.has(item.id)) {
-            reopenConfirm(item);
-            continue;
-        }
-
-        if (item.kind !== "question" || !item.decides.some((id) => remove.has(id))) {
-            continue;
-        }
-
-        item.decides = item.decides.filter((id) => !remove.has(id));
-
-        // A question that decides nothing any more is closed, not left open with no answer
-        // to give; the journal entry keeps it as it was, so the Undo opens it again.
-        if (item.decides.length === 0 && item.status === "suggested") {
-            item.status = "rejected";
-            item.decidedAt = new Date().toISOString();
-            item.evidence = { ...item.evidence, retired: VOICE_CORRECTION_RETIREMENT };
+        const row = item.kind === "speaker-range" ? own.get(item.id) : undefined;
+        if (item.kind === "speaker-range" && row) {
+            (row.confirmed ? reopenConfirm : openGuess)(item);
         }
     }
 
-    return { meeting: record.id, retired: [...remove], reopened: [...reopen] };
+    return [...own.keys()];
 }
 
 async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
@@ -861,11 +834,11 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
                 for (const [meeting] of records) {
                     await update(
                         meeting,
-                        { command: "voices correct", change: "retire affected voice suggestions" },
+                        { command: "voices correct", change: "open the guesses that rest on a changed voice sample" },
                         (record) => {
                             const before = structuredClone(record.items);
-                            const opened = openAgain(record, affected);
-                            journaled.push({ ...opened, changes: itemChanges(before, record.items) });
+                            const reopened = openAgain(record, affected);
+                            journaled.push({ meeting, reopened, changes: itemChanges(before, record.items) });
                         }
                     );
                 }
@@ -881,8 +854,8 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     });
     const actor = options.actor ?? callerActor();
 
-    // One journal entry per meeting, under the correction's own token: the history names what went away, and
-    // `voices undo <token>` finds the entry to put it back.
+    // One journal entry per meeting, under the correction's own token: the history names what is open again,
+    // and `voices undo <token>` finds the entry to put it back.
     const reason = "a voice library correction changed whose samples these suggestions were made from";
     noteOpened({ journal, journaled, token: receipt.token, actor, reason });
 
@@ -1039,8 +1012,8 @@ export async function recheckVoiceConfirms(
             }
         },
         mutate: (record, correction) => {
-            const { retired, reopened } = openAgain(record, affected);
-            return { kind: "voice-correction", correction, retired, ...(reopened.length > 0 ? { reopened } : {}) };
+            const reopened = openAgain(record, affected);
+            return { kind: "voice-correction", correction, retired: [], reopened };
         },
     });
     return { status: "applied", ...found, token, backup };
