@@ -115,6 +115,24 @@ describe("check: fast", () => {
         expect(read("data.json")).toBe('{\n    "a": 1\n}\n');
     });
 
+    test("a run without a check still refuses broken data and names a leftover, and its bytes stay the caller's", async () => {
+        put("numbers.ts", "export const one = 1;\nexport const two = 2;\n");
+        put("a.test.ts", 'import { one } from "./numbers";\ntest( "one", () => one);\n');
+        put("data.yaml", "a: 1\n");
+        const broken = [{ file: "data.yaml", ops: [{ find: "a: 1", replace: "a: [1" }] }];
+        const report = await refusedReport(broken, { check: undefined });
+        expect(report.files[0].postConditionFailures[0]).toContain("does not parse after it");
+        expect(read("data.yaml")).toBe("a: 1\n");
+        await sweep(broken, { check: undefined, syntaxCheck: false });
+        expect(read("data.yaml")).toBe("a: [1\n");
+
+        const only = [
+            { file: "a.test.ts", ops: [{ find: 'test( "one", () => one)', replace: 'test.only( "two", () => two)' }] },
+        ];
+        const left = await sweep(only, { check: undefined });
+        expect(left.warnings?.join()).toContain("a.test.ts:2");
+        expect(read("a.test.ts")).toBe('import { one } from "./numbers";\ntest.only( "two", () => two);\n');
+    });
     test("a data file that was broken before stays editable", async () => {
         put("data.json", '{ "a": 1, }}\n');
         const report = await sweep([{ file: "data.json", ops: [{ find: '"a": 1', replace: '"a": 2' }] }]);
@@ -245,6 +263,20 @@ describe("one op", () => {
     });
 });
 
+test("past the deadline a verify command is unknown, not passed, and the undo works", async () => {
+    put("a.txt", "one\n");
+    const backupDir = path.join(dir, "undo");
+    const report = await refusedReport([{ file: "a.txt", ops: [{ find: "one", replace: "two" }] }], {
+        verifyCommand: "sleep 20",
+        deadline: Date.now() + 300,
+        backupDir,
+    });
+
+    expect(report.verify?.status).toBe("unknown");
+    expect(read("a.txt")).toBe("two\n");
+    rollback({ backupDir });
+    expect(read("a.txt")).toBe("one\n");
+});
 describe("check: full with a deadline", () => {
     const EDIT: FileEdit[] = [{ file: "a.ts", ops: [{ find: "a = 1", replace: "a = 2" }] }];
 

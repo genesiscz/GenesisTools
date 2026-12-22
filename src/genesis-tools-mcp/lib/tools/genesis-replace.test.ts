@@ -339,6 +339,8 @@ describe("genesis_replace with a fake spawner", () => {
             "stat",
             "--report",
             "short",
+            "--time-limit-ms",
+            "90000",
             "--verify",
             "tsc-rs --noEmit -p tsconfig.json",
             "--verify-control",
@@ -400,6 +402,11 @@ describe("genesis_replace with a fake spawner", () => {
         ]);
         expect(calls[4].argv.slice(-2)).toEqual(["--temporarily", "bun test"]);
         expect(calls[5].argv.slice(-4)).toEqual(["--temporarily", "bun test", "--expect", "fail"]);
+        await handleGenesisReplace({ cwd: CWD, edits: EDITS, verify: "true" }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, edits: EDITS }, { spawn });
+        const limited = calls.map(({ argv }) => argv.includes("--time-limit-ms"));
+        expect(limited).toEqual([false, false, true, false, true, true, true, false]);
+        expect(calls[7].argv).not.toContain("--check");
     });
 
     test("a short failure keeps its reasons in its fields, and the summary says only what to do next", async () => {

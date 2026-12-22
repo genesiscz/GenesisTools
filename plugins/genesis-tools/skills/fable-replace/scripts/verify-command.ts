@@ -443,7 +443,9 @@ export const runVerifyCommand = ({
     const started = Date.now();
     const checked = runVerifyControl({ command, cwd, probeDir: probeDir ?? ".", control, timeoutMs });
     if (checked.state === "caught") {
-        return { ...runRealVerify({ command, cwd, backupDir, timeoutMs }), control: "caught" };
+        // The two runs share one limit, so a caller that waits for it gets its answer.
+        const left = Math.max(1, timeoutMs - (Date.now() - started));
+        return { ...runRealVerify({ command, cwd, backupDir, timeoutMs: left }), control: "caught" };
     }
 
     // The real verify did not run, so it has no exit status, signal, timeout or output of its own.

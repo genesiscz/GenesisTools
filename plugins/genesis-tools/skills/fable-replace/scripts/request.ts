@@ -109,6 +109,10 @@ const expandOp = (value: unknown, path: string): unknown => {
         op.kind = side === "insertAfter" ? "insertLinesAfter" : "insertLinesBefore";
         op.anchor = op[side];
         delete op[side];
+        // The op ends the text with a line ending of its own; "whole lines\n" would leave an empty line under them.
+        if (typeof op.text === "string") {
+            op.text = op.text.replace(/\r?\n$/, "");
+        }
     }
 
     if (op.append !== undefined && op.kind === undefined) {

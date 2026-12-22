@@ -21,7 +21,10 @@ import type {
     TypeProblem,
 } from "./types";
 
-/** `fast` runs before the write only; `full` adds the type check and the linked tests after it. */
+/**
+ * `none`, the default everywhere, writes the caller's bytes and runs no command. `fast` adds the imports (a search
+ * of the repository) and the format (Biome) before the write; `full` adds the type check and the linked tests after it.
+ */
 export type CheckLevel = "none" | "fast" | "full";
 
 export interface PrewriteChecks {
@@ -47,7 +50,11 @@ const brokenData = (planned: PlannedFile): string | null => {
         : `it parsed before this run and does not parse after it: ${after}`;
 };
 
-export const prewriteChecks = async (input: CheckInput): Promise<PrewriteChecks> => {
+/** `rewrite: false` keeps to what this process can tell by itself: broken data and leftovers. No content changes. */
+export const prewriteChecks = async ({
+    rewrite,
+    ...input
+}: CheckInput & { rewrite: boolean }): Promise<PrewriteChecks> => {
     const result: PrewriteChecks = { contents: new Map(), changes: [], warnings: [], refusals: [] };
     let files = input.files;
     const unchecked = (what: string, err: unknown): void => {
@@ -69,10 +76,11 @@ export const prewriteChecks = async (input: CheckInput): Promise<PrewriteChecks>
         return result;
     }
 
-    for (const { what, check } of [
+    const rewrites = [
         { what: "imports", check: fixImports },
         { what: "format", check: formatFiles },
-    ]) {
+    ];
+    for (const { what, check } of rewrite ? rewrites : []) {
         try {
             const outcome = await check({ cwd: input.cwd, files });
             result.changes.push(...outcome.changes);

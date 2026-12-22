@@ -201,8 +201,9 @@ which has no shell heredoc and should parse no human text.
   (`{file, symbol, to, roots}`), `undo` (the token of an earlier answer), `conflicts: true` (list the merge conflicts
   under `cwd`) or `resolve` (one choice per conflict id). An unknown argument, a relative `cwd` or a second door is
   refused before anything runs, and the refusal names the key that was meant.
-- `check` is `fast` (default: unused and missing imports, format, data syntax, accidents, all before the write),
-  `full` (also the type errors and the linked tests, after the write; a defect keeps the files and exits 3) or `none`.
+- `check` is `none` (default: the call runs no check and refuses a file that no longer parses), `fast` (also
+  imports and format, before the write) or `full` (also the type errors and the linked tests, after the write; a defect
+  keeps the files and exits 3). A check, a verify, a temporary run and a proof end after 90 s as unknown.
   `prove: {test, without: [<files>]}` shows that a test fails without a change and passes with it. `temporarily` is a
   command: the edits are applied, it runs, and the files are put back. `dryRun`, `diff`, `verify`, `verifyControl: "ts"`
   and `sessionId` are optional.

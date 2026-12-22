@@ -35,11 +35,11 @@ export const FABLE_REPLACE_CLI_PATH = join(
 /** One minute over the engine's own 15-minute verify backstop, so the engine reports its timeout first. */
 const CHILD_DEADLINE_MS = 16 * 60_000;
 /**
- * When a run with `check: "full"` answers, whatever its checks still do. A client that stops waiting loses the undo id
+ * When a run with a check, a verify, a temporary run or a proof answers, whatever its commands still do. A client that stops waiting loses the undo id
  * of a write that landed (2026-12-22: a type check on a loaded Mac outlived a 120 s call limit), so this stays below
  * that limit with room for the start of the CLI and its answer.
  */
-const CHECKS_TIME_LIMIT_MS = 90_000;
+const TIME_LIMIT_MS = 90_000;
 /** How long the CLI's process group has after SIGTERM before it gets SIGKILL. */
 const KILL_GRACE_MS = 5_000;
 const STDERR_TAIL_LINES = 60;
@@ -762,6 +762,8 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
     const verify = optionalString(tool, args, "verify");
     const verifyControl = optionalChoice(tool, args, "verifyControl", VERIFY_CONTROLS);
     const sessionId = optionalString(tool, args, "sessionId");
+    const temporary = temporaryRun(tool, args);
+    const waits = check === "full" || verify !== undefined || temporary.length > 0 || args.prove !== undefined;
     const flags = [
         ...door.flags,
         "--json",
@@ -773,8 +775,8 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
         "--report",
         optionalChoice(tool, args, "report", REPORT_SIZES) ?? "short",
         ...(check ? ["--check", check] : []),
-        ...(check === "full" ? ["--time-limit-ms", String(CHECKS_TIME_LIMIT_MS)] : []),
-        ...temporaryRun(tool, args),
+        ...(waits ? ["--time-limit-ms", String(TIME_LIMIT_MS)] : []),
+        ...temporary,
         ...(verify ? ["--verify", verify] : []),
         ...(verifyControl ? ["--verify-control", verifyControl] : []),
     ];
@@ -888,10 +890,12 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "beside resolve change lines outside the blocks.\n" +
     "- prove: { test, without: [<files>] } shows that a test fails without a change that is on disk and passes with " +
     "it; it needs no edit. undo: <the undo id of an answer> takes a run back.\n" +
-    "Before the write, check 'fast' (default) adds and drops the import lines the change needs, formats the files " +
-    "and refuses broken JSON, YAML or TOML; 'full' also runs the type check and the linked tests after it. " +
-    "temporarily: <command> applies the edits, runs it and puts the files back. A command that can run longer than " +
-    "your client waits for a tool (often 2 minutes): use the CLI of the fable-replace skill in a shell.\n" +
+    "The call writes your bytes and runs no check: write the import lines yourself. It refuses an edit that " +
+    "leaves a script, JSON, YAML or TOML file unparseable. Checks are optional and yours to decide: run the project's " +
+    "own checks once, at the end of a change. check 'fast' also adds and drops import lines and formats the files; " +
+    "'full' also runs the type check and the linked tests.\n" +
+    "temporarily: <command> applies the edits, runs it and puts the files back. A check, a verify, a temporary run and " +
+    "a proof end after 90 s as unknown: run a longer command with the CLI of the fable-replace skill in a shell.\n" +
     "Answer: wrote ['src/a.ts:12 +1 -1'], changes (what check did), warnings, types, tests, undo. A failure THROWS " +
     "in the REPL with that object in e.detail: exitCode 1 missed (nothing written), 2 refused, 3 written but a check " +
     "failed.";
@@ -940,7 +944,7 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
         undo: { type: "string", description: "the undo id of an earlier answer" },
         dryRun: { type: "boolean", description: "preview: nothing is written" },
         diff: { type: "string", enum: [...DIFF_LEVELS], description: "full: the answer carries each diff as text" },
-        check: { type: "string", enum: [...CHECK_LEVELS], description: "default fast" },
+        check: { type: "string", enum: [...CHECK_LEVELS], description: "default none" },
         temporarily: { description: "a command, or { command, expect: 'pass' | 'fail' }" },
         report: {
             type: "string",

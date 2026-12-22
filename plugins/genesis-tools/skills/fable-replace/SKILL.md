@@ -1,7 +1,7 @@
 ---
 name: fable-replace
 description: >-
-  Verified, transactional editing for code and docs: one flat edit or a batch over many files, all or nothing, with a backup, and in the same call the import lines, the formatting, the type check and the linked tests. Use INSTEAD of sed, perl, python s.replace(), a heredoc that rewrites a file, or repeated Edit calls. Also for a rename across many files, a comment sweep, an insert under a line, moving code between files, resolving merge conflicts block by block, running a command with a temporary change, proving that a test fails without a fix, and undoing a run. Triggers on "replace", "rename everywhere", "sweep", "batch edit", "mass replace", "insert after", "resolve the conflicts", "undo the edit", "fable replace", "genesis_replace", and on any edit you were about to do with a shell one-liner.
+  Verified, transactional editing for code and docs: one flat edit or a batch over many files, all or nothing, with a backup. Use INSTEAD of sed, perl, python s.replace(), a heredoc that rewrites a file, or repeated Edit calls. Also for a rename across many files, a comment sweep, an insert under a line, moving code between files, resolving merge conflicts block by block, running a command with a temporary change, proving that a test fails without a fix, and undoing a run. Triggers on "replace", "rename everywhere", "sweep", "batch edit", "mass replace", "insert after", "resolve the conflicts", "undo the edit", "fable replace", "genesis_replace", and on any edit you were about to do with a shell one-liner.
 ---
 
 # fable-replace: verified editing
@@ -59,20 +59,24 @@ unique in the file still means that place when an op above it writes a copy of t
 - `dryRun: true` answers `would` in place of `wrote`. Use it for a rewrite, a regex or a large sweep; a plain edit needs
   none, because a miss writes nothing. `diff: "full"` adds the diff text.
 
-## What the call does beyond the edit: `check`
+## Checks are optional, and you decide
 
-- **`"fast"` (default), before the write:** adds the import a new name needs when the repository agrees where it comes
-  from, drops the import the edit left unused, formats the files that were clean before (Biome, only where the project
-  has it), and refuses a JSON, YAML or TOML file that no longer parses. Do not write the import line yourself.
-- **`"full"`, also after the write:** the type errors this run added and the tests linked to its files. Use it on the
-  last batch of a change. A failure is exit 3 and the files stay.
-- **`"none"`:** exactly your bytes.
-- `verify: "<command>"` runs any other command after the write. `verifyControl: "ts"` first proves that the command
-  fails on a planted type error and reports it, so a green check that reads nothing is not trusted.
+- **The default writes your bytes and runs no check**, so an edit takes milliseconds. Write the import lines
+  yourself. It still refuses an edit that leaves a script, JSON, YAML or TOML file unparseable.
+- **A batch in the middle of a change needs no check.** The files are not finished, and a type check or a test run after
+  each batch costs minutes for a red that the next batch fixes. Run the project's own checks once, after the last batch.
+- `check: "fast"` also adds and drops import lines where the repository agrees where a name comes from, and formats the
+  files that were clean (Biome). It searches the repository, which is slow on a loaded machine.
+- `check: "full"` also names the type errors this run added and runs the tests linked to its files. A failure is exit 3
+  and the files stay.
+- `verify: "<command>"` runs one command after the write. `verifyControl: "ts"` first proves that it fails on a planted
+  type error.
+- On the MCP tool a check, a verify, a temporary run and a proof end after 90 s as `unknown`. Run a longer command
+  yourself, or use the CLI.
 
 ## Read the answer
 
-- `wrote`: where each file changed (`src/a.ts:12,40-44 +6 -2`). `changes`: what `check` did, by line.
+- `wrote`: where each file changed (`src/a.ts:12,40-44 +6 -2`). `changes`: what `check: "fast"` did, by line.
 - `warnings`: read each one. A name nobody declares, a leftover (`test.only`, a conflict marker), an edit that changed
   nothing.
 - `types` and `tests`: a string that starts with `unknown:` is no verdict. Run the check yourself then.
