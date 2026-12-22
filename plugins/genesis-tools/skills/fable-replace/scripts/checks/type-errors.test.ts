@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { FableReplaceError } from "../internal";
+import { run as sweep } from "../sweep-many-files";
 import { checkTypes } from "./type-errors";
 
 // The fake compiler is one script that is made once and never removed (macOS checks every new executable), and each
@@ -274,4 +276,34 @@ describe.skipIf(realCompiler === null)("checkTypes with the real compiler", () =
             },
         ]);
     }, 120_000);
+});
+
+describe("check: full, through a whole run", () => {
+    const edit = (find: string, replace: string) =>
+        sweep({ edits: [{ file: "a.ts", ops: [{ kind: "replace", find, replace }] }], cwd: dir, check: "full" });
+
+    test("an old error in another file passes; a new one ends the run with 3, keeps the files and names it", async () => {
+        project();
+        const old = diagnostic("b.ts", 4, "old");
+        fake("", { files: ["a.ts", "b.ts"], lines: [old] });
+        const first = await edit("a = 1", "a = 2");
+
+        expect(first.ok).toBe(true);
+        expect(first.checks?.typeErrors).toEqual([]);
+
+        fake("", { files: ["a.ts", "b.ts"], lines: [old, diagnostic("b.ts", 9, "new")] });
+        const err: unknown = await edit("a = 2", "a = 3").catch((thrown: unknown) => thrown);
+
+        if (!(err instanceof FableReplaceError)) {
+            throw new Error(`the run did not fail as expected: ${String(err)}`);
+        }
+
+        const { code, report } = err;
+        expect(code).toBe(3);
+        expect(report?.written).toEqual(["a.ts"]);
+        expect(report?.checks?.typeErrors.map(({ file, line, text }) => [file, line, text])).toEqual([
+            ["b.ts", 9, "new"],
+        ]);
+        expect(fs.readFileSync(path.join(dir, "a.ts"), "utf8")).toBe("export const a = 3;\n");
+    });
 });
