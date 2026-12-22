@@ -166,7 +166,8 @@ function Choice({
         { title: "Other", options: OTHER },
     ].filter((group) => group.options.length > 0);
     return (
-        <div className="space-y-2" data-line={item.line}>
+        // A call with seven people is wider than the column: the names wrap, because a cut row hides the last ones.
+        <div className="space-y-2 [&_[role=radiogroup]]:flex-wrap" data-line={item.line}>
             {groups.map((group) => (
                 <SegmentedControl
                     key={group.title}
@@ -219,7 +220,7 @@ export default function RoomTruth() {
                 title={TITLE}
                 subtitle={ABOUT}
             />
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)] items-start">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)] items-start">
                 <section>
                     <div className="mb-4">
                         <SegmentedControl
