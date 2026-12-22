@@ -3612,6 +3612,12 @@ describe("the Meetings service's connections", () => {
             method: "meeting.changed",
             params: { meeting: REVIEW.id, parts: ["timeline"] },
         });
+        // A summary from a terminal or after an automatic finish changes only the summary.
+        folder.raise(file(REVIEW.id, SUMMARY_FILE));
+        expect(await heard.next()).toEqual({
+            method: "meeting.changed",
+            params: { meeting: REVIEW.id, parts: ["summary"] },
+        });
         // The service's own decision tells decision.applied, and its record write no meeting.changed.
         await client.call("decision.apply", { meeting: REVIEW.id, action: { kind: "confirm", items: ["i1"] } });
         expect(await heard.next()).toMatchObject({ method: "decision.applied", params: { meeting: REVIEW.id } });

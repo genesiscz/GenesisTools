@@ -2351,11 +2351,14 @@ export const SUBSCRIBE = "subscribe";
 /** The transport's end of a subscription: the connection hears no event until it subscribes again. */
 export const UNSUBSCRIBE = "unsubscribe";
 
-/**
- * The parts of a meeting a `meeting.changed` names: the window parts of `meeting.revisions`, so a subscriber reads
- * again only those.
- */
+/** The window parts of `meeting.revisions`: what a change of the record can change. */
 export const MEETING_PARTS = ["show", "transcript", "speakers", "timeline"] as const;
+
+/**
+ * The parts of a meeting a `meeting.changed` names, so a subscriber reads again only those. `summary` is the saved
+ * summary (`meeting.summary`): it is made from the transcript, so a new one changes no other part.
+ */
+export const CHANGED_PARTS = [...MEETING_PARTS, "summary"] as const;
 
 /**
  * The events a subscriber can name. A decision through the service tells `decision.applied` or `decision.reverted`
@@ -2391,8 +2394,8 @@ export const NOTIFICATION_SCHEMAS = {
     "meeting.wordTimings.changed": z.object({ meeting: z.string(), revision: z.string() }),
     "people.changed": z.object({}),
     "comment.changed": z.object({ meeting: z.string(), comment: meetingCommentSchema.optional() }),
-    /** A meeting's files changed: the parts whose `meeting.revisions` token would differ now. */
-    "meeting.changed": z.object({ meeting: z.string(), parts: z.array(z.enum(MEETING_PARTS)).min(1) }),
+    /** A meeting's files changed: the parts whose `meeting.revisions` token would differ now, and the summary. */
+    "meeting.changed": z.object({ meeting: z.string(), parts: z.array(z.enum(CHANGED_PARTS)).min(1) }),
     /** A decision was made through the service: its journal entry, with its actor, reason and every item it changed. */
     "decision.applied": z.object({ meeting: z.string(), entry: journalEntrySchema }),
     /** An entry was undone (`token`), whole or in part: the revert's own entry. */

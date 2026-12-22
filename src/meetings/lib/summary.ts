@@ -25,16 +25,16 @@ import {
     type MeetingSummary,
     meetingSummarySchema,
     OLDER_SUMMARY_TEXT,
+    SUMMARY_FILE,
     type SummaryMade,
     type SummaryPreview,
     type SummaryRead,
 } from "./summary-schema";
 import { correctTranscript } from "./transcript-corrections";
 
-const { log } = logger.scoped("meetings-summary");
+export { SUMMARY_FILE } from "./summary-schema";
 
-/** The file in a meeting's folder that holds its one saved summary. */
-export const SUMMARY_FILE = "summary.json";
+const { log } = logger.scoped("meetings-summary");
 
 const SYSTEM = [
     "Make a short summary of one meeting from its transcript.",

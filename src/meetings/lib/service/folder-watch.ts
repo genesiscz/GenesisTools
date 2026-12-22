@@ -5,22 +5,24 @@ import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@g
 import { logger } from "@genesiscz/utils/logger";
 import { PEOPLE_FILE } from "@genesiscz/utils/meetings/people-book";
 import { MEETING_FILE, MOMENTS_FOLDER, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
-import { MEETING_PARTS } from "./api";
+import { SUMMARY_FILE } from "../summary-schema";
+import { CHANGED_PARTS, MEETING_PARTS } from "./api";
 
 const { log } = logger.scoped("meetings-service");
 
-type MeetingPart = (typeof MEETING_PARTS)[number];
+type ChangedPart = (typeof CHANGED_PARTS)[number];
 
 /** Writes this close together are one change: a recorder's frame and its OCR line, a record and its journal line. */
 export const FOLDER_WATCH_COALESCE_MS = 300;
 
 /**
  * What a write in the meetings folder changes, as the window parts of `meeting.revisions` name them: the record is
- * read by every part; the screen recording (OCR lines, frames, the recorder's own files) by the timeline. The decision
+ * read by every part; the screen recording (OCR lines, frames, the recorder's own files) by the timeline; the saved
+ * summary by nothing else, so a new one makes no subscriber read the record or the transcript again. The decision
  * journal, the answer log, comments, clips, the channel energy and exports are no window part (a decision through the
  * service tells `decision.applied` itself), so they change nothing here.
  */
-export function partsOfPath(relativePath: string): { meeting: string; parts: MeetingPart[] } | undefined {
+export function partsOfPath(relativePath: string): { meeting: string; parts: ChangedPart[] } | undefined {
     const [meeting, first, ...rest] = relativePath.split(/[/\\]/);
 
     if (!meeting || !first || meeting.startsWith(".")) {
@@ -29,6 +31,10 @@ export function partsOfPath(relativePath: string): { meeting: string; parts: Mee
 
     if (first === MEETING_FILE && rest.length === 0) {
         return { meeting, parts: [...MEETING_PARTS] };
+    }
+
+    if (first === SUMMARY_FILE && rest.length === 0) {
+        return { meeting, parts: ["summary"] };
     }
 
     if (
@@ -54,7 +60,7 @@ export interface FolderWatchOptions {
     /** The meetings store's folder (one folder per meeting below it). */
     root: string;
     /** Tells the subscribers of a meeting what changed. */
-    emit: (meeting: string, parts: MeetingPart[]) => void;
+    emit: (meeting: string, parts: ChangedPart[]) => void;
     peopleChanged?: () => void;
     commentsChanged?: (meeting: string) => void;
     /** The event source; @parcel/watcher's when absent (tests pass a fake, as createWatcher allows). */
@@ -121,7 +127,7 @@ export class MeetingsFolderWatch {
     }
 
     private heard(events: Array<{ path: string }>): void {
-        const changed = new Map<string, Set<MeetingPart>>();
+        const changed = new Map<string, Set<ChangedPart>>();
         let peopleChanged = false;
         const commentMeetings = new Set<string>();
 
@@ -145,7 +151,7 @@ export class MeetingsFolderWatch {
                 continue;
             }
 
-            const parts = changed.get(found.meeting) ?? new Set<MeetingPart>();
+            const parts = changed.get(found.meeting) ?? new Set<ChangedPart>();
 
             for (const part of found.parts) {
                 parts.add(part);
@@ -165,7 +171,7 @@ export class MeetingsFolderWatch {
             log.debug({ meeting, parts: [...parts] }, "a meeting changed outside the service");
             this.options.emit(
                 meeting,
-                MEETING_PARTS.filter((part) => parts.has(part))
+                CHANGED_PARTS.filter((part) => parts.has(part))
             );
         }
     }

@@ -207,7 +207,8 @@ enum MeetingsAPI {
     }
 
     /// `meeting.changed`: a meeting's files changed; `parts` are the window parts whose revision token would differ
-    /// now (`show`, `transcript`, `speakers`, `timeline`). Kept as text, so a part the service adds later still arrives.
+    /// now (`show`, `transcript`, `speakers`, `timeline`), and `summary` for a new saved summary. Kept as
+    /// text, so a part the service adds later still arrives.
     /// A decision through the service sends `decision.applied` instead; a write outside it (the recorder, an import, a
     /// hand edit) sends this one, at most once per meeting per 300 ms.
     struct MeetingChanged: Codable, Equatable {
