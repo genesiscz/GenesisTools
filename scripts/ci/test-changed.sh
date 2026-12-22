@@ -73,6 +73,12 @@ fixture_suites() {
                 echo src/utils/genesis-tools/areas/person/request.test.ts
                 continue
                 ;;
+            src/macos/GenesisKit/Sources/GenesisKitFixtures/*)
+                # The TypeScript suites read these across the tree, by path or through src/macos/lib/kit-fixtures.ts.
+                suites=$(git grep -lE 'GenesisKitFixtures|kit-fixtures' -- '*.test.ts' '*.test.tsx') || return 1
+                echo "$suites"
+                continue
+                ;;
         esac
         if [[ "$file" =~ (^|/)__snapshots__/([^/]+)\.snap$ ]]; then
             parent=${file%__snapshots__/*}
@@ -88,7 +94,7 @@ fixture_suites() {
         echo "$suites"
     done <<< "$changed"
 }
-if grep -Eq '(^|/)(__fixtures__|fixtures|__snapshots__)/' <<< "$changed"; then
+if grep -Eq '(^|/)(__fixtures__|fixtures|__snapshots__|GenesisKitFixtures)/' <<< "$changed"; then
     suites=$(fixture_suites) || full "test fixtures changed and no test beside them reads a fixture folder"
     while IFS= read -r suite; do
         [[ -n "$suite" && " ${extra[*]-} " != *" $suite "* ]] && extra+=("$suite")

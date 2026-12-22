@@ -58,6 +58,13 @@ test.skipIf(skip.onWindows)("the CI selector includes file readers and falls bac
     const workflow = select(".github/workflows/ci.yml");
     expect(workflow).toContain("typecheck.test.ts");
     expect(workflow).toContain("summarize-tests.test.ts");
+    // The kit's fixture folder has another name than the ones above, and its readers are far from it.
+    writeFileSync(join(cwd, "windows.test.ts"), 'const file = "GenesisKitFixtures/Recording/windows.json";\n');
+    git("add", "windows.test.ts");
+    git("commit", "-qm", "a suite that reads a kit fixture");
+    const fixtures = "src/macos/GenesisKit/Sources/GenesisKitFixtures/Recording";
+    mkdirSync(join(cwd, fixtures), { recursive: true });
+    expect(select(`${fixtures}/windows.json`)).toContain("scripts/test.ts --parallel windows.test.ts");
     expect(select("scripts/ci/summarize-tests.sh")).toContain("summarize-tests.test.ts");
     expect(select("scripts/ci/ai-credentials-guard.sh")).toContain("ai-credentials-guard.test.ts");
     expect(select("scripts/ci/pid-safety-guard.sh")).not.toContain("pid-safety-guard.test.ts");
