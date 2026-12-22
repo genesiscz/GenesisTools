@@ -53,6 +53,6 @@ export async function pumpAudio(
     } finally {
         session.end();
         await source.close();
-        log.info({ frames, source: source.label }, "audio pump finished");
+        log.debug({ frames, source: source.label }, "audio pump finished");
     }
 }

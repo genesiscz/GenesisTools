@@ -92,7 +92,7 @@ async function fileSource(options: {
     const file = Bun.file(options.path);
     const size = file.size;
     const frame = frameBytes(options.sampleRateHz);
-    log.info(
+    log.debug(
         { path: options.path, bytes: size, sampleRateHz: options.sampleRateHz, realtime: options.realtime },
         "PCM file source opened"
     );
@@ -187,7 +187,7 @@ function spawnSource(options: {
     sampleRateHz: number;
     signal?: AbortSignal;
 }): PcmSource {
-    log.info({ argv: options.argv, sampleRateHz: options.sampleRateHz }, "spawning PCM capture process");
+    log.debug({ argv: options.argv, sampleRateHz: options.sampleRateHz }, "spawning PCM capture process");
     const stopSpawn = prof.start("capture-spawn");
     // The mic face stops when its stdin closes (parent gone), so it gets a pipe we hold open until
     // close(); ffmpeg reads stdin for interactive keys and must not see a pipe.
