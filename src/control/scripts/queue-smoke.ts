@@ -41,10 +41,10 @@ interface Case {
 }
 const pressed = (state: unknown) => SafeJSON.stringify(state).match(/"title":"[^"]+"/g)?.length ?? 0;
 /** The step ran, and the fixture says that it worked. */
-function passes(wanted: Record<string, unknown>): Case["check"] {
+function passes(wanted: Record<string, unknown>, requests = 1): Case["check"] {
     return (result, state) => {
         assert.equal(result.ok, true, result.ok ? "" : result.error);
-        assert.equal(result.metrics.requests, 1);
+        assert.equal(result.metrics.requests, requests);
         assert.partialDeepStrictEqual(state, { state: wanted });
     };
 }
@@ -128,10 +128,11 @@ const cases: Record<(typeof CASES)[number], Case> = {
     drag: {
         scene: "drag",
         goal: "Drag the blue box into the gray tray",
-        // The box and the tray are only pictures, so the script does what a model does after `look`.
-        replies: [["drag point 164 540 to point 845 540", "done"]],
+        // The box and the tray are only pictures, so the script does what a model does after `look`. The run looks once
+        // more before it believes `done`.
+        replies: [["drag point 164 540 to point 845 540", "done"], ["done"]],
         picture: "always",
-        check: passes({ inTray: true }),
+        check: passes({ inTray: true }, 2),
     },
     when: {
         scene: "export",

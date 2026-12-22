@@ -70,9 +70,10 @@ function namesOf(step: ScriptStep): string[] | undefined {
         case "show":
             return step.target.nth === undefined ? [step.target.name] : [step.target.name, `#${step.target.nth}`];
         case "expect":
-            return [step.text];
+            // It only reads. A text that does not come gives the rest to the planner.
+            return [];
         case "when":
-            return [step.text, step.target.name];
+            return [step.target.name];
         case "window":
             return [step.title];
         case "open":
