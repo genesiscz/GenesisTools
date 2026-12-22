@@ -134,12 +134,15 @@ struct WorkBlockerAddForm: View {
                 .onAppear { typing = true }
                 .onSubmit(submit)
                 .onExitCommand(perform: done)
+                // What is typed while the blocker is saved would go with the form.
+                .disabled(saving)
                 .accessibilityLabel("What blocks it")
                 .accessibilityIdentifier("work.detail.blocker-add.target")
             TextField("Why it blocks, if it helps", text: $note)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(submit)
                 .onExitCommand(perform: done)
+                .disabled(saving)
                 .accessibilityLabel("Why it blocks")
                 .accessibilityIdentifier("work.detail.blocker-add.note")
             if let problem {
@@ -180,7 +183,7 @@ struct WorkBlockerAddForm: View {
                                     .unblock(ref: ref, blocker: target))
             saving = false
             // A refused blocker keeps the form and what was typed; the notice says why.
-            if saved { done() }
+            if saved { done() } else { typing = true }
         }
     }
 }

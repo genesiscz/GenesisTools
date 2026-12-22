@@ -164,6 +164,35 @@ final class HubNotifyTests: XCTestCase {
         XCTAssertFalse(store.busy)
     }
 
+    /// The page appears again while a change is being saved: a read that started then answered with the old object.
+    @MainActor
+    func testARequestSettingsReadDuringAWriteNeitherShowsTheOldValueNorHidesAFailedWrite() async throws {
+        struct Refused: Error {}
+        for fails in [false, true] {
+            let sets = CallCount()
+            let store = RequestNoticeSettingsStore(output: { args in
+                if args.contains("set") {
+                    _ = sets.next()
+                    Thread.sleep(forTimeInterval: 0.3)
+                    if fails { throw Refused() }
+                }
+                return Data(#"{"notification":{"grouping":"grouped"}}"#.utf8)
+            })
+            store.load()
+            var deadline = ContinuousClock.now + .seconds(5)
+            while store.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            store.set(.separate)
+            deadline = ContinuousClock.now + .seconds(5)
+            while sets.value < 1 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            store.load()
+            XCTAssertEqual(store.values?.grouping, .separate)
+            while store.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(store.values?.grouping, fails ? .grouped : .separate)
+            XCTAssertEqual(store.failure != nil, fails, "a failed write must stay on the page")
+        }
+    }
+
+
     func testTheRequestSettingsReadTheDefaultsOfAKeyTheStoredObjectLacks() {
         XCTAssertEqual(RequestNoticeValues(notification: [:]),
                        RequestNoticeValues(grouping: .grouped, repeatTimes: 2, repeatAfterMinutes: 30))

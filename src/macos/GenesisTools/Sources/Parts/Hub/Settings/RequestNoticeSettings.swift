@@ -81,6 +81,8 @@ final class RequestNoticeSettingsStore: ObservableObject {
     /// The newest read or write. One that a later one replaced applies nothing when it ends: an older read that
     /// answered last put the old grouping back into the picker.
     private var generation = 0
+    /// Writes that have not ended.
+    private var writes = 0
     /// Runs `tools <args>` and returns its stdout; a test passes a fake.
     private let output: @Sendable ([String]) throws -> Data
 
@@ -90,7 +92,10 @@ final class RequestNoticeSettingsStore: ObservableObject {
         self.output = output
     }
 
+    /// Does nothing while a write runs: the write ends with the whole stored object, and a read that starts before it
+    /// has landed would put the old value back and hide a write that failed.
     func load() {
+        guard writes == 0 else { return }
         let output = output
         run(failure: "The request settings could not be read.", revert: nil) {
             try RequestNoticeValues(notification: Self.notification(output(Self.readArgs)))
@@ -113,7 +118,8 @@ final class RequestNoticeSettingsStore: ObservableObject {
             values = next
         }
         let output = output
-        run(failure: "The change was not saved.", revert: previous) {
+        writes += 1
+        run(failure: "The change was not saved.", revert: previous, ended: { [weak self] in self?.writes -= 1 }) {
             var notification = try Self.notification(output(Self.readArgs))
             notification[key] = value
             let json = String(decoding: try JSONSerialization.data(withJSONObject: notification), as: UTF8.self)
@@ -130,13 +136,15 @@ final class RequestNoticeSettingsStore: ObservableObject {
     }
 
     private func run(
-        failure: String, revert: RequestNoticeValues?, _ work: @escaping @Sendable () throws -> RequestNoticeValues
+        failure: String, revert: RequestNoticeValues?, ended: @escaping @MainActor () -> Void = {},
+        _ work: @escaping @Sendable () throws -> RequestNoticeValues
     ) {
         generation += 1
         let mine = generation
         busy = true
         Task {
             let result = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
+            ended()
             // A later read or write owns the page now; this one's value, failure and revert are stale.
             guard mine == generation else { return }
             busy = false
