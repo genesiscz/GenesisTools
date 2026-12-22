@@ -162,6 +162,20 @@ final class ObservedTreeBuilderTests: XCTestCase {
         XCTAssertEqual(patched.digest, whole.digest)
     }
 
+    func testASearchReadsEveryRowInAPieceOfItsOwn() throws {
+        let fake = mailbox(rows: 300, visible: 19)
+        var starts: [pid_t] = []
+        let source = LongListSource(lists: LongLists(in: fake.element(1), source: fake), everyRow: true, live: fake) { element in
+            starts.append(fake.pid(element))
+            return fake
+        }
+        let found = try buildQueryTree(root: fake.element(1), source: source, depth: 10, query: TreeQuery(text: "Mail 250", role: nil))
+        XCTAssertEqual(found.tree.rows.last?["AXTitle"] as? String, "Mail 250")
+        XCTAssertTrue(found.tree.rows.allSatisfy { $0["childrenOmitted"] == nil })
+        XCTAssertFalse(starts.contains(4), "the whole list was asked for in one read")
+        XCTAssertTrue(starts.contains(1250))
+    }
+
     func testAShortListAndAListWithoutVisibleRowsAreNoLongLists() {
         let short = mailbox(rows: longListRows, visible: 19)
         XCTAssertTrue(LongLists(in: short.element(1), source: short).isEmpty)

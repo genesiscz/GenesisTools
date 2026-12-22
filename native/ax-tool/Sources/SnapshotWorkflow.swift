@@ -602,9 +602,20 @@ private func workflowWindow(_ ax: AXUIElement, pid: pid_t) -> ObservedWindow {
 
 private func observedTree(_ window: AXUIElement, depth: Int, scope: String) throws -> ObservedTreeData {
     workflowBulkUsed = false
+    let live = LiveHierarchySource(root: window)
+    let reader = scope != "chrome" && ProcessInfo.processInfo.environment["AX_TOOL_NO_BULK"] == nil ? BulkHierarchyReader() : nil
+    let lists = scope == "chrome" ? nil : LongLists(in: window, source: live)
+    func partsSource(everyRow: Bool) -> HierarchySource? {
+        guard let lists, !lists.isEmpty else { return nil }
+        return LongListSource(lists: lists, everyRow: everyRow, live: live) { part in
+            guard let reader else { return live }
+            return try reader.read(root: part, attributes: bulkAttributeList, maxDepth: depth + 2, maxArrayCount: observedElementLimit)
+        }
+    }
     if scope == "query" {
         guard let query = workflowQuery else { throw ObservedTreeError("a query scope needs --query") }
-        let result = try buildQueryTree(root: window, source: LiveHierarchySource(root: window), depth: depth,
+        let source = partsSource(everyRow: true) ?? live
+        let result = try buildQueryTree(root: window, source: source, depth: depth,
                                         query: query, expired: workflowExpired)
         workflowQueryReport = result.report
         return result.tree
@@ -613,14 +624,7 @@ private func observedTree(_ window: AXUIElement, depth: Int, scope: String) thro
     // page only for the builder to discard it; the walk never descends into it. Measured on
     // Brave 2026-09-11: walk 342-461 ms, bulk 544-911 ms for the same 125 rows.
     guard !workflowExpired() else { throw ObservedTreeError(observationBudgetMessage(walked: 0)) }
-    let live = LiveHierarchySource(root: window)
-    let reader = scope != "chrome" && ProcessInfo.processInfo.environment["AX_TOOL_NO_BULK"] == nil ? BulkHierarchyReader() : nil
-    let lists = scope == "chrome" ? nil : LongLists(in: window, source: live)
-    if let lists, !lists.isEmpty {
-        let source = LongListSource(lists: lists, live: live) { part in
-            guard let reader else { return live }
-            return try reader.read(root: part, attributes: bulkAttributeList, maxDepth: depth + 2, maxArrayCount: observedElementLimit)
-        }
+    if let source = partsSource(everyRow: false) {
         let tree = try buildObservedTree(root: window, source: source, depth: depth, scope: scope,
                                         truncate: workflowTruncate, expired: workflowExpired)
         workflowBulkUsed = reader != nil

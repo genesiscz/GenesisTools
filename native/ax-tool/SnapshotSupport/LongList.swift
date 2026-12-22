@@ -80,18 +80,22 @@ public struct LongLists {
 /// every part beside them and every visible row with one bulk read of its own.
 public final class LongListSource: HierarchySource {
     private let lists: LongLists
+    private let everyRow: Bool
     private let live: HierarchySource
     private let read: (AXUIElement) throws -> HierarchySource
     private var pieces: [AXUIElement: HierarchySource] = [:]
 
-    public init(lists: LongLists, live: HierarchySource, read: @escaping (AXUIElement) throws -> HierarchySource) {
+    /// `everyRow` is for a search: it asks for all rows, one after the other, so the app is free between two of them.
+    public init(lists: LongLists, everyRow: Bool = false, live: HierarchySource,
+                read: @escaping (AXUIElement) throws -> HierarchySource) {
         self.lists = lists
+        self.everyRow = everyRow
         self.live = live
         self.read = read
     }
 
     public func children(of element: AXUIElement) throws -> [AXUIElement] {
-        if let list = lists.lists[element] { return list.children }
+        if let list = lists.lists[element] { return try everyRow ? live.children(of: element) : list.children }
         if lists.ancestors.contains(element) { return try live.children(of: element) }
 
         do {
@@ -109,7 +113,7 @@ public final class LongListSource: HierarchySource {
         return children
     }
 
-    public func omitted(_ element: AXUIElement) -> String? { lists.lists[element]?.omitted }
+    public func omitted(_ element: AXUIElement) -> String? { everyRow ? nil : lists.lists[element]?.omitted }
 
     public func attribute(_ element: AXUIElement, _ name: String) -> Any? {
         (pieces[element] ?? live).attribute(element, name)
