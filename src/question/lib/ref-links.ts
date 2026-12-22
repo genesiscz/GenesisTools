@@ -199,7 +199,7 @@ function fileTarget({ value, context, deps }: RefLookup): RefTarget | null {
     }
 
     const line = lineText ? Number(lineText) : undefined;
-    return line && line > 0 ? { path: found, line } : { path: found };
+    return line !== undefined && Number.isSafeInteger(line) && line > 0 ? { path: found, line } : { path: found };
 }
 
 /** One resolver per ref kind the schema allows; a new kind fails the type check here until it has one. */
