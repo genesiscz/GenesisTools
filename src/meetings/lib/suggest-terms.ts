@@ -510,6 +510,21 @@ export interface TermThresholds {
 }
 
 /**
+ * A fix that belongs to the sentence it was made in: one ordinary word for another ("form", "from"), or another form of
+ * the same word. Both spellings are right somewhere, so one earlier meeting does not say which one this meeting means.
+ */
+function fixesOnlyItsSentence(heard: string, fixed: string, wordCheck: WordCheck | undefined): boolean {
+    const inDictionary = (word: string) => wordCheck?.verdict(word).class === "dictionary";
+    if (folded(heard) === folded(fixed) || !inDictionary(heard) || !inDictionary(fixed)) {
+        return false;
+    }
+
+    const lowerCase = heard === heard.toLowerCase() && fixed === fixed.toLowerCase();
+    const acronym = fixed === fixed.toUpperCase();
+    return lowerCase || (!acronym && wordFamily(heard) === wordFamily(fixed));
+}
+
+/**
  * A spelling fixed in an earlier meeting of the project, proposed again. It is sure (applied where a sure term is) only
  * when a person gave it or two meetings confirmed it, the ledger does not contradict it, and the old spelling is no
  * word the word check knows; anything else is a proposal nothing applies by itself.
@@ -531,6 +546,13 @@ function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set
         const heard = spelling.heard.toLowerCase();
 
         if (keep.has(heard) || decided.has(heard)) {
+            return [];
+        }
+
+        if (
+            spelling.confirmations < CORRECTION_REPEATS &&
+            fixesOnlyItsSentence(spelling.heard, spelling.fixed, wordCheck)
+        ) {
             return [];
         }
 

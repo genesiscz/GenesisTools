@@ -2454,3 +2454,44 @@ test("a spelling fixed everywhere in one meeting is proposed in the next meeting
         taughtSpellings({ corrections: rows("a"), project: undefined, meeting: "later", transcript, records: () => [] })
     ).toEqual([]);
 });
+
+test.each([
+    ["one ordinary word for another", "form", "from", ["a"], []],
+    ["another form of the same name", "Edgare", "Edgar", ["a"], []],
+    ["two meetings that agree", "form", "from", ["a", "b"], ["from"]],
+    ["accents only", "Zoe", "Zoé", ["a"], ["Zoé"]],
+    ["a term that sounds like a word", "guide", "GUID", ["a"], ["GUID"]],
+])("a fix of an earlier meeting comes back only when it is no matter of its sentence: %s", (...row) => {
+    const [, heard, fixed, confirmedIn, proposed] = row;
+    const at = "2026-11-02T09:00:00.000Z";
+    const { fresh } = planSuggestions({
+        record: meetingRecordSchema.parse({
+            id: "later",
+            title: "Practice",
+            start: at,
+            createdAt: at,
+            createdBy: "new",
+        }),
+        meeting: {
+            sourceMeetingId: "later",
+            title: "Practice",
+            start: at,
+            participants: [],
+            speakers: [],
+            folders: [],
+            transcript: [{ speaker: "Ada Example", startSec: 0, text: `Then ${heard} there.` }],
+        },
+        rules: ["terms"],
+        dictionary: { abbrExpansion: "every", entries: [] },
+        sourceWords: [],
+        wordCheck: {
+            provider: "fixture",
+            language: "cs",
+            verdict: () => ({ class: "dictionary", count: 0 }),
+            dispose() {},
+        },
+        taught: [{ heard, fixed, confirmations: confirmedIn.length, byPerson: false, contested: false }],
+        now: at,
+    });
+    expect(fresh.flatMap((item) => (item.kind === "term" ? [item.proposed] : []))).toEqual(proposed);
+});

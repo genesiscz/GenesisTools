@@ -18,13 +18,20 @@ which needs two confirmations.
 3. **The word check still guards.** A proposal stays review-only when there is no word check, when every heard word
    is a known word, when the heard word is in the vocabulary, or when the ledger disagrees with itself.
 4. **A pair that a person rejected in any meeting of the project is not proposed again.**
-5. **A setting turns it off**: `global.suggest.fixedBefore`, on by default.
+5. **A fix that belongs to its own sentence waits for a second meeting.** When both spellings are dictionary words in
+   lower case ("form", "from"), or two forms of the same word, one confirmation proposes nothing. Accents only, and a
+   fix to a term or an acronym, still propose.
+6. **A setting turns it off**: `global.suggest.fixedBefore`, on by default.
 
 ## Measured
 
 On the saved records of 2026-12-22, 417 of 419 repeated spellings in 19 later meetings are proposed and none is
 applied by itself, because no pair had a second confirmation or one by a person. A reading of each sentence found 27
 wrong proposals and 4 unsure ones. This is one reader's judgement, not ear truth.
+
+25 of the 27 wrong ones came from three pairs of the kind in point 5. Counted once for each pair and meeting, the
+ledger gives 177 proposals from 64 pairs: point 5 leaves out 19 proposals from exactly these 3 pairs. In a few of
+their sentences the fix would have been right, and it is no longer proposed there.
 
 ## Not taken
 

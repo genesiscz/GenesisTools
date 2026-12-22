@@ -860,6 +860,8 @@ a spelling fixed "everywhere" in another meeting of the same project becomes a t
 It is applied where a sure term is (confidence 0.95) only when a person gave it or two items confirmed it, the ledger
 holds no other spelling for the same words, and the word check does not know the old one. Else it is a proposal at
 0.65 that nothing applies by itself. A dictionary `keep` entry, and a person's rejection in the project, stop it.
+One confirmation proposes nothing when both spellings are ordinary words ("form", "from") or forms of one word, because
+such a fix belongs to its own sentence.
 `global.suggest.fixedBefore false` turns it off.
 
 ### Speaker candidate scores
