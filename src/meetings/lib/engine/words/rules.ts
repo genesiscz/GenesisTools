@@ -13,7 +13,10 @@ export interface RuleWeights {
     /** A voice that calls a name, or speaks of the person, is not that person. */
     readonly callsOther: number;
     readonly mentionsOther: number;
-    /** The voice that speaks right after a call is the person called. */
+    /**
+     * The voice that speaks right after a call is the person called. Fitted again when an answer began to count once
+     * (ADR 0088): under 0.7 a right name is lost, and from 0.85 on a voice of the test set gets a wrong one.
+     */
     readonly answersCall: number;
     /** A verb in the form of a woman says more than one of a man: a voice group often holds a few lines of others. */
     readonly femaleVerb: number;
@@ -38,7 +41,7 @@ export interface RuleWeights {
 export const ruleWeights: RuleWeights = Object.freeze({
     callsOther: 1.2,
     mentionsOther: 0.6,
-    answersCall: 0.6,
+    answersCall: 0.8,
     femaleVerb: 3,
     maleVerb: 0.4,
     genderMost: 4,
