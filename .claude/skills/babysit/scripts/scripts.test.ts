@@ -1681,10 +1681,13 @@ describe("round 2 regression guards", () => {
         const pkg = join(dir, "Fixture-Kit");
         fs.mkdirSync(pkg);
         fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
-        fs.writeFileSync(
-            join(pkg, "Package.swift"),
-            'let package = Package(name: "Fixture", targets: [.target(name: "Kit"), .executableTarget(name: "App"), .testTarget(name: "KitTests")])'
-        );
+        const dump = SafeJSON.stringify({
+            targets: [
+                { name: "Kit", type: "regular" },
+                { name: "App", type: "executable" },
+                { name: "KitTests", type: "test" },
+            ],
+        });
         for (const target of ["Sources/Kit", "Sources/App", "Tests/KitTests"]) {
             fs.mkdirSync(join(pkg, target), { recursive: true });
             fs.writeFileSync(
@@ -1697,6 +1700,9 @@ describe("round 2 regression guards", () => {
         const commands: string[][] = [];
         const spawn = spyOn(Bun, "spawnSync").mockImplementation((command) => {
             const words = Array.from(command, String);
+            if (words[1] === "package") {
+                return { ...success, stdout: Buffer.from(dump) };
+            }
             if (words[0] === "xcrun" && words[1] === "swiftc") {
                 commands.push(words);
                 const moduleName = words[words.indexOf("-module-name") + 1];
@@ -3777,8 +3783,12 @@ describe("round 21 review regressions", () => {
         const original = Bun.spawnSync;
         const success = original([process.execPath, "-e", ""], { stdout: "pipe", stderr: "pipe" });
         const modules: string[] = [];
+        let targets: unknown[] = [];
         const spawn = spyOn(Bun, "spawnSync").mockImplementation((args) => {
             const words = Array.from(args, String);
+            if (words[1] === "package") {
+                return { ...success, stdout: Buffer.from(SafeJSON.stringify({ targets })) };
+            }
             if (words[0] === "xcrun" && words[1] === "swiftc") {
                 modules.push(words[words.indexOf("-module-name") + 1]);
             }
@@ -3798,24 +3808,27 @@ describe("round 21 review regressions", () => {
             dir,
         ];
         try {
-            fs.writeFileSync(
-                join(dir, "Package.swift"),
-                `let package = Package(targets: [
-                .testTarget(name: "AppTests", dependencies: [.target(name: "App")]),
-                .executableTarget(name: "App", dependencies: ["Support", "GenesisKit", .byName(name: "ExternalByName"), .product(name: "External", package: "external")]),
-                .target(name: "Support")])`
-            );
+            targets = [
+                { name: "AppTests", type: "test", dependencies: [{ target: ["App", null] }] },
+                {
+                    name: "App",
+                    type: "executable",
+                    dependencies: [
+                        { byName: ["Support", null] },
+                        { byName: ["ExternalByName", null] },
+                        { product: ["External", "external", null, null] },
+                    ],
+                },
+                { name: "Support", type: "regular" },
+            ];
             expect(typecheckPackage()).toBe(0);
             expect(modules).toEqual(["Support", "App", "AppTests"]);
-            for (const [dependencies, error] of [
-                ['[.target(name: "Missing")]', "unknown local dependency"],
-                ['["App"]', "cycle"],
-            ]) {
+            for (const [dependency, error] of [
+                [{ target: ["Missing", null] }, "unknown local dependency"],
+                [{ byName: ["App", null] }, "cycle"],
+            ] as const) {
                 modules.length = 0;
-                fs.writeFileSync(
-                    join(dir, "Package.swift"),
-                    `let package = Package(targets: [.target(name: "App", dependencies: ${dependencies})])`
-                );
+                targets = [{ name: "App", type: "regular", dependencies: [dependency] }];
                 expect(() => typecheckPackage()).toThrow(error);
                 expect(modules).toEqual([]);
             }
@@ -4074,36 +4087,117 @@ describe("round 22 judge pack paths", () => {
 });
 
 describe("round 22 external Swift products", () => {
-    test("real app manifests parse without running Swift or any subprocess", () => {
-        const spawn = spyOn(Bun, "spawnSync").mockImplementation(() => {
-            throw new Error("manifest parsing must not run subprocesses");
+    test("targets come from the dumped manifest, so computed app parts, their paths and defines are checked", () => {
+        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-swift-dump-"));
+        const app = join(dir, "App");
+        const kit = join(dir, "Kit");
+        for (const file of [
+            "App/Sources/Parts/Editor/Fixture.swift",
+            "App/Sources/App/Fixture.swift",
+            "Kit/Sources/Core/Fixture.swift",
+            "Kit/Sources/Unused/Fixture.swift",
+        ]) {
+            fs.mkdirSync(join(dir, file, ".."), { recursive: true });
+            fs.writeFileSync(join(dir, file), "// mocked compiler fixture\n");
+        }
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main: dir }));
+        const dumps: Record<string, unknown> = {
+            [app]: {
+                dependencies: [{ fileSystem: [{ identity: "kit", path: kit }] }],
+                targets: [
+                    {
+                        name: "App",
+                        type: "executable",
+                        path: "Sources/App",
+                        dependencies: [{ target: ["Editor", null] }],
+                        settings: [{ tool: "swift", kind: { define: { _0: "PART_EDITOR" } } }],
+                    },
+                    {
+                        name: "Editor",
+                        type: "regular",
+                        path: "Sources/Parts/Editor",
+                        dependencies: [{ product: ["Core", "Kit", null, null] }],
+                    },
+                ],
+            },
+            [kit]: {
+                products: [{ name: "Core", targets: ["Core"] }],
+                targets: [
+                    { name: "Core", type: "regular" },
+                    { name: "Unused", type: "regular" },
+                ],
+            },
+        };
+        const success = Bun.spawnSync([process.execPath, "-e", ""], {
+            stdout: "pipe",
+            stderr: "pipe",
+            env: env.getProcessEnv(),
         });
-        try {
-            for (const [manifest, expected] of [
-                ["src/macos/GenesisTools/Package.swift", ["GenesisToolsHost", "GenesisTools", "GenesisToolsTests"]],
-                ["src/macos/GenesisWidgetPreview/Package.swift", ["GenesisWidgetPreview"]],
-            ] as const) {
-                const text = fs.readFileSync(join(import.meta.dir, "../../../..", manifest), "utf8");
-                expect(parseSwiftTargets(text).map((target) => target.name)).toEqual([...expected]);
+        const commands: string[][] = [];
+        const spawn = spyOn(Bun, "spawnSync").mockImplementation((command) => {
+            const words = Array.from(command, String);
+            if (words[1] === "package") {
+                return { ...success, stdout: Buffer.from(SafeJSON.stringify(dumps[words.at(-1) ?? ""])) };
             }
-            const targets = parseSwiftTargets(`let package = Package(targets: [
-                .executableTarget(name: "App", dependencies: ["GenesisKit", .byName(name: "External"), "Support"]),
-                .target(name: "Support")])`);
-            expect(targets.map((target) => target.name)).toEqual(["Support", "App"]);
-            expect(() =>
-                parseSwiftTargets(
-                    'let package = Package(targets: [.target(name: "A", dependencies: ["B"]), .target(name: "B", dependencies: ["A"])])'
-                )
-            ).toThrow("cycle");
-            expect(() =>
-                parseSwiftTargets(
-                    'let package = Package(targets: [.target(name: "A", dependencies: [.target(name: "Missing")])])'
-                )
-            ).toThrow("unknown local dependency");
-            expect(spawn).not.toHaveBeenCalled();
+            if (words[1] === "swiftc") {
+                commands.push(words);
+            }
+            return { ...success, stdout: Buffer.from(dir) };
+        });
+        const argv = process.argv;
+        process.argv = [
+            process.execPath,
+            "swift-typecheck.ts",
+            "--package",
+            app,
+            "--run",
+            dir,
+            "--out",
+            join(dir, "out"),
+            "--deps",
+            dir,
+        ];
+        try {
+            expect(typecheckPackage()).toBe(0);
+            expect(commands.map((words) => words[words.indexOf("-module-name") + 1])).toEqual([
+                "Core",
+                "Editor",
+                "App",
+            ]);
+            expect(commands.map((words) => words[words.indexOf("-package-name") + 1])).toEqual(["kit", "app", "app"]);
+            expect(commands[1]).toContain(join(app, "Sources/Parts/Editor/Fixture.swift"));
+            expect(commands[2].join(" ")).toContain("-D PART_EDITOR");
         } finally {
             spawn.mockRestore();
+            process.argv = argv;
         }
+    });
+
+    test("local targets are ordered by dependency, and Swift cycles and missing targets are refused", () => {
+        const dump = (...targets: { name: string; type: string; dependencies?: unknown[] }[]) =>
+            SafeJSON.stringify({ targets });
+        const targets = parseSwiftTargets(
+            dump(
+                {
+                    name: "App",
+                    type: "executable",
+                    dependencies: [{ product: ["External", "Other", null, null] }, { byName: ["Support", null] }],
+                },
+                { name: "Support", type: "regular" }
+            )
+        );
+        expect(targets.map((target) => target.name)).toEqual(["Support", "App"]);
+        expect(() =>
+            parseSwiftTargets(
+                dump(
+                    { name: "A", type: "regular", dependencies: [{ byName: ["B", null] }] },
+                    { name: "B", type: "regular", dependencies: [{ byName: ["A", null] }] }
+                )
+            )
+        ).toThrow("cycle");
+        expect(() =>
+            parseSwiftTargets(dump({ name: "A", type: "regular", dependencies: [{ target: ["Missing", null] }] }))
+        ).toThrow("unknown local dependency");
     });
 });
 
@@ -4214,8 +4308,13 @@ describe("round 24 verification boundaries", () => {
             env: env.getProcessEnv(),
         });
         const commands: string[][] = [];
+        let dump = "";
         const spawn = spyOn(Bun, "spawnSync").mockImplementation((args) => {
-            commands.push(Array.from(args, String));
+            const words = Array.from(args, String);
+            if (words[1] === "package") {
+                return { ...success, stdout: Buffer.from(dump) };
+            }
+            commands.push(words);
             return { ...success, stdout: Buffer.from(dir) };
         });
         const errors: string[] = [];
@@ -4236,18 +4335,13 @@ describe("round 24 verification boundaries", () => {
             dir,
         ];
         try {
-            for (const manifest of [
-                'let targets = makeTargets(); let package = Package(name: "Fixture", targets: targets)',
-                'let package = Package(name: "Fixture", targets: [])',
-            ]) {
-                fs.writeFileSync(join(dir, "Package.swift"), manifest);
+            for (const targets of [[], [{ name: "Tool", type: "plugin" }]]) {
+                dump = SafeJSON.stringify({ targets });
                 expect(typecheckPackage()).toBe(1);
                 expect(errors.at(-1)).toContain("no supported targets");
                 expect(commands).toEqual([]);
             }
-            const manifest = 'let package = Package(targets: [.target \n (name: "Kit")])';
-            expect(parseSwiftTargets(manifest).map((target) => target.name)).toEqual(["Kit"]);
-            fs.writeFileSync(join(dir, "Package.swift"), manifest);
+            dump = SafeJSON.stringify({ targets: [{ name: "Kit", type: "regular" }] });
             expect(typecheckPackage()).toBe(0);
             expect(commands.filter((args) => args.includes("swiftc"))).toHaveLength(1);
         } finally {
