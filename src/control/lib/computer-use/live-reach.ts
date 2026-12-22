@@ -76,6 +76,8 @@ export interface StepReceipt {
     effect: "none" | "not_started" | "dispatched" | "unknown";
     findMs?: number;
     sendMs?: number;
+    /** How the switch was right before this step pressed it. */
+    was?: boolean;
     /** Time between the text that `when` waited for and the end of the press. */
     reactMs?: number;
 }

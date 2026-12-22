@@ -8,11 +8,12 @@ import { frameFor } from "./live-drive";
 import { finishText, statusText } from "./live-grounding";
 import { Guide } from "./live-guide";
 import { Halt, Hands, type HandsDriver, type StepReceipt, tellStep } from "./live-hands";
+import type { PlanRequest as KnownRequest, PlanMemory } from "./live-memory";
 import { pagePrompt } from "./live-page";
 import type { LivePlanner, PlanReceipt } from "./live-planner";
 import { hidePicture } from "./live-privacy";
 import { isQuestion, isStop } from "./live-risk";
-import { type ScriptLine, ScriptReader, type ScriptStep } from "./live-script";
+import { readStep, type ScriptLine, ScriptReader, type ScriptStep } from "./live-script";
 import type { VisionFrame } from "./live-vision";
 
 const prof = profiler.scope("control-live");
@@ -25,6 +26,8 @@ const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "loo
 
 export interface QueueDriver extends HandsDriver, DriveHooks {
     planner: LivePlanner;
+    /** Lists that did a goal before. */
+    memory?: PlanMemory;
     /** New words of the user while the run goes on. */
     steering?: AsyncQueue<string>;
 }
@@ -50,6 +53,8 @@ export interface RoundTrace {
     /** Lines the model wrote after the step that failed. None of them ran. */
     dropped: number;
     held?: string;
+    /** The list came from memory, and no model was asked. */
+    remembered?: true;
 }
 type Ending =
     | { status: "verified" | "reported"; answer?: string }
@@ -65,7 +70,7 @@ function reason(error: unknown) {
  * planner gets the reason and the new window.
  */
 export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
-    const { planner, budget, steering } = driver;
+    const { planner, budget, steering, memory } = driver;
     /** The goal grows when the user steers. The hands read it too: they type only text of the goal. */
     const brief = { ...plan };
     const start = performance.now();
@@ -120,7 +125,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     }
 
     /** Runs one line. Returns how the run ends, or nothing when the list goes on. */
-    async function perform({ line, step }: ScriptLine, round: number): Promise<Ending | undefined> {
+    async function perform({ line, step, was }: ScriptLine, round: number): Promise<Ending | undefined> {
         await untilCleared();
         if (!step) {
             throw new Halt("hold", `This is not a step: ${line.slice(0, 200)}`);
@@ -154,7 +159,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 driver.onProgress?.({ kind: "step", step: line });
                 guide?.begin(tellStep(step));
                 try {
-                    await hands.run(step, trace);
+                    await hands.run(step, trace, was);
                 } catch (error) {
                     if (!(error instanceof Halt && error.kind === "reached")) {
                         trace.held = reason(error);
@@ -205,10 +210,32 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         steered?: boolean;
     }
 
-    async function round(problem: string | undefined, wanted: boolean): Promise<RoundEnd> {
+    /** What the planner would read of this window before the first step, and the list that did the goal before. */
+    async function recall(): Promise<{ request: KnownRequest; lines?: ScriptLine[] } | undefined> {
+        if (!memory || question || plan.picture === "always") {
+            return undefined;
+        }
+        const { page } = hands;
+        const { earlier, apps } = plan;
+        const request = {
+            goal: plan.goal,
+            app: page.state.bundleId ?? page.state.appName ?? page.state.app,
+            prompt: pagePrompt({ goal: plan.goal, earlier, page, done: [], picture: false, apps }),
+            isProvable: provable,
+        };
+        const steps = await memory.recall(request);
+        return {
+            request,
+            lines: steps && [...steps, { line: "done" }].map((known) => ({ ...known, step: readStep(known.line) })),
+        };
+    }
+
+    async function round(problem: string | undefined, wanted: boolean, known?: ScriptLine[]): Promise<RoundEnd> {
         const before = brief.goal;
-        await ready;
-        const page = await hands.observe(wanted);
+        if (!known) {
+            await ready;
+        }
+        const page = known ? hands.page : await hands.observe(wanted);
         const picture = wanted && page.state.screenshot !== null;
         const whole = picture ? await frameFor(page.state, driver.place().computer) : undefined;
         const open: { frame?: VisionFrame; hidden?: number } = whole ? await hidePicture(whole, page.state) : {};
@@ -229,8 +256,10 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             apps: plan.apps,
             kept,
         });
-        budget.take("request");
-        driver.onProgress?.({ kind: "wait", for: "model" });
+        if (!known) {
+            budget.take("request");
+            driver.onProgress?.({ kind: "wait", for: "model" });
+        }
         hands.show(whole);
         const index = rounds.length;
         const ran = steps.length;
@@ -238,8 +267,9 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             startMs: clock(),
             picture,
             hidden: open.hidden,
-            promptChars: prompt.length,
+            promptChars: known ? 0 : prompt.length,
             dropped: 0,
+            ...(known ? { remembered: true } : {}),
         };
         rounds.push(trace);
         const lines = new AsyncQueue<ScriptLine>();
@@ -258,20 +288,22 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         };
         const turn = new AbortController();
         let failure: unknown;
-        const planning = planner
-            .plan({
-                prompt,
-                frame: open.frame,
-                signal: AbortSignal.any([signal, turn.signal]),
-                timeoutMs: budget.remaining(),
-                onText(chunk) {
-                    write(reader.push(chunk));
-                },
-            })
+        const written: Promise<PlanReceipt> = known
+            ? Promise.resolve({ totalMs: 0, sentBytes: 0 })
+            : planner.plan({
+                  prompt,
+                  frame: open.frame,
+                  signal: AbortSignal.any([signal, turn.signal]),
+                  timeoutMs: budget.remaining(),
+                  onText(chunk) {
+                      write(reader.push(chunk));
+                  },
+              });
+        const planning = written
             .then(
-                (receipt: PlanReceipt) => {
+                (receipt) => {
                     trace.sentBytes = receipt.sentBytes;
-                    write(reader.end());
+                    write(known ?? reader.end());
                 },
                 (error: unknown) => {
                     failure = error;
@@ -326,12 +358,17 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         let look = false;
         let stalled = 0;
         await hands.observe();
+        first = await recall();
         for (;;) {
             await prove();
             const blind = !hands.page.controls.some((control) => control.pressable || control.editable);
             const picture = plan.picture === "always" || (plan.picture === "auto" && (look || blind || stalled > 1));
             const before = done().length;
-            const end = await round(problem, picture);
+            const known = rounds.length === 0 ? first?.lines : undefined;
+            const end = await round(problem, picture && !known, known);
+            if (first && known && end.problem) {
+                await memory?.forget(first.request);
+            }
             if (end.ending) {
                 return end.ending;
             }
@@ -355,6 +392,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
     }
 
+    let first: Awaited<ReturnType<typeof recall>>;
     let ending: Ending;
     try {
         ending = await run();
@@ -371,6 +409,19 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     } finally {
         life.abort();
         planner.close();
+    }
+
+    // An answer depends on what the window says, and new words of the user are not in the goal.
+    const isWhole =
+        ending.status !== "stopped" &&
+        !ending.answer &&
+        rounds.every(({ held }) => held === undefined) &&
+        brief.goal === plan.goal;
+    if (memory && first && !first.lines && isWhole) {
+        await memory.keep(
+            first.request,
+            steps.map(({ line, was }) => ({ line, was }))
+        );
     }
 
     const report = {

@@ -113,14 +113,17 @@ export class Hands extends Reach {
     /** The text that `copy` keeps. It never goes to the clipboard or to the planner. */
     private keeping?: { name: string; text: string };
     private home?: { pid: number; window: number };
+    /** A step from memory presses its switch only when it is as it was then. */
+    private expectedSwitch?: boolean;
 
     get kept() {
         return this.keeping && { name: this.keeping.name, length: this.keeping.text.length };
     }
 
     /** Throws a Halt when the step cannot go on. The receipt says what was sent, also after a throw. */
-    async run(step: Handled, receipt: StepReceipt) {
+    async run(step: Handled, receipt: StepReceipt, was?: boolean) {
         this.receipt = receipt;
+        this.expectedSwitch = was;
         this.home ??= { pid: this.page.state.pid, window: this.page.state.window.id };
         switch (step.op) {
             case "expect":
@@ -217,6 +220,10 @@ export class Hands extends Reach {
             );
         const first = await find();
         const before = how ? undefined : switchedOn(first);
+        if (this.expectedSwitch !== undefined && this.expectedSwitch !== before) {
+            throw new Halt("hold", `${say(first.name)} is ${before ? "on" : "off"} already.`);
+        }
+        this.receipt.was = before;
         const change: Change =
             before === undefined
                 ? { kind: "other", step: nameStep(step) }
