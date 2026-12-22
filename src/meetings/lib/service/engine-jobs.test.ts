@@ -10,6 +10,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { Command } from "commander";
+import { notCompared } from "../engine/input/RecordingInputs";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
@@ -655,12 +656,13 @@ describe("one run", () => {
     test("a detector that was stopped is a note of the result, once for each side", async () => {
         const { result } = await guess(async (options) => ({
             ...answer(options.mode),
+            warnings: [notCompared("mic detector returned deadline")],
             unheard: [
                 { side: "mic", reason: "deadline" },
                 { side: "mic", reason: "deadline" },
             ],
         }));
-        expect((result as { notes: string[] }).notes.at(-1)).toBe(
+        expect((result as { notes: string[] }).notes[0]).toBe(
             "The voices at the microphone were not heard (it took too long), so the names there come without the sound."
         );
         expect((result as { notes: string[] }).notes).toHaveLength(3);
@@ -668,6 +670,21 @@ describe("one run", () => {
             "The voices in the recording were not heard (missing local speech models), so the names there come without the sound.",
         ]);
         expect(unheardNotes([])).toEqual([]);
+    });
+
+    test("a recording whose voices were not compared says so first in the result, not only in the log", async () => {
+        const text = notCompared("unknown physical channel layout");
+        const { result, heard } = await guess(async (options) => ({
+            ...answer(options.mode),
+            warnings: ["The word check is off.", text],
+            unheard: [],
+        }));
+        expect(heard).toContain(text);
+        expect((result as { notes: string[] }).notes).toEqual([
+            text,
+            "The meeting has no project, so its terms come from the global dictionary alone.",
+            "No voice was compared with a saved voice.",
+        ]);
     });
 
     test("listens once more when a time limit stopped the sound, and counts what both runs left open", async () => {

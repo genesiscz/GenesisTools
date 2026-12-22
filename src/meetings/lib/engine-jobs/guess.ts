@@ -2,6 +2,7 @@ import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
 import { askWithVoices } from "../assign";
+import { isNotCompared, notCompared, unheardReason } from "../engine/input/RecordingInputs";
 import { resolveMode } from "../engine/modes/resolve";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
@@ -44,6 +45,16 @@ export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSu
         return `The voices ${where} were not heard (${why}), so the names there come without the sound.`;
     });
     return [...new Set(notes)];
+}
+
+/**
+ * What the run lost of the sound, in the result and not only in the job's log: the voices nobody heard, then every other
+ * reason why the voices were not compared. A sound that was not heard is in the warnings too, and is said once.
+ */
+function soundNotes(run: Pick<Awaited<ReturnType<typeof runSuggest>>, "warnings" | "unheard">): string[] {
+    const unheard = run.unheard ?? [];
+    const said = new Set(unheard.map((sound) => notCompared(unheardReason(sound))));
+    return [...unheardNotes(unheard), ...run.warnings.filter((text) => isNotCompared(text) && !said.has(text))];
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -170,6 +181,7 @@ export async function runGuess(options: {
         mode: run.mode.mode,
         words: witness,
         calls: [...new Set([...(first.words?.calls ?? []), ...calls])],
-        notes: [...notes, ...unheardNotes(run.unheard ?? [])],
+        // First: the window shows two notes, and this one explains why the lines have no names.
+        notes: [...soundNotes(run), ...notes],
     };
 }
