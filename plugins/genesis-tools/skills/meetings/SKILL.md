@@ -418,7 +418,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    the items (`tools meetings items <meeting>`) and decide each one
    with `tools meetings confirm <meeting> <items>` or `tools meetings reject <meeting> <items>`.
    `automatic` also names each voice group of the recording as a whole. A line that its own voice names keeps that
-   name, and so does a line whose source label names a participant with no other range on it. Any other line gets
+   name. A participant's name that the source wrote is one witness: it stays plain when the line's voice agrees or one
+   person sits at that microphone, and else the line shows a guess (`evidence.sourceDoubt`: `other-voice`, `weak-voice`
+   or `no-voice`). Any other line gets
    its group's person as a guess (`reviewOnly`), with `evidence.band` `sure` or `check` and `evidence.voiceGroup`.
    A group's prints may come from a second library tier (a confirmed sample of another project, a later meeting, or
    from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still

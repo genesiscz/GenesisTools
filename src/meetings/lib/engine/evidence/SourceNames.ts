@@ -69,7 +69,7 @@ function unprovenVoices(groups: readonly MicrophoneGroup[]): { several: boolean;
  * The lines on which the name of the source program is not a fact. The program puts its account's owner on every line
  * it takes for the microphone, so the name is one witness. Of 144 lines that a person judged by ear and whose voice is
  * somebody else's, the source was right on 3 and the voice on 119. Where the voice agrees and is worth a plain name on
- * the line, the source was right on 78 of 87, and under that on 3 of 8 (ADR 0120).
+ * the line, the source was right on 78 of 87, and under that on 3 of 8 (ADR 0121).
  */
 export function sourceDoubts(input: SourceNameInput): ReadonlyMap<number, SourceDoubt> {
     const { record, voices, applyAbove } = input;
