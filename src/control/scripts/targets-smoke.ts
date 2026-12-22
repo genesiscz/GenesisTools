@@ -8,9 +8,9 @@ import { setCursorFeedbackEnabled } from "../lib/runner";
  * 50 targets for one real model: 40 that are in the window, and 10 that are not. A wrong press counts against us, and
  * so does any press for a target that is not there. The goal goes to the model and never to the plain commands.
  */
-const help = `Usage: bun src/control/scripts/targets-smoke.ts [--model <provider/model>] [--only <scene>]
-Prints one JSON line for each target and a summary. Asks the model about once for each target (default model:
-openai-sub/gpt-6-luna). Starts only the bench fixture, in the background.`;
+const help = `Usage: bun src/control/scripts/targets-smoke.ts --model <provider/model> [--only <scene>]
+Prints one JSON line for each target and a summary. Asks the model about once for each target, such as
+--model openai-sub/gpt-6-luna. Starts only the bench fixture, in the background.`;
 
 interface Targets {
     scene: string;
@@ -148,9 +148,10 @@ async function play(targets: Targets, seed: number, model: string) {
     );
 }
 
-if (Bun.argv.includes("--help")) {
+const model = option("--model");
+if (!model || Bun.argv.includes("--help")) {
     out.print(help);
-    process.exit(0);
+    process.exit(model || Bun.argv.includes("--help") ? 0 : 1);
 }
 
 setCursorFeedbackEnabled(false);
@@ -158,7 +159,7 @@ const only = option("--only");
 const rows = [];
 for (const targets of TARGETS.filter(({ scene }) => !only || scene === only)) {
     for (const seed of targets.seeds) {
-        rows.push(...(await play(targets, seed, option("--model") ?? "openai-sub/gpt-6-luna")));
+        rows.push(...(await play(targets, seed, model)));
     }
 }
 const there = rows.filter((row) => row.there);

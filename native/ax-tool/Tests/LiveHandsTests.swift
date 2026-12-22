@@ -25,7 +25,7 @@ final class LiveHandsTests: XCTestCase {
     func testADialogEndsTheWaitForAPressThatDoesNotReturn() {
         let closed = DispatchSemaphore(value: 0)
         let start = Date()
-        let outcome = pressWatching(perform: { closed.wait(); return .success }, patience: 0.02, slice: 0.01, limit: 5, opened: { true })
+        let outcome = pressWatching(perform: { _ = closed.wait(timeout: .now() + 10); return .success }, patience: 0.02, slice: 0.01, limit: 5, opened: { true })
         XCTAssertEqual(outcome, .opened)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
         closed.signal()
@@ -33,7 +33,7 @@ final class LiveHandsTests: XCTestCase {
 
     func testAPressThatNeitherReturnsNorOpensAWindowIsUncertain() {
         let closed = DispatchSemaphore(value: 0)
-        XCTAssertEqual(pressWatching(perform: { closed.wait(); return .success }, patience: 0.01, slice: 0.01, limit: 0.05,
+        XCTAssertEqual(pressWatching(perform: { _ = closed.wait(timeout: .now() + 10); return .success }, patience: 0.01, slice: 0.01, limit: 0.05,
                                      opened: { false }), .returned(.cannotComplete))
         closed.signal()
         XCTAssertEqual(pressWatching(perform: { .cannotComplete }, opened: { true }), .opened, "the AX timeout ran out inside a dialog")

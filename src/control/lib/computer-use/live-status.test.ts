@@ -95,7 +95,7 @@ describe("the status of a run", () => {
         let stops = 0;
         const expected = `{"title":"a","detail":"b","mark":"busy"}`;
         const script = `read -r line; if [ "$line" = '${expected}' ]; then echo '{"kind":"stop"}'; else echo no; fi; cat > /dev/null`;
-        const child = spawn("/bin/sh", ["-c", script], { stdio: "pipe" });
+        const child = spawn("/bin/sh", ["-c", script], { stdio: "pipe", env: process.env });
         const answered = new Promise((resolve) => child.stdout.once("data", resolve));
         const window = statusScreen(child, () => stops++);
         window.write({ title: "a", detail: "b", mark: "busy" });
