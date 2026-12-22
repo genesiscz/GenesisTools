@@ -180,6 +180,7 @@ function OverviewHead({ projects, active: byProject, attention, today }: Overvie
         queries: projects.map(triageQuery),
         combine: (results) => ({
             pending: results.some((result) => result.isPending),
+            failed: results.filter((result) => result.isError && result.data === undefined).length,
             total: results.reduce((sum, result) => sum + (result.data?.length ?? 0), 0),
             projects: projects
                 .map((project, index) => ({ project, count: results[index]?.data?.length ?? 0 }))
@@ -200,6 +201,11 @@ function OverviewHead({ projects, active: byProject, attention, today }: Overvie
                     "Counting what waits for triage"
                 ) : (
                     <TriageCount total={triage.total} projects={triage.projects} />
+                )}
+                {triage.failed > 0 && (
+                    <span className="work-tone-danger">
+                        Triage of {formatCount(triage.failed, "project")} could not be read, so it is not counted.
+                    </span>
                 )}
                 {active !== undefined && (
                     <Link to="/all" search={{ state: ["active"] }} className="work-link inline py-0">

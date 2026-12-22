@@ -56,7 +56,7 @@ export function NeedsAttentionBlock({ project, limit, onOpenItem }: BlockProps) 
             actions={
                 counts !== undefined && (
                     <span className="flex flex-wrap items-center gap-1" role="group" aria-label="Show only">
-                        {ATTENTION_ORDER.filter((kind) => counts[kind] > 0).map((kind) => (
+                        {ATTENTION_ORDER.filter((kind) => counts[kind] > 0 || only === kind).map((kind) => (
                             <button
                                 key={kind}
                                 type="button"
