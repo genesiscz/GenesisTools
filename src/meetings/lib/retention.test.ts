@@ -65,6 +65,14 @@ function meetingWithCaptures(store: MeetingStore, id: string, ageDays: number): 
     }
 }
 
+/** Whether a copy shares its blocks here: APFS clones a file, the ext4 of a Linux runner makes a real copy. */
+function clonesFiles(folder: string): boolean {
+    const source = join(folder, "clone-probe");
+    writeFileSync(source, "x");
+    const placed = clones.cloneOrCopy({ source, destination: `${source}.copy`, mode: 0o600, mayCopy: true });
+    return placed === "cloned";
+}
+
 function fresh(): MeetingStore {
     stores += 1;
     return new MeetingStore(new Storage(`meetings-retention-${stores}`));
@@ -481,7 +489,8 @@ describe("frame compression", () => {
 
         expect(runs).toBe(2);
         expect(result.meetings.reduce((sum, one) => sum + one.encoded, 0)).toBe(2);
-        expect(result.meetings.reduce((sum, one) => sum + one.cloned, 0)).toBe(2);
+        const placed = clonesFiles(store.folder("2026-09-01_10-00-original")) ? "cloned" : "copied";
+        expect(result.meetings.reduce((sum, one) => sum + one[placed], 0)).toBe(2);
         expect(readdirSync(join(store.folder("2026-09-01_10-00-original"), "frames")).sort()).toEqual([
             "a-d1.webp",
             "b-d1.webp",
@@ -528,7 +537,9 @@ describe("frame compression", () => {
         const picture = (name: string) => readFileSync(join(folder, "frames", name));
         expect(picture("d-d1.webp")).toEqual(picture("a-d1.webp"));
         expect(picture("f-d1.webp")).toEqual(picture("e-d1.webp"));
-        expect(result.bytesAfter).toBe(statSync(join(folder, "frames", "a-d1.webp")).size * 2);
+        // Two pictures take space; the four that share one do too where the file system cannot clone.
+        const taking = clonesFiles(folder) ? 2 : 6;
+        expect(result.bytesAfter).toBe(statSync(join(folder, "frames", "a-d1.webp")).size * taking);
         // The timeline keeps every frame, and each frame keeps the text read from its own JPEG.
         expect(readFileSync(join(folder, "frames.jsonl"), "utf8").trim().split("\n")).toHaveLength(6);
         const ocr = readFileSync(join(folder, "ocr.jsonl"), "utf8");
