@@ -33,12 +33,12 @@ export interface SettingsDocument {
 export async function writeSettingsDoc(doc: WebSettingsDoc): Promise<void> {
     const store = workSettingsStore();
     const held = store.get().doc.projects;
-    let saved = await store.update(doc.global, "global");
+    let saved = await store.update(doc.global, { scope: "global" });
 
     for (const project of new Set([...Object.keys(held), ...Object.keys(doc.projects)])) {
         // An override the document does not have goes, as an undo of an import needs.
         const gone = Object.fromEntries(Object.keys(held[project] ?? {}).map((key) => [key, undefined]));
-        saved = (await store.update({ ...gone, ...doc.projects[project] }, "project", project)) && saved;
+        saved = (await store.update({ ...gone, ...doc.projects[project] }, { scope: "project", project })) && saved;
     }
 
     if (!saved) {

@@ -16,7 +16,7 @@ import {
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
 import { ViewsHost, viewsNavGroup } from "@app/work/ui/features/views/ViewsSidebar";
 import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
-import { useItem, workQuery } from "@app/work/ui/lib/hooks";
+import { CONNECTION_KEY, useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
 import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
@@ -135,7 +135,7 @@ function RootComponent() {
 
 /** The server of this tab and its entry; it changes only with a new page. */
 const CONNECTION_QUERY = {
-    queryKey: ["work-connection"],
+    queryKey: CONNECTION_KEY,
     queryFn: connect,
     staleTime: Number.POSITIVE_INFINITY,
     retry: 1,

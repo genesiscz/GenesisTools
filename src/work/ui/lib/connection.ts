@@ -46,9 +46,13 @@ export function serverOfFile(text: string): string | null {
     return file.data.server.replace(/\/+$/, "");
 }
 
+/** The answers of a static host that has no such file: 404, and 403 from a bucket that does not list its keys. */
+const NO_FILE = new Set([403, 404, 410]);
+
 /**
  * The base address of the work server: the server that `work-client.json` names, else `origin`. A host that has no
- * such file answers 404, or its page shell for every path; both mean "this origin".
+ * such file answers 404 (or 403, see NO_FILE), or its page shell for every path; both mean "this origin". Any other
+ * failure (no answer, a timeout, a 5xx, a body that breaks off) throws: the tab does not know its server yet.
  */
 export async function resolveServerBase(options: { origin: string; fetch?: typeof fetch }): Promise<string> {
     const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
@@ -60,12 +64,15 @@ export async function resolveServerBase(options: { origin: string; fetch?: typeo
             signal: AbortSignal.timeout(10_000),
         });
     } catch (error) {
-        console.debug("[work] work-client.json could not be read; the page's own server is used", error);
+        throw new Error("work-client.json could not be read", { cause: error });
+    }
+
+    if (NO_FILE.has(response.status)) {
         return options.origin;
     }
 
     if (!response.ok) {
-        return options.origin;
+        throw new Error(`work-client.json answered ${response.status}`);
     }
 
     return serverOfFile(await response.text()) ?? options.origin;
@@ -82,7 +89,30 @@ const currentFetch: typeof fetch = Object.assign(
     { preconnect: globalThis.fetch.preconnect }
 );
 
-let clientOnce: Promise<WorkServerClient> | null = null;
+/**
+ * One promise of `make`, shared by every call while it is pending or fulfilled. A rejected one is dropped, so the
+ * next call makes it again instead of failing for the life of the tab.
+ */
+export function onceUntilFailed<T>(make: () => Promise<T>): () => Promise<T> {
+    let held: Promise<T> | null = null;
+
+    return () => {
+        if (held === null) {
+            const made = make();
+            held = made;
+            made.catch((error: unknown) => {
+                console.debug("[work] dropped a failed promise; the next call makes it again", error);
+
+                if (held === made) {
+                    held = null;
+                }
+            });
+        }
+
+        return held;
+    };
+}
+
 let resolvedBase = "";
 
 /**
@@ -97,21 +127,15 @@ export function serverBase(): string {
  * The one client of this tab, built once from `work-client.json` and the page's origin. The dashboard has no such
  * file (its server is always its own origin), and with no page (a test, a prerender) the addresses stay relative.
  */
-export function workClient(): Promise<WorkServerClient> {
-    if (clientOnce === null) {
-        const origin = typeof window === "undefined" ? null : window.location.origin;
-        const base =
-            origin === null || import.meta.env.MODE !== WORK_CLIENT_MODE
-                ? Promise.resolve("")
-                : resolveServerBase({ origin, fetch: currentFetch });
-        clientOnce = base.then((server) => {
-            resolvedBase = server === origin ? "" : server;
-            return workServerClient({ base: server, auth: authFor(server, origin ?? ""), fetch: currentFetch });
-        });
-    }
-
-    return clientOnce;
-}
+export const workClient: () => Promise<WorkServerClient> = onceUntilFailed(async () => {
+    const origin = typeof window === "undefined" ? null : window.location.origin;
+    const server =
+        origin === null || import.meta.env.MODE !== WORK_CLIENT_MODE
+            ? ""
+            : await resolveServerBase({ origin, fetch: currentFetch });
+    resolvedBase = server === origin ? "" : server;
+    return workServerClient({ base: server, auth: authFor(server, origin ?? ""), fetch: currentFetch });
+});
 
 /** The server of this tab and what it says of itself (its entry and its ways to sign in). */
 export async function connect(): Promise<Connection> {

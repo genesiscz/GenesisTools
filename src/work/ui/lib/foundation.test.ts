@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
+import { personChanged } from "@app/work/ui/features/people/AccountSettings";
 import {
     buildSettingsFile,
     importNote,
@@ -33,7 +34,7 @@ import {
     verbField,
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
-import { editInverse, MINE_KEY, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
+import { CONNECTION_KEY, editInverse, MINE_KEY, signedOut, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
 import { matchKeys } from "@app/work/ui/lib/keys";
 import {
     colorsOfKinds,
@@ -222,7 +223,7 @@ describe("settings on the server", () => {
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage });
 
         expect(store.get().doc.global.density).toBe("comfortable");
-        await store.update({ showClosed: true }, "global");
+        await store.update({ showClosed: true }, { scope: "global" });
         expect(store.get().source).toBe("local");
         expect(server.calls).toEqual(["uiGet"]);
         const kept = SafeJSON.parse(storage.data[LOCAL_DOC_KEY] ?? "{}") as { global: { showClosed: boolean } };
@@ -237,7 +238,7 @@ describe("settings on the server", () => {
 
         await store.start();
         expect(store.get().source).toBe("server");
-        await store.update({ density: "compact" }, "project", "atlas-web");
+        await store.update({ density: "compact" }, { scope: "project", project: "atlas-web" });
         expect(server.calls).toEqual(["uiGet", "uiSet"]);
         const saved = server.value as { global: { density: string }; projects: Record<string, { density: string }> };
         expect(saved.global.density).toBe("comfortable");
@@ -256,7 +257,7 @@ describe("settings on the server", () => {
         globalThis.fetch = fakeFetch(server);
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
         const started = store.start();
-        const wrote = store.update({ detailChildren: { levels: 3, closed: true } }, "global");
+        const wrote = store.update({ detailChildren: { levels: 3, closed: true } }, { scope: "global" });
         await started;
         expect(store.get().doc.global.detailChildren.levels).toBe(3);
         await wrote;
@@ -551,8 +552,8 @@ describe("settings writes that overlap", () => {
         const store = createWorkSettingsStore({ call, storage: memoryStorage() });
         await store.start();
 
-        const first = store.update({ density: "comfortable" }, "global");
-        const second = store.update({ showClosed: true }, "global");
+        const first = store.update({ density: "comfortable" }, { scope: "global" });
+        const second = store.update({ showClosed: true }, { scope: "global" });
         await Promise.all([first, second]);
 
         expect(sent[0]?.ifRev).toBe(0);
@@ -579,9 +580,9 @@ describe("settings writes that overlap", () => {
         }) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
         const store = createWorkSettingsStore({ call, storage: memoryStorage() });
 
-        expect(await store.update({ showClosed: true }, "global")).toBe(false);
+        expect(await store.update({ showClosed: true }, { scope: "global" })).toBe(false);
         refuse = false;
-        expect(await store.update({ density: "comfortable" }, "global")).toBe(true);
+        expect(await store.update({ density: "comfortable" }, { scope: "global" })).toBe(true);
     });
 
     test("an unreadable server resolves to false, and the next write reads it again", async () => {
@@ -596,9 +597,9 @@ describe("settings writes that overlap", () => {
         }) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
         const store = createWorkSettingsStore({ call, storage: memoryStorage() });
 
-        expect(await store.update({ showClosed: true }, "global")).toBe(false);
+        expect(await store.update({ showClosed: true }, { scope: "global" })).toBe(false);
         down = false;
-        expect(await store.update({ density: "comfortable" }, "global")).toBe(true);
+        expect(await store.update({ density: "comfortable" }, { scope: "global" })).toBe(true);
         expect(store.get().source).toBe("server");
     });
 
@@ -612,7 +613,7 @@ describe("settings writes that overlap", () => {
         globalThis.fetch = fakeFetch(server);
         const store = createWorkSettingsStore({ call: (m, p) => callWorkLoose(m, p), storage: memoryStorage() });
 
-        await store.update({ showClosed: true }, "global");
+        await store.update({ showClosed: true }, { scope: "global" });
 
         expect(store.get().doc.global).toMatchObject({ showClosed: true, detailPlacement: "page" });
         expect((server.value as { global: object }).global).toMatchObject({
@@ -625,7 +626,7 @@ describe("settings writes that overlap", () => {
         const sent: Sent[] = [];
         const call = contested(sent) as unknown as Parameters<typeof createWorkSettingsStore>[0]["call"];
         const store = createWorkSettingsStore({ call, storage: memoryStorage() });
-        const saving = store.update({ showClosed: true }, "global");
+        const saving = store.update({ showClosed: true }, { scope: "global" });
 
         store.adopt({ ...store.get().doc, global: { ...store.get().doc.global, showClosed: false } });
         expect(store.get().doc.global.showClosed).toBe(true);
@@ -1346,6 +1347,49 @@ describe("a session that ends while the shell is open", () => {
             .build(client, { mutationFn: () => Promise.reject(refused()) })
             .execute(undefined)
             .catch(() => undefined);
+        expect(client.getQueryData(MINE_KEY)).toBeNull();
+    });
+
+    test("a sign-out or another person drops every answer of the one who left, whatever its key", async () => {
+        for (const leave of [
+            (client: ReturnType<typeof workQueryClient>) => signedOut(client),
+            (client: ReturnType<typeof workQueryClient>) => void personChanged(client),
+        ]) {
+            const client = workQueryClient({ hosted: true });
+            client.setQueryData(MINE_KEY, signedIn);
+            client.setQueryData(CONNECTION_KEY, { entry: "people" });
+            client.setQueryData(["work-outside", "w_atlas01"], { title: "the tracker copy of alice" });
+            client.setQueryData(["work-sessions", { hours: 24 }], []);
+            client.setQueryData(workKeys.of("show"), { title: "kept" });
+
+            leave(client);
+
+            expect(client.getQueryData(["work-outside", "w_atlas01"])).toBeUndefined();
+            expect(client.getQueryData(["work-sessions", { hours: 24 }])).toBeUndefined();
+            expect(client.getQueryData(workKeys.of("show"))).toBeUndefined();
+            expect(client.getQueryData<unknown>(CONNECTION_KEY)).toEqual({ entry: "people" });
+        }
+    });
+
+    test("a sign-out reads a connection that failed at page load again, so the join screen can show", async () => {
+        const client = workQueryClient({ hosted: true });
+        let answer: "down" | "up" = "down";
+        const queryFn = async () => {
+            if (answer === "down") {
+                throw new Error("fixture server down");
+            }
+
+            return { entry: "people" };
+        };
+        await client.fetchQuery({ queryKey: CONNECTION_KEY, queryFn, retry: false }).catch(() => undefined);
+        expect(client.getQueryState(CONNECTION_KEY)?.status).toBe("error");
+
+        answer = "up";
+        signedOut(client);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await client.getQueryCache().find({ queryKey: CONNECTION_KEY })?.promise;
+
+        expect(client.getQueryData<unknown>(CONNECTION_KEY)).toEqual({ entry: "people" });
         expect(client.getQueryData(MINE_KEY)).toBeNull();
     });
 
