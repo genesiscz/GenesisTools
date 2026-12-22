@@ -167,7 +167,7 @@ export type Op =
     | RewriteOp;
 
 /**
- * How much of a file's change the report prints. "none": the file's header line only. "stat": the header
+ * How much of a file's change the report prints. "none": no diff, so the file's header line plus the op and failure lines. "stat": the header
  * with `+N -M`. "full": the diff under the line budgets.
  */
 export type DiffLevel = "none" | "stat" | "full";
@@ -228,7 +228,7 @@ export interface RunOptions {
     partial?: boolean;
     /** Print per-op OK lines too (MISS/SKIP always print). Default true. */
     verbose?: boolean;
-    /** Print the per-file diff on a REAL run too (dry runs always print it). Default false. */
+    /** Print the per-file diff on a REAL run too (a dry run prints it unless `diff` says less). Default false. */
     showDiff?: boolean;
     /**
      * How much of each file's change to print. Unset: "full" on a dry run or with `showDiff`, else "none";
