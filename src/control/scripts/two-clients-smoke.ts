@@ -57,7 +57,7 @@ async function client(pid: string, name: string, picture: "always" | "never") {
 
 /** The app that has the keyboard, by its serial number. Asks the window server and needs no grant. */
 async function frontApp() {
-    const { stdout } = await new Executor({ prefix: "lsappinfo" }).exec(["front"]);
+    const { stdout } = await new Executor({ prefix: "lsappinfo" }).exec(["front"], { timeout: 5000 });
     return stdout.trim();
 }
 
@@ -81,7 +81,9 @@ async function play(picture: "always" | "never", run: number) {
                     const bun = new Executor({ prefix: process.execPath });
                     const replies = await Promise.all(
                         parts.map(({ fixture, name }) =>
-                            bun.exec([import.meta.path, "--client", String(fixture.pid), name, picture])
+                            bun.exec([import.meta.path, "--client", String(fixture.pid), name, picture], {
+                                timeout: 40_000,
+                            })
                         )
                     );
                     done = true;
