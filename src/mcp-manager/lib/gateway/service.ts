@@ -19,6 +19,7 @@ import { logger } from "@genesiscz/utils/logger";
 import {
     installLaunchd,
     isLaunchdInstalled,
+    type LaunchdInstallOptions,
     plistPath,
     startLaunchd,
     uninstallLaunchd,
@@ -87,14 +88,24 @@ export function gatewayServiceEnv(): Record<string, string> {
     return { [DETACHED_ENV]: "1" };
 }
 
-export async function installGatewayService(): Promise<void> {
-    await installLaunchd({
+/**
+ * `Interactive`, because an agent waits for every call. launchd runs a job without a ProcessType at priority 20 and
+ * a shell at 31, and each child of the gateway inherits it: on a loaded Mac (load 320, 16 cores) the same type check
+ * took 2.9 to 18.0 s from such a job and 0.1 to 0.4 s from an Interactive one, started together (2026-12-22).
+ */
+export function gatewayLaunchdOptions(): LaunchdInstallOptions {
+    return {
         label: GATEWAY_LAUNCHD_LABEL,
         command: gatewayCommand(),
         cwd: gatewayRepoRoot(),
         env: gatewayServiceEnv(),
         logFile: gatewayLogFile(),
-    });
+        processType: "Interactive",
+    };
+}
+
+export async function installGatewayService(): Promise<void> {
+    await installLaunchd(gatewayLaunchdOptions());
 }
 
 export async function uninstallGatewayService(): Promise<void> {
