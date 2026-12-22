@@ -99,6 +99,8 @@ export class NativeControlSession {
 
     private async spawnProcess(): Promise<JsonLineTransport> {
         const { signal } = this.lifetime;
+        // A closed session starts no build: the build runs on when only its waiter goes away.
+        signal.throwIfAborted();
         const binary = await (this.options.binary ?? ensureBinaryAsync)({ signal, trigger: "control-session" });
         signal.throwIfAborted();
         this.transport = new JsonLineProcess({ command: axCommandLine(binary, this.args) });
