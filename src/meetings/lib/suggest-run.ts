@@ -35,8 +35,9 @@ import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/
 import type { GroupName } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { voiceGuessSource } from "./engine/learning/guess-sources";
+import { voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
+import { type HeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
@@ -388,6 +389,7 @@ async function readSuggestInputs(
         measurements?: ComparisonInputs["measurements"];
         meetingContext?: MeetingContextResult;
         capture?: import("./engine/diarization/RecordingCapture").RecordingCapture;
+        onVoices?: PreviewOptions["onVoices"];
         onStep?: (step: EngineStep) => void;
     },
     warnings: string[],
@@ -636,7 +638,13 @@ async function readSuggestInputs(
         const enabled = config.global.speakerLabels.voice.enabled;
         const read =
             !options.learning && enabled
-                ? RecordingProfiles.read(store, record, options.engine.mode.parts.learn, voiceGuessSource(config))
+                ? RecordingProfiles.read(
+                      store,
+                      record,
+                      options.engine.mode.parts.learn,
+                      voiceGuessSource(config),
+                      (project) => wholeVoicesTeach(config, project)
+                  )
                 : undefined;
         const profiles = options.learning ? await options.engine.knowledge(options.learning) : read;
         // Group naming: the grouping's voices name whole groups, as guesses, with the second library tier.
@@ -668,6 +676,16 @@ async function readSuggestInputs(
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
         inputs.energyHearings = recording.report.energyHearings;
+        if (inputs.hearings.length) {
+            options.onVoices?.(
+                longVoicesOf({
+                    voices: recording.voiceGroups().voices.values(),
+                    hearings: inputs.hearings,
+                    transcript: meeting.transcript,
+                })
+            );
+        }
+
         const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
         inputs.microphoneGroups =
             selfName === undefined
@@ -900,6 +918,8 @@ interface PreviewOptions {
     record: MeetingRecord;
     rules: SuggestRule[];
     signal?: AbortSignal;
+    /** Hears the long voices of the recording, beside a result that holds no vector. */
+    onVoices?: (heard: HeardVoices) => void;
 }
 
 /** Private only. Resolve the actual implementation once and derive the report from that engine. */

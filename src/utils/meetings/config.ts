@@ -118,6 +118,15 @@ const engineRunSchema = z.object({
     onBattery: z.string().trim().min(1).optional(),
 });
 
+/**
+ * Whether a meeting's whole voices teach a voice guess in other meetings (`meetings.voices.wholeVoices`, a project's own
+ * value in `projects.<name>.voices.wholeVoices`):
+ * - `off`: never (the default, and the only behaviour before the key existed);
+ * - `answers`: the voice group that a person's answer names, 30 seconds of speech or more.
+ */
+export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
+export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
+
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
     /** This project's own answer to `global.engine`; a key left out follows the global one. */
@@ -127,6 +136,8 @@ const projectSchema = z.object({
     words: wordsSchema.optional(),
     models: modelsSchema.optional(),
     match: projectMatchSchema.optional(),
+    /** This project's own answer to `meetings.voices.wholeVoices`; unset follows the one for every project. */
+    voices: z.object({ wholeVoices: z.enum(WHOLE_VOICE_SOURCES).optional() }).optional(),
     /** Labels a meeting of this project can carry, to group meetings finer than a project (shop: "Checkout 2.0"). */
     labels: strings,
     /** Where `meetings export` writes this project's polished meeting notes (a vault folder). Unset: it asks. */
@@ -925,6 +936,8 @@ const storedConfigSchema = z
                          * `VOICE_GUESS_SOURCES`.
                          */
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
+                        /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
+                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
                     })
                     .prefault({}),
             })

@@ -24,6 +24,7 @@ import { MeetingsConfigStore, meetingsConfigSchema, type VoiceGuessSource } from
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import {
+    type DecisionActor,
     isPersonActor,
     type MeetingItem,
     type MeetingRecord,
@@ -1044,6 +1045,214 @@ describe("speaker answers and their project voice prints", () => {
             fx.restore();
         }
     });
+
+    test("an answer teaches the whole voice it names, only where the owner turned whole voices on", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { keepHeardVoices, longVoicesOf, hasHeardVoices } = await import("./engine/learning/whole-voices");
+        const { wholeVoicesTeach } = await import("./engine/learning/guess-sources");
+        const { voiceLibrarySchema } = await import("@genesiscz/utils/meetings/voice-library");
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i4", 10, { toSec: 10 }),
+            question("i5", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 10,
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i4"],
+            }),
+        ]);
+        const sourceSha = "c".repeat(64);
+        const config = (wholeVoices: "off" | "answers", own?: "off" | "answers") =>
+            meetingsConfigSchema.parse({
+                meetings: { voices: { wholeVoices } },
+                ...(own ? { projects: { [fx.project]: { voices: { wholeVoices: own } } } } : {}),
+            });
+        // Lines 0, 1 and 2 are led by one voice of `seconds`, and no line of it is a clean window.
+        const keep = (seconds: number, on = config("answers"), more: string[] = []) => {
+            const heard = longVoicesOf({
+                voices: ["voice-a", ...more].map((group, i) => ({
+                    group,
+                    vector: [1, 0],
+                    seconds: seconds + i,
+                    seat: "mic" as const,
+                    track: "source-mic" as const,
+                    model: "fixture-model",
+                    sourceSha,
+                })),
+                hearings: [0, 1, 2].map((index) => ({
+                    index,
+                    fromSec: index * 5,
+                    toSec: index * 5 + 5,
+                    main: { group: index === 2 && more[0] ? more[0] : "voice-a", share: 0.8, seconds: 4 },
+                })),
+                transcript: [0, 5, 10, 15].map((startSec) => ({ speaker: "Voice", startSec })),
+            });
+            keepHeardVoices({ store: fx.store, record: fx.store.read(fx.meeting.id)!, config: on, heard });
+        };
+        const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+        const read = (record: MeetingRecord = next, on = config("answers")) =>
+            RecordingProfiles.read(fx.store, record, "verified", "answers", (project) => wholeVoicesTeach(on, project));
+        const taught = () => read()?.guess?.voiceLibrary().library.samples ?? [];
+        const answer = (actor: DecisionActor, question: string, person: string) =>
+            fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor,
+                action: { kind: "answer", question, answer: person },
+            });
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "no clean window" }, (draft) => {
+                draft.items.find((row) => row.id === "i2")!.evidence = { cleanWindow: false };
+            });
+            const plain = RecordingProfiles.read(fx.store, next, "verified");
+            // Off: nothing is kept, and the read is the one without the setting. A project's own value wins.
+            keep(60, config("off"));
+            keep(60, config("answers", "off"));
+            expect(hasHeardVoices(fx.store, fx.meeting.id)).toBe(false);
+            keep(60);
+            const first = (await answer({ kind: "window" }, "i2", "Alice Example")).entry!.token;
+            expect(taught()).toMatchObject([
+                {
+                    origin: "voice",
+                    owner: { name: "Alice Example" },
+                    meeting: fx.meeting.id,
+                    seat: "mic",
+                    sourceSha,
+                    embedding: [1, 0],
+                    question: "i2",
+                },
+            ]);
+            const strip = (view: ReturnType<typeof read>) => ({
+                ...view,
+                support: { ...view?.support, asOf: "", viewDigest: "" },
+            });
+            expect(SafeJSON.stringify(strip(read(next, config("off"))))).toBe(SafeJSON.stringify(strip(plain)));
+            expect(read(next, config("answers", "off"))?.guess).toBeUndefined();
+            // Guesses only: the strict tier has none, the saved library has none and refuses one.
+            expect(read()?.view.library.samples).toEqual([]);
+            const { library } = readVoiceLibrary();
+            expect(library.samples).toEqual([]);
+            expect(
+                voiceLibrarySchema.safeParse({ ...library, model: "fixture-model", samples: taught() }).success
+            ).toBe(false);
+            // A meeting never guesses from its own recording.
+            expect(read({ ...next, voiceRootMeeting: fx.meeting.id })?.guess).toBeUndefined();
+
+            // A second person for the same voice: it teaches nobody. The Undo of that answer gives the sample back.
+            const second = (await answer({ kind: "cli" }, "i5", "Bob Example")).entry!.token;
+            expect(taught()).toEqual([]);
+            await fx.journal.revert({ meeting: fx.meeting.id, token: second, actor: person });
+            expect(taught()).toHaveLength(1);
+            // The same person's second voice on that side: one sample, of the longer voice.
+            keep(60, config("answers"), ["voice-b"]);
+            await answer({ kind: "request", request: "fixture" }, "i5", "Alice Example");
+            expect(taught().map((one) => one.source.lineKey)).toEqual(['["voice-v1","voice-b"]']);
+            keep(29);
+            expect(taught()).toEqual([]);
+            keep(60);
+            await fx.journal.revert({ meeting: fx.meeting.id, token: first, actor: person });
+            expect(taught().map((one) => one.question)).toEqual(["i5"]);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a whole voice that sounds like another person counts for nobody, and a backfill hears a finished meeting once for it", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { keepHeardVoices } = await import("./engine/learning/whole-voices");
+        const { learnMeetingVoices } = await import("./voice-backfill");
+        const fx = await voiceAnswerFixture();
+        const config = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
+        try {
+            await fx.store.update(fx.meeting.id, { command: "test", change: "no clean window" }, (draft) => {
+                draft.items.find((row) => row.id === "i2")!.evidence = { cleanWindow: false };
+            });
+            await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: { kind: "window" },
+                action: { kind: "answer", question: "i2", answer: "Alice Example" },
+            });
+            const record = fx.store.read(fx.meeting.id)!;
+            const hear = mock(async () => {
+                const line = { index: 0, label: "Voice", fromSec: 0, toSec: 5, group: "voice-a", seconds: 4 };
+                const voice = { group: "voice-a", model: "fixture-model", seconds: 60, vector: [1, 0] };
+                const from = { sourceSha: "c".repeat(64), seat: "mic", track: "source-mic" } as const;
+                const heard = { version: 1 as const, voices: [{ ...voice, ...from }], lines: [line] };
+                keepHeardVoices({ store: fx.store, record, config, heard });
+                return { cleanWindows: new Map(), mains: new Map() };
+            });
+            const backfill = (wholeVoices: boolean, dryRun = false) =>
+                learnMeetingVoices({
+                    access: { store: fx.store },
+                    record,
+                    project: fx.project,
+                    dryRun,
+                    job: { guessFrom: "answers", wholeVoices, hear },
+                });
+            await backfill(false);
+            await backfill(true, true);
+            expect(hear).toHaveBeenCalledTimes(0);
+            await backfill(true);
+            await backfill(true);
+            expect(hear).toHaveBeenCalledTimes(1);
+
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified", "enrolments", () => true)?.guess;
+            expect(read()?.eligible).toBe(1);
+            // Alice's own sample is far from the voice, and five samples of Bob are close to it.
+            const others = [
+                ["Alice Example", [0, 1]] as const,
+                ...[1, 2, 3, 4, 5].map(() => ["Bob Example", [1, 0.1]] as const),
+            ];
+            for (const [i, [name, embedding]] of others.entries()) {
+                const earlier = await fx.store.create(
+                    { title: `Earlier ${i}`, start: "2026-11-01T10:00:00Z", createdBy: "new" },
+                    { command: "test", change: "earlier" }
+                );
+                const print: VoicePrint = {
+                    meeting: earlier.id,
+                    sourceSha: String(i).repeat(64),
+                    seat: "mic",
+                    track: "source-mic",
+                    fromSec: 0,
+                    toSec: 5,
+                    embedding: [...embedding],
+                    confirmedAt: now,
+                };
+                insertVoiceSample({
+                    project: fx.project,
+                    owner: { name },
+                    print,
+                    model: "fixture-model",
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                    source: sourceForVoicePrint(print),
+                });
+            }
+
+            expect(read()).toMatchObject({ eligible: 6, exclusions: { "sounds-like-another": 1 } });
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test.each([{ kind: "listen" }, { kind: "agent", harness: "fixture", session: null }] as const)(
+        "an answer of the actor $kind teaches no whole voice",
+        async (actor) => {
+            const { teachesWholeVoice } = await import("./engine/learning/whole-voices");
+            const fx = await voiceAnswerFixture();
+            try {
+                const { entry } = await fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    actor,
+                    action: { kind: "answer", question: "i2", answer: "Alice Example" },
+                });
+                expect(teachesWholeVoice(entry!)).toBe(false);
+                expect(teachesWholeVoice({ ...entry!, actor: { kind: "window" } })).toBe(true);
+            } finally {
+                fx.restore();
+            }
+        }
+    );
 
     test("a mixed automatic answer can edit the transcript without creating a reusable voice", async () => {
         const fx = await voiceAnswerFixture();

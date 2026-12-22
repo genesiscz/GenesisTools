@@ -195,6 +195,10 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
      Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
      from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
      `voices --json` names the decision and item that taught each sample in `samples[].decision`.
+   - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
+     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
+     owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
+     never change it yourself. An agent's answer never teaches a whole voice.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
      as `Speaker 1 (2)`, so two people never share one label; `tools meetings join <a> <b> --json` and
      `await meetings.join({ meetings: [a, b] })` name the map in `parts[].relabeled`.

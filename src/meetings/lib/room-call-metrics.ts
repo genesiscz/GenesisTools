@@ -52,7 +52,7 @@ const trainingSample = z.object({
     person: name,
     fromSec: time,
     toSec: time,
-    origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy"]),
+    origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy", "voice"]),
 });
 const snapshotSchema = run.extend({
     source,

@@ -70,6 +70,8 @@ export interface GroupVoiceRow extends TurnVoice {
     readonly track: TrackKind;
     /** The encoder of the vector, in the voice library's model id form; absent when the runtime did not say. */
     readonly model?: string;
+    /** The digest of the audio file the voice was heard in. */
+    readonly sourceSha?: string;
     /** The measured track the group belongs to. Each piece of a joined recording has groups of its own. */
     readonly recording?: string;
 }
@@ -120,6 +122,7 @@ export class RecordingObservations {
             group: acousticDigest([this.revision, voice.group]),
             seat: this.side,
             track: pcm.address.track,
+            sourceSha: pcm.address.sourceRevision,
             recording: this.revision,
             ...(route.embeddingDigest ? { model: `campplus:${route.embeddingDigest}` } : {}),
         }));

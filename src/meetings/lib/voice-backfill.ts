@@ -11,8 +11,9 @@ import {
 import { meetingVoiceOwner, readVoiceLibrary, sourceForVoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { DecisionJournal } from "./decision-journal";
-import { admitsGuess, voiceGuessSource } from "./engine/learning/guess-sources";
+import { admitsGuess, voiceGuessSource, wholeVoicesTeach } from "./engine/learning/guess-sources";
 import { type HeardMeeting, heardMeetingOf, voteOf } from "./engine/learning/heard-voice";
+import { hasHeardVoices, keepHeardVoices, teachesWholeVoice } from "./engine/learning/whole-voices";
 import { resolveMode } from "./engine/modes/resolve";
 import { recordPeople } from "./listen-answers";
 import { OpenedMeeting } from "./opened-meeting";
@@ -88,8 +89,17 @@ function assignmentStands(record: MeetingRecord, entry: BackfillDecision["entry"
     return !!after && now.some((row) => isDeepStrictEqual(row, after)) && !overriddenSince(now, after);
 }
 
-/** What the finish run's recording stage hears in a meeting, as a preview that writes nothing. */
-async function hearMeeting(access: VoicesAccess, record: MeetingRecord, signal?: AbortSignal): Promise<HeardMeeting> {
+/**
+ * What the finish run's recording stage hears in a meeting, as a preview that changes no record. `keep` also keeps its
+ * long voices beside the meeting, where whole voices teach (`meetings.voices.wholeVoices`).
+ */
+async function hearMeeting(input: {
+    access: VoicesAccess;
+    record: MeetingRecord;
+    keep: boolean;
+    signal?: AbortSignal;
+}): Promise<HeardMeeting> {
+    const { access, record, keep, signal } = input;
     // The finish engine is loaded only for a backfill that needs the voices of the meeting.
     const [{ previewForFinish }, { MeetingEngine }] = await Promise.all([
         import("./suggest-run"),
@@ -105,6 +115,7 @@ async function hearMeeting(access: VoicesAccess, record: MeetingRecord, signal?:
         rules: ["speakers"],
         engine: MeetingEngine.named(mode.mode),
         signal,
+        ...(keep ? { onVoices: (heard) => keepHeardVoices({ store: access.store, record, config, heard }) } : {}),
     });
     return heardMeetingOf(result.recording?.hearings ?? []);
 }
@@ -172,13 +183,22 @@ async function prepareDecisions(
         }
     }
     const active = decisions.filter((decision) => !decision.skipped);
-    if (active.length) {
+    // A finish keeps the long voices itself. A meeting finished before the owner turned them on is heard once here.
+    const lacksVoices =
+        !dryRun &&
+        !!job.wholeVoices &&
+        !job.tokens &&
+        !hasHeardVoices(access.store, record.id) &&
+        journal.read(record.id).some(teachesWholeVoice);
+    if (active.length || lacksVoices) {
         const opened = OpenedMeeting.of(access.store, record, access.linkedSource?.(record), await access.config?.());
         try {
             const byEar = active.some(({ entry, saved }) => entry.action.kind === "assign" && !saved?.length);
             const heard =
-                byEar || guardNeedsHearing(record, active, job)
-                    ? await (job.hear ?? ((one) => hearMeeting(access, one, job.signal)))(record).catch((error) => {
+                byEar || lacksVoices || guardNeedsHearing(record, active, job)
+                    ? await (
+                          job.hear ?? ((one) => hearMeeting({ access, record: one, keep: !dryRun, signal: job.signal }))
+                      )(record).catch((error) => {
                           job.signal?.throwIfAborted();
                           if (byEar) {
                               throw error;
@@ -241,6 +261,8 @@ export interface LearningRun {
      * named by ear; an explicit backfill reads it from the config when the caller gives none.
      */
     guessFrom?: VoiceGuessSource;
+    /** Whether whole voices teach in the meeting's project; an explicit backfill reads it from the config. */
+    wholeVoices?: boolean;
     /** What the recording stage hears in the meeting (default: a finish preview). Tests give their own. */
     hear?: (record: MeetingRecord) => Promise<HeardMeeting>;
     progress?: (progress: { done: number; total: number; added: number; skipped: number; step: string }) => void;
@@ -269,10 +291,10 @@ export async function learnMeetingVoices(options: {
 }): Promise<BackfillRow[]> {
     const { access, record, project, dryRun } = options;
     const job: LearningRun = { ...options.job };
-    if (job.acquiredBy !== "live" && !job.guessFrom) {
-        job.guessFrom = voiceGuessSource(
-            await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read())
-        );
+    if (job.acquiredBy !== "live" && (!job.guessFrom || job.wholeVoices === undefined)) {
+        const config = await (access.config?.() ?? new MeetingsConfigStore(access.store.storage).read());
+        job.guessFrom ??= voiceGuessSource(config);
+        job.wholeVoices ??= wholeVoicesTeach(config, project);
     }
     const journal = new DecisionJournal({ store: access.store });
     job.signal?.throwIfAborted();

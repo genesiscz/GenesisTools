@@ -21,8 +21,9 @@ import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
 import { contradictingPerson, samePerson } from "./heard-voice";
 import { learningMaterialDigest, windowKey } from "./material";
-import { type LearningProof, type LearningSupport, readLearningSnapshot } from "./profile-view";
+import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
 import { samePersonOwner, seatSpellings } from "./voice-owners";
+import { wholeVoicesOf } from "./whole-voices";
 
 function safeId(id: string) {
     return /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(id);
@@ -55,12 +56,17 @@ export class RecordingProfiles {
             ]);
     }
 
-    /** `guessFrom`: what the guess tier may learn besides answers (`meetings.voices.guessFrom`, `voiceGuessSource`). */
+    /**
+     * `guessFrom`: what the guess tier may learn besides answers (`meetings.voices.guessFrom`, `voiceGuessSource`).
+     * `wholeVoices`: the projects whose whole voices teach guesses, and whose meetings guess from them
+     * (`meetings.voices.wholeVoices`, `wholeVoicesTeach`).
+     */
     static read(
         store: MeetingStore,
         record: MeetingRecord,
         policy: LearningSupport["policy"],
-        guessFrom: VoiceGuessSource = "answers"
+        guessFrom: VoiceGuessSource = "answers",
+        wholeVoices: (project: string | undefined) => boolean = () => false
     ) {
         const { project } = record;
         if (!project) {
@@ -77,6 +83,13 @@ export class RecordingProfiles {
         const proofs: LearningProof[] = [];
         const guessProofs: LearningProof[] = [];
         const checkedAt = new Date().toISOString();
+        const proofOf = (sample: VoiceSample, model: string): LearningProof => ({
+            id: sample.id,
+            checkedAt,
+            digest: learningMaterialDigest(sample, model),
+            route: "verified",
+            speech: "single",
+        });
         const refusal = proofRefusal({ store, record, guessFrom });
         const refusals = new Map<SampleId, ProofRefusal>();
         /** The refusals that hold in both tiers. */
@@ -96,9 +109,30 @@ export class RecordingProfiles {
         const usable = view.library.samples.filter(
             (sample) => !withheld.has(sample.id) && !refused(view.library, sample.source, sample.owner)
         );
-        for (const id of doubtfulSamples(usable, samePersonOwner(view)).keys()) {
+        const samePeople = samePersonOwner(view);
+        for (const id of doubtfulSamples(usable, samePeople).keys()) {
             refusals.set(id, "sounds-like-another");
             withheld.set(id, "sounds-like-another");
+        }
+
+        const heard = wholeVoices(project)
+            ? store
+                  .list()
+                  .flatMap((one) => (wholeVoices(one.project) ? wholeVoicesOf(store, one) : []))
+                  .filter(({ sample }) => !refusal(sample))
+            : [];
+        const model = view.library.samples.length ? view.library.model : (heard[0]?.model ?? view.library.model);
+        const voices = heard.flatMap((one) => (one.model === model ? [one.sample] : []));
+        // The samples can doubt a whole voice. A whole voice never changes which samples count.
+        const doubted = voices.length
+            ? doubtfulSamples([...usable.filter((sample) => !withheld.has(sample.id)), ...voices], samePeople)
+            : undefined;
+        for (const sample of voices) {
+            if (doubted?.has(sample.id)) {
+                withheld.set(sample.id, "sounds-like-another");
+            } else {
+                guessProofs.push(proofOf(sample, model));
+            }
         }
 
         for (const sample of view.library.samples) {
@@ -107,25 +141,21 @@ export class RecordingProfiles {
             }
 
             const why = refusals.get(sample.id);
-            (why ? guessProofs : proofs).push({
-                id: sample.id,
-                checkedAt,
-                digest: learningMaterialDigest(sample, view.library.model),
-                route: "verified",
-                speech: "single",
-            });
+            (why ? guessProofs : proofs).push(proofOf(sample, view.library.model));
         }
         // Revalidate the actor, active receipt, exact after-image, vetoes and model before any vector can be read.
         const selection = { store, project, meeting: record.id, model: view.library.model, owners, policy };
         const strict = readLearningSnapshot({ ...selection, proofs, refusals, scope: "project", tier: "strict" });
         // The second tier, for guesses only: the same checks with the guess-only refusals waived, in every project.
-        const spellings = seatSpellings(view, owners);
+        const spellings = seatSpellings(withWholeVoices(view, { model, voices }), owners);
         const guess =
             guessProofs.length || spellings.length
                 ? readLearningSnapshot({
                       ...selection,
                       proofs: [...proofs, ...guessProofs],
                       refusals: withheld,
+                      model,
+                      voices,
                       spellings,
                       scope: "all",
                       tier: "guess",
@@ -259,6 +289,11 @@ function proofRefusal(options: {
 
         if (source.root === root) {
             return "same-recording";
+        }
+
+        // The record's answers were read when the voice was, and only the guess tier reads it.
+        if (sample.origin === "voice") {
+            return undefined;
         }
 
         // A hand enrolment or a line named by ear confirms no item, so it never proves a sample for the strict tier.

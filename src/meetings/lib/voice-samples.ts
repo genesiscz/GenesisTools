@@ -86,7 +86,7 @@ function stretchEnd(item: { toSec: number; evidence?: Record<string, unknown> })
 }
 
 /** answerQuestion stores several speakers as an ordered list joined with " + ", also on the decided range. */
-function singleSpeaker(name: string | undefined): name is string {
+export function singleSpeaker(name: string | undefined): name is string {
     return !!name?.trim() && !name.includes(" + ") && name.trim().toLowerCase() !== NONE_OF_THESE;
 }
 
@@ -95,7 +95,7 @@ function singleSpeaker(name: string | undefined): name is string {
  * confirm of speaker ranges the voice model named (P7, decision 2: "a confirm adds a sample"), each item listed by
  * hand. A confirm of every item above a confidence (`minConfidence`) is no one's ear and confirms nothing here.
  */
-function confirmedVoices(entry: JournalEntry, people: readonly string[]): ConfirmedVoice[] {
+export function confirmedVoices(entry: JournalEntry, people: readonly string[]): ConfirmedVoice[] {
     const action = entry.action;
     if (action.kind === "answer") {
         const question = entry.changes.map((change) => change.after).find((item) => item?.id === entry.question);

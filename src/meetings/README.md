@@ -1015,6 +1015,31 @@ tools meetings voices backfill --project harbor
 tools meetings config set meetings.voices.guessFrom answers
 ```
 
+`meetings.voices.wholeVoices` decides whether an answer also teaches the whole voice that it names. A finish groups the
+lines of a recording by voice, and one voice can hold minutes of speech although no single line of it is clean enough
+for a sample.
+
+- `off` (the default): no. Nothing is kept, and every output is what it was before the key existed.
+- `answers`: a voice of 30 seconds or more that an answer names helps guesses in other meetings. Only an answer in the
+  window, on the command line or to an approved request counts. An answer in the `listen` session, a line named by
+  ear, an agent and a guess teach no whole voice.
+
+A project can have its own value (`projects.<name>.voices.wholeVoices`). It decides for the project's meetings both
+whether they teach and whether they guess from whole voices.
+
+With `answers`, a finish keeps the long voices of the recording in the meeting's folder (`evidence/heard-voices.json`).
+For a meeting finished earlier, `voices backfill <meeting>` hears it once, which takes minutes. The sample itself is
+never saved: each read works it out from the answers of the record, at most one per person, side and meeting. So an Undo
+retires it at once, and so does an answer or an ear-named line that gives the same voice to another person. The voice
+library's file never holds one, so `voices` does not list it, and an older GenesisTools ignores the kept voices. The
+decision and its measured effect are in `docs/adr/0094-meetings-whole-voice-of-an-answer.md`.
+
+```sh
+tools meetings config set meetings.voices.wholeVoices answers
+tools meetings config set projects.harbor.voices.wholeVoices off
+tools meetings voices backfill --project harbor
+```
+
 `voices remove <person>` forgets samples, so a later eligible backfill can recover them. For a numbered selection, give the project and its one-based sample number. Omitting the number selects all of that person's samples in the project. When several projects or people match, use a project or a stable ID. To inspect and confirm a removal across invocations, pass the returned `planToken` with the same selector. A change to the selection or revision makes the plan stale. An all-project bulk removal requires this preview.
 
 ```sh
