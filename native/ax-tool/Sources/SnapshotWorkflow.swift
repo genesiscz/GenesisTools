@@ -188,7 +188,10 @@ func cmdLiveSession(appName: String) {
     var frames: LiveFrames?
     defer { frames?.stop() }
     // Neither the lifetime nor the caller's SIGTERM may end the process between a down event and its release.
-    let shutdown = LiveShutdown(exit: { exit(0) })
+    let shutdown = LiveShutdown(exit: {
+        frames?.stop()
+        exit(0)
+    })
     liveShutdown = shutdown
     let userInput = UserInputMonitor(pid: pid, scope: TakeoverScope(environment: ProcessInfo.processInfo.environment))
     liveUserInput = userInput
@@ -278,8 +281,7 @@ func cmdLiveSession(appName: String) {
                 do {
                     let window = try observedWindow(liveNotifications.window, pid: pid)
                     guard window.id == liveNotifications.windowID,
-                          let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
-                                                             [.boundsIgnoreFraming, .bestResolution]) else {
+                          let image = windowImage(window.id) else {
                         errorExit("Live window unavailable for validation")
                     }
                     workflowTruncate = token.truncates
@@ -307,8 +309,14 @@ func cmdLiveSession(appName: String) {
                 let id = liveNotifications.windowID
                 if frames == nil {
                     let capture = LiveFrames(wake: liveNotifications)
-                    do { try capture.start(pid: pid, id: id, fps: fps) }
-                    catch { errorExit(error.localizedDescription) }
+                    do {
+                        try capture.start(pid: pid, id: id, fps: fps)
+                    } catch {
+                        // The stream only tells early that something moved. The session works without it.
+                        jsonOutput(["ok": false, "refusal": "no_frames", "error": error.localizedDescription])
+                        fflush(stdout)
+                        return
+                    }
                     frames = capture
                     liveFramesRunning = true
                 }
@@ -324,9 +332,18 @@ func cmdLiveSession(appName: String) {
                 fflush(stdout)
                 return
             }
-            guard ["see", "act"].contains(op),
-                  let parsed = try? WorkflowArguments(Array(argv.dropFirst()), command: op),
-                  parsed.values["--app"] == appName, op == "see" || (liveNotifications != nil && parsed.values["--snapshot"] != nil) else {
+            var parsed: WorkflowArguments?
+            if ["see", "act"].contains(op) {
+                do { parsed = try WorkflowArguments(Array(argv.dropFirst()), command: op) }
+                catch {
+                    // A key or a flag that does not exist is a mistake of one step, not the end of the session.
+                    liveReply(["ok": false, "dispatchState": "not_started", "refusal": "invalid_arguments",
+                               "sequence": liveNotifications?.revision ?? 0, "error": error.localizedDescription])
+                    fflush(stdout)
+                    return
+                }
+            }
+            guard let parsed, parsed.values["--app"] == appName, op == "see" || (liveNotifications != nil && parsed.values["--snapshot"] != nil) else {
                 errorExit("observe the live application before acting")
             }
             liveArguments = Array(argv.dropFirst())
@@ -644,7 +661,7 @@ private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, w
                                   settled: ObservedTreeData?, captureImage: Bool, perception: VisualPerceptionOptions?) throws -> [String: Any] {
     if settled == nil { liveNotifications?.beginRead() }
     let tree = try settled ?? observedTree(window.ax, depth: depth, scope: scope)
-    let image = captureImage ? CGWindowListCreateImage(.null, .optionIncludingWindow, window.id, [.boundsIgnoreFraming, .bestResolution]) : nil
+    let image = captureImage ? windowImage(window.id) : nil
     if captureImage && image == nil {
         throw ObservedTreeError("screenshot failed for the selected window; no snapshot issued")
     }
@@ -1695,8 +1712,7 @@ func cmdAct(appName _: String) {
     // Coordinate clicks already compare pixels immediately before mouse-down.
     // The model can also base an AX action on non-AX evidence in this window.
     if let visual = token.visual, liveNotifications?.checkedImage == visual.id, rawCoords == nil {
-        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id,
-                                                  [.boundsIgnoreFraming, .bestResolution]) else {
+        guard let image = windowImage(window.id) else {
             throw VisualCaptureError.invalid("Window image unavailable before visual action")
         }
         try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
@@ -1885,7 +1901,7 @@ func cmdAct(appName _: String) {
                 throw VisualCaptureError.invalid("coordinate actions require a fresh screenshot-backed observation")
             }
             guard try !visualCaptureWasUsed(visual) else { throw VisualCaptureError.invalid("visual capture already used; observe again") }
-            guard let currentImage = CGWindowListCreateImage(.null, .optionIncludingWindow, window.id, [.boundsIgnoreFraming, .bestResolution]) else {
+            guard let currentImage = windowImage(window.id) else {
                 throw VisualCaptureError.invalid("coordinate actions require a fresh screenshot-backed observation")
             }
             let liveWindow = try observedWindow(window.ax, pid: pid)
@@ -2629,7 +2645,7 @@ func cmdAct(appName _: String) {
         // A verified, single visual command can lose a race with a repaint.
         // Keep only this connection alive, and require a new observation. An
         // uncertain delivery, takeover or change of identity is still terminal.
-        if case VisualCaptureError.stale = error, workflowDispatchState == "not_started",
+        if raced(error), workflowDispatchState == "not_started",
            inputGate.posted == 0, !prepared, !contextMenuAction, !workflowFlag("--double"),
            let visual = token.visual, liveNotifications?.checkedImage == visual.id {
             liveNotifications?.checkedImage = nil
@@ -2641,6 +2657,14 @@ func cmdAct(appName _: String) {
         // let the target activate itself, so the front goes back before the failure is reported.
         workflowRefuse(error, extras: takeoverExtras.merging(
             contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:]) { _, new in new })
+    }
+}
+
+/// The window got other pixels or other text between the last check and the click.
+private func raced(_ error: Error) -> Bool {
+    switch error {
+    case VisualCaptureError.stale, SnapshotError.refusal(.staleObservation, _): true
+    default: false
     }
 }
 

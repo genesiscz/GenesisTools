@@ -114,10 +114,8 @@ func captureWindowCGImageFull(_ appName: String) -> CapturedWindowImage {
           let windowID = win[kCGWindowNumber] as? CGWindowID else {
         errorExit("no capturable window for \(appName)")
     }
-    guard let cgImage = CGWindowListCreateImage(
-        .null, .optionIncludingWindow, windowID, [.boundsIgnoreFraming, .bestResolution]
-    ) else {
-        errorExit("CGWindowListCreateImage failed")
+    guard let cgImage = windowImage(windowID) else {
+        errorExit("macOS gave no picture of this window")
     }
     let b = win[kCGWindowBounds] as? [String: Any]
     let bounds = CGRect(x: (b?["X"] as? Double) ?? 0, y: (b?["Y"] as? Double) ?? 0,
