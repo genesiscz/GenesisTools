@@ -20,6 +20,10 @@ export const liveOptions = z
         frame_rate: z.number().int().min(1).max(30).optional(),
         perception: z.literal("ocr").optional(),
         window_id: z.number().int().positive().optional(),
+        front_window: z
+            .boolean()
+            .default(false)
+            .describe("Without a window selector: of several windows, the one in front"),
         timeout_ms: z.number().int().min(1).max(120000).default(10000),
     })
     .strict()

@@ -4,6 +4,7 @@ import { abortableSleep, untilAborted } from "@genesiscz/utils/async";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import { controlChatAccount, requireControlModels } from "../model-policy";
+import { appNamed } from "./live-apps";
 import { type LiveBridge, windowMissing } from "./live-bridge";
 import { type ConfirmAdapter, nativeConfirm } from "./live-confirm";
 import {
@@ -154,6 +155,8 @@ interface Workplace {
     app: string;
     computer: ComputerUse;
     bridge: LiveBridge;
+    /** What the user calls it. `app` can be a process number. */
+    name?: string;
     windowId?: number;
     pid?: number;
     /** The process that `open` has let pass. */
@@ -229,6 +232,7 @@ export class LiveSession {
         const { at } = this;
         at.windowId ??= state.window.id;
         at.pid ??= state.pid;
+        at.name ??= state.appName;
         if (
             state.pid !== at.pid ||
             state.window.id !== at.windowId ||
@@ -254,6 +258,8 @@ export class LiveSession {
                     app: at.app,
                     window_id: at.windowId,
                     window_index: first ? this.options.window_index : undefined,
+                    // Nobody can name the window of an app that a run goes to later.
+                    front_window: at !== this.home || this.options.front_window,
                     image: picture,
                     perception: words ? "ocr" : undefined,
                     element_limit: 4000,
@@ -590,14 +596,14 @@ export class LiveSession {
 
     /** Another app that the caller named. It opens in the background, and only once. */
     private async enter(app: string, allowed: string[], budget: OperationBudget) {
-        const wanted = app.trim().toLowerCase();
-        const name = [this.options.app, ...allowed].find((candidate) => candidate.toLowerCase() === wanted);
+        const home = this.home.name ?? this.options.app;
+        const name = appNamed(app, [home, this.options.app, ...allowed]);
         if (!name) {
             return allowed.length
-                ? `This run may go only to ${[this.options.app, ...allowed].join(", ")}.`
+                ? `This run may go only to ${[home, ...allowed].join(", ")}.`
                 : "This run works in one app. The caller names the others.";
         }
-        let place = this.places.get(name);
+        let place = name === home ? this.home : this.places.get(name);
         if (!place) {
             await requireOpenApp(name);
             await this.apps.start(name, budget);

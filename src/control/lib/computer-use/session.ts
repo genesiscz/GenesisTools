@@ -838,6 +838,7 @@ export class ComputerUse {
                 windowId:
                     options.window_id ?? (options.window_index === undefined ? prior?.snapshot.window.id : undefined),
                 windowIndex: options.window_index,
+                frontWindow: options.front_window,
                 path: capturePath,
             });
             try {
@@ -1025,6 +1026,14 @@ export class ComputerUse {
             return;
         }
         const wanted = app.toLowerCase();
+        // The list of all apps takes seconds, and most apps that a run goes to are open.
+        const running = await this.list_apps({ signal });
+        if (
+            Array.isArray(running) &&
+            running.some(({ id, displayName }) => displayName?.toLowerCase() === wanted || id.toLowerCase() === wanted)
+        ) {
+            return;
+        }
         const listed = await this.list_apps({ installed: true, include_background: true, signal });
         const found = (Array.isArray(listed) ? [] : listed.apps).find(
             ({ id, displayName }) => displayName.toLowerCase() === wanted || id.toLowerCase() === wanted

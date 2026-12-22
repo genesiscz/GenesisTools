@@ -1,11 +1,21 @@
 import { untilAborted } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
 import type { LiveSession } from "./computer-use/live";
+import { appsNamedIn, asksToGo, isDistinct } from "./computer-use/live-apps";
 import type { DriveHooks, DriveModel } from "./computer-use/live-contract";
 import { readInstant } from "./computer-use/live-instant";
+import { readStep } from "./computer-use/live-script";
 import type { TalkHost, TalkResult, TalkStatus } from "./computer-use/live-talk";
 import type { ComputerUse } from "./computer-use/session";
-import { type AppSwitchTarget, activateApp, frontmostTarget, switchableApps } from "./decision/frontmost";
+import {
+    type AppSwitchTarget,
+    activateApp,
+    frontmostTarget,
+    type InstalledApp,
+    installedApps,
+    launchApp,
+    switchableApps,
+} from "./decision/frontmost";
 
 const { log } = logger.scoped("control-talk");
 
@@ -19,13 +29,18 @@ export interface TalkTarget {
 export interface Desktop {
     front(): Promise<TalkTarget | null>;
     apps(): Promise<AppSwitchTarget[]>;
+    /** All apps of this Mac, open or not. */
+    installed(): Promise<InstalledApp[]>;
     activate(pid: number): Promise<{ ok: boolean; error?: string }>;
+    launch(path: string): Promise<{ ok: boolean; error?: string }>;
 }
 
 const mac: Desktop = {
     front: () => frontmostTarget(),
     apps: () => switchableApps(),
+    installed: () => installedApps(),
     activate: (pid) => activateApp(pid),
+    launch: (path) => launchApp(path),
 };
 
 export interface TalkOptions {
@@ -47,13 +62,27 @@ interface Place {
     warm: Promise<unknown>;
 }
 
+/** The contract of a drive takes no more. */
+const APP_LIMIT = 8;
+
 const isSame = (a: TalkTarget, b: TalkTarget) => a.app === b.app && a.pid === b.pid && a.windowId === b.windowId;
+
+/** The app that the run went to last. */
+function lastApp(steps: Array<{ line: string; held?: string }>) {
+    const opened = steps.flatMap(({ line, held }) => {
+        const step = held === undefined ? readStep(line) : undefined;
+        return step?.op === "open" ? [step.app] : [];
+    });
+    return opened.at(-1);
+}
 
 /** Spoken commands in the app the user looks at. The session of that app stays open between two commands. */
 export class LiveTalkHost implements TalkHost {
     readonly plansAhead: boolean;
     private aim: Promise<TalkTarget | null>;
     private known: Promise<AppSwitchTarget[]> = Promise.resolve([]);
+    /** Reading them takes seconds, so it starts before the first word. */
+    private readonly installed: Promise<InstalledApp[]>;
     private place?: Place;
     private running = 0;
 
@@ -64,6 +93,8 @@ export class LiveTalkHost implements TalkHost {
     ) {
         this.plansAhead = options.model.kind !== "apple";
         this.aim = Promise.resolve(options.app ? { app: options.app } : null);
+        this.installed = options.app ? Promise.resolve([]) : desktop.installed();
+        void this.installed.catch(() => {});
     }
 
     onStatus(status: TalkStatus) {
@@ -97,14 +128,19 @@ export class LiveTalkHost implements TalkHost {
     async drive(goal: string, earlier: string[], signal: AbortSignal, hooks: DriveHooks): Promise<TalkResult> {
         this.running++;
         try {
-            const apps = this.options.app ? [] : await this.known;
-            const step = readInstant(goal, { apps: apps.map(({ app }) => app) });
-            const next = step?.op === "open" ? apps.find(({ app }) => app === step.app) : undefined;
-            if (next) {
+            const onScreen = (await untilAborted(this.known, signal)).map(({ app }) => app);
+            const plain = readInstant(goal, { apps: onScreen });
+            // The list of all apps can still be on its way, and "scroll down" does not wait for it.
+            const isPlain = plain !== undefined && plain.op !== "menu";
+            const installed = isPlain ? [] : await untilAborted(this.installed, signal);
+            const others = installed.map(({ app }) => app).filter((app) => !onScreen.includes(app));
+            // "Open the calendar" can mean a tab of this window too. A model that sees both decides.
+            const sure = this.plansAhead ? others.filter(isDistinct) : others;
+            const step = isPlain ? plain : readInstant(goal, { apps: [...onScreen, ...sure] });
+            if (step?.op === "open") {
                 await untilAborted(Promise.resolve(hooks.cleared), signal);
-                hooks.onProgress?.({ kind: "step", step: `open ${next.app}` });
-                const { ok, error } = await this.desktop.activate(next.pid);
-                return { ok, error };
+                hooks.onProgress?.({ kind: "step", step: `open ${step.app}` });
+                return await this.bring(step.app);
             }
             const target = await this.aim;
             if (!target) {
@@ -112,9 +148,20 @@ export class LiveTalkHost implements TalkHost {
             }
             const { live, warm } = this.at(target);
             await untilAborted(warm, signal);
-            const { model, confirm, compose, apps: others } = this.options;
-            const queue = model.kind === "apple" ? {} : { confirm, compose, apps: others, earlier };
+            const { model, confirm, compose } = this.options;
+            // The words of the user are the permission: a run may go to the apps that this sentence names.
+            const named = appsNamedIn(goal, { open: onScreen, others }).filter((app) => app !== target.app);
+            const apps = [...new Set([...(this.options.apps ?? []), ...named])].slice(0, APP_LIMIT);
+            const isChoice = readInstant(goal, { apps })?.op === "open";
+            const queue =
+                model.kind === "apple"
+                    ? {}
+                    : { confirm, compose, apps, earlier, ...(isChoice ? { instant: false } : {}) };
             const result = await live.drive({ goal, model, ...queue }, signal, hooks);
+            const wentTo = result.pace === "queue" ? lastApp(result.steps) : undefined;
+            if (result.ok && wentTo && asksToGo(goal)) {
+                await this.bring(wentTo);
+            }
             return {
                 ok: result.ok,
                 ...("answer" in result && result.answer ? { answer: result.answer } : {}),
@@ -124,6 +171,16 @@ export class LiveTalkHost implements TalkHost {
         } finally {
             this.running--;
         }
+    }
+
+    /** A run works in the background. The user who says "open" wants to see the app. */
+    private async bring(name: string) {
+        const open = (await this.desktop.apps()).find(({ app }) => app === name);
+        if (open) {
+            return this.desktop.activate(open.pid);
+        }
+        const found = (await this.installed).find(({ app }) => app === name);
+        return found ? this.desktop.launch(found.path) : { ok: false, error: `${name} is not on this Mac.` };
     }
 
     close() {
@@ -138,7 +195,7 @@ export class LiveTalkHost implements TalkHost {
         this.close();
         const live = this.computer.live({
             app: target.pid === undefined ? target.app : String(target.pid),
-            window_id: target.windowId,
+            ...(target.windowId === undefined ? { front_window: true } : { window_id: target.windowId }),
             timeout_ms: this.options.timeoutMs,
         });
         const warm = live.observe().catch((error: unknown) => {

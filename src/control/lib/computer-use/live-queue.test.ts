@@ -265,10 +265,7 @@ function world(options: World) {
     const computer = new ComputerUse({
         native: {
             async run() {
-                const apps = [
-                    { id: "test.notes", displayName: "Notes", path: "/Notes.app", isRunning: true, pids: [8] },
-                ];
-                return { ok: true, apps, truncated: false, roots: [] };
+                return { ok: true, apps: [{ pid: 8, name: "Notes", bundleId: "test.notes" }] };
             },
         },
         liveFactory: (name) =>
@@ -1029,6 +1026,19 @@ test("a text goes to another app, and the planner reads only its length", async 
     expect(w.prompts[2]).toContain("This run may go only to Fixture, Notes.");
 });
 
+test("an answer that was written before the other app was seen does not count", async () => {
+    const w = world({
+        rows: ["Open"],
+        notes: [button("Shopping list")],
+        goal: "What is in Notes?",
+        script: ['open "Notes"\nanswer "Nothing"', 'click "Shopping list"\nanswer "A list"', 'answer "Shopping list"'],
+        drive: { apps: ["Notes"] },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, answer: "Shopping list", metrics: { requests: 3, actions: 0 } });
+    expect(w.prompts[1]).toContain("Shopping list");
+    expect(w.notes.sent).toEqual([]);
+});
+
 test("a secret is not copied, and another app needs a word of the caller", async () => {
     const w = world({ rows: [field("Heslo", "x")], script: ['copy "Heslo"', 'open "Notes"', 'paste in "Heslo"'] });
     expect((await w.run()).ok).toBe(false);
@@ -1163,6 +1173,21 @@ test("look costs no second reply while the model has the picture of this window,
         });
         expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { requests: 2 } });
         expect(w.pictures).toEqual([true, true]);
+    });
+});
+
+test("a look at another app gives its names first, and a picture only when the planner asks again", async () => {
+    await withPicture(async (screenshot) => {
+        const w = world({
+            rows: ["Open"],
+            notes: [button("Shopping list")],
+            script: ['open "Notes"\nlook', "look", "done"],
+            screenshot,
+            drive: { apps: ["Notes"], picture: "auto" },
+        });
+        expect(await w.run()).toMatchObject({ ok: true });
+        expect(w.prompts[1]).toContain("Shopping list");
+        expect(w.pictures).toEqual([false, false, true]);
     });
 });
 

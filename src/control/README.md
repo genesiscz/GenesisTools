@@ -80,8 +80,10 @@ and a Stop button. It is the same for `drive`, `talk`, the MCP tool and the REPL
 `talk` listens to the microphone and drives the app in front of you, in English and in Czech, until you press Ctrl+C.
 The words become text on this Mac. A plain command runs without a model, about 0.3 s after your last word for a scroll or
 another move of the view and 0.6 s for the rest. A longer sentence goes to `--model`, with the same flags as `drive`, and its plan is written
-while you finish the sentence. New words correct a run under way, and "stop" ends it. "Open Mail" goes to an app that
-runs. A command that only moves the view starts at the first short pause, so "scroll down, no, scroll up" scrolls down
+while you finish the sentence. New words correct a run under way, and "stop" ends it. "Open Mail" and
+"open Brave" bring an app to the front, or start it, and need no model. A sentence that names another app goes there:
+"show me the tabs in Brave". With `--share-window` the model then reads that window too, except those of
+[private apps](../computer-use/README.md#drive-a-window-from-a-goal). A command that only moves the view starts at the first short pause, so "scroll down, no, scroll up" scrolls down
 first. Flags of its own: `--app <name>` (stay in one app), `--language <codes>` (default `en-US,cs-CZ`),
 `--input mic|-|<file>` (16-bit mono, 16 kHz), `--capsule on|off` (the small voice window), `--no-warm` (a new
 conversation with the model for each plan), and `--json`. It needs macOS 26 or later.

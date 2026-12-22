@@ -5,7 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { openVoiceCapsule, type VoiceCapsuleHandle } from "@genesiscz/utils/macos/voice-capsule";
 import { type Command, Option } from "commander";
-import type { TalkStatus } from "../lib/computer-use/live-talk";
+import type { TalkResult, TalkStatus } from "../lib/computer-use/live-talk";
 import { modelFor, wholeNumber } from "./drive";
 
 interface TalkFlags {
@@ -23,25 +23,27 @@ interface TalkFlags {
     json?: boolean;
 }
 
-/** The words a person reads for one status. */
-function sentence(status: TalkStatus): string {
+function outcome({ ok, answer, error, needs }: TalkResult): string {
+    return ok ? (answer ?? "done") : needs ? `waits for a yes: ${needs}` : (error ?? "not done");
+}
+
+/** One line for each status, and nothing for the plan of a sentence that is not over. */
+function tell(status: TalkStatus) {
     switch (status.kind) {
         case "draft":
-            return `plans: ${status.goal}`;
+            return;
         case "start":
-            return status.goal;
+            return ui.info(`heard: ${status.goal}`);
         case "step":
-            return `  ${status.step}`;
+            return ui.dim(`  ${status.step}`);
         case "steer":
-            return `changes the plan: ${status.words}`;
+            return ui.info(`changes the plan: ${status.words}`);
         case "next":
-            return `next: ${status.goal}`;
+            return ui.info(`next: ${status.goal}`);
         case "stop":
-            return `stopped: ${status.goal}`;
-        case "end": {
-            const { ok, answer, error, needs } = status.result;
-            return ok ? (answer ?? "done") : needs ? `waits for a yes: ${needs}` : (error ?? "not done");
-        }
+            return ui.warn(`stopped: ${status.goal}`);
+        case "end":
+            return status.result.ok ? ui.ok(outcome(status.result)) : ui.err(outcome(status.result));
     }
 }
 
@@ -59,7 +61,7 @@ function show(status: TalkStatus, capsule: VoiceCapsuleHandle | null) {
         capsule?.send(
             ok
                 ? { kind: "state", state: "idle" }
-                : { kind: "decision", status: "hold", label: needs ?? sentence(status) }
+                : { kind: "decision", status: "hold", label: needs ?? outcome(status.result) }
         );
     }
 }
@@ -112,7 +114,7 @@ async function talk(flags: TalkFlags) {
                     if (flags.json) {
                         out.print(`${SafeJSON.stringify({ ms: Math.round(performance.now()), ...status })}\n`);
                     } else {
-                        ui.info(sentence(status));
+                        tell(status);
                     }
                     show(status, capsule);
                 },
@@ -158,18 +160,21 @@ export function registerTalkCommand(program: Command): void {
     program
         .command("talk")
         .description(
-            "Speak to the app in front of you. Your words become text on this Mac. A plain command (scroll down, next tab, click Save, in English or Czech) runs without a model, a longer one runs like `drive`, and new words correct a run under way. Say stop to end it."
+            "Speak to the app in front of you, or name another one (open Brave, show me the tabs in Brave). Your words become text on this Mac. A plain command (scroll down, next tab, click Save, in English or Czech) runs without a model, a longer one runs like `drive`, and new words correct a run under way. Say stop to end it."
         )
         .option("--app <name>", "work only in this app (default: the one in front when you begin to speak)")
         .option("--language <codes>", "what you speak, one to three", "en-US,cs-CZ")
         .option("--input <source>", "mic, - for sound on stdin, or a file (16-bit mono, 16 kHz)", "mic")
         .option("--model <id>", "apple (on this Mac), or provider/model, such as openai-sub/gpt-6-luna", "apple")
-        .option("--share-window", "allow a model outside this Mac to read the window you speak to")
+        .option(
+            "--share-window",
+            "allow a model outside this Mac to read the window you speak to, and the apps you name"
+        )
         .option(
             "--no-warm",
             "start a new conversation with the model for each plan (ChatGPT subscriptions keep one open)"
         )
-        .option("--apps <names>", "other apps a run may go to, separated by commas", (value) =>
+        .option("--apps <names>", "other apps every run may go to, also when you do not name them", (value) =>
             value
                 .split(",")
                 .map((app) => app.trim())

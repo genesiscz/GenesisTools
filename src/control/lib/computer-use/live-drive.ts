@@ -341,7 +341,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                     still = { hash: frame.pngHash, until: performance.now() + budget.remaining(), after: "action" };
                     continue;
                 }
-                throw new Error("The vision model abstained");
+                throw new Error("The model found no step in this window that fits the goal.");
             }
             if (decision.op === "done" || decision.op === "answer") {
                 if (await proven()) {

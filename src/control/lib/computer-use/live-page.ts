@@ -398,7 +398,9 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
             ? `THE USER ASKED BEFORE, AND IT IS OVER: ${earlier.map((text) => SafeJSON.stringify(text)).join(", ")}`
             : undefined,
         `GOAL: ${goal}`,
-        question ? "This is a question. The only steps you may write are answer and show." : undefined,
+        question
+            ? "This is a question. The only steps you may write are answer and show, and open or window to get there first."
+            : undefined,
         `APP: ${shorten(state.appName ?? state.app)}${state.window.title ? `, window ${SafeJSON.stringify(shorten(state.window.title, 160))}` : ""}${state.document ? `, page ${SafeJSON.stringify(shorten(state.document.title, 160))}` : ""}`,
         others.length
             ? `OTHER WINDOWS: ${others

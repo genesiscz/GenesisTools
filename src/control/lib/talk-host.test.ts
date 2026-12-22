@@ -11,9 +11,14 @@ interface Opened {
     closed: boolean;
 }
 
-function setup(options: Partial<TalkOptions> = {}, front: Awaited<ReturnType<Desktop["front"]>> = notes) {
+function setup(
+    options: Partial<TalkOptions> = {},
+    front: Awaited<ReturnType<Desktop["front"]>> = notes,
+    result?: { ok: boolean; pace: "queue"; answer?: string; steps: Array<{ line: string; held?: string }> }
+) {
     const opened: Opened[] = [];
     const activated: number[] = [];
+    const launched: string[] = [];
     const desk = { front };
     const live = (input: { app?: string; window_id?: number }) => {
         const session: Opened = { app: input.app, window: input.window_id, looks: 0, goals: [], closed: false };
@@ -27,7 +32,7 @@ function setup(options: Partial<TalkOptions> = {}, front: Awaited<ReturnType<Des
             },
             async drive(goal: unknown) {
                 session.goals.push(goal);
-                return { ok: false, error: "The step waits", needs: "Send" };
+                return result ?? { ok: false, error: "The step waits", needs: "Send" };
             },
             steer() {
                 throw new Error("Only a list of steps takes new words");
@@ -51,15 +56,22 @@ function setup(options: Partial<TalkOptions> = {}, front: Awaited<ReturnType<Des
             apps: async () => [
                 { app: "Notes", pid: 7 },
                 { app: "Mail", pid: 9 },
+                { app: "Brave Browser", pid: 11 },
             ],
+            installed: async () =>
+                ["Mail", "Calculator", "Calendar"].map((app) => ({ app, path: `/Applications/${app}.app` })),
             async activate(pid) {
                 activated.push(pid);
+                return { ok: true };
+            },
+            async launch(path) {
+                launched.push(path);
                 return { ok: true };
             },
         }
     );
     const say = (goal: string) => host.drive(goal, [], new AbortController().signal, {});
-    return { host, opened, activated, desk, say };
+    return { host, opened, activated, launched, desk, say };
 }
 
 const notes = { app: "Notes", pid: 7, windowId: 70 };
@@ -104,6 +116,44 @@ describe("LiveTalkHost", () => {
         expect(await say("open Mail")).toEqual({ ok: true, error: undefined });
         expect(activated).toEqual([9]);
         expect(opened.flatMap(({ goals }) => goals)).toEqual([]);
+    });
+
+    test("an app opens by the name people say, also when it does not run", async () => {
+        const { host, opened, activated, launched, say } = setup({ model: planner });
+        host.wake();
+        expect((await say("Open Brave.")).ok).toBe(true);
+        expect((await say("open calculator")).ok).toBe(true);
+        expect(activated).toEqual([11]);
+        expect(launched).toEqual(["/Applications/Calculator.app"]);
+        expect(opened.flatMap(({ goals }) => goals)).toEqual([]);
+    });
+
+    test("a name that can also be a tab of this window goes to the model, which may open the app", async () => {
+        const list = setup({ model: planner });
+        list.host.wake();
+        await list.say("open the calendar");
+        expect(list.opened[0].goals).toMatchObject([{ apps: ["Calendar"], instant: false }]);
+        // Without a model that writes a list, nobody can choose.
+        const plain = setup();
+        plain.host.wake();
+        await plain.say("open the calendar");
+        expect(plain.launched).toEqual(["/Applications/Calendar.app"]);
+    });
+
+    test("a run may go to the apps that the sentence names, and the one the user asked to see comes to the front", async () => {
+        const steps = [{ line: 'open "Mail"', held: "no window" }, { line: 'open "Brave Browser"' }];
+        const { host, opened, activated, say } = setup({ model: planner, apps: ["Notes"] }, notes, {
+            ok: true,
+            pace: "queue",
+            steps,
+        });
+        host.wake();
+        await say("Open Google, I'm brave.");
+        expect(opened[0].goals).toMatchObject([{ apps: ["Notes", "Brave Browser"] }]);
+        expect(activated).toEqual([11]);
+        await say("Copy this to Mail");
+        expect(opened[0].goals[1]).toMatchObject({ apps: ["Notes", "Mail"] });
+        expect(activated).toEqual([11]);
     });
 
     test("--app keeps every command in that app", async () => {
