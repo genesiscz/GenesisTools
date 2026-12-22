@@ -24,6 +24,8 @@ interface Item {
     line: number;
     from: number;
     to: number;
+    /** The side the clip was cut from: `room`, `call`, or `unknown` for both. The export carries it to the ledger. */
+    side: string;
     clipFrom: number;
     lead: number;
     audio: string;
@@ -200,7 +202,9 @@ export default function RoomTruth() {
     const rows = data.meetings.flatMap((meeting) =>
         meeting.items.flatMap((item) => {
             const answer = answers[keyOf(meeting.meeting, item.line)];
-            return answer ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, answer }] : [];
+            return answer
+                ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, side: item.side, answer }]
+                : [];
         })
     );
     const different = data.meetings.reduce(

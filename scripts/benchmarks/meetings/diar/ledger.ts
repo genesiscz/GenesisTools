@@ -11,7 +11,8 @@
  *   lists them, because the files and their record ids hold names and live outside the repository:
  *   `{ "sources": [{ "meeting": <record id>, "answers": <file>, "slots": <page data file> } |
  *   { "meeting": <record id>, "key": <answer key with startSec, endSec, speaker, scope> }] }`.
- * - `page`: the exports of the room-truth page (`{ check: "room-truth-v1", answers: [...] }`). Every `*.json` in
+ * - `page`: the exports of the room-truth page (`{ check: "room-truth-v1", answers: [...] }`). An answer holds the side
+ *   its clip came from; the exports before 2026-12-22 do not, so their rows are `unknown`. Every `*.json` in
  *   `--pages` (default BENCH/truth/pages) is read on each build, so a saved export stays in the ledger for good;
  *   `--answers` adds a file from another place.
  *
@@ -337,16 +338,16 @@ function listeningRows(options: {
     return rows;
 }
 
-function pageRows(options: {
+export function pageRows(options: {
     file: string;
-    opened: Map<string, Opened>;
+    opened: ReadonlyMap<string, Pick<Opened, "lines">>;
     canonical: (name: string) => string;
     unmatched: string[];
 }): LineTruth[] {
     const { file, opened, canonical, unmatched } = options;
     const exported = readJson<{
         check: string;
-        answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string }>;
+        answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string; side?: string }>;
     }>(file);
     if (exported.check !== "room-truth-v1") {
         throw new Error(`${file} is not a room-truth-v1 export (check ${exported.check})`);
@@ -374,7 +375,7 @@ function pageRows(options: {
                 source: "page",
                 origin: file,
                 decidedAt,
-                side: "room",
+                side: answer.side === "room" || answer.side === "call" ? answer.side : "unknown",
             });
         }
     }

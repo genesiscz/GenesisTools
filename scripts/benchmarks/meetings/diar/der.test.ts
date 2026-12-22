@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { collectTruth } from "../truth";
 import { maxAssignment, scoreDer } from "./der";
-import { assembleLedger, conflictTruth, truthOf, truthPart } from "./ledger";
+import { assembleLedger, conflictTruth, pageRows, truthOf, truthPart } from "./ledger";
 import { lineOfClip, saidWithin, scoreLines } from "./lines";
 import {
     alignToSource,
@@ -16,6 +19,7 @@ import {
     type LineResult,
     personConfirmed,
     rulesKey,
+    unguarded,
 } from "./rehearsal";
 import { bareSource, settleReplayCopy } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
@@ -298,6 +302,26 @@ describe("truth by origin", () => {
         ]);
     });
 
+    it("takes the side of a page answer from its export, and never guesses it", () => {
+        const file = join(mkdtempSync(join(tmpdir(), "page-rows-")), "answers.json");
+        const answers = ["room", "call", undefined, "elsewhere"].map((side, line) => ({
+            meeting: "m",
+            line,
+            from: line * 10,
+            to: line * 10 + 5,
+            answer: "Alice Example",
+            ...(side ? { side } : {}),
+        }));
+        writeFileSync(file, SafeJSON.stringify({ check: "room-truth-v1", answers }));
+        const lines = new TranscriptLines(
+            answers.map(({ from }) => ({ speaker: "Speaker 1", text: "words", startSec: from }))
+        );
+        const unmatched: string[] = [];
+        const rows = pageRows({ file, opened: new Map([["m", { lines }]]), canonical: (name) => name, unmatched });
+        expect(unmatched).toEqual([]);
+        expect(rows.map((one) => one.side)).toEqual(["room", "call", "unknown", "unknown"]);
+    });
+
     it("keeps how many lines the answer named, also those a later answer named again", () => {
         const entries = [0, 10, 20].map((startSec) => ({ speaker: "Speaker 1", text: "words", startSec }));
         const item = (id: string, fromSec: number, speaker: string, token: string) =>
@@ -417,12 +441,18 @@ describe("the copy of a replay", () => {
 
 describe("rehearsal rules", () => {
     it("refuses a change on ear truth alone: a new wrong name, or a right name that is gone", () => {
-        const before = { right: 80, wrong: 2, guessRight: 22, guessWrong: 6 };
+        const before = { lines: 120, right: 80, wrong: 2, guessRight: 22, guessWrong: 6 };
         expect(earGate({ before, after: { ...before, guessRight: 40 } })).toEqual([]);
         expect(earGate({ before, after: { ...before, right: 82, guessRight: 20 } })).toEqual([]);
         expect(earGate({ before, after: { ...before, wrong: 3, guessWrong: 5 } })).toHaveLength(1);
         expect(earGate({ before, after: { ...before, guessWrong: 7 } })).toHaveLength(1);
         expect(earGate({ before, after: { ...before, guessRight: 21 } })).toHaveLength(1);
+    });
+
+    it("refuses a label that compared nothing, and names the meetings without an ear line", () => {
+        const none = { lines: 0, right: 0, wrong: 0, guessRight: 0, guessWrong: 0 };
+        expect(earGate({ before: none, after: none })).toEqual(["no line of ear truth, so nothing was compared"]);
+        expect(unguarded({ a: { lines: 3 }, b: none })).toEqual(["b"]);
     });
 
     it("refuses to compare a replay that heard no recording, failed, or has no twin", () => {
