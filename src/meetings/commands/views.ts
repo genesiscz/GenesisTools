@@ -9,6 +9,7 @@ import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
 import { localTime } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
 import pc from "picocolors";
+import { withJob } from "../lib/engine-jobs/gate";
 import { exportMeeting } from "../lib/export";
 import type { MeetingBadges } from "../lib/overview";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
@@ -40,7 +41,7 @@ async function overview(opts: { days?: string; json?: boolean }): Promise<void> 
         const view = await overviewRead({ days, now: new Date() });
 
         if (opts.json) {
-            out.result(windowJson(view));
+            out.result(windowJson(withJob(view)));
             return;
         }
 
@@ -101,7 +102,7 @@ async function exportCommand(
         });
 
         if (opts.json) {
-            out.result(SafeJSON.stringify(result, null, 2));
+            out.result(SafeJSON.stringify(withJob(result), null, 2));
             return;
         }
 

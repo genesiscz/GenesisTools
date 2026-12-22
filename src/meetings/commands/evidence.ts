@@ -8,7 +8,9 @@ import { out } from "@genesiscz/utils/logger";
 import type { MeetingLevelRow } from "@genesiscz/utils/meetings/levels";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { microphoneCandidates } from "@genesiscz/utils/meetings/room-people";
+import type { SegmentClockShift } from "@genesiscz/utils/meetings/segment-clock";
 import { createBoxTable } from "@genesiscz/utils/table";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { labelIdentityTable, lineEvidence, SELF } from "@genesiscz/utils/transcribe/evidence";
 import { parseClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
@@ -43,6 +45,12 @@ const SURE_MIC = 0.9;
 /** With the energy: the user is spread when this share of their label's words, and this many at least, sit elsewhere. */
 const SPREAD_SHARE = 0.25;
 const SPREAD_MIN_WORDS = 30;
+
+function segmentShiftLine({ channel, shiftSec, fromSec, toSec, segments }: SegmentClockShift): string {
+    const whose = channel === "both" ? "" : channel === "mic" ? "microphone " : "call ";
+    const way = shiftSec > 0 ? "early" : "late";
+    return `the recorder's ${whose}segments ran ${Math.abs(shiftSec)} s ${way} from ${formatClock(fromSec)} to ${formatClock(toSec)}: ${segments} segments were moved back to the clock of the sound`;
+}
 
 async function evidence(
     ref: string,
@@ -265,6 +273,7 @@ async function evidence(
                         },
                         volume: sharedNames.size > 1 ? { ...volume, spread: false, sharedMic: true } : volume,
                         channels: energy.calibration ?? null,
+                        ...(found.segmentShifts ? { segmentShifts: found.segmentShifts } : {}),
                         files: found.files,
                         devices: found.devices,
                         lines: lines.map((line) => {
@@ -319,6 +328,10 @@ async function evidence(
         ui.dim(
             `${lines.length} lines · ${found.segments.length} channel segments · ${found.speaking.length} speaking readings · ${lines.filter((line) => line.speakingUnknown).length} lines with unknown indicator · ${lines.filter((line) => line.tie).length} ties (two voices equal) · "?" = no channel segment overlaps the line`
         );
+
+        for (const shift of found.segmentShifts ?? []) {
+            ui.warn(segmentShiftLine(shift));
+        }
 
         const channels = energy.calibration;
 

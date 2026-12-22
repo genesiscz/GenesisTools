@@ -15,9 +15,10 @@ import { contextFileRevision } from "../lib/context-file";
 import type { UnsetSpeakerFields } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
 import { duplicateMeeting } from "../lib/duplicate";
+import { withJob } from "../lib/engine-jobs/gate";
 import { joinMeetings, repairJoin } from "../lib/join-recordings";
 import { linkSource } from "../lib/link";
-import { askProjectAtEnd } from "../lib/meeting-end";
+import { meetingEnded } from "../lib/meeting-end";
 import { setMeetingFields } from "../lib/meeting-fields";
 import { mergeMeetings } from "../lib/merge";
 import { OpenedMeeting } from "../lib/opened-meeting";
@@ -81,7 +82,7 @@ async function create(
             hintIfSeatsUnset(await collectAndReport(store, record));
 
             if (record.end || !sourceAudioSummary(record)) {
-                await askProjectAtEnd(store, record.id);
+                await meetingEnded(store, record.id);
             }
 
             voiceReadiness(store.read(record.id) ?? record, { seatsHint: false }).hints.forEach(ui.info);
@@ -242,11 +243,13 @@ async function show(ref: string, opts: { json?: boolean }): Promise<void> {
         const pauses = screenPauses(record.recording, Date.now());
         if (opts.json) {
             out.result(
-                windowJson({
-                    ...record,
-                    voice: voiceReadiness(record),
-                    ...(pauses.length ? { screenPauses: pauses } : {}),
-                })
+                windowJson(
+                    withJob({
+                        ...record,
+                        voice: voiceReadiness(record),
+                        ...(pauses.length ? { screenPauses: pauses } : {}),
+                    })
+                )
             );
             return;
         }
@@ -361,7 +364,7 @@ async function link(ref: string, sourceRef: string, opts: { project?: string }):
         await collectAndReport(store, record);
 
         if (record.end || !sourceAudioSummary(record)) {
-            await askProjectAtEnd(store, record.id);
+            await meetingEnded(store, record.id);
         }
     } catch (err) {
         fail(err);

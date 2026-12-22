@@ -10,6 +10,10 @@ import * as appModule from "@app/macos/lib/permissions/app";
 import { registerEvidenceCommand } from "@app/meetings/commands/evidence";
 import * as channelOperation from "@app/meetings/lib/channel-operation";
 import { DecisionJournal } from "@app/meetings/lib/decision-journal";
+import type { MeetingModeReport, ProjectModeReport } from "@app/meetings/lib/engine/modes/resolve";
+import { EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
+import type { ModelSettingsReport } from "@app/meetings/lib/models/report-schema";
+import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { PLAYERS } from "@app/meetings/lib/players";
 import * as rawEvidenceModule from "@app/meetings/lib/raw-evidence";
@@ -80,6 +84,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
+import { MEETINGS_MODES } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -285,6 +290,7 @@ interface MeetingHandle {
     setSettings(patch: unknown): Promise<SettingsAnswer>;
     mark(label: string): Promise<RecordingMarker>;
     voiceEnroll(input: unknown): Promise<unknown>;
+    mode(input?: unknown): Promise<MeetingModeReport>;
 }
 
 type VoiceMethods = typeof voiceLibraryMethods;
@@ -296,6 +302,12 @@ type VoiceDoors = {
 
 /** The meetings toolset's global, as the meetings tests call it. */
 interface MeetingsHandle {
+    models: {
+        settings(input?: unknown): Promise<ModelSettingsReport>;
+        set(input: unknown): Promise<ModelSettingsReport>;
+        calls(input: unknown): Promise<unknown>;
+        call(input: unknown): Promise<unknown>;
+    };
     finish(input: { ref: string; intent: string; signal?: AbortSignal }): Promise<MeetingsResult<"meeting.finish">>;
     dictionary: { test(input: unknown): Promise<unknown> };
     confirmRelayed(input: unknown): Promise<unknown>;
@@ -305,6 +317,10 @@ interface MeetingsHandle {
     backfillVoices(input: unknown): Promise<unknown>;
     voiceJobs(): Promise<unknown>;
     cancelVoiceJob(id: string): Promise<unknown>;
+    jobs: Record<
+        "list" | "show" | "log" | "start" | "cancel" | "settings" | "set",
+        (input?: unknown) => Promise<unknown>
+    >;
     seats(input: unknown): Promise<unknown>;
     thresholds(input?: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
@@ -331,6 +347,7 @@ interface MeetingsHandle {
         pair(input: unknown): Promise<unknown>;
         unpair(input: unknown): Promise<unknown>;
         people(input?: unknown): Promise<Array<{ project: string; name: string }>>;
+        mode(input: unknown): Promise<ProjectModeReport>;
     };
 }
 
@@ -461,6 +478,7 @@ describe("toolset method names", () => {
     test("polish.build, polish.check and polish.init name their CLI twins", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");
+        expect(describeMethod([api], "meetings.search")).toContain("meetings search");
         expect(describeMethod([api], "meetings.polish.check")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.polish.check")).toContain("--check");
         expect(describeMethod([api], "meetings.polish.init")).toContain("meetings polish init");
@@ -477,6 +495,12 @@ describe("toolset method names", () => {
         expect(describeMethod([api], "meetings.captureCost")).toContain("meetings record cost");
         expect(api.methods.find((method) => method.name === "captureBlockers")?.effect).toBe("read");
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
+    });
+
+    test("lines says where an agent reads why a voice has its name", () => {
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.Meeting.lines")).toContain("what the sound and the words say");
+        expect(describeMethod([api], "meetings.Meeting.lines")).toContain("evidence --raw");
     });
 
     test("frames.compress names its CLI twin and is destructive", () => {
@@ -829,6 +853,36 @@ describe("toolset method names", () => {
             ["cancelVoiceJob", "jobs cancel"],
         ]) {
             expect(describeMethod([new MeetingsToolset().api], `meetings.${name}`)).toContain(`meetings voices ${cli}`);
+        }
+    });
+
+    test("the engine's jobs are read, logged and cancelled by id, as the CLI does", async () => {
+        const meetings = await loadMeetings();
+        const queue = new EngineJobStore();
+        const { job } = await queue.request({ meeting: "m-jobs", trigger: "recording-end" });
+        expect(await meetings.jobs.list({ active: true })).toMatchObject([{ id: job.id, state: "waiting" }]);
+        expect(await meetings.jobs.show(job.id)).toMatchObject({ meeting: "m-jobs" });
+        expect(await meetings.jobs.log(job.id)).toMatchObject([{ n: 1 }]);
+        expect(await meetings.jobs.cancel(job.id)).toMatchObject({
+            state: "cancelled",
+            error: "Cancelled by an agent.",
+        });
+        expect(await meetings.jobs.cancel("missing")).toBeNull();
+        await expect(meetings.jobs.start({ meeting: "no-such-meeting" })).rejects.toThrow("no-such-meeting");
+
+        await meetings.jobs.set({ key: "engine.onBattery", value: "run" });
+        expect(await meetings.jobs.settings()).toMatchObject({
+            settings: [
+                { value: "guess", from: "default" },
+                { value: "run", from: "global" },
+            ],
+        });
+        await meetings.jobs.set({ key: "engine.onBattery", clear: true });
+
+        for (const name of ["list", "show", "log", "start", "cancel", "settings", "set"]) {
+            expect(describeMethod([new MeetingsToolset().api], `meetings.jobs.${name}`)).toContain(
+                `meetings jobs ${name}`
+            );
         }
     });
 
@@ -3170,7 +3224,12 @@ describe("live recording settings from the movies and meetings toolsets", () => 
             { command: "new", change: "test" }
         );
         const runner = await import("@app/meetings/lib/suggest-run");
-        const run = spyOn(runner, "runSuggest").mockResolvedValue({ fresh: [], retired: ["i7"], warnings: [] });
+        const run = spyOn(runner, "runSuggest").mockResolvedValue({
+            fresh: [],
+            retired: ["i7"],
+            warnings: [],
+            mode: { command: "suggest", mode: "legacy", from: "default" },
+        });
 
         try {
             const { meetings } = (await new MeetingsToolset().load(ctx)) as {
@@ -3286,12 +3345,16 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const { meetings } = (await new MeetingsToolset().load(ctx)) as {
             meetings: {
                 open(ref: string): {
-                    speakers: { rename(label: string, name: string): Promise<{ token: string | null }> };
+                    speakers: {
+                        rename(label: string, name: string): Promise<{ token: string | null }>;
+                        assign(person: string, lines: string[]): Promise<unknown>;
+                    };
                     items: { reopen(input: unknown): Promise<{ reopened: string[]; skipped: unknown[] }> };
                 };
             };
         };
         const meeting = meetings.open(record.id);
+        await expect(meeting.speakers.assign("Alex Example", ["soon"])).rejects.toThrow("start time");
         const renamed = await meeting.speakers.rename("Speaker 2", "Alex Example");
 
         const journal = new DecisionJournal({ store });
@@ -3334,6 +3397,90 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         );
         expect(await meetings.projects.labels({ project: "r2-mc10-new", add: ["Kickoff"] })).toEqual(["Kickoff"]);
         expect(await meetings.projects.labels({ project: "r2-mc10-new" })).toEqual(["Kickoff"]);
+    });
+
+    test("meetings: projects.mode and a meeting's mode save the mode every step resolves, and name their CLI twins", async () => {
+        const meetings = await loadMeetings();
+        await expect(meetings.projects.mode({ project: "repl-mode-nosuch" })).rejects.toThrow(
+            "No project repl-mode-nosuch. The known ones:"
+        );
+        await meetings.projects.labels({ project: "repl-mode", add: ["Kickoff"] });
+        const read = await meetings.projects.mode({ project: "repl-mode" });
+        expect(read).toMatchObject({
+            project: "repl-mode",
+            commands: { suggest: "legacy", finish: "automatic" },
+            defaults: { suggest: "legacy", finish: "automatic" },
+        });
+        expect(read.mode).toBeUndefined();
+        // The same choices the window's picker lists: every saved name with its title and sentence.
+        expect(read.choices.map((choice) => choice.id)).toEqual([...MEETINGS_MODES]);
+        expect(await meetings.projects.mode({ project: "repl-mode", mode: "automatic" })).toMatchObject({
+            mode: "automatic",
+        });
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Modes", start: "2026-11-02T15:00:00.000Z", createdBy: "new", project: "repl-mode" },
+            { command: "new", change: "test" }
+        );
+        const meeting = meetings.open(record.id);
+        expect((await meeting.mode()).commands).toMatchObject({
+            suggest: { mode: "automatic", from: "project" },
+            finish: { mode: "automatic", from: "project" },
+        });
+        expect((await meeting.mode({ mode: "three-pass" })).commands.suggest).toMatchObject({
+            mode: "three-pass",
+            from: "meeting",
+        });
+        expect(store.read(record.id)?.history.at(-1)).toMatchObject({ command: "mode", change: "mode three-pass" });
+        expect((await meeting.mode({ clear: true })).saved).toEqual({ project: "automatic" });
+        const cleared = await meetings.projects.mode({ project: "repl-mode", clear: true });
+        expect(cleared).toMatchObject({ project: "repl-mode", commands: { suggest: "legacy", finish: "automatic" } });
+        expect(cleared.mode).toBeUndefined();
+
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.projects.mode")).toContain("meetings projects mode");
+        expect(describeMethod([api], "meetings.Meeting.mode")).toContain("meetings mode");
+    });
+
+    test("meetings: models.settings, set, calls and call run the CLI's own core and name their twins", async () => {
+        const meetings = await loadMeetings();
+        const settingOf = (report: { settings: { key: string; value?: string; from: string }[] }, key: string) => {
+            const row = report.settings.find((one) => one.key === key);
+            return row && { value: row.value, from: row.from };
+        };
+        const start = await meetings.models.settings();
+        expect(start.settings.map((row) => row.key)).toEqual([...MODEL_SETTING_KEYS]);
+        expect(settingOf(start, "models.access")).toEqual({ value: "subscriptions", from: "default" });
+
+        await expect(meetings.models.set({ key: "models.access", value: "everything" })).rejects.toThrow("everything");
+        await meetings.projects.labels({ project: "repl-models", add: ["Kickoff"] });
+        await meetings.models.set({ key: "models.log", value: "off", project: "repl-models" });
+        await meetings.models.set({ key: "words.cutLines", value: "off", project: "repl-models" });
+        const store = new MeetingStore();
+        const record = await store.create(
+            { title: "Models", start: "2026-11-02T15:00:00.000Z", createdBy: "new", project: "repl-models" },
+            { command: "new", change: "test" }
+        );
+        expect(settingOf(await meetings.models.settings({ meeting: record.id }), "models.log")).toEqual({
+            value: "off",
+            from: "project",
+        });
+        expect(settingOf(await meetings.models.settings(), "models.log")?.from).toBe("default");
+        const cutLines = settingOf(await meetings.models.settings({ project: "repl-models" }), "words.cutLines");
+        expect(cutLines).toEqual({ value: "off", from: "project" });
+
+        expect(await meetings.models.calls({ meeting: record.id })).toEqual({
+            meeting: record.id,
+            calls: [],
+            unreadable: [],
+        });
+        await expect(meetings.models.call({ meeting: record.id, id: "last" })).rejects.toThrow();
+
+        const api = new MeetingsToolset().api;
+        expect(describeMethod([api], "meetings.models.settings")).toContain("meetings models show");
+        expect(describeMethod([api], "meetings.models.set")).toContain("meetings models set");
+        expect(describeMethod([api], "meetings.models.calls")).toContain("meetings models calls");
+        expect(describeMethod([api], "meetings.models.call")).toContain("meetings models call");
     });
 
     // R2-MC11: kind was any string, so a misspelt kind answered no rows, which reads as "the meeting has none".

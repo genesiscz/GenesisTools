@@ -19,17 +19,98 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 
+## Find what was said
+
+`tools meetings search <words...>` (REPL: `meetings.search(["release", "friday"])`) finds the lines of every meeting that
+hold all the words, without case or accents, with names and terms corrected. Narrow it with `--project`, `--person`,
+`--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
+`tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
+
 ## Explicit local finish
 
-When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --intent <id> --json`
-or `await meetings.finish({ ref, intent })`. Generate one intent per logical request and repeat the same inputs after a lost
-response. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
+When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --json`
+or `await meetings.finish({ ref, intent })`. The command makes an intent when you give none, prints it, and returns it in
+the receipt; the REPL call takes yours. Repeat a lost call with the same inputs and `--intent <id>`. Read `status`, `reasons` and `committed` from the receipt. Open the document at `document.path` when provided.
 If the receipt is partial, report its reasons and leave the unsupported claims open. On conflict, report the cause and preserve
 the previous output, including any hand edits.
 
 For `--mode three-pass`, a `review` receipt provides a blind packet. Collect observations against its timed targets. Send
 `{ packetId, sourceRevision, observations }` with `--mode three-pass --review <file>` or the REPL `review` argument, using a
 fresh intent for the submission. Request a fresh packet if its source changed.
+
+## The engine's own guesses after a recording
+
+After each recording the engine runs `suggest` by itself and leaves suggested items; it applies none. Before you work on a
+recent meeting, check whether that run is over: `tools meetings jobs --meeting <meeting>` or
+`await meetings.jobs.list({ meeting })`. A job row says its `state`, why it waits (`waitsFor.text`), its step
+(`progress`) and what it left (`result`, with `notes` on what the meeting lacked).
+
+| CLI | REPL |
+|---|---|
+| `jobs follow <job>` (live, exit 0 done, 1 failed or cancelled) | `meetings.jobs.log(id, after)` and `meetings.jobs.show(id)` |
+| `jobs start <meeting>` | `meetings.jobs.start({ meeting })` |
+| `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
+| `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
+| `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
+
+While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
+command. Never cancel a job the user did not ask you to cancel. A read (`show`, `items`, `transcript`, `export`) works, but
+its answer lacks the new guesses; the line on stderr and `job` in `--json` say so. Change the two settings only when the
+user asks for it.
+
+## Engine mode per project and meeting
+
+Every step that plans a meeting (`suggest`, `finish`, the voice refresh, enrolment) runs one engine mode, decided the
+same way: the call's `--mode`, else the mode saved on the meeting, else its project's, else the command's default
+(`suggest` legacy, `finish` automatic). Set it once with the project, before working on its meetings:
+`tools meetings projects mode <project> automatic` or `await meetings.projects.mode({ project, mode: "automatic" })`.
+A meeting's own mode wins: `tools meetings mode <meeting> three-pass` or `await meetings.open(id).mode({ mode })`.
+Without a mode both read what is saved and what each command runs; `--clear` (`clear: true`) removes it. Both answers
+(and `--json`) also list every mode as `choices` (`id`, `title`, a one-sentence `description`) and each command's
+`defaults`; read the descriptions there instead of guessing what a mode does. The Meetings window has the same pickers:
+"Engine mode" on a project's summary and "Mode for this meeting" in the Context tab. `suggest` and
+`finish` print the mode they ran and where it came from. `finish` refuses a saved `legacy` or `guarded` mode with the
+command that changes it, because those modes publish only through `meetings polish build`.
+
+## Asking a language model
+
+The engine may ask a model who each voice is, from the words alone, through one door with saved settings:
+`tools meetings models show [meeting] [--project <name>] --json` or `await meetings.models.settings({ meeting })`. Each
+row has its value, the level it came from (`project`, `global`, `default`) and `choices` with a sentence each. Change one
+with `tools meetings models set <key> <value> [--project <name>]` (`--clear` removes it) or `await meetings.models.set(…)`.
+
+- The default is subscription accounts only. 🛑 Never set `models.access` to `all` unless the user asks for it: an API
+  account costs money for each call. When a call is refused, tell the user the reason; do not change the setting.
+- `models.runs server` is refused with `no-server`, because no server can be connected yet.
+- `tools meetings models calls <meeting>` lists what was asked, with the model, the tokens and the outcome, and
+  `tools meetings models call <meeting> <id>` prints one whole question and answer (REPL: `meetings.models.calls` and
+  `.call`). Read these first when a name from the words looks wrong. They hold the transcript: do not paste them into a
+  shared place.
+
+## Why a voice has its name
+
+In `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses: the sound
+(its prints, or who the call showed speaking) and the words (who is called by name and answers, the verbs a person uses
+about themselves, how the person talks in confirmed lines of other meetings). Nothing here applies a name.
+
+- `tools meetings evidence <meeting> --raw` lists them as `voices`, and `await meetings.open(id).lines({ withSuggested:
+  true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
+  what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
+- `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
+  answer names every line that holds this voice alone; a line it shares with others follows as a guess at the next
+  `suggest`. A voice with too little speech asks nothing. Read the quoted lines before you answer
+  such a question yourself, and never answer it from the percentage.
+- A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
+  while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
+  the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
+  <meeting> --item Q3`, or the window. `rows` and `await meetings.open(id).items.rows()` list it like any question.
+- `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
+- `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
+  asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
+- A line that a room person and a call person share comes as two guesses (`voices`, `segments` and
+  `evidence.voiceTurns.placement: "channels"` on its range), cut at the word where the recorder's own segments change
+  channel. Reject the range when the cut is wrong: the line is not cut again. `tools meetings models set cutLines off`,
+  or `await meetings.models.set({ key: "words.cutLines", value: "off" })`, turns the cuts off.
 
 ## Two modes
 
@@ -50,6 +131,9 @@ A missing meeting names only the store that was searched. To find which store ho
 `tools meetings locate <id>` (REPL: `meetings.locate(id)`); it names the `GENESIS_TOOLS_HOME` to use. When its scan of the
 scratch folders stops at its folder bound, it says so (REPL: `{ stopped: { folders, roots } }`) instead of "No store holds":
 search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate <id>`.
+
+To name one line, run `tools meetings people assign <meeting> <person> --line <time>` (REPL:
+`meeting.speakers.assign("<person>", ["12:34"])`). `tools meetings finish` prints this command when lines have no name.
 
 ## Procedure (three-pass)
 
@@ -88,6 +172,8 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
    later file changes, deletion and duplication retain it. Check `evidence <meeting> --raw` for the expected
    `terms.documents.readAloud` and `terms.documents.identifiers`. Without either flag, the ordinary file-reference
    fallback still applies. Check the project dictionary with `tools meetings dictionary show --project <p>`.
+  A term item with the rule `fixed-before` is a spelling fixed "everywhere" in an earlier meeting of the project.
+  With `evidence.reviewOnly` it is a proposal: read its sentences, then confirm or reject it.
    Ask the user about missing roles, aliases and uncertain join or leave times. Keep unknown roles open.
 
    **Seats and voices. Strongly recommended before pass 2.**
@@ -112,6 +198,17 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
      (below). To select meetings directly, pass their IDs in place of
      `--project <p>`. Backfill can recover a line before seats are set, using the line's mic share. Add `--dry-run`
      to see counts per meeting and person. The matching REPL call is `await meetings.backfillVoices({ meetings: [meeting], dryRun: true })`. Repeating the command counts existing samples separately.
+     For a meeting that was answered before ranges kept their voice, it first hears the recording (minutes, also with
+     a dry run), so that the other answers about a voice can refuse a wrong sample.
+   - Hand enrolments and lines a person named by ear (assignments) teach only voice guesses, and only when the owner
+     chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
+     Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
+     from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
+     `voices --json` names the decision and item that taught each sample in `samples[].decision`.
+   - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
+     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
+     owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
+     never change it yourself. An agent's answer never teaches a whole voice.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
      as `Speaker 1 (2)`, so two people never share one label; `tools meetings join <a> <b> --json` and
      `await meetings.join({ meetings: [a, b] })` name the map in `parts[].relabeled`.
@@ -207,7 +304,9 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
 4. **Pass 3, the user listens.** Give the user `tools meetings listen <meeting>`: it shows one question, plays its clip
    with a tone before the asked words, and waits for the answer; Esc goes back one step and undoes only what the
    previous answer changed, so your own `items add` during the round stays. Use `tools meetings listen <meeting> --item <Q12|id>`
-   to ask one question. Find its number in the `Q` column of `tools meetings items <meeting>`. Listen reuses a
+   to ask one question. Find its number in the `Q` column of `tools meetings items <meeting>`. A speaker question whose
+   stretch is longer than `playback.listen.longestClipSec` (30 s) plays one part of it, around the line it asks about,
+   and names the stretch. Play the whole stretch with `tools meetings play <meeting> --at <from> --to <to>`. Listen reuses a
    person's answer when it covers every line, including answers on the source meeting of a copy. It asks about
    conflicting answers, partial coverage and lines the user has yet to decide. Use `--ask-known` to hear known
    questions again. Spot-check results report the reused and newly asked answers separately. To relay an answer the
@@ -285,7 +384,8 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
    exits 1 with the `tools meetings set <meeting> --project <name>` command (a terminal shows the project picker
    instead). Attendance uses the linked source's title and
    transcript clock, including for a renamed copy. Unavailable platform attendance warns, skips E2 and saves the
-   other suggestions. If several Teams chats match, the warning shows the first three by last cached call.
+   other suggestions. When no Teams chat of that title has the call, the one call with more than one person that
+   started within 10 minutes of the recording is used, and the note says so. If several Teams chats match, the warning shows the first three by last cached call.
    Each includes the full ID, chat participant count and command to inspect attendance. Select a known chat with `--attendance-id <threadId>`,
    or `meeting.items.suggest({ attendance: 'teams', attendanceId: '<threadId>' })` in the REPL. Invalid input and
    unreadable or malformed attendance files still fail. The term rules use each language's configured word check.
@@ -293,6 +393,12 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
 3. `tools meetings listen <meeting>` for the user, with `--subscribe-answers` for you as in step 4 above, then review
    the items (`tools meetings items <meeting>`) and decide each one
    with `tools meetings confirm <meeting> <items>` or `tools meetings reject <meeting> <items>`.
+   `automatic` also names each voice group of the recording as a whole. A line that its own voice names keeps that
+   name, and so does a line whose source label names a participant with no other range on it. Any other line gets
+   its group's person as a guess (`reviewOnly`), with `evidence.band` `sure` or `check` and `evidence.voiceGroup`.
+   A group's prints may come from a second library tier (a confirmed sample of another project, a later meeting, or
+   from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still
+   asks one clip at a time in `automatic`: an answer decides only the clip it played.
 4. Continue with steps 5 to 7 above.
 
 ## Hard rules
@@ -326,6 +432,10 @@ saved dBFS, microphone share, device names, mute state and calibration are avail
 
 `transcript <meeting> --with-suggested --apply-above 70` keeps lower-confidence voices as percentage marks.
 `transcript <meeting> --probe-thresholds 50,60,70,80` compares applied and open counts without changing the record.
+`°` after a name (md, txt, an export, the polished file's transcript) means no person confirmed it: only the source's
+own label or an agent stands behind it. The JSON forms and `lines()` say who in `authority` (`direct`, `agent`,
+`derived`, `automatic`, `provider`). Never write such a name down as settled. `global.export.markUnconfirmed false`
+turns the mark off.
 With `--with-suggested`, proposed terms apply at 70% confidence by default (`term.applyAbove`).
 Term and speaker thresholds are global settings in Settings → Meetings. Open Thresholds from a meeting to preview
 which proposals change there before saving a setting for all meetings. In the CLI, `tools meetings thresholds <meeting>`

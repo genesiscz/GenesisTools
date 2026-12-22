@@ -4,6 +4,8 @@ import { attributeByChannel, channelEvidence, lineEligibilityFor } from "@app/me
 import { configValueAt, parseConfigPath, setConfigValue } from "@app/meetings/lib/config-edit";
 import { decideItems, reopenItems } from "@app/meetings/lib/decide";
 import { callerActor, DecisionJournal } from "@app/meetings/lib/decision-journal";
+import { meetingMode, projectMode } from "@app/meetings/lib/engine/modes/resolve";
+import { voiceReports } from "@app/meetings/lib/engine/words/report";
 import { compressFrames } from "@app/meetings/lib/frame-compress";
 import { findingsFromDecisions } from "@app/meetings/lib/from-decisions";
 import { liveMeetingLevels, savedMeetingLevels } from "@app/meetings/lib/levels";
@@ -11,6 +13,8 @@ import { packMeeting, readLineTable } from "@app/meetings/lib/line-table";
 import { lookMeeting } from "@app/meetings/lib/look";
 import { matchPreview } from "@app/meetings/lib/match-preview";
 import { projectLabels, setMeetingFields } from "@app/meetings/lib/meeting-fields";
+import { listModelCalls, readModelCall } from "@app/meetings/lib/models/call-log";
+import { modelSettings, setModelSetting, settingsProject } from "@app/meetings/lib/models/settings";
 import { captureBlockersRead, quitCaptureBlockersNow } from "@app/meetings/lib/never-capture";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { outputSchemaText } from "@app/meetings/lib/output-types";
@@ -34,6 +38,7 @@ import {
     type applySeats,
     assignApply,
     assignAsk,
+    assignLines,
     audioApply,
     audioPlan,
     autostartMethod,
@@ -64,7 +69,12 @@ import {
     locate,
     type look,
     type measure,
+    meetingModeMethod,
     meetingsToolsetApi,
+    modelsCall,
+    modelsCalls,
+    modelsSet,
+    modelsSettings,
     overview,
     pack,
     play,
@@ -74,6 +84,7 @@ import {
     prepareListen,
     preview,
     projectsLabels,
+    projectsMode,
     projectsPair,
     projectsPeople,
     projectsPreview,
@@ -197,6 +208,21 @@ export class MeetingsToolset extends ReplToolset {
                 // The CLI's own call: tools meetings voices dedupe [--dry-run].
                 dedupeVoices: async (params: MeetingsParams<"voices.dedupe"> = {}) =>
                     withMeetingsClient((client) => client.call("voices.dedupe", params)),
+                jobs: {
+                    list: (params: MeetingsParams<"jobs.list"> = {}) =>
+                        withMeetingsClient((client) => client.call("jobs.list", params)),
+                    show: (id: string) => withMeetingsClient((client) => client.call("jobs.show", { id })),
+                    log: (id: string, after = 0) =>
+                        withMeetingsClient((client) => client.call("jobs.log", { id, after })),
+                    start: async (params: MeetingsParams<"jobs.start">) =>
+                        withMeetingsClient((client) => client.call("jobs.start", params), { role: "agent" }),
+                    cancel: async (id: string) =>
+                        withMeetingsClient((client) => client.call("jobs.cancel", { id }), { role: "agent" }),
+                    settings: (params: MeetingsParams<"jobs.settings"> = {}) =>
+                        withMeetingsClient((client) => client.call("jobs.settings", params)),
+                    set: async (params: MeetingsParams<"jobs.set">) =>
+                        withMeetingsClient((client) => client.call("jobs.set", params), { role: "agent" }),
+                },
                 voiceJobs: serviceCall("voices.jobs"),
                 cancelVoiceJob: (id: string) =>
                     withMeetingsClient((client) => client.call("voices.jobs.cancel", { id })),
@@ -403,6 +429,7 @@ export class MeetingsToolset extends ReplToolset {
                         }));
                 },
                 open: (refText: string) => this.meeting(store, ref.parse({ ref: refText }).ref),
+                search: serviceCall("meetings.search"),
                 look: async (input: z.input<typeof look.params>) => lookMeeting(store, input),
                 measure: async ({ meeting }: z.input<typeof measure.params>) => {
                     // lazy, like exportMeeting: the room-call scorer loads only for a measurement
@@ -503,6 +530,25 @@ export class MeetingsToolset extends ReplToolset {
                         });
                     },
                 },
+                // The CLI's own core: tools meetings models show, set, calls and call.
+                models: {
+                    settings: async (input: z.input<typeof modelsSettings.params> = {}) => {
+                        const { meeting, project } = modelsSettings.params.parse(input);
+                        const own = settingsProject({
+                            ...(meeting ? { record: recordOf(store, meeting) } : {}),
+                            project,
+                        });
+                        return modelSettings({ config: new MeetingsConfigStore(), ...(own ? { project: own } : {}) });
+                    },
+                    set: async (input: z.input<typeof modelsSet.params>) =>
+                        setModelSetting({ config: new MeetingsConfigStore(), ...modelsSet.params.parse(input) }),
+                    calls: async (input: z.input<typeof modelsCalls.params>) =>
+                        listModelCalls(store, recordOf(store, modelsCalls.params.parse(input).meeting).id),
+                    call: async (input: z.input<typeof modelsCall.params>) => {
+                        const { meeting, id } = modelsCall.params.parse(input);
+                        return readModelCall(store, recordOf(store, meeting).id, id);
+                    },
+                },
                 projects: {
                     preview: async (input: z.input<typeof projectsPreview.params> = {}) => {
                         const parsed = projectsPreview.params.parse(input);
@@ -516,6 +562,9 @@ export class MeetingsToolset extends ReplToolset {
                     // The CLI's lookup: a project nobody knows is refused, not answered with no labels (R2-MC10).
                     labels: async (input: z.input<typeof projectsLabels.params>) =>
                         projectLabels({ config: new MeetingsConfigStore(), ...projectsLabels.params.parse(input) }),
+                    // The CLI's own core: tools meetings projects mode <project> [mode] [--clear].
+                    mode: async (input: z.input<typeof projectsMode.params>) =>
+                        projectMode({ config: new MeetingsConfigStore(), ...projectsMode.params.parse(input) }),
                     pair: async (input: z.input<typeof projectsPair.params>) => {
                         const parsed = projectsPair.params.parse(input);
                         const config = await new MeetingsConfigStore().pairPeople({
@@ -807,6 +856,7 @@ export class MeetingsToolset extends ReplToolset {
                     transcript: meeting.transcript,
                     config,
                     format: "json",
+                    deciders: new DecisionJournal({ store }).nameDeciders(record),
                 });
                 return {
                     lines: applied.entries.map((entry) => ({
@@ -816,13 +866,16 @@ export class MeetingsToolset extends ReplToolset {
                         ...(entry.confidence !== undefined && { confidence: entry.confidence }),
                         ...(entry.guess !== undefined && { guess: entry.guess }),
                         ...(entry.band && { band: entry.band }),
+                        ...(entry.authority && { authority: entry.authority }),
                         ...(entry.suggestedSpeaker && { suggestedSpeaker: entry.suggestedSpeaker }),
                         ...(entry.speakerReviewOnly && { speakerReviewOnly: true }),
                         ...(entry.nameSource && { nameSource: entry.nameSource, nameScore: entry.nameScore }),
                         ...(entry.questioned && { questioned: true }),
                         ...(entry.unclear && { unclear: entry.unclear }),
                         ...(entry.voices && { voices: entry.voices }),
+                        ...(entry.voiceGroup && { voiceGroup: entry.voiceGroup }),
                     })),
+                    voices: voiceReports(record),
                     speakers: applied.speakers,
                     guesses: applied.guesses,
                     unattributed: applied.unattributed,
@@ -945,6 +998,24 @@ export class MeetingsToolset extends ReplToolset {
                     });
                     return { ...describe(current()), token: entry?.token ?? null };
                 },
+                assign: async (person: string, lines: string[], options: { reason?: string } = {}) => {
+                    const parsed = assignLines.params.parse({ person, lines, ...options });
+                    const stretchLines = parsed.lines.map((value) => {
+                        const atSec = parseClock(value);
+                        if (atSec === undefined) {
+                            throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
+                        }
+
+                        return { atSec };
+                    });
+                    return withMeetingsClient((client) =>
+                        client.call("decision.apply", {
+                            meeting: id,
+                            action: { kind: "assign", person: parsed.person, lines: stretchLines },
+                            ...(parsed.reason ? { reason: parsed.reason } : {}),
+                        })
+                    );
+                },
             },
             assign: {
                 proposals: async () => {
@@ -1013,6 +1084,14 @@ export class MeetingsToolset extends ReplToolset {
                 });
                 return describe(record);
             },
+            // The CLI's own core: tools meetings mode <meeting> [mode] [--clear].
+            mode: async (input: z.input<typeof meetingModeMethod.params> = {}) =>
+                meetingMode({
+                    store,
+                    config: new MeetingsConfigStore(),
+                    record: current(),
+                    ...meetingModeMethod.params.parse(input),
+                }),
             editorProject: async (input: z.input<typeof editorProject.params> = {}) => {
                 const options = editorProject.params.parse(input);
                 // lazy: saves 5.5 ms cold import (tools ts imports lazy, 2026-11-05) — only an editor project needs it

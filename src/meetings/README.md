@@ -12,7 +12,9 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 |---|---|
 | `new [title] [--at <time>] [--project <name>]` | Create a meeting record by hand |
 | `new --source wisprflow:<id>` | Create it from a source's meeting: title, times, people, the calendar entry |
-| `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `--limit` keeps the newest n, after `--project` |
+| `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `show` also says how many seconds of sound the recorder lost, per source (`lostSound` in the JSON; a muted or paused stretch is no loss), and which exported and polished files are older than the last change of a speaker's name (`olderExports`): such a file can still show a name that was corrected. REPL: `meetings.show({ meeting })`. `--limit` keeps the newest n, after `--project` |
+| `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`; one whose original cannot be read is searched in its place. A line without a time is a hit too, with no play command. REPL: `meetings.search(words)` |
+| `summary <meeting> [--json]`, `summary <meeting> --make [-y]` | The saved summary: decisions, asks with their owner, open questions, each with the lines that show it. `--make` asks a model for a new one, after a preview of the cost. See [A summary of a meeting](#a-summary-of-a-meeting). REPL: `meetings.summary({ meeting })`, `.summaryPreview`, `.summaryMake` |
 | `set <meeting> --project <name> \| --title <text>` | Change a field |
 | `set <meeting> [--unset-seats] [--unset-speaker-labels] [--unset-assignments]` | Clear the specified speaker decisions in one reversible step. Unsetting seats restores the missing value, distinct from an explicitly empty room. Meeting tags stay. Use `journal <meeting>` and `reopen <meeting> --token <token>` for Undo. |
 | `link <meeting> wisprflow:<id>` | Attach a source's meeting to an existing record. A source meeting that another record holds is refused with `[source-linked]` and the `merge` command, because two records would split one call. When the call started before the record (a record made when a screen recording started), the record's start becomes the call's, so its times match the transcript |
@@ -27,8 +29,8 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `people [query] [--meeting <meeting> [--at <time>]] [--limit <n>] [--hidden] [--json]` | The people directory: everyone the meetings, the projects, Contacts and the people book name, one row per person, matched with case and accents ignored and ranked (see [People](#people)). `--json` prints `{ query, people, total, sources }`; a source that is off or refused says why in `sources` |
 | `people add <name> [--email <address>] [--note <text>]`, `people hide <person> [--show]` | Add a person to the people book, or give one it has an email or a note; hide a person from every list, or show them again |
 | `people merge <a> <b> [--name <name>] [--yes]`, `people unmerge <token>` | Show two people as one. Without `--yes` it prints the meetings that name either of them and the speaker labels renamed to them, and writes nothing; with `--yes` it writes the merge and prints its token, which `unmerge` takes. No meeting record changes |
-| `people assign <meeting> <person> --from <time> [--to <time>] [--label <label>] [--line <time>]… [--plan]`, `people unassign <meeting> <token>` | Give lines of one meeting to a person without renaming the whole label: a stretch (one label's lines with `--label`, every voice's without it) or single lines by their start. The corrected transcript, `show` and `speakers stats` show them as that person. `--plan` prints what it would give and the other stretches it may reach, and saves nothing. `unassign` undoes it by the token it printed |
-| `evidence <meeting> [--attendance <platform>\|<file>] [--files] [--json]` | Which voice each label's lines are: audio channel and the platform's speaking indicator, plus the volume check (`--format json`, or its short form `--json`: one row per line) |
+| `people assign <meeting> <person> --from <time> [--to <time>] [--label <label>] [--line <time>]… [--plan]`, `people unassign <meeting> <token>` | Give lines of one meeting to a person without renaming the whole label: a stretch (one label's lines with `--label`, every voice's without it) or single lines by their start. The corrected transcript, `show` and `speakers stats` show them as that person. `--plan` prints what it would give and the other stretches it may reach, and saves nothing. `unassign` undoes it by the token it printed. REPL: `meeting.speakers.assign(person, ["12:34"])` for single lines. `people assign <meeting> --several --line <time>` names nobody and says that several people speak on the line: it shows `[nejasné: several voices]` (REPL: `meeting.speakers.several(["12:34"])`) |
+| `evidence <meeting> [--attendance <platform>\|<file>] [--files] [--json]` | Which voice each label's lines are: audio channel and the platform's speaking indicator, plus the volume check (`--format json`, or its short form `--json`: one row per line). A warning names each part of the recording where the recorder's channel segments ran early or late and were moved back to the clock of the sound; `--json` lists them in `segmentShifts` (with `toShiftSec` where the offset grew, because the recorder lost sound) |
 | `suggest <meeting> [--rules speakers,evidence,terms] [--attendance <platform>\|<file>] [--attendance-id <threadId>]` | Run the rules and add what they find as suggested items. A second run adds no item it already made and no question while the meeting has `questionCap` open. It first retires (rejects, with `evidence.retired`) the suggested words that a dictionary entry or the slang rule settles now, and the questions that decided only them. The speaking indicator gaps it finds are one warning (their count and the longest one); `--verbose` lists each, and `evidence --raw` keeps them as `meeting.indicatorGaps` |
 | `items <meeting> [--status …] [--kind …] [--format table\|json\|tsv]` | The items with status, confidence and rules. A terminal gets the table; a pipe gets tsv (a header, then one row per item: `id q kind status conf what rules`, with the full text and no padding); `--json` is `--format json`. `seats` and `voices preview` take the same `--format` and print JSON in a pipe. REPL: `meeting.items.list()`, `meetings.seats()`, `meetings.voices.preview()` |
 | `rows <meeting> [--all] [--json]` | The review rows, as the Meetings window shows them: questions first in the order `listen` asks (priority, then time), then the other items by time; a decided row keeps its place. Each row has its question as parts (who, what was said, when, what it asks, what it settles, the reason), its choices with their role (suggested, presumed, candidate, heard, earlier answer, none of these, several voices, skip) and the engine's confidence where it has one, its edit kind, what it needs, its sources and who decided it last. Open questions below `playback.listen.minPriority` are counted, and `--all` shows them. `--json` prints `{ meeting, rows, hidden }` (REPL: `meetings.open(id).items.rows()`; the Meetings service: `meeting.rows`) |
@@ -36,11 +38,13 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `reject <meeting> <ids…> [--reason <text>] [--json]`, `--min-confidence 0.9` | Reject items; they are never suggested again. `--json` prints `{ decided, token, skipped, entry }`, as `confirm --json` does; the token is what `reopen --token` takes |
 | `decide <meeting> --action '<json>' [--reason <text>] [--plan] [--json]` | Plan or apply any typed journal action, including respell, assign and scoped/replacement answers, through the service or the same in-process adapter. `--plan` writes nothing. Applying refuses a decision already made by another caller. |
 | `journal <meeting> [--item i42\|Q12] [--limit <n>] [--json]` | Who decided what in the meeting, when and why, newest first: one entry per decision (a person in the window, a person in `listen`, a person at the command line, an agent with its harness and session, a rule), with its reason and the items it changed. An Undo names the entry it undid. Comments sent to the listening agent are entries too (kind `comment`). `--json` prints `{ meeting, entries }` |
+| `jobs [list] [--meeting <m>] [--active] [--json]`, `jobs show\|log\|follow\|cancel <job>`, `jobs start <meeting> [--follow]` | What the engine does by itself after a recording (see "After a recording"): each job, why it waits, its step and what it said. `follow` prints the lines live and exits 0 when the job is done, 1 when it failed or was cancelled. `<job>` is an id, a unique start of it, or a meeting id. REPL: `meetings.jobs.list/show/log/start/cancel` |
+| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `engine.afterAnswers` (`guess`, `off`), `engine.onBattery` (`wait`, `run`) and `engine.afterFinish` (`off`, `summary`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
 | `serve [--detach] [--status] [--stop] [--no-idle]` | The Meetings service: the one owner of the meetings store while it runs, which the window, the CLI and agents reach over `<genesis-tools>/meetings-service/service.sock` (`service.json` beside it names its pid and checkout). A command finds it by itself and answers in its own process when none runs, with the same output. It exits after 10 minutes with no connection and when its code changes. `--stop` stops it (none running is no failure). The settings page's library is on it too: `projects.add`, `projects.rename`, `projects.remove`, `projects.labels`, `projects.unpair`, `projects.preview`, `dictionary.show`, `dictionary.add`, `dictionary.remove`, `dictionary.test` and `config.edit`, which `projects`, `dictionary` and `config edit` call with the same output |
 | `reopen <meeting> --actor agent --since <time> [--plan] [--json]` | Preview with `--plan` first. The command undoes active agent journal decisions since an inclusive date, timestamp or local time, newest first. It skips copied history, prior Undo entries, comments and library corrections. It cannot rewind unjournaled model runs. Each token commits separately. A concurrent change can stop the sequence. |
 | `reopen <meeting> <ids…> [--token <token>] [--reason <text>] [--json]` | Put confirmed or rejected items back to suggested (the Undo of confirm and reject). `--token` undoes one decision, by the token that `confirm --json` or `reject --json` printed; when another decision changed one of its items since, it is refused with `[item-changed]`. A question is reopened only by `listen`, and a confirm's line in the corrections ledger stays |
 | `diff <left> <right> [--reference <meeting-or-levels.json>] [--json]` | Compare saved transcripts with suggestions enabled, on matching source revisions only. Each source row keeps its zero-based index through removals and splits. Only a single applied or confirmed speaker counts as supported. A levels file is an ordered array of `{i, level}` with a name or `null`. Its indices alone cannot verify the recording or speaker. |
-| `transcript <meeting> [--format md\|txt\|json\|srt\|vtt] [--json] [--with-suggested] [--timestamps] [--play-links] [--no-frontmatter] [--no-dictionary]` | The transcript with renames, confirmed items and the dictionary. `--json` is the short form of `--format json`. `--timestamps` shows the start time of each paragraph; `--play-links` (md) links each start time to its moment through the router preset `meetings-play`, and implies `--timestamps`; `--no-frontmatter` (md) leaves out the front matter; `--no-dictionary` does not apply the dictionary. In md an expansion and a term's `meaning` (first mention) are a `<sup>`; txt, srt and vtt keep them in parentheses. An open question shows as `[nejasné: "<raw>"; 1) … 2) …]` (`languages.<global.language>.render.unclearLabel`); `--with-suggested` includes suggestions, but a range owned by an open speaker question remains a guess `[Name: NN %]` at every confidence until answered or confirmed. Without that flag, question choices carry no borrowed range confidence. A term proposal that is already a complete unclear mark is rendered once. Each applied item that did not change the transcript is a warning (`i42 did not apply: no "X" at 37:43`, `… 2 lines start at 37:43`, `… i41 changed "X" first`). In md the front matter's `speakers` maps each named person after the corrections to their line count; `guesses` (only when there are any) maps each person a guess `[Name: NN %]` names to the count of lines shown as that guess, so a guess is never listed as a named person; `unattributed` holds the source labels nobody named. A file exported before 2026-11-24 has no `guesses` and lists each guess mark under `speakers` as if it were a person |
+| `transcript <meeting> [--format md\|txt\|json\|srt\|vtt] [--json] [--with-suggested] [--timestamps] [--play-links] [--no-frontmatter] [--no-dictionary]` | The transcript with renames, confirmed items and the dictionary. `--json` is the short form of `--format json`. `--timestamps` shows the start time of each paragraph; `--play-links` (md) links each start time to its moment through the router preset `meetings-play`, and implies `--timestamps`; `--no-frontmatter` (md) leaves out the front matter; `--no-dictionary` does not apply the dictionary. In md an expansion and a term's `meaning` (first mention) are a `<sup>`; txt, srt and vtt keep them in parentheses. An open question shows as `[nejasné: "<raw>"; 1) … 2) …]` (`languages.<global.language>.render.unclearLabel`); `--with-suggested` includes suggestions, but a range owned by an open speaker question remains a guess `[Name: NN %]` at every confidence until answered or confirmed. Without that flag, question choices carry no borrowed range confidence. A term proposal that is already a complete unclear mark is rendered once. Each applied item that did not change the transcript is a warning (`i42 did not apply: no "X" at 37:43`, `… 2 lines start at 37:43`, `… i41 changed "X" first`). In md the front matter's `speakers` maps each named person after the corrections to their line count; `guesses` (only when there are any) maps each person a guess `[Name: NN %]` names to the count of lines shown as that guess, so a guess is never listed as a named person; `unattributed` holds the source labels nobody named. A file exported before 2026-11-24 has no `guesses` and lists each guess mark under `speakers` as if it were a person. In md and txt, `°` after a name says that no person confirmed it (the source's own label, or an agent's confirmation), and one line explains the mark; JSON lines carry `authority`. `global.export.markUnconfirmed` (default `true`) turns it off, for `export` too |
 | `record start [--meeting <ref> \| --source wisprflow:<id> \| --title <text>] [--project] [--display all\|follow-focus\|main\|<index>]` | Record the screen: a frame when it changes, OCR per frame; creates the meeting (with the calendar event around now) unless one is named |
 | `record pause`, `record resume`, `record stop`, `record status` | Control the running recording over its socket; stop answers after the last frames, the summary and the collect, and lists the frames per display in status |
 | `record mark <label>` | A marker at this moment of the running recording (REPL: `meetings.open(id).mark(label)`): the record keeps it, and the meeting's `recording.json` lists it at its movie time, so the editor shows it |
@@ -53,8 +57,8 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen-note <meeting> [--out <note.md>]` | Write the screen OCR as a note: one section per frame whose text changed on its display, with its picture and its text (default `<meeting folder>/<id>.ScreenOCR.md`). Each picture is an APFS clone in `<note name>.frames/` beside the note (no extra disk space; a plain copy where the volume cannot clone, and the log says so), linked by a relative path, so Genesis Markdown shows it in a vault note. A second run adds nothing, and an `--out` that is another note is refused |
 | `autostart on\|off\|status` | Record the screen whenever Wispr Flow records a meeting (default off) |
 | `watch [--once]` | The watcher behind autostart and "ask each time"; the daemon starts it at login when autostart is on or a project question waits |
-| `attendance <meeting> [--from <platform>\|<file>]` | Store who was in the call and when, and the sections derived from it (one per join or leave); suggest, speakers stats and evidence read them when no `--attendance` is given. A file is read in a platform's export format: `teams:<file>` names it, a bare path is read in the meeting's platform's format, else in the one format its text fits (Teams: `tools ms-teams meetings attendance --json` output). Second 0 is the source's transcript clock. A Teams call that lists its people without join or leave times (its call-ended message) counts them present for the whole call, and the note says how many. A fresh home needs `tools ms-teams sync` first |
-| `listen <meeting> [--item Q12] [--reason <text>]` | Answer the open questions by ear, one at a time: each range is cut with ffmpeg (padding `playback.listen.padBeforeSec` before it and `padAfterSec` after it, asked once on the first run for both sides), with a short tone just before the asked words (`playback.listen.tone`: `enabled`, `leadSec`, and its `sound`: a sine `{ hz, sec, volume }`, a preset `{ preset, volume? }` or a sound file `{ file, volume }`, see "The tone's sound"), and played `delaySec` (2) after the question shows, then again after each `repeat.gapSec` (1) pause until the question is answered (`repeat.enabled`, on by default), also while a "Something else…" answer is typed. A word question shows the line its heard words are in, with the words marked and the lines before and after it. When the round already answered the same heard words at another time, that answer is the first choice and the question says when it was given. A speaker question shows each name's score beside it (`72 %`, see "Speaker candidate scores"); a name without one shows none. Esc goes back one step: from the comment to the choices, from the choices to the previous question, whose answer is undone. "Enough for now", or Esc on the first question, ends the round; the next `listen` goes on from there. Undo reverts only what that answer changed, so an item added meanwhile stays. `--item Q12` (or `12`, or the id `i42`) asks only that question and, after "Several voices", its parts. `--item Q12 --answer "<text>"` answers without audio, in a round of its own, or inside the round a person is listening to. `--reason` is kept in the decision journal with each answer |
+| `attendance <meeting> [--from <platform>\|<file>]` | Store who was in the call and when, and the sections derived from it (one per join or leave); suggest, speakers stats and evidence read them when no `--attendance` is given. A file is read in a platform's export format: `teams:<file>` names it, a bare path is read in the meeting's platform's format, else in the one format its text fits (Teams: `tools ms-teams meetings attendance --json` output). Second 0 is the source's transcript clock. A Teams call that lists its people without join or leave times (its call-ended message) counts them present for the whole call, and the note says how many. A Teams meeting whose title finds no call gets the one call that started within 10 minutes of it, and the note says so. A fresh home needs `tools ms-teams sync` first |
+| `listen <meeting> [--item Q12] [--reason <text>]` | Answer the open questions by ear, one at a time. A speaker question whose lines all got a confirmed name since it was asked is left out (an undo of the name brings it back). Each range is cut with ffmpeg (padding `playback.listen.padBeforeSec` before it and `padAfterSec` after it, asked once on the first run for both sides), with a short tone just before the asked words (`playback.listen.tone`: `enabled`, `leadSec`, and its `sound`: a sine `{ hz, sec, volume }`, a preset `{ preset, volume? }` or a sound file `{ file, volume }`, see "The tone's sound"), and played `delaySec` (2) after the question shows, then again after each `repeat.gapSec` (1) pause until the question is answered (`repeat.enabled`, on by default), also while a "Something else…" answer is typed. A word question shows the line its heard words are in, with the words marked and the lines before and after it. When the round already answered the same heard words at another time, that answer is the first choice and the question says when it was given. A speaker question shows each name's score beside it (`72 %`, see "Speaker candidate scores"); a name without one shows none. Esc goes back one step: from the comment to the choices, from the choices to the previous question, whose answer is undone. "Enough for now", or Esc on the first question, ends the round; the next `listen` goes on from there. Undo reverts only what that answer changed, so an item added meanwhile stays. `--item Q12` (or `12`, or the id `i42`) asks only that question and, after "Several voices", its parts. `--item Q12 --answer "<text>"` answers without audio, in a round of its own, or inside the round a person is listening to. `--reason` is kept in the decision journal with each answer |
 | `listen <meeting> --confirm-relayed Q1 Q2` | Check saved chat answers. The confirmation window records only ticked answers. A retry recovers an interrupted save or asks for the remaining rows. An agent's new answers from the same session and meeting can share a waiting window. Adjust the ten-second delay with `tools genesis-tools config set person.relay '{"batchSeconds":5}'` (0 to 20 seconds). A superseded window may stay visible until its deadline. Its buttons can no longer confirm the old answer. |
 | `listen <meeting> --subscribe-answers [--follow] [--from-start] [--timeout 120]` | For an agent: prints the running round's events as JSON lines (`round-start`, `answered`, `skipped`, `split`, `reopened`, `round-end`) while the person answers, from `questions.ndjson` in the meeting folder, and exits 0 at the round's end (an aborted round when the listener is gone), 2 on the timeout in minutes. `--follow` stays up across rounds (the Meetings window answers one question per round) and exits 0 when a round ends with no open question. `--with-comments` adds the comments the person sends from the window to the same stream: one line per comment with `"type": "comment"` (`id`, `text`, `quote`, the transcript `target`, the journal `token`), and every answer line then starts with `"type": "answer"`. Without the flag the stream is unchanged. While it runs, the window names it as the listener a send reaches. An `answered` line names the items it confirmed or rejected in `decided`; `settled` lists the other questions the same answer closed. Run it under a Monitor, so each answer wakes the agent |
 | `listen <meeting> --clip-out <dir> [--item Q12] [--json]` | For an agent or a test: cuts each open question's clip (only `--item`'s with it) into `<dir>/<Q12>.wav`, the same clip and tone the terminal plays, and prints one line per clip (`--json`: `[{ question, id, clip, fromSec, toSec, padSec, padAfterSec?, toneAtSec }]`; `padSec` is the pad before the range, `padAfterSec` the pad after it when the two differ). It plays nothing, starts no round and changes nothing; without saved pads it uses 5 s on both sides instead of asking |
@@ -63,6 +67,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `items add <meeting> --listen --from 37:43 --to 37:51 --question "…" [--choices "A,B"] [--decides i7] [--priority 2]` | Add a question of your own for `listen`; `--priority` is on the scale suggest scores its own questions with (below), and one under `playback.listen.minPriority` (0.5) is asked only with `--item` |
 | `items add <meeting> --from-file findings.json [--allow-duplicates]` | Equal open findings retain their existing IDs; replaying the same batch adds nothing and names the retained items. Batch refs resolve to those IDs. Confirmed/rejected history does not suppress a new finding. `--allow-duplicates` deliberately appends equal findings. A batch in one write: an array (or `{ "findings": [...] }`) of objects with the flags' names (`kind`, `from`, `to`, `at`, `label`, `speaker`, `heard`, `proposed`, `scope`, `joined`, `question`, `choices`, `decides`, `priority`, `confidence`, `reason`), plus `meaning` or `quote` on a term, and `line` (the line's index, as an `items add` warning names it) on a join, a term or a speaker-range whose `from` and `to` are that second, when two lines start in one second (a `line` on a speaker-range wider than one second narrows nothing: the range still applies to every line of its label in it, as a suggested stretch that keeps its first line's index always did, and `items add` warns about it); times as seconds or "37:43". Kinds: `speaker-range`, `label` (`label`, `from`, `to`, `"meaningless": true`, `reason`: the label tracks no one person in that stretch, so its lines there count as unlabeled for the rules and render as `[nejasné: "<label>"]` unless a range or join gives them a voice), `join`, `term`, `question`. A finding may carry a `ref`, and a question's `decides` may list the refs of its own batch: they become the new ids. A `speaker-range` that a question of the same batch decides may leave out `speaker`: the answer names the voice. A term's `proposed` fixes the words everywhere unless `"scope": "line"`. One bad entry adds nothing. Each join and each term bound to a line is anchored to its line (`evidence.transcriptLine`); a time where no line, or two lines, start is a warning, and so is each new item that would not apply |
 | `items add <meeting> --from-file findings.json --plan` | Preview each finding independently through the shared transcript-corrections pipeline: affected line indices (zero based), each line's first eight words, status and warnings. Requires a local transcript, with no remote fallback. Writes no meeting, history, journal or project question |
+| `items recheck [<meeting>] [--apply] [--undo <token>] [--json]` | Find what answers from before 2026-12-22 named outside the clip of their question, in one meeting or in all; `--apply` makes those lines guesses again after a backup and prints the undo command. See [below](#answers-from-before-this-rule) |
 | `items from-decisions <meeting> --file decisions.json [--plan]` | One decisions file for a speaker pass: an array (or `{ "decisions": [...] }`) of `{ "idx", "speaker", "confidence", "reason" }`, one per line, where `idx` is the zero-based transcript line index `evidence` prints and `speaker` a person of the meeting (a participant, a seat or a named label) by full name in any case or by the initial a legend prints, or `"?"` for nobody in particular. A line decided to its label's own person adds nothing. The next lines of one label (lines of other labels between them do not count) with one speaker and one reason become one `speaker-range` from the first line's start to the last line's start, at the lowest confidence; a line that shares its start second with another line gets a range of its own with `line`; `"?"` lines become a `label` finding with `"meaningless": true`. An unknown name (the refusal lists the known people and their initials), a line decided twice or an index past the transcript adds nothing. `--plan` prints the plan `items add --plan` prints for those findings and writes nothing; without it they are added as `items add` adds them. REPL: `meeting.items.fromDecisions({ decisions, dryRun })` |
 | `evidence <meeting> --raw [--source-copy] [--word-check hunspell\|hunspell-cc0\|macos\|off]` | `--source-copy` requires the saved transcript, reads saved source evidence and skips the provider dictionary. The local project dictionary and requested attendance or audio checks still apply. The facts per line as JSON for an agent: label, text, channel, speaking, muted, present, the people, the silent call stretches (`meeting.callSilent`), the term part and the summary; no rule and no confidence. Uses cached energy or measures the preserved stereo recording in temporary storage. `new`, `link` and `record stop` collect the platform and attendance facts and calibrate the channel energy, and `suggest` does both when they are missing; neither step has a command of its own |
 | `evidence <meeting> --format tsv [--with-voices] [--from <t>] [--to <t>]` | The line table for a speaker pass: a `# legend` line (each code, the person or label it names, the seat, `self`, the person a label is named as), a header, then one row per transcript line: `idx` (the zero-based line index `items from-decisions` takes), `t` (the line's start), `label`, `mic` (microphone share 0..100, empty when no audio covers the line), `spk` (who the speaking indicator showed, `+` joined, `?` unknown), `voice` (the best voice and its score from `voices preview`, joined by line index: `?` named nobody, `-` no verdict), `next` (the runner-up) and the full text. The people's codes are the initials `items from-decisions` reads back. `--with-voices` measures the voices first, as `voices preview` does; without it every voice cell is `-`. Reads only. REPL: `meeting.lineTable({ from?, to?, withVoices? })` |
@@ -96,20 +101,23 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --timeline --frame <file> [--json]` | One frame of that timeline (its file as the timeline names it), with its changed lines and every line |
 | `record cost [--json]` | The CPU each capture choice costs: 368.6 ms per kept frame (the meetings-ocr bench) and the newest recording's frame rate; then the never-capture windows read now (no recording needed), what they cost the screen and what `capture.recorders.native.neverCapture.action` does about them |
 | `record blockers [--quit] [--json]` | The apps that keep a never-capture window on a display (name, bundle id, displays, whether the allow list holds it). `--quit` quits the allow-listed ones now and prints what it quit and what stayed; an app outside `capture.recorders.native.neverCapture.quitApps` is never quit. Exits 1 when the recorder cannot list them, or when `--quit` leaves an allow-listed app running |
-| `finish <meeting> --intent <id> [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
+| `finish <meeting> [--intent <id>] [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
 | `polish build <file.polished.ts> [--check] [--dry-run] [--force] [--json]` | The polished meeting file: writes `<name>.polished.md` from the authored `export default defineMeetingsPolished({ … })` in the `.ts` and the live records of its parts (each part's corrected transcript with suggestions applied, speaker and term diffs with confidence and evidence, lines per person by band, open questions as `Q<n>`). `[[<token>:MM:SS]]` in authored text plays that part's record. Its fixed phrases come from `languages.<code>.render.polished` of the meeting's language (the file's `language`, default `global.language`); the file's own `phrases` win. The markdown is stamped: a build refuses to overwrite a hand edit (`--force` overwrites), `--check` reports clean, stale, hand-edited or missing and exits 1 unless clean. Never writes the `.ts` or a record. A file outside this repository imports `@genesiscz/utils/meetings/polished` after `tools link install`. REPL: `meetings.polish.build(file, force?)`, `meetings.polish.check(file)` |
 | `polish init --from <draft.json\|polished.md> [--out <file.ts>] [--record <id...>] [--all-links] [--json]` | Writes a NEW `.polished.ts`, once. From a draft polished JSON every draft field becomes a config field or is kept under `extras` and reported. From a polished markdown that has no `.ts` (written by hand), the front matter and the authored sections (intro, glossary, references, summary, any other `##` section) become config fields, its play links `[[<token>:MM:SS]]` tokens, and each section the build writes from the records (participants, transcript, diffs, unresolved, open questions) keeps the markdown's text in `overrides.sections` (`null` for one it does not have), so the first build writes the same body; delete an override to let the records write that section. `--record` names the parts when the front matter (`meeting_records`, `meeting_record`, `record`) and the play links name none. A play link of an older meeting id or another time form (`6:07`) stays as written, so the first build changes no link; `--all-links` makes it a token too when its meeting resolves to a part's record at its label's second, and the first build then rewrites it to the record id. The first build of an unstamped markdown needs `--force`; it drops the front matter keys the config took over (`adopted.frontmatterKeys`, such as `meeting_record`) and writes its own (`meeting_records`). Refuses an existing file. REPL: `meetings.polish.init(from, out?, records?, allLinks?)` |
 | `export <meeting> [--to <folder>] [--dry-run] [--if-edited beside\|refuse\|replace] [--json]` | The polished transcript (md, play links, dictionary, confirmed items) as `<folder>/<meeting id>.md`; the folder is `projects.<p>.export.folder` unless `--to` names one; the same meeting again replaces its file. When the note holds edits that the last export did not write, `--if-edited` decides (default `global.export.ifEdited`, `beside`): `beside` writes the new note as `<meeting id>.export-<local time>.md` next to it, `refuse` writes nothing and exits 1 with `[export-edited]`, `replace` overwrites the edits |
+| `models show [meeting] [--project <name>] [--json]` | Which witness reads the words, and how meetings may ask a language model, each value with the level it came from. See [Asking a language model](#asking-a-language-model) |
+| `models set <key> [value] [--project <name>] [--clear] [--json]` | Save one of those settings for every project, or for one; `--clear` removes it |
+| `models calls <meeting> [--json]`, `models call <meeting> <id> [--json]` | The model calls of a meeting, newest first; one call with its whole question and answer |
 | `window [meeting] [--place needs\|all\|<project>] [--tab transcript\|screen\|items\|speakers\|context] [--no-focus] [--no-build]` | Open the Meetings window of GenesisTools.app (the `meetings` app part); Settings → Meetings holds its pages. When the installed app lacks the Meetings part, the command builds it first; `--no-build` fails instead and says how to build it |
 | `config show [path] [--json]` (alias `config get`), `config set <path> <json>`, `config unset <path>`, `config edit '[{"path": …, "value": …, "expect": …}, {"path": …, "unset": true}]'` | Read and write one setting; the path is dotted (`global.capture.activeFps`) or a JSON array of keys (`["projects","a.b","labels"]`); a write that would make the config invalid writes nothing. A path that names no setting (`global.capture.activFps`) is refused by `show` and `set` with the closest setting; `unset` still removes such a key. `config edit` makes several changes in one write: all of them, or none when one is refused |
 
 ## Finishing a meeting
 
-Run `finish` with a stored meeting ID and a fresh intent ID. Save the IDs so you can repeat the exact command if the reply is lost. The service method `meeting.finish` and the REPL method `meetings.finish` share the same operation and receipt.
+Run `finish` with a stored meeting ID. It makes an intent ID, prints it and returns it in the receipt. Give it back with `--intent` to repeat the exact command if the reply is lost. The service method `meeting.finish` and the REPL method `meetings.finish` share the same operation and receipt.
 
 ```bash
-intent=$(uuidgen)
-tools meetings finish "$meeting" --intent "$intent" --json
+tools meetings finish "$meeting" --json
+tools meetings finish "$meeting" --intent "$intent" --json  # the same attempt again
 ```
 
 Read `status` in the receipt. `complete` gives the local document path, digest and version. `partial` lists unavailable evidence, unresolved work or publication errors in `reasons`. `committed` says whether the meeting changes were saved. `conflict` means the request no longer matches an existing intent, its source, or the document. Resolve the cause before starting a new intent. If an earlier result was edited by hand, retrying that intent preserves the edited file. On cancellation or a lost transport reply, retry with the same intent and inputs to discover what was saved.
@@ -117,14 +125,49 @@ Read `status` in the receipt. `complete` gives the local document path, digest a
 For three-pass review, use `--mode three-pass`. When `status` is `review`, use the neutral timed targets in `packet` to collect independent observations. Save only `packetId`, `sourceRevision`, and `observations` to the review JSON. Each observation names a `targetId` and an `answer` such as `{ "kind": "unclear" }`. Submit the file with a new intent because it adds input to the operation. A stale packet must be requested again.
 
 ```bash
-tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --json
-tools meetings finish "$meeting" --intent "$(uuidgen)" --mode three-pass --review review.json --json
+tools meetings finish "$meeting" --mode three-pass --json
+tools meetings finish "$meeting" --mode three-pass --review review.json --json
 ```
 
 The two modes share the same speaker and term proposals. A three-pass response is independent
 evidence. It does not enroll a voice or silently confirm a proposed owner. Both modes use local
 extracts. A missing owner can leave an action unassigned. A screen spelling is a lead until a
 person confirms the exact occurrence. Ordinary `suggest` and manual polishing remain available.
+
+### After a recording
+
+When a recording ends, the engine makes guesses by itself: `suggest` with the rules speakers, evidence and terms, in the
+saved mode, else `automatic`. It adds suggested items and applies none. The job waits while any recording runs, while the
+Mac is on battery, and until the transcript is there. A recording that starts during a run stops the run, and the job
+starts again after it. `tools meetings jobs` lists the jobs, `jobs follow <job>` prints one live.
+
+`show`, `items`, `rows`, `transcript`, `summary`, `speakers stats`, `export`, `overview` and `polish build` print one line on
+stderr while a job of the meeting waits or runs, and put `job` into their `--json` (a list keeps its shape, and the job
+goes to stderr as JSON). `suggest`, `finish`, `voices apply` and `items by-channel` write the same items, so they refuse
+with `job-running` while it runs. `--wait` on any of them waits for the job first, up to an hour.
+
+### After your answers
+
+An answer names the lines that its clip played, and an answer about a whole voice also gives the voice's other lines the
+name as a guess. The voice library learns less than that: the sound of the clip alone, unless
+`meetings.voices.wholeVoices` is on.
+
+A minute after your last statement about who speaks (an answer, an assignment, a split, a confirm or a rejection of a
+speaker, or the Undo of one), the engine guesses the other lines again by itself. The end of a
+`listen` round, the last open question, and the close of the last Meetings window start it at once. It is one run for a
+round. A new answer during the run stops it, and it starts again when the answers stop. A word, a skip and a decision of
+an agent start nothing.
+
+The run costs nothing: it compares the voices that an earlier run heard, and asks no model. When the voices of the
+recording are not saved yet, the job says so and changes nothing; `tools meetings jobs start <meeting>` hears them once.
+While a round or a Meetings window is open, the open questions keep their text and stay open. Turn it off with
+`tools meetings jobs set engine.afterAnswers off` (`--project <name>` for one project). It waits for power like the run
+after a recording. The design is ADR 0119.
+
+### Settings of these runs
+
+Turn the run after a recording off with `tools meetings jobs set engine.afterRecording off` (`--project <name>` for one project), or let it run on
+battery with `jobs set engine.onBattery run`. `jobs settings` shows every value and where it comes from. The jobs and their logs are in `meetings-cache/jobs/`. The design is ADR 0087.
 
 ### What the automatic speaker labels mean
 
@@ -163,7 +206,7 @@ finish with a new intent.
 
 ```bash
 tools meetings seats "$meeting" --room-only "Rae Finch" "Alex Reed"
-tools meetings finish "$meeting" --intent "$(uuidgen)" --json
+tools meetings finish "$meeting" --json
 ```
 
 Use one name for a sole occupant. For a changing room use timed seats instead.
@@ -204,6 +247,106 @@ specific stale suggestion with `const { entry } = await meetings.voices.withdraw
 Keep the returned token to undo that withdrawal with
 `await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
 `tools meetings reopen "$meeting" --token "$token" --json`.
+
+### Why a voice has its name
+
+In the mode `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses:
+
+- **The sound**: the voice's prints against confirmed samples, or the person the call showed speaking on most of its
+  lines.
+- **The words**: who is called by name and answers, the verbs people use about themselves (Czech and Slovak), and how
+  a person talks in at least 40 confirmed lines of other meetings.
+
+`agreed` (both say the same person) shows the name with its percentage and asks nothing. `voice-only`, `words-only`,
+`conflict` and `neither` ask one question for the whole voice. A voice nobody can name shows as `[Person 1]`. Every name
+here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
+else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
+
+**The percentage belongs to the line, not only to the voice.** It starts from what the voice's name is worth and gets
+lower for each other voice in the line and for a short sound. A voice named at 97 % that speaks alone for four seconds
+shows 97 %. Alone for half a second it shows 52 %. With a fifth of the line spoken by somebody else it shows 70 % after
+three seconds.
+
+**A name that the recorder or the meeting app wrote is one witness, not a fact**, because it writes the owner's name on
+every line that it takes for the microphone. After the engine has read the voices, such a name is plain when the voice of
+the line agrees, or when one person sits at that microphone and nothing speaks against it. When the voice is somebody
+else's, the line shows that person as a guess. When several people use the microphone and the voice of the line is short,
+mixed or unknown, the name itself shows as a guess (50 % without any known voice). A name that you gave or confirmed
+always stays plain, and a meeting that the engine has not read keeps the names of its source. The numbers of both rules
+are in [ADR 0121](../../docs/adr/0121-meetings-a-percentage-counts-the-line.md).
+
+A meeting without a project, or without a list of its people, compares each voice with every saved voice. Such a name
+needs 65 % and 30 seconds of speech; under that the voice keeps its number. When the call showed its people but the
+meeting has no project, only those people compete. The engine job's notes say which of the two ran. These names are
+guesses too, and no sample is added ([ADR 0096](../../docs/adr/0096-meetings-recording-without-a-project.md)).
+
+One old answer can name many lines at once, and some of them can hold another voice. When the voice of such lines has
+another name, one question asks about all of them together ("You gave 12 lines to Alice, and the voice in them is Bob's.
+Who speaks there?"). The name must come from evidence that the answer did not make: a line you named by ear, the samples of
+other meetings with the call and the words, or most of your other answers about the same voice. Another person takes
+exactly these lines, the first person keeps them, and so does a skip. The question comes once for each pair of people in
+a meeting, and Undo restores the lines and their voice samples. It takes one person, never "none of these" or a split.
+The conditions and the counts are in [ADR 0098](../../docs/adr/0098-meetings-contradicted-answers-ask-once.md).
+
+`evidence <meeting> --raw` prints the voices with their state, both witnesses, the rules and the quoted lines (`voices`).
+`transcript --format json` carries each line's `voiceGroup`. REPL: `await meetings.open(id).lines({ withSuggested: true })`
+returns the same `voices`. Turn the words off with `tools meetings models set witness off`. The numbers are in
+[ADR 0088](../../docs/adr/0088-meetings-words-witness-and-agreement.md).
+
+### Asking a language model
+
+The meetings engine can ask a language model who each voice is, from the words alone, and it can ask for a
+[summary](#a-summary-of-a-meeting). Every such call goes through one
+door with the settings below. Each key can be saved for every project and again on one project, which wins.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `words.witness` | `off`, `rules` (local rules, nothing leaves this Mac), `model` | `rules` |
+| `words.cutLines` | `on`, `off` (one name for a line that the room and the call share) | `on` in the automatic mode, else `off` |
+| `models.access` | `off`, `subscriptions` (only flat-plan accounts), `all` (also an API account you name) | `subscriptions` |
+| `models.account` | `auto`, or the name of an account | `auto` |
+| `models.name` | a model id | the account's default model |
+| `models.runs` | `here`, `server` (no server can be connected yet, so a call is refused) | `here` |
+| `models.log` | `full`, `off` (only the facts, not the texts) | `full` |
+
+```sh
+tools meetings models show --project work
+tools meetings models set access off --project work
+tools meetings models set cutLines off --project work
+tools meetings models calls last
+tools meetings models call last last
+```
+
+`words.cutLines` decides what happens to a line in which a person in the room and a person on the call both speak. The
+recorder writes each channel down by itself, so its own segments give the word where the line changes hands. When the
+sound shows the same change, the line is shown as two guesses, each with its own percentage. Reject the cut to take it
+back: the next `suggest` gives the line one name and does not cut it again. The design is in
+[ADR 0093](../../docs/adr/0093-meetings-recorder-words-choose-a-channel-and-cut-a-line.md).
+
+With `subscriptions`, an API key is never used, also when every subscription is at its limit: the call is then refused
+with the reason. With `all`, an API account is used only when `models.account` names it, and each call can cost money.
+
+Each call is one file in the meeting's `model-calls/` folder, which only you can read. It is written before the text is
+sent, and also for a call that is refused, fails or is cancelled. It is deleted with the meeting. The files hold no
+credential. The design is in [the decision](../../docs/adr/0099-meetings-model-door.md).
+
+### A summary of a meeting
+
+`tools meetings summary <meeting>` shows the saved summary and asks no model. `--make` asks one, through the door above:
+it first shows how many lines go to which account and model, the most tokens and the highest list price, and then asks for
+a yes. Without a terminal it sends nothing unless you add `--yes`. A new summary replaces the old one. When the model gives
+no answer, the old one stays.
+
+- Each point shows its lines with time, speaker and words. A point that cites no line, or a line that does not exist, is
+  left out and counted.
+- `[Name]` is a guess. A guessed speaker goes to the model without the guessed name, and the owner of an ask is also a
+  guess when no cited line shows the name.
+- When the transcript changed after the summary was made, it says "Made from an older version of the transcript." A new
+  title changes nothing.
+
+`tools meetings jobs set engine.afterFinish summary` (`--project <name>` for one project) makes a summary by itself after
+`finish` in automatic mode, and only when the saved one is not current. It is off by default. The file is `summary.json` in
+the meeting's folder. The design is in [ADR 0112](../../docs/adr/0112-meetings-summary-cites-its-lines.md).
 
 ### Comparing local implementations
 
@@ -258,7 +401,18 @@ The probe also checks that the delegated compute route gives the same turns as t
 grouping it runs. No mode binds that grouping.
 
 The benchmark-only diarizers `sherpa`, `sherpa-wespeaker`, `constrained`, `frame-aware` and `windowed`
-were removed, because no mode binds them.
+were removed after the global grouping beat them on the same tests. The `recording` diarizer and its
+one-pass linker were removed when `automatic` moved to `global`
+([the decision](../../docs/adr/0074-meetings-global-grouping.md)).
+
+The [global diarizer](lib/engine/diarization/GlobalVoices.ts) (`global`) cuts the recording into 10 s
+segmentation windows and groups every local voice of the recording at once. Each window names its voices anew.
+A spectral rule on the CAM++ vectors finds the number of voices, and a second pass places short
+speech and keeps two voices of one window apart. The people seated at a channel plus one cap the
+number of voices and never force it. A channel with no burst long enough for a vector is one voice.
+The `automatic` and `three-pass` modes bind it. Measure it with
+`bun scripts/benchmarks/meetings/diar/run.ts diarize --diarizer global` and `score`, and the names a whole
+finish gives with `bun scripts/benchmarks/meetings/diar/finish.ts`.
 
 Use [comparePlacements](../../scripts/benchmarks/meetings/turn-reference.ts) to check stability
 under both changes. Supply the same clock, the common byte-identical physical span and the same
@@ -273,13 +427,13 @@ default or adding a Python fallback is outside this comparison.
 
 To inspect a selected backend and sampler together, supply a verified `pcm`, local `models` and a
 sampling input with independent masks on that same physical clock. The detector replaces the old
-turns. Omit any previous `targetGroup`. This example uses only private engine APIs. The `recording` backend reads
+turns. Omit any previous `targetGroup`. This example uses only private engine APIs. The `global` backend reads
 the turns from `pcm` with the two local ONNX files of `models` (`segmentation` and `embedding`), so `lines` stays
 empty. The `captured` backend reads no sound: it replays the anonymous turns that you pass in `lines`, and it fails
 without them.
 
 ```ts
-const detector = substitute(modes.automatic, { operation: "diarize", adapter: "recording" });
+const detector = substitute(modes.automatic, { operation: "diarize", adapter: "global" });
 const engine = new MeetingEngine(substitute(detector, { operation: "sample", adapter: "exclusive-turn" }));
 const route = await engine.detectRoute({ request: { pcm, models, timeoutMs: 45000, lines: [] } });
 const selection = engine.sampler.select(route.bind(input));
@@ -397,8 +551,17 @@ its reasons, best first (`assign proposals` shows the same):
 | The source folder the meeting is in is paired with the project (`sources.wisprflow.match.<p>.folders`) | 100 |
 | An overlapping calendar entry is in one of the project's calendars (`match.calendar.calendars`) | 60 |
 | The title has one of the project's words (`match.title.words`) | 40 |
-| People paired with the project are on an overlapping entry, or in the transcript | 15 each, 60 at most |
+| People paired with the project are on an overlapping entry, in the transcript, or among the recognised voices | 15 each, 60 at most |
+| Other people who were in the project's earlier meetings more often than in any other project's | 10 each, 30 at most |
+| Words of the project's own dictionary were said, and no other dictionary has them | 5 each, 30 at most |
 | Title words the project's earlier meetings had | 8 each, 24 at most |
+
+When the best project leads the next one by 20 points or more, the question says "This looks like <project>". That is a
+guess: only an answer (or `assign apply`, `set --project`) sets a project. When the engine's own run then recognises
+voices that point to another project than the open question names first, the question is asked again with the new
+reasons and the old one is withdrawn, so one question stays open. A project that `assign` gives to a meeting the engine
+already worked on runs the engine once more, under `engine.afterRecording`, because the project's dictionary and samples
+now count.
 
 It also lists the calendar entries that overlap the meeting (Apple Calendar, which holds the synced Outlook and Teams
 accounts, merged with Wispr Flow's own calendar, which has the attendees' emails), the labels, and the Wispr folder
@@ -620,7 +783,10 @@ tools meetings thresholds <meeting> --set term.applyAbove=0.8 --preview
 ```
 
 Add `--json` for the before and after states, line times, text and reasons. The preview compares fresh automatic
-findings using the meeting's available evidence and preserves decisions and manual items on both copies. Omit
+findings using the meeting's available evidence and preserves decisions and manual items on both copies. It plans in
+the mode that `finish` uses for the meeting (`tools meetings mode <meeting>`). The first preview of a long meeting reads
+its recording, which takes about a minute; in the window, each change after it takes a second or two. A preview never
+listens for the voices itself: when no `finish` heard the recording yet, it says so and names nobody by the sound. Omit
 `--preview` to save the named settings globally in one write. In the window, open **Context → Thresholds…**
 to compare draft values on that meeting. **Save globally** stores only the changed settings.
 
@@ -765,10 +931,43 @@ Only what is unsure and matters (Martin, 2026-11-02: "just on those which are re
 A meeting has at most `global.suggest.questionCap` (12) open questions, whatever the number of `suggest` runs; `listen` asks by priority, at most
 `playback.listen.roundCap` (12) per round and none under `minPriority` (0.5). A split
 uses no budget: its parts come next and share their parent's unit, so the header shows `3/12 · part 2/4`. Each
-answer settles compatible look-alikes. A speaker answer requires the same single label, exact range and signature,
-and an offered answer; its items gain +0.3 up to 0.9, closing questions that reach the threshold. A word answer
-propagates only between questions with the same heard words and choices that decide exclusively global terms ("settled by the answer to i7"); the `answered` event lists them in `settled`, and an undo
-reopens them (`reopened` with `also`). "Enough for now" ends the round; the rest stay marked in the transcript.
+word answer settles its look-alikes: the questions with the same heard words and choices that decide exclusively global terms ("settled by the answer to i7"); the `answered` event lists them in `settled`, and an undo
+reopens them (`reopened` with `also`).
+
+A speaker answer names only what its clip plays. A question about a long stretch plays one part of it
+(`playback.listen.longestClipSec`, 30 seconds), so the range is cut there: the played lines get the name, and the
+others keep their guess in a range of their own (`evidence.notPlayedBy`). The row says it before you answer ("It names 3
+of 8 lines, the ones its clip plays"). When the question is about one whole voice, the voice's other lines take the
+name as a guess: one heard line gives 67 %, three give 80 %. No other question and no other range changes. The
+decision is in `docs/adr/0116-meetings-an-answer-names-what-was-played.md`.
+
+#### Answers from before this rule
+
+Until 2026-12-22 an answer named every line of its question, raised other ranges with the same label and settled other
+questions. `items recheck` finds what is left of that and what today's clip of the question does not play. It writes
+nothing. `items recheck --apply` takes it back:
+
+- A line outside the clip loses the name. It has its guess and percentage from before the answer, in an open range
+  (`evidence.notPlayedBy`). A guess of 70 % or more shows as a plain name, as every such guess does. The played lines
+  stay confirmed under the same decision.
+- A range that the answer raised has its state from before the answer, when nothing changed it since.
+- A question that the answer settled is open again, when none of its lines has a decided name. A question whose own clip
+  plays none of its lines is open again too.
+- A line that a person decided in another way stays: an assignment, a later decision, a voice sample they played and
+  named. An agent's assignment is no such decision.
+
+Look at the preview before you apply it. No answer says how long its clip was, so the recheck uses the length that is
+set now (`playback.listen.longestClipSec`). The clip of a speaker question was not cut before 2026-12-22, so a person
+who listened to all of a long clip heard more than the recheck keeps.
+
+It reads the decision journal, so a decision from before the journal stays as it is. A meeting whose transcript does
+not read is listed as not checked, with the reason. The voice library does not change: a sample of a line that is a guess
+again supports no name while the line is open. Before it writes, it copies the records, the journals and the voice
+library to `<genesis-tools>/backups/meetings/<time>-items-recheck/`. Each changed meeting gets one journal entry
+(`answer-recheck`) with the same token, and `items recheck --undo <token>` gives back every item in all of them. A
+meeting where somebody decided one of these items since keeps them, and the Undo names it and exits 1.
+
+"Enough for now" ends the round; the rest stay marked in the transcript.
 Through the service an answer can leave its look-alikes open: `decision.apply` with
 `{ kind: "answer", question, answer, lookAlikes: "leave" }` decides the question and what it decides, nothing more
 (the window's "Only this question" in its "This also affects" sheet). `listen` always settles them.
@@ -779,7 +978,9 @@ the person: the terminal (clack and audio, in `commands/listen.ts`) or `GivenAns
 
 A question is `Q<n>` to people: the n-th question of the record, as listen's header and the polished file number it.
 `items` shows the number in its `Q` column, and `confirm`, `reject` and `listen --item` take `Q12`. `items add` warns
-about a question whose text repeats another open question, one that decides no item, and one with no priority. It also
+about a question whose text repeats another open question, one that decides no item, and one with no priority. The answer
+to a speaker question that decides no item names the lines that start in its range, or the line running at its start when
+none does. When no line is there, the answer is refused and the question stays open. It also
 warns about a term fix (`at` and `proposed`) whose screen spells it otherwise: of the frames within 60 s, an OCR line
 that sounds like the heard words or the fix (85 of 100 or more) while no line near it shows the fix, give or take case,
 accents, separators, a longer word around it and a Czech ending (`i3: the screen at 01:10 shows "ContentRows" (…), not
@@ -789,7 +990,14 @@ A word question finds its heard words as whole words (`TranscriptLines` in `src/
 "Ada" never matches inside "zadání"; its clip is cut around the spot the words are said, and two questions on the
 same words over the same range take the first and the second occurrence, each with its own time and line.
 
-A confirmed term or join is also written to `~/.genesis-tools/meetings/corrections.jsonl`.
+A confirmed term or join is also written to `~/.genesis-tools/meetings/corrections.jsonl`. `items suggest` reads it:
+a spelling fixed "everywhere" in another meeting of the same project becomes a term item again (rule `fixed-before`).
+It is applied where a sure term is (confidence 0.95) only when a person gave it or two items confirmed it, the ledger
+holds no other spelling for the same words, and the word check does not know the old one. Else it is a proposal at
+0.65 that nothing applies by itself. A dictionary `keep` entry, and a person's rejection in the project, stop it.
+One confirmation proposes nothing when both spellings are ordinary words ("form", "from") or forms of one word, because
+such a fix belongs to its own sentence.
+`global.suggest.fixedBefore false` turns it off.
 
 ### Speaker candidate scores
 
@@ -879,6 +1087,12 @@ hidden people). One person is the same email, or, when either side has no email,
   so its default saves only the stretch the user chose. A stretch that covers lines a person's own answer gave to someone
   else is said as a conflict in the plan (`warnings`, and `answered` on each other stretch), in the window's sheet
   before it saves, and again by `people assign` when it saves.
+- **Several voices** (`people assign --several`, [ADR 0115](../../docs/adr/0115-meetings-several-voices-on-a-line.md)) is the
+  same decision without a person: one `speakers.assignments` entry per line, with `several` and the line's address. The
+  line then shows `several voices` and no name, whatever an earlier answer, a confirm or a guess says there; its
+  neighbours keep theirs. It teaches no voice and names no voice group. A person's later direct answer about that one
+  line, the last answered part of a "Several voices" split, a confirm of its own range or a new `people assign` takes
+  the statement back.
 - A rename to a name another label holds already is planned with the warning that both labels become one person.
 - `listen`'s typed answer completes from the record's people, then the directory's people for the meeting, then the
   dictionary. It never reads Contacts.
@@ -898,6 +1112,7 @@ tools meetings voices play "Finch Example" --sample "$sample_id" --no-start --js
 tools meetings voices move "Finch Example" --sample "$sample_id" --to "Wren Example <wren@example.com>"
 tools meetings voices undo "$correction_token"
 tools meetings voices reject "Finch Example" --sample "$sample_id" --reason bad-audio
+tools meetings voices recheck
 ```
 
 Take `sample_id` from `people[].samples[].id` in the first command. Each `vs_` ID follows the clip through a move or a change in list order. Playback checks the recording hash. With `--no-start` it prints the source track, file, channel and seconds in JSON. Without that flag it plays the clip. Quality groups show the independent sample count and cosine scores for compatible recordings. An outlier is a clip to listen to. Temporary evidence from a speaker suggestion pass has no sample ID.
@@ -905,6 +1120,8 @@ Take `sample_id` from `people[].samples[].id` in the first command. Each `vs_` I
 Moving a clip blocks its former owner from learning that line again. Use `wrong-person` to reject the current owner, or `bad-audio` or `several-voices` to reject the source for everyone. Move, reject and remove return the correction token that `voices undo` accepts.
 
 A voice correction (`voices move`, `reject`, `rename`) that retires voice suggestions of a meeting writes one decision-journal entry in that meeting under the correction's own token (`voice-correction`, with the retired item ids), and closes an open question whose decided items are all retired. `voices undo <token>` reverts the library and puts those items and questions back; its result names the meetings in `restored`.
+
+A name that an agent confirmed from the voice alone is a guess that rests on the person's samples ([ADR 0118](../../docs/adr/0118-meetings-agent-confirm-rests-on-samples.md)). When a sample of that person is rejected, moved or deleted, every such name that was confirmed while the person had the sample is a suggestion again (`confirmed: true` in `affected`, `reopened` in the journal entry), and the next guess run decides it. A name that a person confirmed stays, and so does one with another support: another rule, an agent that stated the name itself, or the speaking mark of the call. `voices recheck` finds the names that corrections made before this rule left behind, and writes nothing. `voices recheck --apply` makes them suggestions again. It first copies the voice library, the records and the journals to `<genesis-tools>/backups/meetings/<time>-voice-recheck/`, and prints the `voices undo` command.
 
 `voices merge <person> <into>` is the same command under the name of what it is for (two voice owners of one person become one; a move that finds two owners of the name says so). `voices rename <person> --to <person>` names all of a person's samples again and refuses nobody, so it fits two spellings of one person (`alice.example` and `Example Alice (QT)`). Without `--yes` it prints what it would do and writes nothing. When the people list knows the target, the rename is a people merge of the two: the samples stay as they are, both names group as one voice owner, and `people unmerge <token>` splits them again. A new name re-keys every sample of the person as one voice correction, which `voices undo <token>` reverts. `--json` prints `mechanism` (`merge` or `rekey`) and `undo` (the method and token).
 
@@ -914,6 +1131,70 @@ tools meetings voices rename "alice.example" --to "Example Alice (QT)" --yes
 ```
 
 The voice library joins two owner names only through an explicit people merge, even when the people list already shows them as one person by name. When two listed owners are such a pair, `voices` and `voices samples` print the merge that joins them, and `--json` carries it in `mergeHints[]` (`owners` and `command`). `people merge` accepts two spellings that the people list joins by name and keeps them as typed, so the voice library groups their samples.
+
+`voices backfill` cuts no sample from a line whose voice other answers, or lines named by ear, give to another person. A
+range that was decided before the engine wrote its voice into the record says nothing by itself, so for a meeting with
+such ranges the backfill first hears the whole recording (minutes per meeting, also with `--dry-run`). It changes no
+decided item.
+
+The answer of a speaker question teaches the sound of its line. When a second voice or a silent edge is in the line, the
+sample is cut from the longest clean part of the voice that leads the line, 1.5 seconds or more, and `voices` plays and
+lists the seconds of that part. The other side of the recording must be silent in that part, and it may speak in the
+rest of the line. Such a sample helps guesses only and never applies a name. When nobody clearly leads the line, or the
+clean part belongs to another voice, the answer teaches nothing. The decision is in
+`docs/adr/0100-meetings-sample-from-the-clean-part.md`.
+
+An answer about several lines names and teaches the lines that its clip plays, and not the lines of other people between
+them. A question about a whole voice plays the longest clean sample of the voice, up to 15 seconds, and the answer
+teaches that sound alone. A sample that an earlier version cut from a line between the decided ones supports no name. `voices` and the window mark it
+"Its answer was about other lines", and you can remove it. The decision is in `docs/adr/0101-meetings-answer-teaches-the-sound-that-was-heard.md`.
+
+A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without
+an answered question. `meetings.voices.guessFrom` chooses which ones, for the whole library:
+
+- `answers` (the default): none. Only answered questions and confirmations teach, as before the key existed.
+- `enrolments`: also the samples a person enrolled by hand (`voices add --confirmed`).
+- `assignments`: also the lines a person named by ear (a line assignment). `voices backfill` cuts such a line into a
+  sample only where a finish run's sampler hears one voice in it, or in its clean part (it runs the finish's recording
+  stage, which takes minutes per meeting). The sample's origin is `assign`; its learn receipt names the assignment (`a<n>`) and the
+  journal entry that gave it. An agent's assignment gives no sample.
+
+These samples never give an applied name and never enter the strict library tier, and a meeting never learns from its
+own recording. A sample of an assignment counts only while the assignment stands as the person gave it: an Undo, a new
+person for the line, or a later assignment over it makes the guess tier refuse it (`assignment-changed`), and `voices`
+still lists it. The decision and its measured effect are in `docs/adr/0079-meetings-person-samples-as-guesses.md`.
+
+```sh
+tools meetings config set meetings.voices.guessFrom enrolments
+tools meetings config set meetings.voices.guessFrom assignments
+tools meetings voices backfill --project harbor
+tools meetings config set meetings.voices.guessFrom answers
+```
+
+`meetings.voices.wholeVoices` decides whether an answer also teaches the whole voice that it names. A finish groups the
+lines of a recording by voice, and one voice can hold minutes of speech although no single line of it is clean enough
+for a sample.
+
+- `off` (the default): no. Nothing is kept, and every output is what it was before the key existed.
+- `answers`: a voice of 30 seconds or more that an answer names helps guesses in other meetings. Only an answer in the
+  window, on the command line or to an approved request counts. An answer in the `listen` session, a line named by
+  ear, an agent and a guess teach no whole voice.
+
+A project can have its own value (`projects.<name>.voices.wholeVoices`). It decides for the project's meetings both
+whether they teach and whether they guess from whole voices.
+
+With `answers`, a finish keeps the long voices of the recording in the meeting's folder (`evidence/heard-voices.json`).
+For a meeting finished earlier, `voices backfill <meeting>` hears it once, which takes minutes. The sample itself is
+never saved: each read works it out from the answers of the record, at most one per person, side and meeting. So an Undo
+retires it at once, and so does an answer or an ear-named line that gives the same voice to another person. The voice
+library's file never holds one, so `voices` does not list it, and an older GenesisTools ignores the kept voices. The
+decision and its measured effect are in `docs/adr/0094-meetings-whole-voice-of-an-answer.md`.
+
+```sh
+tools meetings config set meetings.voices.wholeVoices answers
+tools meetings config set projects.harbor.voices.wholeVoices off
+tools meetings voices backfill --project harbor
+```
 
 `voices remove <person>` forgets samples, so a later eligible backfill can recover them. For a numbered selection, give the project and its one-based sample number. Omitting the number selects all of that person's samples in the project. When several projects or people match, use a project or a stable ID. To inspect and confirm a removal across invocations, pass the returned `planToken` with the same selector. A change to the selection or revision makes the plan stale. An all-project bulk removal requires this preview.
 
@@ -1199,8 +1480,8 @@ same service contracts. `lines({withSuggested:true,applyAbove:0.8})` and `items.
 as fractions. The CLI threshold uses percentages. Set the project before polishing so its dictionary can apply;
 project suggestions use earlier shared attendees/title words, and an unassigned meeting warns when dictionaries exist.
 Agent findings may attach an explicit `signature` and `candidates` to speaker ranges and the same `signature` to their
-question. Only matching labels and evidence identities propagate an answer to unasked ranges. Unknown call-channel
-observations produce unresolved candidate ranges, never an inferred shared voice identity or propagated answer.
+question. The signature groups the questions of one doubt; an answer never names a range that it did not ask about.
+Unknown call-channel observations produce unresolved candidate ranges, never an inferred shared voice identity.
 
 The listening budget is an upper bound. On a verified recording, the opt-in modes keep
 questions for commitments, genuine conflicts, possible splits and useful repeated passages.

@@ -1,13 +1,17 @@
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { plainIssues } from "@genesiscz/utils/cli/flag-issues";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { ui } from "@genesiscz/utils/cli/ui";
 import { colorizeUnifiedDiff } from "@genesiscz/utils/diff";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
-import { FINISH_MODES, finishParamsSchema } from "../lib/finish";
+import { describeMode } from "../lib/engine/modes/resolve";
+import { withJob } from "../lib/engine-jobs/gate";
+import { FINISH_MODES, type FinishParams, type FinishResult, finishMode, finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
 import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
@@ -28,6 +32,12 @@ function finishTarget(ref: string) {
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
 const DIFF_LINES_SHOWN = 80;
+
+/** The same words `meetings suggest` prints for its mode; the receipt's mode alone when the meeting changed since. */
+async function finishModeText(params: FinishParams, result: FinishResult): Promise<string> {
+    const resolved = await finishMode(params, { store: new MeetingStore() });
+    return resolved.mode === result.mode ? describeMode(resolved) : result.mode;
+}
 
 /** A verdict that fails `--check`: the file is behind its sources, edited by hand, missing or from a newer build. */
 function checkFails(result: PolishBuildResult): boolean {
@@ -102,18 +112,22 @@ export function registerPolishCommands(program: Command): void {
     program
         .command("finish <meeting>")
         .description("Finish a meeting from local evidence and return a recoverable receipt")
-        .requiredOption(
+        .option(
             "--intent <id>",
-            "a unique ID for this attempt. Reuse it with the same input after an interruption"
+            "the ID of an earlier attempt, to repeat it after an interruption; a new one is made without it"
         )
-        .option("--mode [mode]", "automatic (default) or three-pass")
+        .option(
+            "--mode [mode]",
+            "automatic or three-pass for this call; without it the meeting's saved mode, its project's, then automatic"
+        )
         .option("--review <file>", "blind observations as JSON, for three-pass mode")
         .option("--json", "print the full receipt, including any review packet")
         .action(
-            async (ref: string, opts: { intent: string; mode?: string | true; review?: string; json?: boolean }) => {
+            async (ref: string, opts: { intent?: string; mode?: string | true; review?: string; json?: boolean }) => {
+                const intent = opts.intent ?? crypto.randomUUID();
                 const mode = await pickEnumFlag({
                     tool: TOOL,
-                    subcommand: ["finish", ref, "--intent", opts.intent],
+                    subcommand: ["finish", ref, "--intent", intent],
                     flag: "--mode",
                     given: opts.mode,
                     values: FINISH_MODES,
@@ -125,15 +139,23 @@ export function registerPolishCommands(program: Command): void {
                 const review = opts.review
                     ? SafeJSON.parse(await Bun.file(opts.review).text(), { strict: true })
                     : undefined;
-                const params = finishParamsSchema.parse({
-                    ref,
-                    intent: opts.intent,
-                    mode,
-                    review,
-                });
+                const input = { ref, intent, mode, review };
+                const parsed = finishParamsSchema.safeParse(input);
+
+                if (!parsed.success) {
+                    const flags = { intent: "--intent", mode: "--mode" };
+                    fail(plainIssues({ error: parsed.error, input, flags }));
+                    return;
+                }
+
+                const params = parsed.data;
                 const actor = callerActor();
                 if (actor.kind === "agent") {
                     warnOriginal(finishTarget(ref), actor);
+                }
+                if (!opts.intent) {
+                    // Before the call: an interrupted run has no receipt, and the same attempt needs this ID.
+                    ui.dim(`If this is interrupted, run it again with --intent ${params.intent}`);
                 }
 
                 await withInterrupt(async (signal) => {
@@ -141,13 +163,14 @@ export function registerPolishCommands(program: Command): void {
                         client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
                     );
                     if (opts.json) {
-                        out.result(SafeJSON.stringify(result, { strict: true }, 2));
+                        out.result(SafeJSON.stringify(withJob(result), { strict: true }, 2));
                         return;
                     }
 
                     out.result(
                         [
                             `${result.ref} — ${result.status}`,
+                            `Mode: ${await finishModeText(params, result)}.`,
                             ...(result.document ? [result.document.path] : []),
                             ...result.reasons,
                             ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),
@@ -183,7 +206,7 @@ export function registerPolishCommands(program: Command): void {
                 });
 
                 if (opts.json) {
-                    out.result(SafeJSON.stringify(result, null, 2));
+                    out.result(SafeJSON.stringify(withJob(result), null, 2));
                 } else {
                     report(result);
                 }

@@ -3,6 +3,7 @@ import { appliedLine, itemWhat } from "@app/meetings/lib/item-text";
 import { agentInstructionsResult } from "@genesiscz/utils/ai/agent-instructions";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
+import { plainIssues } from "@genesiscz/utils/cli/flag-issues";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { createQuietSpinner } from "@genesiscz/utils/cli/quiet-spinner";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -39,8 +40,10 @@ import pc from "picocolors";
 import { z } from "zod";
 import { planFindings } from "../lib/add-findings";
 import { decideResult, decisionOf, filteredNothing, reopenResult } from "../lib/decide";
-import { decisionActionSchema } from "../lib/decision-actions";
+import { type DecisionAction, decisionActionSchema } from "../lib/decision-actions";
 import { callerActor, planAgentReverts } from "../lib/decision-journal";
+import { describeMode } from "../lib/engine/modes/resolve";
+import { withJob } from "../lib/engine-jobs/gate";
 import { FINDING_KINDS, findingProblems, findingSchema, findingsFileSchema } from "../lib/findings";
 import { joinGaps } from "../lib/join-clock";
 import { setMeetingFields } from "../lib/meeting-fields";
@@ -66,6 +69,7 @@ import { printSpeakerStats } from "../lib/speakers-view";
 import { isSuggestRule, SUGGEST_RULES } from "../lib/suggest";
 import { runSuggest } from "../lib/suggest-run";
 import { correctTranscript, outcomeText } from "../lib/transcript-corrections";
+import { markUnconfirmed, UNCONFIRMED_LEGEND } from "../lib/transcript-document";
 import { voiceReadiness } from "../lib/voice-readiness";
 import { correctedTranscriptRead, speakerStatsRead, windowJson } from "../lib/window-reads";
 import { DEFAULT_WORD_CHECK, WORD_CHECKS } from "../lib/word-check";
@@ -207,7 +211,7 @@ async function rows(ref: string, opts: { all?: boolean; json?: boolean; applyAbo
     }
 
     if (opts.json) {
-        out.result(windowJson(answer));
+        out.result(windowJson(withJob(answer)));
         return;
     }
 
@@ -320,7 +324,7 @@ async function suggest(
     let voiceLabel: string | undefined;
     hintIfSeatsUnset(record);
     try {
-        const { fresh, retired, warnings, deviceOffers } = await runSuggest({
+        const { fresh, retired, warnings, deviceOffers, mode } = await runSuggest({
             store,
             record,
             rules,
@@ -346,6 +350,7 @@ async function suggest(
         });
 
         const saved = store.read(record.id) ?? record;
+        ui.info(`Mode: ${describeMode(mode)}.`);
         const attendance = attendanceWarning(saved);
         for (const warning of warnings) {
             ui.warn(warning);
@@ -938,7 +943,7 @@ async function speakersStats(ref: string, opts: { gap?: string; attendance?: str
         const stats = await speakerStatsRead({ store, record, gapSec, attendance: opts.attendance });
 
         if (opts.json) {
-            out.result(windowJson(stats));
+            out.result(windowJson(withJob(stats)));
             return;
         }
 
@@ -1056,7 +1061,11 @@ async function transcript(
         }
         const { applyAbove, ...flags } = opts;
         const threshold = applyAbove === undefined ? undefined : Number(applyAbove) / 100;
-        const { markdown, applied } = await correctedTranscriptRead({
+        const {
+            markdown,
+            applied,
+            config: read,
+        } = await correctedTranscriptRead({
             store,
             record,
             format,
@@ -1079,7 +1088,8 @@ async function transcript(
             const { meetingWordTimingCache } = await import("../lib/word-timings");
             const { timedTranscriptView } = await import("../lib/window-reads");
             const view = timedTranscriptView(record, applied);
-            out.result(windowJson({ meeting: view.meeting, ...meetingWordTimingCache(record.id).read(view.entries) }));
+            const timed = { meeting: view.meeting, ...meetingWordTimingCache(record.id).read(view.entries) };
+            out.result(windowJson(withJob(timed)));
             return;
         }
 
@@ -1088,12 +1098,34 @@ async function transcript(
             return;
         }
 
-        out.print(
-            `${[record.title, localTime(record.start), "", ...transcriptTextLines(turnsWithGaps(groupTurns(applied.entries), joinGaps(record)), opts.timestamps === true)].join("\n").trimEnd()}\n`
-        );
+        const { entries, unconfirmed } = read.global.export.markUnconfirmed
+            ? markUnconfirmed(applied.entries)
+            : { entries: applied.entries, unconfirmed: [] };
+        const head = [record.title, localTime(record.start), ...(unconfirmed.length ? [UNCONFIRMED_LEGEND] : []), ""];
+        const turns = turnsWithGaps(groupTurns(entries), joinGaps(record));
+        out.print(`${[...head, ...transcriptTextLines(turns, opts.timestamps === true)].join("\n").trimEnd()}\n`);
     } catch (err) {
         fail(err);
     }
+}
+
+/** `decide --action`: the parsed action, or one sentence that names the wrong field, its value and the allowed ones. */
+function decisionAction(text: string): DecisionAction {
+    let input: unknown;
+
+    try {
+        input = SafeJSON.parse(text, { strict: true });
+    } catch (error) {
+        throw new Error(`--action is not JSON: ${text}. Try {"kind":"confirm","items":["i1"]}.`, { cause: error });
+    }
+
+    const parsed = decisionActionSchema.safeParse(input);
+
+    if (!parsed.success) {
+        throw new Error(plainIssues({ error: parsed.error, input, within: "--action" }));
+    }
+
+    return parsed.data;
 }
 
 export function registerItemCommands(program: Command): void {
@@ -1108,7 +1140,7 @@ export function registerItemCommands(program: Command): void {
         .action(
             async (meeting: string, options: { action: string; reason?: string; plan?: boolean; json?: boolean }) => {
                 try {
-                    const action = decisionActionSchema.parse(SafeJSON.parse(options.action, { strict: true }));
+                    const action = decisionAction(options.action);
                     const params = { meeting, action, ...(options.reason ? { reason: options.reason } : {}) };
                     const result = await withMeetingsClient(async (client) =>
                         options.plan

@@ -14,6 +14,7 @@ import { formatClock, parseClock } from "@genesiscz/utils/transcribe/render";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
+import { withJob } from "../lib/engine-jobs/gate";
 import { confirmVoiceSample } from "../lib/person-door";
 import { type MeetingsParams, type MeetingsResult, voicesReject } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
@@ -232,6 +233,9 @@ async function listPeople(opts: VoiceOptions) {
                 [
                     opts.project ? `#${sample.sample}  ${sample.id}` : sample.id,
                     `${sample.origin} / ${sample.acquiredBy}${sample.transferred ? " (moved)" : ""}`,
+                    sample.soundsLike ? `Sounds like ${sample.soundsLike}: not used for names` : "",
+                    sample.otherLine ? "Its answer was about other lines: not used for names" : "",
+                    sample.decision ? `From ${sample.decision.item} of decision ${sample.decision.token}` : "",
                     sample.meeting,
                     sample.title,
                     sample.words,
@@ -585,7 +589,7 @@ export function registerVoicesCommand(program: Command): void {
                     }
                 }
                 if (format === "json") {
-                    out.result(SafeJSON.stringify(result));
+                    out.result(SafeJSON.stringify(withJob(result)));
                     return;
                 }
                 if (format === "tsv" && "lines" in result) {

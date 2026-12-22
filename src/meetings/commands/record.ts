@@ -23,7 +23,7 @@ import { formatClock, localTime, parseClock } from "@genesiscz/utils/transcribe/
 import { type Command, Option } from "commander";
 import { collectAndReport } from "../lib/collect";
 import { hasFrameIndex, ocrBacklog, ocrPendingNote } from "../lib/frame-index";
-import { askProjectAtEnd } from "../lib/meeting-end";
+import { meetingEnded } from "../lib/meeting-end";
 import {
     captureBlockersRead,
     captureBlockersStatusLines,
@@ -444,7 +444,7 @@ async function runCommand(
 
     // Every recording ends here, however it was started (by hand, by the watcher, from the REPL), and a failed one
     // still ended the meeting.
-    await askProjectAtEnd(store, id);
+    await meetingEnded(store, id);
 }
 
 interface ScreenOptions {

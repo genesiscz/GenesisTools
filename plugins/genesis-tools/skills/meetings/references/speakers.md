@@ -149,6 +149,10 @@ least two other independent clips for its similarity score. Overlapping copies o
 an independent comparison. The JSON result can also name the most similar compatible clip from another owner.
 Play both IDs if that helps the listener distinguish the speakers. A missing score supplies no basis for rejection.
 
+A row of the voice list with `soundsLike` ("Sounds like Lark Fen" in the table) is nearer to that person's samples than
+to its own person's. It is saved, but no meeting uses it for a name or a guess. Play it with the user and correct it
+when they hear the other person. The mark is computed on each read, so it goes away with the correction.
+
 For example, suppose a sample under Mica Vale sounds unlike the other clips. If the owner hears Lark Fen speaking
 alone, move the sample to Lark. If the owner can rule out Mica but cannot name the speaker, reject it as
 `wrong-person`. If both voices overlap, choose `several-voices`. For an unusable recording choose `bad-audio`.
@@ -253,7 +257,9 @@ settle as many other lines as possible. On the example meeting this cut 250 cand
 In the automatic mode the tool applies these rules (`tools meetings suggest`, then `tools meetings listen`). In the
 three-pass mode the agent applies them when it adds questions with `tools meetings items add --kind question`, which
 warns about a question whose text repeats another open question (name the time or quote the words instead), one that
-decides no item, and one with no priority. Give each question `priority` (`--priority` or the batch field) on the scale of rule 4 above,
+decides no item, and one with no priority. A speaker question that decides no item names every line that starts in its
+range with the answer, so give it the exact range, and use `--about text` (`about: "text"`) when it does not ask who
+speaks. Give each question `priority` (`--priority` or the batch field) on the scale of rule 4 above,
 (1 - confidence) x impact x reach, the one suggest uses: one unsure question is about 1 to 3, a cluster 6 or more.
 Listen asks the highest first, and one under `playback.listen.minPriority` (0.5) only with `--item`. The
 cap is one for speakers and terms together (`global.suggest.questionCap` for suggest and

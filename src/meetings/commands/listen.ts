@@ -22,6 +22,7 @@ import {
     type MeetingRecord,
     MeetingStore,
     QUESTION_GROUPS,
+    type QuestionGroup,
 } from "@genesiscz/utils/meetings/record";
 import { type ChoiceRow, choiceChip, choiceSelect, heardMark } from "@genesiscz/utils/prompts/clack/choice-select";
 import { searchSelect } from "@genesiscz/utils/prompts/clack/search-select";
@@ -36,6 +37,7 @@ import { clipPlayer, cutClip, playClip } from "../lib/audio";
 import { MeetingComments } from "../lib/comments";
 import type { JournalEntry } from "../lib/decision-actions";
 import { callerActor } from "../lib/decision-journal";
+import { contradictionOf } from "../lib/engine/review/contradiction";
 import type { Finding } from "../lib/findings";
 import { personKey, personPresent, typedChoice } from "../lib/listen-answers";
 import {
@@ -63,6 +65,7 @@ import {
     type HeardContext,
     heardTimes,
     NONE_OF_THESE,
+    namedSinceAskedReason,
     openQuestions,
     type QuestionItem,
     questionIdOf,
@@ -74,6 +77,14 @@ import { speakerAnswerScores } from "../lib/review-rows";
 import { openMeetingsClient } from "../lib/service/client";
 import { fail, TOOL, unknownMeetingText } from "../lib/shared";
 import { printRelayed, printRelayFailure, runConfirmRelayed, tryConfirmRelayed } from "./relayed";
+
+/** What a count of open questions calls each group. */
+const GROUP_NOUNS: Record<QuestionGroup, string> = {
+    rules: "from the rules",
+    "spot-check": "random checks",
+    "long-stretch": "long passages",
+    words: "about repeated words",
+};
 
 const PAD_CHOICES = [5, 10] as const;
 const AGAIN = "\u0000again";
@@ -229,15 +240,19 @@ function choiceRows(options: {
             kind: "action",
             glyph: "⏯",
         },
-        {
-            value: NONE_OF_THESE,
-            label: "None of these",
-            hint: "rejects the items it decides",
-            kind: "action",
-            glyph: "⊘",
-            paint: pc.red,
-        },
-        ...(question.about === "speaker"
+        ...(contradictionOf(question)
+            ? []
+            : [
+                  {
+                      value: NONE_OF_THESE,
+                      label: "None of these",
+                      hint: "rejects the items it decides",
+                      kind: "action" as const,
+                      glyph: "⊘",
+                      paint: pc.red,
+                  },
+              ]),
+        ...(question.about === "speaker" && !contradictionOf(question)
             ? [
                   {
                       value: SPLIT,
@@ -768,6 +783,11 @@ class TerminalAdapter implements ListenAdapter {
             return;
         }
 
+        if (note.kind === "refused") {
+            ui.warn(`${note.label}: the answer was not saved, and the question stays open: ${note.reason}.`);
+            return;
+        }
+
         if (note.kind === "undone") {
             ui.dim(`  back to ${note.label}: its answer is undone`);
             return;
@@ -969,9 +989,11 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         );
         return;
     }
-    for (const name of QUESTION_GROUPS) {
-        ui.dim(`${name}: ${eligible.filter((question) => (question.group ?? "rules") === name).length}`);
-    }
+    const waiting = QUESTION_GROUPS.flatMap((name) => {
+        const count = eligible.filter((question) => (question.group ?? "rules") === name).length;
+        return count ? [`${count} ${GROUP_NOUNS[name]}`] : [];
+    });
+    ui.dim(`Open questions: ${waiting.join(", ") || "none"}`);
     if (opts.subscribeAnswers) {
         await subscribe(meeting, store, opts);
         return;
@@ -1208,7 +1230,8 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         // A named question that is not open was not answered, so that exits 1; an empty round is no failure.
         opts.item
             ? fail(
-                  `${opts.item} is not an open question in ${meeting.id} (${TOOL} items ${meeting.id} --kind question)`
+                  (itemId && namedSinceAskedReason(meeting, itemId)) ??
+                      `${opts.item} is not an open question in ${meeting.id} (${TOOL} items ${meeting.id} --kind question)`
               )
             : ui.info(`No open questions in ${meeting.id}. Suggest some: ${TOOL} suggest ${meeting.id}`);
         return;
@@ -1284,6 +1307,7 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                     (await (record.id === opened.record.id ? opened : OpenedMeeting.of(store, record)).meeting())
                         .transcript,
                 micShare: async () => (await opened.energy()).share,
+                segments: async () => (await opened.evidence())?.segments ?? [],
             },
         });
         // Ctrl-C outside a prompt (while a clip is cut) ends the process; the exit handler still closes the round.
