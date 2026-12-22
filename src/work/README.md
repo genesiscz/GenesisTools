@@ -422,7 +422,7 @@ drops is deleted outside when the connector made it; a link made by hand there s
   (`settings.mcp.server`); the gateway of mcp-manager holds the login. `api` calls the tracker's own HTTP API
   (`settings.api.baseUrl` and `settings.api.token`, a pointer into the vault, never the token itself). Without
   `transport` the MCP way is in use when it has settings, and a section written before (`settings.server`) reads as
-  `mcp.server`. Both ways send the same calls and read the same answers (`docs/adr/0069-work-tracker-door.md`).
+  `mcp.server`. Both ways send the same calls and read the same answers (`docs/adr/0086-work-tracker-door.md`).
   `tools work connector api tracker --base-url <url> [--project <p>] [--use]` saves the address and the token: the
   token is piped on standard input or typed at a hidden prompt, never given as a flag. `tools work connector check
   tracker` makes one read through the way in use and changes nothing. `tools work config set

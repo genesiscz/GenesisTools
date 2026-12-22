@@ -1736,6 +1736,17 @@ describe("the tracker connector", () => {
         }
     });
 
+    test("asked keys that sit below one another come back parent first", async () => {
+        const call = async (_server: string, _tool: string, args?: Record<string, unknown>) => {
+            const id = Number(args?.id);
+            const task = { id, title: `task ${id}`, status: "todo", ...(id === 11 ? { parentId: 10 } : {}) };
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+        const read = await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["11", "10"] });
+        expect(read.map((task) => task.remoteKey)).toEqual(["10", "11"]);
+    });
+
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
         const calls: { tool: string; args?: Record<string, unknown> }[] = [];
         const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
