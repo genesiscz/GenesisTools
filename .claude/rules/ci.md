@@ -49,7 +49,8 @@ Loaded by Claude Code when you read, write or edit a file under `.github/`, `scr
 - **A retry of a push that passed runs only the stack guard and the personal-data probe** (`scripts/ci/push-receipt.ts`).
   A receipt in `<git common dir>/genesis-push-receipts/` holds for 12 hours, keyed by the pushed commit, the range base,
   `.githooks`, `scripts`, the biome, TypeScript and package files, the lockfile, the needle list's hash and the Bun and
-  tsc-rs versions. It is written only when every stage passed and none was held. A new input that decides a stage's
+  tsc-rs versions. It is written only when every stage passed, none was held, and no source file of the folder the
+  stages read (the checkout, or the clone of the pushed commit) was written during the run. A new input that decides a stage's
   result goes into `DECIDING_PATHS` or `receiptKey`.
 - **Heavy checks of one repository share one slot** (`scripts/ci/local-check-slot.ts`): typecheck, the roster
   generator and a full or large lint. A `--no-rosters --changed` lint of at most 300 files runs beside them (about

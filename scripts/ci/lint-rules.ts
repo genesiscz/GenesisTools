@@ -3284,8 +3284,11 @@ async function main(files: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-    const files = await targetFiles();
     // A push lints a handful of files in seconds, and waited up to 11 minutes behind another worktree's typecheck.
-    const small = !includeRosters && flagValue("--changed") !== undefined && files.length <= SLOTLESS_MAX_FILES;
-    process.exitCode = small ? await main(files) : await withLocalCheckSlot(() => main(files));
+    const changed = !includeRosters && flagValue("--changed") !== undefined ? await targetFiles() : null;
+    process.exitCode =
+        changed && changed.length <= SLOTLESS_MAX_FILES
+            ? await main(changed)
+            : // Listed inside the slot: a file committed during the wait (up to 15 minutes) is linted as well.
+              await withLocalCheckSlot(async () => main(await targetFiles()));
 }

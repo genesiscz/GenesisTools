@@ -4,17 +4,20 @@
  * the push fails after a green run, and everything ran again (2026-12-21).
  *
  *   bun scripts/ci/push-receipt.ts check <repo> <sha> <base>   exit 0 and the line that names the receipt, else exit 1
- *   bun scripts/ci/push-receipt.ts key <repo> <sha> <base>     prints the key of what would be checked now
- *   bun scripts/ci/push-receipt.ts write <repo> <sha> <base> <key at the start> [run folder]
+ *   bun scripts/ci/push-receipt.ts start <repo> <sha> <base> <checked folder>   prints what the run starts from
+ *   bun scripts/ci/push-receipt.ts write <repo> <sha> <base> <checked folder> <what start printed> [run folder]
  *
  * The key covers the pushed commit, the range base, and everything outside it that decides the result: the hook and the
  * checking scripts as they are on disk, the biome, TypeScript and package files, the lockfile, the needle list's hash
- * and the compiler and Bun versions. Any doubt (an unreadable input, a key that moved during the run, a held stage)
- * means no receipt, and no receipt means every stage runs.
+ * and the compiler and Bun versions. The stages read the files of the checked folder (the checkout, or the clone of the
+ * pushed commit), so `start` and `write` also compare the identity of every source file there: an edit during the run
+ * moves it, also when the edit was taken back. Any doubt (an unreadable input, a key or a file that moved during the
+ * run, a held stage) means no receipt, and no receipt means every stage runs.
  */
 import { createHash } from "node:crypto";
 import {
     existsSync,
+    lstatSync,
     mkdirSync,
     readdirSync,
     readFileSync,
@@ -111,6 +114,43 @@ export function receiptKey({ repo, sha, base, markersFile = markersPath() }: Rec
     return hash.digest("hex");
 }
 
+/** True when `folder` holds exactly the commit, apart from untracked files that no stage reads. */
+function holdsCommit(folder: string, sha: string): boolean {
+    const diff = spawnWithDeadline(["git", "-C", folder, "diff", "--quiet", sha, "--"]);
+
+    if (diff.exitCode !== 0) {
+        return false;
+    }
+
+    // The same endings as `checkout_differs` in .githooks/pre-push.
+    return !git(folder, ["ls-files", "-z", "--others", "--exclude-standard"])
+        .split("\0")
+        .some((file) => /\.([cm]?[jt]sx?|jsonc?|css|sh)$/.test(file));
+}
+
+/** The identity of every file the stages can read in `folder`: any write moves a file's change time. */
+function filesState(folder: string): string {
+    const hash = createHash("sha256");
+
+    for (const file of git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\0")) {
+        const status = file ? lstatSync(join(folder, file), { bigint: true, throwIfNoEntry: false }) : undefined;
+        hash.update(
+            `${file}\0${status ? `${status.ino}:${status.size}:${status.mtimeNs}:${status.ctimeNs}` : "gone"}\0`
+        );
+    }
+
+    return hash.digest("hex");
+}
+
+/**
+ * What a run starts from: the receipt key and the state of the files its stages read. Null when the folder does not
+ * hold the pushed commit. The state is read first, so an edit between the two reads shows at the end of the run.
+ */
+export function startOf(input: ReceiptInput & { checked: string }): string | null {
+    const state = filesState(input.checked);
+    return holdsCommit(input.checked, input.sha) ? `${receiptKey(input)}:${state}` : null;
+}
+
 /** One folder for every worktree of the repository: the key already covers what differs between them. */
 function receiptDir(repo: string): string {
     return join(git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim(), "genesis-push-receipts");
@@ -152,12 +192,14 @@ function heldSomething(runDir: string): boolean {
 }
 
 /** Writes the receipt of a run in which every stage passed; null when there is a reason to doubt it. */
-export function writeReceipt(input: ReceiptInput & { startKey: string; runDir?: string }): string | null {
-    const key = receiptKey(input);
-
-    if (key !== input.startKey || (input.runDir && heldSomething(input.runDir))) {
+export function writeReceipt(
+    input: ReceiptInput & { checked: string; startedFrom: string; runDir?: string }
+): string | null {
+    if (startOf(input) !== input.startedFrom || (input.runDir && heldSomething(input.runDir))) {
         return null;
     }
+
+    const [key] = input.startedFrom.split(":");
 
     const dir = receiptDir(input.repo);
     mkdirSync(dir, { recursive: true });
@@ -186,17 +228,25 @@ export function writeReceipt(input: ReceiptInput & { startKey: string; runDir?: 
 }
 
 function main(argv: string[]): number {
-    const [command, repo, sha, base = "", startKey = "", runDir] = argv;
+    const [command, repo, sha, base = "", checked, startedFrom = "", runDir] = argv;
 
     if (!repo || !sha) {
-        out.printlnErr("usage: push-receipt.ts check|key|write <repo> <sha> <base> [start key] [run folder]");
+        out.printlnErr(
+            "usage: push-receipt.ts check|start|write <repo> <sha> <base> [checked folder] [what start printed] [run folder]"
+        );
         return 2;
     }
 
     const input = { repo, sha, base };
 
-    if (command === "key") {
-        out.println(receiptKey(input));
+    if (command === "start" && checked) {
+        const started = startOf({ ...input, checked });
+
+        if (!started) {
+            return 1;
+        }
+
+        out.println(started);
         return 0;
     }
 
@@ -213,8 +263,8 @@ function main(argv: string[]): number {
         return 0;
     }
 
-    if (command === "write") {
-        return writeReceipt({ ...input, startKey, runDir: runDir || undefined }) ? 0 : 1;
+    if (command === "write" && checked && startedFrom) {
+        return writeReceipt({ ...input, checked, startedFrom, runDir: runDir || undefined }) ? 0 : 1;
     }
 
     return 2;
