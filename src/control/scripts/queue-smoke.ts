@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { withFixture, withScratch } from "../lib/bench/fixture";
+import { scriptedPlanner } from "../lib/bench/scripted-planner";
 import type { QueueResult } from "../lib/computer-use/live";
-import type { LivePlanner } from "../lib/computer-use/live-planner";
 import { ComputerUse } from "../lib/computer-use/session";
 import { setCursorFeedbackEnabled } from "../lib/runner";
 
@@ -28,25 +28,6 @@ const CASES = [
 const help = `Usage: bun src/control/scripts/queue-smoke.ts [--only <case>] [--runs <n>]
 Cases: ${CASES.join(", ")}.
 Prints one JSON line for each run. Uses no model and no account.`;
-const LINE_MS = 30;
-
-function scripted(replies: string[][]): LivePlanner {
-    let turn = 0;
-    return {
-        async plan({ onText, signal, prompt }) {
-            const start = performance.now();
-            for (const line of replies[turn++] ?? ['stop "the script is over"']) {
-                await Bun.sleep(LINE_MS);
-                signal.throwIfAborted();
-                onText(`${line}\n`);
-            }
-
-            return { firstTextMs: LINE_MS, totalMs: performance.now() - start, sentBytes: prompt.length };
-        },
-        close() {},
-    };
-}
-
 const digits = Array.from({ length: 9 }, (_, i) => String(i + 1));
 const presses = [...digits, "Clear"].map((name) => `click "${name}"`);
 
@@ -204,7 +185,7 @@ for (const [name, { scene, goal, replies, strict, picture = "never", check }] of
     for (let run = 1; run <= runs; run++) {
         const row = await withScratch(name, (folder) =>
             withFixture({ scene, seed: run, folder }, async ({ pid, rows }) => {
-                const computer = new ComputerUse({ livePlanner: async () => scripted(replies) });
+                const computer = new ComputerUse({ livePlanner: async () => scriptedPlanner(replies) });
                 try {
                     const live = computer.live({ app: String(pid), timeout_ms: 20_000 });
                     const result = await live.drive({
