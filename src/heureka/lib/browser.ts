@@ -24,6 +24,28 @@ export interface InPageResponse {
 }
 
 /**
+ * The in-tab program of one request. The tab was on www.heureka.cz when it was picked and can have moved since, so
+ * the program checks the origin itself before it sends anything.
+ */
+export function heurekaFetchSource(
+    url: string,
+    init: { method?: string; headers?: Record<string, string>; body?: string }
+): string {
+    return `async () => {
+        if (location.origin !== ${SafeJSON.stringify(new URL(HEUREKA_HOME).origin)}) {
+            throw new Error("the heureka tab left www.heureka.cz, so no request was sent");
+        }
+        const response = await fetch(${SafeJSON.stringify(url)}, {
+            method: ${SafeJSON.stringify(init.method ?? "GET")},
+            credentials: "include",
+            headers: ${SafeJSON.stringify(init.headers ?? {})},
+            body: ${init.body === undefined ? "undefined" : SafeJSON.stringify(init.body)},
+        });
+        return { status: response.status, text: await response.text() };
+    }`;
+}
+
+/**
  * Heureka sits behind Cloudflare and DataDome: a plain fetch, curl with a Chrome user agent included, gets HTTP 403.
  * So every request runs inside a real tab of the user's browser on www.heureka.cz (Runtime.evaluate of a fetch),
  * with that tab's cookies. One tab serves the whole run: an open www.heureka.cz tab when there is one (never
@@ -60,15 +82,7 @@ export class HeurekaTab {
 
     /** `fetch(url, init)` inside the tab; the answer's status and text. */
     async fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
-        const source = `async () => {
-            const response = await fetch(${SafeJSON.stringify(url)}, {
-                method: ${SafeJSON.stringify(init.method ?? "GET")},
-                credentials: "include",
-                headers: ${SafeJSON.stringify(init.headers ?? {})},
-                body: ${init.body === undefined ? "undefined" : SafeJSON.stringify(init.body)},
-            });
-            return { status: response.status, text: await response.text() };
-        }`;
+        const source = heurekaFetchSource(url, init);
         const answer = await this.driver.evaluate(this.tabId, source, { deadlineMs: FETCH_DEADLINE_MS });
         if (!isInPageResponse(answer)) {
             throw new Error(`The heureka tab answered ${url} with no response`);
