@@ -123,9 +123,21 @@ const NOT_COMPARED: Readonly<Record<string, string>> = Object.freeze({
     "call detector returned deadline": "the call's sound took too long",
 });
 
+const NOT_COMPARED_TEXT = "The voices in the recording were not compared: ";
+
 /** One entry of `RecordingReport.unavailable` as a person reads it. */
 export function notCompared(reason: string): string {
-    return `The voices in the recording were not compared: ${NOT_COMPARED[reason] ?? reason}. Names there come without the sound.`;
+    return `${NOT_COMPARED_TEXT}${NOT_COMPARED[reason] ?? reason}. Names there come without the sound.`;
+}
+
+/** The run warnings that `notCompared` wrote. */
+export function isNotCompared(warning: string): boolean {
+    return warning.startsWith(NOT_COMPARED_TEXT);
+}
+
+/** How a sound that no detector heard stands in `RecordingReport.unavailable`. */
+export function unheardReason({ side, reason }: UnheardSound): string {
+    return side ? `${side} detector returned ${reason}` : reason;
 }
 
 type Request = {
@@ -261,7 +273,7 @@ export class RecordingInputs {
 
     private lose(sound: UnheardSound) {
         this.report.unheard.push(sound);
-        this.report.unavailable.push(sound.side ? `${sound.side} detector returned ${sound.reason}` : sound.reason);
+        this.report.unavailable.push(unheardReason(sound));
     }
 
     private cutLines(micShare: NonNullable<AcousticShare["raw"]>): void {
