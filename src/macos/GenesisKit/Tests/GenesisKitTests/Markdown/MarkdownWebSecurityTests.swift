@@ -354,8 +354,23 @@ final class MarkdownWebSecurityTests: XCTestCase {
         let coordinator = try XCTUnwrap(liveCoordinator)
         coordinator.web = page
         coordinator.render(markdown)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await waitUntilDrawn(page)
         return (page, coordinator)
+    }
+
+    /// Until the note's images or chips stand in the page and two reads in a row agree: the page draws a document
+    /// more than once, and on a loaded Mac a fixed wait read it while it was still empty.
+    private func waitUntilDrawn(_ page: WKWebView) async throws {
+        var last = ""
+        for _ in 0..<100 {
+            let now = try await page.evaluateJavaScript("""
+            (function(){var a=document.querySelector('#gn-article');
+            return a&&a.querySelector('img,.gn-img-missing,.gn-json-chip')?a.innerHTML:'';})()
+            """) as? String ?? ""
+            if !now.isEmpty, now == last { return }
+            last = now
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
     }
 
     /// Every Obsidian form resolves to a file that loads through gnmedia:
