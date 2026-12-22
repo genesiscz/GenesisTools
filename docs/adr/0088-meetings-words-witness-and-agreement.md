@@ -52,9 +52,14 @@ percentage.
    agent judges the speakers there.
 11. **A question about single lines closes when the voice of its lines answers it.** Records from before this decision
    hold such questions, and nothing closed them. A run closes one when each of its lines has a decided name, or belongs
-   to a voice that has a name for sure or its own question. A question that somebody wrote stays open in two more
-   cases: the voice is too short to ask, or several people speak on the line. Then no other question asks it. A closed
-   question keeps `retired: "voice-decides"`, and a later run that no longer finds the reason opens it again.
+   to a voice that has a name for sure or its own question, or when fewer than two people are left to choose from. A
+   question that somebody wrote stays open in three cases: only one person is left, the voice is too short to ask, or
+   several people speak on the line. Then no other question asks it. A closed question keeps
+   `retired: "voice-decides"`, and a later run that no longer finds the reason opens it again.
+12. **The question tells what the transcript calls the voice.** Two witnesses name nobody, and the source still writes one
+   name on at least 80 % of the lines that it names, and on half of all lines of the voice: the question says so and
+   offers that person first. It is no witness. A source gives one name to several voices, and nobody checked by ear how
+   often such a name is right.
 
 ## Numbers
 

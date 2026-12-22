@@ -674,6 +674,7 @@ describe("suggestions from whole voices", () => {
             withoutAnswers?: GroupName[];
             hearings?: Hearing[];
             assignments?: unknown[];
+            transcript?: SourceMeeting["transcript"];
         } = {}
     ) {
         const used = options.groups ?? groups;
@@ -695,7 +696,7 @@ describe("suggestions from whole voices", () => {
         });
         const inputs: SuggestInputs = {
             record,
-            meeting,
+            meeting: options.transcript ? { ...meeting, transcript: options.transcript } : meeting,
             now: START,
             rules: ["speakers", "evidence"],
             dictionary: { abbrExpansion: "every", entries: [] },
@@ -743,6 +744,30 @@ describe("suggestions from whole voices", () => {
         ]);
         expect(report[3]).toMatchObject({ firstLine: 3, question: about.id, sound: { person: TOMAS } });
         expect(report[2]!.words!.reasons).toContainEqual({ rule: "answers-a-call", lines: [0, 4, 8] });
+    });
+
+    test("a question says what the transcript calls the voice when no witness names that person", async () => {
+        const called = (name: string, lines: number[]) =>
+            meeting.transcript.map((entry, index) => (lines.includes(index) ? { ...entry, speaker: name } : entry));
+        const about = async (group: string, transcript: SourceMeeting["transcript"]) =>
+            (await planned({ transcript, people: { from: "attendance", people: PEOPLE } })).questions.find(
+                (question) => question.evidence?.voiceGroup === group
+            )!;
+        // C3 speaks lines 7, 10, 11 and 12, and nothing names it.
+        // No participant is saved, so the name of the transcript is not taken as the name of the line.
+        const all = await about("C3", called(ALICE, [7, 10, 11, 12]));
+        expect(all.question).toEndWith(
+            `The words do not say who it is. The transcript calls it ${ALICE} on all of them. Who is it?`
+        );
+        expect(all.choices[0]).toBe(ALICE);
+        // A numbered speaker on the fourth line is the source that does not know; a second person there is a doubt.
+        const mixed = (other: string) =>
+            called(ALICE, [7, 10, 11]).map((entry, index) => (index === 12 ? { ...entry, speaker: other } : entry));
+        expect((await about("C3", mixed("Speaker 4"))).question).toContain(`calls it ${ALICE} on 3 of them.`);
+        expect((await about("C3", mixed(TOMAS))).question).not.toContain("The transcript");
+        expect((await about("C3", called("Speaker 4", [7, 10, 11, 12]))).question).not.toContain("The transcript");
+        // The words already say this name.
+        expect((await about("C2", called(ALICE, [3, 6]))).question).not.toContain("The transcript");
     });
 
     test("a question about a voice plays its longest clean sample and teaches that sound alone", async () => {
@@ -850,6 +875,11 @@ describe("suggestions from whole voices", () => {
         );
         const short = await planned({ items: second.items, groups: { ...groups, voices } });
         expect(state(short)).toEqual([closed, open, closed]);
+        // One name left to choose is no question, unless somebody wrote it.
+        const alone = short.items.map((item) =>
+            item.kind === "question" && ["i901", "i902"].includes(item.id) ? { ...item, choices: [ALICE] } : item
+        );
+        expect(state(await planned({ items: alone, groups: { ...groups, voices } }))).toEqual([closed, open, closed]);
         // A decided name answers it for everybody.
         const named = short.items.map((item) =>
             item.id === at(6).id ? { ...item, status: "confirmed", speaker: ALICE } : item

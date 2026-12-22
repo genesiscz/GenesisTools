@@ -1,5 +1,6 @@
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
+import { isAnonymousSpeaker } from "@genesiscz/utils/transcribe/apply";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import {
     confirmedNames,
@@ -8,6 +9,7 @@ import {
     type QuestionContext,
     type QuestionItem,
     type RangeItem,
+    reviewEvidenceOf,
 } from "../../questions";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import type { CleanWindow } from "../learning/material";
@@ -56,23 +58,64 @@ function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice
           : `The voice sounds like ${sound.person}.`;
 }
 
+/** The transcript's own name of a voice, on how many of its lines. */
+interface TranscriptName {
+    person: string;
+    lines: number;
+}
+
+/** The transcript has one name for a voice from this share of the lines that it names, and of all its lines. */
+const TRANSCRIPT_NAME_SHARE = { named: 0.8, all: 0.5 };
+
+/**
+ * What the transcript itself calls a voice, when that is one person of the meeting and no witness named them. It is
+ * told to the person who answers and names nothing: a source often gives one name to several voices.
+ */
+function transcriptName(voice: NamedVoice, indices: readonly number[], context: QuestionContext) {
+    // `Speaker 4` on some of the lines is the source that does not know, not a second name.
+    const named = indices.filter((index) => !isAnonymousSpeaker(context.transcript[index]?.speaker ?? "unknown"));
+    const names = Map.groupBy(named, (index) => context.transcript[index]!.speaker);
+    const [top] = [...names].sort((a, b) => b[1].length - a[1].length);
+    const person = top && context.voiceNames?.people.find((name) => sameName(name, top[0]));
+    const { sound, words } = voice.finding;
+    const told = person && [sound?.person, words?.person].some((name) => name !== undefined && sameName(name, person));
+
+    if (!top || !person || told) {
+        return undefined;
+    }
+
+    const count = top[1].length;
+
+    if (count < named.length * TRANSCRIPT_NAME_SHARE.named || count < indices.length * TRANSCRIPT_NAME_SHARE.all) {
+        return undefined;
+    }
+
+    return { person, lines: count } satisfies TranscriptName;
+}
+
 /** What each witness says, in words a person reads once. */
-function textOf(voice: NamedVoice, lines: number, microphone: MicrophoneVoice["voice"] | undefined): string {
+function textOf(
+    voice: NamedVoice,
+    lines: number,
+    microphone: MicrophoneVoice["voice"] | undefined,
+    transcript: TranscriptName | undefined
+): string {
     const { words, shownAs } = voice.finding;
     const heard = soundText(voice.finding, microphone);
     // A name that only the owner's microphone gives is not something the words say.
     const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
     const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";
     const spoken = `${lines} ${lines === 1 ? "line" : "lines"}`;
-    return shownAs
-        ? `${shownAs} speaks ${spoken}. ${heard} ${said} Who is it?`
-        : `One voice speaks ${spoken}. ${heard} ${said} Who is it?`;
+    const called = transcript
+        ? ` The transcript calls it ${transcript.person} on ${transcript.lines === lines ? "all of them" : `${transcript.lines} of them`}.`
+        : "";
+    return `${shownAs ?? "One voice"} speaks ${spoken}. ${heard} ${said}${called} Who is it?`;
 }
 
-/** The people of the question: the two candidates first, then everybody else who may be in the meeting. */
-function choicesOf(voice: NamedVoice, people: readonly string[]): string[] {
+/** The people of the question: the candidates first, then everybody else who may be in the meeting. */
+function choicesOf(voice: NamedVoice, transcript: TranscriptName | undefined, people: readonly string[]): string[] {
     const { sound, words } = voice.finding;
-    const names = [voice.name.person, sound?.person, words?.person, ...people];
+    const names = [voice.name.person, sound?.person, words?.person, transcript?.person, ...people];
     return names.filter(
         (name, at): name is string =>
             name !== undefined && names.findIndex((other) => other !== undefined && sameName(other, name)) === at
@@ -147,6 +190,7 @@ function questionAbout(
         typeof range.evidence?.transcriptLine === "number" ? [range.evidence.transcriptLine] : []
     );
     const asked = soundToAsk(indices, context);
+    const transcript = transcriptName(voice, indices, context);
     const ends = ranges.map((range) => Number(range.evidence?.endSec ?? range.toSec));
     return {
         kind: "question",
@@ -155,8 +199,13 @@ function questionAbout(
         group: "rules",
         fromSec: Math.min(...ranges.map((range) => range.fromSec)),
         toSec: Math.max(...ends),
-        question: textOf(voice, ranges.length, context.speakers?.microphone?.voices.get(voice.voice)?.voice),
-        choices: choicesOf(voice, context.voiceNames?.people ?? []),
+        question: textOf(
+            voice,
+            ranges.length,
+            context.speakers?.microphone?.voices.get(voice.voice)?.voice,
+            transcript
+        ),
+        choices: choicesOf(voice, transcript, context.voiceNames?.people ?? []),
         decides: ranges.map((range) => range.id),
         rules: ranges[0]!.rules,
         priority: 3,
@@ -223,8 +272,8 @@ function asksOfLines(item: MeetingItem): item is QuestionItem {
 }
 
 /**
- * Closes the open questions about single lines that nobody has to answer any more: the line has a decided name, or its
- * whole voice names it or asks for it once. A question that somebody wrote also stays when the voice only shows a weak
+ * Closes the open questions about single lines that nobody has to answer any more: the line has a decided name, its
+ * whole voice names it or asks for it once, or fewer than two people could have said it (`questionFor` asks none of those). A question that somebody wrote also stays when the voice only shows a weak
  * guess and asks nothing, and when several people speak on the line, because then no other question asks it. It opens
  * again when a later run no longer finds this.
  */
@@ -243,6 +292,16 @@ export function settleLineQuestions(items: readonly MeetingItem[], context: Ques
     const nameOf = confirmedNames(items);
     const settled = (question: QuestionItem) => {
         const written = question.rules.includes(MeetingRule.User) || question.rules.includes(MeetingRule.Agent);
+
+        if (
+            !written &&
+            question.choices.length < 2 &&
+            question.evidence?.consequential !== true &&
+            !reviewEvidenceOf(question)
+        ) {
+            return true;
+        }
+
         return question.decides.every((id) => {
             const range = ranges.get(id);
             if (!range) {
