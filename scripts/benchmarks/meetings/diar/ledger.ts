@@ -17,8 +17,9 @@
  *
  * Names pass through the merges of the store's people book, so an alias and its person are one name. An answer of
  * "several people" or "someone else" stays a row (person `several` or `someone-else`); "cannot tell" is dropped.
- * Two answers that name one line differently, of one source or of two, become a conflict that holds every row; the
- * ledger never picks, and a scorer counts the line as neither right nor wrong.
+ * Two ear answers that name one line differently, of one source or of two, become a conflict that holds every row; the
+ * ledger never picks, and a scorer counts the line as neither right nor wrong. A record row takes no part in that: the
+ * ear says where the record is wrong, so those lines are the ones the gate needs most.
  *
  * `listening` and `page` rows are ear truth: a person heard that very line. A `record` row keeps the answer that named
  * it and how many lines that answer named, because one answer often names a whole voice, and some of its lines are
@@ -101,15 +102,16 @@ function rowsByLine(rows: readonly LineTruth[]): Map<string, LineTruth[]> {
 }
 
 /**
- * The lines that two answers name differently. The scorers ask the rows and not the ledger's own list, because a
- * ledger built before 2026-12-22 lists no conflict between two answers of one source.
+ * The lines that two ear answers name differently. The scorers ask the rows and not the ledger's own list, because an
+ * older ledger lists other conflicts.
  */
 export function conflictsOf(rows: readonly LineTruth[]): TruthConflict[] {
-    return [...rowsByLine(rows).values()].flatMap((held) =>
-        held.some((row) => !sameName(row.person, held[0]!.person))
-            ? [{ meeting: held[0]!.meeting, line: held[0]!.line, rows: held }]
-            : []
-    );
+    return [...rowsByLine(rows).values()].flatMap((held) => {
+        const [first, ...others] = held.filter((row) => row.source !== "record");
+        return first && others.some((row) => !sameName(row.person, first.person))
+            ? [{ meeting: first.meeting, line: first.line, rows: held }]
+            : [];
+    });
 }
 
 /**
@@ -128,25 +130,19 @@ export function conflictTruth(truth: TruthLedger, meeting: string): Map<number, 
 }
 
 /**
- * Ledger lines of one meeting: one person per line and how a person named it, conflicts and non-persons left out. A
- * line that both a listening page and the record name is ear truth.
+ * Ledger lines of one meeting: one person per line and how a person named it, conflicts and non-persons left out. An
+ * ear answer decides its line, whatever the record says: a line where the ear heard several people, or somebody it
+ * could not name, has no person, and never the record's.
  */
 export function truthOf(truth: TruthLedger, meeting: string): Map<number, PersonTruth> {
     const rows = truth.lines.filter((row) => row.meeting === meeting);
     const conflicts = new Set(conflictsOf(rows).map((conflict) => conflict.line));
     const lines = new Map<number, PersonTruth>();
-    for (const row of rows) {
-        if (
-            conflicts.has(row.line) ||
-            row.person === SEVERAL ||
-            row.person === SOMEONE_ELSE ||
-            (lines.has(row.line) && row.source === "record") ||
-            lines.get(row.line)?.kind === "ear"
-        ) {
-            continue;
+    for (const [first, ...others] of rowsByLine(rows).values()) {
+        const row = [first!, ...others].find((one) => one.source !== "record") ?? first!;
+        if (!conflicts.has(row.line) && row.person !== SEVERAL && row.person !== SOMEONE_ELSE) {
+            lines.set(row.line, kindOf(row));
         }
-
-        lines.set(row.line, kindOf(row));
     }
 
     return lines;

@@ -276,6 +276,28 @@ describe("truth by origin", () => {
         ]);
     });
 
+    it("keeps a line in ear truth when only the record names another person, and never takes the record's name back", () => {
+        const bob = { person: "Bob Example" };
+        const ledger = assembleLedger(
+            [
+                row(0, "record", bob),
+                row(0, "page"),
+                row(1, "record", bob),
+                row(1, "page", { person: "several" }),
+                row(2, "record", bob),
+                row(2, "listening", { person: "someone-else" }),
+                row(3, "record", bob),
+                row(3, "listening"),
+                row(3, "page", bob),
+            ],
+            ""
+        );
+        expect(ledger.conflicts.map((one) => [one.line, one.rows.length])).toEqual([[3, 3]]);
+        expect([...truthOf({ ...ledger, duplicates: [] }, "m")]).toEqual([
+            [0, { person: "Alice Example", kind: "ear", strong: true }],
+        ]);
+    });
+
     it("keeps how many lines the answer named, also those a later answer named again", () => {
         const entries = [0, 10, 20].map((startSec) => ({ speaker: "Speaker 1", text: "words", startSec }));
         const item = (id: string, fromSec: number, speaker: string, token: string) =>
