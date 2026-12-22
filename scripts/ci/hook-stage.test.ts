@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { GATE_FAMILIES, gateInfo, type PowerInputs, parsePolicy } from "@genesiscz/utils/power";
@@ -51,7 +52,7 @@ const ON_BATTERY_50: PowerSnapshot = {
 function prePushStages(): string[] {
     const hook = readFileSync(join(ROOT, ".githooks/pre-push"), "utf8");
     const stages = [...hook.matchAll(/^\s*(?:if ! )?(?:.*\| )?stage ([\w-]+) /gm)].map((m) => m[1]);
-    const guards = [...hook.matchAll(/^run_guard ([\w-]+) /gm)].map((m) => `guard:${m[1]}`);
+    const guards = [...hook.matchAll(/^\s*run_guard ([\w-]+) /gm)].map((m) => `guard:${m[1]}`);
     return [...stages, ...guards];
 }
 
@@ -91,6 +92,17 @@ describe("forwardSignals", () => {
 });
 
 describe("the hooks and the gate catalog", () => {
+    test("a hook with no sequence is refused, not reported as passed", () => {
+        const home = mkdtempSync(join(tmpdir(), "hook-stage-"));
+        const run = Bun.spawnSync([process.execPath, join(ROOT, "scripts/ci/hook-stage.ts"), "sequence", "pre-push"], {
+            cwd: ROOT,
+            env: { ...process.env, GENESIS_TOOLS_HOME: home },
+        });
+
+        expect(run.exitCode).toBe(2);
+        expect(run.stdout.toString()).not.toContain("passed");
+    });
+
     test("every pre-push stage is a catalog member or ungated, and every pre-push gate has a stage", () => {
         const stages = prePushStages();
         expect(stages).toContain("typecheck");
