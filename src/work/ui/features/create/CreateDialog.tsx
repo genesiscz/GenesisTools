@@ -449,7 +449,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                 await after("not claimed", () => claim.mutateAsync({ params: { ref }, undo: false }));
             }
 
-            writeLast(rememberCreate(readLast(), { ...draft, type: merged.type, tags: merged.tags }, parentRef));
+            writeLast(rememberCreate(readLast(), { ...draft, type: merged.type }, parentRef));
             // One note, not two: it takes the place of the undo stack's note and offers both Open and Undo.
             toast.success(`Created "${title}"`, {
                 id: UNDO_NOTE_ID,
