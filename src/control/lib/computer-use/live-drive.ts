@@ -42,7 +42,11 @@ interface Turn {
     validationMs?: number;
     actionMs?: number;
     op?: string;
+    /** What the action was aimed at, in the words the model had. */
+    target?: string;
     stale?: boolean;
+    /** What was different when an answer came too late: the tree, only the pixels, or nothing but the time. */
+    changed?: string;
     source?: "literal" | "vision" | "tracking";
     interrupted?: boolean;
     /** Places blacked out in the picture that left this Mac. */
@@ -76,13 +80,15 @@ export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
         return result.sequence;
     }
 
-    async function current() {
+    /** Nothing when the window is exactly as observed, else what is different. */
+    async function change() {
         const result = await call(["current"]);
         if (!result.ok || typeof result.current !== "boolean") {
             throw new Error(result.error ?? "Could not validate the live observation");
         }
-        return result.current;
+        return result.current ? undefined : typeof result.changed === "string" ? result.changed : "unknown";
     }
+    const current = async () => (await change()) === undefined;
 
     /** False when the window still looks exactly as observed at `until`. Reads no new picture while it is idle. */
     async function changedBefore(until: number) {
@@ -111,7 +117,7 @@ export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
         }
     }
 
-    return { call, wake, current, changedBefore, settle };
+    return { call, wake, change, current, changedBefore, settle };
 }
 
 /** One in-flight model request. The native stream coalesces changes while the
@@ -245,6 +251,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                     if (watch.current === false) {
                         cancel.abort();
                         turn.stale = true;
+                        turn.changed = typeof watch.changed === "string" ? watch.changed : undefined;
                         turn.interrupted = !finished;
                         break;
                     }
@@ -261,10 +268,10 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             }
             if (turn.source !== "literal") {
                 const check = performance.now();
-                const fresh = await observer.current();
+                turn.changed = await observer.change();
                 turn.validationMs = performance.now() - check;
                 prof.record("validation", turn.validationMs);
-                if (!fresh) {
+                if (turn.changed) {
                     turn.stale = true;
                     unsettled = true;
                     continue;
@@ -272,6 +279,8 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             }
             decision ??= view.decode(command ?? "");
             turn.op = decision.op;
+            // The description of a typed text holds the text, and a trace never does.
+            turn.target = decision.op === "press" || decision.op === "point" ? decision.description : undefined;
             if (decision.op === "stop") {
                 if (withoutWait && history.length > 0) {
                     // No other step fits and an action is on its way: a slow app gets the rest of the time.

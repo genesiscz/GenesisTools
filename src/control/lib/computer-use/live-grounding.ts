@@ -4,7 +4,7 @@ import type { Drive } from "./live-contract";
 import { relevant } from "./live-page";
 import { hideText } from "./live-privacy";
 import { goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
-import { landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
+import { describePatch, landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
 /** Actions that one prompt offers. A model reads a short list better and faster. */
@@ -170,7 +170,7 @@ export async function groundWindow(
                     x,
                     y,
                     patch,
-                    description: `Click ${vertical} ${horizontal} object at ${position(x, y)}`,
+                    description: `Click ${describePatch(patch)}, ${vertical} ${horizontal}, at ${position(x, y)}`,
                 });
             }
         }

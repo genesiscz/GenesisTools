@@ -9,6 +9,8 @@ export type DriveResult = Awaited<ReturnType<LiveSession["drive"]>>;
 /** What one bench trial needs of `computer.live(...)`. */
 export interface DriveSession {
     drive(input: DriveInput, signal: AbortSignal): Promise<DriveResult>;
+    /** New words for the drive that runs now. */
+    steer?(words: string): void;
     close(): void;
 }
 
@@ -135,6 +137,19 @@ export class LiveDriveExecutor implements BenchExecutor {
         const sessions = await this.connect(app, timeoutMs);
         let live = sessions.open();
         let deadStarts = 0;
+        const { event } = task;
+        let eventAt: number | undefined;
+        const redirect =
+            event?.kind === "redirect"
+                ? setTimeout(() => {
+                      try {
+                          live.steer?.(event.goal);
+                          eventAt = Date.now();
+                      } catch {
+                          // The drive ended first, so the words reached nobody.
+                      }
+                  }, event.afterMs)
+                : undefined;
         try {
             for (;;) {
                 const result = await live.drive(plan, signal);
@@ -142,7 +157,7 @@ export class LiveDriveExecutor implements BenchExecutor {
                 deadStarts = result.ok || !measure(result).dead ? 0 : deadStarts + 1;
                 const verified = result.ok && result.status === "verified";
                 if (!task.endless || verified || signal.aborted || deadStarts >= DEAD_STARTS) {
-                    return await this.report(result, results, signal);
+                    return { ...(await this.report(result, results, signal)), ...(eventAt ? { eventAt } : {}) };
                 }
 
                 // One drive ends after its last allowed action or at its first doubt. A person would ask again.
@@ -152,6 +167,7 @@ export class LiveDriveExecutor implements BenchExecutor {
                 }
             }
         } finally {
+            clearTimeout(redirect);
             sessions.close();
         }
     }
@@ -168,7 +184,15 @@ export class LiveDriveExecutor implements BenchExecutor {
         }
 
         const answer = "answer" in last ? last.answer : undefined;
-        return { status: "done", ...(typeof answer === "string" ? { answer } : {}), ...counted };
+        const pointed = ("shown" in last ? (last.shown ?? []) : []).flatMap(({ bounds: b }) =>
+            b ? [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] : []
+        );
+        return {
+            status: "done",
+            ...(typeof answer === "string" ? { answer } : {}),
+            ...(pointed.length ? { pointed } : {}),
+            ...counted,
+        };
     }
 
     /** Why no model ever answered in this trial, when the reason is the account and not the window. */
