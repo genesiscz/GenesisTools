@@ -5,10 +5,11 @@ import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
 
 /**
- * A voice with less speech than this asks nothing: it shows its guess or its number. Its answer would name a few
- * words, and a voice this short is often a piece of another one (ADR 0088).
+ * A voice with less speech than this asks nothing: it shows its guess or its number. In seven meetings the shortest
+ * voice that asked had 71 seconds and 25 lines; the one voice under a minute had 43 seconds, and an answer about it
+ * would name six lines (ADR 0088).
  */
-export const ASK_MIN_SECONDS = 30;
+export const ASK_MIN_SECONDS = 60;
 /** The longest clip a question about a voice plays. */
 const CLIP_SECONDS = 15;
 

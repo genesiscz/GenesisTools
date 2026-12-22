@@ -15,6 +15,7 @@ import type { VoiceGroups } from "../../voice-names";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { MeetingEngine } from "../MeetingEngine";
+import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
 import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
 import { voiceFindingOf } from "./finding";
 import { wordProfiles } from "./ProfileCache";
@@ -377,7 +378,7 @@ describe("suggestions from whole voices", () => {
     // Voices of about a minute each, so every open one may ask.
     const groups: VoiceGroups = {
         ...PLANNING.groups,
-        voices: new Map([...PLANNING.groups.voices].map(([id, voice]) => [id, { ...voice, seconds: 60 }])),
+        voices: new Map([...PLANNING.groups.voices].map(([id, voice]) => [id, { ...voice, seconds: ASK_MIN_SECONDS }])),
     };
 
     async function planned(
@@ -477,7 +478,13 @@ describe("suggestions from whole voices", () => {
     });
 
     test("a voice with little speech shows its guess and asks nothing", async () => {
-        const short = await planned({ groups: PLANNING.groups });
+        const voices = new Map(
+            [...PLANNING.groups.voices].map(([id, voice]) => [
+                id,
+                { ...voice, seconds: id === "C2" ? ASK_MIN_SECONDS - 1 : ASK_MIN_SECONDS },
+            ])
+        );
+        const short = await planned({ groups: { ...PLANNING.groups, voices } });
         expect(short.questions.map((question) => question.evidence?.voiceGroup)).toEqual(["C3"]);
         expect(short.items.some((item) => item.kind === "speaker-range" && item.evidence?.voiceGroup === "C2")).toBe(
             true
