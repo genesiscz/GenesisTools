@@ -10,9 +10,9 @@ import {
     unlinkSync,
     writeSync,
 } from "node:fs";
-import { dirname } from "node:path";
-import { env } from "@genesiscz/utils/env";
+import { dirname, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
+import { realGenesisToolsRoot, sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { rmDataDir } from "./config";
 
 const MB = 1024 * 1024;
@@ -28,11 +28,23 @@ export function diskReservePath(): string {
 }
 
 /**
- * The reserve a home keeps. A sandbox home (`GENESIS_TOOLS_HOME`) keeps none: it lies on the same disk as the real
- * home, whose reserve serves both. On 2026-12-22 more than 30 scratch homes of agents held 128 MB each on a full disk.
+ * The reserve a home keeps. A sandbox home (`GENESIS_TOOLS_HOME`) on the real home's volume keeps none while the real
+ * home has its reserve, which serves both: on 2026-12-22 more than 30 scratch homes of agents held 128 MB each on a
+ * full disk. On another volume, or with no real reserve, it keeps its own. A home that names the real one is no sandbox.
  */
-export function wantedDiskReserveMB(configured: number): number {
-    return env.tools.hasExplicitHome() ? 0 : configured;
+export function wantedDiskReserveMB(
+    configured: number,
+    {
+        path = diskReservePath(),
+        realReserve = join(realGenesisToolsRoot(), "rm", "disk-reserve.bin"),
+    }: { path?: string; realReserve?: string } = {}
+): number {
+    if (!sandboxInstalled()) {
+        return configured;
+    }
+
+    const real = statSync(realReserve, { throwIfNoEntry: false });
+    return real && statSync(existingFolderOf(path)).dev === real.dev ? 0 : configured;
 }
 
 /** Where the reserve lives, and how free space is read (a test passes a full disk). */
@@ -47,13 +59,20 @@ export type DiskReserveOutcome =
     | { action: "removed"; bytes: number }
     | { action: "kept"; free: number | null };
 
-/** Free bytes an unprivileged writer gets on the volume of `path` (its nearest existing folder), or null. */
-export function freeBytes(path: string): number | null {
+/** `path` itself, or its nearest folder that exists: what a stat of its volume can read. */
+function existingFolderOf(path: string): string {
     let folder = path;
 
     while (!existsSync(folder) && dirname(folder) !== folder) {
         folder = dirname(folder);
     }
+
+    return folder;
+}
+
+/** Free bytes an unprivileged writer gets on the volume of `path` (its nearest existing folder), or null. */
+export function freeBytes(path: string): number | null {
+    const folder = existingFolderOf(path);
 
     try {
         const stats = statfsSync(folder);
