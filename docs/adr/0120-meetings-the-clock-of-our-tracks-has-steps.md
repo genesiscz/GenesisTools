@@ -61,13 +61,71 @@ On the Mac, on a copy of the owner's store. 69 of the 101 meetings have tracks o
   its files are on this Mac. It is the second witness for the results above.
 - **Compare the loudness over a longer time.** The loudness finds a minute only when nothing else in reach rises and
   falls alike: in this recording 1 of 12 pieces was clear.
-- **Use the new comparison for every clock.** It would also measure tracks that have no clear piece today. That changes which
+- **Use the new comparison for every clock** (now decided, see the addition). It would also measure tracks that have no clear piece today. That changes which
   track gives a voice sample in many recordings, so it needs a decision and a replay of its own.
 
 ## Consequences
 
 - The clock file of a step has its own identity in the revision of our recording, so an open window reads again.
 - The saved speech of our tracks is in the seconds of each file, so a new clock moves it and nothing is measured again.
-- Everything else that has a wall time is still placed with one start: the readings of the call window, the pictures of
-  the screen, the mute times and the attendance. After a hole they are late by its length.
+- Everything else that has a wall time was still placed with one start: the readings of the call window, the pictures of
+  the screen, the mute times and the attendance. The addition below ends that.
 - `scripts/benchmarks/meetings/clock-steps.ts` compares every minute of every recording with the source's sound.
+
+## Addition, 2026-12-22 23:30: every time follows the clock, and the comparison places every track
+
+### Decision
+
+1. **`LineClock` turns a wall time of our recorder into a second of the lines, and back.** It reads the steps from the
+   clock file of the meeting's folder. Every reader of a wall time calls it, and no reader subtracts a start by itself.
+2. **A hole counts by its own length.** Each track also has a delay of its sound of 0.1 to 0.7 seconds. A picture has no
+   such delay, so the difference of the corrections before and after the step moves it, never the whole correction.
+3. **What happened inside a hole is on no line.** A picture from there is no evidence about a line, and a reading of the
+   call window counts from where the lines go on. A list of pictures still shows it, at the second where the hole is.
+4. **The comparison of the sound places every track.** The loudness is still measured first. Its number stays when both
+   agree within 0.1 seconds, so a clock that is measured again keeps its bytes. A track that the comparison finds nowhere
+   stays where it is.
+5. **The recordings of a joined meeting are compared one by one**, each with its own source sound.
+6. **The clock is measured once, when the voices of a meeting are first compared, and again only by
+   `meetings audio clock`.** No read measures. The result is in `evidence/sound-clock.json`.
+7. **A replaced clock stays in the file, in `earlier`, with the ids of the voice samples that it cut.** A sample names its
+   seconds on the transcript, so only that clock finds the sound that a person heard. An older build ignores the list.
+8. **Stays that a platform gave move with a hole** when its clock is applied. Stays that a person set are seconds of the
+   lines already.
+
+### Results
+
+On the Mac, on a copy of the owner's store, 47 recordings with 92 tracks that have at least one clear minute.
+
+| | before | after |
+|---|---|---|
+| largest error of a track | 15.92 s, without the step 2.21 s | 0.31 s |
+| tracks that a new measurement leaves 0.3 s or more beside | 17 | 1 |
+| recordings where lines play our microphone over 0.5 s beside | 10, with 5,480 lines | 0 |
+
+- **One track stays 0.31 seconds beside.** Our recorder ran for 11 hours there, and 18 of 681 minutes of the call track
+  are clear. The search tries at most 16 minutes and finds none of them, so the track stays.
+- **One microphone was at a wrong place although the loudness called it clear**, by 0.56 seconds. The comparison moves it.
+- **Pictures:** 285 of 314 in the recording with the step move by 15.73 seconds, and none of the other 45,703 moves.
+- **Reads:** `meetings sources`, the list of pictures and the screen text of a time range gave the same bytes for all 101
+  meetings, with the old and the new code on the same clocks.
+  `meetings sources` took 71 and 84 ms before, 72 and 78 ms after (median, two runs each, beside other work).
+- **Names:** a blind replay of the five recordings that have lines judged by ear and tracks that move. All 4,414 lines show the
+  same name, and the questions are the same. The reason is that the engine hears the source's sound, never our tracks.
+
+| recording | judged by ear | right before / after, guesses included | wrong before / after | lines that differ |
+|---|---|---|---|---|
+| 19 November | 26 | 23 / 23 | 3 / 3 | 0 of 732 |
+| 24 November (joined) | 27 | 27 / 27 | 0 / 0 | 0 of 1,303 |
+| 4 December | 17 | 16 / 16 | 0 / 0 | 0 of 1,064 |
+| 14 December | 4 | 3 / 3 | 1 / 1 | 0 of 548 |
+| 16 December | 2 | 2 / 2 | 0 / 0 | 0 of 767 |
+
+### Rejected
+
+- **Give the pictures the correction of the sound too.** It is mostly the delay of our tracks. In four recordings both
+  tracks are 0.8 to 2 seconds off together, so there the source's own start is late. That needs a decision of its own.
+- **Write the seconds of the file into each voice sample.** An older build refuses the whole voice library when a sample
+  has a field that it does not know.
+- **Use the time of the confirmation to choose the clock of a sample.** A sample that is made later from an old answer has
+  the time of the answer.
