@@ -88,3 +88,7 @@ before arm ran at `e60014180f`, the final arm at `c0b1b74e63`.
   In `automatic` the material review splits it into clip questions, so the questions per meeting did not fall (74
   before and after on the gate ledger, and every question decided one item).
 - No sample is saved by any of this. Learning still reads only the strict tier.
+- Since 2026-12-22 a clear guess holds its person's place. When one attendee has no sample and one large group is left,
+  the group is that attendee's guess, at 0.9 times the weakest guess it rests on. Before, only an applied name held a
+  place, and no group of these meetings reaches one from samples alone. With every sample of one person hidden in turn
+  (five meetings, `hide-one.ts`), 7 large groups get the last person's name and all 7 are right. Before, 3 did.

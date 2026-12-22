@@ -85,7 +85,8 @@ export interface GroupNamingRule {
     readonly substantialSeconds: number;
     /**
      * The confidence of a guess by elimination: the share of such guesses that were right on the AMI tuning meetings
-     * with one person held back (75 of 82 groups, `naming.ts tune-strangers`). The voice fit does not apply to it.
+     * with one person held back (75 of 82 groups, `naming.ts tune-strangers`). The voice fit does not apply to it. When
+     * the other groups have guesses and no applied names, the weakest of them lowers it.
      */
     readonly eliminationConfidence: number;
     /** A group with less speech than this is never named, only guessed: its vector is one short sound. */
@@ -285,9 +286,10 @@ interface Measured {
  * group joins its best person when that person leads clearly. A group that resembles a person less than the rule needs
  * for a name is a guess, and a group far from everyone stays unknown. While attendees without prints are present, one
  * substantial group per such attendee keeps no applied name, and with exactly one such attendee and one such group
- * left, the group is that attendee's guess by elimination. The elimination needs a group that no printed person can
- * claim: it resembles nobody, or every printed person already has another group. A group that resembles a printed
- * person who has no other group keeps that person's guess.
+ * left, the group is that attendee's guess by elimination. A group with a clear best person is not left, also when that
+ * name is only a guess, and the elimination is as weak as the weakest of those guesses. It needs a group that no printed
+ * person can claim: it resembles nobody, or every printed person already has another group. A group that resembles a
+ * printed person who has no other group keeps that person's guess.
  */
 export function nameGroupsWith(
     input: {
@@ -364,6 +366,8 @@ export function nameGroupsWith(
 
     // Attendees without a usable print: each one may speak a group that no printed person can take.
     const strangers = input.candidates.filter((candidate) => !enrolled.some((one) => one.person === candidate.person));
+    // The groups with a clear best person. Such a group is taken, whether its name is applied or a guess.
+    const taken = new Set<number>();
     const names = measured.map((group, index): GroupName => {
         if (!group) {
             return unknown(input.groups[index]!.group);
@@ -395,6 +399,10 @@ export function nameGroupsWith(
         const enough = group.voice.seconds >= rule.minSeconds && score >= rule.nameFloor;
         // A matched group is its person's first group. A spare one joins only by a clear lead.
         const clear = assigned === undefined ? lead >= rule.clearLead : assigned === group.best;
+        if (clear) {
+            taken.add(index);
+        }
+
         return { ...base, person: name, outcome: enough && clear ? "named" : "guess" };
     });
     if (!strangers.length) {
@@ -411,6 +419,7 @@ export function nameGroupsWith(
         .sort((a, b) => names[a]!.confidence - names[b]!.confidence || names[a]!.normalised - names[b]!.normalised);
     for (const index of weakest.slice(0, Math.max(0, strangers.length - open.length))) {
         names[index] = { ...names[index]!, outcome: "guess" };
+        taken.delete(index);
         open.push(index);
     }
 
@@ -419,15 +428,18 @@ export function nameGroupsWith(
     const unclaimed = (index: number) =>
         names[index]!.outcome === "unknown" ||
         enrolled.every((_, person) => holders.has(person) && holders.get(person) !== index);
-    if (strangers.length === 1 && open.length === 1 && unclaimed(open[0]!)) {
-        const index = open[0]!;
+    const left = open.filter((index) => !taken.has(index));
+    if (strangers.length === 1 && left.length === 1 && unclaimed(left[0]!)) {
+        const index = left[0]!;
+        // The guess is as weak as the weakest guess it rests on.
+        const others = open.filter((other) => other !== index).map((other) => names[other]!.confidence);
         names[index] = {
             group: names[index]!.group,
             person: strangers[0]!.person,
             cosine: 0,
             normalised: 0,
             lead: 0,
-            confidence: rule.eliminationConfidence,
+            confidence: rule.eliminationConfidence * Math.min(1, ...others),
             outcome: "guess",
             basis: "elimination",
         };
