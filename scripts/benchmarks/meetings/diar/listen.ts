@@ -384,6 +384,9 @@ function clipTracks(prepared: { id: string; mic: string; call?: string }, channe
     return channel === "call" ? [prepared.call] : [prepared.mic, prepared.call];
 }
 
+/** The side a clip lets the owner hear. A clip of both channels has a voice of either one. */
+const SIDE_OF: Record<Channel, "room" | "call" | "unknown"> = { mic: "room", call: "call", both: "unknown" };
+
 async function page(): Promise<void> {
     const cache = required("cache");
     const people = readJson<Record<string, People>>(required("people"));
@@ -439,6 +442,7 @@ async function page(): Promise<void> {
                 line: line.index,
                 from: line.fromSec,
                 to: line.toSec,
+                side: SIDE_OF[row?.channel ?? "mic"],
                 clipFrom: from,
                 lead,
                 audio: await opus({

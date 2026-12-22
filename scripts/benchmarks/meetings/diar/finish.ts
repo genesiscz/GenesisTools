@@ -37,8 +37,9 @@
  * answers that name one line are a third. The first label is the baseline: each other label passes the gate when it adds
  * no wrong name and loses no right one on ear truth. A replay that failed, that heard no recording, or that only one of
  * the two labels has refuses the label too, and so do two stores that differ much: stage every replay from a clone of
- * the whole meetings store, because the voice samples and the words of a person come from the other meetings.
- * With `--gate` a refused label exits 1.
+ * the whole meetings store, because the voice samples and the words of a person come from the other meetings. Labels
+ * without one line of ear truth are refused as well, and the verdict names the meetings that have none: a wrong name
+ * there changes nothing in the gate. With `--gate` a refused label exits 1, and one label alone is an error.
  *
  * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
  * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
@@ -96,6 +97,7 @@ import {
     type LineResult,
     piecesOf,
     rulesKey,
+    unguarded,
 } from "./rehearsal";
 import { bareRecord, bareSource, settleReplayCopy } from "./replay-copy";
 import type { TruthLedger } from "./types";
@@ -809,11 +811,16 @@ function score(): void {
     const source = sourceStore();
     const canonical = canonicalNames(source.root);
     const truth = ledger();
+    const labels = required("labels").split(",");
+    if (args.gate && labels.length < 2) {
+        throw new Error("--gate compares labels: give the baseline and at least one other label.");
+    }
+
     const report: Record<
         string,
         { meetings: Record<string, MeetingScore>; total: ByTruth<Tally>; conflicts: Tally; questions: number }
     > = {};
-    for (const label of required("labels").split(",")) {
+    for (const label of labels) {
         const dir = benchPath("finish", label);
         const total = byTruth(emptyTally);
         const conflicts = emptyTally();
@@ -889,6 +896,13 @@ function score(): void {
         out.log.info(
             `gate on ear truth, ${label} against ${baseline![0]}: ${refused.length ? refused.join("; ") : "holds"}`
         );
+        const open = unguarded(
+            Object.fromEntries(Object.entries(meetings).map(([meeting, one]) => [meeting, one.truth.ear]))
+        );
+        if (open.length) {
+            out.log.warn(`no ear truth guards ${open.length} of its meetings: ${open.join(", ")}`);
+        }
+
         if (refused.length && args.gate) {
             process.exitCode = 1;
         }

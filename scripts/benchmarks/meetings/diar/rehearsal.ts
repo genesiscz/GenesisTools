@@ -174,6 +174,8 @@ export function alignToSource(input: {
 
 /** The names a run shows on the lines of one truth: applied names and guesses. */
 export interface NamedCounts {
+    /** The lines of that truth. Zero compares nothing. */
+    readonly lines: number;
     readonly right: number;
     readonly wrong: number;
     readonly guessRight: number;
@@ -182,9 +184,14 @@ export interface NamedCounts {
 
 /**
  * Why a change is refused, on ear truth alone: it adds a wrong applied name or a wrong name of any kind, or it loses a
- * right one. Empty when the gate holds. Record truth has no gate: about one of its lines in three is another person's.
+ * right one. Without one ear line it compares nothing, so it refuses too. Empty when the gate holds. Record truth has no
+ * gate: about one of its lines in three is another person's.
  */
 export function earGate({ before, after }: { before: NamedCounts; after: NamedCounts }): string[] {
+    if (before.lines === 0 || after.lines === 0) {
+        return ["no line of ear truth, so nothing was compared"];
+    }
+
     const shown = (one: NamedCounts) => ({ right: one.right + one.guessRight, wrong: one.wrong + one.guessWrong });
     const [was, is] = [shown(before), shown(after)];
     return [
@@ -192,6 +199,11 @@ export function earGate({ before, after }: { before: NamedCounts; after: NamedCo
         ...(is.wrong > was.wrong ? [`wrong names ${was.wrong} -> ${is.wrong}`] : []),
         ...(is.right < was.right ? [`right names ${was.right} -> ${is.right}`] : []),
     ];
+}
+
+/** The meetings whose names no gate guards, because no person heard one of their lines. */
+export function unguarded(meetings: Readonly<Record<string, Pick<NamedCounts, "lines">>>): string[] {
+    return Object.entries(meetings).flatMap(([meeting, ear]) => (ear.lines === 0 ? [meeting] : []));
 }
 
 /** What the gate reads of one scored replay besides its names. */

@@ -6,7 +6,7 @@
  * It opens the file from disk in headless Chromium and proves what the owner relies on:
  * - every player loads, "Play line" starts at the line and stops at its end (the overrun in seconds is reported);
  * - an answer on every line survives a reload;
- * - the export holds every answered line under the format id `ledger.ts` reads;
+ * - the export holds every answered line, with the side of its clip, under the format id `ledger.ts` reads;
  * - the page has no sideways scroll at 390, 900 and 1380 px, asks the network for nothing and logs no error.
  * The lines play in real time, so `--jobs` pages share them. The exit code is 1 when a check fails.
  */
@@ -34,7 +34,7 @@ interface PlayerResult {
 
 interface Exported {
     check: string;
-    answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string }>;
+    answers: Array<{ meeting: string; line: number; from: number; to: number; answer: string; side?: string }>;
 }
 
 const { values: args } = parseArgs({
@@ -178,6 +178,7 @@ async function main(): Promise<void> {
         const exported = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as Exported;
         const keys = new Set(exported.answers.map((answer) => `${answer.meeting}#${answer.line}`));
         const missing = items.filter((item) => !keys.has(item));
+        const sideless = exported.answers.filter((answer) => !answer.side);
         const widths = await overflow(main);
 
         const overruns = players.flatMap((player) => (player.overrunSec === null ? [] : [player.overrunSec]));
@@ -197,6 +198,7 @@ async function main(): Promise<void> {
             ...(after === items.length ? [] : [`${after} of ${items.length} answers survived the reload`]),
             ...(exported.check === EXPORT_CHECK ? [] : [`export check is ${exported.check}`]),
             ...(missing.length ? [`the export lacks ${missing.length} answered lines`] : []),
+            ...(sideless.length ? [`${sideless.length} exported answers do not say the side of their clip`] : []),
             ...(download.suggestedFilename() === "room-truth-answers.json"
                 ? []
                 : [`export file name is ${download.suggestedFilename()}`]),
