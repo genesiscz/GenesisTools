@@ -229,14 +229,14 @@ export class InProcessMeetingsClient implements MeetingsClient {
         try {
             // The socket's answer is this value as JSON, so a command prints the same bytes from either.
             renew();
-            return (await untilAborted(
-                this.table.call(method, params, context),
-                deadline?.signal
-            )) as MeetingsResult<M>;
+            return (await untilAborted(this.table.call(method, params, context), signal)) as MeetingsResult<M>;
         } catch (error) {
             // As the service answers it (`asRefusal`), then as the socket adapter throws it.
             if (deadline?.signal.aborted) {
                 throw deadline.signal.reason;
+            }
+            if (options.signal?.aborted) {
+                throw clientError(new RpcError(RPC_CANCELLED, `${method}: cancelled`));
             }
             throw clientError(asRefusal(error));
         } finally {

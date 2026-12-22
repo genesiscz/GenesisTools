@@ -4869,6 +4869,23 @@ test("finish reports the same partial and complete receipts from the CLI and the
     }
 });
 
+test("finish with a bare --mode names the choices instead of failing on a missing argument", async () => {
+    const interactive = spyOn(await import("@genesiscz/utils/cli"), "isInteractive").mockReturnValue(false);
+    const printed = spyOn(out, "printlnErr").mockImplementation(() => {});
+    try {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "finish" });
+        await program.parseAsync(["finish", "last", "--intent", "bare-mode", "--mode"], { from: "user" });
+
+        expect(process.exitCode).toBe(1);
+        expect(String(printed.mock.calls[0]?.[0])).toContain("automatic, three-pass");
+    } finally {
+        printed.mockRestore();
+        interactive.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
 test("finish publishes a partial document when an action owner remains unresolved", async () => {
     using _guard = isolatedRoutes();
     const { store, record } = await makeCall({ scenario: ordinary });

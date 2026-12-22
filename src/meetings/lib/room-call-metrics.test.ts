@@ -1,5 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    realpathSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -8,11 +18,14 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     alignTargets,
+    assertFreshReceipts,
     freezeInventory,
     guardInputs,
     type HistoricalInput,
     inspectInventory,
+    priorControl,
     readArchive,
+    writeReceipts,
 } from "../../../scripts/benchmarks/meetings/regression-inputs";
 import { classifyTargets, mutationChecks } from "../../../scripts/benchmarks/meetings/regression-score";
 import {
@@ -353,6 +366,90 @@ test("an inventory keeps dotted names, refuses the configured tool store, and a 
     }
 });
 
+test("a freeze never replaces a destination another process took, and an unused tools root stays protected", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "archive-race-")));
+    const home = env.tools.getHome();
+    try {
+        const input = join(folder, "inventory.json");
+        const bytes = "[]";
+        const row = {
+            family: "orchard",
+            file: "reference.json",
+            sha256: Bun.SHA256.hash(bytes, "hex"),
+            bytes: bytes.length,
+            type: "archived-reference-transcript",
+            role: "reference-only",
+        };
+        writeFileSync(join(folder, row.file), bytes);
+        writeFileSync(input, SafeJSON.stringify({ artifacts: [row], checkout: "a".repeat(40) }));
+
+        const taken = join(folder, "taken");
+        mkdirSync(taken);
+        const real = fs.existsSync;
+        const seen = spyOn(fs, "existsSync").mockImplementation((path) => path !== taken && real(path));
+        try {
+            await expect(freezeInventory({ input, destination: taken, family: row.family })).rejects.toThrow();
+        } finally {
+            seen.mockRestore();
+        }
+        expect(fs.readdirSync(taken)).toEqual([]);
+        expect(fs.readdirSync(folder).some((name) => name.startsWith("taken.partial-"))).toBe(false);
+
+        // The configured tools home is a link and holds no store yet; the store itself is still refused.
+        symlinkSync(folder, join(folder, "linked-home"));
+        env.testing.set("GENESIS_TOOLS_HOME", join(folder, "linked-home"));
+        await expect(
+            freezeInventory({ input, destination: join(folder, ".genesis-tools"), family: row.family })
+        ).rejects.toThrow("unsafe");
+    } finally {
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+        removeRecursive(folder);
+    }
+});
+
+test("receipts publish together or not at all, and a baseline accepts the runs of two to four arms", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "receipts-")));
+    try {
+        const audit = join(folder, "audit.json");
+        const out = join(folder, "summary.json");
+        expect(() => assertFreshReceipts([audit, audit])).toThrow("one file");
+        writeFileSync(out, "kept");
+        expect(() =>
+            writeReceipts([
+                { file: audit, report: 1 },
+                { file: out, report: 2 },
+            ])
+        ).toThrow("exists");
+        expect(existsSync(audit)).toBe(false);
+        // The second write fails after the first published: the first one goes away again.
+        const missing = join(folder, "absent", "summary.json");
+        expect(() =>
+            writeReceipts([
+                { file: audit, report: 1 },
+                { file: missing, report: 2 },
+            ])
+        ).toThrow();
+        expect(existsSync(audit)).toBe(false);
+        expect(fs.readFileSync(out, "utf8")).toBe("kept");
+
+        const receipt = (runs: number) => ({
+            pin: { input: "a", history: "b", dependencies: "c", executable: "d" },
+            control: {},
+            runs: Array.from({ length: runs }, () => ({ semanticHash: "e", differences: [] })),
+        });
+        for (const runs of [4, 6, 8]) {
+            expect(priorControl.safeParse(receipt(runs)).success).toBe(true);
+        }
+        expect(priorControl.safeParse(receipt(5)).success).toBe(false);
+        const { comparePlacement } = await import("../../../scripts/benchmarks/meetings/placement");
+        await expect(
+            comparePlacement({ fixture: "placement-v1", first: "local" }, { platform: "linux" })
+        ).rejects.toThrow("macOS");
+    } finally {
+        removeRecursive(folder);
+    }
+});
+
 test("seal a private source once, detect tampering, refuse shared inputs and ambiguous families", async () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), "archive-test-")));
     try {
@@ -497,6 +594,19 @@ describe("private same-input operation comparison", () => {
         });
         expect(interrupted[0]?.kind).toBe("stale");
         expect((await probe(options)).some((row) => row.hit)).toBe(false);
+        // A cold key: a result the observer made stale must not be cached and then served as a hit.
+        const cold = { ...options, upstream: ["source-cold"] };
+        const invalidated = await probe({ ...cold, observe: () => session.invalidate() });
+        expect(invalidated[0]?.kind).toBe("stale");
+        expect((await probe(cold)).some((row) => row.hit)).toBe(false);
+        // With one job the second arm is still queued here, so renaming it must not change what runs.
+        const [running, queued] = [{ ...options.adapters[0]! }, { ...options.adapters[1]! }];
+        const held = probe({ ...options, upstream: ["source-renamed"], adapters: [running, queued] });
+        queued.id = running.id;
+        expect((await held).map((row) => [row.id, row.hit])).toEqual([
+            ["whole-line", false],
+            ["clean-interior", false],
+        ]);
         await expect(probe({ ...options, adapters: [options.adapters[0]!, options.adapters[0]!] })).rejects.toThrow(
             "duplicate"
         );
@@ -510,25 +620,28 @@ describe("private same-input operation comparison", () => {
         let released = 0;
         const good = { id: "whole-line", version: 1, run: async () => ({ kind: "ok" as const, value: 1 }) };
         const options = { operation: "sample" as const, session, input: [1], upstream: ["a"], adapters: [good] };
-        const blocked = await probe({
-            ...options,
-            timeoutMs: 15,
-            adapters: [
-                {
-                    ...good,
-                    run: async (_, scope) => {
-                        scope.dispose(() => {
-                            released++;
-                        });
-                        await new Promise<void>((resolve) =>
-                            scope.signal.addEventListener("abort", () => resolve(), { once: true })
-                        );
-                        return { kind: "ok", value: 0 };
-                    },
-                },
-            ],
+        // The deadline fires only after the adapter registered its cleanup, so a slow start cannot skip it.
+        const deadline = new AbortController();
+        const blocked = await new ProbeSession().execute({
+            key: "cleanup",
+            id: "whole-line",
+            operation: "sample",
+            submitted: performance.now(),
+            generation: 0,
+            deadline: deadline.signal,
+            timeoutMs: 60_000,
+            run: async (scope) => {
+                scope.dispose(() => {
+                    released++;
+                });
+                queueMicrotask(() => deadline.abort());
+                await new Promise<void>((resolve) =>
+                    scope.signal.addEventListener("abort", () => resolve(), { once: true })
+                );
+                return { kind: "ok", value: 0 };
+            },
         });
-        expect(blocked[0]?.kind).toBe("timeout");
+        expect(blocked.kind).toBe("timeout");
         expect(released).toBe(1);
         const stale = await probe({
             ...options,

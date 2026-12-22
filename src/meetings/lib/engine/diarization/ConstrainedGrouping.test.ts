@@ -12,26 +12,19 @@ function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
 const pair = [turn("9", [0, 2]), turn("2", [2, 4])];
 const same = () => [1, 0];
 
-test("only the pinned segmentation frame grid may end past the physical audio", async () => {
-    const { frameModelDigest, boundNativeTail } = await import("./native-protocol");
+test("a native turn past the physical audio is bounded, and one that starts past it is dropped", async () => {
+    const { boundNativeTail } = await import("./native-protocol");
     const length = 808000;
     const raw = (end: number) => [{ start: 46.1, end, speaker: 3 }];
-    // Both observed final-frame centres on the 50.5 s probe. One was followed by another group's segment.
-    for (const last of [50.50409698486328, 50.52096939086914]) {
+    // Both observed final-frame centres on the 50.5 s probe, and ends far past them.
+    for (const last of [50.50409698486328, 50.52096939086914, 51]) {
         const original = [...raw(last), { start: 45, end: 49, speaker: 4 }];
-        const converted = boundNativeTail(original, length, frameModelDigest);
-        expect(converted.clipped).toBe(1);
-        expect(converted.bounded).toEqual([...raw(50.5), original[1]!]);
+        expect(boundNativeTail(original, length)).toEqual([...raw(50.5), original[1]!]);
         expect(original[0]!.end).toBe(last);
-        expect(() => boundNativeTail(raw(last), length, "different")).toThrow();
     }
-    expect(boundNativeTail(raw(49), length, "different").clipped).toBe(0);
-    for (const end of [50.501, 50.53784375, 51]) {
-        expect(() => boundNativeTail(raw(end), length, frameModelDigest)).toThrow();
-    }
-    expect(() =>
-        boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length, frameModelDigest)
-    ).toThrow();
+
+    expect(boundNativeTail(raw(49), length)).toEqual(raw(49));
+    expect(boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length)).toEqual([]);
 });
 
 describe("speaker continuity across recording-clock windows", () => {
@@ -39,9 +32,13 @@ describe("speaker continuity across recording-clock windows", () => {
     const run = async (left: AnonymousTurn[], right: AnonymousTurn[]) => {
         const { WindowedTurns } = await import("./WindowedTurns");
         let i = 0;
-        const output = new WindowedTurns().detect(audio, 0, () => {
-            i++;
-            return i === 1 ? left : right;
+        const output = new WindowedTurns().detect({
+            samples: audio,
+            origin: 0,
+            infer: () => {
+                i++;
+                return i === 1 ? left : right;
+            },
         });
         expect(i).toBe(2);
         return output;
@@ -83,11 +80,15 @@ describe("speaker continuity across recording-clock windows", () => {
         signal[0] = 0.5;
         signal[signal.length - 1] = 1;
         const offsets: number[] = [];
-        const result = detector.detect(signal, 29 * rate, (part) => {
-            expect(part.length).toBe(50 * rate);
-            offsets.push(part.indexOf(0.5));
-            part.fill(0);
-            return [turn("1", [0, 50])];
+        const result = detector.detect({
+            samples: signal,
+            origin: 29 * rate,
+            infer: (part) => {
+                expect(part.length).toBe(50 * rate);
+                offsets.push(part.indexOf(0.5));
+                part.fill(0);
+                return [turn("1", [0, 50])];
+            },
         });
         expect(offsets).toEqual([39 * rate, 9 * rate]);
         expect(signal[0]).toBe(0.5);
@@ -95,9 +96,13 @@ describe("speaker continuity across recording-clock windows", () => {
         const shifted = new Float32Array(3 * rate);
         shifted.set(signal, rate / 2);
         const again: number[] = [];
-        detector.detect(shifted, 28.5 * rate, (part) => {
-            again.push(part.indexOf(0.5));
-            return [];
+        detector.detect({
+            samples: shifted,
+            origin: 28.5 * rate,
+            infer: (part) => {
+                again.push(part.indexOf(0.5));
+                return [];
+            },
         });
         expect(again).toEqual(offsets);
     });
@@ -105,15 +110,19 @@ describe("speaker continuity across recording-clock windows", () => {
     test("bad clocks, out-of-bounds intervals and a broken second window fail the entire route", async () => {
         const { WindowedTurns } = await import("./WindowedTurns");
         const detector = new WindowedTurns();
-        expect(() => detector.detect(audio, -1, () => [])).toThrow();
-        expect(() => detector.detect(audio, 0, () => [turn("0", [0, 51])])).toThrow();
+        expect(() => detector.detect({ samples: audio, origin: -1, infer: () => [] })).toThrow();
+        expect(() => detector.detect({ samples: audio, origin: 0, infer: () => [turn("0", [0, 51])] })).toThrow();
         let calls = 0;
         expect(() =>
-            detector.detect(audio, 0, () => {
-                if (calls++ === 1) {
-                    throw new Error("model failed");
-                }
-                return [turn("0", [1, 40])];
+            detector.detect({
+                samples: audio,
+                origin: 0,
+                infer: () => {
+                    if (calls++ === 1) {
+                        throw new Error("model failed");
+                    }
+                    return [turn("0", [1, 40])];
+                },
             })
         ).toThrow("model failed");
     });
@@ -340,7 +349,17 @@ describe("grouping anonymous voices on fixed native boundaries", () => {
 test("one recording can link a recurring voice across a gap without forcing an ambiguous or simultaneous speaker", async () => {
     const { RecordingAssignment } = await import("./RecordingAssignment");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
-    const batch = (offset: number, group: string, vector: number[], overlap = false) => {
+    const batch = ({
+        offset,
+        group,
+        vector,
+        overlap = false,
+    }: {
+        offset: number;
+        group: string;
+        vector: number[];
+        overlap?: boolean;
+    }) => {
         const fromSample = offset * rate;
         const pcm = VerifiedPcm.create(new Float32Array(2 * rate).fill(0.1), {
             fromSample,
@@ -361,10 +380,10 @@ test("one recording can link a recurring voice across a gap without forcing an a
             vector,
         };
     };
-    const a = batch(0, "1", [1, 0]);
-    const b = batch(8, "1", [0, 1]);
-    const c = batch(30, "3", [1, 0]);
-    const d = batch(42, "3", [1, 0], true);
+    const a = batch({ offset: 0, group: "1", vector: [1, 0] });
+    const b = batch({ offset: 8, group: "1", vector: [0, 1] });
+    const c = batch({ offset: 30, group: "3", vector: [1, 0] });
+    const d = batch({ offset: 42, group: "3", vector: [1, 0], overlap: true });
     const make = (rows: (typeof a)[]) => {
         let calls = 0;
         using pass = new RecordingAssignment("c".repeat(64));
@@ -387,7 +406,7 @@ test("one recording can link a recurring voice across a gap without forcing an a
     expect(linked.turns.map((t) => t.group)).toEqual(["0", "1", "0", "2", "3"]);
     expect(linked.unmatched).toBe(3);
     expect(linked.evidence).toMatchObject({ usable: 3, short: 2 });
-    const bridge = batch(20, "2", [Math.SQRT1_2, Math.SQRT1_2]);
+    const bridge = batch({ offset: 20, group: "2", vector: [Math.SQRT1_2, Math.SQRT1_2] });
     expect(make([a, b, bridge]).unmatched).toBe(3);
     using pass = new RecordingAssignment("c".repeat(64));
     pass.add({ ...a, embed: same });

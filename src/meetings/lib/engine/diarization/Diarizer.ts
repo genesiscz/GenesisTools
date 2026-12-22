@@ -17,7 +17,7 @@ export interface TurnRequest {
 }
 
 export type Detection = TurnResult & {
-    /** Number of native frame centres clipped to the verified endpoint. */
+    /** Number of native turns that ended past the clip and were bounded to it, or dropped. */
     readonly clippedEnds?: number;
     /** Additional exclusions on the physical sample clock. An absent observation does not establish clean speech. */
     readonly overlapWarnings?: readonly PhysicalSpan[];

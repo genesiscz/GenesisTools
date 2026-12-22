@@ -19,6 +19,21 @@ export class VerifiedLibrary extends CurrentLibrary {
             ratifications: input.ratifications,
             liveItems: input.liveItems,
         });
+        const claimKey = (meeting: string, item: string, token: string) => sha256Json([meeting, item, token]);
+        const claimsByKey = new Map<string, (typeof claims)[number]>();
+        for (const row of claims) {
+            const key = claimKey(row.meeting, row.item, row.token);
+            if (!claimsByKey.has(key)) {
+                claimsByKey.set(key, row);
+            }
+        }
+        const entriesByKey = new Map<string, (typeof journals)[number]>();
+        for (const row of journals) {
+            const key = sha256Json([row.meeting, row.token]);
+            if (!entriesByKey.has(key)) {
+                entriesByKey.set(key, row);
+            }
+        }
         const receipts = Map.groupBy(
             view.library.receipts.filter((r) => r.kind === "learn" && r.active !== false),
             (r) => (r.kind === "learn" ? r.id : "")

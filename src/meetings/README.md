@@ -158,8 +158,16 @@ The comparison measures queue size and coverage. Verifying accuracy requires sep
 
 Add `--audit "$private_rows"` to save a private scoring key with source ordinals, timing, speaker
 bands and roster positions. Keep that key away from the listener. Missing line ends use the same
-next-line playback bounds as the transcript reader. Use `regression.ts adjudicate --audit "$private_rows"
---answers "$listened" --out "$receipt"` after listening. The [scorer](../../scripts/benchmarks/meetings/whole-score.ts)
+next-line playback bounds as the transcript reader. After listening, run the scorer from the repository root:
+
+```sh
+bun scripts/benchmarks/meetings/regression.ts adjudicate \
+    --audit "$private_rows" \
+    --answers "$listened" \
+    --out "$receipt"
+```
+
+The [scorer](../../scripts/benchmarks/meetings/whole-score.ts)
 requires the same case digest and exact intervals. An integer answer is a zero-based roster position.
 Other answers are `other`, `multiple`, `unclear` and `wrong-clip`. An unanswered interval remains unscored.
 No answer enters a meeting record or a voice library.
@@ -217,6 +225,7 @@ a mapping to the evidence rule. See [the decision](../../docs/adr/0068-meetings-
 The private `placement` benchmark runs the same invented fixture in the process and across a
 local pipe. It opens no listener. It accepts no meeting ID, recording, account or model URL.
 Use a fresh private home inside a temporary directory. Both the manifest and the receipt are local.
+It needs macOS: the pipe host runs in the macOS sandbox, and the benchmark refuses other platforms.
 
 ```sh
 run_dir=$(mktemp -d)

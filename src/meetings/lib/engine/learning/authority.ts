@@ -103,7 +103,7 @@ function disposition(item: MeetingItem, entry: JournalEntry): DecisionClaim["dis
 }
 
 /** Status, decision and shown value. A refreshed evidence field does not end a decision. */
-function sameDecision(live: MeetingItem | undefined, after: MeetingItem): boolean {
+export function sameDecision(live: MeetingItem | undefined, after: MeetingItem): boolean {
     return (
         live?.status === after.status &&
         live.decision?.token === after.decision?.token &&
@@ -129,11 +129,8 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                     continue;
                 }
                 seen.add(id);
-                if (
-                    !after ||
-                    after.status === "suggested" ||
-                    (input.liveItems && !isDeepStrictEqual(input.liveItems.get(meeting)?.get(id), after))
-                ) {
+                const live = input.liveItems?.get(meeting)?.get(id);
+                if (!after || after.status === "suggested" || (input.liveItems && !sameDecision(live, after))) {
                     continue;
                 }
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;

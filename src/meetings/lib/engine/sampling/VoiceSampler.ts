@@ -122,7 +122,11 @@ function partitions(input: VoiceSamplingInput, unit: "line" | "turn"): SamplingI
         return {
             fromSample,
             toSample,
-            reason: intervalReason(groups, contributing, target ?? (unit === "turn" ? groups[0] : undefined)),
+            reason: intervalReason({
+                groups,
+                masks: contributing,
+                target: target ?? (unit === "turn" ? groups[0] : undefined),
+            }),
             masks: contributing,
             groups,
         };

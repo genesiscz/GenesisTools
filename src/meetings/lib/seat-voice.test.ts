@@ -881,6 +881,82 @@ test("a frame warning excludes only its own interval without creating speech, a 
     await expect(detect([warning, warning])).rejects.toThrow("overlap");
 });
 
+test("a caller that aborts before the route is returned gets no route, and a warned edge line stays excluded", async () => {
+    const { DetectedRoute } = await import("./engine/diarization/DetectedRoute");
+    const { CapturedDiarizer } = await import("./engine/diarization/CapturedDiarizer");
+    const { RecordingEvidence } = await import("./engine/diarization/RecordingEvidence");
+    const { fitPieceClock } = await import("./engine/signal/clock");
+    const { pcmDigest } = await import("./engine/signal/VerifiedPcm");
+    const { makeCall, ordinary } = await import("./testing/scenarios");
+    const samples = new Float32Array(160_000).fill(0.1);
+    const origin = {
+        sourceRevision: pcmDigest(samples),
+        pieceId: "part-0",
+        presentationId: "part-0",
+        sampleRate: 16000,
+    };
+    const fit = fitPieceClock("fixed-offset", {
+        ...origin,
+        source: "source",
+        maxErrorSec: 0,
+        markers: [0, 5, 10].map((transcriptSec) => ({ transcriptSec, sample: transcriptSec * 16000 })),
+    });
+    if (fit.kind !== "ok") {
+        throw new Error("Expected a clock");
+    }
+    const pcm = VerifiedPcm.create(samples, {
+        ...origin,
+        fromSample: 0,
+        clockMapId: fit.value.id,
+        track: "source-mic",
+        channel: 0,
+        decodeOrigin: "fixture",
+    });
+    const turns = [{ fromSample: 0, toSample: samples.length, group: "0" }];
+    const request = { pcm, lines: turns, models: { segmentation: "absent", embedding: "absent" }, timeoutMs: 1000 };
+
+    const caller = new AbortController();
+    const late = DetectedRoute.detect(new CapturedDiarizer(), request, caller.signal);
+    caller.abort();
+    await expect(late).rejects.toThrow();
+
+    const route = await DetectedRoute.detect(
+        {
+            id: "test-frames",
+            needsProjection: true,
+            async detect() {
+                return {
+                    kind: "ok",
+                    turns,
+                    pcmDigest: pcm.address.pcmDigest,
+                    overlap: "unknown",
+                    overlapWarnings: [{ fromSample: 80_000, toSample: 96_000 }],
+                };
+            },
+        },
+        request
+    );
+    const { record, meeting } = await makeCall({ scenario: ordinary });
+    const transcript = [
+        { speaker: "A", startSec: 4, endSec: 6, text: "I will send it" },
+        { speaker: "B", startSec: 7, endSec: 9, text: "Fine" },
+    ];
+    const view = VerifiedPcm.create(pcm.copySamples({ fromSample: 80_000, toSample: samples.length }), {
+        ...pcm.address,
+        fromSample: 80_000,
+    });
+    const spoken = { ...meeting, transcript };
+    const evidence = RecordingEvidence.bind({
+        record,
+        meeting: spoken,
+        pcm: view,
+        clock: fit.value,
+        route,
+        model: "m",
+    });
+    expect(evidence.forMeeting(record, spoken)).toEqual([{ fromSec: 4, toSec: 6 }]);
+});
+
 test("exclusive turns recover usable interiors without joining adjacent groups or crossing overlap", () => {
     const source = voiceSamplingFixture();
     const span = { fromSample: 0, toSample: 10000 };
@@ -1077,7 +1153,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
         route,
         evidence: {
             ...evidence,
-            onWindows: (_line, _selection, windows) => {
+            onWindows: ({ embeddings: windows }) => {
                 for (const w of windows) {
                     expect(w.kind).toBe("ok");
                     expect(w.window.canTeach).toBe(false);

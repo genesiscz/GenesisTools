@@ -13,7 +13,6 @@ import {
     segments as segmentSchema,
     settings,
 } from "./native-protocol";
-
 import { WindowedTurns } from "./WindowedTurns";
 
 interface NativeModule {
@@ -39,7 +38,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding, method, from] = process.argv.slice(2);
+    const [parent, remainingMs, segmentation, embedding, method, from] = process.argv.slice(2);
     const origin = Number(from);
     const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
@@ -87,15 +86,16 @@ if (parentPort && workerData?.guard === "meeting-turns") {
 
     const digest = pcmDigest(samples);
     let clipped = 0;
+    // A segment past the last sample would make the parent refuse every turn of the clip.
     const detect = (audio: Float32Array) => {
-        const bounded = boundNativeTail(segmentSchema.parse(diarizer.process(audio)), audio.length, segmentationDigest);
-        clipped += bounded.clipped;
-        return bounded.bounded;
+        const raw = segmentSchema.parse(diarizer.process(audio));
+        clipped += raw.filter((segment) => Math.round(segment.end * 16000) > audio.length).length;
+        return boundNativeTail(raw, audio.length);
     };
     const segments =
         grouping === "windowed"
             ? new WindowedTurns()
-                  .detect(samples, origin, (block) => localTurns(detect(block)))
+                  .detect({ samples, origin, infer: (block) => localTurns(detect(block)) })
                   .map((turn) => ({
                       start: turn.fromSample / 16000,
                       end: turn.toSample / 16000,

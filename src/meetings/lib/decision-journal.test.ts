@@ -367,6 +367,28 @@ test("a retry with a token waits for the record lock and ignores undefined prope
     release.resolve();
     await writer;
     expect((await waiting).entry?.token).toBe(first.entry!.token);
+
+    // A writer that rolls its line back under the lock leaves no receipt for the queued retry.
+    const journalFile = join(fx.store.folder(meeting), JOURNAL_FILE);
+    const rollback = Promise.withResolvers<void>();
+    const locked = Promise.withResolvers<void>();
+    const remover = fx.store.withRecords({
+        ids: [meeting],
+        fn: async () => {
+            locked.resolve();
+            await rollback.promise;
+            writeFileSync(journalFile, "");
+        },
+    });
+    await locked.promise;
+    const refused = retry().then(
+        () => "returned",
+        (error: Error) => error.message
+    );
+    await Bun.sleep(100);
+    rollback.resolve();
+    await remover;
+    expect(await refused).toBe("No matching decision receipt for this token and payload.");
 });
 
 describe("speaker answers and their project voice prints", () => {

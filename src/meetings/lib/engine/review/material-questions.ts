@@ -30,6 +30,11 @@ function retimed({ question, fromSec, toSec, decides }: NewQuestion & { decides:
         return `${speaker[1]} from ${formatClock(fromSec)} to ${formatClock(toSec)}${ranges}?`;
     }
 
+    const said = /^(Who says ".+") \(\S+ to \S+?(, [^)]*)?\)\?$/su.exec(question);
+    if (said) {
+        return `${said[1]} (${formatClock(fromSec)} to ${formatClock(toSec)}${said[2] ?? ""})?`;
+    }
+
     return question.replace(/^((?:Is|What is) ".+") at \S+?( really ".+")?\?$/u, (_, start, really = "") => {
         return `${start} at ${formatClock(fromSec)}${really}?`;
     });
@@ -178,6 +183,16 @@ export function selectReviewQuestions(
 
         const { signature: _signature, ...question } = candidate;
         question.decides = targets.map((item) => item.id);
+        // A word question whose first term is already answered must not play or address that occurrence.
+        if (question.about === "term" && candidate.decides[0] !== question.decides[0]) {
+            const ranges = targets.flatMap((item) => reviewTargetBounds(item, question) ?? []);
+            if (ranges.length) {
+                delete question.clip;
+                question.fromSec = Math.min(...ranges.map((range) => range.fromSec));
+                question.toSec = Math.max(...ranges.map((range) => range.toSec));
+                question.question = retimed({ ...question, decides: question.decides });
+            }
+        }
         const consequential = consequentialQuestion(question, options.context);
         if (question.about === "speaker" && !consequential && fillerOnly([question], targets)) {
             deferred.push({ reason: "low-consequence", targetIds: question.decides });
@@ -235,8 +250,9 @@ export function selectReviewQuestions(
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
     const selected = new Map<ReviewQueueEntry, number>();
-    for (const row of queue) {
-        const { question, evidence } = row;
+    const pendingRows = [...queue].sort(byRank);
+    /** Drops covered targets, moves the address to the remaining ones and judges and ranks on what is left. */
+    function narrow({ question, evidence }: ReviewQueueEntry) {
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === question.decides.length) {
             return false;
@@ -315,54 +331,28 @@ export function selectReviewQuestions(
         const { question, evidence } = row;
         const targetIds = question.decides;
         if (targetIds.length === 0) {
-            question.decides = [];
             continue;
         }
 
-        // A consumed occurrence cannot lend its playback address, reach or priority
-        // to the next question. Word clips can start later than the line timestamp.
-        const ranges = targetIds.flatMap((id) => reviewTargetBounds(byId.get(id)!, question) ?? []);
-        const prior = evidence.representative;
-        const firstOccurrence = targetIds.includes(question.decides[0]!);
-        const stillCovered =
-            prior &&
-            ranges.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec));
-        if (
-            ranges.length &&
-            (!stillCovered || !firstOccurrence) &&
-            !(question.about === "term" && firstOccurrence && question.clip)
-        ) {
-            const fresh = ranges.find((r) => r.toSec > r.fromSec);
-            delete question.clip;
-            delete evidence.representative;
-            delete evidence.context;
-            question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
-            question.toSec = Math.max(...ranges.map((r) => r.toSec));
-            if (fresh) {
-                evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
-            }
-            if (transcriptEnd !== undefined && transcriptEnd >= question.toSec) {
-                evidence.context = {
-                    fromSec: Math.max(0, question.fromSec - 2),
-                    toSec: Math.min(transcriptEnd, question.toSec + 2),
-                };
-            }
-        }
-        question.decides = targetIds;
-        evidence.rank = rankReview(question, evidence.consequential, evidence.representative);
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
+        // Word questions stand outside the question budget (`wordQuestions`).
         const outsideBudget = question.group === "words";
         if (!outsideBudget && !evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
             deferred.push({ reason: priority < (options.minPriority ?? 0) ? "priority" : "budget", targetIds });
             continue;
         }
+
         if (!outsideBudget) {
-            remaining--;
+            remaining -= 1;
         }
         for (const id of targetIds) {
             covered.add(id);
         }
         selected.set(row, priority);
+        if (pendingRows.filter(narrow).length > 0) {
+            // A question that lost a target may now rank below one it was ahead of.
+            pendingRows.sort(byRank);
+        }
     }
 
     // Finalize every contrary clip before giving any other question a reference to it.

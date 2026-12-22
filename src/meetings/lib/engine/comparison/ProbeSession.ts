@@ -1,5 +1,6 @@
 import { untilAborted } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
 import type { Operation } from "../modes/catalog";
 
@@ -32,6 +33,7 @@ interface Request<T> {
     observe?: (data: Measure) => void;
 }
 const prof = profiler.scope("meetings-parts");
+const { log } = logger.scoped("meetings-parts");
 
 // Only for pure in-process comparisons. Native adapters own their child and
 // kill/reap it before returning. Nothing in this cache can publish a result.
@@ -52,8 +54,8 @@ export class ProbeSession {
         let finish: (() => void) | undefined;
         try {
             finish = prof.start(`${r.operation}.${r.id}`);
-        } catch {
-            /* optional instrumentation */
+        } catch (error) {
+            log.debug({ error, operation: r.operation, id: r.id }, "probe profiler did not start");
         }
         const queueMs = start - r.submitted;
         const signal = r.signal ? AbortSignal.any([r.signal, r.deadline]) : r.deadline;
@@ -122,8 +124,9 @@ export class ProbeSession {
         try {
             finish?.();
             r.observe?.(cost);
-        } catch {
-            /* Profiling must not change behavior. */
+        } catch (error) {
+            // Profiling must not change behavior.
+            log.debug({ error, operation: r.operation, id: r.id }, "probe cost was not recorded");
         }
         // An observer can invalidate the session while recording the cost.
         result = interrupted() ?? result;

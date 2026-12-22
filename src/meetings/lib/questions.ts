@@ -180,14 +180,18 @@ export function reviewEvidenceOf(question: Pick<NewQuestion, "evidence">): Revie
 }
 
 /** Record-clock interval for the target, independent of the question's longer listening context. */
-export function reviewTargetBounds(item: MeetingItem, question: Pick<NewQuestion, "fromSec" | "toSec" | "clip">) {
+export function reviewTargetBounds(
+    item: MeetingItem,
+    question: Pick<NewQuestion, "fromSec" | "toSec" | "clip" | "decides">
+) {
     const fromSec = "fromSec" in item ? item.fromSec : "atSec" in item ? item.atSec : undefined;
     if (fromSec === undefined || !Number.isFinite(fromSec) || fromSec < 0) {
         return undefined;
     }
 
     const end = item.evidence?.endSec;
-    const clip = question.clip;
+    // A word question's clip belongs to its first term; the other targets keep their own times.
+    const clip = question.decides?.[0] === item.id ? question.clip : undefined;
     if (
         item.kind === "term" &&
         end === undefined &&
@@ -578,14 +582,20 @@ export function questionFor(item: MeetingItem, context: QuestionContext): NewQue
 
 type TermItem = Extract<MeetingItem, { kind: "term" }>;
 
-/** The part of a term question that names the heard word: where it is said, the clip that plays it, its line. */
-function heardTerm(item: TermItem, atSec: number, context: Pick<QuestionContext, "transcript">) {
-    const lines = linesOf(context.transcript);
+/** The clip around a term's heard word in the line it addresses; none when the word is not found there. */
+export function termClip(item: TermItem, atSec: number, transcript: readonly TranscriptEntry[] | TranscriptLines) {
+    const lines = linesOf(transcript);
     const transcriptLine = item.evidence?.transcriptLine;
     const said = lines
         .occurrences({ heard: item.heard, fromSec: atSec, toSec: atSec })
         .find((one) => typeof transcriptLine !== "number" || one.index === transcriptLine);
-    const clip = said ? lines.clip(said) : undefined;
+    return said ? lines.clip(said) : undefined;
+}
+
+/** The part of a term question that names the heard word: where it is said, the clip that plays it, its line. */
+function heardTerm(item: TermItem, atSec: number, context: Pick<QuestionContext, "transcript">) {
+    const clip = termClip(item, atSec, context.transcript);
+    const transcriptLine = item.evidence?.transcriptLine;
 
     return {
         question: {

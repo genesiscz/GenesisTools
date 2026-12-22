@@ -4,6 +4,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { parseJSON, SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { nameKey } from "@genesiscz/utils/meetings/people";
 import {
     type DecisionActor,
     isPersonActor,
@@ -152,12 +153,15 @@ export async function prepareAffectedDrafts(input: Preparation & { tokens: Reado
     const directory = groupedOwners(view);
     const ids = new Set<SampleId>();
     const owners = new Map<ReturnType<typeof directory.binding>, Set<string>>();
+    const namedProjects = new Map<string, Set<string>>();
     const include = (sample: { id: SampleId; owner: VoiceOwner; project: string }) => {
         ids.add(sample.id);
         const key = directory.binding(sample.owner);
         const projects = owners.get(key) ?? new Set<string>();
         projects.add(sample.project);
         owners.set(key, projects);
+        const name = nameKey(sample.owner.name);
+        namedProjects.set(name, (namedProjects.get(name) ?? new Set<string>()).add(sample.project));
     };
     for (const receipt of view.library.receipts) {
         if (!tokens.has(receipt.token)) {
@@ -185,7 +189,10 @@ export async function prepareAffectedDrafts(input: Preparation & { tokens: Reado
             const { project, scope, profiles } = support.data;
             return profiles.some((profile) => {
                 const binding = directory.select(profile.owner);
-                const projects = binding === undefined ? undefined : owners.get(binding);
+                // A name that stopped selecting one person no longer reaches the saved samples: match it by name and
+                // let the comparison decide whether a draft is needed.
+                const projects =
+                    binding === undefined ? namedProjects.get(nameKey(profile.owner.name)) : owners.get(binding);
                 return (
                     profile.ids.some((id) => ids.has(id)) ||
                     Boolean(projects && (scope === "all" || projects.has(project)))

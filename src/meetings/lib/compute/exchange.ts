@@ -158,7 +158,8 @@ export class ComputeExchange {
                 if (media !== "application/json") {
                     return error("invalid");
                 }
-                body = await boundedBody(request, limits.header, AbortSignal.any([signal, AbortSignal.timeout(10000)]));
+                const receiving = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+                body = await boundedBody(request, limits.header, receiving);
                 const parsed = submissionSchema.safeParse(parse(body));
                 if (!parsed.success || parsed.data.intent !== id) {
                     return error("invalid");
@@ -167,9 +168,18 @@ export class ComputeExchange {
                 if (!authorized(job.spec.kind)) {
                     return error("missing");
                 }
+                // The request can abort after the body resolved and before this line.
+                if (receiving.aborted) {
+                    return error("cancelled");
+                }
                 const prior = host.read(owner, id);
                 return respond(
-                    host.submit(owner, job, () => authorized(job.spec.kind), principal.revoked),
+                    host.submit({
+                        owner,
+                        submission: job,
+                        authorize: () => authorized(job.spec.kind),
+                        revoked: principal.revoked,
+                    }),
                     "fault" in prior ? 201 : 200
                 );
             }
@@ -193,6 +203,9 @@ export class ComputeExchange {
                     body = await boundedBody(request, upload.bytes, deadline);
                     if (!authorized(row.operation)) {
                         return error("missing");
+                    }
+                    if (deadline.aborted) {
+                        return error("cancelled");
                     }
                     return respond(upload.accept(body), 202);
                 } finally {

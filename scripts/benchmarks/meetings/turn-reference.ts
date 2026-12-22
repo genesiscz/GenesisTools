@@ -15,7 +15,7 @@ const backends = ["sherpa", "sherpa-wespeaker", "constrained", "frame-aware", "w
 /** A single request fixes the physical route. No references or captured labels enter inference. */
 export async function probeTurnBackends(
     request: Omit<TurnRequest, "lines" | "models"> & Pick<Partial<TurnRequest>, "models">,
-    reverse = false
+    { reverse = false }: { reverse?: boolean } = {}
 ) {
     const rows = [];
     for (const adapter of reverse ? backends.toReversed() : backends) {
@@ -76,7 +76,7 @@ export function compareDetections(first: Detection, second: Detection) {
 type Excerpt = PhysicalSpan &
     ({ speaker: string; interaction?: never } | { speaker: null; interaction?: "handoff" | "overlap" });
 
-function observe(span: PhysicalSpan, turns: readonly AnonymousTurn[], rate: number) {
+function observe({ span, turns, rate }: { span: PhysicalSpan; turns: readonly AnonymousTurn[]; rate: number }) {
     const active = new Map<string, number>();
     const exclusive = new Map<string, number>();
     const events = turns
@@ -181,7 +181,11 @@ export function comparePlacements({
     const first = restrict(left);
     const second = restrict(right);
     const views = ordered.map(
-        (p) => [observe(p, first, a.sampleRate).dominant, observe(p, second, a.sampleRate).dominant] as const
+        (p) =>
+            [
+                observe({ span: p, turns: first, rate: a.sampleRate }).dominant,
+                observe({ span: p, turns: second, rate: a.sampleRate }).dominant,
+            ] as const
     );
     let changedPairs = 0,
         comparablePairs = 0,
@@ -238,7 +242,7 @@ export function scoreExcerpts({
     ) {
         throw new Error("Invalid excerpt reference or prediction");
     }
-    const rows = references.map((span) => observe(span, turns, rate));
+    const rows = references.map((span) => observe({ span, turns, rate }));
     let same = 0,
         different = 0,
         splits = 0,

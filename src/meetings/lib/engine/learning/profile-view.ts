@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { MeetingItem, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
@@ -24,7 +23,7 @@ import { sampleVoiceWindows } from "../sampling/registry";
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
-import type { AuthorityInput } from "./authority";
+import { type AuthorityInput, sameDecision } from "./authority";
 import { learningMaterialDigest } from "./material";
 import { libraries } from "./registry";
 
@@ -383,11 +382,8 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
                     voices: entry.voices?.filter((change) => {
                         const item = change.item ?? change.after.question;
                         const active = item && current.get(item);
-                        return (
-                            active &&
-                            active.decision?.token === entry.token &&
-                            isDeepStrictEqual(active, entry.changes.find((row) => row.id === item)?.after)
-                        );
+                        const after = entry.changes.find((row) => row.id === item)?.after;
+                        return active && after && active.decision?.token === entry.token && sameDecision(active, after);
                     }),
                 });
             }

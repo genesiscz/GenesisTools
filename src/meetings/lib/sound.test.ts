@@ -782,10 +782,10 @@ describe("MeetingSound.slice", () => {
         const voice = sound.slice({ seat: "mic", fromSec: 40, toSec: 42, purpose: "voice" });
         expect(voice).toMatchObject({ track: "mic-raw", clock: "measured" });
         expect(voice?.fileFromSec).toBeCloseTo(10.14, 6);
-        expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 })?.sourceClockZeroSec).toBeCloseTo(
-            29.86,
-            6
-        );
+        // The measured piece carries its zero, so a sampling clock with another zero is refused.
+        const verified = sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 });
+        expect(verified).toMatchObject({ track: "mic-raw", clock: "measured" });
+        expect(verified?.sourceClockZeroSec).toBeCloseTo(40 - 10.14, 6);
     });
 
     test("a voice sample over a muted or lost recorder span falls back to the source's microphone", () => {
@@ -1514,7 +1514,7 @@ test("portable inference validates exact bytes, model lineage and the answer bef
     const { fixtureProfile, fixtureWorker, fixturePcm, fixtureScope } = await import("./testing/compute");
     const pcm = fixturePcm();
     const job = audioJob(pcm, fixtureProfile.id);
-    const worker = localCompute(fixtureWorker);
+    const worker = localCompute({ worker: fixtureWorker });
     const run = () => worker.run(job, fixtureScope());
     const result = await run();
     expect(await run()).toEqual(result);
@@ -1558,7 +1558,7 @@ test("portable inference validates exact bytes, model lineage and the answer bef
         output: { kind: "silence" },
     });
     const missing = turnsWorker(fixtureProfile, { segmentation: "missing", embedding: "missing" });
-    expect(await localCompute(missing).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
+    expect(await localCompute({ worker: missing }).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
     job.body[0]! ^= 1;
     expect(await run()).toMatchObject({ fault: "invalid" });
 });
@@ -1587,17 +1587,29 @@ test("a worker cannot publish after its deadline even if processing delayed the 
     const job = audioJob(fixturePcm(), fixtureProfile.id);
     let now = Date.now();
     const scope = fixtureScope();
-    const worker = localCompute(
-        {
+    const worker = localCompute({
+        worker: {
             profile: fixtureProfile,
             async execute() {
                 now = scope.deadlineMs + 1;
                 return { kind: "silence" };
             },
         },
-        () => now
-    );
+        now: () => now,
+    });
     expect(await worker.run(job, scope)).toMatchObject({ fault: "timeout" });
+    now = Date.now();
+    const thrown = localCompute({
+        worker: {
+            profile: fixtureProfile,
+            async execute() {
+                now = scope.deadlineMs + 1;
+                throw new Error("the worker failed after its deadline");
+            },
+        },
+        now: () => now,
+    });
+    expect(await thrown.run(job, scope)).toMatchObject({ fault: "timeout" });
 });
 
 test("synthetic excerpt selection releases its binding on error, cancellation and revocation", async () => {
@@ -1657,7 +1669,7 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
                 };
             },
         });
-        const result = await localCompute(worker).run(
+        const result = await localCompute({ worker }).run(
             { submission, body },
             { ...fixtureScope(), signal: cancel.signal }
         );
@@ -1666,4 +1678,38 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
         expect(aborted).toBe(stage === "abort");
         expect("fault" in result).toBe(stage !== "ok");
     }
+
+    const bound = (dispose: () => Promise<void>, approved: () => boolean, disposeMs?: number) =>
+        localCompute({
+            worker: selectionWorker({
+                profile,
+                approved,
+                disposeMs,
+                open: async () => ({ id: profile.id, choose: async () => [0], dispose }),
+            }),
+        }).run({ submission, body }, fixtureScope());
+
+    // Approval can go away while an asynchronous teardown is still pending.
+    let approved = true;
+    const teardown = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const pending = bound(
+        () => {
+            entered.resolve();
+            return teardown.promise;
+        },
+        () => approved
+    );
+    await entered.promise;
+    approved = false;
+    teardown.resolve();
+    expect(await pending).toMatchObject({ fault: "unavailable" });
+
+    // A teardown that never settles ends the job, so the host can free its slot.
+    const stuck = await bound(
+        () => new Promise<void>(() => {}),
+        () => true,
+        20
+    );
+    expect(stuck).toMatchObject({ fault: "failed" });
 });

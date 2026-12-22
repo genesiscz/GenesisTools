@@ -2052,6 +2052,9 @@ export class DecisionJournal {
     /** Makes one decision and saves it. `entry` is absent when it changed nothing (`skipped` says why). */
     async apply(request: DecisionRequest): Promise<Decided> {
         if (request.retryToken !== undefined) {
+            // The journal line drops `undefined` properties, so the request is compared as it would be written.
+            const written = <T>(value: T): T =>
+                SafeJSON.parse(SafeJSON.stringify(value, { jsonl: true }), { jsonl: true });
             // The journal append can still roll back until the record lock is released.
             return this.options.store.withRecords({
                 ids: [request.meeting],
@@ -2062,8 +2065,8 @@ export class DecisionJournal {
                         matches.length !== 1 ||
                         !entry ||
                         entry.meeting !== request.meeting ||
-                        !isDeepStrictEqual(request.action, entry.action) ||
-                        !isDeepStrictEqual(request.actor, entry.actor) ||
+                        !isDeepStrictEqual(written(request.action), entry.action) ||
+                        !isDeepStrictEqual(written(request.actor), entry.actor) ||
                         (request.reason?.trim() || undefined) !== entry.reason
                     ) {
                         throw new Error("No matching decision receipt for this token and payload.");

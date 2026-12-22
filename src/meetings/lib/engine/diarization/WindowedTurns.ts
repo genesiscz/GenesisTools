@@ -16,13 +16,21 @@ function clip(turn: AnonymousTurn, span: PhysicalSpan): AnonymousTurn[] {
     return fromSample < toSample ? [{ ...turn, fromSample, toSample }] : [];
 }
 
-function addTime(totals: Map<string, number>, key: string, time: number) {
+function addTime({ totals, key, time }: { totals: Map<string, number>; key: string; time: number }) {
     totals.set(key, (totals.get(key) ?? 0) + time);
 }
 
 /** Match identities only when both views assign most of the same exclusive speech to each other.
  * Shared silence, duplicate turns and simultaneous speakers cannot cast a vote. */
-function correspondence(previous: AnonymousTurn[], current: AnonymousTurn[], shared: PhysicalSpan) {
+function correspondence({
+    previous,
+    current,
+    shared,
+}: {
+    previous: AnonymousTurn[];
+    current: AnonymousTurn[];
+    shared: PhysicalSpan;
+}) {
     const left = new Map<string, number>(),
         right = new Map<string, number>();
     const totalsLeft = new Map<string, number>(),
@@ -43,14 +51,14 @@ function correspondence(previous: AnonymousTurn[], current: AnonymousTurn[], sha
             const a = left.size === 1 ? left.keys().next().value : undefined;
             const b = right.size === 1 ? right.keys().next().value : undefined;
             if (a !== undefined) {
-                addTime(totalsLeft, a, duration);
+                addTime({ totals: totalsLeft, key: a, time: duration });
             }
             if (b !== undefined) {
-                addTime(totalsRight, b, duration);
+                addTime({ totals: totalsRight, key: b, time: duration });
             }
             if (a !== undefined && b !== undefined) {
                 const row = votes.get(a) ?? new Map<string, number>();
-                addTime(row, b, duration);
+                addTime({ totals: row, key: b, time: duration });
                 votes.set(a, row);
             }
         }
@@ -77,11 +85,15 @@ function correspondence(previous: AnonymousTurn[], current: AnonymousTurn[], sha
 /** One detector request. Inputs and outputs use zero-based samples relative to the request.
  * Only the grid uses the physical recording origin. No group can escape into a later request. */
 export class WindowedTurns {
-    detect(
-        samples: Float32Array,
-        origin: number,
-        infer: (input: Float32Array) => readonly AnonymousTurn[]
-    ): AnonymousTurn[] {
+    detect({
+        samples,
+        origin,
+        infer,
+    }: {
+        samples: Float32Array;
+        origin: number;
+        infer: (input: Float32Array) => readonly AnonymousTurn[];
+    }): AnonymousTurn[] {
         if (
             !Number.isSafeInteger(origin) ||
             origin < 0 ||
@@ -122,9 +134,10 @@ export class WindowedTurns {
                     );
                 })
                 .sort((a, b) => a.fromSample - b.fromSample || a.toSample - b.toSample);
-            const labels = correspondence(previous, current, {
-                fromSample,
-                toSample: Math.min(toSample, base + context),
+            const labels = correspondence({
+                previous,
+                current,
+                shared: { fromSample, toSample: Math.min(toSample, base + context) },
             });
             previous = current.map((turn) => {
                 let group = labels.get(turn.group);

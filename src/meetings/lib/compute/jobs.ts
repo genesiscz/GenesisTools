@@ -108,7 +108,19 @@ export class ComputeHost {
         }
         return this.stop(row, "timeout");
     }
-    submit(owner: string, value: Submission, authorize: () => boolean = () => true, revoked?: AbortSignal): Outcome {
+    submit({
+        owner,
+        submission: value,
+        authorize = () => true,
+        revoked,
+    }: {
+        owner: string;
+        submission: Submission;
+        /** Asked again before the job's input or output moves. */
+        authorize?: () => boolean;
+        /** The principal's revocation cancels the job. */
+        revoked?: AbortSignal;
+    }): Outcome {
         if (this.#closed || revoked?.aborted || !authorize()) {
             return fail("unavailable");
         }
@@ -285,11 +297,13 @@ export class ComputeHost {
                     }
                     const worker = this.#workers.get(t.submission.profile)!;
                     const reply = await localCompute({
-                        profile: worker.profile,
-                        execute(job, scope) {
-                            const execution = worker.execute(job, scope);
-                            workerExit = execution;
-                            return execution;
+                        worker: {
+                            profile: worker.profile,
+                            execute(job, scope) {
+                                const execution = worker.execute(job, scope);
+                                workerExit = execution;
+                                return execution;
+                            },
                         },
                     }).run(
                         { submission: t.submission, body: data },

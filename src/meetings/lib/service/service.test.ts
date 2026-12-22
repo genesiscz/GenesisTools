@@ -53,6 +53,7 @@ import { DecisionJournal } from "../decision-journal";
 import { findingsFileSchema } from "../findings";
 import { finishMeeting, finishParamsSchema, finishResultSchema } from "../finish";
 import { ocrPath } from "../frame-index";
+import { joinedCopyRef } from "../joined-source";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
 import { OpenedMeeting } from "../opened-meeting";
@@ -61,6 +62,7 @@ import { projectRequired } from "../project";
 import type { RelayedConfirmDoor } from "../relayed";
 import { persistClip } from "../saved-clip";
 import { errorText } from "../shared";
+import { saveSourceCopy } from "../source-copy";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
 import { isolatedRoutes, publicCall } from "../testing/public-drivers";
@@ -4980,11 +4982,16 @@ for (const route of ["socket", "in-process"] as const) {
 
 describe("recoverable meeting finish", () => {
     async function fixture() {
-        const { store, record } = await makeCall({ scenario: ordinary });
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
         const params = { ref: record.id, intent: crypto.randomUUID() };
         const reopen = () => new MeetingStore(store.storage);
         const saved = () => readFileSync(store.path(record.id));
-        return { store, params, reopen, saved };
+        const editTranscript = (transcript: typeof meeting.transcript) =>
+            saveSourceCopy(store.folder(record.id), "meeting", joinedCopyRef(record.join!.parts), {
+                ...meeting,
+                transcript,
+            });
+        return { store, params, reopen, saved, transcript: meeting.transcript, editTranscript };
     }
 
     test.skipIf(process.platform !== "darwin")(
@@ -5035,7 +5042,7 @@ describe("recoverable meeting finish", () => {
             expect(saved()).toEqual(initial);
             connected = true;
             const reply = await resume();
-            expect(reply).toEqual(await localCompute(fixtureWorker).run(job, fixtureScope()));
+            expect(reply).toEqual(await localCompute({ worker: fixtureWorker }).run(job, fixtureScope()));
             expect(uploads).toBe(1);
             expect(await resume()).toMatchObject({ fault: "expired" });
             const edited = audioJob(fixturePcm(), fixtureProfile.id);
@@ -5256,6 +5263,54 @@ describe("recoverable meeting finish", () => {
         }
     });
 
+    test("a valid blind reply is refused once the copied transcript changed under it", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved, transcript, editTranscript } = await fixture();
+        await store.update(params.ref, { command: "add", change: "material dispute" }, (record) => {
+            record.items.push({
+                id: "i2",
+                kind: "term",
+                atSec: 0,
+                heard: "notes",
+                proposed: "votes",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+            });
+            record.items.push({
+                id: "i1",
+                kind: "question",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+                question: "Which term?",
+                about: "term",
+                fromSec: 0,
+                toSec: 10,
+                heard: "notes",
+                choices: ["notes", "votes"],
+                decides: ["i2"],
+            });
+        });
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        const before = saved();
+        // The record and the packet are unchanged; only the copied transcript moved.
+        const [first, ...rest] = transcript;
+        editTranscript([{ ...first!, text: `${first!.text} and more` }, ...rest]);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: targets.map(({ targetId }) => ({ targetId, answer: { kind: "unclear" as const } })),
+        };
+        const reply = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        expect(await finishMeeting(reply, { store: reopen() })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+    });
+
     test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();
@@ -5382,8 +5437,8 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
     });
     const active = audioJob(fixturePcm(), fixtureProfile.id);
     const id = active.submission.intent;
-    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
-    expect(host.submit(owner, active.submission)).toMatchObject({ seq: 0 });
+    expect(host.submit({ owner, submission: active.submission })).toMatchObject({ seq: 0 });
+    expect(host.submit({ owner, submission: active.submission })).toMatchObject({ seq: 0 });
     expect(host.accept(owner, active)).toMatchObject({ seq: 1 });
     await withTimeout(begun.promise, 2000);
     expect(host.accept(owner, active)).toMatchObject({ fault: "conflict" });
@@ -5394,14 +5449,14 @@ test("compute receipts fence concurrent claims, forgotten replies, cancellation 
     gate.resolve();
     expect(await releasing).toMatchObject({ status: { fault: "cancelled" } });
     expect(host.bufferedBytes).toBe(0);
-    await host.settled();
+    await withTimeout(host.settled(), 2000);
     expect(calls).toBe(1);
     expect(host.read(owner, id)).toMatchObject({ status: { fault: "cancelled" } });
     expect(host.bufferedBytes).toBe(0);
     const ordinary = audioJob(fixturePcm(), fixtureProfile.id);
-    host.submit(owner, ordinary.submission);
+    host.submit({ owner, submission: ordinary.submission });
     host.accept(owner, ordinary);
-    await host.settled();
+    await withTimeout(host.settled(), 2000);
     expect(host.result(owner, ordinary.submission.intent)).toMatchObject({ output: { kind: "turns" } });
     expect(host.result(rival, ordinary.submission.intent)).toMatchObject({ fault: "missing" });
     now += 60001;
@@ -5422,9 +5477,9 @@ test("compute host bounds awaiting uploads, enforces expiry and rejects altered 
     const owner = "1".repeat(64);
     using host = new ComputeHost({ ledger: openLedger(db, clock), clock, workers: [fixtureWorker] });
     for (const j of jobs.slice(0, 4)) {
-        expect(host.submit(owner, j.submission)).toMatchObject({ seq: 0 });
+        expect(host.submit({ owner, submission: j.submission })).toMatchObject({ seq: 0 });
     }
-    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ fault: "limit" });
+    expect(host.submit({ owner, submission: jobs[4]!.submission })).toMatchObject({ fault: "limit" });
     jobs[0]!.body.fill(0);
     expect(host.accept(owner, jobs[0]!)).toMatchObject({ fault: "invalid" });
     now += 10001;
@@ -5432,7 +5487,7 @@ test("compute host bounds awaiting uploads, enforces expiry and rejects altered 
         expect(host.read(owner, job.submission.intent)).toMatchObject({ status: { fault: "timeout" } });
     }
     expect(host.bufferedBytes).toBe(0);
-    expect(host.submit(owner, jobs[4]!.submission)).toMatchObject({ seq: 0 });
+    expect(host.submit({ owner, submission: jobs[4]!.submission })).toMatchObject({ seq: 0 });
 });
 
 test("compute upload leases reserve bytes across owners and cannot outlive cancellation or expiry", async () => {
@@ -5465,7 +5520,7 @@ test("compute upload leases reserve bytes across owners and cannot outlive cance
         [bob, third],
         [carol, fourth],
     ] as const) {
-        expect(host.submit(owner, job.submission)).toMatchObject({ seq: 0 });
+        expect(host.submit({ owner, submission: job.submission })).toMatchObject({ seq: 0 });
     }
     const a = host.lease(alice, first.submission.intent);
     if ("fault" in a) {
@@ -5486,7 +5541,7 @@ test("compute upload leases reserve bytes across owners and cannot outlive cance
     b.release();
     expect(host.bufferedBytes).toBe(0);
     expect(host.accept(bob, third)).toMatchObject({ seq: 1 });
-    await host.settled();
+    await withTimeout(host.settled(), 2000);
     expect(host.result(bob, third.submission.intent)).toMatchObject({ output: { kind: "turns" } });
     const c = host.lease(carol, fourth.submission.intent);
     if ("fault" in c) {
@@ -5495,7 +5550,7 @@ test("compute upload leases reserve bytes across owners and cannot outlive cance
     now += 10001;
     expect(c.accept(fourth.body)).toMatchObject({ status: { fault: "timeout" } });
     const lost = make();
-    expect(host.submit(bob, lost.submission)).toMatchObject({ seq: 0 });
+    expect(host.submit({ owner: bob, submission: lost.submission })).toMatchObject({ seq: 0 });
     const lease = host.lease(bob, lost.submission.intent);
     if ("fault" in lease) {
         throw new Error(lease.fault);

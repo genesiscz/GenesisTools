@@ -752,11 +752,11 @@ async function previewWithInputs(options: PreviewOptions, engine: MeetingEngine,
                       evidence: {
                           encoder: resources.sampling.encoder,
                           requestFor: resources.sampling.requestFor.bind(resources.sampling),
-                          onWindows(line, selection, windows) {
-                              observedExcerpts ||= windows.some(
+                          onWindows(evidence) {
+                              observedExcerpts ||= evidence.embeddings.some(
                                   (w) => w.kind === "ok" && (route || w.window.turnGroup !== undefined)
                               );
-                              resources.sampling?.onWindows?.(line, selection, windows);
+                              resources.sampling?.onWindows?.(evidence);
                           },
                       },
                       route,

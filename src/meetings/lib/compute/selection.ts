@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { withTimeout } from "@genesiscz/utils/async";
 import { z } from "zod";
 import type { compareExcerptSelection } from "../polish/excerpt-selector";
 import {
@@ -28,11 +29,13 @@ interface Options {
     profile: Profile;
     approved: () => boolean;
     open: (signal: AbortSignal) => Promise<Selector>;
+    /** The longest wait for the selector's teardown. After it the job fails and frees its slot. */
+    disposeMs?: number;
 }
 const keys = z.array(z.number().int().nonnegative()).max(12);
 
 /** There is no ambient provider resolver. The fixture owns the binding and grants one bounded call. */
-export function selectionWorker({ profile, approved, open }: Options): WorkerBinding {
+export function selectionWorker({ profile, approved, open, disposeMs = 5000 }: Options): WorkerBinding {
     return {
         profile,
         async execute({ body, submission }, { signal }) {
@@ -56,7 +59,8 @@ export function selectionWorker({ profile, approved, open }: Options): WorkerBin
                 }
                 selected = response.data;
             } finally {
-                await selector.dispose();
+                // A teardown that never settles would keep the host's job slot until the process restarts.
+                await withTimeout(Promise.resolve(selector.dispose()), disposeMs, new Error("selector teardown stuck"));
             }
 
             signal.throwIfAborted();

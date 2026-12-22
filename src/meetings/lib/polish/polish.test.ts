@@ -845,7 +845,7 @@ describe("authorless document", () => {
                 input,
                 language: "en",
                 signal: new AbortController().signal,
-                binding: excerptBinding({ compute: localCompute(worker), profile, languages: ["en"] }),
+                binding: excerptBinding({ compute: localCompute({ worker: worker }), profile, languages: ["en"] }),
             });
         };
         expect((await run([0], false)).status).toBe("fallback");
@@ -956,6 +956,19 @@ describe("authorless document", () => {
         ]);
         expect(claimsFor("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([
             { quote: "I will send the draft by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("Platí plán B. Já pošlu návrh do 2028-04-20.")).toMatchObject([
+            { quote: "Já pošlu návrh do 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("I will send plan B. The review is by 2028-04-20.")).toMatchObject([
+            { quote: "I will send plan B.", due: null },
+        ]);
+        expect(claimsFor("I will call J. Smith by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will call J. Smith by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        // The clear-statement path shares the join, so an abbreviation does not cut a later promise either.
+        expect(claimsFor("Hotovo. Já to pošlu jako č. 5 zítra.")).toMatchObject([
+            { quote: "Já to pošlu jako č. 5 zítra." },
         ]);
         expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
         expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);

@@ -55,15 +55,23 @@ export class RecordingEvidence {
             }
             const line = { fromSec: startSec, toSec: endSec };
             const span = transcriptToSamples(clock, line);
-            if (!span || !containsSamples(pcm.address, span)) {
+            if (!span) {
+                continue;
+            }
+            // The view clips its warnings to the window, so this tests the verified part of a line.
+            const warned = view.overlapWarnings.some(
+                (w) => w.fromSample < span.toSample && span.fromSample < w.toSample
+            );
+            if (!containsSamples(pcm.address, span)) {
+                // A line across the window edge is not covered, yet overlap observed inside it still excludes it.
+                if (warned) {
+                    spans.push(Object.freeze(line));
+                }
                 continue;
             }
             addressed++;
             const aligned = alignTurns({ line: { ...span, words: [] }, turns: view.result.turns, masks: [] });
-            if (
-                aligned.mixed ||
-                view.overlapWarnings.some((w) => w.fromSample < span.toSample && span.fromSample < w.toSample)
-            ) {
+            if (aligned.mixed || warned) {
                 spans.push(Object.freeze(line));
             }
         }

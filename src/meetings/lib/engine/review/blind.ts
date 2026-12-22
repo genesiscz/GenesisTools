@@ -3,7 +3,7 @@ import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import { linesOf, type QuestionItem, reviewTargetBounds } from "../../questions";
+import { linesOf, type QuestionItem, reviewTargetBounds, termClip } from "../../questions";
 import { REVIEW_DEFERRAL_REASONS } from "./material-questions";
 
 const timeRange = z.strictObject({ fromSec: z.number().nonnegative(), toSec: z.number().nonnegative() });
@@ -184,14 +184,17 @@ export function prepareReview({
                 continue;
             }
 
-            const occurrence = question.clip;
+            // The question's clip plays its first term. Every other term target is placed where its word is said.
+            const occurrence = question.decides[0] === id ? question.clip : undefined;
             const timedWord =
                 item.kind === "term" &&
                 occurrence &&
                 item.atSec === question.fromSec &&
                 occurrence.fromSec >= question.fromSec &&
                 occurrence.toSec > occurrence.fromSec;
-            const { fromSec, toSec } = timedWord ? occurrence : scope;
+            const heard =
+                item.kind === "term" && lines && !timedWord ? termClip(item, scope.fromSec, lines) : undefined;
+            const { fromSec, toSec } = timedWord ? occurrence : (heard ?? scope);
             const contextTo = Math.min(playbackEnd ?? toSec + 2, toSec + 2);
             const about = item.kind === "speaker-range" ? "speaker" : item.kind === "term" ? "term" : "text";
             const target: SealedTarget["target"] = {

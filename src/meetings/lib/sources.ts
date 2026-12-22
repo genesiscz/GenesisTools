@@ -158,7 +158,12 @@ export async function localCompletionSource(record: MeetingRecord, store: Meetin
         const base = copyOnlySource(ref.sourceId, folder, ref.sourceMeetingId);
         if (base) {
             // The provider declares the physical layout. Reading the declaration opens no provider data.
-            const sourceLayout = (await meetingSource(ref.sourceId).catch(() => undefined))?.sourceLayout;
+            const sourceLayout = (
+                await meetingSource(ref.sourceId).catch((error) => {
+                    log.debug({ error, sourceId: ref.sourceId }, "source layout unavailable");
+                    return undefined;
+                })
+            )?.sourceLayout;
             return { source: { ...base, sourceLayout }, sourceMeetingId: ref.sourceMeetingId };
         }
     }

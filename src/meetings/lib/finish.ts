@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { RecordingEvidence } from "./engine/diarization/RecordingEvidence";
 import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
 
-const mode = z.enum(["automatic", "three-pass"]);
+export const FINISH_MODES = ["automatic", "three-pass"] as const;
+const mode = z.enum(FINISH_MODES);
 const ref = z.string().trim().min(1);
 const intent = z.string().min(1).max(256).regex(/^\S+$/);
 

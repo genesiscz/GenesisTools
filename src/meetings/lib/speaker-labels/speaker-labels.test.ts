@@ -2468,7 +2468,7 @@ describe("provisional occupancy and independent voice evidence", () => {
                 model,
                 id: "synthetic",
                 sampleRate: 10,
-                embed: (samples: Float32Array) => ({
+                embed: ({ samples }: { samples: Float32Array }) => ({
                     kind: "ok" as const,
                     embedding: samples[0]! < 0.2 ? [0.85, 0.5] : [1, 0],
                 }),
