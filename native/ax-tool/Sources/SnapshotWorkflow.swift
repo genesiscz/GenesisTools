@@ -1087,7 +1087,8 @@ func cmdSee(appName _: String) {
     // window ambiguous. Anything else stays the caller's choice, named by window ID.
     var chosenIndex: Int?
     if requested == nil && workflowArgument("--window-id") == nil {
-        guard let only = defaultWindowIndex(candidates) else {
+        let front = workflowFlag("--front-window") ? frontWindowIndex(candidates) : nil
+        guard let only = defaultWindowIndex(candidates) ?? front else {
             jsonOutput(["ok": false,
                         "error": "multiple windows; choose one by window ID (the API's window_id, the CLI's --window-id) from these candidates",
                         "pid": pid, "windows": candidates.map { candidate -> [String: Any] in

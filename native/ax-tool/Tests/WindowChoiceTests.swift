@@ -29,6 +29,15 @@ final class WindowChoiceTests: XCTestCase {
         XCTAssertEqual(defaultWindowIndex([candidate(0, subrole: "AXStandardWindow", minimized: true)]), 0)
     }
 
+    func testAnAppWithSeveralWindowsGivesTheOneInFront() {
+        XCTAssertEqual(frontWindowIndex([candidate(0, subrole: "AXFloatingWindow", height: 180),
+                                         candidate(1, subrole: "AXStandardWindow", minimized: true),
+                                         candidate(2, subrole: "AXStandardWindow"),
+                                         candidate(3, subrole: "AXStandardWindow")]), 2)
+        XCTAssertNil(frontWindowIndex([candidate(0, subrole: "AXStandardWindow", minimized: true),
+                                       candidate(1, subrole: "AXStandardWindow", minimized: true)]))
+    }
+
     func testActivationFallsBackToLaunchServicesOnceWhenActivateIsRefused() {
         var activations = 0
         var launches = 0
