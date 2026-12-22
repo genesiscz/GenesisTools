@@ -26,7 +26,7 @@ import { namedArguments, workDirs } from "./command-paths";
 import { canonical, coverage, mentionsOf, refreshMentions } from "./mentions";
 import { captureNamed } from "./named";
 import { makePrivateDir } from "./private-dir";
-import { gitReads, type StatusReads } from "./status/prepare";
+import { gitReads, prepareStatus, type StatusCall, type StatusReads, statusEligible } from "./status/prepare";
 
 /**
  * Files the hooks and the harness append to during EVERY call: the decision log and its rotated
@@ -608,13 +608,6 @@ function entryBytes(path: string, limit: number, found: { placeholder: boolean; 
     return total;
 }
 
-/**
- * Only DIRTY files are captured: git already holds the before-state of every clean file,
- * so "what did this command change" needs nothing more. Measured on GenesisTools: 14 dirty
- * files, 54 ms, one `git status` and one `tar` (a clone tree since 2026-11-01).
- *
- * `copyFile` is the clone primitive, a parameter so a test can see its flags or make it fail.
- */
 /** What the pre phase knows before it reads any status: the command's folders, its roots and its shape. */
 export interface CaptureStart {
     dirs: string[];
@@ -680,6 +673,39 @@ function fileRoots(files: string[], config: DiffConfig, skipped: string[]): Capt
     return [...roots].map((root) => ({ root, head: null }));
 }
 
+/**
+ * The status reads of a pre phase, for both pre hooks. A narrow call (`start.scope`) reads no status at all, so no
+ * status mode is prepared for it.
+ */
+export async function preStatus(
+    payload: HookPayload,
+    config: DiffConfig,
+    start: CaptureStart,
+    { prepare = prepareStatus, eligible = statusEligible } = {}
+): Promise<StatusReads> {
+    const call: StatusCall = {
+        harness: payload.harness,
+        sessionId: payload.sessionId ?? "",
+        toolUseId: payload.toolUseId ?? "",
+        command: payload.command,
+        dir: payload.cwd,
+    };
+    const need = start.readOnly ? "deletions" : "all";
+
+    if (start.scope || !eligible(call, { background: false, deferred: false })) {
+        return gitReads(need);
+    }
+
+    return prepare({ phase: "pre", roots: start.roots, need, call, config: config.status });
+}
+
+/**
+ * Only DIRTY files are captured: git already holds the before-state of every clean file,
+ * so "what did this command change" needs nothing more. Measured on GenesisTools: 14 dirty
+ * files, 54 ms, one `git status` and one `tar` (a clone tree since 2026-11-01).
+ *
+ * `copyFile` is the clone primitive, a parameter so a test can see its flags or make it fail.
+ */
 export function capturePre(
     payload: HookPayload,
     config: DiffConfig,
