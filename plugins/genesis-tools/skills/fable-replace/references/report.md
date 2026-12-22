@@ -55,7 +55,7 @@ report too: `ok: false`, `exitCode`, `error`.
   `verifyControl: "ts"` beside `verify`) puts a probe with one type error beside the first
   written file. The report's `verify.control` says what happened: `caught` (the verify reported
   the probe, so its pass or fail counts) or `missed` (it did not, so the real verify never ran and
-  the run ends `unknown`, exit 3). No `control` key means no control was asked, or the probe run
-  could not be measured, and then `verify.status` is `unknown`.
+  the run ends `unknown`, exit 3). No `control` key means no control was asked, and the verify
+  result stands. It is also absent when the probe run could not be measured; then `verify.status` is `unknown`.
 - **Backups** go to the session's scratch folder: `/tmp/cc/<project>/<session>/fable-replace/`
   in a Claude session, `/tmp/codex/…` in Codex. `tools rm` clears it with the session.
