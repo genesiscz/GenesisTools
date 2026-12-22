@@ -1,10 +1,12 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
+import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { formatClock, localTime } from "@genesiscz/utils/transcribe/render";
 import { recordingSummary } from "./screen";
 import { TOOL } from "./shared";
+import type { ShowFacts } from "./show-json";
 import { present } from "./source-audio";
 import { assignmentText } from "./speaker-assign";
 
@@ -20,8 +22,10 @@ function sourceLine(block: Record<string, unknown>): string {
     return `meeting ${id}, ${folders.length > 0 ? `folders ${folders.join(", ")}` : "in no folder"}`;
 }
 
+const SOUND_NAMES = { mic: "microphone", system: "computer sound" } as const;
+
 /** What `tools meetings show` prints: the record's facts, context, renames, item counts and recent history. */
-export function showText(record: MeetingRecord): string {
+export function showText(record: MeetingRecord, { lostSound = {} }: ShowFacts = {}): string {
     const when = record.end ? `${localTime(record.start)}–${localTime(record.end).slice(11)}` : localTime(record.start);
     const facts = [
         `id: ${record.id}`,
@@ -47,6 +51,15 @@ export function showText(record: MeetingRecord): string {
     }
 
     facts.push(...recordingSummary(record));
+    const lost = AUDIO_SOURCES.flatMap((source) => {
+        const seconds = lostSound[source];
+        return seconds === undefined ? [] : [`${SOUND_NAMES[source]} ${seconds} s`];
+    });
+
+    if (lost.length > 0) {
+        facts.push(`recorder sound lost: ${lost.join(", ")}`);
+    }
+
     for (const [sourceId, audio] of Object.entries(record.audio?.sources ?? {})) {
         facts.push(
             `source audio (${sourceId}): ${present(audio) ? "preserved" : "file missing or changed"}, ${audio.bytes} bytes, SHA256 ${audio.sha256}, ${audio.path}`

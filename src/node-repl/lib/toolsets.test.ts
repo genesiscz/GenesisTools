@@ -323,6 +323,7 @@ interface MeetingsHandle {
     >;
     seats(input: unknown): Promise<unknown>;
     thresholds(input?: unknown): Promise<unknown>;
+    show(input: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
     voices: ((input: unknown) => Promise<MeetingsResult<"voices.list">>) & VoiceDoors;
     lineEligibility(input: { meeting: string; line: number }): Promise<unknown>;
@@ -783,6 +784,7 @@ describe("toolset method names", () => {
         );
         const meetings = await loadMeetings();
         expect(await meetings.voiceReadiness({ meeting })).toMatchObject({ seats: false, ready: false, samples: 0 });
+        expect(await meetings.show({ meeting })).toMatchObject({ id: meeting, project, voice: { ready: false } });
         const selected = await meetings.backfillVoices({ meetings: [meeting], dryRun: true });
         expect(selected).toMatchObject({
             dryRun: true,
@@ -903,6 +905,7 @@ describe("toolset method names", () => {
             ["backfillVoices", "voices backfill"],
             ["seats", "seats"],
             ["thresholds", "thresholds"],
+            ["show", "show"],
             ["voiceReadiness", "show"],
         ]) {
             expect(describeMethod([new MeetingsToolset().api], `meetings.${method}`)).toContain(`meetings ${cli}`);

@@ -26,6 +26,7 @@ import { resolveProject } from "../lib/project";
 import { screenPauses } from "../lib/recording-pauses";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail, hintIfSeatsUnset, locateMeeting, TOOL, unknownMeetingText, warnOriginal } from "../lib/shared";
+import { showFacts, showJson } from "../lib/show-json";
 import { showText } from "../lib/show-text";
 import { listSoundTracks } from "../lib/sound";
 import { sourceAudioSummary } from "../lib/source-audio";
@@ -240,22 +241,14 @@ function locate(ref: string): void {
 async function show(ref: string, opts: { json?: boolean }): Promise<void> {
     try {
         const record = await withMeetingsClient((client) => client.call("meeting.show", { ref }));
-        const pauses = screenPauses(record.recording, Date.now());
+        const store = new MeetingStore();
         if (opts.json) {
-            out.result(
-                windowJson(
-                    withJob({
-                        ...record,
-                        voice: voiceReadiness(record),
-                        ...(pauses.length ? { screenPauses: pauses } : {}),
-                    })
-                )
-            );
+            out.result(windowJson(withJob(showJson(record, store))));
             return;
         }
 
+        const pauses = screenPauses(record.recording, Date.now());
         // `show` reads only: the record's own source copy answers when the source cannot, and is never written here.
-        const store = new MeetingStore();
         const linked = await linkedSource(record, store, { saveCopy: false }).catch((error: unknown) => {
             logger.debug({ error, meeting: record.id }, "show: no source to list sound tracks from");
             return undefined;
@@ -265,7 +258,10 @@ async function show(ref: string, opts: { json?: boolean }): Promise<void> {
             const origin = holder === "record" ? "this record" : `linked source app (${holder})`;
             return `- ${kind} (${clock}) from ${origin}`;
         });
-        const text = [showText(record), ...pauses.map((p) => `\n${p.from} · ${p.summary}\n`)].join("");
+        const text = [
+            showText(record, showFacts(record, store)),
+            ...pauses.map((p) => `\n${p.from} · ${p.summary}\n`),
+        ].join("");
         out.print(lines.length ? `${text}\n## Sound tracks\n\n${lines.join("\n")}\n` : text);
     } catch (err) {
         fail(err);
