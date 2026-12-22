@@ -22,6 +22,7 @@ import { MeetingEngineJobs, type MeetingEngineJobsOptions } from "./engine-jobs"
 import { MeetingsFolderWatch } from "./folder-watch";
 import { asRefusal, type MeetingsHandlerDeps, meetingsTable, refusal } from "./handlers";
 import { MEETINGS_CALL_BEAT_MS, progressBeat } from "./progress";
+import { verifiedHello } from "./verified-caller";
 import { MeetingVoiceJobs } from "./voice-jobs";
 
 const { log } = logger.scoped("meetings-service");
@@ -33,7 +34,7 @@ export { MEETINGS_CALL_BEAT_MS, progressBeat };
 
 interface ConnectionState {
     id: number;
-    /** Who the connection said it is; every call but `hello` waits for it. */
+    /** Who the connection is (`verifiedHello`); every call but `hello` waits for it. */
     hello?: MeetingsHello;
     /** The meeting its subscription names; undefined: every meeting. */
     meeting?: string;
@@ -167,8 +168,9 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
             throw refusal("code-mismatch", "the meetings service's code changed since it started; it exits soon");
         }
 
-        connection.state.hello = hello;
-        log.debug({ role: hello.role, harness: hello.harness, pid: hello.pid }, "a meetings caller said hello");
+        const caller = verifiedHello(hello, connection.peerPid);
+        connection.state.hello = caller;
+        log.debug({ role: caller.role, harness: caller.harness, pid: caller.pid }, "a meetings caller said hello");
         return helloAnswer(code);
     };
 

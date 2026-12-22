@@ -1,9 +1,14 @@
 import { harnessDriver, harnessOfRuntimeAgent } from "@genesiscz/utils/ai/providers/harness-index";
 import type { PeerSessionPart } from "@genesiscz/utils/harness/parts";
 import { logger } from "@genesiscz/utils/logger";
-import { runtimeAgentOfCommand } from "@genesiscz/utils/process/classify";
+import { classifyCommand, runtimeAgentOfCommand } from "@genesiscz/utils/process/classify";
 import { readProcessCwd } from "@genesiscz/utils/process/cwd";
-import { readProcessEnvironment, readProcessEnvKeys } from "@genesiscz/utils/process/processes";
+import {
+    ancestry,
+    type ProcessEntry,
+    readProcessEnvironment,
+    readProcessEnvKeys,
+} from "@genesiscz/utils/process/processes";
 import { findLoopbackClientPids, type ProcessInfo, readProcessInfo } from "@genesiscz/utils/process/socket-owner";
 import { profiler } from "@genesiscz/utils/profile";
 import { callerEnvKeys } from "./enrichers";
@@ -35,7 +40,11 @@ function peerPartOf(agent: CallerAgent): PeerSessionPart | null {
     return harness ? harnessDriver(harness).parts.peer : null;
 }
 
-function peerSessionOf(info: ProcessInfo, agent: CallerAgent, query: PeerQuery): string | null {
+function peerSessionOf(
+    info: ProcessInfo,
+    agent: CallerAgent,
+    query: Pick<PeerQuery, "registryDirOf"> = {}
+): string | null {
     const harness = harnessOfRuntimeAgent(agent);
     const part = peerPartOf(agent);
 
@@ -128,5 +137,74 @@ export function readPeerCaller(query: PeerQuery): PeerCaller {
             processName: chosen.info.name,
             env,
         };
+    });
+}
+
+/** The agent a process works for, and what shows it. */
+export interface AgentBehind {
+    /** The harness as `whoIsCalling` names it (`claude-code`, `codex`), or the CLI's own name for one it does not know. */
+    harness: string;
+    sessionId: string | null;
+    /** The process that shows it: the asked one by its environment, or an ancestor by its command line. */
+    pid: number;
+    by: "environment" | "ancestor";
+}
+
+export interface AgentBehindOptions {
+    /**
+     * False for a process whose environment says nothing about who works in it: an app that `open` started keeps the
+     * environment of the shell that ran `open`, so the user's own window can carry an agent's variables.
+     */
+    environment?: boolean;
+    readEnvironment?: (pid: number) => Record<string, string> | null;
+    /** The process and its parents, nearest first. */
+    readChain?: (pid: number) => Pick<ProcessEntry, "pid" | "command">[];
+}
+
+/** An agent's own process, one of its helpers (`codex app-server`) or the shell it runs a tool call in. */
+function agentOfAncestor(entry: Pick<ProcessEntry, "pid" | "command">): AgentBehind | null {
+    const found = entry.command ? classifyCommand(entry.command) : null;
+
+    if (!found?.provider || (found.kind !== "agent" && found.kind !== "shell")) {
+        return null;
+    }
+
+    const agent = found.provider === "cursor-agent" ? null : harnessDriver(found.provider).parts.host.agent;
+    const info = agent && !found.sessionId ? readProcessInfo(entry.pid) : null;
+
+    return {
+        harness: agent ?? found.provider,
+        sessionId: found.sessionId ?? (agent && info ? peerSessionOf(info, agent) : null),
+        pid: entry.pid,
+        by: "ancestor",
+    };
+}
+
+/**
+ * The agent behind a running process, whatever that process says about itself: its environment names the host as it
+ * would for a tool the agent runs, else the nearest agent among its parents. Null for a person's process.
+ *
+ * It finds an agent that did not say so. It is no wall against a program that hides on purpose: one that clears its
+ * environment and leaves its parent looks like the user's own, and it could write the user's files directly as well.
+ */
+export function agentBehindProcess(pid: number, options: AgentBehindOptions = {}): AgentBehind | null {
+    return prof.measure("identity.agentBehindProcess", () => {
+        const environment =
+            options.environment === false ? null : (options.readEnvironment ?? readProcessEnvironment)(pid);
+        const host = environment ? resolveEnvHost(environment) : null;
+
+        if (host?.isInAgent && host.agent && host.agent !== "unknown") {
+            return { harness: host.agent, sessionId: host.sessionId ?? null, pid, by: "environment" };
+        }
+
+        for (const entry of (options.readChain ?? ancestry)(pid)) {
+            const agent = agentOfAncestor(entry);
+
+            if (agent) {
+                return agent;
+            }
+        }
+
+        return null;
     });
 }

@@ -10,7 +10,14 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { readT3ThreadDetails } from "@genesiscz/utils/t3code/caller-enricher";
 import { callerRecordLine, callerRecordOf, callerRecordSchema } from "./caller-record";
 import { callerEnvKeys } from "./enrichers";
-import { type CallerSource, clearGitFactsCache, readPeerCaller, toRuntimeContext, whoIsCalling } from "./index";
+import {
+    agentBehindProcess,
+    type CallerSource,
+    clearGitFactsCache,
+    readPeerCaller,
+    toRuntimeContext,
+    whoIsCalling,
+} from "./index";
 
 const local = (env: NodeJS.ProcessEnv) => ({ origin: "local" as const, env });
 
@@ -235,6 +242,38 @@ describe("whoIsCalling: a remote caller", () => {
 
     it("a peer with no owner is an unknown caller", () => {
         expect(readPeerCaller({ clientPort: 1, serverPort: 1 })).toMatchObject({ agent: "unknown", sessionId: null });
+    });
+
+    it("the agent behind a process shows in its environment, else in a parent; a person's process has none", () => {
+        const session = "11111111-2222-4333-8444-555555555555";
+        const behind = (environment: Record<string, string> | null, ...parents: string[]) =>
+            agentBehindProcess(900, {
+                readEnvironment: () => environment,
+                readChain: () => parents.map((command, index) => ({ pid: 900 - index, command })),
+            });
+        const terminal = ["-zsh", "/Applications/Ghostty.app/Contents/MacOS/ghostty", "/sbin/launchd"];
+
+        expect(behind({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session }, "bun x.ts", ...terminal)).toEqual({
+            harness: "claude-code",
+            sessionId: session,
+            pid: 900,
+            by: "environment",
+        });
+        // A system binary hides its environment, and `env -i` clears it: the parents still name the agent.
+        for (const environment of [null, {}]) {
+            expect(behind(environment, "nc -U s.sock", "/bin/zsh -c x", `claude --resume ${session}`)).toEqual({
+                harness: "claude-code",
+                sessionId: session,
+                pid: 898,
+                by: "ancestor",
+            });
+        }
+        expect(behind({}, "bun x.ts", "codex app-server")).toMatchObject({ harness: "codex", by: "ancestor" });
+        expect(behind({ TERM: "xterm" }, "bun x.ts", ...terminal)).toBeNull();
+        // An app that an agent's shell opened keeps that shell's environment, which says nothing about its user.
+        const app = { readEnvironment: () => ({ CLAUDECODE: "1" }), readChain: () => [{ pid: 900, command: "app" }] };
+        expect(agentBehindProcess(900, app)).toMatchObject({ harness: "claude-code" });
+        expect(agentBehindProcess(900, { ...app, environment: false })).toBeNull();
     });
 });
 

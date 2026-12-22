@@ -3,6 +3,7 @@ import type { Socket } from "bun";
 import { z } from "zod";
 import { JSON_RPC_ERRORS, RpcError } from "./errors";
 import { type RpcCallContext, RpcPeer, type RpcProgress, type RpcRequestOptions } from "./peer";
+import { unixSocketPeerPid } from "./peer-pid";
 
 /** One client of the server, with the state the service keeps for it (the role its `hello` named). */
 export interface RpcConnection<S> {
@@ -10,6 +11,8 @@ export interface RpcConnection<S> {
     /** The events it subscribed to (empty: all of them); undefined until it calls `subscribe`. */
     readonly events?: ReadonlySet<string>;
     readonly closed: boolean;
+    /** The process that opened the connection, from the kernel and not from the client's word; null when unknown. */
+    readonly peerPid: number | null;
     /** A request to this client; its reply resolves it. */
     request<T = unknown>(method: string, params?: unknown, options?: RpcRequestOptions): Promise<T>;
     notify(method: string, params?: unknown): void;
@@ -49,6 +52,7 @@ export interface RpcSocketServerOptions<S> {
 class Connection<S> implements RpcConnection<S> {
     events?: Set<string>;
     readonly peer: RpcPeer;
+    readonly peerPid: number | null;
 
     constructor(
         readonly socket: Socket<Connection<S>>,
@@ -61,6 +65,7 @@ class Connection<S> implements RpcConnection<S> {
             supersedes?: (method: string) => string | undefined;
         }
     ) {
+        this.peerPid = unixSocketPeerPid(socket);
         this.peer = new RpcPeer({
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
             write: (bytes) => socket.write(bytes),
