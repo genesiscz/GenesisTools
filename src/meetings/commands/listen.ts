@@ -890,6 +890,10 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
         fail("--with-comments, --from-start and --follow require --subscribe-answers.");
         return;
     }
+    if (opts.askAgain && !opts.confirmRelayed) {
+        fail("--ask-again goes with --confirm-relayed <items...>.");
+        return;
+    }
 
     const store = new MeetingStore();
     let meeting: MeetingRecord | undefined;
