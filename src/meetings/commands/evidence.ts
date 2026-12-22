@@ -46,10 +46,15 @@ const SURE_MIC = 0.9;
 const SPREAD_SHARE = 0.25;
 const SPREAD_MIN_WORDS = 30;
 
-function segmentShiftLine({ channel, shiftSec, fromSec, toSec, segments }: SegmentClockShift): string {
+function segmentShiftLine(shift: SegmentClockShift): string {
+    const { channel, shiftSec, toShiftSec, fromSec, toSec, segments } = shift;
     const whose = channel === "both" ? "" : channel === "mic" ? "microphone " : "call ";
     const way = shiftSec > 0 ? "early" : "late";
-    return `the recorder's ${whose}segments ran ${Math.abs(shiftSec)} s ${way} from ${formatClock(fromSec)} to ${formatClock(toSec)}: ${segments} segments were moved back to the clock of the sound`;
+    const ran =
+        toShiftSec === undefined
+            ? `ran ${Math.abs(shiftSec)} s ${way}`
+            : `lost sound and slid from ${shiftSec} s to ${toShiftSec} s early`;
+    return `the recorder's ${whose}segments ${ran} from ${formatClock(fromSec)} to ${formatClock(toSec)}: ${segments} segments were moved back to the clock of the sound`;
 }
 
 async function evidence(

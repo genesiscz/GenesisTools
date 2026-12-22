@@ -14,6 +14,7 @@ import type { MeetingEvidence, SourceMeeting, TranscriptSource } from "@genesisc
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { loadPresence } from "./attendance";
+import { segmentsEndSec } from "./audio";
 import { CallTimeline } from "./call-timeline";
 import type { MicEnergy } from "./energy";
 import * as energyModule from "./energy";
@@ -229,6 +230,9 @@ describe("OpenedMeeting", () => {
         const after = opened();
         expect(await share(after)).toBe(1);
         expect((await after.evidence())?.segmentShifts).toMatchObject([{ channel: "both", shiftSec: 14 }]);
+        // The end of the speech, which bounds a play, is on the clock of the sound too.
+        expect(segmentsEndSec((await before.evidence())!.segments)).toBe(2386);
+        expect(segmentsEndSec((await after.evidence())!.segments)).toBe(2400);
         expect(await share(before)).toBeLessThan(0.6);
     });
 
