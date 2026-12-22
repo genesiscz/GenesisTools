@@ -726,9 +726,9 @@ function scanAgent(options: ScanOptions): ScanResult {
         accounts: options.accounts,
         discoveredHomes: options.discoveredHomes,
     });
-    const roots = driverRoots.map((root) => root.path);
-    // Sorted, so a reordered account list is not mistaken for a scope change.
-    const rootsKey = [...roots].sort().join("\n");
+    // Sorted, so a reordered account list is no scope change and a stopped walk goes on in the same order.
+    const roots = driverRoots.map((root) => root.path).sort();
+    const rootsKey = roots.join("\n");
     const rootsChanged = cache.rootsKey !== rootsKey;
     const sweepDue = rootsChanged || now.getTime() - cache.sweepAt >= options.sweepTtlMs;
     let files: string[];
@@ -738,24 +738,24 @@ function scanAgent(options: ScanOptions): ScanResult {
     // A sweep moves sweepAt and may drop rows; anything else marks the cache below.
     let dirty = sweepDue;
 
-    // The report sums every cached row, so a root that left the scope must not wait for a sweep that ends in time.
-    if (rootsChanged) {
-        for (const file of Object.keys(cache.files)) {
-            if (!roots.some((root) => file.startsWith(join(root, sep)))) {
-                delete cache.files[file];
-            }
+    // The report sums every cached row, so a root that left the scope must not wait for a sweep that ends in time. Asked
+    // on every run: a sweep that stopped early cached rows of roots that `rootsKey` does not name yet.
+    for (const file of Object.keys(cache.files)) {
+        if (!roots.some((root) => file.startsWith(join(root, sep)))) {
+            delete cache.files[file];
+            dirty = true;
         }
     }
 
     const deadline = performance.now() + options.sweepBudgetMs;
+    let unfinished = cache.unfinished;
 
     if (sweepDue) {
-        const walked = roots.join("\n");
-        const resume = cache.unfinished?.roots === walked ? cache.unfinished : undefined;
+        const resume = cache.unfinished?.roots === rootsKey ? cache.unfinished : undefined;
         const limit = walkLimit(deadline, resume);
         files = findRecentTranscripts(roots, minMtimeMs, driver, undefined, limit);
         complete = limit.stoppedAt === undefined;
-        cache.unfinished = limit.stoppedAt && { ...limit.stoppedAt, roots: walked };
+        unfinished = limit.stoppedAt && { ...limit.stoppedAt, roots: rootsKey };
 
         // The known files still count when this walk did not visit every folder, so a slow disk never shrinks a total.
         if (!complete || resume) {
@@ -830,7 +830,9 @@ function scanAgent(options: ScanOptions): ScanResult {
         }
     }
 
-    // Stamped only here, after every file was read: a run killed before this sweeps again.
+    // Stamped only here, after every file was read: a run killed before this sweeps again, from where the last one began.
+    cache.unfinished = unfinished;
+
     if (sweepDue && complete) {
         cache.sweepAt = now.getTime();
         cache.rootsKey = rootsKey;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
     appendFileSync,
     mkdirSync,
@@ -456,6 +456,66 @@ describe("monitor report", () => {
         expect(seen).toEqual([...seen].sort((a, b) => a - b));
         expect(seen.at(-1)).toBe(6);
         expect(run().today.cost).toBeCloseTo(3.48 + 3, 5);
+    });
+
+    test("a run that dies between two files of a stopped sweep loses neither", () => {
+        const storage = new Storage("ai-spend");
+        const sweptAt = (): number =>
+            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
+                .agents.claude.sweepAt;
+        const run = (extra: Partial<BuildMonitorOptions>): MonitorReport =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                drivers: [claudeDriver],
+                sweepTtlMs: 0,
+                ...extra,
+            });
+        run({});
+        const known = sweptAt();
+
+        // Two files in folders of their own, then empty folders for the walk to stop in.
+        for (const folder of ["a", "b", "c1", "c2", "c3", "c4", "c5"]) {
+            mkdirSync(join(home, ".claude", "projects", "p1", folder));
+        }
+
+        for (const folder of ["a", "b"]) {
+            const text = line(`msg-new-${folder}`, new Date().toISOString(), { output_tokens: 250_000 });
+            writeFileSync(join(home, ".claude", "projects", "p1", folder, "new.jsonl"), text);
+        }
+
+        // A clock that moves by one per look: the budget is then a number of folders.
+        let ticks = 0;
+        const clock = spyOn(performance, "now").mockImplementation(() => ++ticks);
+        let reads = 0;
+
+        try {
+            expect(() =>
+                run({
+                    sweepBudgetMs: 7,
+                    checkpointMs: 0,
+                    readTailFn: (path) => {
+                        if (++reads === 2) {
+                            throw new Error("killed");
+                        }
+
+                        return readFileSync(path, "utf8");
+                    },
+                })
+            ).toThrow("killed");
+        } finally {
+            clock.mockRestore();
+        }
+
+        let recent = 0;
+
+        for (let part = 0; part < 20 && sweptAt() === known; part++) {
+            recent = run({ sweepBudgetMs: 0 }).recentFiles;
+        }
+
+        expect(sweptAt()).toBeGreaterThan(known);
+        expect(recent).toBe(5);
     });
 
     test("a pass between sweeps stops at the budget too, and a project it did not finish stays new", () => {
@@ -1047,6 +1107,23 @@ describe("monitor account rows", () => {
         expect((cut.accounts ?? []).some((row) => row.accountId === UNBOUND_ACCOUNT_ID)).toBe(false);
     });
 
+    test("a home that a stopped sweep read and that then leaves the root set is dropped between two sweeps", () => {
+        const storage = new Storage("ai-spend");
+        const discoveredHomes = { codex: [{ home: homes.loose }] };
+        run({ accounts, storage });
+        // Folders after the one with the rollout, so the sweep has read that file and is still not done.
+        mkdirSync(join(homes.loose, "sessions", "9998", "empty"), { recursive: true });
+        mkdirSync(join(homes.loose, "sessions", "9999", "empty"), { recursive: true });
+        let cost = 0;
+
+        for (let part = 0; part < 20 && cost < 6; part++) {
+            cost = run({ accounts, discoveredHomes, storage, sweepBudgetMs: 0 }).agents.codex.today.cost;
+        }
+
+        expect(cost).toBeCloseTo(7, 6);
+        const without = run({ accounts, storage, sweepTtlMs: 60 * 60 * 1000 });
+        expect(without.agents.codex.today.cost).toBeCloseTo(3, 6);
+    });
     test("--account restricts the totals as well as the breakdown", () => {
         const report = run({ accounts, accountIds: [WORK] });
 
