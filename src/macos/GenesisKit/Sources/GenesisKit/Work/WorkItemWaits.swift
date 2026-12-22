@@ -795,6 +795,8 @@ private struct WorkTriggerAddForm: View {
                 .onAppear { typing = true }
                 .onSubmit(submit)
                 .onExitCommand(perform: done)
+                // What is typed while the trigger is saved would go with the form.
+                .disabled(saving)
                 .accessibilityLabel("What to watch")
                 .accessibilityIdentifier("work.detail.trigger-add.target")
             WrapLayout(spacing: 10, lineSpacing: 6) {
@@ -822,6 +824,7 @@ private struct WorkTriggerAddForm: View {
                           text: $form.arg)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(submit)
+                    .disabled(saving)
                     .accessibilityLabel(arg == "user" ? "Who approves" : "The state it waits for")
                     .accessibilityIdentifier("work.detail.trigger-add.arg")
             }
@@ -877,7 +880,7 @@ private struct WorkTriggerAddForm: View {
                 let saved = await write(.trigger(request), nil)
                 saving = false
                 // A refused trigger keeps the form and what was typed; the notice says why.
-                if saved { done() }
+                if saved { done() } else { typing = true }
             }
         }
     }
