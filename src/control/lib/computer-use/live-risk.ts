@@ -142,6 +142,13 @@ export function goalLiterals(goal: string, limit = 4) {
 const secrets =
     /(?<![\p{L}\d])(?:pass(?:word|code|phrase)|hesl[oaeu]|passwort|kennwort|haslo|contrasena|mot de passe|pin|otp|cvv|cvc|card number|cislo karty|api key|token|secret)(?![\p{L}\d])/u;
 
+const trash = /(?<!\p{L})(?:trash|bin|recycle|kos|papierkorb|kosz|papelera|corbeille)(?!\p{L})/u;
+
+/** What is dragged there is deleted. */
+export function isTrash(label: string) {
+    return trash.test(foldText(label));
+}
+
 /** A field that a person fills in, never a model. */
 export function secretText(label: string) {
     return secrets.test(foldText(label));

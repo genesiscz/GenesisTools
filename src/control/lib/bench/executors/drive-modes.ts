@@ -31,8 +31,7 @@ export function queueMode(name: string, kind: PlannerModel["kind"], id: string):
     const model: PlannerModel = { kind, model: id, share_window: true };
     return {
         name,
-        // Its `point` clicks, and it has no drag and no menu.
-        able: new Set<Ability>(["click", "type", "scroll", "keys", "answer"]),
+        able: new Set<Ability>(["click", "type", "scroll", "keys", "answer", "point", "drag", "menu", "redirect"]),
         model,
         options: (task) => ({
             // The question would open on the screen of the person who works at this Mac, and wait there.

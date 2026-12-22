@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { z } from "zod";
 import { LiveBridge } from "./live-bridge";
 import type { ConfirmAnswer, ConfirmRequest } from "./live-confirm";
@@ -14,9 +15,21 @@ interface Row {
     label: string;
     value?: string;
     disabled?: boolean;
+    /** A row under a sheet has depth 2, and the sheet itself is modal at depth 1. */
+    depth?: number;
+    modal?: boolean;
+}
+interface Window {
+    id: number;
+    title: string;
+    rows: Row[];
+    modal?: boolean;
 }
 interface App {
+    /** The first window. */
     rows: Row[];
+    /** Windows that open later. */
+    others: Window[];
     /** Input that reached the application, in order. */
     sent: string[];
     /** Observations, in order with `sent`. */
@@ -26,7 +39,7 @@ type Reply = Record<string, unknown>;
 interface World {
     rows: Array<string | Row>;
     /** What the model writes in each round. A function may wait, or read the prompt. */
-    script: Array<string | ((request: PlanRequest) => Promise<void> | string)>;
+    script: Array<string | ((request: PlanRequest) => unknown)>;
     press?: (label: string, app: App) => void;
     /** Overrides a native reply, for a refusal. */
     native?: (args: string[], app: App) => Reply | undefined;
@@ -36,6 +49,10 @@ interface World {
     timeoutMs?: number;
     /** What macOS calls the application, whatever the caller typed. */
     appName?: string;
+    /** Titles of the menu items, joined with " > ". */
+    menus?: string[];
+    /** A second application, named Notes. */
+    notes?: Row[];
 }
 
 const button = (label: string): Row => ({ role: "AXButton", label });
@@ -49,38 +66,45 @@ afterEach(() => {
     }
 });
 
-/** One window of a pretend application behind the real session, bridge and hands. */
-function world(options: World) {
-    const app: App = {
-        rows: options.rows.map((row) => (typeof row === "string" ? button(row) : row)),
-        sent: [],
-        log: [],
-    };
+function flag(args: string[], name: string) {
+    const at = args.indexOf(name);
+    return at < 0 ? undefined : args[at + 1];
+}
+
+/** The native side of one pretend application. */
+function pretend(name: string, pid: number, rows: Row[], options: World) {
+    const app: App = { rows, others: [], sent: [], log: [] };
     let observed: Row[] = [];
     let version = 0;
-    const prompts: string[] = [];
-    const pictures: boolean[] = [];
-    const questions: ConfirmRequest[] = [];
-    function snapshot() {
-        observed = app.rows.map((row) => ({ ...row }));
+    let at = 10;
+    const windows = (): Window[] => [{ id: 10, title: name, rows: app.rows }, ...app.others];
+    function snapshot(id = at) {
+        const window = windows().find((candidate) => candidate.id === id);
+        if (!window) {
+            return undefined;
+        }
+        at = id;
+        observed = window.rows.map((row) => ({ ...row }));
         return {
             ok: true,
-            app: "Fixture",
+            app: name,
             appName: options.appName,
-            pid: 7,
+            pid,
             processLaunch: 123,
             scope: "window",
             snapshot: `s${++version}`,
-            window: { id: 10, title: "Fixture", x: 0, y: 0, width: 400, height: 1000 },
+            window: { id, title: window.title, x: 0, y: 0, width: 400, height: 1000 },
+            windows: listed(),
             screenshot: { path: "/fixture.png", width: 400, height: 1000 },
             elements: [
                 { index: 0, depth: 0, role: "AXWindow", actions: ["AXRaise"], x: 0, y: 0, width: 400, height: 1000 },
                 ...observed.map((row, i) => ({
                     index: i + 1,
-                    depth: 1,
+                    depth: row.depth ?? 1,
                     role: row.role,
                     AXTitle: row.label,
                     AXValue: row.value,
+                    ...(row.modal ? { AXModal: "1" } : {}),
                     ...(row.disabled ? { AXEnabled: "0" } : {}),
                     actions: row.role === "AXButton" || row.role === "AXCheckBox" ? ["AXPress"] : [],
                     x: 10,
@@ -91,15 +115,21 @@ function world(options: World) {
             ],
         };
     }
-    function flag(args: string[], name: string) {
-        const at = args.indexOf(name);
-        return at < 0 ? undefined : args[at + 1];
+    function listed() {
+        return windows().map(({ id, title, modal = false }) => ({
+            windowId: id,
+            title,
+            modal,
+            secondary: false,
+            width: 400,
+            height: 1000,
+        }));
     }
-    function press(row: Row) {
+    function press(row: Row, how = "") {
         if (row.role === "AXCheckBox") {
             row.value = row.value === "1" ? "0" : "1";
         }
-        app.sent.push(row.label);
+        app.sent.push(`${how}${row.label}`);
         app.log.push(`press ${row.label}`);
         options.press?.(row.label, app);
     }
@@ -108,15 +138,23 @@ function world(options: World) {
         if (special) {
             return special;
         }
+        const rowsNow = windows().find((candidate) => candidate.id === at)?.rows ?? [];
         switch (args[0]) {
-            case "see":
+            case "see": {
                 app.log.push("see");
-                return snapshot();
+                const wanted = flag(args, "--window-id");
+                return (
+                    snapshot(wanted ? Number(wanted) : at) ?? {
+                        ok: false,
+                        refusal: "window_gone",
+                        error: "the window closed",
+                        windows: listed(),
+                    }
+                );
+            }
             case "tap": {
                 const row = observed[Number(args[1]) - 1];
-                const live = app.rows.find(
-                    (candidate) => candidate.label === row?.label && candidate.role === row.role
-                );
+                const live = rowsNow.find((candidate) => candidate.label === row?.label && candidate.role === row.role);
                 if (!live || live.label !== flag(args, "--label") || live.disabled) {
                     return {
                         ok: false,
@@ -135,19 +173,51 @@ function world(options: World) {
                 return { ok: true, dispatchState: "dispatched", dispatchMs: 1, value };
             }
             case "act": {
-                const row = app.rows[Number(flag(args, "--element") ?? 0) - 1];
+                const row = rowsNow[Number(flag(args, "--element") ?? 0) - 1];
                 const keys = flag(args, "--keys");
                 const value = flag(args, "--value");
                 if (keys) {
                     app.sent.push(`key ${keys}`);
+                } else if (flag(args, "--action") === "drag") {
+                    app.sent.push(`drag ${flag(args, "--coords")} to ${flag(args, "--to")}`);
                 } else if (row && value !== undefined) {
                     row.value = value;
                 } else if (row) {
                     app.log.push("strict");
-                    press(row);
+                    press(row, args.includes("--double") ? "double " : "");
                 }
                 return { ok: true, dispatchState: "dispatched", after: snapshot() };
             }
+            case "menu": {
+                const path = (SafeJSON.parse(flag(args, "--path") ?? "[]") as string[]).join(" > ");
+                const item = options.menus?.find((title) => title.replace("…", "") === path.replace("…", ""));
+                if (!item) {
+                    return {
+                        ok: false,
+                        dispatchState: "not_started",
+                        refusal: "tap_changed",
+                        error: `the menu bar has no "${path}"`,
+                        choices: options.menus,
+                    };
+                }
+                if (args.includes("--press")) {
+                    app.sent.push(`menu ${item}`);
+                    options.press?.(item, app);
+                }
+                return { ok: true, path: item.split(" > "), enabled: true };
+            }
+            case "react": {
+                const text = flag(args, "--when") ?? "";
+                const target = rowsNow.find((row) => row.label === flag(args, "--label"));
+                if (!target || !rowsNow.some((row) => row.label.includes(text))) {
+                    return { ok: true, fired: false };
+                }
+                press(target);
+                return { ok: true, fired: true, reactMs: 4, dispatchState: "dispatched" };
+            }
+            case "show":
+                app.log.push(`show ${observed[Number(args[1]) - 1]?.label}`);
+                return { ok: true, shown: true };
             case "wake":
                 return { ok: true, sequence: 1 };
             case "quiet":
@@ -157,13 +227,34 @@ function world(options: World) {
         }
     }
 
+    return { app, answer };
+}
+
+/** Pretend applications behind the real session, bridge and hands. */
+function world(options: World) {
+    const named = (rows: Array<string | Row>) => rows.map((row) => (typeof row === "string" ? button(row) : row));
+    const first = pretend("Fixture", 7, named(options.rows), options);
+    const notes = pretend("Notes", 8, options.notes ?? [], options);
+    const { app } = first;
+    const prompts: string[] = [];
+    const pictures: boolean[] = [];
+    const questions: ConfirmRequest[] = [];
+
     const computer = new ComputerUse({
+        native: {
+            async run() {
+                const apps = [
+                    { id: "test.notes", displayName: "Notes", path: "/Notes.app", isRunning: true, pids: [8] },
+                ];
+                return { ok: true, apps, truncated: false, roots: [] };
+            },
+        },
         liveFactory: (name) =>
             new LiveBridge(name, {
                 async request({ input }) {
                     const args = (input.args as string[]).slice();
                     await Bun.sleep(args[0] === "wake" ? 5 : 0);
-                    return answer(args);
+                    return (name === "Notes" ? notes : first).answer(args);
                 },
                 close() {},
             }),
@@ -174,7 +265,7 @@ function world(options: World) {
                 const next = options.script[prompts.length - 1] ?? 'stop "nothing left"';
                 const text = typeof next === "string" ? next : await next(request);
                 request.signal.throwIfAborted();
-                request.onText(text ?? "");
+                request.onText(typeof text === "string" ? text : "");
                 return { totalMs: 1, sentBytes: request.prompt.length };
             },
             close() {},
@@ -188,14 +279,19 @@ function world(options: World) {
     });
     open.push(computer);
     const live = computer.live({ app: "Fixture", timeout_ms: options.timeoutMs ?? 5000 });
-    const run = () =>
-        live.drive({
+    const run = async () => {
+        const result = await live.drive({
             goal: options.goal ?? "Do the task",
             model: { kind: "chat", model: "fixture", share_window: true },
             picture: "never",
             ...options.drive,
         });
-    return { run, live, app, prompts, pictures, questions };
+        if (result.pace !== "queue") {
+            throw new Error("A chat model drives at pace queue");
+        }
+        return result;
+    };
+    return { run, live, app, notes: notes.app, prompts, pictures, questions };
 }
 
 test("one reply runs five steps, and the first one goes while the model still writes", async () => {
@@ -497,7 +593,7 @@ test("new words at step three replace steps four to eight", async () => {
     const result = await w.run();
     expect(w.app.sent).toEqual(["1", "2", "3", "Other"]);
     expect(result).toMatchObject({ ok: true, completed: 4 });
-    expect(result.pace === "queue" && result.steps.map((step) => step.round)).toEqual([0, 0, 0, 1, 2]);
+    expect(result.steps.map((step) => step.round)).toEqual([0, 0, 0, 1, 2]);
     expect(w.prompts[1]).toContain("The user added while you worked: No, press the other one");
     expect(() => w.live.steer("more")).toThrow("Nothing to steer");
 });
@@ -550,7 +646,7 @@ test("undo puts five changes back, and names the message that is gone", async ()
     const result = await w.run();
     expect(result.ok).toBe(true);
     expect(w.app.rows).not.toEqual(before);
-    const changes = result.pace === "queue" ? result.changes : [];
+    const changes = result.changes;
     const undone = await w.live.undo(changes);
     expect(w.app.rows).toEqual(before);
     expect(undone.ok).toBe(false);
@@ -565,7 +661,7 @@ test("undo leaves a value that a person changed afterwards", async () => {
     const w = world({ rows: [field("Name", "Q3")], goal: "Set the name to Q4", script: ['type "Q4" in "Name"\ndone'] });
     const result = await w.run();
     w.app.rows[0].value = "Q5";
-    const undone = await w.live.undo(result.pace === "queue" ? result.changes : []);
+    const undone = await w.live.undo(result.changes);
     expect(undone.rows).toMatchObject([{ state: "kept", reason: "The field was changed again after the drive." }]);
     expect(w.app.rows[0].value).toBe("Q5");
 });
@@ -601,4 +697,190 @@ test("a check outside the window ends the run, and the model hears why it does n
         rmSync(file, { force: true });
     }
     expect(w.prompts[1]).toContain("You wrote done, but the file does not exist.");
+});
+
+const sheet = (...rows: Row[]): Row[] => [
+    { role: "AXSheet", label: "Save changes?", modal: true },
+    ...rows.map((row) => ({ ...row, depth: 2 })),
+];
+
+test("a sheet has the window to itself, and the list goes on behind it when it is gone", async () => {
+    const w = world({
+        rows: ["Close document", "Export"],
+        script: ['click "Export"\nclick "Keep"\nclick "Export"\ndone'],
+        press(label, app) {
+            if (label === "Export" && app.sent.length === 1) {
+                app.rows.push(...sheet(button("Keep"), button("Export")));
+            }
+            if (label === "Keep") {
+                app.rows.splice(2);
+            }
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 3 });
+    expect(w.app.sent).toEqual(["Export", "Keep", "Export"]);
+});
+
+test("a planner that reads a dialog sees nothing behind it", async () => {
+    const w = world({ rows: ["Export", ...sheet(button("Keep"))], script: ['click "Export"', 'click "Keep"\ndone'] });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1 });
+    expect(w.prompts[0]).toContain("A dialog is open.");
+    expect(w.prompts[0]).not.toContain('button "Export"');
+    expect(w.app.sent).toEqual(["Keep"]);
+});
+
+test("the hands go to the window that a step opened, and back when it closes", async () => {
+    const w = world({
+        rows: ["New", "Next"],
+        goal: "Create a note named Lunch",
+        script: ['click "New"\ntype "Lunch" in "Title"\nclick "Create"\nclick "Next"\ndone'],
+        press(label, app) {
+            if (label === "New") {
+                app.others.push({ id: 11, title: "New note", rows: [field("Title"), button("Create")] });
+            }
+            if (label === "Create") {
+                app.others = [];
+            }
+        },
+    });
+    const result = await w.run();
+    expect(result).toMatchObject({ ok: true, completed: 4, state: { window: { id: 10 } } });
+    expect(w.app.sent).toEqual(["New", "Title=Lunch", "Create", "Next"]);
+    // Undo works in the first window, so it says where the text of the other one is.
+    const undone = await w.live.undo(result.changes);
+    expect(undone.rows.at(-2)).toMatchObject({
+        change: { kind: "text", where: '"New note" of Fixture' },
+        state: "kept",
+    });
+});
+
+test("a window that the user opens does not pull the hands away, and window goes there", async () => {
+    const w = world({
+        rows: ["Export"],
+        script: [
+            async () => {
+                w.app.others.push({ id: 11, title: "Report – March", rows: [button("Print")] });
+                return "look";
+            },
+            'window "report"\nclick "Print"\ndone',
+        ],
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 2 });
+    expect(w.prompts[1]).toContain('OTHER WINDOWS: "Report – March"');
+    expect(w.prompts[1]).toContain('button "Export"');
+    expect(w.app.sent).toEqual(["Print"]);
+});
+
+test("a menu item runs by its path, a wrong one names the choices, and Delete asks first", async () => {
+    const w = world({
+        rows: ["Row"],
+        menus: ["File > Export…", "Edit > Delete"],
+        script: ['menu "File > Print"', 'menu "File > Export"\nmenu "Edit > Delete"\ndone'],
+    });
+    expect(await w.run()).toMatchObject({ ok: false, completed: 1 });
+    expect(w.prompts[1]).toContain('There is: "File > Export…", "Edit > Delete".');
+    expect(w.app.sent).toEqual(["menu File > Export…"]);
+    expect(w.questions).toMatchObject([{ steps: [{ label: 'Choose "Edit > Delete" in the menu' }] }]);
+});
+
+test("names without an action are dragged and opened with the mouse, and a drag to the trash asks", async () => {
+    const w = world({
+        rows: [said("Report"), said("Archive"), said("Trash")],
+        script: ['drag "Report" to "Archive"\ndouble click "Archive"\ndrag "Report" to "Trash"'],
+    });
+    expect(await w.run()).toMatchObject({ ok: false, completed: 2 });
+    expect(w.app.sent).toEqual(["drag 60,18 to 60,38", "double Archive"]);
+    expect(w.questions).toMatchObject([{ steps: [{ label: 'Drag "Report" to "Trash"' }] }]);
+});
+
+test("when presses the moment its text is there, and never something that needs a yes", async () => {
+    let waits = 0;
+    const w = world({
+        rows: ["Join", "Send"],
+        script: ['when "Your turn" click "Send"', 'when "Your turn" click "Join"\ndone'],
+        native(args, app) {
+            if (args[0] === "react" && ++waits === 2) {
+                app.rows.push(said("Your turn now"));
+            }
+            return undefined;
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1, steps: [{}, { via: "react", reactMs: 4 }] });
+    expect(w.prompts[1]).toContain('"Send" needs a yes from the user');
+    expect(w.app.sent).toEqual(["Join"]);
+});
+
+test("new words end a wait for something that never comes", async () => {
+    let waits = 0;
+    const w = world({
+        rows: ["Join"],
+        script: ['when "Your turn" click "Join"'],
+        native: (args) => void (args[0] === "react" && ++waits === 3 && w.live.steer("stop")),
+    });
+    expect(await w.run()).toMatchObject({ ok: false, error: "The user said: stop", metrics: { requests: 1 } });
+    expect(w.app.sent).toEqual([]);
+});
+
+test("a text goes to another app, and the planner reads only its length", async () => {
+    const w = world({
+        rows: [field("Address", "Dlouhá 12, Brno"), field("Heslo", "x")],
+        notes: [field("Body"), button("Bold")],
+        script: ['copy "Address"\nopen "Notes"\npaste in "Body"\nlook', 'open "Mail"', 'copy "Heslo"'],
+        drive: { apps: ["Notes"] },
+    });
+    await w.run();
+    expect(w.notes.sent).toEqual(["Body=Dlouhá 12, Brno"]);
+    expect(w.prompts[1]).toContain('KEPT TEXT: 15 characters from "Address"');
+    expect(w.prompts[1]).toContain('APPS: "Notes"');
+    expect(w.prompts[2]).toContain("This run may go only to Fixture, Notes.");
+});
+
+test("a secret is not copied, and another app needs a word of the caller", async () => {
+    const w = world({ rows: [field("Heslo", "x")], script: ['copy "Heslo"', 'open "Notes"', 'paste in "Heslo"'] });
+    expect((await w.run()).ok).toBe(false);
+    expect(w.prompts[1]).toContain("Only the user copies it");
+    expect(w.prompts[2]).toContain("This run works in one app");
+});
+
+test("a question can be answered with a place, and nothing is pressed", async () => {
+    const w = world({ rows: ["Export"], goal: "Where is the export?", script: ['show "Export"\nanswer "Here"'] });
+    const result = await w.run();
+    expect(result).toMatchObject({ ok: true, answer: "Here", metrics: { actions: 0 } });
+    expect(result.shown).toMatchObject([{ name: "Export", bounds: { x: 10, y: 10 } }]);
+    expect(w.app.log).toContain("show Export");
+    expect(w.app.sent).toEqual([]);
+});
+
+test("a long text is put back whole or not at all", async () => {
+    const long = "a".repeat(900);
+    const w = world({
+        rows: [field("Note", long), field("Huge", "b".repeat(17_000))],
+        goal: "Write Hi",
+        script: ['type "Hi" in "Note"\ntype "Hi" in "Huge"\ndone'],
+    });
+    const undone = await w.live.undo((await w.run()).changes);
+    expect(undone.rows.map((row) => row.state)).toEqual(["kept", "back"]);
+    expect(w.app.rows[0].value).toBe(long);
+});
+
+test("a window counts from the moment the screen shows it, and a longer title is not the one that comes", async () => {
+    let reads = 0;
+    const w = world({
+        rows: ["Open"],
+        script: ['click "Open"\nwindow "Report"\nclick "Read"\ndone'],
+        press: (label) => void (label === "Open" && setTimeout(() => w.app.others.push(report), 60)),
+        native: (args) =>
+            args.includes("11") && args[0] === "see" && reads++ < 2
+                ? { ok: false, refusal: "window_gone", error: "not on the screen", windows: listed }
+                : undefined,
+    });
+    const report = { id: 11, title: "Report", rows: [button("Read")] };
+    const size = { modal: false, secondary: false, width: 400, height: 1000 };
+    const listed = [
+        { windowId: 10, title: "Reports of March", ...size },
+        { windowId: 11, title: "Report", ...size },
+    ];
+    w.app.others.push({ id: 12, title: "Reports of April", rows: [] });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 3 });
+    expect(w.app.sent).toEqual(["Open", "Read"]);
 });

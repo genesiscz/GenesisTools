@@ -1,6 +1,7 @@
 import { assertGenesisAppNotUpdating } from "@genesiscz/utils/macos/genesis-app";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
+import { observedWindowsSchema } from "../decision/observation";
 import { axCommandLine, ensureBinaryAsync, withNativeBudget } from "../runner";
 import type { NativeBridge } from "./session";
 
@@ -10,11 +11,19 @@ const reply = z.object({ ok: z.boolean(), error: z.string().optional() }).passth
 export const UNSTABLE_OBSERVATION = "UI changed during observation";
 
 /** Native refusals after which the session goes on: nothing was sent, or the user took over and may give it back. */
-const RECOVERABLE = new Set(["no_window", "not_started", "user_takeover", "user_stop", "tap_changed"]);
+const RECOVERABLE = new Set(["no_window", "window_gone", "not_started", "user_takeover", "user_stop", "tap_changed"]);
 
 /** The app has no window in the accessibility tree yet. */
 export function windowMissing(details: unknown) {
     return z.object({ refusal: z.literal("no_window") }).safeParse(details).success;
+}
+
+/** The window closed while the session worked in it. The app may have others. */
+export function windowGone(details: unknown) {
+    const gone = z
+        .object({ refusal: z.literal("window_gone"), windows: observedWindowsSchema.optional() })
+        .safeParse(details);
+    return gone.success ? (gone.data.windows ?? []) : undefined;
 }
 
 type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;

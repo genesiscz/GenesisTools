@@ -138,14 +138,32 @@ async function untilWindow<T>(budget: OperationBudget, look: () => Promise<T>): 
     }
 }
 
+interface Workplace {
+    app: string;
+    computer: ComputerUse;
+    bridge: LiveBridge;
+    windowId?: number;
+    pid?: number;
+    /** The process that `open` has let pass. */
+    opened?: number;
+}
+
+/** How a session gets the apps it works in. One app belongs to one session at a time. */
+export interface AppDoor {
+    open(app: string): Pick<Workplace, "computer" | "bridge">;
+    /** Starts the app in the background when it does not run. */
+    start(app: string, budget: OperationBudget): Promise<void>;
+    release(app: string): void;
+}
+
 export class LiveSession {
     private readonly lifetime = new AbortController();
     private busy = false;
     private readonly decision: LiveDecision;
-    private windowId?: number;
-    private pid?: number;
-    /** The process that `open` has let pass. */
-    private opened?: number;
+    private readonly home: Workplace;
+    /** Where the session works now. Only a queue leaves the first app, and it comes back at its end. */
+    private at: Workplace;
+    private readonly places = new Map<string, Workplace>();
     private disposed = false;
     private history: z.output<typeof framesSchema> = [];
     private steering?: AsyncQueue<string>;
@@ -161,9 +179,7 @@ export class LiveSession {
     }
     constructor(
         private readonly options: z.output<typeof liveOptions>,
-        private readonly computer: ComputerUse,
-        private readonly bridge: LiveBridge,
-        private readonly release: () => void,
+        private readonly apps: AppDoor,
         private readonly evaluate: Evaluator,
         private readonly provider: ChoiceProvider = streamChoices,
         apple?: () => LiveDecisionAdapter,
@@ -176,21 +192,33 @@ export class LiveSession {
             chat: provider,
             apple,
         });
-        this.windowId = options.window_id;
+        this.home = { app: options.app, ...apps.open(options.app), windowId: options.window_id };
+        this.at = this.home;
+        this.places.set(options.app, this.home);
     }
 
-    private accept(state: ComputerState) {
+    private get computer() {
+        return this.at.computer;
+    }
+
+    private get bridge() {
+        return this.at.bridge;
+    }
+
+    /** `dialogs`: the caller knows that a sheet has the window to itself. */
+    private accept(state: ComputerState, dialogs = false) {
         if (state.authenticationRequired) {
             throw new Error("Authentication requires the user. Live execution stopped.");
         }
-        this.windowId ??= state.window.id;
-        this.pid ??= state.pid;
+        const { at } = this;
+        at.windowId ??= state.window.id;
+        at.pid ??= state.pid;
         if (
-            state.pid !== this.pid ||
-            state.window.id !== this.windowId ||
+            state.pid !== at.pid ||
+            state.window.id !== at.windowId ||
             state.unreadableSubtrees ||
             state.page.total !== state.elements.length ||
-            state.elements.some((row) => row.modal || row.childrenUnreadable)
+            state.elements.some((row) => (row.modal && !dialogs) || row.childrenUnreadable)
         ) {
             throw new Error("Live window changed, is incomplete or contains a modal. Inspect before continuing.");
         }
@@ -198,20 +226,26 @@ export class LiveSession {
     }
 
     /** One checked observation, with the pixels and the words in them when the caller asks for them. */
-    private async look(budget: OperationBudget, { picture, words }: { picture: boolean; words: boolean }) {
+    private async look(
+        budget: OperationBudget,
+        { picture, words, dialogs }: { picture: boolean; words: boolean; dialogs?: boolean }
+    ) {
+        const { at } = this;
+        const first = at === this.home && at.windowId === undefined;
         return this.accept(
             await untilWindow(budget, () =>
                 this.computer.get_app_state({
-                    app: this.options.app,
-                    window_id: this.windowId,
-                    window_index: this.windowId === undefined ? this.options.window_index : undefined,
+                    app: at.app,
+                    window_id: at.windowId,
+                    window_index: first ? this.options.window_index : undefined,
                     image: picture,
                     perception: words ? "ocr" : undefined,
                     element_limit: 4000,
                     signal: budget.signal,
                     timeout_ms: budget.remaining(),
                 })
-            )
+            ),
+            dialogs
         );
     }
 
@@ -365,7 +399,9 @@ export class LiveSession {
                     this.steering = steering;
                     return runQueue(plan, {
                         ...this.hands(budget),
-                        observe: async (picture) => this.open(await this.look(budget, { picture, words: picture })),
+                        observe: async (picture) =>
+                            this.open(await this.look(budget, { picture, words: picture, dialogs: true })),
+                        enter: (app) => this.enter(app, plan.apps, budget),
                         steering,
                         planner: await this.planner(plan.model),
                         satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
@@ -376,6 +412,7 @@ export class LiveSession {
             ).finally(() => {
                 if (this.steering === steering) {
                     this.steering = undefined;
+                    this.at = this.home;
                 }
             });
         }
@@ -415,22 +452,45 @@ export class LiveSession {
 
     /** A model outside this Mac reads this window from here on, so its app must not be a private one. */
     private async open(state: ComputerState) {
-        if (this.opened !== state.pid) {
-            await requireOpenApp(this.options.app, state.appName, state.bundleId);
-            this.opened = state.pid;
+        const { at } = this;
+        if (at.opened !== state.pid) {
+            await requireOpenApp(at.app, state.appName, state.bundleId);
+            at.opened = state.pid;
         }
 
         return state;
+    }
+
+    /** Another app that the caller named. It opens in the background, and only once. */
+    private async enter(app: string, allowed: string[], budget: OperationBudget) {
+        const wanted = app.trim().toLowerCase();
+        const name = [this.options.app, ...allowed].find((candidate) => candidate.toLowerCase() === wanted);
+        if (!name) {
+            return allowed.length
+                ? `This run may go only to ${[this.options.app, ...allowed].join(", ")}.`
+                : "This run works in one app. The caller names the others.";
+        }
+        let place = this.places.get(name);
+        if (!place) {
+            await requireOpenApp(name);
+            await this.apps.start(name, budget);
+            place = { app: name, ...this.apps.open(name) };
+            this.places.set(name, place);
+        }
+        this.at = place;
+        return undefined;
     }
 
     private hands(budget: OperationBudget): Omit<HandsDriver, "satisfied"> {
         return {
             budget,
             confirm: this.confirm,
-            computer: this.computer,
-            bridge: this.bridge,
-            observe: (picture) => this.look(budget, { picture, words: picture }),
-            accept: (state) => this.accept(state),
+            place: () => this.at,
+            goTo: (windowId) => {
+                this.at.windowId = windowId;
+            },
+            observe: (picture) => this.look(budget, { picture, words: picture, dialogs: true }),
+            accept: (state) => this.accept(state, true),
         };
     }
 
@@ -565,7 +625,7 @@ export class LiveSession {
                         deliveries.push(delivery);
                         const result = await this.computer.click({
                             app: this.options.app,
-                            window_id: this.windowId,
+                            window_id: this.at.windowId,
                             ...(match.element_ref ? { element_ref: match.element_ref } : { region_ref: match.ref }),
                             background: true,
                             signal: budget.signal,
@@ -709,7 +769,9 @@ export class LiveSession {
     close() {
         this.lifetime.abort();
         this.decision.close();
-        this.bridge.close();
+        for (const { bridge } of this.places.values()) {
+            bridge.close();
+        }
         if (!this.busy) {
             this.dispose();
         }
@@ -718,8 +780,10 @@ export class LiveSession {
     private dispose() {
         if (!this.disposed) {
             this.disposed = true;
-            this.computer.close_session();
-            this.release();
+            for (const { app, computer } of this.places.values()) {
+                computer.close_session();
+                this.apps.release(app);
+            }
         }
     }
 }

@@ -9,15 +9,28 @@ export interface ControlName {
     /** The n-th of several controls with this name, counted from 1 in reading order. */
     nth?: number;
 }
+/** A place in the picture, 0 to 999 from the top left. */
+export interface Spot {
+    x: number;
+    y: number;
+}
 export type ActionStep =
-    | { op: "click"; target: ControlName }
+    | { op: "click"; target: ControlName; how?: "double" | "right" }
     | { op: "type"; text: string; target: ControlName }
+    | { op: "paste"; target: ControlName }
     | { op: "key"; key: string }
     | { op: "scroll"; direction: "up" | "down" | "left" | "right"; target?: ControlName }
-    | { op: "point"; x: number; y: number };
+    | ({ op: "point" } & Spot)
+    | { op: "menu"; path: string[] }
+    | { op: "drag"; from: ControlName | Spot; to: ControlName | Spot };
 export type ScriptStep =
     | ActionStep
     | { op: "expect"; text: string }
+    | { op: "when"; text: string; target: ControlName }
+    | { op: "copy"; target: ControlName }
+    | { op: "show"; target: ControlName }
+    | { op: "window"; title: string }
+    | { op: "open"; app: string }
     | { op: "confirm"; question: string; step: ActionStep }
     | { op: "look" }
     | { op: "done" }
@@ -31,10 +44,20 @@ export interface ScriptLine {
 
 export const scriptGuide = `One step per line, and nothing else: no numbers, no comments, no code fence. Names and texts are JSON strings.
 click "Name"            press the control with exactly this name
+double click "Name"     open an item of a list
+right click "Name"      open the menu of an item; then choose with menu "Item"
 type "text" in "Name"   replace the text of a field
 key "cmd+f"             press a key or a chord
+menu "File > Export…"   choose an item of the menu bar, or of the menu that is open
 scroll down in "Name"   up, down, left or right; without a name it scrolls the main area
+drag "Name" to "Name"   for a thing without a name write a place in the picture, as in: drag point 100 200 to point 600 300
 expect "Text"           wait until this text is visible, when the next step needs the result of the last one
+when "Text" click "Name"   wait for a text that comes later and press the control in the same moment
+copy "Name"             keep the text of a field or a line, also for another window
+paste in "Name"         put the kept text into a field
+show "Name"             point at a control for the user and do not press it
+window "Title"          go to another window of this app, or wait for one that opens slowly
+open "App"              go to another app that the list APPS names
 point 512 300           click a place in the picture, 0 to 999 from the top left; only for a thing without a name
 look                    end the list here, because the next step depends on something you cannot know yet
 done                    the goal is reached
@@ -54,8 +77,35 @@ function named(name: string, nth?: string): ControlName {
     return { name: text(name), ...(nth ? { nth: Number(nth) } : {}) };
 }
 
-const actions: Array<{ form: RegExp; read(match: string[]): ActionStep }> = [
-    { form: new RegExp(`^click ${control}$`), read: ([, name, nth]) => ({ op: "click", target: named(name, nth) }) },
+const place = String.raw`(?:${control}|point (\d{1,3}) (\d{1,3}))`;
+
+function spot([name, nth, x, y]: string[]): ControlName | Spot {
+    return name ? named(name, nth) : { x: Number(x), y: Number(y) };
+}
+
+const actions: Array<{ form: RegExp; read(match: string[]): ActionStep | undefined }> = [
+    {
+        form: new RegExp(`^(?:(double|right) )?click ${control}$`),
+        read: ([, how, name, nth]) => ({
+            op: "click",
+            target: named(name, nth),
+            ...(how ? { how: how as "double" | "right" } : {}),
+        }),
+    },
+    { form: new RegExp(`^paste in ${control}$`), read: ([, name, nth]) => ({ op: "paste", target: named(name, nth) }) },
+    {
+        form: new RegExp(`^menu ${literal}$`),
+        read: ([, path]) => {
+            const titles = text(path)
+                .split(/\s*[>›→]\s*/)
+                .map((title) => title.trim());
+            return titles.length <= 6 && titles.every(Boolean) ? { op: "menu", path: titles } : undefined;
+        },
+    },
+    {
+        form: new RegExp(`^drag ${place} to ${place}$`),
+        read: (match) => ({ op: "drag", from: spot(match.slice(1, 5)), to: spot(match.slice(5, 9)) }),
+    },
     {
         form: new RegExp(`^type ${literal} in ${control}$`),
         read: ([, value, name, nth]) => ({ op: "type", text: text(value), target: named(name, nth) }),
@@ -85,6 +135,14 @@ function readAction(line: string): ActionStep | undefined {
 
 const others: Array<{ form: RegExp; read(match: string[]): ScriptStep | undefined }> = [
     { form: new RegExp(`^expect ${literal}$`), read: ([, value]) => ({ op: "expect", text: text(value) }) },
+    {
+        form: new RegExp(`^when ${literal} click ${control}$`),
+        read: ([, value, name, nth]) => ({ op: "when", text: text(value), target: named(name, nth) }),
+    },
+    { form: new RegExp(`^copy ${control}$`), read: ([, name, nth]) => ({ op: "copy", target: named(name, nth) }) },
+    { form: new RegExp(`^show ${control}$`), read: ([, name, nth]) => ({ op: "show", target: named(name, nth) }) },
+    { form: new RegExp(`^window ${literal}$`), read: ([, title]) => ({ op: "window", title: text(title) }) },
+    { form: new RegExp(`^open ${literal}$`), read: ([, app]) => ({ op: "open", app: text(app) }) },
     {
         form: new RegExp(`^confirm ${literal} (.+)$`),
         read: ([, question, rest]) => {

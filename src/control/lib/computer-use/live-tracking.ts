@@ -30,8 +30,65 @@ function distance(a: Patch, b: Patch) {
     return sum / a.samples.length;
 }
 
+const hues: Array<[number, string]> = [
+    [15, "red"],
+    [42, "orange"],
+    [68, "yellow"],
+    [165, "green"],
+    [195, "cyan"],
+    [255, "blue"],
+    [300, "purple"],
+    [340, "pink"],
+    [361, "red"],
+];
+
+/** The colour and the outline of an object in words. The pixels are certain about both, and a small model is not. */
+export function describePatch({ width, height, samples }: Patch) {
+    const side = Math.sqrt(samples.length / 4);
+    const solid = (u: number, v: number) => samples[4 * (v * side + u) + 3] > 0;
+    const sum = [0, 0, 0];
+    const rows = Array.from({ length: side }, (_, v) => {
+        let filled = 0;
+        for (let u = 0; u < side; u++) {
+            if (solid(u, v)) {
+                filled++;
+                for (const c of [0, 1, 2]) {
+                    sum[c] += samples[4 * (v * side + u) + c];
+                }
+            }
+        }
+
+        return filled;
+    });
+    const count = rows.reduce((total, filled) => total + filled, 0);
+    if (!count) {
+        return "object";
+    }
+    const [r, g, b] = sum.map((total) => total / count);
+    const max = Math.max(r, g, b);
+    const range = max - Math.min(r, g, b) || 1;
+    const turn = max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+    const color = hues.find(([end]) => turn * 60 < end)?.[1] ?? "red";
+    const fill = count / (side * side);
+    const even = Math.abs(width - height) <= Math.max(2, 0.12 * Math.max(width, height));
+    const last = side - 1;
+    const corners = [solid(0, 0), solid(last, 0), solid(0, last), solid(last, last)].filter(Boolean).length;
+    const [top, bottom] = [rows[1], rows[last - 1]];
+    if (fill > 0.95) {
+        return `${color} ${even ? "square" : "rectangle"}`;
+    }
+    if (corners === 0 && fill > 0.68 && fill < 0.88 && Math.abs(top - bottom) <= 1) {
+        return `${color} ${even ? "circle" : "oval"}`;
+    }
+    if (fill > 0.4 && fill < 0.62 && Math.abs(top - bottom) > side / 2) {
+        return `${color} triangle`;
+    }
+
+    return `${color} object`;
+}
+
 /** Give unlabelled canvas objects stable positions within this frame. Geometry
- * carries no color labels. The model still has to interpret the actual picture.
+ * carries no names. The model still has to interpret the actual picture.
  * For monochrome or dense artwork the model can always point directly. */
 export async function landmarks(bytes: Uint8Array, screenshot: NonNullable<ComputerState["screenshot"]>) {
     const { decodeImageRgbaScaled } = await import("@genesiscz/utils/image/raster");

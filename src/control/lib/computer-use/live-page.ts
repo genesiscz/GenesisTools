@@ -23,7 +23,11 @@ export interface Control {
 export interface Page {
     state: ComputerState;
     controls: Control[];
+    /** Rows, cells, pictures and texts with a name. They have no action of their own, but the mouse reaches them. */
+    things: Control[];
     text: string[];
+    /** A sheet or a dialog covers the window. The page is that dialog, and nothing behind it can be used. */
+    dialog: boolean;
 }
 export type Found = { control: Control } | { problem: string; missing?: true };
 
@@ -118,11 +122,63 @@ function pictureControls(state: ComputerState, named: Control[]): Control[] {
     });
 }
 
+/** The rows of the dialog in front, or nothing when there is none. Rows come in tree order, parents first. */
+function dialogRows({ elements }: ComputerState) {
+    const start = elements.findLastIndex((row) => row.modal && row.visible !== false);
+    if (start < 0) {
+        return undefined;
+    }
+    const { depth } = elements[start];
+    const end = elements.findIndex((row, index) => index > start && row.depth <= depth);
+    return elements.slice(start + 1, end < 0 ? undefined : end);
+}
+
+/** A list item repeats its name in its cell and in its text. The outermost of them stands for all. */
+function namedThings(rows: ComputerElement[]): Control[] {
+    const open: Array<{ depth: number; name: string }> = [];
+    return rows.flatMap((row): Control[] => {
+        while (open.length && open[open.length - 1].depth >= row.depth) {
+            open.pop();
+        }
+        const isText = row.role === "AXStaticText";
+        const name = shorten(isText && typeof row.value === "string" && row.value ? row.value : row.label);
+        if (!name || open.some((parent) => parent.name === name)) {
+            return [];
+        }
+        open.push({ depth: row.depth, name });
+        return [
+            {
+                row,
+                kind: kinds[row.role] ?? row.role.replace(/^AX/, "").toLowerCase(),
+                name,
+                nth: 1,
+                count: 1,
+                editable: false,
+                scrollable: false,
+                pressable: false,
+                risky: riskyText(`${name} ${row.identifier ?? ""}`),
+            },
+        ];
+    });
+}
+
+function numberSame(controls: Control[]) {
+    for (const same of Map.groupBy(controls, (control) => control.name).values()) {
+        for (const [index, control] of same.entries()) {
+            control.nth = index + 1;
+            control.count = same.length;
+        }
+    }
+}
+
 export function readPage(state: ComputerState): Page {
     const controls: Control[] = [];
     const text: string[] = [];
-    for (const row of state.elements) {
-        if (!onScreen(row, state)) {
+    const inert: ComputerElement[] = [];
+    const inDialog = dialogRows(state);
+    for (const row of inDialog ?? state.elements) {
+        // A sheet can hang out of its window, so its rows are not measured against it.
+        if (inDialog ? row.visible === false || !row.bounds?.width || !row.bounds.height : !onScreen(row, state)) {
             continue;
         }
         const kind = kinds[row.role] ?? row.role.replace(/^AX/, "").toLowerCase();
@@ -136,6 +192,9 @@ export function readPage(state: ComputerState): Page {
             }
         }
         if (!row.enabled || !(pressable || editable || scrollable)) {
+            if (row.enabled && row.role !== "AXWindow") {
+                inert.push(row);
+            }
             continue;
         }
         controls.push({
@@ -153,23 +212,34 @@ export function readPage(state: ComputerState): Page {
                 (Boolean(row.truncated?.includes("label")) || riskyText(`${row.label} ${row.identifier ?? ""}`)),
         });
     }
-    controls.push(...pictureControls(state, controls));
-
-    for (const same of Map.groupBy(controls, (control) => control.name).values()) {
-        for (const [index, control] of same.entries()) {
-            control.nth = index + 1;
-            control.count = same.length;
-        }
+    if (!inDialog) {
+        controls.push(...pictureControls(state, controls));
     }
+    const things = namedThings(inert);
+    numberSame(controls);
+    numberSame(things);
+    return { state, controls, things, text, dialog: inDialog !== undefined };
+}
 
-    return { state, controls, text };
+function called(controls: Control[], name: string) {
+    const exact = controls.filter((control) => control.name === name);
+    return exact.length ? exact : controls.filter((control) => foldText(control.name) === foldText(name));
+}
+
+/** What a step looks for. */
+export interface Wanted {
+    fits: (control: Control) => boolean;
+    /** The mouse can reach it, so a thing without an action counts when no control has the name. */
+    things?: boolean;
 }
 
 /** Exactly one control, or the reason why there is none. `seen` is the page the planner wrote its names from. */
-export function findControl(page: Page, target: ControlName, fits: (control: Control) => boolean, seen?: Page): Found {
+export function findControl(page: Page, target: ControlName, wanted: Wanted, seen?: Page): Found {
     const folded = foldText(target.name);
-    const exact = page.controls.filter((control) => control.name === target.name);
-    const all = exact.length ? exact : page.controls.filter((control) => foldText(control.name) === folded);
+    const own = called(page.controls, target.name);
+    const isThing = wanted.things === true && own.length === 0;
+    const all = isThing ? called(page.things, target.name) : own;
+    const fits = isThing ? () => true : wanted.fits;
     if (all.length === 0) {
         const near = page.controls.filter((control) => {
             const name = foldText(control.name);
@@ -180,7 +250,12 @@ export function findControl(page: Page, target: ControlName, fits: (control: Con
     }
     if (target.nth !== undefined) {
         // A number only means something on the page it was read from.
-        const before = seen?.controls.filter((control) => foldText(control.name) === folded).length;
+        if (seen && seen.state.window.id !== page.state.window.id) {
+            return {
+                problem: `You have not read this window yet, so the number of ${SafeJSON.stringify(target.name)} means nothing.`,
+            };
+        }
+        const before = seen && called(isThing ? seen.things : seen.controls, target.name).length;
         if (before !== undefined && before !== all.length) {
             return {
                 problem: `The number of controls named ${SafeJSON.stringify(target.name)} changed from ${before} to ${all.length}.`,
@@ -286,6 +361,10 @@ function describe(control: Control, state: ComputerState) {
 
 export interface PageRequest {
     goal: string;
+    /** Other apps that `open` may name. */
+    apps?: string[];
+    /** Where the text that `copy` keeps comes from, and its length. The text itself stays on this Mac. */
+    kept?: { name: string; length: number };
     page: Page;
     done: string[];
     problem?: string;
@@ -295,8 +374,11 @@ export interface PageRequest {
 }
 
 /** The planner's view of the window: names, values and visible text. No reference and no coordinate that acts. */
-export function pagePrompt({ goal, page, done, problem, question, picture }: PageRequest) {
+export function pagePrompt({ goal, page, done, problem, question, picture, apps, kept }: PageRequest) {
     const { state } = page;
+    const others = (state.windows ?? []).filter(
+        (window) => window.windowId !== state.window.id && !window.secondary && window.title
+    );
     const names = new Set(page.controls.map((control) => control.name));
     const seen = page.text.length
         ? page.text
@@ -311,8 +393,17 @@ export function pagePrompt({ goal, page, done, problem, question, picture }: Pag
     const left = page.controls.length - controls.length;
     return [
         `GOAL: ${goal}`,
-        question ? "This is a question. The only step you may write is answer." : undefined,
-        `APP: ${shorten(state.app)}${state.document ? `, page ${SafeJSON.stringify(shorten(state.document.title, 160))}` : ""}`,
+        question ? "This is a question. The only steps you may write are answer and show." : undefined,
+        `APP: ${shorten(state.appName ?? state.app)}${state.window.title ? `, window ${SafeJSON.stringify(shorten(state.window.title, 160))}` : ""}${state.document ? `, page ${SafeJSON.stringify(shorten(state.document.title, 160))}` : ""}`,
+        others.length
+            ? `OTHER WINDOWS: ${others
+                  .slice(0, 8)
+                  .map((window) => SafeJSON.stringify(shorten(window.title)))
+                  .join(", ")}`
+            : undefined,
+        apps?.length ? `APPS: ${apps.map((app) => SafeJSON.stringify(app)).join(", ")}` : undefined,
+        kept ? `KEPT TEXT: ${kept.length} characters from ${SafeJSON.stringify(shorten(kept.name))}` : undefined,
+        page.dialog ? "A dialog is open. You see only the dialog, and nothing behind it can be used." : undefined,
         controls.length ? "CONTROLS:" : "CONTROLS: none",
         ...controls.map((control) => describe(control, state)),
         left > 0 ? `and ${left} more` : undefined,

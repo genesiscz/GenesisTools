@@ -98,7 +98,7 @@ test("the prompt says what a person sees and holds no reference", () => {
     const prompt = pagePrompt({ goal: "Go", page, done: ['click "Edit" #1'], problem: "It failed.", picture: false });
     expect(prompt.split("\n")).toEqual([
         "GOAL: Go",
-        "APP: Fixture",
+        'APP: Fixture, window "Fixture"',
         "CONTROLS:",
         'button "Edit" #1 at 50 15',
         'button "Edit" #2 at 50 16',
@@ -115,7 +115,7 @@ test("the prompt says what a person sees and holds no reference", () => {
 
 test("a name is found without its accents and case, and a near miss is only a hint", () => {
     const page = readPage(windowOf([{ label: "Uložit jako" }, { label: "Uložit" }]));
-    const any = () => true;
+    const any = { fits: () => true };
     expect(findControl(page, { name: "ulozit" }, any)).toMatchObject({ control: { name: "Uložit" } });
     expect(findControl(page, { name: "Uloz" }, any)).toMatchObject({ missing: true });
     expect(showsText(page, "ulozit JAKO")).toBe(true);
