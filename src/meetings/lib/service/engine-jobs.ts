@@ -254,8 +254,9 @@ export class MeetingEngineJobs {
             });
             await steps.saved();
             const end = { endedAt: this.now().toISOString(), progress: { done: total, total, step: "Finished" } };
+            const { calls, ...counted } = result;
             await this.change(job.id, {
-                set: { ...end, state: "done", result },
+                set: { ...end, state: "done", result: counted, ...(calls.length ? { calls } : {}) },
                 line: `Done. New guesses: ${result.guesses}. New questions: ${result.questions}. Mode: ${result.mode}.`,
             });
         } catch (error) {

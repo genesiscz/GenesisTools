@@ -182,6 +182,8 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
     warnings: string[];
     deviceOffers?: RoomDeviceOffer[];
     mode: ResolvedMode;
+    /** Which witness read the words beside the voices, and its logged model calls. Absent when none ran. */
+    words?: SuggestInputs["wordsWitness"];
 }> {
     const { store, record } = options;
     using _run = prof.section("run");
@@ -246,6 +248,7 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
             warnings,
             ...suggestDeviceOffers(opened, options.rules, saved.config),
             mode: saved.mode,
+            ...(saved.words ? { words: saved.words } : {}),
         };
     }
 }
@@ -325,7 +328,7 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
         inputs.wordCheck?.dispose();
     }
 
-    return { fresh, retired, warnings, config, mode };
+    return { fresh, retired, warnings, config, mode, words: inputs.wordsWitness };
 }
 
 function suggestDeviceOffers(opened: OpenedMeeting, rules: SuggestRule[], config: MeetingsConfig) {
@@ -664,10 +667,11 @@ async function readSuggestInputs(
                   });
         const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
         if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
+            // A preview changes nothing and spends nothing, so it never asks a model.
+            const witness = preview ? "rules" : words;
             const named = await prof.measureAsync("speakers.words-witness", () =>
                 nameMeetingVoices({
-                    // A preview changes nothing and spends nothing, so it never asks a model.
-                    witness: preview ? "rules" : words,
+                    witness,
                     opened,
                     meeting,
                     config,
@@ -691,6 +695,7 @@ async function readSuggestInputs(
                 })
             );
             inputs.voiceNames = named.names;
+            inputs.wordsWitness = { witness, calls: named.calls };
             inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
             warnings.push(...named.notes);
         }

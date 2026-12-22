@@ -23,7 +23,7 @@ enum EngineJSON {
     static let done = job(state: "done", extra: """
     "startedAt":"2026-01-12T10:01:00.000Z","endedAt":"2026-01-12T10:04:00.000Z","calls":["20260112T100300-a1b2c3"],
     "result":{"guesses":9,"questions":2,"mode":"auto","words":"model",
-              "notes":["No people are seated, so voices got no names."]}
+              "notes":["No people are seated, so the names come from who may be in the call."]}
     """, done: 5, step: "Finished")
     static let failed = job(state: "failed", extra: """
     "startedAt":"2026-01-12T10:01:00.000Z","endedAt":"2026-01-12T10:02:00.000Z","error":"The sound file of the recording is missing."
@@ -124,7 +124,7 @@ final class MeetingsEngineJobsTests: XCTestCase {
         XCTAssertTrue(running.isActive)
         let done = try job(EngineJSON.done)
         XCTAssertEqual(done.sentence, "9 new guesses, 2 new questions")
-        XCTAssertEqual(done.notes, ["No people are seated, so voices got no names."])
+        XCTAssertEqual(done.notes, ["No people are seated, so the names come from who may be in the call."])
         XCTAssertFalse(done.isActive)
         XCTAssertEqual(try job(EngineJSON.failed).sentence, "The sound file of the recording is missing.")
         XCTAssertEqual(try job(EngineJSON.cancelled).sentence, "Cancelled by a person.")

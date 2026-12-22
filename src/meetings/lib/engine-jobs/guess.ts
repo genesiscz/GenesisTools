@@ -4,13 +4,14 @@ import { z } from "zod";
 import { resolveMode } from "../engine/modes/resolve";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
-import { ENGINE_STEP_ORDER, type EngineJob, type EngineStep } from "./job";
+import { ENGINE_STEP_ORDER, type EngineStep } from "./job";
 
 const resultSchema = z.object({
     guesses: z.number(),
     questions: z.number(),
     mode: z.string(),
     words: z.string(),
+    calls: z.array(z.string()),
     notes: z.array(z.string()),
 });
 
@@ -23,15 +24,15 @@ export const guessEventSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("error"), text: z.string() }),
 ]);
 export type GuessEvent = z.output<typeof guessEventSchema>;
-export type GuessResult = NonNullable<EngineJob["result"]>;
+export type GuessResult = z.output<typeof resultSchema>;
 
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
     if (!record.project) {
-        return ["The meeting has no project, so voices got no names and only the global dictionary was used."];
+        return ["The meeting has no project, so no saved voice and only the global dictionary was used."];
     }
 
-    return record.seats ? [] : ["No people are seated, so voices got no names."];
+    return record.seats ? [] : ["No people are seated, so the names come from who may be in the call."];
 }
 
 function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: number } {
@@ -109,5 +110,6 @@ export async function runGuess(options: {
         tell({ kind: "note", text });
     }
 
-    return { ...counts(run.fresh), mode: run.mode.mode, words: "off", notes };
+    const { witness = "off", calls = [] } = run.words ?? {};
+    return { ...counts(run.fresh), mode: run.mode.mode, words: witness, calls: [...calls], notes };
 }

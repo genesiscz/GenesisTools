@@ -72,7 +72,9 @@ function firstHeard(groups: VoiceGroups): string[] {
  * rules always run first; a model sees only the voices the two leave open. The result is a guess for every voice, and
  * a voice nobody can name has a number instead of a blank.
  */
-export async function nameVoices(input: NameVoicesInput): Promise<{ names: VoiceNames; notes: string[] }> {
+export async function nameVoices(
+    input: NameVoicesInput
+): Promise<{ names: VoiceNames; notes: string[]; calls: string[] }> {
     const { groups, people, microphone } = input;
     const sound = withMicrophoneNames(input.sound, microphone);
     const words: WordsInput = {
@@ -103,6 +105,7 @@ export async function nameVoices(input: NameVoicesInput): Promise<{ names: Voice
     };
     const joined = () => new Map(joinWitnesses(sound, [...said.values()]).map((name) => [name.voice, name]));
     const notes: string[] = [];
+    const calls: string[] = [];
     hear((await rulesWitness.name(words, input.scope)).names, "rules");
     let result = joined();
     if (input.witness === "model") {
@@ -112,6 +115,7 @@ export async function nameVoices(input: NameVoicesInput): Promise<{ names: Voice
             hear(reading.names, "model");
             result = joined();
             notes.push(...(reading.note ? [reading.note] : []));
+            calls.push(...(reading.call ? [reading.call] : []));
         }
     }
 
@@ -145,7 +149,7 @@ export async function nameVoices(input: NameVoicesInput): Promise<{ names: Voice
         lines.set(line, voice);
     }
 
-    return { names: { voices, lines, people: people.people.map((person) => person.name) }, notes };
+    return { names: { voices, lines, people: people.people.map((person) => person.name) }, notes, calls };
 }
 
 /** Samples of the same side or answers in this meeting name the voice for sure, and the words do not contradict them. */

@@ -49,7 +49,7 @@ export const engineJobSchema = z.object({
             mode: z.string(),
             /** The word witness that ran beside the voices; `off` when none did. */
             words: z.string(),
-            /** What was missing and what that cost, in sentences ("No people are seated, so voices got no names."). */
+            /** What was missing and what that cost, in sentences ("No people are seated, so the names come from who may be in the call."). */
             notes: z.array(z.string()),
         })
         .optional(),

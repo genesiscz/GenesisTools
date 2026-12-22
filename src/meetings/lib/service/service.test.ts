@@ -4436,7 +4436,7 @@ async function captureExamples(): Promise<Example[]> {
                 questions: 1,
                 mode: "automatic",
                 words: "off",
-                notes: ["No people are seated, so voices got no names."],
+                notes: ["No people are seated, so the names come from who may be in the call."],
             },
         },
         line: "Done. New guesses: 3. New questions: 1. Mode: automatic.",

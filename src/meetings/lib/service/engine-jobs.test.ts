@@ -25,7 +25,8 @@ import type { RunSuggestOptions, runSuggest } from "../suggest-run";
 import { HOLD_WAITING_MS, MeetingEngineJobs, type MeetingEngineJobsOptions } from "./engine-jobs";
 
 const START = Date.parse("2026-03-02T10:00:00Z");
-const RESULT = { guesses: 3, questions: 1, mode: "automatic", words: "off", notes: [] };
+const COUNTED = { guesses: 3, questions: 1, mode: "automatic", words: "model", notes: [] };
+const RESULT = { ...COUNTED, calls: ["call-1"] };
 
 let previousHome: string;
 beforeEach(() => {
@@ -230,7 +231,8 @@ describe("what a job waits for", () => {
         await engine.settled();
         expect(jobs.read(job.id)).toMatchObject({
             state: "done",
-            result: RESULT,
+            result: COUNTED,
+            calls: ["call-1"],
             progress: { done: 5, total: 5, step: "Finished" },
         });
         expect(jobs.read(job.id)?.waitsFor).toBeUndefined();
@@ -582,10 +584,20 @@ describe("one run", () => {
         });
         expect(seen[0]).toMatchObject({ mode: "automatic", rules: ["speakers", "evidence", "terms"] });
         expect(seen[0]?.actor).toBeUndefined();
-        const note = "The meeting has no project, so voices got no names and only the global dictionary was used.";
-        expect(result).toEqual({ guesses: 0, questions: 0, mode: "automatic", words: "off", notes: [note] });
+        const note = "The meeting has no project, so no saved voice and only the global dictionary was used.";
+        expect(result).toEqual({ guesses: 0, questions: 0, mode: "automatic", words: "off", calls: [], notes: [note] });
         expect(heard).toEqual([note, "The word check is off."]);
-        expect(missingNotes({ project: "work" })).toEqual(["No people are seated, so voices got no names."]);
+        expect(missingNotes({ project: "work" })).toEqual([
+            "No people are seated, so the names come from who may be in the call.",
+        ]);
+    });
+
+    test("says which witness read the words, and names its model calls", async () => {
+        const { result } = await guess(async (options) => ({
+            ...answer(options.mode),
+            words: { witness: "model", calls: ["call-1"] },
+        }));
+        expect(result).toMatchObject({ words: "model", calls: ["call-1"] });
     });
 
     test("an edit during the run wins: one more try, then it fails and says it wrote nothing", async () => {
@@ -696,7 +708,7 @@ describe("the gate before a dependent command", () => {
     test("--wait runs the command after the job's end", async () => {
         const { jobs, meeting, job } = await runningJob();
         const waits = run(["suggest", meeting, "--wait"], meeting);
-        await jobs.change(job.id, { set: { state: "done", result: RESULT, endedAt: new Date(START).toISOString() } });
+        await jobs.change(job.id, { set: { state: "done", result: COUNTED, endedAt: new Date(START).toISOString() } });
         const { ran, error, info } = await waits;
         expect({ ran, error }).toEqual({ ran: [{ meeting }], error: undefined });
         expect(info.at(-1)).toBe("Done: 3 new guesses and 1 new question.");

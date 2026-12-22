@@ -1,5 +1,5 @@
 import { sha256Json } from "@genesiscz/utils/hash";
-import { DEFAULT_APPLY_ABOVE, type SeatRetireMode } from "@genesiscz/utils/meetings/config";
+import { DEFAULT_APPLY_ABOVE, type SeatRetireMode, type WordsWitnessName } from "@genesiscz/utils/meetings/config";
 import type { RoomDevice } from "@genesiscz/utils/meetings/people";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { type MeetingItem, type MeetingRecord, meetingItemSchema } from "@genesiscz/utils/meetings/record";
@@ -338,6 +338,8 @@ export interface SuggestInputs {
     channelAlternatives?: ReadonlyMap<number, Hearing>;
     /** Each voice of the recording named by its sound and by the words. One question decides a whole voice. */
     voiceNames?: VoiceNames;
+    /** The witness that read the words for `voiceNames`, and the logged model calls it made. */
+    wordsWitness?: { witness: WordsWitnessName; calls: readonly string[] };
     speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;

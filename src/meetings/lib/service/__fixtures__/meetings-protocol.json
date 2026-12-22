@@ -8475,7 +8475,7 @@
               "mode": "automatic",
               "words": "off",
               "notes": [
-                "No people are seated, so voices got no names."
+                "No people are seated, so the names come from who may be in the call."
               ]
             }
           }
@@ -8517,7 +8517,7 @@
               "mode": "automatic",
               "words": "off",
               "notes": [
-                "No people are seated, so voices got no names."
+                "No people are seated, so the names come from who may be in the call."
               ]
             }
           }
@@ -8558,7 +8558,7 @@
             "mode": "automatic",
             "words": "off",
             "notes": [
-              "No people are seated, so voices got no names."
+              "No people are seated, so the names come from who may be in the call."
             ]
           }
         }

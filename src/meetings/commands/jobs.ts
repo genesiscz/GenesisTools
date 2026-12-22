@@ -113,6 +113,11 @@ function show(ref: string, opts: JsonFlag): void {
         out.println(`Mode: ${job.result.mode}. Word witness: ${job.result.words}.`);
     }
 
+    if (job.calls?.length) {
+        const count = job.calls.length === 1 ? "one model call" : `${job.calls.length} model calls`;
+        out.println(`It made ${count}: ${toolCommand("meetings models calls", job.meeting)}`);
+    }
+
     for (const note of job.result?.notes ?? []) {
         out.println(note);
     }
