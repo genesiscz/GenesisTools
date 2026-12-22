@@ -226,6 +226,25 @@ Keep the returned token to undo that withdrawal with
 `await (await meetings.open(meeting)).items.reopen({ token: entry.token })` or
 `tools meetings reopen "$meeting" --token "$token" --json`.
 
+### Why a voice has its name
+
+In the mode `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses:
+
+- **The sound**: the voice's prints against confirmed samples, or the person the call showed speaking on most of its
+  lines.
+- **The words**: who is called by name and answers, the verbs people use about themselves (Czech and Slovak), and how
+  a person talks in at least 40 confirmed lines of other meetings.
+
+`agreed` (both say the same person) shows the name with its percentage and asks nothing. `voice-only`, `words-only`,
+`conflict` and `neither` ask one question for the whole voice. A voice nobody can name shows as `[Person 1]`. Every name
+here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
+else who attended, else the people of its project, else its calendar entry.
+
+`evidence <meeting> --raw` prints the voices with their state, both witnesses, the rules and the quoted lines (`voices`).
+`transcript --format json` carries each line's `voiceGroup`. REPL: `await meetings.open(id).lines({ withSuggested: true })`
+returns the same `voices`. Turn the words off with `tools meetings models set witness off`. The numbers are in
+[ADR 0088](../../docs/adr/0088-meetings-words-witness-and-agreement.md).
+
 ### Asking a language model
 
 The meetings engine can ask a language model who each voice is, from the words alone. Every such call goes through one

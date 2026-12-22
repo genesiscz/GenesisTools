@@ -85,6 +85,23 @@ with `tools meetings models set <key> <value> [--project <name>]` (`--clear` rem
   `.call`). Read these first when a name from the words looks wrong. They hold the transcript: do not paste them into a
   shared place.
 
+## Why a voice has its name
+
+In `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses: the sound
+(its prints, or who the call showed speaking) and the words (who is called by name and answers, the verbs a person uses
+about themselves, how the person talks in confirmed lines of other meetings). Nothing here applies a name.
+
+- `tools meetings evidence <meeting> --raw` lists them as `voices`, and `await meetings.open(id).lines({ withSuggested:
+  true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
+  what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
+- `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
+  answer names every line that holds this voice alone; a line it shares with others follows as a guess at the next
+  `suggest`. A voice with too little speech asks nothing. Read the quoted lines before you answer
+  such a question yourself, and never answer it from the percentage.
+- `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
+- `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
+  asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
+
 ## Two modes
 
 - **Three-pass, the default when an agent runs this skill.** The tool gathers the facts and judges nothing; the agent
