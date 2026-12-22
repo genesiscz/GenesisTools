@@ -30,12 +30,13 @@ describe("a join that is refused or fails", () => {
             transcript: [{ speaker: "Speaker 1", startSec: 4, text: "A fixture line." }],
             folders: [],
         });
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
         const spies = [
+            evidence,
             spyOn(wisprflowSource, "load").mockImplementation(async (id) => meeting(id)),
             spyOn(wisprflowSource, "recordingClock").mockImplementation(async (id) => ({
                 startedAt: meeting(id).start,
             })),
-            spyOn(wisprflowSource, "evidence").mockResolvedValue(null),
             spyOn(wisprflowSource, "revision").mockResolvedValue(null),
             spyOn(wisprflowSource, "liveRecording").mockResolvedValue(null),
         ];
@@ -45,14 +46,15 @@ describe("a join that is refused or fails", () => {
             }
         };
 
-        return { store, ids: [first.id, second.id] satisfies [string, string], restore, spies };
+        return { store, ids: [first.id, second.id] satisfies [string, string], restore, evidence };
     }
 
     it("refuses a dry run on source sound that reaches into the second recording", async () => {
         const fx = await twoRecordings("join-dry-sound");
         const audioPath = join(mkdtempSync(join(tmpdir(), "join-dry-sound-")), "first.ogg");
         writeFileSync(audioPath, "sound");
-        fx.spies[2]!.mockImplementation(async (id) => (id === "first" ? { audioPath } : null));
+        const heard = { audioPath, segments: [], speaking: [], files: [] };
+        fx.evidence.mockImplementation(async (id) => (id === "first" ? heard : null));
 
         try {
             await expect(
