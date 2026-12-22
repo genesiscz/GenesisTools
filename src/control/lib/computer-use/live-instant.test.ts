@@ -11,7 +11,7 @@ const menu = (title: string): InstantStep => ({ op: "menu", path: [title] });
 const english: Record<string, InstantStep> = {
     "scroll down": scroll("down"),
     "Please scroll down.": scroll("down"),
-    "page up": scroll("up"),
+    up: scroll("up"),
     "scroll left": scroll("left"),
     "scroll right please": scroll("right"),
     "scroll to the top": key("home"),
@@ -38,7 +38,7 @@ const english: Record<string, InstantStep> = {
 const czech: Record<string, InstantStep> = {
     "sjeď dolů": scroll("down"),
     "Prosím, posuň se dolů.": scroll("down"),
-    "roluj nahoru": scroll("up"),
+    nahoru: scroll("up"),
     "posuň doleva": scroll("left"),
     "posuň doprava": scroll("right"),
     "jdi na začátek": key("home"),

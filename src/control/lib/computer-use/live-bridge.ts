@@ -124,6 +124,11 @@ export class LiveBridge implements NativeBridge {
         }
     }
 
+    /** False after an uncertain input, a lost process or `close`: this session takes no more commands. */
+    get open() {
+        return !this.closed;
+    }
+
     close() {
         if (!this.closed) {
             this.closed = true;
