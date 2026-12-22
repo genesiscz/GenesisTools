@@ -1,9 +1,20 @@
 import { expect, spyOn } from "bun:test";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
+import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { OpenedMeeting } from "../opened-meeting";
 import { observeCall } from "./behavior-driver";
 import { makeCall, ordinary } from "./scenarios";
+
+/**
+ * No answer of a test starts the engine by itself: the tests of a file share one home, so its run would meet the next
+ * test. `engine-jobs.test.ts` tests that run.
+ */
+export async function engineStaysQuiet(): Promise<void> {
+    await new MeetingsConfigStore().update((raw) => {
+        raw.global = { engine: { afterAnswers: "off" } };
+    });
+}
 
 // Every operation loads the owned copy. These sentinels must also catch a
 // swallowed failure, so an attempted call fails the test on disposal.

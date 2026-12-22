@@ -64,6 +64,11 @@ export interface MeetingsServiceOptions extends MeetingsHandlerDeps {
     engine?: Partial<MeetingEngineJobsOptions>;
 }
 
+/** A Meetings window that is open: it listens to the events, and only an open window does. */
+function isOpenWindow({ state, events }: RpcConnection<ConnectionState>): boolean {
+    return state.hello?.role === "window" && events !== undefined;
+}
+
 /** One connected caller, as the service knows it. */
 export interface MeetingsCaller {
     role: MeetingsRole;
@@ -126,6 +131,7 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
         }),
         lane,
         notify: (job) => emit("job.changed", job),
+        windowOpen: () => host?.connections.some(isOpenWindow) ?? false,
         ...(options.watch === false ? { watch: false } : {}),
         ...options.engine,
     });
@@ -219,6 +225,12 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
 
             connection.state.meeting = parsed.data.meeting;
             connection.state.project = parsed.data.project;
+        },
+        onClose: (connection) => {
+            // The user is done answering when the last window closes.
+            if (isOpenWindow(connection) && !host?.connections.some((one) => one !== connection && isOpenWindow(one))) {
+                void engine.endAnswerWaits();
+            }
         },
         idleMs: options.idleMs ?? MEETINGS_SERVICE_IDLE_MS,
         checkEveryMs: options.checkEveryMs,

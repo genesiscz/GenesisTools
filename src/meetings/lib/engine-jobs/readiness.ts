@@ -12,7 +12,7 @@ import {
 import { listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
 import { readRecorderState } from "../recorder-shared";
 import { type LinkedSource, linkedSource, meetingSource } from "../sources";
-import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode } from "./job";
+import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode, quietMs } from "./job";
 import { resolveEngineRun } from "./setting";
 
 const { log } = logger.scoped("meetings-engine-jobs");
@@ -124,8 +124,15 @@ export async function jobReadiness(input: {
     const automatic = AUTOMATIC_TRIGGERS.has(job.trigger);
     const setting = resolveEngineRun({ record, config });
 
-    if (automatic && setting.afterRecording.value === "off") {
-        return { kind: "cancel", text: "The run after a recording was turned off in the settings." };
+    const afterAnswers = job.trigger === "answers";
+
+    if (automatic && (afterAnswers ? setting.afterAnswers : setting.afterRecording).value === "off") {
+        const what = afterAnswers ? "your answers" : "a recording";
+        return { kind: "cancel", text: `The run after ${what} was turned off in the settings.` };
+    }
+
+    if (quietMs(job, now) > 0) {
+        return { kind: "wait", code: "answers" };
     }
 
     if (await facts.recording()) {

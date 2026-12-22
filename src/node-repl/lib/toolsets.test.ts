@@ -904,6 +904,7 @@ describe("toolset method names", () => {
         expect(await meetings.jobs.settings()).toMatchObject({
             settings: [
                 { value: "guess", from: "default" },
+                { value: "guess", from: "default" },
                 { value: "run", from: "global" },
                 { value: "off", from: "default" },
             ],

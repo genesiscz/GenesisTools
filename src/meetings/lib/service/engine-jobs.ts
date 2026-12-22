@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { SerialLane } from "@genesiscz/utils/async";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -7,6 +7,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { liveRecordingsDir } from "@genesiscz/utils/screen-recorder/live";
+import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import { type ExecuteGuess, executeGuess } from "../engine-jobs/execute";
 import type { GuessEvent } from "../engine-jobs/guess";
 import {
@@ -14,9 +15,13 @@ import {
     ENGINE_STEPS,
     ENGINE_WAIT_TEXT,
     type EngineJob,
+    type EngineJobTrigger,
     type EngineWaitCode,
+    isActive,
+    quietMs,
 } from "../engine-jobs/job";
 import { type EngineJobFacts, jobReadiness } from "../engine-jobs/readiness";
+import { endAnswerWait, requestEngineJob } from "../engine-jobs/request";
 import type { EngineJobStore, JobChange } from "../engine-jobs/store";
 import { errorText } from "../shared";
 
@@ -39,6 +44,8 @@ export interface MeetingEngineJobsOptions {
     /** Shared with voice learning, so the two never do heavy work at the same time. */
     lane: SerialLane;
     notify: (job: EngineJob) => void;
+    /** Whether a Meetings window is open, so an automatic run leaves the open questions alone. */
+    windowOpen?: () => boolean;
     execute?: ExecuteGuess;
     now?: () => Date;
     /** False: no timer and no folder watch; a test calls `wake` itself. */
@@ -48,8 +55,11 @@ export interface MeetingEngineJobsOptions {
 interface Run {
     id: string;
     controller: AbortController;
-    /** A recording started: the job goes back to the queue instead of ending. */
-    requeue: boolean;
+    trigger: EngineJobTrigger;
+    /** The last answer the run knew when it started. */
+    quietUntil?: string;
+    /** Why the job goes back to the queue instead of ending: a recording started, or the run is out of date. */
+    requeue?: { code?: EngineWaitCode; line: string };
 }
 
 /**
@@ -152,7 +162,8 @@ export class MeetingEngineJobs {
         const active = jobs.list({ active: true }).reverse();
         await this.checkRun();
         const waiting = active.filter((job) => job.id !== this.run?.id && job.state !== "running");
-        this.holdUntil = Math.max(0, ...waiting.map((job) => Date.parse(job.queuedAt) + HOLD_WAITING_MS));
+        const askedAt = (job: EngineJob) => Date.parse(job.quietUntil ?? job.queuedAt);
+        this.holdUntil = Math.max(0, ...waiting.map((job) => askedAt(job) + HOLD_WAITING_MS));
 
         if (waiting.length > 0) {
             const config = await this.options.config();
@@ -179,11 +190,47 @@ export class MeetingEngineJobs {
         if (this.run) {
             this.arm(LOOK_RUNNING_MS);
         } else if (waiting.length > 0) {
-            this.arm(LOOK_WAITING_MS);
+            const now = this.now();
+            const quiet = waiting.map((job) => quietMs(job, now)).filter((ms) => ms > 0);
+            this.arm(Math.min(LOOK_WAITING_MS, ...quiet));
         }
     }
 
-    /** The run whose job somebody cancelled stops, and so does one that a recording overtook. */
+    /** The last Meetings window closed: the waits after answers end, except in a meeting where a round still runs. */
+    async endAnswerWaits(): Promise<void> {
+        if (this.closed) {
+            return;
+        }
+
+        const { jobs, store } = this.options;
+
+        for (const job of jobs.list({ active: true })) {
+            if (!roundRunning(join(store.folder(job.meeting), ANSWER_LOG_FILE))) {
+                await endAnswerWait(job.meeting, { jobs, launch: false });
+            }
+        }
+
+        await this.wake();
+    }
+
+    /** Why a run after answers has to start again: a newer answer, or somebody asked for the full run meanwhile. */
+    private overtaken(run: Run): Run["requeue"] {
+        const job = run.trigger === "answers" ? this.options.jobs.read(run.id) : undefined;
+
+        if (job?.state !== "running") {
+            return undefined;
+        }
+
+        if (job.trigger !== run.trigger) {
+            return { line: "A full run was asked for meanwhile, so the engine starts again." };
+        }
+
+        return job.quietUntil === run.quietUntil
+            ? undefined
+            : { code: "answers", line: "A new answer came, so the engine stopped. It starts again when they stop." };
+    }
+
+    /** The run whose job somebody cancelled stops, and so does one that a recording or a newer answer overtook. */
     private async checkRun(): Promise<void> {
         const { run } = this;
 
@@ -195,9 +242,17 @@ export class MeetingEngineJobs {
 
         if (state === undefined || state === "cancelled") {
             run.controller.abort(new Error("The job was cancelled."));
-        } else if (state === "running" && (await this.options.facts.recording())) {
-            run.requeue = true;
-            run.controller.abort(new Error("A recording started."));
+        } else if (state === "running") {
+            run.requeue = (await this.options.facts.recording())
+                ? {
+                      code: "recording",
+                      line: "A recording started, so the engine stopped. It starts again when the recording ends.",
+                  }
+                : this.overtaken(run);
+
+            if (run.requeue) {
+                run.controller.abort(new Error(run.requeue.line));
+            }
         }
     }
 
@@ -217,15 +272,46 @@ export class MeetingEngineJobs {
     }
 
     private begin(job: EngineJob): void {
-        const run: Run = { id: job.id, controller: new AbortController(), requeue: false };
+        const run: Run = {
+            id: job.id,
+            controller: new AbortController(),
+            trigger: job.trigger,
+            ...(job.quietUntil ? { quietUntil: job.quietUntil } : {}),
+        };
         this.run = run;
         void this.options.lane
-            .run(() => this.work(job, run))
+            .run(async () => {
+                await this.work(job, run);
+                await this.followAnswers(job, run);
+            })
             .catch((error: unknown) => log.warn({ error, job: job.id }, "an engine job could not save its end"))
             .finally(() => {
                 this.run = undefined;
                 void this.wake();
             });
+    }
+
+    /**
+     * Answers that joined a run somebody else asked for: it plans again after an edit, but it may have ended just before
+     * the last one, or given up. One run after the answers makes sure that each of them counts.
+     */
+    private async followAnswers(job: EngineJob, run: Run): Promise<void> {
+        const ended = this.options.jobs.read(job.id);
+
+        if (this.closed || run.trigger === "answers" || !ended || isActive(ended) || ended.state === "cancelled") {
+            return;
+        }
+
+        if (ended.quietUntil && ended.quietUntil !== run.quietUntil) {
+            await requestEngineJob({
+                store: this.options.store,
+                meeting: job.meeting,
+                trigger: "answers",
+                quietUntil: ended.quietUntil,
+                jobs: this.options.jobs,
+                launch: false,
+            });
+        }
     }
 
     private async work(job: EngineJob, run: Run): Promise<void> {
@@ -249,10 +335,19 @@ export class MeetingEngineJobs {
         try {
             const result = await (this.options.execute ?? executeGuess)({
                 meeting: job.meeting,
+                trigger: job.trigger,
+                windowOpen: this.options.windowOpen?.() ?? false,
                 signal: run.controller.signal,
                 tell: steps.hear,
             });
             await steps.saved();
+            run.requeue = this.overtaken(run);
+
+            if (run.requeue) {
+                await this.putBack(job, run.requeue);
+                return;
+            }
+
             const end = { endedAt: this.now().toISOString(), progress: { done: total, total, step: "Finished" } };
             const { calls, ...counted } = result;
             await this.change(job.id, {
@@ -267,15 +362,7 @@ export class MeetingEngineJobs {
             }
 
             if (run.requeue) {
-                await this.change(job.id, {
-                    set: {
-                        state: "waiting",
-                        waitsFor: { code: "recording", text: ENGINE_WAIT_TEXT.recording },
-                        startedAt: undefined,
-                        progress: { done: 0, total, step: "Not started yet" },
-                    },
-                    line: "A recording started, so the engine stopped. It starts again when the recording ends.",
-                });
+                await this.putBack(job, run.requeue);
                 return;
             }
 
@@ -286,6 +373,18 @@ export class MeetingEngineJobs {
                 line: `Failed: ${text}`,
             });
         }
+    }
+
+    private async putBack(job: EngineJob, { code, line }: NonNullable<Run["requeue"]>): Promise<void> {
+        await this.change(job.id, {
+            set: {
+                state: "waiting",
+                waitsFor: code && { code, text: ENGINE_WAIT_TEXT[code] },
+                startedAt: undefined,
+                progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
+            },
+            line,
+        });
     }
 
     /** Turns the run's events into the row's progress and the log, one save after the other. */

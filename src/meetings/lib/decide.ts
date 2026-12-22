@@ -1,6 +1,7 @@
 import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { DecisionAction } from "./decision-actions";
 import { callerActor, type Decided, DecisionJournal, type DecisionSkip } from "./decision-journal";
+import { requestAfterDecision } from "./engine-jobs/request";
 import type { RejectFilter } from "./reject-filter";
 
 /**
@@ -91,12 +92,14 @@ export async function decideEntry(options: DecideOptions): Promise<Decided> {
     }
 
     const journal = new DecisionJournal({ store: options.store });
-    return journal.apply({
+    const decided = await journal.apply({
         meeting: options.record.id,
         action: decisionOf(options),
         actor: options.actor ?? callerActor(),
         ...(options.reason ? { reason: options.reason } : {}),
     });
+    await requestAfterDecision(options.store, decided.entry);
+    return decided;
 }
 
 /**
@@ -146,7 +149,9 @@ export async function reopenEntry(options: ReopenOptions): Promise<Decided> {
     const journal = new DecisionJournal({ store });
     const actor = options.actor ?? callerActor();
     const reason = options.reason ? { reason: options.reason } : {};
-    return token
+    const decided = await (token
         ? journal.revert({ meeting: record.id, token, ...(ids.length > 0 ? { items: ids } : {}), actor, ...reason })
-        : journal.apply({ meeting: record.id, action: { kind: "reopen", items: ids }, actor, ...reason });
+        : journal.apply({ meeting: record.id, action: { kind: "reopen", items: ids }, actor, ...reason }));
+    await requestAfterDecision(store, decided.entry);
+    return decided;
 }
