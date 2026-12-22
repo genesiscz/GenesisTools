@@ -60,6 +60,7 @@ import * as macPower from "@genesiscz/utils/macos/power";
 import { isObject } from "@genesiscz/utils/object";
 import { ripgrepBinary } from "@genesiscz/utils/ripgrep";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { withTimeZone } from "@genesiscz/utils/test/timezone";
 import { dailyPassLockPath, planDailyCompression, runDailyCompression } from "./daily";
 import { compressFile, decompressFile, digestZstdContent, sourceUnchanged, verifyCompressedFile } from "./file";
@@ -1966,12 +1967,14 @@ describe("old day files", () => {
         const lockedPath = day(locked);
         const pass = () =>
             runDailyCompression({ now: new Date("2026-10-20T12:00:00"), logsDir: locked, releaseGraceMs: 0 });
-        const runs = await Promise.all([pass(), pass()]);
-        expect(runs.filter((run) => run === null)).toHaveLength(1);
-        expect(
-            runs.find((run) => run !== null)?.compression.find(({ target }) => target.name === "logs")?.report
-                .compressed
-        ).toEqual([expect.objectContaining({ path: lockedPath })]);
+        // The test holds the lock: of two passes started together, the second can also start after the first ended.
+        const second = await withFileLock(dailyPassLockPath(locked), pass, 1_000);
+        expect(second).toBeNull();
+        expect(existsSync(lockedPath)).toBe(true);
+        const first = await pass();
+        expect(first?.compression.find(({ target }) => target.name === "logs")?.report.compressed).toEqual([
+            expect.objectContaining({ path: lockedPath }),
+        ]);
         expect(existsSync(dailyPassLockPath(locked))).toBe(false);
         expect([...readLinesSync(`${lockedPath}.zst`)].join("\n")).toBe(logText(2_000));
     });
