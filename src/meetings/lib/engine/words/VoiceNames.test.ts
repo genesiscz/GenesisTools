@@ -180,11 +180,16 @@ describe("possiblePeople", () => {
             items: [],
             ...rest,
         });
-    const list = (from: ReturnType<typeof record>, project: string[] = [], voices: string[] = []) =>
+    const list = (
+        from: ReturnType<typeof record>,
+        project: string[] = [],
+        voices: string[] = [],
+        participants: string[] = []
+    ) =>
         possiblePeople({
             voices,
             record: from,
-            participants: [],
+            participants: participants.map((name) => ({ name })),
             project: project.map((name) => ({ name })),
             excluded: (name) => name === "Mluvící Počítač",
             personName: (name) => name,
@@ -220,6 +225,12 @@ describe("possiblePeople", () => {
             ],
         });
         expect(list(record(), [], [OWNER]).from).toBe("nobody");
+    });
+
+    test("a nickname of the source that the record renamed is the person of the rename, once", () => {
+        const renamed = record({ speakers: { labels: { Ali: ALICE } } });
+        expect(list(renamed, [], [], ["Ali", OWNER, ALICE]).people.map(({ name }) => name)).toEqual([OWNER, ALICE]);
+        expect(list(record(), [], [], ["Ali"]).people.map(({ name }) => name)).toEqual([OWNER, "Ali"]);
     });
 
     test("this Mac's own voice is nobody, and alone it does not hide the next source", () => {

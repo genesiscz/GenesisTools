@@ -79,6 +79,9 @@ export function possiblePeople(options: {
     const self = selfName === undefined ? undefined : personName(selfName);
     const isSelf = (name: string) => self !== undefined && sameName(self, name);
     const { calendar } = record;
+    const { labels } = record.speakers;
+    // A source without a roster lists the names on its lines. A label that the record renamed is the person of the rename.
+    const written = (name: string) => (Object.hasOwn(labels, name) ? labels[name]! : name);
     const sources: Array<[Exclude<PeopleSource, "nobody">, readonly string[]]> = [
         ["seats", [...roomSeatNames(record.seats), ...(record.seats?.remote ?? []).map((seat) => seat.name)]],
         [
@@ -86,7 +89,7 @@ export function possiblePeople(options: {
             [
                 ...record.participants.map((person) => person.name),
                 ...(record.attendance?.people ?? []).map((person) => person.name),
-                ...options.participants.map((person) => person.name),
+                ...options.participants.map((person) => written(person.name)),
                 ...(record.speakers.assignments ?? []).flatMap((row) => row.person ?? []),
             ],
         ],
