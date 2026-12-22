@@ -625,7 +625,9 @@ function baseTests(a: Analysis): void {
 
             if (why) {
                 const f = lyingMock(a, p, res.path, ref.line, "branch", why);
-                siteFromR(a, f, `mocks ${res.path} with a lie`, (rText, at) => lyingMockLines(a, at, res.path, rText));
+                siteFromR(a, f, `mocks ${res.path} with a lie`, (rText, at) =>
+                    lyingMockLines(a, { atR: at, atB: p }, res.path, rText)
+                );
             } else {
                 staleTest(a, p, `imports ${res.path}, which the branch changed`, {
                     unit: res.path,
@@ -648,10 +650,13 @@ function refsTo(a: Analysis, testPath: string, target: string, text: string): Re
     });
 }
 
-/** The lines of a base test's text at R whose mock of `target` still lies. */
-function lyingMockLines(a: Analysis, testPath: string, target: string, text: string): number[] {
-    return refsTo(a, testPath, target, text)
-        .filter((ref) => ref.kind === "mock" && branchMockLies(a, "R", "R", "R", testPath, target, ref.line) !== null)
+/** The lines of a base test's text at R whose mock of `target` still lies. R can have renamed the test. */
+function lyingMockLines(a: Analysis, test: { atR: string; atB: string }, target: string, text: string): number[] {
+    return refsTo(a, test.atR, target, text)
+        .filter(
+            (ref) =>
+                ref.kind === "mock" && branchMockLies(a, "R", "R", "R", test.atR, target, ref.line, test.atB) !== null
+        )
         .map((ref) => ref.line);
 }
 
@@ -663,7 +668,8 @@ function branchMockLies(
     over: TreeName,
     testPath: string,
     target: string,
-    line: number
+    line: number,
+    pathInB = testPath
 ): string | null {
     if (!a.trees[over].has(target)) {
         return "the branch deleted the mocked module";
@@ -679,7 +685,7 @@ function branchMockLies(
         lost,
         factoryNames(a.text(testTree, testPath) ?? "", line),
         codeImports(a, side, testPath, target),
-        codeImports(a, "B", testPath, target)
+        codeImports(a, "B", pathInB, target)
     );
 }
 
