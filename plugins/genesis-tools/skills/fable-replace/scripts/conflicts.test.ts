@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
 import { run } from "./sweep-many-files";
 import type { FileEdit } from "./types";
@@ -15,29 +16,23 @@ import type { FileEdit } from "./types";
 setDefaultTimeout(60_000);
 
 const ENV_KEYS = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
-const saved = new Map<string, string | undefined>();
+let outerEnv = env.testing.snapshot();
 let root = "";
 let count = 0;
 
 beforeAll(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "conflicts test-"));
+    outerEnv = env.testing.snapshot();
     for (const key of ENV_KEYS) {
-        saved.set(key, process.env[key]);
-        delete process.env[key];
+        env.testing.unset(key);
     }
 
-    process.env.GIT_CONFIG_GLOBAL = "/dev/null";
-    process.env.GIT_CONFIG_SYSTEM = "/dev/null";
+    env.testing.set("GIT_CONFIG_GLOBAL", "/dev/null");
+    env.testing.set("GIT_CONFIG_SYSTEM", "/dev/null");
 });
 
 afterAll(() => {
-    for (const [key, value] of saved) {
-        if (value === undefined) {
-            delete process.env[key];
-        } else {
-            process.env[key] = value;
-        }
-    }
+    env.testing.restore(outerEnv);
 
     fs.rmSync(root, { recursive: true, force: true });
 });
@@ -320,15 +315,11 @@ describe("listing", () => {
         expect(() => resolveConflicts({ cwd: plain, resolve: {} })).toThrow("not a git repository");
     });
 
-    test("a missing git binary is an error, never an empty list", () => {
+    test("a missing git binary is an error, never an empty list", async () => {
         const r = merged({ base: { "a.txt": "x\n" }, ours: { "a.txt": "o\n" }, theirs: { "a.txt": "t\n" } });
-        const before = process.env.PATH;
-        process.env.PATH = path.join(root, "nothing");
-        try {
+        await env.testing.withOverrides({ PATH: path.join(root, "nothing") }, () => {
             expect(() => listConflicts({ cwd: r.dir })).toThrow("git");
-        } finally {
-            process.env.PATH = before;
-        }
+        });
     });
 });
 

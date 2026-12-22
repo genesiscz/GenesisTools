@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { journalHome } from "./journal";
 import { prove, restorePending, runTemporarily } from "./temporary";
 
@@ -16,37 +17,24 @@ const MODULE = path.join(import.meta.dir, "temporary.ts");
 const BOM = "\uFEFF";
 let root = "";
 let dir = "";
-let previousHome: string | undefined;
+let outerEnv = env.testing.snapshot();
 // A run inside a git hook inherits these, and a fixture's commit would then write the outer repository.
 const REPO_KEYS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"];
-const outer = REPO_KEYS.map((key) => [key, process.env[key]] as const);
-beforeEach(() => {
-    for (const key of REPO_KEYS) {
-        delete process.env[key];
-    }
-});
-afterEach(() => {
-    for (const [key, value] of outer) {
-        if (value !== undefined) {
-            process.env[key] = value;
-        }
-    }
-});
 
 beforeEach(() => {
+    outerEnv = env.testing.snapshot();
+    for (const key of REPO_KEYS) {
+        env.testing.unset(key);
+    }
+
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fr-temporary-")));
     dir = path.join(root, "work");
     fs.mkdirSync(dir);
-    previousHome = process.env.FABLE_REPLACE_HOME;
-    process.env.FABLE_REPLACE_HOME = path.join(root, "home");
+    env.testing.set("FABLE_REPLACE_HOME", path.join(root, "home"));
 });
 
 afterEach(() => {
-    if (previousHome === undefined) {
-        delete process.env.FABLE_REPLACE_HOME;
-    } else {
-        process.env.FABLE_REPLACE_HOME = previousHome;
-    }
+    env.testing.restore(outerEnv);
 
     fs.rmSync(root, { recursive: true, force: true });
 });
