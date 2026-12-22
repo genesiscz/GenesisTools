@@ -67,7 +67,13 @@ enum EngineJSON {
            "description":"Whether that work waits for the power adapter. Work you start yourself never waits.",
            "value":"wait","from":"default","saved":{},"fallback":"wait",
            "choices":[{"id":"wait","title":"Wait for power","description":"The work starts when the Mac is on the power adapter."},
-                      {"id":"run","title":"Work on battery too","description":"The work starts at once and uses the battery."}]}]}
+                      {"id":"run","title":"Work on battery too","description":"The work starts at once and uses the battery."}]},
+          {"key":"engine.afterFinish","title":"After an automatic finish",
+           "description":"What happens by itself when a meeting is finished in automatic mode.",
+           "value":"off","from":"default","saved":{},"fallback":"off",
+           "choices":[{"id":"off","title":"Do nothing","description":"A summary is made only when you ask for it."},
+                      {"id":"summary","title":"Make a summary",
+                       "description":"It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."}]}]}
         """
     }
 
@@ -362,6 +368,9 @@ final class MeetingsEngineJobsTests: XCTestCase {
         XCTAssertNil(global.saved(battery))
         XCTAssertEqual(global.inheritTitle(battery), "Default (Wait for power)")
         XCTAssertEqual(global.source(battery), "The default: Wait for power.")
+        let finish = try XCTUnwrap(global.rows(.jobs).first { $0.key == "engine.afterFinish" })
+        XCTAssertEqual(finish.choices?.map(\.id), ["off", "summary"])
+        XCTAssertEqual(global.source(finish), "The default: Do nothing.")
         let name = global.rows(.models)[2]
         XCTAssertNil(name.choices)
         XCTAssertEqual(global.inheritTitle(name), "Default")
@@ -412,6 +421,288 @@ final class MeetingsEngineJobsTests: XCTestCase {
         XCTAssertFalse(MeetingsWords.isUnchecked(origin: "platform", rename: "Alice"))
         XCTAssertFalse(MeetingsWords.isUnchecked(origin: "self", rename: nil))
         XCTAssertFalse(MeetingsWords.isUnchecked(origin: "unknown", rename: nil))
+    }
+}
+
+// MARK: - The summary of a meeting
+
+/// Every state of a summary, with invented people. The shapes follow src/meetings/lib/summary-schema.ts.
+enum SummaryJSON {
+    static let summary = """
+    {"version":1,"meeting":"a","madeAt":"2026-01-12T14:02:00.000Z","transcript":{"revision":"19","lines":214},
+     "call":"20260112T140200-a1b2c3","model":"claude-sonnet-5-6",
+     "decisions":[
+       {"text":"The orchard page goes live on Thursday, after the release check.",
+        "lines":[{"line":1,"startSec":9,"at":"00:09","speaker":"Alice","text":"So we go live on Thursday."},
+                 {"line":4,"startSec":80,"at":"01:20","speaker":"[Bob: 60 %]","text":"Yes, Thursday, when the release check is green."}]},
+       {"text":"The old price table stays until the end of the month.",
+        "lines":[{"line":7,"startSec":3725,"at":"1:02:05","speaker":"Alice","text":"We keep the old table this month."}]}],
+     "asks":[
+       {"text":"Send the new price table to the shop team.","owner":{"name":"Alice","guess":false},
+        "lines":[{"line":2,"startSec":31,"at":"00:31","speaker":"Alice","text":"I send them the table today."}]},
+       {"text":"Check the checkout on a small screen before Thursday, because two people could not press the button there.",
+        "owner":{"name":"Dana","guess":true},
+        "lines":[{"line":5,"startSec":95,"at":"01:35","speaker":"[unclear: \\"Speaker 5\\"; 1) Dana 2) Carol]","text":"I can look at the checkout."}]},
+       {"text":"Ask for the final photos.","lines":[{"line":6,"speaker":"[Dana]","text":"Somebody has to ask for the photos."}]}],
+     "questions":[],"dropped":1}
+    """
+
+    static func read(_ state: String, note: String? = nil, summary: String? = summary) -> String {
+        "{\"meeting\":\"a\",\"title\":\"Weekly sync\",\"state\":\"\(state)\"\(note.map { ",\"note\":\"\($0)\"" } ?? "")\(summary.map { ",\"summary\":\($0)" } ?? "")}"
+    }
+
+    static let none = read("none", note: "No summary yet. To ask the model for one: tools meetings summary a --make", summary: nil)
+    static let current = read("current")
+    static let older = read("older", note: "Made from an older version of the transcript.")
+    static let unknown = read("unknown", note: "The transcript cannot be read now, so nothing says whether it changed since.")
+
+    static func preview(_ extra: String = "") -> String {
+        """
+        {"meeting":"a","title":"Weekly sync","lines":214,"runs":"here","model":"claude-sonnet-5-6",
+         "account":{"id":"work","name":"work","provider":"anthropic-sub","billing":"subscription"},
+         "tokens":{"inputMax":12840,"answerMax":8192},"maxListPriceUsd":0.1614\(extra)}
+        """
+    }
+    static let refusedPreview = preview(#","refusal":{"code":"no-account","text":"No enabled subscription account can serve this call."}"#)
+    static let replacing = preview(#","replaces":{"madeAt":"2026-01-12T14:02:00.000Z","state":"current"}"#)
+}
+
+@MainActor
+final class MeetingsSummaryTests: XCTestCase {
+    private func read(_ text: String) throws -> SummaryRead { try EngineJSON.decode(SummaryRead.self, text) }
+
+    func testEachStateDecodesAndAStateOfANewerServiceIsUnknown() throws {
+        XCTAssertEqual(try read(SummaryJSON.none).state, .none)
+        XCTAssertNil(try read(SummaryJSON.none).summary)
+        XCTAssertEqual(try read(SummaryJSON.current).state, .current)
+        XCTAssertEqual(try read(SummaryJSON.older).note, "Made from an older version of the transcript.")
+        XCTAssertEqual(try read(SummaryJSON.unknown).state, .unknown)
+        XCTAssertEqual(try read(SummaryJSON.read("archived")).state, .unknown)
+        let summary = try XCTUnwrap(read(SummaryJSON.current).summary)
+        XCTAssertEqual(summary.sections, [.decisions, .asks], "a section without a point is not shown")
+        let made = try EngineJSON.decode(SummaryMade.self, #"{"made":true,"summary":\#(SummaryJSON.summary)}"#)
+        XCTAssertEqual(made, .made(summary))
+        XCTAssertEqual(try EngineJSON.decode(SummaryMade.self, #"{"made":false,"code":"limit","text":"The plan has no room left."}"#),
+                       .refused(.init(code: "limit", text: "The plan has no room left.")))
+    }
+
+    func testAGuessedOwnerAndAGuessedSpeakerStayGuesses() throws {
+        let summary = try XCTUnwrap(read(SummaryJSON.current).summary)
+        XCTAssertEqual(summary.asks.map { $0.owner?.who }, [.name("Alice"), .guess("Dana", percent: nil), nil])
+        XCTAssertEqual(summary.decisions[0].lines.map(\.who), [.name("Alice"), .guess("Bob", percent: 60)])
+        XCTAssertEqual(summary.asks[1].lines[0].who, .open(label: "Speaker 5", candidates: ["Dana", "Carol"]))
+        XCTAssertEqual(summary.asks[2].lines[0].who, .guess("Dana", percent: nil))
+        XCTAssertEqual(SummaryCitedLine.spoken(summary.decisions[0].lines[1]),
+                       "Bob, a guess, 60 percent: Yes, Thursday, when the release check is green.")
+        XCTAssertEqual(SummaryPointView.times(summary.asks[2].lines), "no time")
+    }
+
+    func testTheMarkdownHoldsOwnersTimesAndTheMarkOfAGuess() throws {
+        let older = try read(SummaryJSON.older)
+        let text = try XCTUnwrap(older.summary).markdown(title: older.title, note: older.note)
+        XCTAssertTrue(text.hasPrefix("# Weekly sync\n\nSummary made 2026-01-12 "), text)
+        XCTAssertTrue(text.contains(" by claude-sonnet-5-6. Made from an older version of the transcript.\n\n## Decisions\n\n"), text)
+        XCTAssertTrue(text.contains("- The orchard page goes live on Thursday, after the release check. (00:09, 01:20)\n"), text)
+        XCTAssertTrue(text.contains("- **Alice**: Send the new price table to the shop team. (00:31)\n"), text)
+        XCTAssertTrue(text.contains("- **[Dana]**: Check the checkout on a small screen"), text)
+        XCTAssertTrue(text.contains("- Ask for the final photos.\n"), "no owner and no time leave no empty marks: \(text)")
+        XCTAssertFalse(text.contains("Open questions"))
+        XCTAssertTrue(text.hasSuffix("no cited line shows the name.\n"), text)
+    }
+
+    func testTheQuestionSaysWhatGoesWhereAndTheHighestPrice() throws {
+        let rows = SummaryQuestion.rows(try EngineJSON.decode(SummaryPreview.self, SummaryJSON.replacing))
+        XCTAssertEqual(rows.map(\.title), ["Sends", "Account", "Model", "At most", "Price", "Replaces"])
+        XCTAssertEqual(rows[0].text, "214 lines, the whole transcript")
+        XCTAssertTrue(rows[1].text.hasPrefix("work (") && rows[1].text.hasSuffix(", subscription)"), rows[1].text)
+        XCTAssertEqual(rows[3].text, "About 12,840 tokens in and 8,192 out")
+        XCTAssertEqual(rows[4].text, "At most about $0.1614 at list price, paid by the subscription")
+        XCTAssertTrue(rows[5].text.hasSuffix("The transcript did not change since"), rows[5].text)
+    }
+
+    func testACitedLineIsFoundByItsNumberInTheSource() {
+        func line(_ index: Int, source: Int?) -> TranscriptLine {
+            var line = TranscriptLine(id: "row-\(index)", startSec: Double(index), speaker: "Alice", text: "Line \(index)")
+            line.sourceIndex = source
+            return line
+        }
+        let entries = [line(0, source: 0), line(1, source: 3), line(2, source: nil)]
+        let blocks = TranscriptBlock.build(from: entries, durationSec: nil)
+        XCTAssertEqual(TranscriptRevealTarget.of(.init(line: 3), blocks: blocks, entries: entries)?.lineID, "row-1")
+        XCTAssertEqual(TranscriptRevealTarget.of(.init(line: 2), blocks: blocks, entries: entries)?.lineID, "row-2")
+        XCTAssertNil(TranscriptRevealTarget.of(.init(line: 1), blocks: blocks, entries: entries), "that line left the transcript")
+        XCTAssertNotEqual(TranscriptReveal(line: 3), TranscriptReveal(line: 3), "a second click on a line scrolls again")
+    }
+
+    func testThePaneSharesTheSlotAndTheSettingsPanelGoesFirst() {
+        func pane(settings: Bool = false, voices: Bool = false, summary: Bool = true) -> MeetingDetailView.TrailingPane? {
+            MeetingDetailView.trailingPane(tab: .items, width: 2000, setting: .always, sidePanelOpen: settings, voicesOpen: voices, summaryOpen: summary)
+        }
+        XCTAssertEqual(pane(), .summary)
+        XCTAssertEqual(pane(settings: true), .settings)
+        XCTAssertEqual(pane(summary: false), .transcript)
+        let detail = MeetingDetailModel(id: "a", window: nil)
+        detail.voices.open = true
+        detail.showSummary()
+        XCTAssertFalse(detail.voices.open)
+        detail.voices.open = true
+        XCTAssertFalse(detail.summary.open)
+    }
+
+    // MARK: Against a service
+
+    private static let methods: Set<String> = [MeetingsAPI.Summary.name, MeetingsAPI.SummaryPreviewed.name, MeetingsAPI.SummaryMake.name]
+
+    private func object(_ text: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(text.utf8)) }
+
+    private func service(summary: String = SummaryJSON.none, preview: String, made: String = "{}") throws -> FakeMeetingsService {
+        let fake = try FakeMeetingsService()
+        fake.answers[MeetingsAPI.Summary.name] = ["result": try object(summary)]
+        fake.answers[MeetingsAPI.SummaryPreviewed.name] = ["result": try object(preview)]
+        fake.answers[MeetingsAPI.SummaryMake.name] = ["result": try object(made)]
+        return fake
+    }
+
+    func testARefusedPreviewSendsNothing() async throws {
+        let fake = try service(preview: SummaryJSON.refusedPreview)
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            let model = detail.summary
+            model.load()
+            let loaded = await waitUntil(5) { model.read.value?.state == SummaryRead.State.none }
+            XCTAssertTrue(loaded)
+            model.make()
+            XCTAssertEqual(model.stage, .idle, "nothing is sent without the question")
+            model.prepare()
+            let refused = await waitUntil(5) { !model.stage.isBusy }
+            XCTAssertTrue(refused)
+            XCTAssertEqual(model.stage, .failed(.init(text: "No enabled subscription account can serve this call.", isSetting: true)))
+            model.make()
+            model.load()
+            _ = await waitUntil(5) { fake.count(MeetingsAPI.Summary.name) == 2 }
+            XCTAssertEqual(fake.count(MeetingsAPI.SummaryMake.name), 0)
+        }
+    }
+
+    func testOneYesIsOneCallAndItReplacesTheSavedSummary() async throws {
+        let fake = try service(summary: SummaryJSON.current, preview: SummaryJSON.replacing,
+                               made: #"{"made":true,"summary":\#(SummaryJSON.summary)}"#)
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            let model = detail.summary
+            model.load()
+            let loaded = await waitUntil(5) { model.saved != nil }
+            XCTAssertTrue(loaded)
+            model.prepare()
+            let asked = await waitUntil(5) { if case .asking = model.stage { true } else { false } }
+            XCTAssertTrue(asked)
+            XCTAssertEqual(fake.count(MeetingsAPI.SummaryMake.name), 0, "the question sends nothing")
+            model.make()
+            model.make()
+            model.prepare()
+            XCTAssertTrue(window.summariesInTheMaking["a"] === model)
+            XCTAssertTrue(MeetingDetailModel(id: "a", window: window).summary === model, "the meeting takes a running call back")
+            let done = await waitUntil(5) { model.stage == .idle }
+            XCTAssertTrue(done)
+            XCTAssertEqual(model.read.value?.state, .current)
+            XCTAssertNil(window.summariesInTheMaking["a"])
+            let sent = fake.received.filter { $0["method"] as? String == MeetingsAPI.SummaryMake.name }
+            XCTAssertEqual(sent.count, 1)
+            XCTAssertEqual((sent.first?["params"] as? [String: Any])?["replace"] as? Bool, true)
+        }
+    }
+
+    func testAFailedCallIsNotSentAgainAndItsReasonStays() async throws {
+        let fake = try service(preview: SummaryJSON.preview())
+        fake.answers[MeetingsAPI.SummaryMake.name] = ["error": ["code": -32603, "message": "broken"]]
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            let model = detail.summary
+            model.load()
+            model.prepare()
+            _ = await waitUntil(5) { if case .asking = model.stage { true } else { false } }
+            model.make()
+            let failed = await waitUntil(5) { if case .failed = model.stage { true } else { false } }
+            XCTAssertTrue(failed)
+            model.load()
+            _ = await waitUntil(5) { !model.read.isLoading }
+            guard case .failed(let trouble) = model.stage else { return XCTFail("the reason stays until the next try") }
+            XCTAssertTrue(trouble.text.contains("look for a summary before you try again"), trouble.text)
+            XCTAssertEqual(fake.count(MeetingsAPI.SummaryMake.name), 1)
+        }
+    }
+
+    func testAChangedTranscriptReadsASavedSummaryAgain() async throws {
+        let fake = try service(summary: SummaryJSON.current, preview: SummaryJSON.preview())
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            detail.summary.load()
+            let loaded = await waitUntil(5) { detail.summary.read.value?.state == .current }
+            XCTAssertTrue(loaded)
+            fake.answers[MeetingsAPI.Summary.name] = ["result": try self.object(SummaryJSON.older)]
+            detail.receive(.meetingChanged(try EngineJSON.decode(MeetingsAPI.MeetingChanged.self, #"{"meeting":"a","parts":["transcript"]}"#)))
+            let older = await waitUntil(5) { detail.summary.read.value?.state == .older }
+            XCTAssertTrue(older)
+        }
+    }
+
+    /// The transcript scrolls to a cited line that is far down and marks it, and a later one brings it back up.
+    func testACitedLineScrollsTheTranscriptToIt() async throws {
+        let fake = try service(preview: SummaryJSON.preview())
+        let entries = (0..<150).map { index in
+            ["id": "row-\(index)", "startSec": index * 8, "speaker": index / 3 % 2 == 0 ? "Alice" : "Bob",
+             "text": "Line \(index) of the invented meeting.", "sourceIndex": index] as [String: Any]
+        }
+        fake.answers[MeetingsAPI.Transcript.name] = ["result": ["meeting": "a", "entries": entries]]
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            detail.loadTranscript()
+            let loaded = await waitUntil(5) { detail.transcript.value != nil }
+            XCTAssertTrue(loaded)
+            let host = NSHostingView(rootView: TranscriptTab(detail: detail).frame(width: 560, height: 420)
+                .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark).meetingsLook())
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.contentView = host
+            panel.orderInForSnapshot()
+            defer { panel.orderOut(nil); panel.close() }
+            @MainActor func offset(_ view: NSView) -> CGFloat? {
+                if let scroll = view as? NSScrollView, scroll.documentView.map({ $0.frame.height > 1000 }) == true { return scroll.documentVisibleRect.minY }
+                return view.subviews.lazy.compactMap { offset($0) }.first
+            }
+            let laidOut = await waitUntil(5) { offset(host) != nil }
+            XCTAssertTrue(laidOut)
+            detail.showTranscript(line: 120)
+            let down = await waitUntil(5) { (offset(host) ?? 0) > 1000 }
+            XCTAssertTrue(down, "at \(offset(host) ?? -1)")
+            XCTAssertNil(detail.transcriptReveal, "the request is taken once")
+            if let folder = ProcessInfo.processInfo.environment["MEETINGS_UI_SNAPSHOTS"] {
+                try await Task.sleep(for: .milliseconds(450))
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("transcript-cited-line-dark.png"))
+            }
+            detail.showTranscript(line: 0)
+            let up = await waitUntil(5) { (offset(host) ?? 1000) < 200 }
+            XCTAssertTrue(up, "at \(offset(host) ?? -1)")
+        }
+    }
+
+    func testAnOlderServiceShowsNoSummary() async throws {
+        let fake = try service(preview: SummaryJSON.preview())
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        hello["methods"] = try XCTUnwrap(hello["methods"] as? [String]).filter { !Self.methods.contains($0) }
+        fake.helloAnswer = ["result": hello]
+        try await fake.withVoiceWindow { window in
+            let detail = MeetingDetailModel(id: "a", window: window)
+            detail.summary.load()
+            let settled = await waitUntil(5) { !detail.summary.isSupported }
+            XCTAssertTrue(settled)
+            XCTAssertNil(detail.summary.read.failure)
+            XCTAssertEqual(fake.count(MeetingsAPI.Summary.name), 0)
+        }
     }
 }
 
@@ -560,6 +851,67 @@ final class MeetingsEnginePictures: XCTestCase {
                 window.ignoresMouseEvents = true
                 let frame = try XCTUnwrap(window.contentView?.superview)
                 try write(window, frame, to: folder.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    /// Each state of the Summary pane: beside the meeting (320 pt), and alone in the narrowest column (438 pt).
+    func testTheSummaryPane() throws {
+        _ = try folder()
+        let asking = try EngineJSON.decode(SummaryPreview.self, SummaryJSON.preview())
+        let replacing = try EngineJSON.decode(SummaryPreview.self, SummaryJSON.replacing)
+        let refused = try EngineJSON.decode(SummaryPreview.self, SummaryJSON.refusedPreview)
+        typealias Stage = MeetingSummaryModel.Stage
+        let states: [(name: String, read: String, stage: Stage, open: Set<String>, height: CGFloat)] = [
+            ("none", SummaryJSON.none, .idle, [], 260),
+            ("asking", SummaryJSON.none, .asking(asking), [], 420),
+            ("asking-again", SummaryJSON.current, .asking(replacing), [], 640),
+            ("making", SummaryJSON.none, .making(asking), [], 280),
+            ("making-again", SummaryJSON.older, .making(replacing), [], 640),
+            ("current", SummaryJSON.current, .idle, ["decisions.0", "asks.1"], 780),
+            ("current-folded", SummaryJSON.current, .idle, [], 560),
+            ("older", SummaryJSON.older, .idle, [], 580),
+            ("unknown", SummaryJSON.unknown, .idle, [], 580),
+            ("refused", SummaryJSON.none, .failed(.init(try XCTUnwrap(refused.refusal))), [], 340),
+            ("failed", SummaryJSON.none, .failed(.init(text: "The model did not answer in three minutes.")), [], 320),
+        ]
+        for state in states {
+            for width in [CGFloat(320), 438] {
+                let detail = MeetingDetailModel(id: "a", window: nil)
+                detail.summary.show(try EngineJSON.decode(SummaryRead.self, state.read))
+                detail.summary.stage = state.stage
+                detail.summary.toggled = state.open
+                try picture("summary-\(state.name)-\(Int(width))", width: width, height: state.height) {
+                    MeetingSummaryPane(detail: detail, showLine: { _ in }, close: {})
+                }
+            }
+        }
+    }
+
+    /// The whole window with the summary beside a transcript, at a normal width and at the smallest one.
+    func testTheWindowWithASummary() throws {
+        let folder = try folder()
+        let overview = try JSONDecoder().decode(MeetingsOverview.self, from: MeetingsUXTests.overviewJSON())
+        for (name, size, open) in [("wide", NSSize(width: 1440, height: 800), true), ("small", NSSize(width: 900, height: 600), true),
+                                   ("small-closed", NSSize(width: 900, height: 600), false)] {
+            for scheme in [ColorScheme.light, .dark] {
+                let suite = "summary-pictures-\(UUID().uuidString)"
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let model = MeetingsWindowModel(defaults: defaults, loadDetail: { _ in })
+                model.place = .all
+                model.receive(overview)
+                model.select("a", tab: .items)
+                let detail = try XCTUnwrap(model.detail)
+                detail.summary.show(try EngineJSON.decode(SummaryRead.self, SummaryJSON.current))
+                detail.summary.toggled = ["asks.1"]
+                detail.summary.open = open
+                let window = MeetingsWindow.makeWindow(model: model, size: size)
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.alphaValue = 0
+                window.ignoresMouseEvents = true
+                let frame = try XCTUnwrap(window.contentView?.superview)
+                try write(window, frame, to: folder.appendingPathComponent("window-summary-\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
         }
     }

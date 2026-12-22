@@ -179,6 +179,9 @@ final class MeetingsWindowModel {
     @ObservationIgnored private(set) lazy var voiceLibrary = VoiceLibraryModel(window: self)
     /// The engine's jobs of every meeting: the strip, the toolbar's list, the library's marks and the gates read it.
     @ObservationIgnored private(set) lazy var jobs = EngineJobsModel(window: self)
+    /// The summaries a model writes now, by meeting. One goes on while another meeting is open, and the meeting takes it
+    /// back when it opens again, so nobody starts a second call beside it.
+    @ObservationIgnored var summariesInTheMaking: [String: MeetingSummaryModel] = [:]
     /// The window's one notice stack (R31): every meeting's notices, so a notice of a meeting that is not open stays on
     /// screen and names it (G34).
     @ObservationIgnored let notices: NoticeStackModel
@@ -493,6 +496,12 @@ final class MeetingsWindowModel {
         } else if let tab {
             detail?.show(tab)
         }
+    }
+
+    /// Opens a meeting with its summary beside it.
+    func showSummary(of meeting: String) {
+        select(meeting)
+        detail?.showSummary()
     }
 
     /// The Needs you row that is selected: its tag names the group ("q:<id>" questions, "s:<id>" suggestions).

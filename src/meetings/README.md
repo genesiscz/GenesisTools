@@ -346,7 +346,12 @@ no answer, the old one stays.
 
 `tools meetings jobs set engine.afterFinish summary` (`--project <name>` for one project) makes a summary by itself after
 `finish` in automatic mode, and only when the saved one is not current. It is off by default. The file is `summary.json` in
-the meeting's folder. The design is in [ADR 0112](../../docs/adr/0112-meetings-summary-cites-its-lines.md).
+the meeting's folder.
+
+In the Meetings window the button **Summary** in the meeting's header opens it beside the transcript or the rows. Each
+point has a line with the times it rests on: a click opens the cited lines, a click on a time plays it, and a click on
+the text goes to that line of the transcript. **Make a summary…** shows what is sent, the account, the model and the
+highest price, and sends it only after **Send**. The copy button puts the summary on the clipboard as Markdown. The design is in [ADR 0112](../../docs/adr/0112-meetings-summary-cites-its-lines.md).
 
 ### Comparing local implementations
 

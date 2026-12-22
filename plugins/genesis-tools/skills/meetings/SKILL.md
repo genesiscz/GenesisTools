@@ -29,7 +29,8 @@ hold all the words, without case or accents, with names and terms corrected. Nar
 ## The summary of a meeting
 
 `tools meetings summary <meeting> --json` (REPL: `meetings.summary({ meeting })`) reads the saved summary: `decisions`,
-`asks` with an `owner`, and `questions`, each with the transcript lines it cites. It asks no model.
+`asks` with an `owner`, and `questions`, each with the transcript lines it cites. It asks no model. The user sees the same summary in the Meetings window:
+**Summary** in the meeting's header.
 
 - 🛑 `--make` sends the whole transcript to a language model. Run it only when the user asked for a summary of that
   meeting. Read the preview first (`--make` without `--yes`, or `meetings.summaryPreview({ meeting })`), then

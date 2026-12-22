@@ -31,6 +31,7 @@ struct TranscriptTab: View {
                 // The filter field is the pane's header line, beside "Follows playback": as a line of its own it
                 // left that one switch alone on a second line.
                 TranscriptBlocksPane(detail: detail, entries: Self.shown(transcript, applyAbove: threshold.percent ?? 70), filter: filter,
+                                     clearFilter: { filter = "" },
                                      headerField: AnyView(FilterField(text: $filter, prompt: "Filter the transcript", focused: $filterFocused)))
             }
         }

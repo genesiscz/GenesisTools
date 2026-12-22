@@ -700,6 +700,21 @@ final class MeetingsServiceTests: XCTestCase {
             case MeetingsAPI.ModelsCall.name:
                 try roundTrip(MeetingsAPI.ModelsCall.Params.self, params, label)
                 if let result { _ = try MeetingsService.decode(MeetingsAPI.ModelsCall.Result.self, result) }
+            case MeetingsAPI.Summary.name:
+                try roundTrip(MeetingsAPI.Summary.Params.self, params, label)
+                if let result {
+                    let read = try MeetingsService.decode(MeetingsAPI.Summary.Result.self, result)
+                    XCTAssertEqual(read.summary == nil, read.state == .none, label)
+                    if let summary = read.summary { XCTAssertEqual(summary.asks.first?.owner?.who, .guess("Dana Example", percent: nil), label) }
+                }
+            case MeetingsAPI.SummaryPreviewed.name:
+                try roundTrip(MeetingsAPI.SummaryPreviewed.Params.self, params, label)
+                if let result {
+                    XCTAssertEqual(try MeetingsService.decode(MeetingsAPI.SummaryPreviewed.Result.self, result).refusal?.code, "no-account", label)
+                }
+            case MeetingsAPI.SummaryMake.name:
+                try roundTrip(MeetingsAPI.SummaryMake.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.SummaryMake.Result.self, result) }
             case MeetingsAPI.jobChanged:
                 let notification = try XCTUnwrap((example["notification"] as? [String: Any])?["params"])
                 XCTAssertFalse(try MeetingsService.decode(EngineJob.self, notification).sentence.isEmpty, label)

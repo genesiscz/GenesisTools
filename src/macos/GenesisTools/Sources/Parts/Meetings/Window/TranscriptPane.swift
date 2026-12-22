@@ -40,6 +40,8 @@ struct TranscriptBlocksPane: View {
     @Bindable var detail: MeetingDetailModel
     let entries: [TranscriptLine]
     var filter = ""
+    /// Empties the filter, for a cited line it hides.
+    var clearFilter: () -> Void = {}
     /// The pane's own title ("Transcript"); the tab has its filter field there instead.
     var showsHeader = false
     /// The tab's filter field, which takes the header's free room.
@@ -53,6 +55,9 @@ struct TranscriptBlocksPane: View {
     @State private var raisedFlash = RaisedLineFlash()
     @State private var raisedLineIDs: Set<String> = []
     @State private var flashTask: Task<Void, Never>?
+    /// The line a point of the summary led to: the list scrolls to it, and it stays marked as long as a raised line.
+    @State private var revealed: TranscriptRevealTarget?
+    @State private var revealTask: Task<Void, Never>?
     @AppStorage(MeetingsPreferences.Transcript.avatars.key) private var avatars = MeetingsPreferences.Transcript.avatars.defaultValue
     @AppStorage(MeetingsPreferences.Transcript.blockBreakSec.key) private var blockBreakSec =
         MeetingsPreferences.Transcript.blockBreakSec.defaultValue
@@ -170,8 +175,8 @@ struct TranscriptBlocksPane: View {
                     EmptyState(symbol: "magnifyingglass", text: "No line holds “\(filter)”")
                 } else {
                     FollowingBlocks(blocks: projection.blocks, names: projection.names, player: detail.window?.player, meeting: detail.id,
-                                    follows: isFollowing, jump: jump, selection: selection.union(raisedLineIDs), popoverLine: popoverLine,
-                                    dimsPast: dimPast, showsAvatar: avatars,
+                                    follows: isFollowing, jump: jump, selection: marked, popoverLine: popoverLine,
+                                    dimsPast: dimPast, showsAvatar: avatars, reveal: revealed,
                                     play: { detail.play(at: $0, from: .transcript) },
                                     select: select, selectWords: selectWords,
                                     scrolledAway: { if isFollowing { following = false } },
@@ -187,6 +192,7 @@ struct TranscriptBlocksPane: View {
             let span = HubPerf.begin("meetings.transcript.projection", "\(input.entries.count) lines")
             projection = TranscriptPaneProjection.make(input, filter: filter)
             span.end()
+            reveal()
         }
         // Typing in the filter only filters the blocks already built (eve t80): no remap, marks or names per key.
         .onChange(of: filter) { _, query in projection?.refilter(query) }
@@ -210,11 +216,36 @@ struct TranscriptBlocksPane: View {
             }
         }
         .onChange(of: flashRaised) { _, enabled in if !enabled { flashTask?.cancel(); raisedLineIDs = [] } }
-        .onDisappear { flashTask?.cancel(); raisedLineIDs = [] }
+        .onChange(of: detail.transcriptReveal) { _, _ in reveal() }
+        .onDisappear { flashTask?.cancel(); raisedLineIDs = []; revealTask?.cancel(); revealed = nil }
         .task { await threshold.load() }
     }
 
     // MARK: Blocks
+
+    private var marked: Set<String> {
+        let lines = selection.union(raisedLineIDs)
+        return revealed.map { lines.union([$0.lineID]) } ?? lines
+    }
+
+    /// Takes the line another pane asks for: scrolls to it and marks it. Following stops, or the heard line would take
+    /// the list away again; when the line itself plays, following goes on from it.
+    private func reveal() {
+        guard let request = detail.transcriptReveal, let built = projection?.built else { return }
+        detail.transcriptReveal = nil
+        guard let target = TranscriptRevealTarget.of(request, blocks: built, entries: entries) else {
+            detail.notices.push(StackedNotice(text: "The transcript no longer has this line"))
+            return
+        }
+        following = request.following ? nil : detail.window?.player.top?.meeting == detail.id ? false : following
+        if !filter.isEmpty { clearFilter() }
+        revealed = target
+        revealTask?.cancel()
+        revealTask = Task {
+            try? await Task.sleep(for: .seconds(raisedFlashSec))
+            if !Task.isCancelled { revealed = nil }
+        }
+    }
 
     /// What the projection is made from; a change of any part makes it again. The arrays compare by their storage first.
     /// The filter is not part of it: a new query filters the built blocks again (`refilter`).
@@ -691,6 +722,23 @@ struct RaisedLineFlash {
     }
 }
 
+/// Where the list scrolls for a cited line: its block, which the lazy list places by its id, then the line in it.
+struct TranscriptRevealTarget: Equatable {
+    let blockID: String
+    let lineID: String
+    /// The request it came from, so a second click on the same line scrolls again.
+    let request: TranscriptReveal
+
+    static func of(_ request: TranscriptReveal, blocks: [TranscriptBlock], entries: [TranscriptLine]) -> Self? {
+        for block in blocks {
+            for line in block.lines where entries.indices.contains(line.index) && (entries[line.index].sourceIndex ?? line.index) == request.line {
+                return Self(blockID: block.id, lineID: line.id, request: request)
+            }
+        }
+        return nil
+    }
+}
+
 /// The only reader of the player's position in the transcript. Each tick derives two values that change every few
 /// seconds (the heard line, and the end of the last block passed) and hands the list those, never the position: the
 /// list is `Equatable` on what it shows, so a tick that changes neither renders nothing below this view. Handing it
@@ -709,6 +757,7 @@ private struct FollowingBlocks: View {
     let popoverLine: String?
     let dimsPast: Bool
     let showsAvatar: Bool
+    var reveal: TranscriptRevealTarget? = nil
     let play: (Double) -> Void
     let select: (TranscriptBlockLine, TranscriptLineClick) -> Void
     let selectWords: (TranscriptBlockLine, NSRange) -> Void
@@ -721,7 +770,7 @@ private struct FollowingBlocks: View {
         FollowingList(blocks: blocks, names: names, heard: TranscriptBlock.heard(in: blocks, at: position, wordHighlights: wordHighlights),
                       passedEnd: dimsPast ? TranscriptBlock.passedEnd(in: blocks, at: position) : nil,
                       follows: follows, jump: jump, selection: selection, popoverLine: popoverLine, dimsPast: dimsPast,
-                      showsAvatar: showsAvatar, play: play, select: select, selectWords: selectWords, scrolledAway: scrolledAway, popover: popover,
+                      showsAvatar: showsAvatar, reveal: reveal, play: play, select: select, selectWords: selectWords, scrolledAway: scrolledAway, popover: popover,
                       closePopover: closePopover)
             .equatable()
     }
@@ -758,6 +807,7 @@ private struct FollowingList: View, Equatable {
     let popoverLine: String?
     let dimsPast: Bool
     let showsAvatar: Bool
+    var reveal: TranscriptRevealTarget? = nil
     let play: (Double) -> Void
     let select: (TranscriptBlockLine, TranscriptLineClick) -> Void
     let selectWords: (TranscriptBlockLine, NSRange) -> Void
@@ -770,7 +820,7 @@ private struct FollowingList: View, Equatable {
     static func == (lhs: FollowingList, rhs: FollowingList) -> Bool {
         lhs.heard == rhs.heard && lhs.passedEnd == rhs.passedEnd && lhs.follows == rhs.follows && lhs.jump == rhs.jump
             && lhs.selection == rhs.selection && lhs.popoverLine == rhs.popoverLine && lhs.dimsPast == rhs.dimsPast
-            && lhs.showsAvatar == rhs.showsAvatar && lhs.names == rhs.names && lhs.blocks == rhs.blocks
+            && lhs.showsAvatar == rhs.showsAvatar && lhs.reveal == rhs.reveal && lhs.names == rhs.names && lhs.blocks == rhs.blocks
     }
 
     var body: some View {
@@ -793,11 +843,16 @@ private struct FollowingList: View, Equatable {
             // A pane that opens while a Moment plays starts at the heard line: it scrolled only when the heard block
             // changed, so beside a clip that stays in one block it showed the meeting's first lines to the end.
             .onAppear {
-                guard follows, let heard else { return }
+                // A cited line that opened this tab goes first.
+                guard let (block, line) = reveal.map({ ($0.blockID, $0.lineID) })
+                    ?? (follows ? heard.map { ($0.blockID, $0.lineID) } : nil) else { return }
                 DispatchQueue.main.async {
-                    proxy.scrollTo(heard.blockID, anchor: .center)
-                    DispatchQueue.main.async { proxy.scrollTo(heard.lineID, anchor: .center) }
+                    proxy.scrollTo(block, anchor: .center)
+                    DispatchQueue.main.async { proxy.scrollTo(line, anchor: .center) }
                 }
+            }
+            .onChange(of: reveal) { _, target in
+                if let target { scroll(proxy, to: target.blockID, anchor: .center, thenLine: target.lineID, lineAnchor: .center) }
             }
             // "Jump to now" centres the heard line: a long block centred on its middle could leave that line outside.
             .onChange(of: jump) { _, _ in

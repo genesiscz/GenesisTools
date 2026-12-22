@@ -359,7 +359,7 @@ extension MeetingsPreferences {
             title: "Flash lines raised by an answer", detail: "Briefly highlight the source lines whose confidence an answer raised, once per answer.")
         static let raisedFlashSec = MeetingsWindowSetting(
             key: "meetings.transcript.raisedFlashSec", defaultValue: 1.2, choices: [0.5, 1.2, 2],
-            title: "Raised-line flash length", detail: "Seconds the raised source lines stay highlighted.")
+            title: "Raised-line flash length", detail: "Seconds a line stays highlighted when an answer raised it or a point of the summary led to it.")
         static let dimPast = MeetingsWindowSetting(
             key: "meetings.transcript.dimPast", defaultValue: true, choices: [true, false],
             title: "Dim what was heard", detail: "Blocks the playback has passed turn fainter.")
@@ -463,6 +463,11 @@ extension MeetingsPreferences {
             key: "meetings.engine.showResult", defaultValue: true, choices: [true, false],
             title: "Show how an engine run ended",
             detail: "The new guesses and questions stand under the meeting until you close them. Off: only a run that works, waits or failed shows.")
+
+        static let summaryLines = MeetingsWindowSetting(
+            key: "meetings.summary.showLines", defaultValue: false, choices: [true, false],
+            title: "Show the cited lines of a summary",
+            detail: "Every point of a summary shows its transcript lines at once. Off: one line says when they were said, and a click opens them.")
 
         static let frameBoxes = MeetingsWindowSetting(
             key: "meetings.screen.viewer.boxes", defaultValue: true, choices: [true, false],
