@@ -511,10 +511,17 @@ struct ScreenTimeline: Decodable, Equatable {
 // MARK: - Project proposals (`tools meetings assign proposals <id> --json`)
 
 struct AssignProposals: Decodable, Equatable {
-    struct Project: Decodable, Equatable, Hashable { let project: String; let score: Double }
+    struct Project: Decodable, Equatable, Hashable {
+        let project: String
+        let score: Double
+        /// Why it is proposed, one sentence each, the strongest first. An older tool does not send it.
+        var because: [String]?
+    }
     struct Label: Decodable, Equatable, Hashable { let project: String; let label: String }
     struct Body: Decodable, Equatable {
         let projects: [Project]
+        /// The project the reasons point to clearly. It is a guess: only a pick sets the project.
+        var likely: String?
         let labels: [Label]
     }
 

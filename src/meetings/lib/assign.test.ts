@@ -43,6 +43,7 @@ const ME = { name: "Owner Example", email: "owner@example.com", self: true };
 import { duplicateMeeting } from "./duplicate";
 import { meetingPairingSource, projectMeetingPeople } from "./project-people";
 import { frequentTitleWords } from "./project-suggestions";
+import { proposalsJsonView } from "./window-reads";
 
 function entry(
     fields: Partial<CalendarEntry> & Pick<CalendarEntry, "entryId" | "title" | "start" | "end">
@@ -322,9 +323,11 @@ describe("calendar candidates with the meeting's people", () => {
         const view = await viewProposals(store, meeting, deps);
 
         expect(view.proposals.calendars.map((c) => [c.entry.entryId, c.sharedPeople])).toEqual([["sync", 0]]);
-        expect(view.proposals.projects.find((p) => p.project === "offers")?.reasons.map(reasonText)).toEqual([
-            '1 of 1 people of "Offers 2.0 sync" paired: Bob Smith',
-        ]);
+        const because = ['1 of 1 people of "Offers 2.0 sync" paired: Bob Smith'];
+        expect(view.proposals.projects.find((p) => p.project === "offers")?.reasons.map(reasonText)).toEqual(because);
+        // The window reads the same sentences from the JSON.
+        const json = proposalsJsonView(meeting, { view, skipped: undefined });
+        expect(json.proposals.projects.find((p) => p.project === "offers")).toMatchObject({ because });
         expect(view.proposals.labels).toEqual([
             { project: "offers", label: "Offers 2.0", reason: '"Offers 2.0" is in the title' },
         ]);

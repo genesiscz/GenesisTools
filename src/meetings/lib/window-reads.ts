@@ -7,6 +7,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
+import { reasonText } from "@genesiscz/utils/meetings/proposals";
 import {
     MEETING_FILE,
     type MeetingRecord,
@@ -432,7 +433,15 @@ export async function proposalsRead(options: {
     return { view, skipped };
 }
 
-/** The JSON of `meetings assign proposals <id> --json`: the view without its record. */
+/** The JSON of `meetings assign proposals <id> --json`: the view without its record. `because` words the reasons. */
 export function proposalsJsonView(record: MeetingRecord, read: { view: AssignView; skipped: string | undefined }) {
-    return { meeting: record.id, skipped: read.skipped, ...read.view, record: undefined };
+    const { proposals } = read.view;
+    const projects = proposals.projects.map((one) => ({ ...one, because: one.reasons.map(reasonText) }));
+    return {
+        meeting: record.id,
+        skipped: read.skipped,
+        ...read.view,
+        proposals: { ...proposals, projects },
+        record: undefined,
+    };
 }
