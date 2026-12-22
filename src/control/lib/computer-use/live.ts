@@ -547,7 +547,7 @@ export class LiveSession {
     /** Runs a goal that is one plain command. Returns nothing when a model has to read it. */
     private async instant(plan: Drive, signal: AbortSignal | undefined, { cleared, onProgress }: DriveHooks) {
         const proof = plan.until || plan.check || finishText(plan);
-        if (!plan.instant || proof || plan.max_actions === 0) {
+        if (!plan.instant || proof || plan.guide || plan.max_actions === 0) {
             return undefined;
         }
         const step = readInstant(plan.goal, { apps: [this.options.app, ...plan.apps], last: this.last });

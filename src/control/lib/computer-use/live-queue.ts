@@ -6,7 +6,8 @@ import { type CheckResult, runCheck } from "./live-check";
 import type { DriveHooks, QueuePlan } from "./live-contract";
 import { frameFor } from "./live-drive";
 import { finishText, statusText } from "./live-grounding";
-import { Halt, Hands, type HandsDriver, type StepReceipt } from "./live-hands";
+import { Guide } from "./live-guide";
+import { Halt, Hands, type HandsDriver, type StepReceipt, tellStep } from "./live-hands";
 import { pagePrompt } from "./live-page";
 import type { LivePlanner, PlanReceipt } from "./live-planner";
 import { hidePicture } from "./live-privacy";
@@ -76,10 +77,17 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     const steps: StepTrace[] = [];
     const rounds: RoundTrace[] = [];
     const failed = new Set<string>();
+    const guide = plan.guide === undefined ? undefined : await Guide.in(plan.guide);
     const hands = new Hands(brief, {
         ...driver,
         satisfied: (state) => (finish ? statusText(state).includes(finish) : driver.satisfied(state)),
         attend: obey,
+        ...(guide
+            ? {
+                  onTarget: (control, { state }) =>
+                      guide.mark(control, state, () => frameFor(state, driver.place().computer)),
+              }
+            : {}),
     });
     const done = () => steps.filter((step) => step.held === undefined).map((step) => step.line);
     const life = new AbortController();
@@ -144,6 +152,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 const trace: StepTrace = { line, round, startMs: clock(), endMs: 0, effect: "none" };
                 steps.push(trace);
                 driver.onProgress?.({ kind: "step", step: line });
+                guide?.begin(tellStep(step));
                 try {
                     await hands.run(step, trace);
                 } catch (error) {
@@ -154,6 +163,9 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 } finally {
                     trace.endMs = clock();
                     prof.record("step", trace.endMs - trace.startMs);
+                    if (trace.held === undefined) {
+                        await guide?.keep();
+                    }
                 }
 
                 return undefined;
@@ -221,6 +233,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         driver.onProgress?.({ kind: "wait", for: "model" });
         hands.show(whole);
         const index = rounds.length;
+        const ran = steps.length;
         const trace: RoundTrace = {
             startMs: clock(),
             picture,
@@ -280,6 +293,10 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                     return {};
                 }
                 waiting.shift();
+                if (line.step?.op === "look" && picture && steps.length === ran) {
+                    // The model has the picture of this window already, and nothing moved since.
+                    continue;
+                }
                 const ending = await perform(line, index);
                 queued();
                 if (ending) {
@@ -361,6 +378,15 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         completed: done().length,
         changes: hands.changes,
         ...(hands.shown.length ? { shown: hands.shown } : {}),
+        ...(guide && ending.status !== "stopped"
+            ? {
+                  guide: await guide.save({
+                      title: plan.goal,
+                      app: hands.page.state.appName ?? hands.page.state.app,
+                      answer: ending.answer,
+                  }),
+              }
+            : {}),
         check,
         steps,
         rounds,

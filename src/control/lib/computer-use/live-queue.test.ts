@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { z } from "zod";
+import { solidPng } from "../__fixtures__/fake-ax";
 import { LiveBridge } from "./live-bridge";
 import type { ConfirmAnswer, ConfirmRequest } from "./live-confirm";
 import type { driveSchema } from "./live-contract";
@@ -54,9 +56,12 @@ interface World {
     menus?: string[];
     /** A second application, named Notes. */
     notes?: Row[];
+    /** The file of every screenshot. */
+    screenshot?: string;
     status?: StatusAdapter;
 }
 
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const button = (label: string): Row => ({ role: "AXButton", label });
 const field = (label: string, value = ""): Row => ({ role: "AXTextField", label, value });
 const said = (label: string): Row => ({ role: "AXStaticText", label });
@@ -97,7 +102,10 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
             snapshot: `s${++version}`,
             window: { id, title: window.title, x: 0, y: 0, width: 400, height: 1000 },
             windows: listed(),
-            screenshot: { path: "/fixture.png", width: 400, height: 1000 },
+            screenshot: { path: options.screenshot ?? "/fixture.png", width: 400, height: 1000 },
+            ...(options.screenshot
+                ? { perception: { capture: { id: `p${version}`, pngHash: sha256(readFileSync(options.screenshot)) } } }
+                : {}),
             elements: [
                 { index: 0, depth: 0, role: "AXWindow", actions: ["AXRaise"], x: 0, y: 0, width: 400, height: 1000 },
                 ...observed.map((row, i) => ({
@@ -1109,4 +1117,74 @@ test("a window that never stands still is worked by its names, without a picture
     expect(await w.run()).toMatchObject({ ok: true, completed: 1 });
     expect(w.pictures).toEqual([false]);
     expect(w.prompts[0]).toContain("there is no picture");
+});
+
+/** A white picture of the pretend window. */
+async function withPicture(use: (screenshot: string, root: string) => Promise<void>) {
+    const root = mkdtempSync(join(tmpdir(), "live-queue-"));
+    try {
+        const screenshot = join(root, "window.png");
+        writeFileSync(screenshot, await solidPng({ width: 400, height: 1000, color: [255, 255, 255] }));
+        await use(screenshot, root);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+}
+
+test("look costs no second reply while the model has the picture of this window, and one after a step", async () => {
+    await withPicture(async (screenshot) => {
+        const w = world({
+            rows: ["Save", "Print"],
+            script: ['look\nclick "Save"\nlook', 'click "Print"\ndone'],
+            screenshot,
+            drive: { picture: "always" },
+        });
+        expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { requests: 2 } });
+        expect(w.pictures).toEqual([true, true]);
+    });
+});
+
+test("a guide has one line for each step that ran, and a marked picture for each control", async () => {
+    await withPicture(async (screenshot, root) => {
+        const guide = join(root, "guide");
+        const script = ['click "Nope"', 'type "Q4" in "Name"\nclick "Save"\nexpect "Saved"\ndone'];
+        const w = world({
+            rows: [field("Name"), "Save"],
+            goal: "Save *it* as Q4",
+            script,
+            screenshot,
+            drive: { guide },
+            press: (_, app) => void app.rows.push(said("Saved")),
+        });
+        const result = await w.run();
+        expect(result).toMatchObject({ ok: true, guide: { file: join(guide, "guide.md"), steps: 3, pictures: 2 } });
+        const text = readFileSync(join(guide, "guide.md"), "utf8");
+        expect(text).toStartWith("# Save \\*it\\* as Q4\n");
+        expect(text.match(/^\d+\. .*/gm)).toEqual([
+            '1. Type \\"Q4\\" in \\"Name\\"',
+            '2. Click \\"Save\\"',
+            '3. Check that \\"Saved\\" is there',
+        ]);
+        expect(readdirSync(guide).sort()).toEqual(["guide.md", "step-1.png", "step-2.png"]);
+        const { loadImage, createCanvas } = await import("@napi-rs/canvas");
+        const canvas = createCanvas(400, 1000);
+        const context = canvas.getContext("2d");
+        context.drawImage(await loadImage(join(guide, "step-2.png")), 0, 0);
+        // "Save" is the second row: x 10 to 110, y 30 to 46.
+        const [, green] = context.getImageData(60, 24, 1, 1).data;
+        expect(green).toBeLessThan(200);
+        expect(context.getImageData(300, 500, 1, 1).data[1]).toBe(255);
+
+        const again = world({ rows: ["Save"], script: ['click "Save"\ndone'], screenshot, drive: { guide } });
+        expect(again.run()).rejects.toThrow("not empty");
+        expect(again.app.sent).toEqual([]);
+    });
+});
+
+test("a list without done asks again, and says that its steps are over although the window looks the same", async () => {
+    const w = world({ rows: ["Beep"], goal: "Press Beep once", script: ['click "Beep"', "done"] });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1, metrics: { requests: 2, actions: 1 } });
+    expect(w.prompts[1]).toContain(
+        'STEPS THAT RAN:\nclick "Beep"\nEach of these steps ran, also when the window looks the same.'
+    );
 });
