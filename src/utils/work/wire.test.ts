@@ -6,7 +6,7 @@ import { originFor, type Pairing } from "./connectors/types";
 import { workFormatters } from "./formatters";
 import { callWork, type WorkSession } from "./handlers";
 import { mirrorSessionTodos } from "./legacy/session-todos";
-import type { Actor } from "./model/item";
+import { type Actor, asItemId } from "./model/item";
 import type { ShowResult } from "./read";
 import { resolveWorkRules } from "./rules/resolve";
 import { type WorkContext, type WriteData, write } from "./service";
@@ -646,7 +646,33 @@ describe("sessions names the sessions of the store and of the machine (work UX r
 });
 
 test("a connector's key cannot write terminal controls into the pairing line", () => {
-    const pairing = { item: "w_a", connector: "tracker", remoteKey: "1\u001b[2J\n2" };
-    const data = { pairing, push: { pushed: 0, held: 0, failed: 0 } } as never;
-    expect(workFormatters().pair.text(data, { tty: false, width: 120 })[0]).toBe("w_a  tracker  1\\u001b[2J\\u000a2");
+    const pairing: Pairing = {
+        item: asItemId("w_a"),
+        connector: "tracker",
+        remoteKey: "1\u001b[2J\n2",
+        born: "remote",
+        origin: originFor("remote"),
+        state: "in-sync",
+        updatedTs: "2026-12-22T08:00:00.000Z",
+    };
+    const push = { pushed: 0, held: 0, failed: 0, drift: 0, cursor: 0 };
+    const [line] = workFormatters().pair.text({ pairing, push }, { tty: false, width: 120 });
+    expect(line).toBe("w_a  tracker  1\\u001b[2J\\u000a2");
+});
+
+test("a list row cannot write terminal controls through its pairing", () => {
+    const lines = workFormatters().list.text(
+        [
+            {
+                ref: "w_a",
+                state: "ready",
+                type: "task",
+                title: "Ship it",
+                project: "log",
+                pairings: [{ connector: "tr\u001b]0;x", remoteKey: "1\u001b[2J", state: "held", note: "no\u001b[31m" }],
+            },
+        ],
+        { tty: false, width: 120 }
+    );
+    expect(lines[1]).toBe("    tr\\u001b]0;x 1\\u001b[2J  held: no\\u001b[31m");
 });

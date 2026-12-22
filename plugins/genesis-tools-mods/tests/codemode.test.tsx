@@ -227,7 +227,9 @@ test("a script's calls join the script the loop sent last, with counts, probes, 
     expect(kinds).toContain("fold:null");
     // The repeat mark names the tool only: a command can carry a credential.
     expect(kinds).toContain("repeat:null");
-    expect(kinds.join()).not.toContain("date +%H:%M");
+    const repeats = lines.filter((line) => (line.dims as Record<string, unknown> | undefined)?.kind === "repeat");
+    expect(repeats.length).toBeGreaterThan(0);
+    expect(JSON.stringify(repeats)).not.toContain("date +%H:%M");
     expect(kinds).toContain("hint:probes");
     expect(spinnerScriptLabel("repl_5")).toBe('script "Read env" · 7 calls, 3 failed');
 
