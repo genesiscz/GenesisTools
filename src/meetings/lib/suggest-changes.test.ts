@@ -486,7 +486,7 @@ test("trial selections are ephemeral, sealed to the source and reject missing ac
     const before = store.read(record.id);
     const comparison = substitute(modes.automatic, { operation: "diarize", adapter: "captured" });
     expect(comparison.parts.speech).toBe("captured");
-    expect(modes.automatic.parts.speech).toBe("recording");
+    expect(modes.automatic.parts.speech).toBe("global");
     expect(modes.automatic.parts.learn).toBe("verified");
     expect(modes["three-pass"].parts.learn).toBe("verified");
     expect(modes.legacy.parts.learn).toBe("current");
@@ -989,7 +989,8 @@ test("contrasting room voices can restore an optional source guess, never a spea
         createdAt: now,
         createdBy: "new",
         participants: names.map((name) => ({ name, self: name === names[0], from: ["wisprflow"] })),
-        seats: { room: names, remote: [] },
+        // Somebody is remote: with nobody remote the room rule itself keeps the source label as a guess.
+        seats: { room: names, remote: [{ name: "Cedar Example" }] },
     });
     const measuredLines = Array.from(
         { length: 24 },
