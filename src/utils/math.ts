@@ -83,3 +83,22 @@ export function median(values: number[]): number | undefined {
     const middle = Math.floor(sorted.length / 2);
     return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
+
+export interface SampleSummary {
+    n: number;
+    median: number;
+    p90: number;
+    min: number;
+    max: number;
+}
+
+/** Count, median, 90th percentile and range of a sample; undefined for none, so "no data" never reads as 0. */
+export function summarizeSample(values: readonly number[]): SampleSummary | undefined {
+    const middle = percentile(values, 0.5);
+    const p90 = percentile(values, 0.9);
+    if (middle === undefined || p90 === undefined) {
+        return undefined;
+    }
+
+    return { n: values.length, median: middle, p90, min: -maxOf(values.map((v) => -v)), max: maxOf(values) };
+}
