@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Coverage, Step, StepOutput } from "@app/bazar/lib/pipeline/define";
 import {
     emptyCoverage,
@@ -534,6 +534,8 @@ describe("request log", () => {
                 .get();
             expect(row?.status).toBe(200);
             expect(row?.response_bytes).toBe(18);
+            expect(statSync(row?.file ?? "").mode & 0o077).toBe(0);
+            expect(statSync(dirname(row?.file ?? "")).mode & 0o077).toBe(0);
             expect(readRequestFile(row?.file ?? "").response?.body).toBe('{"results":["ž"]}');
         } finally {
             db.close();
