@@ -2,6 +2,10 @@ import type { Price } from "@app/bazar/lib/types";
 
 export type EvidenceField = "title" | "description" | "attributes" | "price";
 
+/**
+ * One spelling rewrite applied while folding. `replace` knows only `$&` and `$1` to `$9` (no named groups), and a
+ * zero-width match is skipped, so a lookaround alone inserts nothing.
+ */
 export interface FoldRule {
     pattern: RegExp;
     replace: string;

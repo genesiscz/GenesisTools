@@ -85,7 +85,7 @@ export function notificationsSince(sql: Sql, input: { profile: string; since: st
 }
 
 /**
- * Rows whose dispatch reached no channel: retried at most three times, only while fresh. Freshness is the time of
+ * Rows whose dispatch reached no channel: at most three attempts in all (the first one included), only while fresh. Freshness is the time of
  * the event the row announces (the planner's rule); a row without an event (a digest summary) uses its reservation
  * time. Digest items are retried through their summary, never one by one.
  */

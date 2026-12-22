@@ -86,7 +86,6 @@ export function matchCzk(c: Pick<NotifyCandidate, "price" | "flags">): number | 
     return c.flags.includes(DEPOSIT_PRICE_FLAG) ? null : exactCzk(c.price);
 }
 
-/** Dedupe key: created/relisted per root listing, restocked per flip run (G8), a price drop per new price. */
 /** Every dedupe key the planner may look up for these events: the keys `notifyHistory` reads beyond the recent rows. */
 export function candidateKeys(input: {
     profile: string;
@@ -98,6 +97,7 @@ export function candidateKeys(input: {
     );
 }
 
+/** Dedupe key: created/relisted per root listing, restocked per flip run (G8), a price drop per new price. */
 export function dedupeKeyFor(input: { profile: string; ruleId: string; candidate: NotifyCandidate }): string {
     const { profile, ruleId, candidate: c } = input;
     const base = `${profile}/${ruleId}/${c.rootKey}`;
