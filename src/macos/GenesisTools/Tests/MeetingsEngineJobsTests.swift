@@ -329,6 +329,11 @@ final class MeetingsEngineJobsTests: XCTestCase {
     func testAServiceWithoutJobsShowsNothingOfThem() async throws {
         let fake = try FakeMeetingsService()
         fake.fixtureMethods = ["voices.list"]
+        // The greeting of the fixture is the service of today: an older one names none of the queue methods.
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        let methods = try XCTUnwrap(hello["methods"] as? [String])
+        hello["methods"] = methods.filter { !$0.hasPrefix("jobs.") }
+        fake.helloAnswer = ["result": hello]
         try await fake.withVoiceWindow { window in
             window.jobs.load()
             let settled = await waitUntil(5) { !window.jobs.isSupported }
