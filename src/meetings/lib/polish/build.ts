@@ -1,7 +1,8 @@
 import { realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { linkGate } from "@genesiscz/utils/browser-router/link-gate";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import {
     checkGenerated,
     type DocumentCheck,
@@ -13,14 +14,17 @@ import { type CheckResult, hashData, stampMarkdown } from "@genesiscz/utils/json
 import { localTimestamp } from "@genesiscz/utils/json2md/value";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, polishedPhrasesOf } from "@genesiscz/utils/meetings/config";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
     type DefinedMeetingsPolished,
     isDefinedMeetingsPolished,
     type MeetingsPolishedConfig,
 } from "@genesiscz/utils/meetings/polished";
-import { type MeetingRecord, MeetingStore, meetingAddress } from "@genesiscz/utils/meetings/record";
+import { MEETING_UNCHANGED, type MeetingRecord, MeetingStore, meetingAddress } from "@genesiscz/utils/meetings/record";
 import { packageImporterDirs, packageResolvesFrom } from "@genesiscz/utils/package-link";
 import { localTime } from "@genesiscz/utils/transcribe/render";
+import { DecisionJournal } from "../decision-journal";
+import { exportsBefore, recordExport, speakersChangedAt } from "../export-age";
 import { playLinksFor } from "../link";
 import { OpenedMeeting } from "../opened-meeting";
 import type { LinkedSource } from "../sources";
@@ -106,7 +110,7 @@ async function loadPart(input: {
     /** The speaker diff's reason for a confirmed line that records none, in the meeting's language. */
     confirmed: string;
     linked?: (record: MeetingRecord) => LinkedSource;
-}): Promise<{ part: LoadedPart; source: unknown }> {
+}): Promise<{ part: LoadedPart; owner: string; source: unknown }> {
     const { config, index } = input;
     const part = config.parts[index]!;
     const address = meetingAddress(input.store, part.record);
@@ -159,16 +163,49 @@ async function loadPart(input: {
             start,
             end: part.end ?? (record.end ? localTime(record.end) : start),
         },
+        owner: address.record.id,
         // The input the stamp hashes: what the records say now, so a changed record reads as changed data.
         source: { record: record.id, items: record.items, speakers: record.speakers, transcript: meeting.transcript },
     };
 }
 
 /**
+ * Says in each meeting's record that the file holds its names, so `show` can tell when one of them changed since. An
+ * unchanged build says it again only when a name was decided since the last one: the file still agrees with it.
+ */
+async function recordBuild(input: {
+    store: MeetingStore;
+    meetings: ReadonlySet<string>;
+    outPath: string;
+    outcome: WriteOutcome;
+    at: string;
+}): Promise<void> {
+    const { store, outcome, at } = input;
+    const path = join(realpathSync(dirname(input.outPath)), basename(input.outPath));
+    const sha256 = await sha256FileAsync(path);
+    const journal = new DecisionJournal({ store });
+    const { merges } = new PeopleBook({ storage: store.storage }).read();
+
+    for (const id of input.meetings) {
+        await store.update(id, { command: "polish build", change: path }, (current) => {
+            const known = current.exports?.find((entry) => entry.path === path);
+            const changedAt = speakersChangedAt({ record: current, journal: journal.read(id), merges });
+
+            if (outcome === "unchanged" && known && !exportsBefore(current, changedAt).includes(known)) {
+                return MEETING_UNCHANGED;
+            }
+
+            recordExport(current, { path, sha256, at, by: "polish" });
+        });
+    }
+}
+
+/**
  * Builds a meeting's polished markdown from its `.polished.ts` and the live records (`tools meetings polish build`):
  * the corrected transcript of each part, the speaker and term diffs, lines per person by confidence band and the open
  * questions with their `Q<n>` numbers, around the authored sections. The markdown is stamped; a later build refuses to
- * overwrite it once someone edited it by hand (`force` overrides). Never writes the module or a record.
+ * overwrite it once someone edited it by hand (`force` overrides). Never writes the module; a record only learns that
+ * the file exists (`exports`), and only from a build that writes.
  */
 export async function buildPolished(options: {
     file: string;
@@ -185,6 +222,8 @@ export async function buildPolished(options: {
     const config = await loadPolishedModule(modulePath);
     const outPath = polishedOutPath(modulePath, config);
     const store = options.store ?? new MeetingStore();
+    // Before the records are read: a name decided while the file is built is newer than the file.
+    const at = new Date().toISOString();
     const language = polishedPhrasesOf(
         options.meetingsConfig ?? (await new MeetingsConfigStore().read()),
         config.language
@@ -257,5 +296,11 @@ export async function buildPolished(options: {
         adoptedKeys: config.adopted?.frontmatterKeys,
     });
     log.debug({ file: modulePath, out: outPath, outcome: written.outcome }, "polish: build");
+
+    if (written.outcome === "written" || written.outcome === "unchanged") {
+        const meetings = new Set(loaded.map((one) => one.owner));
+        await recordBuild({ store, meetings, outPath, outcome: written.outcome, at });
+    }
+
     return { ...base, outcome: written.outcome, check: written.check, carried: written.carried };
 }

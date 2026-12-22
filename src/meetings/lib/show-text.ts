@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
@@ -25,7 +28,7 @@ function sourceLine(block: Record<string, unknown>): string {
 const SOUND_NAMES = { mic: "microphone", system: "computer sound" } as const;
 
 /** What `tools meetings show` prints: the record's facts, context, renames, item counts and recent history. */
-export function showText(record: MeetingRecord, { lostSound = {} }: ShowFacts = {}): string {
+export function showText(record: MeetingRecord, { lostSound = {}, olderExports = [] }: ShowFacts = {}): string {
     const when = record.end ? `${localTime(record.start)}–${localTime(record.end).slice(11)}` : localTime(record.start);
     const facts = [
         `id: ${record.id}`,
@@ -58,6 +61,17 @@ export function showText(record: MeetingRecord, { lostSound = {} }: ShowFacts = 
 
     if (lost.length > 0) {
         facts.push(`recorder sound lost: ${lost.join(", ")}`);
+    }
+
+    for (const { path, at, by, speakersChangedAt, missing } of olderExports) {
+        const module = path.replace(/\.md$/, ".ts");
+        const again =
+            by === "polish"
+                ? toolCommand("meetings", "polish", "build", existsSync(module) ? module : "<its .polished.ts>")
+                : toolCommand("meetings", "export", record.id, "--to", dirname(path));
+        facts.push(
+            `export with older names: ${path}, written ${localTime(at)}; a speaker's name changed ${localTime(speakersChangedAt)}. ${missing ? "The file is not there any more." : `Make it again: ${again}`}`
+        );
     }
 
     for (const [sourceId, audio] of Object.entries(record.audio?.sources ?? {})) {

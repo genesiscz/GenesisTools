@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as routerStatusModule from "@genesiscz/utils/browser-router/status";
@@ -16,6 +16,9 @@ import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { localTime } from "@genesiscz/utils/transcribe/render";
+import { DecisionJournal } from "../decision-journal";
+import { showFacts } from "../show-json";
+import { showText } from "../show-text";
 import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
 import { correctedTranscriptRead } from "../window-reads";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
@@ -336,7 +339,7 @@ function fakeSource(meeting: SourceMeeting): TranscriptSource {
 }
 
 describe("buildPolished", () => {
-    test("writes the stamped file, keeps it unchanged, refuses a hand edit, and writes neither the module nor the record", async () => {
+    test("writes the stamped file, keeps it unchanged, refuses a hand edit, and says in the record that the file exists", async () => {
         using _router = withoutPlaybackRouter();
         const store = new MeetingStore(new Storage(`meetings-polish-${process.pid}`));
         const meeting: SourceMeeting = {
@@ -442,7 +445,7 @@ describe("buildPolished", () => {
             `import { defineMeetingsPolished } from ${SafeJSON.stringify(POLISHED_MODULE)};\nexport default defineMeetingsPolished(${SafeJSON.stringify(config)});\n`
         );
         const moduleBefore = statSync(file).mtimeMs;
-        const recordBefore = readFileSync(store.path(record.id), "utf8");
+        const { exports: _none, history: _created, ...recordBefore } = store.read(record.id)!;
         const linked = () => ({ source: fakeSource(meeting), sourceMeetingId: "abc" });
 
         const first = await buildPolished({ file, store, linked });
@@ -462,8 +465,14 @@ describe("buildPolished", () => {
         expect(markdown).toContain("- **Q1** `00:10`");
         expect(markdown).toContain("json2md:stamp");
 
+        const built = () => store.read(record.id)!;
+        const firstExport = built().exports![0]!;
+        expect(firstExport).toMatchObject({ path: join(realpathSync(folder), "Planning.polished.md"), by: "polish" });
         expect((await buildPolished({ file, store, linked })).outcome).toBe("unchanged");
         expect((await buildPolished({ file, store, linked, mode: "check" })).check?.verdict).toBe("clean");
+        expect(built().exports).toEqual([firstExport]);
+        expect(built().history.filter((entry) => entry.command === "polish build")).toHaveLength(1);
+        expect(showFacts(built(), store)).toEqual({});
 
         writeFileSync(first.outPath, markdown.replace("## Summary", "## Summary\n\nA hand edit."));
         expect((await buildPolished({ file, store, linked })).outcome).toBe("refused");
@@ -471,7 +480,31 @@ describe("buildPolished", () => {
         expect((await buildPolished({ file, store, linked, force: true })).outcome).toBe("written");
 
         expect(statSync(file).mtimeMs).toBe(moduleBefore);
-        expect(readFileSync(store.path(record.id), "utf8")).toBe(recordBefore);
+        const { exports: _exports, history: _history, ...recordAfter } = built();
+        expect(recordAfter).toEqual(recordBefore);
+
+        // The owner corrects a name: the file still shows the old one, until the next build.
+        await Bun.sleep(5);
+        const actor = { kind: "listen" } as const;
+        await new DecisionJournal({ store }).apply({
+            meeting: record.id,
+            action: { kind: "confirm", items: ["i1"], speaker: "Carol Example" },
+            actor,
+        });
+        const [older, ...others] = showFacts(built(), store).olderExports ?? [];
+        expect(others).toEqual([]);
+        expect(older).toMatchObject({ path: firstExport.path, by: "polish" });
+        expect(Date.parse(older!.speakersChangedAt)).toBeGreaterThan(Date.parse(older!.at));
+        expect(showText(built(), showFacts(built(), store))).toContain(`export with older names: ${firstExport.path}`);
+        // A term is no name of a speaker.
+        await buildPolished({ file, store, linked, force: true });
+        await Bun.sleep(5);
+        await new DecisionJournal({ store }).apply({
+            meeting: record.id,
+            action: { kind: "confirm", items: ["i3"] },
+            actor,
+        });
+        expect(showFacts(built(), store).olderExports).toBeUndefined();
 
         // A polished markdown with no .ts: init adopts it, and the first build writes the same body again.
         const handFolder = mkdtempSync(join(tmpdir(), "meetings-polish-hand-"));

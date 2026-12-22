@@ -21,6 +21,7 @@ import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/reco
 import { groupTurns, turnsWithGaps } from "@genesiscz/utils/transcribe/render";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { DecisionJournal } from "./decision-journal";
+import { recordExport } from "./export-age";
 import { joinGaps } from "./join-clock";
 import { playLinksFor } from "./link";
 import { OpenedMeeting } from "./opened-meeting";
@@ -161,7 +162,7 @@ function planExport(options: {
         );
     }
 
-    const known = record.exports?.find((entry) => entry.path === target);
+    const known = record.exports?.find((entry) => entry.path === target && entry.by === undefined);
 
     if (known && known.sha256 === sha256(readFileSync(target))) {
         return { action: "replace", path: target };
@@ -310,10 +311,7 @@ export async function exportMeeting(options: {
         }
 
         writeNote(plan, markdown);
-        current.exports = [
-            ...(current.exports ?? []).filter((entry) => entry.path !== plan.path),
-            { path: plan.path, sha256: sha256(markdown), at: now.toISOString() },
-        ];
+        recordExport(current, { path: plan.path, sha256: sha256(markdown), at: now.toISOString() });
         done = result(plan, true);
     });
 
