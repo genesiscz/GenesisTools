@@ -167,7 +167,8 @@ Run this list for every PR before the word "ready", "prepared for merge" or "cle
 
 1. The rounds followed the round policy (SKILL.md step 3.5). Every deferred finding has a reply and an OPEN thread.
 2. Every required check is green on the FINAL head, or the report names each red or never-run check with its cause.
-   A local run does not stand in for a red gate.
+   A local run does not stand in for a red gate. The CI test step is `continue-on-error`, so a green job can hold
+   failed tests: the scripts read its annotations and print `HIDDEN_FAILURE` with the file and the line.
 3. Swift: CI runs no Swift. A PR that changes Swift needs the FULL Swift suite of every package it changes at the
    final head SHA (also `src/macos/GenesisTools` when GenesisKit changed). Write the commands, the SHA, the test count
    and the exit code into the PR. A typecheck or a filtered run is not the suite.

@@ -50,6 +50,8 @@ export interface Check {
     running: boolean;
     conclusion: string;
     title: string;
+    /** For a job that passed although one of its steps failed (`continue-on-error`): its name and where it failed. */
+    hiddenFailure?: string;
 }
 
 export interface ReviewSnapshot {
@@ -116,11 +118,20 @@ interface RawReview extends RawComment {
 }
 
 interface RawCheck {
+    name?: string;
     status?: string;
     conclusion?: string | null;
     title?: string | null;
     checkSuite?: { app: { slug: string } | null } | null;
+    annotations?: { nodes: RawAnnotation[] } | null;
     state?: string;
+}
+
+interface RawAnnotation {
+    annotationLevel: string | null;
+    message: string;
+    path: string;
+    location: { start: { line: number } } | null;
 }
 
 interface RawPr {
@@ -158,7 +169,7 @@ const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$threads:String,$re
  reviewThreads(first:100,after:$threads){${PAGE} nodes{id path line isResolved resolvedBy{login} opening:comments(first:1){nodes{${COMMENT}}} latest:comments(last:20){nodes{${COMMENT}}}}}
  reviews(first:100,after:$reviews){${PAGE} nodes{id author{__typename login} createdAt:submittedAt body state commit{oid} comments(first:1){nodes{replyTo{id}}}}}
  comments(first:100,after:$comments){${PAGE} nodes{${COMMENT}}}
- commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100,after:$checks){${PAGE} nodes{... on CheckRun{status conclusion title checkSuite{app{slug}}} ... on StatusContext{state}}}}}}}
+ commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100,after:$checks){${PAGE} nodes{... on CheckRun{name status conclusion title checkSuite{app{slug}} annotations(first:20){nodes{annotationLevel message path location{start{line}}}}} ... on StatusContext{state}}}}}}}
  timelineItems(last:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}}}}}`;
 const RECENT_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{reviews(last:100){nodes{author{__typename login} state body submittedAt}}}}}}`;
 
@@ -246,6 +257,24 @@ function review(raw: RawReview): Review {
     return { ...comment(raw), state: raw.state, commit: raw.commit?.oid ?? "", real };
 }
 
+/**
+ * GitHub ends a job with a step that failed under `continue-on-error` as a success. The runner still marks every failed
+ * step with an error of its own, and the test runner marks the place, so the job's annotations tell the two apart.
+ */
+function hiddenFailure(check: RawCheck): string | undefined {
+    const errors = (check.annotations?.nodes ?? []).filter((entry) => entry.annotationLevel === "FAILURE");
+    const isExit = (entry: RawAnnotation) => /^Process completed with exit code [1-9]/.test(entry.message);
+
+    if (check.conclusion !== "SUCCESS" || !errors.some(isExit)) {
+        return undefined;
+    }
+
+    const places = errors
+        .filter((entry) => !isExit(entry) && /\.[a-z]+$/i.test(entry.path))
+        .map((entry) => `${entry.path}:${entry.location?.start.line ?? "?"}`);
+    return `${check.name ?? "a job"}${places.length > 0 ? ` (${[...new Set(places)].join(", ")})` : ""}`;
+}
+
 /** The whole review state of one PR. An incomplete page or a head that moves during the read is an error. */
 export async function readPr({ repo, pr, gh }: { repo: string; pr: string | number; gh: Gh }): Promise<ReviewSnapshot> {
     const cursors: Record<string, string> = {};
@@ -314,6 +343,7 @@ export async function readPr({ repo, pr, gh }: { repo: string; pr: string | numb
         running: check.status !== undefined && check.status !== "COMPLETED",
         conclusion: check.conclusion ?? check.state ?? "",
         title: check.title ?? "",
+        hiddenFailure: hiddenFailure(check),
     }));
 
     return {
@@ -537,14 +567,28 @@ export function mergeBlockers(
     ];
 }
 
-/** SUCCESS, FAILURE, PENDING, or NONE: a head on which only review bots ran has no CI result, whatever they said. */
-export function ciOf(pr: ReviewSnapshot, reviewers: readonly Reviewer[]): "SUCCESS" | "FAILURE" | "PENDING" | "NONE" {
+export type Ci = "SUCCESS" | "FAILURE" | "PENDING" | "NONE" | "HIDDEN_FAILURE";
+
+/** The green jobs of the head that hold a failed step, as text for a person. */
+export function hiddenFailures(pr: ReviewSnapshot): string[] {
+    return pr.checks.flatMap((check) => check.hiddenFailure ?? []);
+}
+
+/**
+ * NONE: only review bots ran on the head, so it has no CI result, whatever they said. HIDDEN_FAILURE: every job is
+ * green, and a step of one of them failed.
+ */
+export function ciOf(pr: ReviewSnapshot, reviewers: readonly Reviewer[]): Ci {
     if (/^(FAILURE|ERROR)$/.test(pr.rollup)) {
         return "FAILURE";
     }
 
     if (/^(PENDING|EXPECTED)$/.test(pr.rollup)) {
         return "PENDING";
+    }
+
+    if (hiddenFailures(pr).length > 0) {
+        return "HIDDEN_FAILURE";
     }
 
     const bots = new Set(reviewers.map(({ login }) => login));

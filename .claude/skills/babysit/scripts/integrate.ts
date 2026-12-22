@@ -243,7 +243,13 @@ async function main(): Promise<void> {
             .split(",")
             .filter(Boolean)
             .map((pair): [string, string] => {
-                const [a = "", b = ""] = pair.split("=");
+                const [, a, b] = /^([0-9a-f]{7,40})=([0-9a-f]{7,40})$/.exec(pair.trim()) ?? [];
+
+                if (!a || !b) {
+                    console.error(`✖ --sha-map takes <old sha>=<new sha>, not "${pair}"`);
+                    process.exit(2);
+                }
+
                 return [a, b];
             });
         replies = loadReplies({ source, shaMap, judge: run.judge });

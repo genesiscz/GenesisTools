@@ -148,6 +148,8 @@ report.
 A later round goes into the SAME worker: it keeps its context. The next round of a PR gets a delta (what the judge
 decided, what to fix); a new PR for an idle worker gets only the new PR's facts plus "same rules as your first brief".
 
+## 5. Wait and watch
+
 While workers run, the lead waits for their notifications. To wait for reviewers use
 `bun .claude/skills/babysit/scripts/round-ready.ts --run <dir> <N>…` (`--wait <minutes>` under `run_in_background`; exit 3 on the deadline), or
 `bun .claude/skills/babysit/scripts/watch-reviews.ts --run <dir> <N>…` as a Monitor, which prints a PR's line only when it changes. Never write your

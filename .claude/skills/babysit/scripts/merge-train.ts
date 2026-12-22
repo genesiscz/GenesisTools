@@ -20,6 +20,7 @@ import {
     type Gh,
     ghUntil,
     graphql,
+    hiddenFailures,
     mergeBlockers,
     openThreads,
     type Reviewer,
@@ -54,6 +55,7 @@ export function trainRow(
         reviewers: Object.fromEntries(reviewers.map(({ login, text }) => [login, text])),
         open: openThreads(pr).length,
         blockers,
+        hiddenFailures: hiddenFailures(pr),
         waits,
         ready: ci === "SUCCESS" && blockers.length === 0 && waits.length === 0,
     };
@@ -176,7 +178,11 @@ async function main(): Promise<void> {
 
     for (const row of rows.sort((a, b) => a.number - b.number)) {
         const reviewers = Object.entries(row.reviewers).map(([login, text]) => `${login} ${text}`);
-        const why = [...row.blockers, ...row.waits.map((login) => `waits for ${login}`)];
+        const why = [
+            ...row.hiddenFailures.map((job) => `a step failed in the green job ${job}`),
+            ...row.blockers,
+            ...row.waits.map((login) => `waits for ${login}`),
+        ];
         console.log(
             `#${row.number} ${row.ready ? "READY" : "wait "} base=${row.base} ${row.mergeable} ${row.lines} lines ci=${row.ci} open=${row.open} | ${reviewers.join("; ") || "no reviewer"} | ${row.title.slice(0, 70)}${why.map((line) => `\n      ${line}`).join("")}`
         );
