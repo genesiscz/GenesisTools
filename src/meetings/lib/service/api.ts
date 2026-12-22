@@ -226,7 +226,7 @@ export const meetingsSearch = defineMethod({
     params: meetingSearchParamsSchema,
     result: meetingSearchResultSchema,
     resultName: "{ hits, total, searched, withoutTranscript, skippedCopies, unreadable }",
-    doc: "Find the lines of every meeting that hold all the words, names and terms corrected; each hit has its meeting, time, speaker, text and the command that plays it. CLI twin: tools meetings search.",
+    doc: "Find the lines of every meeting that hold all the words, names and terms corrected; each hit has its meeting, time, speaker, text and the command that plays it. CLI twin: meetings search.",
     effect: "read",
 });
 
