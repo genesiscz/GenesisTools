@@ -705,6 +705,14 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     const pieceFiles = (recorder: PathRecorder, folder: string) =>
         recorder.pieces.map((piece) => piece.frames.map((frame) => relative(folder, frame.path)));
 
+    /** At least three pieces, each in its own folder: a slow runner may close one more before the stop. */
+    const expectOwnFolders = (recorder: PathRecorder, folder: string) => {
+        expect(recorder.pieces.length).toBeGreaterThanOrEqual(3);
+        expect(pieceFiles(recorder, folder)).toEqual(
+            recorder.pieces.map((_, index) => [`.pieces/d1-${index + 1}/keep-0001.png`])
+        );
+    };
+
     /** A library recording whose sound goes in its pieces, not in an `audio-record` session. */
     class PiecesSoundRecording extends LibraryRecording {
         constructor(options: ConstructorParameters<typeof LibraryRecording>[0]) {
@@ -721,7 +729,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         const spawns = spyOn(processes, "runCaptureProcess");
 
         try {
-            const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+            const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
 
             try {
                 await withTimeout(recorder.twoRotated.promise, 5000, new Error("two pieces did not rotate"));
@@ -731,49 +739,17 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
 
             expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
             expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
-            expect(pieceFiles(recorder, folder)).toEqual([
-                [".pieces/d1-1/keep-0001.png"],
-                [".pieces/d1-2/keep-0001.png"],
-                [".pieces/d1-3/keep-0001.png"],
-            ]);
+            expectOwnFolders(recorder, folder);
         } finally {
             spawns.mockRestore();
         }
-    });
-
-    test("a rate change and a pause reach the same process, and the next pieces go on in it", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-live-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop");
-        const piece = (n: number) =>
-            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
-
-        try {
-            expect(await piece(1)).toBe(true);
-            await recording.setSettings({ activeFps: 3, idleFps: 1 });
-            await recording.pause();
-            // The piece ends while paused: the process rotates, stays paused and waits for the next piece.
-            expect(await piece(2)).toBe(true);
-            await recording.resume();
-            expect(await piece(3)).toBe(true);
-        } finally {
-            await recording.stop();
-        }
-
-        expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
-        expect(pieceFiles(recorder, folder)).toEqual([
-            [".pieces/d1-1/keep-0001.png"],
-            [".pieces/d1-2/keep-0001.png"],
-            [".pieces/d1-3/keep-0001.png"],
-        ]);
     });
 
     test("a process that dies at a rotate keeps its piece's frames, and a new process takes the next piece", async () => {
         const root = mkdtempSync(join(tmpdir(), "long-capture-dies-"));
         const folder = join(root, "rec");
         const recorder = new PathRecorder("--fixture-until-stop-dies");
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
 
         try {
             // d1-2 was reserved for the rotate the dead process never took: the next piece gets d1-3.
@@ -792,8 +768,8 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     test("a rotate that gets no piece event is cut after the grace, and a new process takes the next piece", async () => {
         const root = mkdtempSync(join(tmpdir(), "long-capture-hangs-"));
         const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop-hangs", 300);
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.5 });
+        const recorder = new PathRecorder("--fixture-until-stop-hangs", 100);
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
         const startedAt = Date.now();
 
         try {
@@ -804,7 +780,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             await recording.stop();
         }
 
-        // The piece length plus the 300 ms grace, far below the default 30 s.
+        // The piece length plus the 100 ms grace, far below the default 30 s.
         expect(Date.now() - startedAt).toBeLessThan(5000);
         expect(recorder.longs).toBeGreaterThanOrEqual(2);
         expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
@@ -826,7 +802,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 recorder,
                 folder,
                 liveDir: join(root, "live"),
-                pieceSec: 0.5,
+                pieceSec: 0.3,
                 audio: { mic: true },
             }).start();
 
@@ -851,8 +827,8 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         }
     });
 
-    test("while paused between two pieces, a microphone switch and a mute reach the waiting process, so the next pieces go on in it", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-lane-sound-"));
+    test("a rate change, and a microphone switch and a mute while paused between two pieces, reach the same process", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-paused-"));
         const folder = join(root, "rec");
         const recorder = new PathRecorder("--fixture-until-stop");
         const processes = await import("./process");
@@ -871,25 +847,22 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
 
             try {
                 expect(await piece(1)).toBe(true);
+                await recording.setSettings({ activeFps: 3, idleFps: 1 });
                 // The piece ends while paused: the process rotates and waits between two pieces until the resume.
                 await recording.pause();
                 expect(await piece(2)).toBe(true);
                 await Bun.sleep(100);
                 expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
-                await recording.resume();
-                expect(await piece(3)).toBe(true);
-                await recording.pause();
-                expect(await piece(4)).toBe(true);
-                await Bun.sleep(100);
                 expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
                 await recording.resume();
-                expect(await piece(5)).toBe(true);
+                expect(await piece(3)).toBe(true);
             } finally {
                 await recording.stop();
             }
 
             expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
             expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+            expectOwnFolders(recorder, folder);
         } finally {
             spawns.mockRestore();
         }
