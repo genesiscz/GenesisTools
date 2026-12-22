@@ -49,6 +49,7 @@ import { z } from "zod";
 import { renderLook } from "../../commands/look";
 import { registerServeCommand } from "../../commands/serve";
 import * as acoustic from "../acoustic";
+import * as audio from "../audio";
 import { CallTimeline } from "../call-timeline";
 import { MeetingComments } from "../comments";
 import { DecisionJournal } from "../decision-journal";
@@ -1216,6 +1217,9 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
     expect(await table.call("voices.workers", {}, context)).toEqual({ auto: 2, performanceCores: 12, idleCores: 2.6 });
     expect(VOICES_METHODS.find((method) => method.name === "voices.workers")?.effect).toBe("read");
 
+    // The length of the fixture's sound is no part of this test, and reading it starts a process.
+    const probe = spyOn(audio, "probeAudio").mockResolvedValue({ tracks: 1, channels: 2, durationSec: 45 });
+    closing.push(() => probe.mockRestore());
     const labels = await import("../speaker-labels");
     const { voiceProgressForMeeting } = await import("../speaker-labels/voice");
     const propose = spyOn(labels, "proposeSpeakerLabels").mockImplementation(async (opened) => {

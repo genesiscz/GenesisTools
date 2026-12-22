@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { waitForPath } from "@genesiscz/utils/fs/watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { priorityToolsOnDisk } from "@genesiscz/utils/process/priority";
 import { shellQuote } from "@genesiscz/utils/shell/quote";
@@ -84,33 +85,68 @@ describe("runTask", () => {
 
     // The usage poll releases its Codex homes on SIGTERM; the runner used to SIGKILL 500 ms later, and 123 of
     // 300 timed-out polls escalated to SIGKILL (2026-10-05..12). A cleanup inside the agreed budget must finish.
-    it.skipIf(skip.onWindows)("waits out a SIGTERM cleanup that takes longer than half a second", async () => {
+    // The two limits of the runner end when this test says so, and each step of the task says when it is done, so a
+    // slow Mac cannot reach a limit first.
+    it.skipIf(skip.onWindows)("waits for a SIGTERM cleanup, and kills it only when the grace is over", async () => {
         const logsDir = makeTempDir();
+        const signals = makeTempDir();
+        const step = (name: string) => join(signals, name);
+        const appeared = async (name: string) => {
+            expect(await waitForPath(step(name), { timeoutMs: 60_000 })).toBe(true);
+        };
         const timeoutMs = 400;
+        const limits = new Map<number | undefined, () => void>();
+        const startTimer = globalThis.setTimeout;
+        const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+            if (ms !== timeoutMs && ms !== TASK_SIGTERM_GRACE_MS) {
+                return startTimer(run, ms);
+            }
+
+            limits.set(ms, run);
+            return startTimer(() => undefined, 0);
+        }) as typeof setTimeout);
         const task: DaemonTask = {
             name: "slow-cleanup-task",
-            command: `trap 'sleep 0.6; echo cleaned; exit 0' TERM; echo ready; while :; do sleep 0.05; done`,
+            command: [
+                `trap 'touch ${step("cleaning")}; until [ -e ${step("finish")} ]; do sleep 0.02; done; echo cleaned; exit 0' TERM`,
+                "echo ready",
+                `touch ${step("ready")}`,
+                "while :; do sleep 0.02; done",
+            ].join("; "),
             every: "every 1 minute",
             retries: 0,
             enabled: true,
             timeoutMs,
         };
 
-        const started = Date.now();
-        const result = await runTask(task, 1, logsDir);
-        const elapsedMs = Date.now() - started;
+        try {
+            const running = runTask(task, 1, logsDir);
+            await appeared("ready");
+            expect([...limits.keys()]).toEqual([timeoutMs]);
+            limits.get(timeoutMs)?.();
+            await appeared("cleaning");
+            // The cleanup runs, and only the grace can end it.
+            expect([...limits.keys()]).toEqual([timeoutMs, TASK_SIGTERM_GRACE_MS]);
+            writeFileSync(step("finish"), "");
+            const result = await running;
+            limits.clear();
 
-        // Only stdout records: the meta record repeats the command, which contains both words.
-        const stdout = readFileSync(result.logFile, "utf-8")
-            .trim()
-            .split("\n")
-            .map((line) => SafeJSON.parse(line, { strict: true }) as { type: string; data?: string })
-            .filter((record) => record.type === "stdout")
-            .map((record) => record.data);
-        expect(stdout).toEqual(["ready", "cleaned"]);
-        expect(result.exitCode).toBeNull();
-        expect(TASK_SIGTERM_GRACE_MS).toBeGreaterThan(TASK_SIGTERM_CLEANUP_MS);
-        expect(elapsedMs).toBeLessThan(timeoutMs + TASK_SIGTERM_GRACE_MS);
+            // Only stdout records: the meta record repeats the command, which contains both words.
+            const stdout = readFileSync(result.logFile, "utf-8")
+                .trim()
+                .split("\n")
+                .map((line) => SafeJSON.parse(line, { strict: true }) as { type: string; data?: string })
+                .filter((record) => record.type === "stdout")
+                .map((record) => record.data);
+            expect(stdout).toEqual(["ready", "cleaned"]);
+            expect(result.exitCode).toBeNull();
+            expect(TASK_SIGTERM_GRACE_MS).toBeGreaterThan(TASK_SIGTERM_CLEANUP_MS);
+        } finally {
+            // A test that failed on its way ends the task too: SIGTERM, then the SIGKILL of the grace.
+            limits.get(timeoutMs)?.();
+            limits.get(TASK_SIGTERM_GRACE_MS)?.();
+            timers.mockRestore();
+        }
     });
 
     // The vault refuses to remember or auto-allow a bun whose working folder changed after it started, and the
