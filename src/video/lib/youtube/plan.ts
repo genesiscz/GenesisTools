@@ -1,3 +1,5 @@
+import { escapeTerminalControls } from "@genesiscz/utils/string";
+
 export type YoutubeLiveStatus = "not_live" | "is_live" | "is_upcoming" | "was_live" | "post_live" | "unknown";
 
 export type TrackKind = "video" | "audio";
@@ -26,6 +28,12 @@ export function parseMeta(line: string): YoutubeMeta {
 
     if (!id || title.length === 0) {
         throw new Error(`yt-dlp gave no video details: "${line.trim().slice(0, 200)}"`);
+    }
+
+    // The id names the output file, the default folder and the parts folder that goes to the trash, and yt-dlp's
+    // generic extractor takes it from the URL with its percent escapes decoded, so it can hold "../".
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+        throw new Error(`yt-dlp gave a video id that is no file name: "${escapeTerminalControls(id.slice(0, 80))}"`);
     }
 
     const liveStatus = LIVE_STATUSES.find((candidate) => candidate === status) ?? "unknown";
