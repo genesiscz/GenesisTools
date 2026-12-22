@@ -30,10 +30,9 @@ describe("rankBetween", () => {
             const prior = rankBetween(low, down);
             expectAscending([low, prior, down]);
             down = prior;
+            // Every key, not only the last one; a key of the fixed head width may end in 0.
+            expect([next, prior].filter((key) => key.length > 8 && key.endsWith("0"))).toEqual([]);
         }
-
-        expect(up.endsWith("0") && up.length > 8).toBe(false);
-        expect(down.endsWith("0") && down.length > 8).toBe(false);
     });
 
     test("the front of the order never runs out", () => {
