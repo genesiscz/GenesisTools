@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import { release } from "node:os";
 import { maxEmbedChars } from "@genesiscz/utils/ai/local/descriptors";
 import { AIDarwinKitProvider } from "@genesiscz/utils/ai/providers/AIDarwinKitProvider";
 import type { AIEmbeddingProvider } from "@genesiscz/utils/ai/types";
@@ -10,7 +11,14 @@ import { SearchEngine } from "@genesiscz/utils/search/drivers/sqlite-fts5";
 import { ensureExtensionCapableSQLite, loadSqliteVec } from "@genesiscz/utils/search/stores/sqlite-vec-loader";
 import { SqliteVecVectorStore } from "@genesiscz/utils/search/stores/sqlite-vec-store";
 import { SqliteVectorStore } from "@genesiscz/utils/search/stores/sqlite-vector-store";
-import { githubCachePath } from "./cache";
+import {
+    type CachedIssueVector,
+    githubCachePath,
+    type IssueVectorModel,
+    initSchema,
+    readIssueVectors,
+    storeIssueVector,
+} from "./cache";
 
 function localQuery(query: string, options: SearchCommandOptions) {
     if (
@@ -114,14 +122,71 @@ type CachedHit = Omit<SearchResult, "url" | "source"> & { id: number; body: stri
 const MAX_LOCAL_CANDIDATES = 512;
 const MAX_CACHED_BODY_CHARS = 16_384;
 
+/** An embedder that names its model: vectors are kept per provider, model and size. */
+export type IssueEmbedder = Pick<AIEmbeddingProvider, "type" | "embed" | "isAvailable" | "dimensions"> & {
+    readonly model: string;
+};
+
+class DarwinKitIssueEmbedder extends AIDarwinKitProvider {
+    // macOS ships the sentence model, so an OS update can change it: its vectors are not reused across releases.
+    readonly model = `apple-sentence-en-darwin-${release()}`;
+}
+
+/**
+ * The vectors kept in the GitHub cache. They only save time: when the database cannot be opened, migrated, read or
+ * written, the search embeds again and still answers.
+ */
+function openVectorCache(cachePath: string, model: IssueVectorModel, issueIds: number[]) {
+    let db: Database | null = null;
+    let stored = new Map<number, CachedIssueVector>();
+    const fail = (error: unknown) => {
+        logger.warn({ error, cachePath }, "Cannot keep document vectors in the GitHub cache");
+        db?.close();
+        db = null;
+    };
+
+    try {
+        db = new Database(cachePath);
+        db.run("PRAGMA busy_timeout = 5000");
+        // One commit per vector, so an interrupted search keeps its work. A lost last row is only embedded again.
+        db.run("PRAGMA synchronous = NORMAL");
+        initSchema(db);
+        stored = readIssueVectors(db, model, issueIds);
+    } catch (error) {
+        fail(error);
+    }
+
+    return {
+        get(issueId: number, textHash: string): Float32Array | null {
+            const hit = stored.get(issueId);
+            return hit?.textHash === textHash ? hit.vector : null;
+        },
+        put(issueId: number, textHash: string, vector: Float32Array): void {
+            if (!db) {
+                return;
+            }
+
+            try {
+                storeIssueVector(db, model, { issueId, textHash, vector });
+            } catch (error) {
+                // One failed write ends the writing: a locked database would cost the busy timeout for every issue.
+                fail(error);
+            }
+        },
+        close(): void {
+            db?.close();
+        },
+    };
+}
+
 export async function searchCachedIssues(
     query: string,
     mode: RankedIssueSearchType,
     options: SearchCommandOptions,
     {
         cachePath = githubCachePath(),
-        embedder = new AIDarwinKitProvider(),
-    }: { cachePath?: string; embedder?: Pick<AIEmbeddingProvider, "embed" | "isAvailable" | "dimensions"> } = {}
+        embedder = new DarwinKitIssueEmbedder(),
+    }: { cachePath?: string; embedder?: IssueEmbedder } = {}
 ): Promise<SearchResult[]> {
     const { text, limit, where, params } = localQuery(query, options);
     if (!existsSync(cachePath)) {
@@ -167,6 +232,7 @@ export async function searchCachedIssues(
     }
 
     const db = new Database(":memory:");
+    let vectorCache: ReturnType<typeof openVectorCache> | null = null;
     try {
         const config = { tableName: "issue_search", dimensions: embedder.dimensions };
         const vectors = loadSqliteVec(db) ? new SqliteVecVectorStore(db, config) : new SqliteVectorStore(db, config);
@@ -189,15 +255,30 @@ export async function searchCachedIssues(
         }
 
         const queryVector = query.vector;
+        vectorCache = openVectorCache(
+            cachePath,
+            { provider: embedder.type, model: embedder.model, dimensions: embedder.dimensions },
+            issues.map((issue) => issue.id)
+        );
         let rejected = 0;
         let lastError: unknown;
         for (const [id, issue] of byId) {
             await engine.insert({ id, title: issue.title, body: issue.body });
             // One unusable or refused document must not discard the rest: that issue stays reachable by the keyword arm.
+            const documentText = `${issue.title}\n${issue.body}`.slice(0, maxChars);
+            const textHash = new Bun.CryptoHasher("sha256").update(documentText).digest("hex");
+            const cached = vectorCache.get(issue.id, textHash);
+
+            if (cached) {
+                vectors.store(id, cached);
+                continue;
+            }
+
             try {
-                const document = await embed(`${issue.title}\n${issue.body}`);
+                const document = await embed(documentText);
                 if (document.usable) {
                     vectors.store(id, document.vector);
+                    vectorCache.put(issue.id, textHash, document.vector);
                 }
             } catch (error) {
                 rejected += 1;
@@ -227,6 +308,7 @@ export async function searchCachedIssues(
             };
         });
     } finally {
+        vectorCache?.close();
         db.close();
     }
 }

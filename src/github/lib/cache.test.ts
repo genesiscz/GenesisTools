@@ -316,6 +316,8 @@ describe("github cache database", () => {
         upsertIssue(issueFields(repo.id, { number: 13, state: "closed" }));
         upsertIssue(issueFields(getOrCreateRepo("acme", "other").id));
         const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
             dimensions: 2,
             isAvailable: async () => true,
             embed: async () => ({ dimensions: 2, vector: new Float32Array([1, 0]) }),
@@ -354,6 +356,8 @@ describe("github cache database", () => {
         const repo = getOrCreateRepo("acme", "widgets");
         upsertIssue(issueFields(repo.id, { title: "Save failure" }));
         const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
             dimensions: 2,
             isAvailable: async () => true,
             embed: async (value: string) => {
@@ -383,6 +387,8 @@ describe("github cache database", () => {
         ]);
         let embedded = 0;
         const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
             dimensions: 2,
             isAvailable: async () => true,
             embed: async () => {
@@ -399,7 +405,8 @@ describe("github cache database", () => {
             );
             expect(results.map((result) => result.number)).toEqual([1]);
         }
-        expect(embedded).toBe(4);
+        // Two queries, and one document: the second search reuses its vector.
+        expect(embedded).toBe(3);
     });
 
     test("omitted totals survive refresh and null explicitly resets one total", () => {
@@ -422,6 +429,8 @@ describe("github cache database", () => {
         const deps = {
             cachePath: join(dir, "cache.db"),
             embedder: {
+                type: "darwinkit" as const,
+                model: "fake",
                 dimensions: 2,
                 isAvailable: async () => true,
                 embed: async (text: string) => ({
@@ -443,6 +452,8 @@ describe("github cache database", () => {
         upsertIssue(issueFields(repo.id, { number: 1, title: "Blank window", body: "" }));
         upsertIssue(issueFields(repo.id, { number: 2, title: "Blank window tracker", body: "" }));
         const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
             dimensions: 2,
             isAvailable: async () => true,
             embed: async (text: string) => ({
@@ -453,6 +464,105 @@ describe("github cache database", () => {
         const deps = { cachePath: join(dir, "cache.db"), embedder };
         const hybrid = await searchCachedIssues("blank window", "hybrid", {}, deps);
         expect(hybrid.map((hit) => hit.number)).toContain(2);
+    });
+
+    test("document vectors are kept: only the query, a changed issue or another model is embedded again", async () => {
+        const repo = getOrCreateRepo("acme", "widgets");
+        upsertIssue(issueFields(repo.id, { number: 1, title: "Save failure", body: "old" }));
+        upsertIssue(issueFields(repo.id, { number: 2, title: "Blank window", body: "" }));
+        const seen: string[] = [];
+        const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
+            dimensions: 2,
+            isAvailable: async () => true,
+            embed: async (value: string) => {
+                seen.push(value);
+                return { dimensions: 2, vector: new Float32Array([1, value.length]) };
+            },
+        };
+        const search = async (model: typeof embedder = embedder) => {
+            seen.length = 0;
+            const hits = await searchCachedIssues(
+                "save",
+                "semantic",
+                {},
+                { cachePath: join(dir, "cache.db"), embedder: model }
+            );
+            return { hits: hits.map((hit) => hit.number), embedded: [...seen] };
+        };
+        const documents = ["save", "Save failure\nold", "Blank window\n"];
+
+        const first = await search();
+        expect(first.embedded).toEqual(documents);
+        expect(await search()).toEqual({ hits: first.hits, embedded: ["save"] });
+
+        upsertIssue(issueFields(repo.id, { number: 1, title: "Save failure", body: "new" }));
+        expect((await search()).embedded).toEqual(["save", "Save failure\nnew"]);
+
+        const changed = ["save", "Save failure\nnew", "Blank window\n"];
+        expect((await search({ ...embedder, model: "other" })).embedded).toEqual(changed);
+        const wider = async (value: string) => {
+            seen.push(value);
+            return { dimensions: 3, vector: new Float32Array([1, value.length, 0]) };
+        };
+        expect((await search({ ...embedder, dimensions: 3, embed: wider })).embedded).toEqual(changed);
+    });
+
+    test("a refused document is not stored, and vectors leave the cache with their issues", async () => {
+        const repo = getOrCreateRepo("acme", "widgets");
+        upsertIssue(issueFields(repo.id, { number: 1, title: "Save failure", body: "" }));
+        upsertIssue(issueFields(repo.id, { number: 2, title: "Save refused", body: "" }));
+        const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
+            dimensions: 2,
+            isAvailable: async () => true,
+            embed: async (value: string) => {
+                if (value.startsWith("Save refused")) {
+                    throw new Error("embedding refused");
+                }
+
+                return { dimensions: 2, vector: new Float32Array([1, 0]) };
+            },
+        };
+        await searchCachedIssues("save", "hybrid", {}, { cachePath: join(dir, "cache.db"), embedder });
+        const stored = () => getDatabase().query("SELECT COUNT(*) AS count FROM issue_vectors").get();
+
+        expect(stored()).toEqual({ count: 1 });
+        clearCache();
+        expect(stored()).toEqual({ count: 0 });
+    });
+
+    test("a cache from before the vectors opens without loss and gets the table", async () => {
+        const path = join(dir, "old.db");
+        const old = new Database(path);
+        old.exec(`
+            CREATE TABLE repos (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, name TEXT NOT NULL, UNIQUE(owner, name));
+            CREATE TABLE issues (id INTEGER PRIMARY KEY AUTOINCREMENT, repo_id INTEGER, number INTEGER NOT NULL, type TEXT,
+                title TEXT, body TEXT, state TEXT, author TEXT, created_at TEXT, updated_at TEXT, closed_at TEXT,
+                last_fetched TEXT, last_comment_cursor TEXT, UNIQUE(repo_id, number));
+            CREATE TABLE comments (id TEXT PRIMARY KEY, issue_id INTEGER, author TEXT, body TEXT, created_at TEXT,
+                updated_at TEXT, reaction_count INTEGER DEFAULT 0, reactions_json TEXT, is_bot INTEGER DEFAULT 0);
+            INSERT INTO repos VALUES (1, 'acme', 'widgets');
+            INSERT INTO issues (repo_id, number, type, title, body, state, author) VALUES (1, 7, 'issue', 'Save failure', 'kept', 'open', 'alice');
+        `);
+        old.close();
+        const embedder = {
+            type: "darwinkit" as const,
+            model: "fake",
+            dimensions: 2,
+            isAvailable: async () => true,
+            embed: async () => ({ dimensions: 2, vector: new Float32Array([1, 0]) }),
+        };
+
+        const hits = await searchCachedIssues("save", "semantic", {}, { cachePath: path, embedder });
+
+        const db = new Database(path, { readonly: true });
+        expect(hits.map((hit) => hit.number)).toEqual([7]);
+        expect(db.query("SELECT number, body FROM issues").all()).toEqual([{ number: 7, body: "kept" }]);
+        expect(db.query("SELECT COUNT(*) AS count FROM issue_vectors").get()).toEqual({ count: 1 });
+        db.close();
     });
 
     test("an issue is inserted with an id, then updated in place by repository and number", () => {
