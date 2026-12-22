@@ -76,7 +76,7 @@ function ownPieces(folder: string, tracks: readonly SoundTrack[]): OwnPiece[] {
                 ? [{ side, piece, bytes, file: relative(folder, piece.path).split("\\").join("/") }]
                 : [];
         })
-        .sort((a, b) => a.piece.zeroSec - b.piece.zeroSec);
+        .sort((a, b) => recordedAt(a.piece) - recordedAt(b.piece));
 }
 
 /** Sorted, with stretches joined that overlap or stand nearer than `gapSec`. */
@@ -103,9 +103,15 @@ function moved(stretches: readonly Stretch[], bySec: number): Stretch[] {
     return stretches.map(([from, to]) => [from + bySec, to + bySec]);
 }
 
+/** What of a file's stretches lies where the piece holds: a step of the clock leaves the rest without a place. */
+function placed(stretches: readonly Stretch[], { stretch: part }: SoundPiece): readonly Stretch[] {
+    return part ? common(stretches, [[part.fromSec, part.toSec]]) : stretches;
+}
+
 /** The part of a piece that was listened to: without what was muted or lost. Seconds of the file. */
-function heardOf({ piece }: OwnPiece, saved: SavedPiece): Stretch[] {
-    return subtractRanges([[0, Math.min(piece.durationSec, saved.heardSec)]], piece.unheard ?? []);
+function heardOf({ piece }: OwnPiece, saved: SavedPiece): readonly Stretch[] {
+    const heard = subtractRanges([[0, Math.min(piece.durationSec, saved.heardSec)]], piece.unheard ?? []);
+    return placed(heard, piece);
 }
 
 /** The saved measurement of each piece, by file. A changed file or another detector is a piece that nobody measured. */
@@ -146,10 +152,11 @@ function ownChannels(pieces: readonly OwnPiece[], saved: ReadonlyMap<string, Sav
     for (const { own, row } of measured) {
         const { zeroSec } = own.piece;
         const echo = row.echo?.spans ?? [];
+        const spoken = placed(row.speech, own.piece);
         heard[own.side].push(...moved(heardOf(own, row), zeroSec));
-        speech[own.side].push(...moved(subtractRanges(row.speech, echo), zeroSec));
+        speech[own.side].push(...moved(subtractRanges(spoken, echo), zeroSec));
         // The microphone heard the loudspeakers there, so the words are the call's, also where its own track is faint.
-        speech.system.push(...moved(common(row.speech, echo), zeroSec));
+        speech.system.push(...moved(common(spoken, echo), zeroSec));
     }
 
     const segments = (["mic", "system"] as const).flatMap((channel) =>
@@ -228,13 +235,19 @@ function lay(target: Float32Array, fromSec: number, sound: Float32Array, zeroSec
     }
 }
 
+/** When a piece was recorded. A step of the transcript's clock moves two tracks apart that ran side by side. */
+function recordedAt(piece: SoundPiece): number {
+    return piece.stretch?.recordedZeroSec ?? piece.zeroSec;
+}
+
 /** The call pieces that were recorded at the same time as a microphone piece. */
 function callBeside(mic: OwnPiece, pieces: readonly OwnPiece[]): OwnPiece[] {
-    const { zeroSec, durationSec } = mic.piece;
+    const fromSec = recordedAt(mic.piece);
+    const toSec = fromSec + mic.piece.durationSec;
     return pieces.filter(
         ({ side, piece }) =>
             side === "system" &&
-            Math.min(zeroSec + durationSec, piece.zeroSec + piece.durationSec) - Math.max(zeroSec, piece.zeroSec) >=
+            Math.min(toSec, recordedAt(piece) + piece.durationSec) - Math.max(fromSec, recordedAt(piece)) >=
                 MIN_SHARED_SEC
     );
 }
@@ -250,7 +263,7 @@ function echoPairs(mic: OwnPiece, sounds: ReadonlyMap<string, Float32Array>, cal
         const until = Math.round((fromSec + seconds) * ECHO_RATE);
         lay(pair.mic, atSec, sounds.get(mic.file)!.subarray(Math.round(fromSec * ECHO_RATE), until), fromSec);
         for (const { file, piece } of call) {
-            lay(pair.call, atSec, sounds.get(file)!, piece.zeroSec - mic.piece.zeroSec);
+            lay(pair.call, atSec, sounds.get(file)!, recordedAt(piece) - recordedAt(mic.piece));
         }
 
         pairs.push(pair);
@@ -322,7 +335,9 @@ export async function measureOwnChannels(options: {
     listener?: Listener;
 }): Promise<OwnChannels | undefined> {
     const { folder, tracks, signal, listener = new FrameModelListener() } = options;
-    const pieces = ownPieces(folder, tracks);
+    const placedPieces = ownPieces(folder, tracks);
+    // A file that a step of the clock cuts has a piece on each side, and it is measured once, as a file.
+    const pieces = [...new Map(placedPieces.toReversed().map((own) => [own.file, own])).values()].toReversed();
     const saved = readSaved(folder, listener.id);
     const speechOf = (own: OwnPiece) => {
         const row = saved.get(own.file);
@@ -336,7 +351,7 @@ export async function measureOwnChannels(options: {
     const open = pieces.filter((own) => !speechOf(own) || (own.side === "mic" && !echoIsKnown(own)));
     if (open.length && !listener.available()) {
         log.info({ folder, pieces: open.length }, "our own tracks are not measured: the speech model is not installed");
-        return ownChannels(pieces, saved, listener.id);
+        return ownChannels(placedPieces, saved, listener.id);
     }
 
     for (let at = 0; at < open.length; at += BATCH) {
@@ -391,5 +406,5 @@ export async function measureOwnChannels(options: {
         log.debug({ folder, measured: Math.min(open.length, at + BATCH), of: open.length }, "own tracks measured");
     }
 
-    return ownChannels(pieces, saved, listener.id);
+    return ownChannels(placedPieces, saved, listener.id);
 }

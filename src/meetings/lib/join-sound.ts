@@ -308,7 +308,11 @@ export function applyJoinSound(
             sources: keptClock?.sources ?? {},
             later: [
                 ...(keptClock?.later ?? []),
-                ...plan.later.map((one) => ({ from: one.from, sources: one.clock?.sources ?? {} })),
+                // A step inside a later recording stays its own: its times are wall times too.
+                ...plan.later.flatMap((one) => [
+                    { from: one.from, sources: one.clock?.sources ?? {} },
+                    ...(one.clock?.later ?? []),
+                ]),
             ],
         });
     }

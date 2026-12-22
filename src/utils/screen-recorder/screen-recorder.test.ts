@@ -765,6 +765,26 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
     });
 
+    test("a refused rotate ends its process with the piece's frames at once, and a new process takes the next piece", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-refuses-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop-refuses");
+        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
+
+        try {
+            // Without the refusal's answer the watchdog cuts the process, 30 s after the piece's length.
+            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
+            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
+            expect(existsSync(join(folder, ".pieces", "d1-2"))).toBe(false);
+        } finally {
+            await recording.stop();
+        }
+
+        expect(recorder.longs).toBeGreaterThanOrEqual(2);
+        expect(recorder.pieces[0]).toMatchObject({ frames: [{ reason: "first" }] });
+        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
+    });
+
     test("a rotate that gets no piece event is cut after the grace, and a new process takes the next piece", async () => {
         const root = mkdtempSync(join(tmpdir(), "long-capture-hangs-"));
         const folder = join(root, "rec");
