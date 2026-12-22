@@ -123,13 +123,13 @@ const loaderOf = (file: string): "ts" | "tsx" | "jsx" => {
     return "jsx";
 };
 
-const parses = (file: string, text: string): boolean => {
+/** Why the text does not parse, in the parser's first line; null when it does. */
+const parseProblem = (file: string, text: string): string | null => {
     try {
         new Bun.Transpiler({ loader: loaderOf(file) }).scan(text.replace(/^\uFEFF/, ""));
-        return true;
-    } catch {
-        // The answer is the point here: the caller turns a false into a warning.
-        return false;
+        return null;
+    } catch (error) {
+        return (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 160);
     }
 };
 
@@ -243,8 +243,12 @@ const usedAsValue = (tools: Tools, text: string, file: string, name: string): bo
 const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
     const { after, abs } = file;
     const before = file.before ?? "";
-    if (!parses(abs, after)) {
-        tools.warnings.push({ file: file.file, text: "imports not checked: the new content does not parse" });
+    const problem = parseProblem(abs, after);
+    if (problem !== null) {
+        tools.warnings.push({
+            file: file.file,
+            text: `imports not checked: the new content does not parse: ${problem}`,
+        });
         return null;
     }
 
@@ -260,9 +264,7 @@ const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
         /\.jsx?$/i.test(abs) && statements.length === 0 && /\brequire\s*\(|\bmodule\.exports\b/.test(after);
     const missing = new Map<string, Missing>();
     for (const added of commonJs ? [] : addedLines(before, after)) {
-        // `<div>` is an element, not a use of a binding called `div`.
-        const text = jsx ? added.text.replace(/<\/?[a-z][a-z0-9-]*(?=[\s/>]|$)/g, " ") : added.text;
-        for (const [name] of text.matchAll(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) {
+        for (const [name] of added.text.matchAll(/[\p{ID_Start}$_][\p{ID_Continue}$]*/gu)) {
             if (missing.has(name) || NOT_NAMES.has(name) || boundAfter.all.has(name) || !usesAfter(name)) {
                 continue;
             }
@@ -284,7 +286,7 @@ const analyse = (tools: Tools, file: PlannedFile): Analysis | null => {
 
     const unused = new Set<string>();
     const upgraded = new Set<string>();
-    const oldParses = file.before !== null && parses(abs, before);
+    const oldParses = file.before !== null && parseProblem(abs, before) === null;
     if (file.before !== null && !oldParses && statements.length > 0) {
         tools.warnings.push({
             file: file.file,
@@ -652,27 +654,16 @@ const typeMarker = (tools: Tools, target: Analysis): TypeMarker => {
     return null;
 };
 
-/** Whether importing `abs` does something besides giving names, itself or through what it imports. */
-const runsAtLoad = (tools: Tools, abs: string, seen = new Set<string>()): boolean => {
-    if (
-        seen.has(abs) ||
-        DECLARATION_FILE.test(abs) ||
-        !CODE_FILE.test(abs) ||
-        abs.includes(`${sep}node_modules${sep}`)
-    ) {
-        return false;
-    }
-
-    seen.add(abs);
-    const text = readSource(tools, abs) ?? "";
-    return (
-        runsAtLoadText(text) ||
-        parseImports(text).some((statement) => {
-            const next = statement.typeOnly ? null : tools.resolver.resolve(abs, statement.specifier);
-            return next !== null && runsAtLoad(tools, next.abs, seen);
-        })
-    );
-};
+/**
+ * Whether `abs` is loaded for what it does: it has a statement of its own at the top level (`registerAll();`). A
+ * variable that only builds its value (`const log = logger.scoped("x")`) is there for its importers, and the last use
+ * of the import is gone, so a bare import of such a module is a line the caller has to delete by hand.
+ */
+const runsAtLoad = (tools: Tools, abs: string): boolean =>
+    CODE_FILE.test(abs) &&
+    !DECLARATION_FILE.test(abs) &&
+    !abs.includes(`${sep}node_modules${sep}`) &&
+    runsAtLoadText(readSource(tools, abs) ?? "", { initializers: false });
 
 const specifierEntry = (name: string, typed: boolean): NamedSpecifier => ({
     raw: typed ? `type ${name}` : name,

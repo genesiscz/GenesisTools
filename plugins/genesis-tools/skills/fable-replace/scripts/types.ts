@@ -20,7 +20,10 @@ export interface LiteralOp {
     replace: string;
     /** Occurrence contract. Default 1 = "exactly once". */
     count?: number | "all";
-    /** The 1-based line on which the one occurrence to change starts, when the needle occurs more than once. */
+    /**
+     * The 1-based line on which the one occurrence to change starts, when the needle occurs more than once: a line of the
+     * file as it was before this run, whatever the ops above this one added or removed.
+     */
     atLine?: number;
     /** Match only where the needle STARTS a line, what `<<< delete` compiles to: "foo" never matches inside "notfoo". */
     wholeLines?: boolean;
@@ -307,12 +310,23 @@ export interface OpResult {
     currentSha256?: string;
     /** The paste op of a move or a copy: where its block came from and what it hashes to. */
     pasted?: PastedBlock;
+    /** A choice the op made that the caller did not write, told as a change of the run. */
+    note?: string;
+}
+
+/** One cut of an op, in the offsets of the text before it: `removed` characters at `at` became `added` others. */
+export interface Splice {
+    at: number;
+    removed: number;
+    added: number;
 }
 
 /** What one op's apply function returns: its result before applyOps adds the declared count. */
 export interface AppliedOp {
     content: string;
     result: Omit<OpResult, "expected">;
+    /** Every cut of the op in ascending order, when it knows them: they tell a later op which text is the file's own. */
+    splices?: Splice[];
 }
 
 export interface FileResult {
