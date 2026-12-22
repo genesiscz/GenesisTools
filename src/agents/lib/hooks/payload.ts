@@ -126,6 +126,16 @@ export function replaceToolCommand(input: Record<string, unknown> | undefined): 
     ]);
 }
 
+/**
+ * The shell commands a genesis_replace call runs around its edits: `verify`, `temporarily` and the test of `prove`.
+ * The guard reads them like typed ones, so this door does not run what a rule stops in a shell.
+ */
+export function replaceToolRuns(input: Record<string, unknown> | undefined): string[] {
+    const temporarily = record(input?.temporarily)?.command ?? input?.temporarily;
+
+    return [input?.verify, temporarily, record(input?.prove)?.test].flatMap((command) => str(command) ?? []);
+}
+
 /** Every path a genesis_replace input names, as written: each file item and its `renameTo`, and a renamed module. */
 function replaceToolPaths(input: Record<string, unknown> | undefined): string[] {
     const edits = Array.isArray(input?.edits) ? input.edits : [];

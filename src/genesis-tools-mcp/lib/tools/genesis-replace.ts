@@ -208,8 +208,9 @@ export async function spawnCli(request: ReplaceChildRequest): Promise<ReplaceChi
 }
 
 /**
- * The child's environment. The session it files its backups under is the `sessionId` input, else the calling session
- * of this request (the gateway's caller scope), and the harness comes from the caller's runtime agent. Inside a caller
+ * The child's environment. The session it files its backups under is the calling session of this request (the
+ * gateway's caller scope), so no caller writes into or prunes another session's undo trail; the `sessionId` input
+ * counts only when the caller is not known. The harness comes from the caller's runtime agent. Inside a caller
  * scope this process's own harness session variables describe nobody (the gateway), so they are dropped: an inherited
  * one would otherwise name another session. A stdio server has no caller scope, and its variables are its host's.
  */
@@ -228,7 +229,7 @@ function childEnv(sessionId: string | undefined): Record<string, string> {
         }
     }
 
-    const session = sessionId ?? caller?.sessionId ?? undefined;
+    const session = caller?.sessionId ?? sessionId;
     const harness = caller ? harnessOfRuntimeAgent(caller.agent) : null;
     if (session) {
         variables.FABLE_REPLACE_SESSION = session;
@@ -929,7 +930,7 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
             enum: [...VERIFY_CONTROLS],
             description: "ts: first prove that verify reports a planted type error",
         },
-        sessionId: { type: "string", description: "the session that owns the backup (default: the caller)" },
+        sessionId: { type: "string", description: "the session that owns the backup, when the caller is unknown" },
     },
     required: ["cwd"],
 };

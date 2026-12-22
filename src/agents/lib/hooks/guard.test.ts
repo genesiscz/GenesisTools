@@ -135,6 +135,29 @@ describe("evaluateGuard", () => {
         expect(evaluateGuard(payload({ tool: "Edit", command: "git checkout -- x" }), DEFAULT_HOOKS_CONFIG)).toBeNull();
     });
 
+    it("reads the commands that a replace call runs, and says nothing about its edits", () => {
+        const replace = (toolInput: Record<string, unknown>) =>
+            evaluateGuard(
+                payload({ tool: "mcp__genesis-tools__genesis_replace", command: "fable-replace a.ts", toolInput }),
+                DEFAULT_HOOKS_CONFIG
+            );
+        const blocked = "git checkout -- src/app.ts";
+
+        for (const input of [
+            { verify: blocked },
+            { temporarily: blocked },
+            { temporarily: { command: blocked, expect: "fail" } },
+            { prove: { test: blocked, without: ["a.ts"] } },
+        ]) {
+            const verdict = replace({ cwd: "/repo", ...input });
+            expect(verdict?.outcome).toBe("block");
+            expect(verdict?.message).toContain("git-checkout-overwrites-file");
+        }
+
+        expect(replace({ cwd: "/repo", verify: "bun run test a.test.ts" })).toBeNull();
+        expect(replace({ cwd: "/repo", edits: [{ file: "a.sh", append: blocked }] })).toBeNull();
+    });
+
     it("accepts the shell tool under codex and grok, not just Bash", () => {
         expect(
             evaluateGuard(payload({ tool: "shell", command: "git checkout -- x" }), DEFAULT_HOOKS_CONFIG)

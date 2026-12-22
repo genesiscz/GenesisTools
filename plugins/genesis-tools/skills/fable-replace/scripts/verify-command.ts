@@ -334,7 +334,9 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
     try {
         const receipt = process.env.FABLE_REPLACE_CONTROL_RECEIPT;
         if (owned && receipt) {
+            // The adapter names a path in a folder it just made. "wx": whatever is there already is not this run's file.
             fs.writeFileSync(receipt, stringifyJson({ probePath, probeContent: control.probeContent }), {
+                flag: "wx",
                 mode: 0o600,
             });
         }
