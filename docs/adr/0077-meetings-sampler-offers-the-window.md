@@ -106,7 +106,7 @@ All numbers were measured on the Mac, in the worktree of this change. The dumps 
 ## Note, 2026-12-22 00:10: the same windows on ear truth
 
 The 17 wrong windows of the results above were counted on ear truth and record truth together, and record truth is
-often another person's (ADR [0085](0085-meetings-main-voice-guess-and-ear-truth.md)). The same dumps scored apart, with
+often another person's (ADR [0091](0091-meetings-main-voice-guess-and-ear-truth.md)). The same dumps scored apart, with
 a voice group that belongs to the person of its other ear-named lines
 (`bun scripts/benchmarks/meetings/diar/windows.ts --labels a-ds`, at `fed3e4ca11` with the ledger of 2026-12-22, five
 meetings, 5,396 lines). Accepted, right, wrong and unjudged:
@@ -124,6 +124,6 @@ The rule stays off for two other reasons.
 - It teaches nothing yet. The voice library embeds the whole line and checks the key against the line's seconds, so a
   stretch that is shorter than its line gives no sample.
 - A sample is taken from a line of the record, and 10 of the 55 lines that ear truth can judge carry a wrong name
-  (`windows.ts --labels a-ds --samples`). The guard of ADR 0085 leaves 0 wrong where the ear-named lines vote in it.
+  (`windows.ts --labels a-ds --samples`). The guard of ADR 0091 leaves 0 wrong where the ear-named lines vote in it.
   Those same lines are the judge, so that 0 proves little. When only the answers vote, as in a meeting that nobody
   checked by ear, 6 of 46 samples are wrong. The gate is 0.

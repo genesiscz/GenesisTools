@@ -29,7 +29,7 @@ check and the admission are one decision.
    decision of a person that `authorityAt` accepts, and each check of the item's window and voice still runs.
    - `migrated`: a sample of the old store whose item still names the sample's person.
    - `moved`: the newest `correct` receipt about the sample gives it to its owner. The check of
-     [0085](0085-meetings-main-voice-guess-and-ear-truth.md) then counts the correction as one vote for that owner.
+     [0091](0091-meetings-main-voice-guess-and-ear-truth.md) then counts the correction as one vote for that owner.
    - `joined-away`: the item and the journal are read from the joined record. The joined meeting itself, and every copy
      of it, still refuses the sample as `same-recording`.
 5. **The strict tier admits nothing new.** The three reasons are guess-only, also when the window key fits.
@@ -51,7 +51,7 @@ is therefore still required to be a person's decision.
 
 ## Two guards that see different things
 
-- `contradictingPerson` (0085) compares **decisions** about one voice **inside one meeting**. It finds a wrong answer
+- `contradictingPerson` (0091) compares **decisions** about one voice **inside one meeting**. It finds a wrong answer
   also when the library knows neither person. It sees nothing in a meeting whose ranges hold no `heardVoice`, which is
   every meeting finished before it.
 - `doubtfulSamples` compares **sounds across the library**. It finds a wrong label in an old meeting and a mixed cut.
