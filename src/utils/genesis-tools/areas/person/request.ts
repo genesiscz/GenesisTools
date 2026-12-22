@@ -81,7 +81,7 @@ export function requestPlainText(request: Pick<NoticeInput, "reason" | "fields" 
         ...(row.detail ? [`  ${row.detail}`] : []),
         ...(row.action ? [`  ${requestActionLine(row.action)}`] : []),
     ]);
-    const covers = rows.length ? ["", "Confirming here covers every row above.", ...rows] : [];
+    const covers = rows.length ? ["", "Confirming here covers every row below.", ...rows] : [];
     return [request.reason, ...(fields.length || actions.length ? ["", ...fields, ...actions] : []), ...covers].join(
         "\n"
     );

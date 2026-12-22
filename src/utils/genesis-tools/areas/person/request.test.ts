@@ -1606,6 +1606,8 @@ test("a caller declares rows, extra buttons and answer words; a text-only reques
         { kind: "run-command", label: "Run", argv: ["rm", "-rf", "/"] },
         { kind: "open-link", label: "File", url: "file:///etc/hosts" },
         { kind: "play-meeting", label: "Play", meeting: "m", fromSec: -1, toSec: 2 },
+        { kind: "play-meeting", label: "Play", meeting: "m", fromSec: 3, toSec: 3 },
+        { kind: "play-meeting", label: "Play", meeting: "m", fromSec: 9, toSec: 2 },
     ]) {
         expect(noticeInputSchema.safeParse({ ...plain, actions: [action] }).success).toBe(false);
     }
