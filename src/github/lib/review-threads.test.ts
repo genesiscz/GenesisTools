@@ -738,6 +738,8 @@ describe("declared severity and category", () => {
             "low",
             null,
         ],
+        ["prose with a pipe is not a header", "Low | latency fix", "low", null],
+        ["prose with a severity word last is not a header", "raise the priority | low", "low", null],
         ["a plain comment falls back to the words", "there is a bug in the loop", "high", null],
     ] as const)("%s", (_name, body, severity, category) => {
         expect(classifyReviewComment(body)).toEqual({ severity, category });

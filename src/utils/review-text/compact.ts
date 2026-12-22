@@ -56,6 +56,10 @@ const MASKED = new RegExp(`${MASK_OPEN}(\\d+)${MASK_CLOSE}`, "g");
 
 /** A fence line, also inside quotes and list items: the prefix, then the run of backticks or tildes, then the info. */
 const FENCE = /^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
+/** The quote, heading and list marks before the words of a line. */
+const LINE_PREFIX = /^(?:[\s>#]|(?:[-*+]|\d{1,9}[.)])[ \t]+)+/;
+/** A line that starts a block of its own, so a code span opened above it cannot go on. */
+const BLOCK_START = /^(?:(?:`{3,}|~{3,})|#{1,6}[ \t]|(?:[-*+]|\d{1,9}[.)])[ \t]|\||<\/?(?:details|summary)\b)/i;
 const NEXT_TOKEN = /\n|<!--|`+|<pre\b/gi;
 const ICON_SIDE = 32;
 /** An SVG is a badge or an icon. Its file name (`severity-high.svg`) is what is left when it has no alt text. */
@@ -237,10 +241,10 @@ function isFoldedTitle(title: string): boolean {
 
 /** A suggested change or a declared severity makes a section a finding, whatever its title says. */
 function holdsFinding(raw: string): boolean {
-    return (
-        /^[\s>]*(?:`{3,}|~{3,})suggestion\b/m.test(raw) ||
-        raw.split("\n").some((line) => declaredReviewClass(line) !== null)
-    );
+    return raw.split("\n").some((line) => {
+        const info = line.match(FENCE)?.[3].trim();
+        return /^suggestion\b/.test(info ?? "") || declaredReviewClass(line.replace(LINE_PREFIX, "")) !== null;
+    });
 }
 
 /** Replaces code by one-line placeholders and drops HTML comments, reading left to right so neither hides the other. */
@@ -337,12 +341,41 @@ function fenceEndAt(source: string, start: number): number | null {
     return source.length;
 }
 
-/** Where the inline code span ends whose opening run of backticks is `run`; null for a run with no partner on its line. */
+/** Where the inline code span ends whose opening run of backticks is `run`; null for a run with no partner in its paragraph. */
 function spanEndAt(source: string, from: number, run: string): number | null {
-    const newline = source.indexOf("\n", from);
-    const line = source.slice(from, newline === -1 ? source.length : newline);
-    const close = [...line.matchAll(/`+/g)].find((match) => match[0].length === run.length);
-    return close ? from + close.index + run.length : null;
+    const depth = quoteDepth(source.slice(source.lastIndexOf("\n", from - 1) + 1, from));
+    let start = from;
+
+    while (start <= source.length) {
+        const newline = source.indexOf("\n", start);
+        const line = source.slice(start, newline === -1 ? source.length : newline);
+
+        if (start !== from) {
+            const words = line.replace(/^[\s>]+/, "");
+
+            if (words === "" || quoteDepth(line) > depth || BLOCK_START.test(words)) {
+                return null;
+            }
+        }
+
+        const close = [...line.matchAll(/`+/g)].find((match) => match[0].length === run.length);
+
+        if (close) {
+            return start + close.index + run.length;
+        }
+
+        if (newline === -1) {
+            break;
+        }
+
+        start = newline + 1;
+    }
+
+    return null;
+}
+
+function quoteDepth(line: string): number {
+    return line.match(/^(?:[ \t]*>)*/)?.[0].replace(/[ \t]/g, "").length ?? 0;
 }
 
 function preEndAt(source: string, from: number): number | null {

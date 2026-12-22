@@ -1266,6 +1266,14 @@ describe("LLM review formats", () => {
         }
     });
 
+    test("names a place that only a folded section of a bot comment holds", () => {
+        const body =
+            "Review done.\n\n<details>\n<summary>Prompt for AI Agents</summary>\n\nFix src/new.ts:7 and src/old.ts:3.\n\n</details>";
+        const line = collapseBotComment({ ...comments[0], body }, ["src/old.ts:3"]);
+        expect(line).toContain("names src/new.ts:7");
+        expect(line).not.toContain("src/old.ts");
+    });
+
     test("keeps human bodies and offers full bot bodies", () => {
         const compact = formatPrCommentsLLM(comments, "sess-1");
         expect(compact).toContain(comments[3].body);

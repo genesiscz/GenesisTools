@@ -634,7 +634,7 @@ function isBot(comment: CommentWithUrl): boolean {
  * names that no thread holds (`threadPlaces`), because a review body can carry findings that never became a thread.
  */
 export function collapseBotComment(comment: CommentWithUrl, threadPlaces: readonly string[] = []): string {
-    const visibleBody = compactComment(comment.body).text;
+    const { text: visibleBody, folded } = compactComment(comment.body);
     const lines = visibleBody.split("\n");
     const status =
         lines.find((line) => line.trim() && !/^\s*>?\s*\[!\w+\]\s*$/.test(line))?.trim() ??
@@ -652,7 +652,8 @@ export function collapseBotComment(comment: CommentWithUrl, threadPlaces: readon
     const sha = progressBody.match(
         /\b(?:head(?:\s+(?:commit|sha|oid))?|commit(?:\s+sha)?)[\s*]*[:|=]?[\s`*]*([a-f0-9]{7,40})\b/i
     )?.[1];
-    const places = placesOutside(threadPlaces, visibleBody);
+    const named = [visibleBody, ...folded.flatMap((section) => section.places)].join("\n");
+    const places = placesOutside(threadPlaces, named);
     const more = places.length > STATUS_PLACES_SHOWN ? `, +${places.length - STATUS_PLACES_SHOWN}` : "";
     return [
         `@${comment.author}`,
