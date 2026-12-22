@@ -195,13 +195,21 @@ which has no shell heredoc and should parse no human text.
   `bun plugins/genesis-tools/skills/fable-replace/scripts/cli.ts --json` in `cwd`, with the payload on stdin, as the
   leader of its own process group. A cancelled call or the 16-minute deadline ends the whole group, the verify command
   included.
-- `genesis_replace` takes `cwd` (absolute, required) and exactly one of `edits` (FileEdit objects, a RegExp field as
-  `{source, flags}`), `spec` (FRSPEC text) or `renameModule` (`{file, symbol, to, roots}`). `dryRun`, `diff`
-  (`none`, `stat` (default) or `full`), `verify`, `verifyControl: "ts"` and `sessionId` are optional. An unknown
-  argument, a relative `cwd` or a second door is refused before anything runs.
-- The answer's `structuredContent` is the CLI's report (`v: 1`, `ok`, `exitCode` 0 to 3, `files`, `written`,
-  `backupDir`, `verify`), and `isError` follows `ok`. The text is one summary line and at most 60 lines of the
-  CLI's stderr. A CLI that prints no report gives an error answer with its exit code and the end of its output.
+- `genesis_replace` takes `cwd` (absolute, required) and exactly one door: one flat edit
+  (`{cwd, file, find, replace}`, with `at`, `expected`, `insertAfter`, `insertBefore`, `append` and the like beside
+  `file`), `edits` (FileEdit objects, a RegExp field as `{source, flags}`), `spec` (FRSPEC text), `renameModule`
+  (`{file, symbol, to, roots}`), `undo` (the token of an earlier answer), `conflicts: true` (list the merge conflicts
+  under `cwd`) or `resolve` (one choice per conflict id). An unknown argument, a relative `cwd` or a second door is
+  refused before anything runs, and the refusal names the key that was meant.
+- `check` is `fast` (default: unused and missing imports, format, data syntax, accidents, all before the write),
+  `full` (also the type errors and the linked tests, after the write; a defect keeps the files and exits 3) or `none`.
+  `prove: {test, without: [<files>]}` shows that a test fails without a change and passes with it. `temporarily` is a
+  command: the edits are applied, it runs, and the files are put back. `dryRun`, `diff`, `verify`, `verifyControl: "ts"`
+  and `sessionId` are optional.
+- The answer is short by default: `{v: 1, ok, wrote, warnings, undo}` with a `file:line +added -removed` for each
+  file, and for a failure the reason with the lines to read again. `report: "full"` answers the CLI's whole report
+  (`exitCode` 0 to 3, `files`, `written`, `backupDir`, `verify`). `isError` follows `ok`. A CLI that prints no
+  report gives an error answer with its exit code and the end of its output.
 - The backup goes to the calling session's scratch folder: the child gets `FABLE_REPLACE_SESSION` (the `sessionId`
   input, else the gateway's caller) and `FABLE_REPLACE_HARNESS` (the caller's harness).
 - `genesis_replace_find` takes `cwd`, `pattern`, `regex`, `flags`, `roots` (default `["."]`) and `exts`, and
