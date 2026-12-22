@@ -214,6 +214,12 @@ const IDENTIFIER_RE = /^[A-Za-z_$][\w$]*$/;
 const needleRegex = (needle: string, flags = ""): RegExp =>
     new RegExp(IDENTIFIER_RE.test(needle) ? identifierPattern(needle) : escapeRegex(needle), flags);
 
+/** The `g` form of a pattern: a string as `needleRegex` reads it, a RegExp with its own flags. */
+const globalRegex = (pattern: string | RegExp): RegExp =>
+    typeof pattern === "string"
+        ? needleRegex(pattern, "g")
+        : new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+
 /**
  * Occurrences per file, ready to paste into `expect:` / `count:`. Two independent
  * trial runs hand-rolled `grep -o … | wc -l` loops for exactly this, then transcribed
@@ -225,10 +231,7 @@ const needleRegex = (needle: string, flags = ""): RegExp =>
  * used as given, with the `g` flag forced on.
  */
 export const countMatches = ({ files, pattern, quiet = false }: CountMatchesParams): Record<string, number> => {
-    const rx =
-        typeof pattern === "string"
-            ? needleRegex(pattern, "g")
-            : new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+    const rx = globalRegex(pattern);
     const counts: Record<string, number> = {};
     for (const file of files) {
         if (!fs.existsSync(file)) {
@@ -363,6 +366,32 @@ export const findFiles = ({ roots, containing, exts = [".ts", ".tsx"] }: FindFil
     });
 };
 
+/** More lines than this say nothing that the counts do not, and cost the caller more than a read of the files. */
+const MAX_RECON_LINES = 60;
+const MAX_RECON_LINE_CHARS = 200;
+
+/** `12: the text` of each line where a match starts, so a caller writes its edits without a read of the file. */
+const matchedLines = (file: string, pattern: string | RegExp): string[] => {
+    const text = fs.readFileSync(file, "utf8");
+    const rows = text.split("\n");
+    const numbers = new Set<number>();
+    let line = 1;
+    let at = 0;
+    for (const match of text.matchAll(globalRegex(pattern))) {
+        for (let next = text.indexOf("\n", at); next !== -1 && next < match.index; next = text.indexOf("\n", at)) {
+            line++;
+            at = next + 1;
+        }
+
+        numbers.add(line);
+    }
+
+    return [...numbers].map((number) => {
+        const row = rows[number - 1].trim();
+        return `${number}: ${row.length > MAX_RECON_LINE_CHARS ? `${row.slice(0, MAX_RECON_LINE_CHARS - 1)}…` : row}`;
+    });
+};
+
 /**
  * Every file under `roots` that names `pattern`, as one report a caller reads as data (`--find --json`, the MCP
  * tool `genesis_replace_find`). It prints nothing. It composes findFiles, countMatches and shadowedFiles, so a count
@@ -414,12 +443,21 @@ export const recon = ({
         const rel = path.relative(base, file);
         return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? file : rel;
     };
-    const files = hits.map((file) => ({ file: shown(file), count: counts[file], declares: declaring.has(file) }));
+    const lines = new Map(hits.map((file) => [file, matchedLines(file, pattern)]));
+    const lineCount = [...lines.values()].reduce((sum, list) => sum + list.length, 0);
+    const isShort = lineCount <= MAX_RECON_LINES;
+    const files = hits.map((file) => ({
+        file: shown(file),
+        count: counts[file],
+        declares: declaring.has(file),
+        ...(isShort ? { lines: lines.get(file) } : {}),
+    }));
     return {
         v: 1,
         pattern: typeof pattern === "string" ? pattern : String(pattern),
         roots: [...roots],
         total: files.reduce((sum, row) => sum + row.count, 0),
         files,
+        ...(isShort ? {} : { linesLeftOut: lineCount }),
     };
 };

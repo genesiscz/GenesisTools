@@ -74,9 +74,24 @@ describe("recon", () => {
             roots: ["src"],
             total: 6,
             files: [
-                { file: path.join("src", "foo.ts"), count: 3, declares: true },
-                { file: path.join("src", "use.ts"), count: 2, declares: false },
-                { file: path.join("src", "view.tsx"), count: 1, declares: false },
+                {
+                    file: path.join("src", "foo.ts"),
+                    count: 3,
+                    declares: true,
+                    lines: ["1: export const Foo = 1;", "2: export const twice = Foo + Foo;"],
+                },
+                {
+                    file: path.join("src", "use.ts"),
+                    count: 2,
+                    declares: false,
+                    lines: ['1: import { Foo } from "./foo";', "2: export const one = Foo;"],
+                },
+                {
+                    file: path.join("src", "view.tsx"),
+                    count: 1,
+                    declares: false,
+                    lines: ['1: import { Foo } from "./foo";'],
+                },
             ],
         });
         const absolute = report.files.map((row) => path.join(dir, row.file));
@@ -109,7 +124,30 @@ describe("recon", () => {
     test("a file that imports and declares the name (a local wrapper) declares it too", () => {
         const report = recon({ roots: ["wrap"], pattern: "Foo", cwd: dir });
 
-        expect(report.files).toEqual([{ file: path.join("wrap", "foo.ts"), count: 2, declares: true }]);
+        expect(report.files.map(({ file, count, declares }) => ({ file, count, declares }))).toEqual([
+            { file: path.join("wrap", "foo.ts"), count: 2, declares: true },
+        ]);
+    });
+
+    test("more than 60 lines give the counts alone and say how many lines are left out; a long line is cut", () => {
+        const lines = Array.from({ length: 60 }, (_, index) => `    use(Bar, ${index});`);
+        put("many/a.ts", `${lines.join("\n")}\n`);
+        const fits = recon({ roots: ["many"], pattern: "Bar", cwd: dir });
+
+        expect(fits.files[0].lines).toHaveLength(60);
+        expect(fits.files[0].lines?.[59]).toBe("60: use(Bar, 59);");
+        expect(fits.linesLeftOut).toBeUndefined();
+
+        put("many/b.ts", `const text = "${"x".repeat(300)}"; use(Bar);\r\n`);
+        const over = recon({ roots: ["many"], pattern: "Bar", cwd: dir });
+
+        expect(over.linesLeftOut).toBe(61);
+        expect(over.files.some((row) => row.lines !== undefined)).toBe(false);
+
+        const [long] = recon({ roots: ["many/b.ts"], pattern: "Bar", cwd: dir }).files[0].lines ?? [];
+
+        expect(long).toHaveLength(203);
+        expect(long.endsWith("…")).toBe(true);
     });
 
     test("a root outside cwd keeps its files absolute", () => {

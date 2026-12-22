@@ -340,9 +340,17 @@ describe("a git fixture: --find, --rename-module, --rollback and an untracked gi
             roots: ["."],
             total: 7,
             files: [
-                { file: "Foo.ts", count: 1, declares: true },
-                { file: "lib/deep.ts", count: 3, declares: false },
-                { file: "use.ts", count: 3, declares: false },
+                { file: "Foo.ts", count: 1, declares: true, lines: [expect.stringMatching(/^\d+: .*Foo/)] },
+                {
+                    file: "lib/deep.ts",
+                    count: 3,
+                    declares: false,
+                    lines: [
+                        '1: import { Foo } from "../Foo";',
+                        "3: export const kind = (value: Foo): string => value.name;",
+                    ],
+                },
+                { file: "use.ts", count: 3, declares: false, lines: expect.any(Array) },
             ],
         });
     });
