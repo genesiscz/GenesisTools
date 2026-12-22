@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { concurrentMap } from "@genesiscz/utils/async";
+import { decimate } from "@genesiscz/utils/audio/decimate";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { EvidenceSpan } from "@genesiscz/utils/meetings/sources";
@@ -194,18 +195,6 @@ const BATCH = 20;
 const DECODERS = 4;
 const SAVE_LOCK_MS = 30_000;
 
-function lowRate(samples: Float32Array): Float32Array {
-    const step = SPEECH_RATE / ECHO_RATE;
-    return Float32Array.from({ length: Math.floor(samples.length / step) }, (_, index) => {
-        let sum = 0;
-        for (let i = index * step; i < (index + 1) * step; i++) {
-            sum += samples[i]!;
-        }
-
-        return sum / step;
-    });
-}
-
 /** Lays a sound into `target`, whose first sample is `fromSec` on the same clock as `zeroSec`. */
 function lay(target: Float32Array, fromSec: number, sound: Float32Array, zeroSec: number): void {
     const offset = Math.round((zeroSec - fromSec) * ECHO_RATE);
@@ -356,7 +345,9 @@ export async function measureOwnChannels(options: {
             unheard.map((own) => decoded.get(own)!),
             signal
         );
-        const sounds = new Map([...decoded].map(([own, samples]) => [own.file, lowRate(samples)]));
+        const sounds = new Map(
+            [...decoded].map(([own, samples]) => [own.file, decimate(samples, SPEECH_RATE / ECHO_RATE)])
+        );
         const heardMics = mics.filter(({ file }) => sounds.has(file));
         const echoes = await measureEcho({ mics: heardMics, pieces, sounds, listener, signal });
         const rows = batch.flatMap((own): SavedPiece[] => {
