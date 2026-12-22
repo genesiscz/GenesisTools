@@ -212,8 +212,13 @@ struct VoiceCorrectionReply: Decodable, Equatable {
 
     var isMerge: Bool { mechanism == "merge" }
     var undoCall: UndoCall? {
-        if let undo { return undo.method == MeetingsAPI.PeopleUnmerge.name ? .unmerge(undo.token) : .voices(undo.token) }
-        return token.map(UndoCall.voices)
+        guard let undo else { return token.map(UndoCall.voices) }
+        switch undo.method {
+        case MeetingsAPI.PeopleUnmerge.name: return .unmerge(undo.token)
+        case MeetingsAPI.VoicesUndo.name: return .voices(undo.token)
+        // A method this app does not know must not send its token to an endpoint that changes something else.
+        default: return nil
+        }
     }
 
     func require(_ expected: String) throws {

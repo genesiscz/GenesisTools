@@ -158,7 +158,7 @@ enum LibraryCorrection: Equatable {
         guard case .rename(let from, let to) = self else { return "\(Plural.count(ids.count, "sample")) affected. \(impact) \(effect)" }
         guard reply.isMerge else { return "\(Plural.count(ids.count, "sample")) of \(from.name) will carry the name \(to.name). \(impact) \(effect)" }
         let samples = ids.isEmpty ? "No sample changes its owner." : "\(Plural.count(ids.count, "sample")) of \(from.name) will join \(to.name)."
-        return "The people list and the voice library join \(from.name) and \(to.name). \(samples) \(effect) Undo splits them again."
+        return "The people list and the voice library join \(from.name) and \(to.name). \(samples) \(impact) \(effect) Undo splits them again."
     }
 
     @MainActor
