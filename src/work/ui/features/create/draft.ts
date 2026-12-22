@@ -50,6 +50,8 @@ const SEEN_TYPES: ReadonlySet<ItemType> = new Set<ItemType>(["bug", "incident", 
 /** The types that hold other work: they ask for dates and an estimate. */
 const CONTAINER_TYPES: ReadonlySet<ItemType> = new Set<ItemType>(["epic", "feature", "handoff"]);
 
+const PLAN_FIELDS: ReadonlySet<string> = new Set(["start", "due", "estimate"]);
+
 export interface TypeShape {
     /** Show where, why and what a user sees open. */
     seen: boolean;
@@ -66,8 +68,8 @@ export interface TypeShape {
 export function shapeOf(type: ItemType, required: readonly string[] = []): TypeShape {
     return {
         seen: SEEN_TYPES.has(type) || required.some((field) => field in SPOTTED_LABEL),
-        plan: CONTAINER_TYPES.has(type),
-        acceptance: !CONTAINER_TYPES.has(type) && !SEEN_TYPES.has(type),
+        plan: CONTAINER_TYPES.has(type) || required.some((field) => PLAN_FIELDS.has(field)),
+        acceptance: required.includes("acceptance") || (!CONTAINER_TYPES.has(type) && !SEEN_TYPES.has(type)),
     };
 }
 

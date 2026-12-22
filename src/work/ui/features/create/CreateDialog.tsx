@@ -297,6 +297,9 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
         merged.type,
         rules.filter((rule) => rule.level === "required").map((rule) => rule.field)
     );
+    // A required one of these two is shown with the seen fields; else it waits under "More fields".
+    const openExtras = (["cost", "measured"] as const).filter((field) => ruleOf(field)?.level === "required");
+    const foldedExtras = (["cost", "measured"] as const).filter((field) => ruleOf(field)?.level !== "required");
 
     const params = addParams(draft, merged, parentRef);
     const titled = merged.title.trim() !== "";
@@ -394,7 +397,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             return;
         }
 
-        const here = /^\/p\/[^/]+\/?$/.test(pathname) && pathname.startsWith(`/p/${encodeURIComponent(project)}`);
+        const here = pathname.replace(/\/$/, "") === `/p/${encodeURIComponent(project)}`;
         void navigate({
             to: "/p/$project",
             params: { project },
@@ -552,6 +555,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
             {spottedField("where", false)}
             {spottedField("why", true)}
             {spottedField("userSees", true)}
+            {openExtras.map((field) => spottedField(field, false))}
         </div>
     );
 
@@ -911,8 +915,7 @@ export function CreateDialog({ prefill, project: pageProject, onClose }: CreateD
                             {!shape.plan && planFields}
                             {!shape.seen && seenFields}
                             {!shape.acceptance && acceptanceField}
-                            {spottedField("cost", false)}
-                            {spottedField("measured", false)}
+                            {foldedExtras.map((field) => spottedField(field, false))}
                             <Checkbox
                                 label="A live user can hit it"
                                 checked={draft.production}
