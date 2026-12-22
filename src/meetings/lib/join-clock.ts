@@ -55,9 +55,11 @@ export interface JoinGap {
 /** The gaps of a joined record, in time order; none on a single recording. */
 export function joinGaps(record: Pick<MeetingRecord, "join">): JoinGap[] {
     const parts = joinParts(record);
-    return parts.slice(1).map((after, index) => {
+    return parts.slice(1).flatMap((after, index) => {
         const before = parts[index]!;
-        return { fromSec: before.endSec, toSec: partStartSec(after), before, after };
+        const toSec = partStartSec(after);
+        // Recordings that abut leave no stretch where nothing was recorded.
+        return toSec > before.endSec ? [{ fromSec: before.endSec, toSec, before, after }] : [];
     });
 }
 
