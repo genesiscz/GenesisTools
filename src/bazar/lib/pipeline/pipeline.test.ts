@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,6 +22,7 @@ import {
     redactEntry,
     requestLogCutoff,
     requestStatusLabel,
+    trashWithRm,
 } from "@app/bazar/lib/pipeline/request-log";
 import { runRead } from "@app/bazar/lib/pipeline/run-read";
 import { fakeFetcher, testContext } from "@app/bazar/lib/pipeline/test-context";
@@ -36,6 +37,7 @@ import type { RawListing } from "@app/bazar/lib/types";
 import { FetchBlockedError, Fetcher, FetchHttpError } from "@app/fetch/lib/fetcher";
 import type { HttpTransport, TransportRequest, TransportResponse } from "@app/fetch/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
+import * as removal from "@genesiscz/utils/rm";
 import { z } from "zod";
 
 const T0 = new Date("2026-12-01T00:00:00.000Z");
@@ -619,6 +621,36 @@ describe("request log", () => {
         } finally {
             db.close();
             rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test("an old day folder that no rm rule names goes, and one that a rule asks about stays", () => {
+        const { target } = removal.planRemoval(
+            [import.meta.path],
+            removal.defaultRuleContext(removal.loadRmConfig(), removal.rmCallerFromRuntime(), process.cwd())
+        )[0]!;
+        const planned = (day: string, rule: string): removal.RmPlanItem => ({
+            target: { ...target, path: `/requests/${day}` },
+            verdict: { kind: "ask", rule, reason: rule },
+        });
+        const plan = spyOn(removal, "planRemoval").mockReturnValue([
+            planned("2026-11-20", "default"),
+            planned("2026-11-21", "git-tracked"),
+        ]);
+        const moved: string[] = [];
+        const move = spyOn(removal, "moveToTrash").mockImplementation((requests) => {
+            moved.push(...requests.map((request) => request.target.path));
+            return null;
+        });
+        const drain = spyOn(removal, "kickDrainer").mockImplementation(() => undefined);
+
+        try {
+            trashWithRm(["/requests"]);
+            expect(moved).toEqual(["/requests/2026-11-20"]);
+        } finally {
+            plan.mockRestore();
+            move.mockRestore();
+            drain.mockRestore();
         }
     });
 });
