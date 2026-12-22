@@ -1997,6 +1997,19 @@ test("a sequence that is cancelled while ax-tool is built ends at once, and star
     await expect(session.request({ input: { op: "observe" } })).rejects.toThrow();
     expect(waits).toHaveLength(1);
 });
+test("a session that is closed before its start asks for no ax-tool build", async () => {
+    let builds = 0;
+    const session = new NativeControlSession({
+        app: "Fixture",
+        binary: async () => {
+            builds++;
+            return "/nonexistent/ax-tool";
+        },
+    });
+    await session.close();
+    await expect(session.start()).rejects.toThrow();
+    expect(builds).toBe(0);
+});
 test("generic sequence refuses low confidence and never restores after uncertain delivery", async () => {
     const input = {
         app: "Fixture",
