@@ -101,6 +101,17 @@ describe("findSpokenIdentifiers", () => {
     });
 });
 
+describe("findReadAloud with no minimum", () => {
+    test("an entry with no spoken word, or no shared one, matches nothing", () => {
+        const entries = [{ text: "!!!" }, { text: "something else entirely" }] as Parameters<
+            typeof findReadAloud
+        >[0]["entries"];
+
+        expect(findReadAloud({ entries, lines: [], minShared: 0 })).toEqual([]);
+        expect(findReadAloud({ entries, lines: docLines("a.md", "one two three four"), minShared: 0 })).toEqual([]);
+    });
+});
+
 describe("restatesSpokenWords", () => {
     test("a plain code name made of the said words only restates them", () => {
         expect(restatesSpokenWords("entity data", "EntityData")).toBe(true);
