@@ -20,6 +20,7 @@ import { requestAfterProject, requestAfterRecording } from "../engine-jobs/reque
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
 import { createEngineWaker } from "../engine-jobs/wake";
+import { setMeetingFields } from "../meeting-fields";
 import { StaleSuggestionError } from "../suggest";
 import type { RunSuggestOptions, runSuggest } from "../suggest-run";
 import { HOLD_WAITING_MS, MeetingEngineJobs, type MeetingEngineJobsOptions } from "./engine-jobs";
@@ -560,6 +561,30 @@ describe("the end of a recording", () => {
             raw.projects = { shop: { engine: { afterRecording: "off" } } };
         });
         expect(await requestAfterProject(store, id)).toBeUndefined();
+    });
+
+    test("a project set by hand runs the engine once more too, and the same project again does not", async () => {
+        const { create, store } = await rig();
+        const record = await create("Planning");
+        const jobs = new EngineJobStore();
+        const config = new MeetingsConfigStore();
+        await config.update((raw) => {
+            raw.projects = { shop: {} };
+        });
+        const { job } = await jobs.request({ meeting: record.id, trigger: "recording-end" });
+        await jobs.change(job.id, { set: { state: "done" } });
+
+        const set = (from: typeof record, change: { project?: string; title?: string }) =>
+            setMeetingFields({ store, config, record: from, change, quiet: true });
+        const { record: titled } = await set(record, { title: "Plan" });
+        expect(jobs.list({ meeting: record.id })).toHaveLength(1);
+        const { record: updated } = await set(titled, { project: "shop" });
+        const again = jobs.list({ meeting: record.id, active: true });
+        expect(again).toMatchObject([{ project: "shop", trigger: "project-set", state: "waiting" }]);
+
+        await jobs.change(again[0].id, { set: { state: "done" } });
+        await set(updated, { project: "shop" });
+        expect(jobs.list({ meeting: record.id })).toHaveLength(2);
     });
 
     test("never throws, so a recording ends whatever the queue does", async () => {
