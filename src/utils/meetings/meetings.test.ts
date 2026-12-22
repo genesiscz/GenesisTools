@@ -1718,6 +1718,16 @@ describe("calibrateChannels", () => {
         );
     });
 
+    test("the order in which our own code wrote the channels needs no passage to prove it", () => {
+        const short = passages({ mic: 1, call: 0 });
+        expect(calibrateChannels(...short, { sourceLayout: "left-mic" }).layout).toBe("unknown");
+        expect(calibrateChannels(...short, { writtenLayout: "left-mic" })).toMatchObject({
+            layout: "left-mic",
+            segments: { mic: 1, system: 0 },
+            reason: "our own recording was written in this order",
+        });
+    });
+
     test("one side that is on the wrong channel, between the channels or too short leaves the order unknown", () => {
         const left = { sourceLayout: "left-mic" } as const;
         for (const side of [

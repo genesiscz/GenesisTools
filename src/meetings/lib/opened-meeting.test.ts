@@ -192,6 +192,28 @@ describe("OpenedMeeting", () => {
         expect(new MeetingStore(store.storage).read(record.id)?.evidence?.channels).toBeUndefined();
     });
 
+    test("the file of our own two tracks knows its microphone, however short the recording is", async () => {
+        const { store, record } = await newRecord();
+        const folder = store.folder(record.id);
+        mkdirSync(join(folder, "audio"), { recursive: true });
+        mkdirSync(join(folder, "evidence"), { recursive: true });
+        const layoutWith = async (name: string) => {
+            const path = join(folder, "audio", name);
+            writeFileSync(path, "fixture");
+            writeFileSync(join(folder, "evidence", "energy.bin"), Buffer.from(new Float32Array(200).fill(500).buffer));
+            const audio = { sourceMeetingId: "abc", path, sha256: "0".repeat(64), bytes: 7, savedAt: record.start };
+            const saved = await store.update(record.id, { command: "test", change: "sound" }, (next) => {
+                next.audio = { sources: { wisprflow: audio } };
+            });
+            const source = { ...fakeSource({ evidence: null }), sourceLayout: "left-mic" as const };
+            return (await OpenedMeeting.of(store, saved, { source, sourceMeetingId: "abc" }).energy()).calibration
+                ?.layout;
+        };
+
+        expect(await layoutWith("provider.ogg")).toBe("unknown");
+        expect(await layoutWith("two-channels-0123456789abcdef.ogg")).toBe("left-mic");
+    });
+
     test("a line reads its channel from segments on the clock of the sound", async () => {
         const { store, record } = await newRecord();
         const audioPath = join(store.folder(record.id), "planning.wav");

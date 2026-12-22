@@ -32,6 +32,7 @@ import {
     screenRecordLine,
 } from "../lib/screen-leads";
 import { fail, formatFlag, TOOL, unknownMeetingText } from "../lib/shared";
+import { listSoundTracks } from "../lib/sound";
 import { localCompletionSource } from "../lib/sources";
 import { meetingVoices } from "../lib/voice";
 import { voiceReadiness } from "../lib/voice-readiness";
@@ -343,7 +344,11 @@ async function evidence(
         if (!channels) {
             ui.dim("audio energy: not checked (no audio on this Mac, or ffmpeg is missing)");
         } else if (channels.layout === "unknown") {
-            ui.warn(`audio energy: not used, the microphone channel is unknown: ${channels.reason}`);
+            const { source } = await opened.linked();
+            const own = (await listSoundTracks(opened)).some((track) => track.kind === "mic-raw");
+            ui.warn(
+                `audio energy: not used, the sound of ${source.label} does not show which of its channels is the microphone: ${channels.reason}${own ? ". Our own recording has the microphone in a track of its own" : ""}`
+            );
         } else if (channels.reason) {
             ui.dim(`audio energy: ${channels.layout} (${channels.reason})`);
         } else {

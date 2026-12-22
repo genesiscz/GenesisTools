@@ -44,6 +44,7 @@ import {
 import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
+import { writtenLayoutOf } from "./own-recording/two-channels";
 import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
 import { missingProjectWarning } from "./project";
@@ -446,7 +447,12 @@ export class OpenedMeeting {
     private async calibrationOptions(): Promise<ChannelCalibrationOptions> {
         const { global } = await this.config();
         const { source } = await this.linked();
-        return { minSeparation: global.speakerLabels.channels.minSeparation, sourceLayout: source.sourceLayout };
+        const writtenLayout = writtenLayoutOf(recordSourceAudio(this.current)?.path);
+        return {
+            minSeparation: global.speakerLabels.channels.minSeparation,
+            sourceLayout: source.sourceLayout,
+            ...(writtenLayout ? { writtenLayout } : {}),
+        };
     }
 
     /** The evidence the rules may read: no speaking readings when the record's platform has no speaking indicator. */

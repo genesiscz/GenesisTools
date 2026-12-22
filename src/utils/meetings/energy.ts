@@ -246,6 +246,8 @@ function loudWindowShare(channel: Float32Array, energy: ChannelEnergy) {
 export interface ChannelCalibrationOptions {
     minSeparation?: number;
     sourceLayout?: Exclude<ChannelLayout, "unknown">;
+    /** The order in which our own code wrote the two channels. It is a fact, so no passage has to prove it. */
+    writtenLayout?: Exclude<ChannelLayout, "unknown">;
     reportSourceShare?: boolean;
     /** Loud 100 ms windows each channel needs before the source layout counts as verified. Meetings keep the default; a live test passes fewer. */
     minSourceWindows?: number;
@@ -287,6 +289,7 @@ export function calibrateChannels(
     {
         minSeparation = DEFAULT_CHANNEL_MIN_SEPARATION,
         sourceLayout,
+        writtenLayout,
         reportSourceShare,
         minSourceWindows,
     }: ChannelCalibrationOptions = {}
@@ -299,6 +302,15 @@ export function calibrateChannels(
         ...(micMedian === undefined ? {} : { micMedian: Math.round(micMedian * 1000) / 1000 }),
         ...(systemMedian === undefined ? {} : { systemMedian: Math.round(systemMedian * 1000) / 1000 }),
     };
+
+    if (writtenLayout) {
+        return {
+            layout: writtenLayout,
+            ...medians,
+            segments: counted,
+            reason: "our own recording was written in this order",
+        };
+    }
 
     if (counted.mic < CALIBRATION_MIN_SEGMENTS || counted.system < CALIBRATION_MIN_SEGMENTS) {
         let sourceMicShare: number | undefined;

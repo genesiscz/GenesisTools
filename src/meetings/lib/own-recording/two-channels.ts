@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, renameSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pcm16 } from "@genesiscz/utils/audio/wav";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import type { PreservedSourceAudio } from "@genesiscz/utils/meetings/record";
 import { AUDIO_FOLDER, type SoundTrack } from "../sound";
 import { SPEECH_RATE } from "./listen";
 import { TrackSound } from "./track-sound";
+
+const FILE_NAME = "two-channels-";
+
+/** The channel order of a file that `writeTwoChannels` wrote; undefined for every other sound. */
+export function writtenLayoutOf(path: string | undefined): "left-mic" | undefined {
+    return path && basename(path).startsWith(FILE_NAME) ? "left-mic" : undefined;
+}
 
 /** One write to the encoder holds this much sound. */
 const BLOCK_SEC = 60;
@@ -36,7 +43,7 @@ export async function writeTwoChannels(options: {
         0,
         ...own.flatMap((track) => track.pieces.map(({ zeroSec, durationSec }) => zeroSec + durationSec))
     );
-    const pending = join(folder, AUDIO_FOLDER, `.two-channels-${randomUUID()}.ogg`);
+    const pending = join(folder, AUDIO_FOLDER, `.${FILE_NAME}${randomUUID()}.ogg`);
     const input = ["-f", "s16le", "-ar", String(SPEECH_RATE), "-ac", "2", "-i", "pipe:0"];
     const child = Bun.spawn(
         ["ffmpeg", "-y", "-v", "error", "-nostats", ...input, "-c:a", "libopus", "-b:a", "64k", pending],
@@ -63,7 +70,7 @@ export async function writeTwoChannels(options: {
         }
 
         const sha256 = await sha256FileAsync(pending);
-        const path = join(folder, AUDIO_FOLDER, `two-channels-${sha256.slice(0, 16)}.ogg`);
+        const path = join(folder, AUDIO_FOLDER, `${FILE_NAME}${sha256.slice(0, 16)}.ogg`);
         renameSync(pending, path);
         const savedAt = new Date().toISOString();
         return { sourceMeetingId: options.sourceMeetingId, path, sha256, bytes: statSync(path).size, savedAt };
