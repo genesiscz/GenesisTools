@@ -1,0 +1,100 @@
+{
+    "measuredAt": "2026-12-22T04:00:13.338Z",
+    "note": "One run per cell, so a direction and not a proof. The user's own CLAUDE.md loads in both arms. genesis_replace_find gave only counts then; since the same day it gives the lines too, not measured again.",
+    "rows": [
+        {
+            "task": "signature",
+            "arm": "plain",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 10,
+            "inputTokens": 12493,
+            "cachedTokens": 39624,
+            "outputTokens": 972,
+            "costUsd": 0.0636,
+            "toolCalls": {
+                "Bash": 3
+            }
+        },
+        {
+            "task": "move",
+            "arm": "plain",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 10450,
+            "cachedTokens": 39089,
+            "outputTokens": 2161,
+            "costUsd": 0.0673,
+            "toolCalls": {
+                "Bash": 3
+            }
+        },
+        {
+            "task": "conflicts",
+            "arm": "plain",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 3,
+            "seconds": 11,
+            "inputTokens": 7998,
+            "cachedTokens": 26408,
+            "outputTokens": 1110,
+            "costUsd": 0.0457,
+            "toolCalls": {
+                "Bash": 2
+            }
+        },
+        {
+            "task": "signature",
+            "arm": "tool",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 7,
+            "seconds": 20,
+            "inputTokens": 12372,
+            "cachedTokens": 90470,
+            "outputTokens": 2808,
+            "costUsd": 0.0866,
+            "toolCalls": {
+                "Bash": 4,
+                "mcp__genesis-tools__genesis_replace_find": 1,
+                "mcp__genesis-tools__genesis_replace": 1
+            }
+        },
+        {
+            "task": "move",
+            "arm": "tool",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 4,
+            "seconds": 16,
+            "inputTokens": 10011,
+            "cachedTokens": 54099,
+            "outputTokens": 2027,
+            "costUsd": 0.0657,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 1
+            }
+        },
+        {
+            "task": "conflicts",
+            "arm": "tool",
+            "model": "claude-sonnet-5-6",
+            "faults": [],
+            "turns": 5,
+            "seconds": 11,
+            "inputTokens": 11596,
+            "cachedTokens": 58154,
+            "outputTokens": 1175,
+            "costUsd": 0.0639,
+            "toolCalls": {
+                "Bash": 2,
+                "mcp__genesis-tools__genesis_replace": 2
+            }
+        }
+    ]
+}
