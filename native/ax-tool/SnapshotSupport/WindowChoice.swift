@@ -38,6 +38,12 @@ public func defaultWindowIndex(_ candidates: [WindowCandidate]) -> Int? {
     return primary.count == 1 ? primary[0].index : nil
 }
 
+/// The window in front, for a caller that goes to an app by its name and cannot know its windows. The candidates come
+/// front to back.
+public func frontWindowIndex(_ candidates: [WindowCandidate]) -> Int? {
+    candidates.first { !$0.secondary && !$0.minimized }?.index
+}
+
 /// Activation with a LaunchServices fallback. macOS 14+ lets the active app refuse an
 /// `activate()` request from a background process, and Brave did ("app activation failed"),
 /// while `open -a` activated it at once. After `fallbackAfter` refused polls the request goes

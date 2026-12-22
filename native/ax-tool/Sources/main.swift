@@ -16,7 +16,7 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
     remains available for legacy discovery and screen metadata.
 
     Usage:
-      ax-tool see --app <name> [--window-index N | --window-id ID] [--depth 20|auto] [--truncate] [--scope window|chrome] [--path shot.png]
+      ax-tool see --app <name> [--window-index N | --window-id ID | --front-window] [--depth 20|auto] [--truncate] [--scope window|chrome] [--path shot.png]
                       --depth: 1 to 50, auto = 50. A deeper tree fails unless --truncate, which cuts it at --depth
                       and lists the cut rows in truncatedAt; the token carries the cut, so act indices stay valid.
                       Indexed AX tree + exact-window PNG + 120-second snapshot token; multiple windows require an index.

@@ -50,7 +50,7 @@ public struct WorkflowArguments {
         switch command {
         case "see":
             valueOptions = ["--app", "--window-index", "--window-id", "--depth", "--path", "--scope", "--perception", "--perception-crop", "--perception-width", "--perception-reuse", "--budget-ms", "--query", "--query-role"]
-            flagOptions = ["--no-image", "--truncate"]
+            flagOptions = ["--no-image", "--truncate", "--front-window"]
         case "act":
             valueOptions = [
                 "--app", "--snapshot", "--element", "--action", "--value", "--ax-action", "--direction", "--text",
