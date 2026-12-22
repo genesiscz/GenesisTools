@@ -17,6 +17,8 @@ export interface Control {
     pressable: boolean;
     /** The action may not be undone, so a person says yes first. */
     risky: boolean;
+    /** It belongs to a row of a list, where the same few controls come again and again. */
+    inRow?: boolean;
     /** Text that only the picture shows. It is clicked by its place, and only while those pixels stay the same. */
     region?: string;
 }
@@ -176,7 +178,11 @@ export function readPage(state: ComputerState): Page {
     const text: string[] = [];
     const inert: ComputerElement[] = [];
     const inDialog = dialogRows(state);
+    let listRow = Number.POSITIVE_INFINITY;
     for (const row of inDialog ?? state.elements) {
+        if (row.depth <= listRow) {
+            listRow = row.role === "AXRow" ? row.depth : Number.POSITIVE_INFINITY;
+        }
         // A sheet can hang out of its window, so its rows are not measured against it.
         if (inDialog ? row.visible === false || !row.bounds?.width || !row.bounds.height : !onScreen(row, state)) {
             continue;
@@ -206,6 +212,7 @@ export function readPage(state: ComputerState): Page {
             pressable,
             editable,
             scrollable,
+            inRow: row.depth > listRow,
             // Text in a field goes nowhere until a later step sends it.
             risky:
                 !editable &&
@@ -311,17 +318,23 @@ export function stems(text: string) {
         .map((word) => (word.length > 3 ? word.slice(0, word.length > 5 ? -2 : -1) : word));
 }
 
-/** The items that the goal talks about, and then the first ones, in reading order. */
-export function relevant<T>(items: T[], goal: string, limit: number, text: (item: T) => string): T[] {
+/** The items that the goal talks about, and then the first ones, in reading order. Those that `repeats` come last. */
+export function relevant<T>(
+    items: T[],
+    goal: string,
+    limit: number,
+    text: (item: T) => string,
+    repeats: (item: T) => boolean = () => false
+): T[] {
     if (items.length <= limit) {
         return items;
     }
     const words = Array.from(new Set(stems(goal)));
     const ranked = items.map((item, index) => {
         const folded = foldText(text(item));
-        return { item, index, score: words.filter((word) => folded.includes(word)).length };
+        return { item, index, last: repeats(item), score: words.filter((word) => folded.includes(word)).length };
     });
-    ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+    ranked.sort((a, b) => b.score - a.score || Number(a.last) - Number(b.last) || a.index - b.index);
     return ranked
         .slice(0, limit)
         .sort((a, b) => a.index - b.index)
@@ -397,7 +410,13 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
         TEXT_LIMIT,
         (line) => line
     );
-    const controls = relevant(page.controls, goal, CONTROL_LIMIT, ({ name }) => name);
+    const controls = relevant(
+        page.controls,
+        goal,
+        CONTROL_LIMIT,
+        ({ name }) => name,
+        ({ inRow }) => inRow === true
+    );
     const left = page.controls.length - controls.length;
     return [
         earlier?.length
