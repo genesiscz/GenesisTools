@@ -1266,7 +1266,7 @@ async function main(nameArg: string | undefined, opts: StartOptions, passthrough
         // TOOLS_CLAUDE_ACCOUNT lets the statusline (a child of claude) show
         // which account this session was launched as.
         launchEnv = {
-            ...process.env,
+            ...env.getProcessEnv(),
             [accountEnvVar("claude")]: account.name,
             TOOLS_CLAUDE_AUTH: "keychain",
         };
