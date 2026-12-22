@@ -22,7 +22,8 @@ import { voiceFindingOf } from "../../../../src/meetings/lib/engine/words/findin
 import { benchPath, setBenchRoot } from "../diar/corpus";
 import { canonicalNames, truthOf, truthPart } from "../diar/ledger";
 import { requireScratchHome } from "../diar/own";
-import type { LineResult } from "../diar/rehearsal";
+import { type LineResult, shownNames } from "../diar/rehearsal";
+import { replayOf } from "../diar/replay-copy";
 import type { TruthLedger } from "../diar/types";
 
 const { values: args } = parseArgs({
@@ -42,8 +43,9 @@ class Tally {
     right = 0;
     wrong = 0;
     blank = 0;
-    count(shown: string | undefined, person: string) {
-        this[shown === undefined ? "blank" : sameName(canonical(shown), canonical(person)) ? "right" : "wrong"] += 1;
+    count(shown: readonly string[], person: string) {
+        const right = shown.every((name) => sameName(canonical(name), canonical(person)));
+        this[shown.length === 0 ? "blank" : right ? "right" : "wrong"] += 1;
     }
     add(other: Tally) {
         this.right += other.right;
@@ -63,11 +65,11 @@ function tallyOf(tallies: Tallies, key: string): Tally {
     return found;
 }
 
-/** The person a line shows, a guess included; nothing for a source label, `Person 1` or no name. */
-function personShown(line: LineResult | undefined, roster: readonly string[]): string | undefined {
-    const shown = line?.shown;
-    const name = shown ? (/^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown) : undefined;
-    return name && roster.some((person) => sameName(canonical(person), canonical(name))) ? name : undefined;
+/** The people a line shows, in any of its pieces, a guess included; nobody for a source label, `Person 1` or no name. */
+function peopleShown(line: LineResult | undefined, roster: readonly string[]): string[] {
+    return shownNames(line).flatMap(({ name }) =>
+        roster.some((person) => sameName(canonical(person), canonical(name))) ? [name] : []
+    );
 }
 
 /** The state of each line's voice and of each voice, from the record a replay left behind. */
@@ -76,7 +78,7 @@ function replayStates(label: string, meeting: string) {
     const voices = new Map<string, string>();
     const files = args.work
         ? readdirSync(args.work)
-              .filter((name) => name.startsWith(`meeting-replay-${label}-`))
+              .filter((name) => replayOf(name, label))
               .map((name) =>
                   join(genesisToolsDirIn(join(args.work!, name, "store"), "meetings"), meeting, "meeting.json")
               )
@@ -121,7 +123,7 @@ for (const label of (args.labels ?? "").split(",").filter(Boolean)) {
             const truth = truthPart(known, name);
             const roster = [...(record?.participants.map((person) => person.name) ?? []), ...truth.values()];
             for (const [index, person] of truth) {
-                const shown = personShown(run.lines[index], roster);
+                const shown = peopleShown(run.lines[index], roster);
                 tallyOf(own, name).count(shown, person);
                 if (!owner || !sameName(canonical(owner), canonical(person))) {
                     tallyOf(own, `${name} not the owner`).count(shown, person);

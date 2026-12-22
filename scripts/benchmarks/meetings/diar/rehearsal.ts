@@ -81,11 +81,22 @@ function sameShown(a: string | null, b: string | null): boolean {
     return sameName(a, b);
 }
 
-/** Lines a person confirmed before the finish whose shown name is another one after it. Must be empty. */
+/** True when a line shows the same names in the same number of pieces. */
+function sameLine(before: LineResult, after: LineResult | undefined): boolean {
+    const was = before.segments ?? [];
+    const is = after?.segments ?? [];
+    return (
+        sameShown(before.shown, after?.shown ?? null) &&
+        was.length === is.length &&
+        was.every((name, index) => sameShown(name, is[index]!))
+    );
+}
+
+/** Lines a person confirmed before the finish that show another name after it, in any of their pieces. Must be empty. */
 export function changedLines(input: { before: readonly LineResult[]; after: readonly LineResult[] }): number[] {
     const after = new Map(input.after.map((line) => [line.line, line]));
     return input.before
-        .filter((line) => personConfirmed(line) && !sameShown(line.shown, after.get(line.line)?.shown ?? null))
+        .filter((line) => personConfirmed(line) && !sameLine(line, after.get(line.line)))
         .map((line) => line.line);
 }
 
@@ -109,6 +120,95 @@ export function invalidity(input: { failed?: string; analysis: number; observedB
     }
 
     return undefined;
+}
+
+/** A rehearsal holds when every finish is valid and no line that a person confirmed shows another name. */
+export function rehearsalFails(total: { invalid: number; changed: number }): boolean {
+    return total.invalid > 0 || total.changed > 0;
+}
+
+export interface Tally {
+    lines: number;
+    right: number;
+    wrong: number;
+    none: number;
+    guessRight: number;
+    guessWrong: number;
+    questions: number;
+}
+
+export function emptyTally(): Tally {
+    return { lines: 0, right: 0, wrong: 0, none: 0, guessRight: 0, guessWrong: 0, questions: 0 };
+}
+
+/** The name inside a guess mark (`[Name: 60 %]`, `[Name]`), so a merged person's old name folds like a plain one. */
+function guessedName(shown: string): string {
+    return /^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown;
+}
+
+/** A voice or a source label that shows its number (`[Person 2]`, `[Speaker 1: 90 %]`) names nobody. */
+const NUMBER = /^(?:Person|Speaker) \d+$/;
+
+interface ShownName {
+    readonly name: string;
+    readonly guess: boolean;
+    /** The provider's label, which the line keeps when the engine names nothing. It may be no person at all. */
+    readonly source: boolean;
+}
+
+/** Every name a line shows, one per piece of a line cut into pieces. A piece without a name, or with a number, has none. */
+export function shownNames(line: LineResult | undefined): ShownName[] {
+    if (!line) {
+        return [];
+    }
+
+    const first = {
+        shown: line.shown,
+        guess: line.disposition === "guess",
+        source: line.disposition === "source",
+    };
+    // The run file keeps the disposition of the first piece only. A guess in a later piece shows its mark.
+    const later = (line.segments ?? [])
+        .slice(1)
+        .map((shown) => ({ shown, guess: shown !== null && guessedName(shown) !== shown, source: false }));
+    return [first, ...later].flatMap(({ shown, ...rest }) => {
+        const name = shown ? guessedName(shown) : "";
+        return name && !NUMBER.test(name) ? [{ name, ...rest }] : [];
+    });
+}
+
+/**
+ * How the lines of one truth read. The truth names one person per line, so a wrong name in any piece of a line makes
+ * the line wrong, and an applied name outweighs a guess.
+ */
+export function scoreMeeting(input: {
+    lines: readonly LineResult[];
+    truth: ReadonlyMap<number, string>;
+    roster: readonly string[];
+    canonical: (name: string) => string;
+}): Tally {
+    const { lines, truth, roster, canonical } = input;
+    const tally = emptyTally();
+    const isPerson = (name: string) => roster.some((person) => sameName(canonical(person), canonical(name)));
+    for (const [index, person] of truth) {
+        tally.lines += 1;
+        const names = shownNames(lines[index])
+            .filter((one) => !one.source || isPerson(one.name))
+            .map((one) => ({ ...one, right: sameName(canonical(one.name), canonical(person)) }));
+        const wrong = names.filter((one) => !one.right);
+        const deciding = wrong.length ? wrong : names;
+        const one = deciding.find(({ guess }) => !guess) ?? deciding[0];
+        if (!one) {
+            tally.none += 1;
+        } else if (one.guess) {
+            tally.none += 1;
+            tally[one.right ? "guessRight" : "guessWrong"] += 1;
+        } else {
+            tally[one.right ? "right" : "wrong"] += 1;
+        }
+    }
+
+    return tally;
 }
 
 export function countBy<T>(rows: readonly T[], key: (row: T) => string): Record<string, number> {

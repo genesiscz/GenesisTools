@@ -98,20 +98,70 @@ const SAVED_BEFORE = data.savedBeforeLabel ?? "Saved before";
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
 const minutes = data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + i.to - i.from, 0), 0) / 60;
 
+function isAnswers(value: unknown): value is Answers {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        Object.values(value).every((answer) => typeof answer === "string")
+    );
+}
+
 function load(): Answers {
     try {
-        const saved = localStorage.getItem(KEY);
-        return saved ? (JSON.parse(saved) as Answers) : {};
+        const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+        return isAnswers(saved) ? saved : {};
     } catch (error) {
         console.warn("room-truth: saved answers unreadable", error);
         return {};
     }
 }
 
+/** False when the browser blocks its storage or has no room left: the answers then live in this tab only. */
+function save(answers: Answers): boolean {
+    try {
+        localStorage.setItem(KEY, JSON.stringify(answers));
+        return true;
+    } catch (error) {
+        console.warn("room-truth: answers not saved", error);
+        return false;
+    }
+}
+
+const CLIP_LOAD_MS = 10_000;
+/** The number of the last click on a play button. A clip that loads slowly must not start after a newer one. */
+let lastPlay = 0;
+
+/** Loads a clip up to its length, and fails when it cannot be read or takes too long. */
+function loadClip(audio: HTMLAudioElement): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const settle = (error?: Error) => {
+            window.clearTimeout(deadline);
+            audio.removeEventListener("loadedmetadata", loaded);
+            audio.removeEventListener("error", failed);
+            if (error) {
+                reject(error);
+            } else {
+                resolve();
+            }
+        };
+        const loaded = () => settle();
+        const failed = () => settle(new Error(audio.error?.message || "the clip cannot be read"));
+        const deadline = window.setTimeout(
+            () => settle(new Error(`the clip did not load in ${CLIP_LOAD_MS / 1000} s`)),
+            CLIP_LOAD_MS
+        );
+        audio.addEventListener("loadedmetadata", loaded);
+        audio.addEventListener("error", failed);
+        audio.load();
+    });
+}
+
 function Player({ item, number }: { item: Item; number: number }) {
     const ref = useRef<HTMLAudioElement>(null);
     const stopAt = useRef<number | null>(null);
     const timer = useRef<number | undefined>(undefined);
+    const [problem, setProblem] = useState("");
     const seconds = item.to - item.from;
 
     async function play(from: number, until: number | null) {
@@ -120,20 +170,34 @@ function Player({ item, number }: { item: Item; number: number }) {
             return;
         }
 
+        lastPlay += 1;
+        const request = lastPlay;
+        setProblem("");
         for (const other of document.querySelectorAll("audio")) {
             if (other !== audio) {
                 other.pause();
             }
         }
 
-        if (audio.readyState < 1) {
-            audio.load();
-            await new Promise((resolve) => audio.addEventListener("loadedmetadata", resolve, { once: true }));
-        }
+        try {
+            if (audio.readyState < 1) {
+                await loadClip(audio);
+            }
 
-        stopAt.current = until;
-        audio.currentTime = from;
-        await audio.play();
+            if (request !== lastPlay) {
+                return;
+            }
+
+            stopAt.current = until;
+            audio.currentTime = from;
+            await audio.play();
+        } catch (error) {
+            // A newer click pauses this clip before it starts, which also ends here and is no problem of the clip.
+            if (request === lastPlay) {
+                console.warn(`room-truth: clip ${number} does not play`, error);
+                setProblem(error instanceof Error ? error.message : String(error));
+            }
+        }
     }
 
     return (
@@ -175,6 +239,7 @@ function Player({ item, number }: { item: Item; number: number }) {
                     stopAt.current = null;
                 }}
             />
+            {problem && <p role="alert">{`This clip does not play: ${problem}`}</p>}
         </div>
     );
 }
@@ -225,9 +290,10 @@ export default function RoomTruth() {
     const [answers, setAnswers] = useState<Answers>(load);
     const [view, setView] = useState("all");
     const [status, setStatus] = useState("");
+    const [saved, setSaved] = useState(true);
 
     useEffect(() => {
-        localStorage.setItem(KEY, JSON.stringify(answers));
+        setSaved(save(answers));
     }, [answers]);
 
     const rows = data.meetings.flatMap((meeting) =>
@@ -345,6 +411,12 @@ export default function RoomTruth() {
                                 <p>{`${SAVED_BEFORE}: ${before.right} right, ${before.wrong} wrong by your answers`}</p>
                             )}
                             {hasSaved && <p>{`${SAVED}: ${now.right} right, ${now.wrong} wrong by your answers`}</p>}
+                            {!saved && (
+                                <p role="alert">
+                                    This browser does not save your answers. Export them before you close or reload the
+                                    page.
+                                </p>
+                            )}
                             <Button variant="primary" disabled={!rows.length} onClick={exportAnswers}>
                                 Export answers
                             </Button>

@@ -10,14 +10,8 @@ type Speakers = Map<string, Span[]>;
 
 /** Per speaker, the union of its turns: a speaker counts once on a stretch however many turns cover it. */
 function bySpeaker(turns: readonly SpeakerTurn[]): Speakers {
-    const grouped = new Map<string, Span[]>();
-    for (const turn of turns) {
-        if (turn.end > turn.start) {
-            grouped.set(turn.speaker, [...(grouped.get(turn.speaker) ?? []), turn]);
-        }
-    }
-
-    return new Map([...grouped].map(([speaker, spans]) => [speaker, union(spans)]));
+    const spoken = turns.filter((turn) => turn.end > turn.start);
+    return new Map([...Map.groupBy(spoken, (turn) => turn.speaker)].map(([speaker, spans]) => [speaker, union(spans)]));
 }
 
 export function union(spans: readonly Span[]): Span[] {

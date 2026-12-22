@@ -11,10 +11,25 @@
  *                                     is silence
  *   BENCH/own/<meeting id>/lines.json the room truth lines with anonymous people (P1, P2), record seconds and the
  *                                     recorder's own microphone segments inside each line (`said`)
+ *   BENCH/own/<meeting id>/mic.json   the recordings, offsets and channels `mic.wav` was cut from; when they change, the
+ *                                     WAV is cut again
+ *   BENCH/own/manifest.json           the meetings of the last complete `prepare`: only they are items of the corpus, and
+ *                                     the folder of a meeting that is no longer selected stays unused
  *
  * The truth comes from BENCH/truth/ledger.json when it holds rows for the meeting, else from `collectTruth`.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import {
+    closeSync,
+    existsSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    readSync,
+    realpathSync,
+    renameSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -28,11 +43,10 @@ import { channels } from "../../../../src/meetings/lib/engine/signal/ChannelEvid
 import { channelForSeat } from "../../../../src/meetings/lib/engine/signal/channel";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
-import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
-import { inPart, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import { inPart, peopleByLine, sourceKeyOf, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import { type Stretch, saidWithin, type TruthSpan } from "./lines";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
@@ -236,7 +250,7 @@ export async function roomTruth(input: {
     return {
         id: record.id,
         date,
-        source: sourceRefOf(record)?.sourceMeetingId ?? record.id,
+        source: sourceKeyOf(record),
         truthLines: truth.size,
         people: roomPeople,
         pieces,
@@ -308,21 +322,23 @@ function readLedger(): LedgerTruth | undefined {
         return undefined;
     }
 
-    const ledger = SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger;
-    const meetings = new Set(ledger.lines.map((row) => row.meeting));
-    return new Map(
-        [...meetings].flatMap((meeting) => {
-            const lines = truthOf(ledger, meeting);
-            return lines.size
-                ? [[meeting, new Map([...lines].map(([line, { person }]) => [line, person] as const))] as const]
-                : [];
-        })
-    );
+    return peopleByLine(SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger);
 }
+
+const WAV_HEAD_BYTES = 4096;
 
 /** Reads the sample count of a 16 kHz mono 16-bit WAV from its header. */
 export function wavSeconds(file: string): number {
-    const head = readFileSync(file).subarray(0, 4096);
+    const buffer = Buffer.alloc(WAV_HEAD_BYTES);
+    const fd = openSync(file, "r");
+    let read = 0;
+    try {
+        read = readSync(fd, buffer, 0, buffer.length, 0);
+    } finally {
+        closeSync(fd);
+    }
+
+    const head = buffer.subarray(0, read);
     let at = 12;
     let bytesPerSecond = 0;
     while (at + 8 <= head.length) {
@@ -338,6 +354,35 @@ export function wavSeconds(file: string): number {
     }
 
     throw new Error(`No data chunk in ${file}`);
+}
+
+/** What a `mic.wav` was cut from. Another channel of the same recordings has the same length, so the length proves nothing. */
+export interface MicSource {
+    readonly seconds: number;
+    readonly pieces: ReadonlyArray<{
+        readonly sha256: string;
+        readonly offsetMs: number;
+        /** Null for a piece that is silence in the file, because its layout is not known. */
+        readonly channel?: 0 | 1 | null;
+    }>;
+}
+
+/** True when the folder holds the whole `mic.wav` of exactly these pieces, so nothing has to be decoded again. */
+export function holdsMic(dir: string, pieces: MicSource["pieces"]): boolean {
+    const [wav, saved] = [join(dir, "mic.wav"), join(dir, "mic.json")];
+    if (!existsSync(wav) || !existsSync(saved)) {
+        return false;
+    }
+
+    const held = SafeJSON.parse(readFileSync(saved, "utf8"), { strict: true }) as MicSource;
+    return (
+        held.pieces.length === pieces.length &&
+        held.pieces.every((one, i) => {
+            const { sha256, offsetMs, channel } = pieces[i]!;
+            return one.sha256 === sha256 && one.offsetMs === offsetMs && one.channel === channel;
+        }) &&
+        Math.abs(wavSeconds(wav) - held.seconds) <= 0.01
+    );
 }
 
 /** The microphone channel of every calibrated piece, placed at its offset on the record's clock. */
@@ -421,6 +466,46 @@ export function ownLinesOf(id: string): OwnLines {
     return SafeJSON.parse(readFileSync(benchPath("own", id, "lines.json"), "utf8")) as OwnLines;
 }
 
+interface OwnManifest {
+    readonly preparedAt: string;
+    readonly meetings: readonly string[];
+}
+
+function manifestPath(): string {
+    return benchPath("own", "manifest.json");
+}
+
+/** Cuts `mic.wav` of a meeting unless the folder already holds it from the same pieces. Returns the bytes written. */
+async function keepMic(meeting: Prepared, minFreeBytes: number): Promise<number> {
+    const dir = benchPath("own", meeting.id);
+    const pieces = meeting.pieces.map(({ sha256, offsetMs, channel }) => ({ sha256, offsetMs, channel }));
+    if (holdsMic(dir, pieces)) {
+        return 0;
+    }
+
+    const [wav, saved] = [join(dir, "mic.wav"), join(dir, "mic.json")];
+    const samples = await micOnRecordClock(meeting);
+    if (freeBytes() - samples.length * 2 < minFreeBytes) {
+        throw new Error(`Refusing to write ${wav}: free disk is under the floor`);
+    }
+
+    // Without its description a WAV is cut again, so a run that stops between the two files leaves no wrong pair.
+    if (existsSync(saved)) {
+        unlinkSync(saved);
+    }
+
+    await writeWav(wav, samples);
+    const source: MicSource = { seconds: samples.length / RATE, pieces };
+    writeFileSync(
+        saved,
+        SafeJSON.stringify({ record: meeting.id, sampleRate: RATE, clock: "record", ...source }, null, 1),
+        {
+            mode: 0o600,
+        }
+    );
+    return samples.length * 2;
+}
+
 export const ownCorpus: Corpus = {
     id: "own",
     licence: "private: the owner's meetings, never in the repository",
@@ -436,6 +521,8 @@ export const ownCorpus: Corpus = {
         const { meetings, excluded } = await selectRoomMeetings({ roomMinShare: ROOM_MIN_SHARE, ledger });
         let addedBytes = 0;
         for (const meeting of meetings) {
+            // The audio comes first: new lines never stand beside the audio of an older selection.
+            addedBytes += await keepMic(meeting, minFreeBytes);
             const lines: OwnLines = {
                 id: meeting.id,
                 date: meeting.date,
@@ -454,28 +541,14 @@ export const ownCorpus: Corpus = {
             const file = benchPath("own", meeting.id, "lines.json");
             mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
             writeFileSync(file, SafeJSON.stringify(lines, null, 1), { mode: 0o600 });
-
-            const wav = benchPath("own", meeting.id, "mic.wav");
-            const samples = await micOnRecordClock(meeting);
-            if (existsSync(wav)) {
-                // Another package may have written it. It must be on the same clock, or every line is misplaced.
-                const held = wavSeconds(wav);
-                if (Math.abs(held - samples.length / RATE) > 0.01) {
-                    throw new Error(
-                        `${wav} holds ${held.toFixed(3)} s, the record clock needs ${(samples.length / RATE).toFixed(3)} s`
-                    );
-                }
-
-                continue;
-            }
-
-            if (freeBytes() - samples.length * 2 < minFreeBytes) {
-                throw new Error(`Refusing to write ${wav}: free disk is under the floor`);
-            }
-
-            await writeWav(wav, samples);
-            addedBytes += samples.length * 2;
         }
+
+        const manifest: OwnManifest = {
+            preparedAt: new Date().toISOString(),
+            meetings: meetings.map((meeting) => meeting.id),
+        };
+        mkdirSync(benchPath("own"), { recursive: true, mode: 0o700 });
+        writeFileSync(manifestPath(), SafeJSON.stringify(manifest, null, 1), { mode: 0o600 });
 
         out.log.info(
             `${meetings.length} own meetings kept (${meetings.map((m) => `${m.id} ${m.lines.length} lines`).join("; ")}), ${excluded.length} records excluded`
@@ -489,13 +562,16 @@ export const ownCorpus: Corpus = {
             return [];
         }
 
-        const items: CorpusItem[] = [];
-        for (const id of readdirSync(dir).sort()) {
-            const wav = join(dir, id, "mic.wav");
-            if (!existsSync(join(dir, id, "lines.json")) || !existsSync(wav)) {
-                continue;
-            }
+        if (!existsSync(manifestPath())) {
+            throw new Error(
+                `${manifestPath()} is missing: run prepare --corpus own again, it lists the selected meetings`
+            );
+        }
 
+        const manifest = SafeJSON.parse(readFileSync(manifestPath(), "utf8"), { strict: true }) as OwnManifest;
+        const items: CorpusItem[] = [];
+        for (const id of manifest.meetings.toSorted()) {
+            const wav = join(dir, id, "mic.wav");
             const own = ownLinesOf(id);
             items.push({
                 id,

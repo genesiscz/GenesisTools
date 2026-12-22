@@ -19,12 +19,14 @@
  *
  * Tuning uses the development series and the test series IS1009 and ES2004. Reports use TS3003 and EN2002.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { parseNonNegativeInt, parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { localVoiceBackend, prepareVoiceModel } from "@genesiscz/utils/meetings/voice";
 import { readVoiceLibrary, type SampleSource, type VoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import type { VoiceStore } from "@genesiscz/utils/meetings/voice-store";
@@ -41,11 +43,13 @@ import {
 } from "../../../../src/meetings/lib/engine/identity/GroupNaming";
 import type { LineLabel } from "../../../../src/meetings/lib/speaker-labels/types";
 import { nameByVoice, type VoiceLine } from "../../../../src/meetings/lib/voice-names";
+import { audioDigests, taughtBy } from "./cold";
 import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import { ownersOf } from "./lines";
 import { parseRttm } from "./rttm";
-import type { PersonTruth, SpeakerTurn, TruthLedger } from "./types";
+import type { PersonTruth, Span, SpeakerTurn, TruthLedger } from "./types";
+import { Voices } from "./voice-cache";
 
-const RATE = 16000;
 /** Turns of one group closer than this are one line, as a transcript writes them. */
 const JOIN_GAP_SEC = 0.5;
 const MAX_LINE_SEC = 15;
@@ -82,10 +86,6 @@ const args = parseArgs({
 const bench = genesisToolsDir("benchmarks", "meetings");
 const voiceSettings = meetingsConfigSchema.parse({}).global.speakerLabels.voice;
 
-interface Span {
-    readonly start: number;
-    readonly end: number;
-}
 interface Line extends Span {
     readonly group: string;
 }
@@ -108,112 +108,6 @@ function readJson<T>(path: string): T {
     return SafeJSON.parse(readFileSync(path, "utf8")) as T;
 }
 
-/** 16-bit PCM, one channel, 16 kHz: the format of every benchmark file. */
-function readWav(path: string): Float32Array {
-    const bytes = readFileSync(path);
-    let at = 12;
-    let data: { from: number; length: number } | undefined;
-    while (at + 8 <= bytes.length) {
-        const id = bytes.toString("ascii", at, at + 4);
-        const size = bytes.readUInt32LE(at + 4);
-        if (id === "fmt ") {
-            const format = bytes.readUInt16LE(at + 8);
-            const channels = bytes.readUInt16LE(at + 10);
-            const rate = bytes.readUInt32LE(at + 12);
-            const bits = bytes.readUInt16LE(at + 22);
-            if (format !== 1 || channels !== 1 || rate !== RATE || bits !== 16) {
-                throw new Error(
-                    `${path}: expected 16 kHz mono 16-bit PCM, got ${rate} Hz, ${channels} ch, ${bits} bit`
-                );
-            }
-        }
-
-        if (id === "data") {
-            data = { from: at + 8, length: Math.min(size, bytes.length - at - 8) };
-            break;
-        }
-
-        at += 8 + size + (size % 2);
-    }
-
-    if (!data) {
-        throw new Error(`${path}: no data chunk`);
-    }
-
-    const samples = new Float32Array(data.length >> 1);
-    for (let i = 0; i < samples.length; i++) {
-        samples[i] = bytes.readInt16LE(data.from + i * 2) / 32768;
-    }
-    return samples;
-}
-
-/** The vectors of one audio file, kept beside the benchmark data so a second run embeds nothing. */
-class Voices {
-    private readonly keys = new Map<string, number>();
-    private vectors: number[][] = [];
-    private samples?: Float32Array;
-    private added = 0;
-    static model = "";
-
-    constructor(
-        private readonly audio: string,
-        private readonly cache: string
-    ) {
-        if (existsSync(`${cache}.json`) && existsSync(`${cache}.f32`)) {
-            const index = readJson<{ dimension: number; keys: string[] }>(`${cache}.json`);
-            const raw = readFileSync(`${cache}.f32`);
-            const floats = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength >> 2);
-            index.keys.forEach((key, i) => {
-                this.keys.set(key, i);
-                this.vectors.push(Array.from(floats.subarray(i * index.dimension, (i + 1) * index.dimension)));
-            });
-        }
-    }
-
-    /** Undefined when the span is quiet or too short for the model. */
-    vector(span: Span): number[] | undefined {
-        const key = `${Math.round(span.start * 1000)}-${Math.round(span.end * 1000)}`;
-        let at = this.keys.get(key);
-        if (at === undefined) {
-            this.samples ??= readWav(this.audio);
-            const backend = localVoiceBackend();
-            Voices.model = backend.model;
-            const from = Math.max(0, Math.round(span.start * RATE));
-            const to = Math.min(this.samples.length, Math.round(span.end * RATE));
-            const result = to - from >= RATE / 2 ? backend.embed(this.samples.subarray(from, to)) : undefined;
-            at = this.vectors.length;
-            this.vectors.push(result && "embedding" in result ? result.embedding : []);
-            this.keys.set(key, at);
-            this.added++;
-        }
-
-        const vector = this.vectors[at]!;
-        return vector.length ? vector : undefined;
-    }
-
-    save(): number {
-        if (!this.added) {
-            return 0;
-        }
-
-        const dimension = this.vectors.find((vector) => vector.length)?.length ?? 0;
-        const floats = new Float32Array(this.vectors.length * dimension);
-        this.vectors.forEach((vector, i) => {
-            floats.set(vector, i * dimension);
-        });
-        mkdirSync(join(this.cache, ".."), { recursive: true, mode: 0o700 });
-        writeFileSync(`${this.cache}.f32.tmp`, new Uint8Array(floats.buffer), { mode: 0o600 });
-        renameSync(`${this.cache}.f32.tmp`, `${this.cache}.f32`);
-        const keys = [...this.keys.keys()];
-        writeFileSync(`${this.cache}.json.tmp`, SafeJSON.stringify({ dimension, keys }), { mode: 0o600 });
-        renameSync(`${this.cache}.json.tmp`, `${this.cache}.json`);
-        const added = this.added;
-        this.added = 0;
-        this.samples = undefined;
-        return added;
-    }
-}
-
 const voicesByItem = new Map<string, Voices>();
 function voicesOf(corpus: string, item: string): Voices {
     const key = `${corpus}/${item}`;
@@ -223,16 +117,14 @@ function voicesOf(corpus: string, item: string): Voices {
             corpus === "own"
                 ? join(bench, "own", item, "mic.wav")
                 : join(bench, "corpora", corpus, "audio", `${item}.wav`);
-        voices = new Voices(audio, join(bench, "naming", "embeddings", corpus, item));
+        voices = new Voices({
+            audio,
+            cache: join(bench, "naming", "embeddings", corpus, item),
+            embedder: localVoiceBackend(),
+        });
         voicesByItem.set(key, voices);
     }
     return voices;
-}
-
-function saveVoices(): void {
-    for (const voices of voicesByItem.values()) {
-        voices.save();
-    }
 }
 
 function turnsOf(corpus: string, source: string, item: string): SpeakerTurn[] | undefined {
@@ -255,11 +147,7 @@ function turnsOf(corpus: string, source: string, item: string): SpeakerTurn[] | 
 /** Turns of one group that follow each other closely become one line; a long run is cut, as a transcript cuts it. */
 function linesOf(turns: readonly SpeakerTurn[]): Line[] {
     const lines: Line[] = [];
-    const byGroup = new Map<string, SpeakerTurn[]>();
-    for (const turn of turns) {
-        byGroup.set(turn.speaker, [...(byGroup.get(turn.speaker) ?? []), turn]);
-    }
-    for (const [group, own] of byGroup) {
+    for (const [group, own] of Map.groupBy(turns, (turn) => turn.speaker)) {
         own.sort((a, b) => a.start - b.start);
         let open: { start: number; end: number } | undefined;
         const close = () => {
@@ -373,13 +261,9 @@ function groupedVoices(voices: Voices, turns: readonly SpeakerTurn[]): Grouped {
 
 /** The prints of each speaker of a reference: clean pieces spread over the meeting, as saved lines are. */
 function referencePrints(grouped: Grouped): Map<string, Array<Span & { vector: number[] }>> {
+    const long = grouped.pieces.filter((piece) => piece.end - piece.start >= PRINT_MIN_SEC);
     const prints = new Map<string, Array<Span & { vector: number[] }>>();
-    for (const piece of grouped.pieces) {
-        if (piece.end - piece.start >= PRINT_MIN_SEC) {
-            prints.set(piece.group, [...(prints.get(piece.group) ?? []), piece]);
-        }
-    }
-    for (const [speaker, own] of prints) {
+    for (const [speaker, own] of Map.groupBy(long, (piece) => piece.group)) {
         const step = Math.max(1, own.length / PRINTS_PER_PERSON);
         prints.set(
             speaker,
@@ -601,7 +485,7 @@ function printsStore(prints: Trial["prints"], meeting: string): VoiceStore {
             ),
         };
     }
-    return { version: 1, model: Voices.model || "benchmark", people };
+    return { version: 1, model: localVoiceBackend().model, people };
 }
 
 function amiItems(): string[] {
@@ -620,7 +504,9 @@ function amiReferences(items: readonly string[]) {
     const byItem = new Map<string, { turns: SpeakerTurn[]; prints: ReturnType<typeof referencePrints> }>();
     for (const item of items) {
         const turns = turnsOf("ami-sdm", "reference", item)!;
-        byItem.set(item, { turns, prints: referencePrints(groupedVoices(voicesOf("ami-sdm", item), turns)) });
+        const voices = voicesOf("ami-sdm", item);
+        byItem.set(item, { turns, prints: referencePrints(groupedVoices(voices, turns)) });
+        voices.save();
     }
     return byItem;
 }
@@ -675,45 +561,11 @@ function amiTrials(sources: readonly string[], wanted: (series: string) => boole
                 }
             }
         }
-    }
-    saveVoices();
-    return trials;
-}
 
-/** The reference speaker with most of the speech of each line and of each group. */
-function ownersOf(trial: Pick<Trial, "lines" | "reference">) {
-    const reference = [...trial.reference].sort((a, b) => a.start - b.start);
-    const longest = Math.max(0, ...reference.map((turn) => turn.end - turn.start));
-    const lines = new Map<number, string>();
-    const perGroup = new Map<string, Map<string, number>>();
-    for (const line of trial.lines) {
-        let low = 0;
-        let high = reference.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (reference[middle]!.start < line.start - longest) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        const over = new Map<string, number>();
-        for (let i = low; i < reference.length && reference[i]!.start < line.end; i++) {
-            const seconds = Math.min(reference[i]!.end, line.end) - Math.max(reference[i]!.start, line.start);
-            if (seconds > 0) {
-                over.set(reference[i]!.speaker, (over.get(reference[i]!.speaker) ?? 0) + seconds);
-            }
-        }
-        const top = [...over].sort((a, b) => b[1] - a[1])[0];
-        if (top) {
-            lines.set(line.index, top[0]);
-            const mine = perGroup.get(line.group) ?? new Map<string, number>();
-            mine.set(top[0], (mine.get(top[0]) ?? 0) + top[1]);
-            perGroup.set(line.group, mine);
-        }
+        voicesOf("ami-sdm", test).save();
     }
-    const groups = new Map([...perGroup].map(([group, mine]) => [group, [...mine].sort((a, b) => b[1] - a[1])[0]![0]]));
-    return { lines, groups };
+
+    return trials;
 }
 
 /** How often a stated confidence was right, in five bands. */
@@ -949,10 +801,11 @@ function scoreOwn(): void {
         `Own room lines, library ${args.library}, prints ${args.prints}, cohort ${args.cohort}; ` +
             `library model ${library.model.slice(0, 20)}, ${library.samples.length} samples`
     );
-    if (library.model !== Voices.model) {
+    if (library.model !== localVoiceBackend().model) {
         throw new Error("The voice library was built with another model than the one installed");
     }
 
+    const records = new MeetingStore();
     let number = 0;
     for (const meeting of meetings) {
         const room = ownRoomLines(meeting, ledger);
@@ -973,10 +826,14 @@ function scoreOwn(): void {
                 people.push(row.person);
             }
         }
+        const record = args.library === "cold" ? records.read(meeting) : undefined;
+        if (args.library === "cold" && !record) {
+            throw new Error(`${meeting}: no record in the store, so its own voice samples cannot be left out`);
+        }
+
+        const scored = record && { meeting, digests: audioDigests(record) };
         const kept = library.samples.filter(
-            (sample) =>
-                !without.has(sample.id) &&
-                (args.library !== "cold" || (sample.source.rootMeeting !== meeting && sample.meeting !== meeting))
+            (sample) => !without.has(sample.id) && !(scored && taughtBy(sample, scored))
         );
         const usable = (sample: Pick<VoicePrint, "seat" | "track">) =>
             args.prints === "any-seat" || (sample.seat === "mic" && sample.track === "source-mic");
@@ -1125,8 +982,10 @@ function scoreOwn(): void {
                 }
             }
         }
+
+        voices.save();
     }
-    saveVoices();
+
     out.println("All meetings:");
     for (const [key, tally] of totals) {
         const label = key === "today" ? "each line alone (today)" : key.includes(",") ? key : `${key}, whole groups`;
@@ -1140,7 +999,13 @@ function scoreOwn(): void {
 
 /** Fills the vector cache. Shards split the audio files, so several processes never write one cache file. */
 function embed(): void {
-    const [index, of] = args.shard.split("/").map(Number);
+    const [part = "", parts = ""] = args.shard.split("/");
+    const index = parseNonNegativeInt(part, "--shard <i>/<n>: i");
+    const of = parsePositiveInt("--shard <i>/<n>: n")(parts);
+    if (index >= of) {
+        throw new Error(`--shard ${args.shard}: the first shard is 0, the last one is ${of - 1}`);
+    }
+
     const own = args.corpus === "own";
     const sources = (args.groups ?? (own ? DEFAULT_OWN_GROUPS : DEFAULT_AMI_GROUPS)).split(",");
     const items = own
@@ -1148,7 +1013,7 @@ function embed(): void {
         : amiItems();
     const ledger = own ? readJson<TruthLedger>(join(bench, "truth", "ledger.json")) : undefined;
     for (const [at, item] of items.entries()) {
-        if (at % of! !== index) {
+        if (at % of !== index) {
             continue;
         }
 
@@ -1373,12 +1238,10 @@ function tuneStrangers(): void {
             );
         }
     }
-    saveVoices();
 }
 
 async function main(): Promise<void> {
     await prepareVoiceModel();
-    Voices.model = localVoiceBackend().model;
     if (statSync(bench).isDirectory() && command === "embed") {
         embed();
     } else if (command === "score") {

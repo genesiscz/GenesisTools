@@ -10,6 +10,8 @@
  *   bun scripts/benchmarks/meetings/diar/run.ts lines --hypothesis <diarizer or tool> --out <report.json>
  *       [--line-time segments|span]
  *
+ * `--resume` keeps an item that ran at this commit, with this diarizer and under the same roster bound.
+ *
  * `diarize` runs one child process per item (`diarize-one`), `--jobs` at a time, so each item's wall time and peak
  * memory are its own. A refusal or a failure is written as an item with `failed`, and `score` counts it as all
  * missed. `--bench <dir>` moves BENCH (needed when GENESIS_TOOLS_HOME is a scratch copy, as `prepare --corpus own`
@@ -30,13 +32,23 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { detectTurns, diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
-import { benchRoot, corpusOf, hypothesisDir, setBenchRoot } from "./corpus";
+import { benchRoot, corpusOf, derCorpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
 import { TRUTH_PARTS } from "./ledger";
 import { LINE_TIMES, type LineTime, scoreLines } from "./lines";
+import { runNumbers, sameSetup } from "./options";
 import { ownCorpus, ownLinesByTruth, wavSeconds } from "./own";
 import { formatRttm, parseRttm } from "./rttm";
-import type { BenchReport, BenchRow, CorpusSplit, DerOptions, Hypothesis, LineScore, SpeakerTurn } from "./types";
+import type {
+    BenchReport,
+    BenchRow,
+    CorpusItem,
+    CorpusSplit,
+    DerOptions,
+    Hypothesis,
+    LineScore,
+    SpeakerTurn,
+} from "./types";
 
 const MIN_FREE_BYTES = 6 * 2 ** 30;
 /** The ceiling the native routes accept (`SherpaDiarizer`). */
@@ -64,6 +76,8 @@ const { values: args } = parseArgs({
         "line-time": { type: "string", default: "segments" },
     },
 });
+
+const numbers = runNumbers(args);
 
 if (args.bench) {
     setBenchRoot(args.bench);
@@ -98,10 +112,6 @@ function split(): CorpusSplit {
     return args.split;
 }
 
-function limit(): number | undefined {
-    return args.limit === undefined ? undefined : Number(args.limit);
-}
-
 function required(name: "diarizer" | "hypothesis" | "out" | "item"): string {
     const value = args[name];
     if (!value) {
@@ -112,7 +122,7 @@ function required(name: "diarizer" | "hypothesis" | "out" | "item"): string {
 }
 
 function bounds(): { maxVoices: number } | undefined {
-    return args["max-voices"] === undefined ? undefined : { maxVoices: Number(args["max-voices"]) };
+    return numbers.maxVoices === undefined ? undefined : { maxVoices: numbers.maxVoices };
 }
 
 function commit(): string {
@@ -144,7 +154,7 @@ function diarizerId(): (typeof diarizers.ids)[number] {
 
 async function prepare(): Promise<void> {
     const corpus = corpusOf(args.corpus);
-    const result = await corpus.prepare({ split: split(), limit: limit(), minFreeBytes: MIN_FREE_BYTES });
+    const result = await corpus.prepare({ split: split(), limit: numbers.limit, minFreeBytes: MIN_FREE_BYTES });
     out.log.info(
         `${corpus.id} ${split()}: ${result.items} items, ${(result.addedBytes / 2 ** 20).toFixed(1)} MiB added`
     );
@@ -206,14 +216,15 @@ async function diarize(): Promise<void> {
     const id = diarizerId();
     const dir = hypothesisDir({ tool: args.label ?? id, corpus: corpus.id, split: split() });
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const items = (await corpus.items(split())).slice(0, limit());
+    const items = (await corpus.items(split())).slice(0, numbers.limit);
     const head = commit();
+    const setupOf = (item: CorpusItem) => ({ commit: head, diarizer: id, ...(bounds() ?? item.bounds) });
     const queue = items.filter((item) => {
         const file = join(dir, `${item.id}.json`);
-        return !(args.resume && existsSync(file) && readJson<ItemRun>(file).commit === head);
+        return !(args.resume && existsSync(file) && sameSetup(readJson<ItemRun>(file), setupOf(item)));
     });
     const started = performance.now();
-    const jobs = Math.max(1, Number(args.jobs));
+    const jobs = numbers.jobs;
     const worker = async () => {
         for (let item = queue.shift(); item; item = queue.shift()) {
             const proc = Bun.spawn(
@@ -242,13 +253,12 @@ async function diarize(): Promise<void> {
             const usage = proc.resourceUsage();
             if (code !== 0 || !existsSync(file)) {
                 const record: ItemRun = {
+                    ...setupOf(item),
                     item: item.id,
-                    diarizer: id,
                     wallMs: 0,
                     audioSec: wavSeconds(item.audio),
                     decodeMs: 0,
                     detectMs: 0,
-                    commit: head,
                     failed: `child exited ${code}`,
                 };
                 writeFileSync(join(dir, `${item.id}.rttm`), "", { mode: 0o600 });
@@ -289,10 +299,10 @@ async function diarize(): Promise<void> {
 }
 
 async function score(): Promise<void> {
-    const corpus = corpusOf(args.corpus);
+    const corpus = derCorpusOf(args.corpus);
     const tool = required("hypothesis");
     const dir = hypothesisDir({ tool, corpus: corpus.id, split: split() });
-    const options: DerOptions = { collar: Number(args.collar), skipOverlap: args["skip-overlap"] };
+    const options: DerOptions = { collar: numbers.collar, skipOverlap: args["skip-overlap"] };
     const runFile = join(dir, "run.json");
     const run = existsSync(runFile) ? readJson<Partial<RunFile>>(runFile) : {};
     const items = await corpus.items(split());

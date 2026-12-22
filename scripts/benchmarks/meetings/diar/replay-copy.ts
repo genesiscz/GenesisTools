@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execTool } from "@genesiscz/utils/cli/tools";
@@ -9,6 +9,27 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 
 const REMOVE_TIMEOUT_MS = 120_000;
 
+/** The folder of the replay of one meeting: the label of the run and the meeting's place in its queue. */
+export function replayName(label: string, index: number): string {
+    return `meeting-replay-${label}-${index}`;
+}
+
+/** True for a replay folder of exactly this label. A label may hold a dash, so `a-x` never counts as a run of `a`. */
+export function replayOf(folder: string, label: string): boolean {
+    const index = /-(\d+)$/.exec(folder)?.[1];
+    return index !== undefined && folder === replayName(label, Number(index));
+}
+
+/**
+ * Refuses a label that already holds results. The scorers read every meeting file of a label, so a second run would mix
+ * its meetings with those of another attempt, perhaps of another commit.
+ */
+export function requireFreshLabel(dir: string): void {
+    if (existsSync(dir) && readdirSync(dir).length) {
+        throw new Error(`${dir} already holds results; give another --label or move it away`);
+    }
+}
+
 /** What tells a finish who may be in the meeting. A recording that nobody described has none of it. */
 export function bareRecord(record: MeetingRecord): MeetingRecord {
     return {
@@ -17,6 +38,9 @@ export function bareRecord(record: MeetingRecord): MeetingRecord {
         seats: undefined,
         participants: [],
         attendance: undefined,
+        // Both are read off the roster: who was present per stretch, and whom the call showed speaking.
+        sections: undefined,
+        evidence: record.evidence && { ...record.evidence, indicator: undefined },
         calendar: undefined,
         platform: undefined,
         labels: [],

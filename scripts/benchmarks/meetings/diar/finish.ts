@@ -18,7 +18,8 @@
  * the shown name and disposition of every transcript line to BENCH/finish/<label>/<meeting>.json. `--sample` runs another
  * registered voice sampler in place of the mode's own. The child also writes the sampler's view of every heard line to
  * BENCH/finish/<label>/hearings/<meeting>.json, which `windows.ts` reads. The replay copy is removed (`tools rm`) when
- * its result is saved; a failed run keeps it and prints its path, and `--keep-replay` keeps every one.
+ * its result is saved; a failed run keeps it and prints its path, and `--keep-replay` keeps every one. One label is one
+ * run: a label whose result folder already holds files is refused.
  *
  * `--record bare` is the blind record of a recording that nobody described: it also has no project, seats, participants,
  * attendance, calendar and platform, and the source copy has no roster, no call display and no speaker names. Only the
@@ -32,7 +33,7 @@
  * `score` counts per meeting, for the ledger's lines (persons `several` and `someone-else` and conflicting lines left
  * out): named right, named wrong, no name, and the guesses (shown as a guess, never as a name) right and wrong. A line
  * keeps the provider's label when the engine names nothing; that label counts as a name only when it is a person of
- * the record's roster or of the ledger. Ear truth (a line a person heard on a listening page) and record truth (a
+ * the record's roster or of the ledger. A line that shows in pieces is wrong when any piece shows a wrong name. Ear truth (a line a person heard on a listening page) and record truth (a
  * decision of the meeting record, where one answer can name many lines) are two blocks, never one sum, and the record's
  * answers that name one line are a third. The first label is the baseline: each other label passes the gate when it adds
  * no wrong name and loses no right one on ear truth. A replay that failed, that heard no recording, or that only one of
@@ -43,8 +44,9 @@
  *
  * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
  * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
- * and `changed`, the lines a person confirmed whose shown name is another one after the finish (must be 0). A meeting
- * whose finish failed or reported "Recording analysis unavailable" is INVALID, and the command then exits 1.
+ * and `changed`, the lines a person confirmed that show another name after the finish, in any piece (must be 0). A
+ * meeting whose finish failed or reported "Recording analysis unavailable" is INVALID. The command exits 1 when a
+ * meeting is invalid or a confirmed line changed.
  *
  * Nothing is read from or written to the user's own store: GENESIS_TOOLS_HOME must be a scratch home, and the replay stores
  * live under `--scratch`. A blind run saves no voice sample, because it starts with no human answer; a rehearsal may
@@ -55,13 +57,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkS
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { voiceLibrarySchema } from "@genesiscz/utils/meetings/voice-library";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
-import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import type { RecordingReport } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
@@ -72,6 +74,7 @@ import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { readSourceCopy, type SourceCopyRef, saveSourceCopy } from "../../../../src/meetings/lib/source-copy";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
+import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import {
     canonicalNames,
@@ -92,14 +95,25 @@ import {
     changedLines,
     countBy,
     earGate,
+    emptyTally,
     incomparable,
     invalidity,
     type LineResult,
     piecesOf,
+    rehearsalFails,
     rulesKey,
+    scoreMeeting,
+    type Tally,
     unguarded,
 } from "./rehearsal";
-import { bareRecord, bareSource, settleReplayCopy, stopReplayMetrics } from "./replay-copy";
+import {
+    bareRecord,
+    bareSource,
+    replayName,
+    requireFreshLabel,
+    settleReplayCopy,
+    stopReplayMetrics,
+} from "./replay-copy";
 import type { TruthLedger } from "./types";
 import { dumpHearings } from "./windows";
 
@@ -341,18 +355,6 @@ function recordedRoot(record: MeetingRecord): string {
     return audio.path.slice(0, at);
 }
 
-function audioDigests(record: MeetingRecord): Set<string> {
-    const digests = new Set<string>();
-    for (const audio of Object.values(record.audio?.sources ?? {})) {
-        digests.add(audio.sha256);
-        for (const piece of audio.pieces ?? []) {
-            digests.add(piece.sha256);
-        }
-    }
-
-    return digests;
-}
-
 function stage(input: { source: MeetingStore; meeting: string; replay: string }): { kept: number; dropped: number } {
     const { source, meeting, replay } = input;
     const sourceRoot = source.root;
@@ -454,11 +456,9 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
     }
 
     const bank = voiceLibrarySchema.parse(readJson(libraryFile));
-    const digests = audioDigests(original);
-    const cold = libraryMode() === "cold";
-    const own = (sample: (typeof bank.samples)[number]) =>
-        cold && (sample.meeting === meeting || sample.source.rootMeeting === meeting || digests.has(sample.sourceSha));
-    const dropped = new Set(bank.samples.filter(own).map((sample) => sample.id));
+    const scored = { meeting, digests: audioDigests(original) };
+    const own = libraryMode() === "cold" ? bank.samples.filter((sample) => taughtBy(sample, scored)) : [];
+    const dropped = new Set(own.map((sample) => sample.id));
     const library = voiceLibrarySchema.parse({
         ...bank,
         samples: bank.samples.filter((sample) => !dropped.has(sample.id)),
@@ -479,14 +479,16 @@ async function run(): Promise<void> {
     const id = arm();
     const label = args.label ?? id;
     const meetings = args.meeting ? args.meeting.split(",") : ledgerMeetings(ledger());
+    const jobs = parsePositiveInt("--jobs")(args.jobs);
     const dir = benchPath("finish", label);
+    requireFreshLabel(dir);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const head = commit();
     const queue = meetings.map((meeting, index) => ({ meeting, index }));
     const started = performance.now();
     const worker = async () => {
         for (let next = queue.shift(); next; next = queue.shift()) {
-            const replay = join(scratch, `meeting-replay-${label}-${next.index}`);
+            const replay = join(scratch, replayName(label, next.index));
             if (existsSync(replay)) {
                 throw new Error(`${replay} exists; give another --label or move it away`);
             }
@@ -557,7 +559,7 @@ async function run(): Promise<void> {
             out.log.info(`${label} ${next.meeting}: ${settled.text}`);
         }
     };
-    await Promise.all(Array.from({ length: Math.max(1, Number(args.jobs)) }, worker));
+    await Promise.all(Array.from({ length: jobs }, worker));
     writeJson(join(dir, "run.json"), {
         arm: id,
         label,
@@ -682,68 +684,10 @@ async function one(): Promise<void> {
     }
 }
 
-interface Tally {
-    lines: number;
-    right: number;
-    wrong: number;
-    none: number;
-    guessRight: number;
-    guessWrong: number;
-    questions: number;
-}
-
-function emptyTally(): Tally {
-    return { lines: 0, right: 0, wrong: 0, none: 0, guessRight: 0, guessWrong: 0, questions: 0 };
-}
-
 function add(into: Tally, from: Tally): void {
     for (const key of Object.keys(into) as Array<keyof Tally>) {
         into[key] += from[key];
     }
-}
-
-/** The name inside a guess mark (`[Name: 60 %]`, `[Name]`), so a merged person's old name folds like a plain one. */
-function guessedName(shown: string): string {
-    return /^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown;
-}
-
-/** A voice or a source label that shows its number (`[Person 2]`, `[Speaker 1: 90 %]`) names nobody. */
-const NUMBER = /^(?:Person|Speaker) \d+$/;
-
-function scoreMeeting(input: {
-    lines: readonly LineResult[];
-    truth: Map<number, string>;
-    roster: readonly string[];
-    canonical: (name: string) => string;
-}): Tally {
-    const { lines, truth, roster, canonical } = input;
-    const tally = emptyTally();
-    const isPerson = (name: string) => roster.some((person) => sameName(canonical(person), canonical(name)));
-    for (const [index, person] of truth) {
-        tally.lines += 1;
-        const line = lines[index];
-        const shown = line?.shown ?? null;
-        if (!line || !shown || NUMBER.test(guessedName(shown))) {
-            tally.none += 1;
-            continue;
-        }
-
-        const right = sameName(canonical(guessedName(shown)), canonical(person));
-        if (line.disposition === "guess") {
-            tally.none += 1;
-            tally[right ? "guessRight" : "guessWrong"] += 1;
-            continue;
-        }
-
-        if (line.disposition === "source" && !isPerson(shown)) {
-            tally.none += 1;
-            continue;
-        }
-
-        tally[right ? "right" : "wrong"] += 1;
-    }
-
-    return tally;
 }
 
 /** One tally per part of the truth. The parts are never summed: ear truth and record truth are two numbers. */
@@ -1133,7 +1077,7 @@ function rehearsal(): void {
         });
     }
 
-    if (total.invalid) {
+    if (rehearsalFails(total)) {
         process.exitCode = 1;
     }
 }

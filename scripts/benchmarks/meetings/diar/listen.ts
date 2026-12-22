@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { parseNonNegativeInt, parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -48,6 +49,7 @@ import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
+import { askedLines } from "./lines";
 import type { TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -182,6 +184,17 @@ function wav16(samples: Float32Array): Buffer {
     return wav;
 }
 
+/** The channel of a seat in one piece. A piece without a layout of its own, or an unknown one, takes the record's. */
+function seatChannel(options: {
+    piece: SourceAudioPiece;
+    layout: ChannelLayout | undefined;
+    seat: "mic" | "call";
+}): 0 | 1 | undefined {
+    const { piece, seat } = options;
+    const layout = piece.layout && piece.layout !== "unknown" ? piece.layout : options.layout;
+    return layout ? channelForSeat({ seat, layout }) : undefined;
+}
+
 /** One channel of a record on the record clock, with silence between joined pieces. */
 async function wholeTrack(options: {
     id: string;
@@ -191,10 +204,11 @@ async function wholeTrack(options: {
 }): Promise<Float32Array> {
     const parts: Array<{ at: number; samples: Float32Array }> = [];
     for (const piece of options.pieces) {
-        const layout = piece.layout && piece.layout !== "unknown" ? piece.layout : options.layout;
-        const channel = layout ? channelForSeat({ seat: options.seat, layout }) : undefined;
+        const channel = seatChannel({ piece, layout: options.layout, seat: options.seat });
         if (channel === undefined) {
-            throw new Error(`${options.id}: a piece has no ${options.seat} channel (layout ${layout})`);
+            throw new Error(
+                `${options.id}: a piece has no ${options.seat} channel (layout ${piece.layout}, record ${options.layout})`
+            );
         }
         const { pcm } = await decodeTrack({ piece, seat: options.seat, channel });
         parts.push({ at: Math.round((piece.offsetMs / 1000) * RATE), samples: pcm.copySamples() });
@@ -258,6 +272,7 @@ async function prepare(): Promise<void> {
                 sha256: piece.sha256,
                 offsetMs: piece.offsetMs,
                 layout: piece.layout ?? layout,
+                channel: seatChannel({ piece, layout, seat: "mic" }),
             })),
             writtenAt: new Date().toISOString(),
         });
@@ -412,8 +427,9 @@ const SIDE_OF: Record<Channel, "room" | "call" | "unknown"> = { mic: "room", cal
 async function page(): Promise<void> {
     const cache = required("cache");
     const people = readJson<Record<string, People>>(required("people"));
-    const per = Number(args.per);
-    const next = random(Number(args.seed));
+    const per = parsePositiveInt("--per")(args.per);
+    const seed = parseNonNegativeInt(args.seed, "--seed");
+    const next = random(seed);
     const known = new Set<string>();
     if (args.ledger && existsSync(args.ledger)) {
         for (const line of readJson<TruthLedger>(args.ledger).lines) {
@@ -432,26 +448,21 @@ async function page(): Promise<void> {
         : undefined;
     const meetings = [];
     for (const [id, choices] of Object.entries(people)) {
-        const prepared = readJson<Prepared>(join(cache, `${id}.lines.json`));
-        const decided = new Set(prepared.decided);
-        const open = only
-            ? [...only.values()]
-                  .filter((row) => row.meeting === id)
-                  .flatMap((row) => {
-                      const found = prepared.candidates.find((line) => line.index === row.line);
-                      const timed =
-                          row.fromSec !== undefined && row.toSec !== undefined
-                              ? { index: row.line, fromSec: row.fromSec, toSec: row.toSec, micShare: 1 }
-                              : undefined;
-                      return found ?? timed ?? [];
-                  })
-                  .sort((a, b) => a.fromSec - b.fromSec)
-            : prepared.candidates.filter((line) => !decided.has(line.index) && !known.has(`${id}#${line.index}`));
-        if (only && !open.length) {
+        const rows = only && [...only.values()].filter((row) => row.meeting === id);
+        if (rows && !rows.length) {
             continue;
         }
 
-        const picked = only ? open : pickSpread(open, per, prepared.durationSec, next);
+        const prepared = readJson<Prepared>(join(cache, `${id}.lines.json`));
+        const decided = new Set(prepared.decided);
+        const open = rows
+            ? askedLines(rows, prepared.candidates)
+            : prepared.candidates.filter((line) => !decided.has(line.index) && !known.has(`${id}#${line.index}`));
+        if (rows && !open.length) {
+            continue;
+        }
+
+        const picked = rows ? open : pickSpread(open, per, prepared.durationSec, next);
         const items = [];
         const clips = join(cache, "clips", id);
         mkdirSync(clips, { recursive: true, mode: 0o700 });
@@ -489,7 +500,7 @@ async function page(): Promise<void> {
     }
     writeJson(required("out"), {
         check: "room-truth-v1",
-        seed: Number(args.seed),
+        seed,
         ...(args.me ? { me: args.me } : {}),
         ...(args.title ? { title: args.title } : {}),
         ...(args.about ? { about: args.about } : {}),

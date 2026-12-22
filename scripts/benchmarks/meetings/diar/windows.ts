@@ -165,7 +165,8 @@ function intervalsOf(line: HeardLine): SamplingInterval[] {
 }
 
 /** The voice group of the window the sampler offers for this line, or undefined when the line gets no clean window. */
-export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: number): string | undefined {
+export function offeredGroup(input: { line: HeardLine; sampler: VoiceSampler; rate: number }): string | undefined {
+    const { line, sampler, rate } = input;
     const intervals = intervalsOf(line);
     const first = intervals[0];
     const last = intervals.at(-1);
@@ -191,6 +192,11 @@ export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: numbe
     }
 
     return mainGroup(line, rate) === group ? group : undefined;
+}
+
+/** The spelling a person already has in a count, so "Bob Example" and "Example Bob (QT)" are one person there. */
+function spelled(counts: ReadonlyMap<string, number>, person: string): string {
+    return [...counts.keys()].find((name) => sameName(name, person)) ?? person;
 }
 
 /** The exclusive seconds of each voice group on each ear-named line, as samples. */
@@ -230,7 +236,8 @@ export function groupOwner(
         const people = new Map<string, number>();
         for (const { line, person, samples } of seconds.get(group) ?? []) {
             if (line !== judged) {
-                people.set(person, (people.get(person) ?? 0) + samples);
+                const key = spelled(people, person);
+                people.set(key, (people.get(key) ?? 0) + samples);
             }
         }
 
@@ -285,7 +292,7 @@ export function measureSamples(input: {
     const tally = { accepted: 0, right: 0, wrong: 0, unjudged: 0, refused: 0 };
     for (const line of dump.lines) {
         const row = truth.get(line.line);
-        const group = row?.kind === "record" ? offeredGroup(line, sampler, dump.rate) : undefined;
+        const group = row?.kind === "record" ? offeredGroup({ line, sampler, rate: dump.rate }) : undefined;
         if (!row || !group) {
             continue;
         }
@@ -313,7 +320,8 @@ export function earGroups(dump: HearingDump, truth: ReadonlyMap<number, PersonTr
         const group = row?.kind === "ear" ? mainGroup(line, dump.rate) : undefined;
         if (row && group) {
             const own = people.get(group) ?? new Map<string, number>();
-            own.set(row.person, (own.get(row.person) ?? 0) + 1);
+            const key = spelled(own, row.person);
+            own.set(key, (own.get(key) ?? 0) + 1);
             people.set(group, own);
         }
     }
@@ -376,7 +384,7 @@ export function measureWindows(input: {
     const judged: Array<{ row: PersonTruth; verdict: "right" | "wrong" | "unjudged"; mixed: boolean }> = [];
     let accepted = 0;
     for (const line of dump.lines) {
-        const group = offeredGroup(line, sampler, dump.rate);
+        const group = offeredGroup({ line, sampler, rate: dump.rate });
         if (!group) {
             continue;
         }
@@ -388,7 +396,7 @@ export function measureWindows(input: {
         }
 
         const owner = ownerOf(group, line.line);
-        const verdict = !owner ? "unjudged" : owner.person === row.person ? "right" : "wrong";
+        const verdict = !owner ? "unjudged" : sameName(owner.person, row.person) ? "right" : "wrong";
         judged.push({ row, verdict, mixed: verdict === "wrong" && owner!.share < MIXED_SHARE });
     }
 

@@ -1,14 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { loadMeasured, type PreparedRoom, preparationDigest } from "../room-measurements";
 import { collectTruth } from "../truth";
+import { audioDigests, taughtBy } from "./cold";
+import { derCorpusOf, setBenchRoot } from "./corpus";
 import { maxAssignment, scoreDer } from "./der";
-import { assembleLedger, conflictTruth, pageRows, truthOf, truthPart } from "./ledger";
-import { lineOfClip, saidWithin, scoreLines } from "./lines";
+import { assembleLedger, conflictTruth, pageRows, peopleByLine, sourceKeyOf, truthOf, truthPart } from "./ledger";
+import { askedLines, coverOf, lineOfClip, ownersOf, saidWithin, scoreLines } from "./lines";
+import { runNumbers, sameSetup } from "./options";
+import { holdsMic, ownCorpus, wavSeconds } from "./own";
 import {
     alignToSource,
     analysisMisses,
@@ -18,13 +23,16 @@ import {
     invalidity,
     type LineResult,
     personConfirmed,
+    rehearsalFails,
     rulesKey,
+    scoreMeeting,
     unguarded,
 } from "./rehearsal";
-import { bareSource, settleReplayCopy } from "./replay-copy";
+import { bareRecord, bareSource, replayName, replayOf, requireFreshLabel, settleReplayCopy } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
-import { aucOf, eerOf, pairScores, separationOf } from "./separation";
+import { aucOf, bestCutoff, eerOf, pairScores, roundAucs, separationOf } from "./separation";
 import type { DerOptions, LineTruth, PersonTruth, SpeakerTurn } from "./types";
+import { Voices } from "./voice-cache";
 import {
     dumpHearings,
     earGroups,
@@ -41,6 +49,27 @@ import {
 
 const full: DerOptions = { collar: 0, skipOverlap: false };
 const turn = (speaker: string, start: number, end: number): SpeakerTurn => ({ speaker, start, end });
+const scratch = () => mkdtempSync(join(tmpdir(), "diar-"));
+const writeJson = (file: string, value: unknown) => writeFileSync(file, SafeJSON.stringify(value));
+
+/** A 16 kHz mono 16-bit WAV of silence. */
+function wavOf(seconds: number): Buffer {
+    const bytes = seconds * 32_000;
+    const wav = Buffer.alloc(44 + bytes);
+    wav.write("RIFF", 0);
+    wav.writeUInt32LE(36 + bytes, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(16_000, 24);
+    wav.writeUInt32LE(32_000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(bytes, 40);
+    return wav;
+}
 
 describe("scoreDer", () => {
     it("scores a perfect hypothesis with other labels as zero error", () => {
@@ -191,6 +220,249 @@ describe("scoreLines", () => {
     });
 });
 
+describe("coverOf", () => {
+    it("counts the seconds that two turns of one group share once", () => {
+        const turns = [
+            { group: "x", from: 0, to: 3 },
+            { group: "x", from: 1, to: 4 },
+        ];
+        expect(coverOf({ from: 0, to: 10 }, turns)).toEqual({ group: null, covered: 4 });
+        expect(coverOf({ from: 0, to: 7 }, turns)).toEqual({ group: "x", covered: 4 });
+    });
+});
+
+describe("ownersOf", () => {
+    it("gives a group to the person with most of its speech, also when that person wins few of its lines", () => {
+        const lines = [
+            { index: 0, group: "g", start: 0, end: 15 },
+            { index: 1, group: "g", start: 20, end: 26 },
+        ];
+        const reference = [turn("A", 0, 8), turn("B", 8, 15), turn("B", 20, 26)];
+        const owners = ownersOf({ lines, reference });
+        expect([...owners.lines]).toEqual([
+            [0, "A"],
+            [1, "B"],
+        ]);
+        expect([...owners.groups]).toEqual([["g", "B"]]);
+    });
+});
+
+describe("askedLines", () => {
+    it("plays the seconds a row asks for, and the candidate's own only for a row without times", () => {
+        const candidates = [
+            { index: 4, fromSec: 60, toSec: 69, micShare: 0.9 },
+            { index: 7, fromSec: 30, toSec: 35, micShare: 0.95 },
+        ];
+        const rows = [{ line: 4, fromSec: 62, toSec: 64 }, { line: 7 }, { line: 9 }];
+        expect(askedLines(rows, candidates)).toEqual([
+            candidates[1]!,
+            { index: 4, fromSec: 62, toSec: 64, micShare: 1 },
+        ]);
+    });
+});
+
+describe("the setup of a diarizer run", () => {
+    it("refuses a number that would select nothing, start no worker or drop the collar", () => {
+        const plain = { jobs: "2", collar: "0" };
+        expect(runNumbers(plain)).toEqual({ jobs: 2, collar: 0 });
+        expect(runNumbers({ limit: "0", jobs: "1", collar: "0.25", "max-voices": "4" })).toEqual({
+            limit: 0,
+            jobs: 1,
+            collar: 0.25,
+            maxVoices: 4,
+        });
+        for (const wrong of [
+            { limit: "abc" },
+            { jobs: "abc" },
+            { jobs: "0" },
+            { collar: "abc" },
+            { collar: "-1" },
+            { "max-voices": "2.5" },
+        ]) {
+            expect(() => runNumbers({ ...plain, ...wrong })).toThrow(`--${Object.keys(wrong)[0]}`);
+        }
+    });
+
+    it("resumes an item only under the same commit, diarizer and roster bound", () => {
+        const saved = { commit: "a1", diarizer: "global", maxVoices: 2 };
+        expect(sameSetup(saved, { ...saved })).toBe(true);
+        expect(sameSetup(saved, { ...saved, maxVoices: 4 })).toBe(false);
+        expect(sameSetup(saved, { commit: "a1", diarizer: "global" })).toBe(false);
+        expect(sameSetup(saved, { ...saved, diarizer: "recording" })).toBe(false);
+        expect(sameSetup(saved, { ...saved, commit: "b2" })).toBe(false);
+    });
+
+    it("gives no DER on the own corpus, which has truth on single lines only", () => {
+        expect(derCorpusOf("ami-sdm").id).toBe("ami-sdm");
+        expect(() => derCorpusOf("own")).toThrow("run.ts lines");
+    });
+});
+
+describe("the own corpus", () => {
+    const pieces = [{ sha256: "s1", offsetMs: 0, channel: 0 as const }];
+
+    it("keeps a WAV only when it was cut whole from the same channel of the same recordings", () => {
+        const dir = scratch();
+        writeFileSync(join(dir, "mic.wav"), wavOf(2));
+        expect(holdsMic(dir, pieces)).toBe(false);
+        writeJson(join(dir, "mic.json"), { seconds: 2, pieces });
+        expect(holdsMic(dir, pieces)).toBe(true);
+        expect(holdsMic(dir, [{ ...pieces[0]!, channel: 1 }])).toBe(false);
+        expect(holdsMic(dir, [{ ...pieces[0]!, sha256: "s2" }])).toBe(false);
+        expect(holdsMic(dir, [{ ...pieces[0]!, offsetMs: 500 }])).toBe(false);
+        writeFileSync(join(dir, "mic.wav"), wavOf(1));
+        expect(holdsMic(dir, pieces)).toBe(false);
+    });
+
+    it("reads the length of a WAV from its head", () => {
+        const file = join(scratch(), "a.wav");
+        // The header names 60 s, and the file ends after the head: the samples are never needed.
+        writeFileSync(file, wavOf(60).subarray(0, 4096));
+        expect(wavSeconds(file)).toBe(60);
+    });
+
+    it("holds the meetings of the last prepare, never every folder that is still there", async () => {
+        const root = scratch();
+        for (const id of ["2026-01-01_a", "2026-01-02_b"]) {
+            mkdirSync(join(root, "own", id), { recursive: true });
+            writeFileSync(join(root, "own", id, "mic.wav"), wavOf(1));
+            const line = { line: 0, person: "P1", fromSec: 0, toSec: 1, micShare: 1 };
+            writeJson(join(root, "own", id, "lines.json"), { id, people: 1, lines: [line] });
+        }
+
+        setBenchRoot(root);
+        expect(ownCorpus.items("test")).rejects.toThrow("prepare --corpus own");
+        writeJson(join(root, "own", "manifest.json"), { meetings: ["2026-01-02_b"] });
+        expect((await ownCorpus.items("test")).map((item) => item.id)).toEqual(["2026-01-02_b"]);
+    });
+});
+
+describe("a cold voice library", () => {
+    it("leaves out a sample of the same sound, also when its record names no parent", () => {
+        const digests = audioDigests({
+            audio: {
+                sources: { wispr: { path: "/a", sha256: "whole", pieces: [{ sha256: "piece" }] } },
+            },
+        } as unknown as Parameters<typeof audioDigests>[0]);
+        const scored = { meeting: "m", digests };
+        const sample = (meeting: string, rootMeeting: string, sourceSha: string) =>
+            taughtBy({ meeting, sourceSha, source: { rootMeeting } }, scored);
+        expect(sample("other", "other", "elsewhere")).toBe(false);
+        expect(sample("copy", "copy", "whole")).toBe(true);
+        expect(sample("copy", "copy", "piece")).toBe(true);
+        expect(sample("m", "m", "elsewhere")).toBe(true);
+        expect(sample("part", "m", "elsewhere")).toBe(true);
+    });
+});
+
+describe("the vector cache", () => {
+    const setup = () => {
+        const dir = scratch();
+        const audio = join(dir, "a.wav");
+        writeFileSync(audio, wavOf(1));
+        const calls = { embedded: 0, read: 0 };
+        const open = (model = "model-1") =>
+            new Voices({
+                audio,
+                cache: join(dir, "cache", "a"),
+                read: () => {
+                    calls.read += 1;
+                    return new Float32Array(10 * 16_000);
+                },
+                embedder: {
+                    model,
+                    embed: (samples) => {
+                        calls.embedded += 1;
+                        return samples.length < 2 * 16_000 ? { unavailable: "quiet" } : { embedding: [0.5, 0.25] };
+                    },
+                },
+            });
+        return { audio, calls, open };
+    };
+    const quiet = { start: 0, end: 1 };
+    const spoken = { start: 1, end: 4 };
+
+    it("keeps a span without a vector without one after a reload", () => {
+        const { calls, open } = setup();
+        const first = open();
+        expect([first.vector(quiet), first.vector(spoken)]).toEqual([undefined, [0.5, 0.25]]);
+        expect(first.save()).toBe(2);
+        const again = open();
+        expect([again.vector(quiet), again.vector(spoken)]).toEqual([undefined, [0.5, 0.25]]);
+        expect(calls.embedded).toBe(2);
+    });
+
+    it("embeds again when another model or another audio file made the saved vectors", () => {
+        const { audio, calls, open } = setup();
+        const first = open();
+        first.vector(spoken);
+        first.save();
+        open("model-2").vector(spoken);
+        expect(calls.embedded).toBe(2);
+        utimesSync(audio, 1, 1);
+        open().vector(spoken);
+        expect(calls.embedded).toBe(3);
+    });
+
+    it("lets the decoded audio go when it saves", () => {
+        const { calls, open } = setup();
+        const voices = open();
+        voices.vector(quiet);
+        voices.vector(spoken);
+        expect(calls.read).toBe(1);
+        voices.save();
+        voices.vector({ start: 5, end: 8 });
+        expect(calls.read).toBe(2);
+    });
+});
+
+describe("room measurements", () => {
+    const line = { person: "P1", label: "L1", fromSec: 0, toSec: 2, micShare: 1, piece: 0, said: [] };
+    const prepared: PreparedRoom = {
+        id: "m",
+        date: "2026-01-01",
+        source: "record:m",
+        truthLines: 2,
+        people: 1,
+        pieces: [],
+        sides: { room: 2, call: 0, between: 0, unmeasured: 0 },
+        roomMinShare: 0.85,
+        lines: [0, 1].map((index) => ({ ...line, index, fromSample: 0, toSample: 32_000 })),
+    };
+    const matrix = [
+        [1, 0.5],
+        [0.5, 1],
+    ];
+    const cosines = { early: matrix, middle: matrix, late: matrix, weMiddle: matrix };
+    const measured = (preparation: string, run: object) => {
+        const dir = scratch();
+        writeJson(join(dir, "m.prepared.json"), prepared);
+        writeJson(join(dir, "m.embed.json"), { preparation, cosines });
+        writeJson(join(dir, "m.global.json"), { preparation, groups: ["G1", null], speechSec: [2, 0], runs: [run] });
+        return loadMeasured(dir, "m");
+    };
+
+    it("reads the measurements of the lines that are prepared now", () => {
+        const loaded = measured(preparationDigest(prepared), { piece: 0, kind: "ok" });
+        expect(loaded).toMatchObject({ meeting: { usable: [0, 1], short: new Set([1]) } });
+    });
+
+    it("refuses the measurements of another preparation, whose positions name other lines", () => {
+        const older = preparationDigest({ ...prepared, roomMinShare: 0.8 });
+        expect(measured(older, { piece: 0, kind: "ok" })).toEqual({
+            reason: "measured on another preparation, measure again: embed, global",
+        });
+    });
+
+    it("says why a meeting with an unread piece has no score, and does not throw", () => {
+        const run = { piece: 0, kind: "unavailable", reason: "worker gone" };
+        expect(measured(preparationDigest(prepared), run)).toEqual({
+            reason: "global piece 0 unavailable (worker gone)",
+        });
+        expect(loadMeasured(scratch(), "m")).toEqual({ reason: "not measured: prepared, embed, global" });
+    });
+});
+
 describe("lineOfClip", () => {
     const spans = [
         { index: 236, fromSec: 1846, toSec: 1865 },
@@ -302,6 +574,32 @@ describe("truth by origin", () => {
         ]);
     });
 
+    it("keeps a meeting whose rows are all refused as judged, so nobody takes its truth from the record", () => {
+        const lines = [
+            row(0, "record", { person: "Bob Example" }),
+            row(0, "page", { person: "several" }),
+            row(1, "listening"),
+            row(1, "page", { person: "Bob Example" }),
+            row(0, "page", { meeting: "n" }),
+        ];
+        const people = peopleByLine({ version: 1, builtAt: "", conflicts: [], duplicates: [], lines });
+        expect(people.get("m")).toEqual(new Map());
+        expect(people.get("n")).toEqual(new Map([[0, "Alice Example"]]));
+        expect(people.has("o")).toBe(false);
+    });
+
+    it("keeps two recordings apart when two providers use one meeting id", () => {
+        const record = (id: string, sources: object) => ({ id, sources }) as Parameters<typeof sourceKeyOf>[0];
+        const keys = [
+            record("a", { wisprflow: { meetingId: "1" } }),
+            record("b", { wisprflow: { meetingId: "1" } }),
+            record("c", { spellar: { meetingId: "1" } }),
+            record("1", {}),
+        ].map(sourceKeyOf);
+        expect(keys[0]).toBe(keys[1]!);
+        expect(new Set(keys).size).toBe(3);
+    });
+
     it("takes the side of a page answer from its export, and never guesses it", () => {
         const file = join(mkdtempSync(join(tmpdir(), "page-rows-")), "answers.json");
         const answers = ["room", "call", undefined, "elsewhere"].map((side, line) => ({
@@ -398,6 +696,38 @@ describe("a bare source copy", () => {
         ]);
         expect(SafeJSON.stringify({ meeting, evidence })).not.toContain("Bob");
         expect(evidence?.selfName).toBe("Alice Doe");
+    });
+});
+
+describe("a bare record", () => {
+    it("names nobody who was in the call", () => {
+        const record = meetingRecordSchema.parse({
+            ...{ id: "m", version: 1, title: "Weekly", start: "2026-01-01T10:00:00.000Z" },
+            ...{ createdBy: "new", createdAt: "2026-01-01T10:00:00.000Z", updatedAt: "2026-01-01T10:00:00.000Z" },
+            participants: [{ name: "Bob Stone", from: ["source"] }],
+            attendance: { from: "teams", people: [{ name: "Bob Stone", fromSec: 0, toSec: 9 }] },
+            sections: [{ fromSec: 0, toSec: 9, present: ["Bob Stone"] }],
+            evidence: { indicator: [{ tSec: 1, speaking: ["Bob Stone"] }] },
+        });
+        expect(SafeJSON.stringify(record)).toContain("Bob Stone");
+        expect(SafeJSON.stringify(bareRecord(record))).not.toContain("Bob Stone");
+    });
+});
+
+describe("the results of a label", () => {
+    it("come from one run: a folder that already holds results is refused", () => {
+        const dir = scratch();
+        expect(() => requireFreshLabel(join(dir, "new"))).not.toThrow();
+        expect(() => requireFreshLabel(dir)).not.toThrow();
+        writeJson(join(dir, "b.json"), {});
+        expect(() => requireFreshLabel(dir)).toThrow("--label");
+    });
+
+    it("are never read from the replays of a label that only starts the same", () => {
+        expect(replayOf(replayName("base", 12), "base")).toBe(true);
+        expect(replayOf(replayName("base-x", 0), "base")).toBe(false);
+        expect(replayOf(replayName("base-1", 0), "base")).toBe(false);
+        expect(replayOf(replayName("base-1", 0), "base-1")).toBe(true);
     });
 });
 
@@ -516,6 +846,55 @@ describe("rehearsal rules", () => {
         expect(changedLines({ before, after })).toEqual([1, 3]);
     });
 
+    it("lists a confirmed line whose later piece got another name, or whose pieces are more or fewer", () => {
+        const pieces = (index: number, segments: Array<string | null>): LineResult => ({
+            ...line(index, "Alice Example", "confirmed"),
+            segments,
+        });
+        const two = ["Alice Example", "Bob Example"];
+        const before = [pieces(0, two), pieces(1, two), pieces(2, two), line(3, "Alice Example", "confirmed")];
+        const after = [
+            pieces(0, ["Alice Example", "Carol Example"]),
+            pieces(1, [...two, null]),
+            pieces(2, ["alice example", "Bob Example"]),
+            pieces(3, two),
+        ];
+        expect(changedLines({ before, after })).toEqual([0, 1, 3]);
+    });
+
+    it("fails when a meeting is invalid and when a confirmed line changed", () => {
+        expect(rehearsalFails({ invalid: 0, changed: 0 })).toBe(false);
+        expect(rehearsalFails({ invalid: 1, changed: 0 })).toBe(true);
+        expect(rehearsalFails({ invalid: 0, changed: 1 })).toBe(true);
+    });
+
+    it("scores every piece of a line: one wrong name makes the line wrong", () => {
+        const score = (one: LineResult) => {
+            const tally = scoreMeeting({
+                lines: [one],
+                truth: new Map([[0, "Alice Example"]]),
+                roster: ["Alice Example", "Bob Example"],
+                canonical: (name) => name,
+            });
+            const { none, right, wrong, guessRight, guessWrong } = tally;
+            return { none, right, wrong, guessRight, guessWrong };
+        };
+        const none = { none: 0, right: 0, wrong: 0, guessRight: 0, guessWrong: 0 };
+        const guess = line(0, "[Alice Example: 60 %]", "guess");
+        expect(score(guess)).toEqual({ ...none, none: 1, guessRight: 1 });
+        expect(score({ ...guess, segments: [guess.shown, "[Bob Example: 70 %]"] })).toEqual({
+            ...none,
+            none: 1,
+            guessWrong: 1,
+        });
+        const named = line(0, "Alice Example", "supported");
+        expect(score({ ...named, segments: [named.shown, "Bob Example"] })).toEqual({ ...none, wrong: 1 });
+        expect(score({ ...named, segments: [named.shown, null, "[Person 2]"] })).toEqual({ ...none, right: 1 });
+        expect(score(line(0, "Speaker 1", "source"))).toEqual({ ...none, none: 1 });
+        expect(score(line(0, "Bob Example", "source"))).toEqual({ ...none, wrong: 1 });
+        expect(score(line(0, "Meeting room", "source"))).toEqual({ ...none, none: 1 });
+    });
+
     it("marks a run invalid when the recording analysis did not run or the finish failed", () => {
         const reasons = ["Recording analysis unavailable (native worker unavailable). No acoustic group was inferred."];
 
@@ -578,10 +957,11 @@ describe("sample windows", () => {
         const [whole, part] = windowRules(["exclusive-turn", "dominant-stretch"], false).map((rule) => rule.sampler);
         const pieces = [clean(0, 40_000, "g1"), clean(40_000, 44_000, "g2")];
         const spoken = { refusal: "opposite-speech" };
-        expect(offeredGroup(heard(7, pieces, spoken), part!, 16_000)).toBeUndefined();
-        expect(offeredGroup(heard(7, pieces, { ...spoken, cleanWindow: true }), part!, 16_000)).toBe("g1");
+        expect(offeredGroup({ line: heard(7, pieces, spoken), sampler: part!, rate: 16_000 })).toBeUndefined();
+        const silent = heard(7, pieces, { ...spoken, cleanWindow: true });
+        expect(offeredGroup({ line: silent, sampler: part!, rate: 16_000 })).toBe("g1");
         const single = heard(8, [clean(0, 32_000, "g1")], { ...spoken, cleanWindow: true });
-        expect(offeredGroup(single, whole!, 16_000)).toBeUndefined();
+        expect(offeredGroup({ line: single, sampler: whole!, rate: 16_000 })).toBeUndefined();
     });
 
     const ear = (person: string): PersonTruth => ({ person, kind: "ear", strong: true });
@@ -600,6 +980,22 @@ describe("sample windows", () => {
         expect(ownerOf("g2")).toEqual({ person: "Bob", share: 32_000 / 36_000 });
         expect(ownerOf("g2", 2)).toEqual({ person: "Alice", share: 1 });
         expect(ownerOf("g3", 4)).toBeUndefined();
+    });
+
+    it("takes two spellings of one person as one person", () => {
+        const [present] = windowRules(["exclusive-turn"], false);
+        const spelled = new Map([
+            [0, ear("Bob Example")],
+            [5, ear("Example Bob (QT)")],
+            [1, ear("Carol Example")],
+        ]);
+        const lines = [heard(0, [clean(0, 32_000, "g1")]), heard(5, [clean(0, 32_000, "g1")])];
+        const judged = measureWindows({ dump: { ...dump, lines }, truth: spelled, ...present!, replayed: false });
+        expect(judged.truth.ear).toEqual({ accepted: 2, right: 2, wrong: 0, unjudged: 0 });
+        // Together the two spellings hold more of the voice than Carol.
+        const mixed = { ...dump, lines: [...lines, heard(1, [clean(0, 48_000, "g1")])] };
+        expect(groupOwner(mixed, spelled)("g1")).toEqual({ person: "Bob Example", share: 64_000 / 112_000 });
+        expect(earGroups(mixed, spelled)).toMatchObject([{ lines: 3, people: 2, first: 2 }]);
     });
 
     it("counts the lines each rule accepts, and judges ear truth and record truth apart", () => {
@@ -713,6 +1109,49 @@ describe("embedding separation", () => {
     it("finds the equal error rate where the missed and accepted shares meet", () => {
         // At the threshold 0.6 one of four same pairs is missed and one of four different pairs is accepted.
         expect(eerOf([0.9, 0.8, 0.7, 0.4], [0.65, 0.5, 0.3, 0.2])).toBeCloseTo(0.25);
+    });
+
+    it("finds the cutoff with the most right pairs in one pass, as a full count of every cut point does", () => {
+        const byCount = (pairs: Array<{ score: number; same: boolean }>) => {
+            const values = [...new Set(pairs.map((pair) => pair.score))].sort((a, b) => a - b);
+            const between = values.slice(1).map((value, i) => (value + values[i]!) / 2);
+            const cuts = [values[0]! - 1e-6, ...between, values.at(-1)! + 1e-6];
+            const right = cuts.map((cut) => pairs.filter((pair) => pair.score >= cut === pair.same).length);
+            const chosen = cuts.filter((_, i) => right[i] === Math.max(...right));
+            return chosen[Math.floor(chosen.length / 2)]!;
+        };
+        for (let seed = 1; seed <= 40; seed++) {
+            // Few distinct scores, so most of them are ties.
+            const pairs = Array.from({ length: 30 }, (_, i) => ({
+                score: ((i * 7 * seed) % 11) / 10,
+                same: (i * i * seed) % 5 < 2,
+            }));
+            expect(bestCutoff(pairs)).toBe(byCount(pairs));
+        }
+
+        // A meeting of 300 lines. Counting every pair at every cut point is about two billion visits.
+        const many = Array.from({ length: 44_850 }, (_, i) => ({ score: i / 44_850, same: i >= 20_000 }));
+        expect(bestCutoff(many)).toBeCloseTo(20_000 / 44_850, 4);
+    });
+
+    it("compares models on the clips that all of them could embed", () => {
+        const vector = (clip: number, person: string, vector: number[]) => ({ clip, line: clip, person, vector });
+        // Clip 3 is a hard one: A sounds like B there. The second model gives no vector for it and equals the first else.
+        const all = [
+            vector(0, "A", [1, 0]),
+            vector(1, "A", [0.9, 0.1]),
+            vector(2, "B", [0, 1]),
+            vector(3, "A", [0.1, 0.9]),
+            vector(4, "B", [0.1, 1]),
+        ];
+        const { clips, aucs } = roundAucs({
+            vectors: [all, all.filter(({ clip }) => clip !== 3)],
+            rounds: 2,
+            keeps: (round, line) => round === 0 || line !== 4,
+        });
+        expect(clips).toBe(4);
+        expect(aucs[0]).toEqual(aucs[1]!);
+        expect(aucs[0]).toEqual([1, 1]);
     });
 
     it("splits the pairs by person and keeps each pair of people apart", () => {
