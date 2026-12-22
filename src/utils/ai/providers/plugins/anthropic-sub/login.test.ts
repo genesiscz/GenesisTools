@@ -127,6 +127,19 @@ describe("anthropicLoginOutcome", () => {
         expect(typeof outcome.accountFields?.subscriptionCheckedAt).toBe("number");
     });
 
+    test("the tier names the live endpoint sends keep their size, and the first word stays a plan Claude Code knows", () => {
+        // Read 2026-12-22. An Ultra plan sends the 20x tier and the display name "Ultra"; the label's first word goes
+        // to Claude Code as CLAUDE_CODE_SUBSCRIPTION_TYPE, so it stays "max".
+        const labelOf = (tier: string) => {
+            const profile = fakeProfile();
+            profile.organization.rate_limit_tier = tier;
+            return anthropicLoginOutcome({ tokens: fakeTokens(), profile }).accountFields?.label;
+        };
+
+        expect(labelOf("default_claude_max_5x")).toBe("max 5x");
+        expect(labelOf("default_claude_max_20x")).toBe("max 20x");
+    });
+
     test("an unprovable identity writes no uuid at all, rather than an empty one", () => {
         const outcome = anthropicLoginOutcome({
             tokens: fakeTokens({ account: undefined, organization: undefined }),

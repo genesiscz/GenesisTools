@@ -1,12 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
+import { dirname, join } from "node:path";
+import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { type AccountEntry, CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import * as usagePollStorageModule from "@genesiscz/utils/ai/usage-poll/storage";
 import { __resetUsagePollStorage, usagePollStorage } from "@genesiscz/utils/ai/usage-poll/storage";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
 // Every header reading is charged to a probe budget kept on disk: keep it in a scratch home.
 beforeAll(() => {
@@ -655,6 +658,96 @@ describe("pollAccount with a long-lived token", () => {
 
         expect(again.usage?.five_hour?.utilization).toBe(23);
         expect(resolveCalls).toEqual([]);
+    });
+
+    describe("the plan label of an account whose OAuth pair is dead", () => {
+        const PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const SCOPED = { longLivedToken: LONG_LIVED, longLivedTokenScopes: ["user:inference", "user:profile"] };
+        let profileTokens: (string | null)[] = [];
+
+        /** Stores the account and answers the profile request with this rate-limit tier, or refuses it. */
+        function serveProfile(credentials: AccountEntry["credentials"], tier: string | undefined): void {
+            const path = genesisToolsDir("ai", "config.json");
+            const entry = { ...account(credentials), label: "max 5x", subscriptionCheckedAt: NOW - 30 * DAY_MS };
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, SafeJSON.stringify({ version: CONFIG_VERSION, accounts: [entry], defaults: {} }));
+            AiConfigStore.invalidate();
+            profileTokens = [];
+            stubFetch();
+            const others = globalThis.fetch;
+            globalThis.fetch = (async (input: string, init: RequestInit) => {
+                if (input !== PROFILE_URL) {
+                    return others(input, init);
+                }
+
+                profileTokens.push(new Headers(init.headers).get("authorization"));
+                return tier === undefined
+                    ? new Response("upstream error", { status: 502 })
+                    : Response.json({
+                          account: { uuid: "acct-work" },
+                          organization: {
+                              uuid: "org-work",
+                              organization_type: "claude_max",
+                              billing_type: "stripe_subscription",
+                              rate_limit_tier: tier,
+                              subscription_status: "active",
+                              subscription_created_at: "2026-01-01T00:00:00Z",
+                              plan_display_name: "Ultra",
+                          },
+                      });
+            }) as typeof fetch;
+        }
+
+        /** One poll as the daemon makes it: a new process, so the account comes from disk. */
+        async function pollStored(now: number) {
+            AiConfigStore.invalidate();
+            const stored = (await AiConfigStore.load()).account("acc_work");
+
+            if (!stored) {
+                throw new Error("test setup: the account is not stored");
+            }
+
+            const read = await poll(stored, { headersOnly: true, now });
+            AiConfigStore.invalidate();
+            return { shown: read.label, saved: (await AiConfigStore.load()).account("acc_work")?.label };
+        }
+
+        it("a changed plan reaches the label through the long-lived token, with one profile read a day", async () => {
+            serveProfile(SCOPED, "default_claude_max_20x");
+
+            expect(await pollStored(NOW)).toEqual({ shown: "max 20x", saved: "max 20x" });
+            expect(profileTokens).toEqual([`Bearer ${LONG_LIVED}`]);
+            await pollStored(NOW + DAY_MS - 60_000);
+            expect(profileTokens).toHaveLength(1);
+            await pollStored(NOW + DAY_MS);
+            expect(profileTokens).toHaveLength(2);
+            expect(resolveCalls).toEqual([]);
+        });
+
+        it("a failed profile request keeps the label, says so in the log, and waits a day too", async () => {
+            const warn = spyOn(logger, "warn").mockImplementation(() => {});
+
+            try {
+                serveProfile(SCOPED, undefined);
+
+                expect(await pollStored(NOW)).toEqual({ shown: "max 5x", saved: "max 5x" });
+                expect(warn.mock.calls.flat().join("\n")).toContain('the plan label stays "max 5x"');
+                await pollStored(NOW + 60_000);
+                expect(profileTokens).toHaveLength(1);
+                await pollStored(NOW + DAY_MS);
+                expect(profileTokens).toHaveLength(2);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it("a token without the profile scope never asks for the profile", async () => {
+            serveProfile({ longLivedToken: LONG_LIVED }, "default_claude_max_20x");
+
+            expect(await pollStored(NOW)).toEqual({ shown: "max 5x", saved: "max 5x" });
+            expect(profileTokens).toEqual([]);
+        });
     });
 
     it("a spent probe budget skips the account instead of failing it", async () => {

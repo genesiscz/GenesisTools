@@ -747,6 +747,7 @@ export type AccountFieldsPatch = Partial<
         | "subscriptionCreatedAt"
         | "subscriptionCheckedAt"
         | "subscriptionReactivatedAt"
+        | "longLivedProfileFailedAt"
         | "planContradictedAt"
     >
 >;
