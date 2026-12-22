@@ -297,6 +297,9 @@ async function writeArchive(input: {
     }
 }
 
+/** Numbers the archive files of this process. Per recorder it would let two recorders of one root reuse a name. */
+let fileSeq = 0;
+
 /**
  * Writes each entry, credentials redacted (redactEntry), as a compressed JSON file under requests/<day>/, adds an index row to bazar.db when a writer
  * handle is given (a read-only command passes none), and puts one line in the day log so rg finds it there too.
@@ -310,7 +313,6 @@ export function createRequestRecorder(input: {
 }): RequestRecorder & { flush(): Promise<void> } {
     const root = input.root ?? requestLogRoot();
     const pending = new Set<Promise<void>>();
-    let seq = 0;
     let rootClosed = false;
 
     return {
@@ -349,12 +351,12 @@ export function createRequestRecorder(input: {
                     rootClosed = true;
                 }
 
-                seq++;
+                fileSeq++;
                 const dir = join(root, dayOf(entry.at));
                 const stamp = entry.at.slice(11, 23).replace(/[:.]/g, "");
                 const file = join(
                     dir,
-                    `${stamp}-${process.pid}-${seq}-${entry.source}-${entry.transport ?? "refused"}.json.zst`
+                    `${stamp}-${process.pid}-${fileSeq}-${entry.source}-${entry.transport ?? "refused"}.json.zst`
                 );
                 const text = SafeJSON.stringify(entry, { strict: true });
 
