@@ -124,7 +124,8 @@ export function confidentVoiceName(item: NewItem, applyAbove: number): boolean {
     );
 }
 
-function automated(item: MeetingItem) {
+/** A guess that only rules made. A later run may change it, and nothing else. */
+export function automated(item: MeetingItem) {
     return (
         item.rules.length > 0 &&
         !item.decision &&

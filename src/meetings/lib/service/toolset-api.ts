@@ -1366,7 +1366,7 @@ export const answerMethods = {
 export const jobsMethods = {
     list: defineMethod({
         ...jobsList,
-        doc: `Return the engine's own jobs after recordings and after a person's answers, newest first: trigger, state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
+        doc: `Return the engine's own jobs after recordings, after a person's answers and for a changed voice, newest first: trigger, reason (why this meeting, for a changed voice), state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
     }),
     show: defineMethod({
         ...jobsShow,
@@ -1389,11 +1389,11 @@ export const jobsMethods = {
     }),
     settings: defineMethod({
         ...jobsSettings,
-        doc: `Return what the engine does after a recording, with a recording that no other source wrote down, after a person's answers, on battery and after a finish as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
+        doc: `Return what the engine does after a recording, with a recording that no other source wrote down, after a person's answers, in other meetings of a changed voice, on battery and after a finish as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
     }),
     set: defineMethod({
         ...jobsSet,
-        doc: `Save { key: "engine.afterRecording" | "sources.recorder.words.afterRecording" (when-missing or off, global only) | "engine.afterAnswers" | "engine.onBattery" | "engine.afterFinish", value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
+        doc: `Save { key: "engine.afterRecording" | "sources.recorder.words.afterRecording" (when-missing or off, global only) | "engine.afterAnswers" | "engine.otherMeetings" | "engine.onBattery" | "engine.afterFinish", value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
     }),
 };
 

@@ -113,6 +113,8 @@ export const ENGINE_AFTER_RECORDING = ["guess", "off"] as const;
 export const ENGINE_ON_BATTERY = ["wait", "run"] as const;
 /** What the engine does by itself after a person said who speaks: `guess` guesses the other lines again, `off` nothing. */
 export const ENGINE_AFTER_ANSWERS = ["guess", "off"] as const;
+/** What the engine does by itself in the other meetings of a person whose voice samples changed: `guess` or `off`. */
+export const ENGINE_OTHER_MEETINGS = ["guess", "off"] as const;
 /** What the engine does by itself after `finish` in automatic mode: `summary` asks a model for one, `off` does nothing. */
 export const ENGINE_AFTER_FINISH = ["off", "summary"] as const;
 
@@ -125,6 +127,7 @@ const engineRunSchema = z.object({
     afterRecording: z.string().trim().min(1).optional(),
     onBattery: z.string().trim().min(1).optional(),
     afterAnswers: z.string().trim().min(1).optional(),
+    otherMeetings: z.string().trim().min(1).optional(),
     afterFinish: z.string().trim().min(1).optional(),
 });
 

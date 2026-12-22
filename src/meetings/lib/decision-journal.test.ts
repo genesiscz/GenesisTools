@@ -76,6 +76,7 @@ import {
 } from "./decision-journal";
 import type { HeardLine } from "./engine/learning/heard-voice";
 import { CONTRADICTED_ANSWER } from "./engine/review/contradiction";
+import { VoiceRounds } from "./engine-jobs/voice-round";
 import { decidedLines, parsePersonAnswer, personKey, personPresent } from "./listen-answers";
 import { KnownSpeakerAnswers } from "./listen-known";
 import {
@@ -692,6 +693,7 @@ describe("speaker answers and their project voice prints", () => {
             { voices: ["g1", "g2", "g1", "g1"], added: 1 },
             { voices: ["g2", "g2", "g1", "g1"], added: 2 },
         ];
+        const rounds = new VoiceRounds();
         for (const { voices, added } of cases) {
             const fx = await voiceAnswerFixture(undefined, [older("i4", 10, "t1"), older("i5", 15, "t2")]);
             try {
@@ -703,7 +705,7 @@ describe("speaker answers and their project voice prints", () => {
                 }));
                 const learn = (job: LearningRun) =>
                     learnMeetingVoices({
-                        access: { store: fx.store },
+                        access: { store: fx.store, config: async () => meetingsConfigSchema.parse({}) },
                         record,
                         project: fx.project,
                         dryRun: job.acquiredBy === "live",
@@ -712,7 +714,9 @@ describe("speaker answers and their project voice prints", () => {
                 // The learner after a decision stays quick: it hears nothing.
                 await learn({ acquiredBy: "live" });
                 expect(hear).not.toHaveBeenCalled();
+                await rounds.close(rounds.open() ?? { since: now, last: now, meetings: {} });
                 const [row] = await learn({ acquiredBy: "backfill" });
+                expect(Object.keys(rounds.open()?.meetings ?? {})).toEqual(added > 0 ? [fx.meeting.id] : []);
                 expect(hear).toHaveBeenCalledTimes(1);
                 expect(row).toMatchObject({ person: "Alice Example", added });
                 expect(Object.values(row!.skipped).reduce((sum, count) => sum + count, 0)).toBe(2 - added);
@@ -3272,9 +3276,13 @@ describe("speaker answers and their project voice prints", () => {
                 fromSec: 0,
                 toSec: 5,
                 confirmed: true,
+                config: async () => meetingsConfigSchema.parse({}),
             });
+        const rounds = new VoiceRounds();
+        await rounds.close(rounds.open() ?? { since: now, last: now, meetings: {} });
         try {
             expect(await manual("Alice Example")).toMatchObject({ samples: 1 });
+            expect(rounds.open()).toBeDefined();
             const first = readVoiceLibrary().library.samples[0]!;
             expect(first).toMatchObject({ origin: "enrol", acquiredBy: "manual" });
             await client.call("voices.reject", { id: first.id, reason: "wrong-person" });

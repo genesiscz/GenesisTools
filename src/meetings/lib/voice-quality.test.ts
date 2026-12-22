@@ -189,6 +189,8 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     }
     const applied = await editVoice({ store, config, action, planToken: preview.planToken });
     expect(applied).toMatchObject({ status: "applied", token: action.token, ids: [suspect], affected });
+    const { VoiceRounds } = await import("./engine-jobs/voice-round");
+    expect(new VoiceRounds().open()?.emptied).toEqual([future.id]);
     expect(await editVoice({ store, config, action })).toMatchObject({
         status: "applied",
         token: action.token,
@@ -209,6 +211,10 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
         { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
     ]);
+    // Its Undo gives the guess back, so that meeting needs no run for it any more.
+    const undone = await editVoice({ store, config, action: { kind: "revert", correction: action.token } });
+    expect(undone).toMatchObject({ status: "applied", restored: [future.id] });
+    expect(new VoiceRounds().open()?.emptied).toBeUndefined();
 });
 
 describe("names that an agent confirmed from the voice alone", () => {

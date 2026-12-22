@@ -921,6 +921,7 @@ describe("toolset method names", () => {
                 { value: "guess", from: "default" },
                 { value: "when-missing", from: "default" },
                 { value: "guess", from: "default" },
+                { key: "engine.otherMeetings", value: "guess", from: "default" },
                 { value: "run", from: "global" },
                 { value: "off", from: "default" },
             ],

@@ -1,0 +1,188 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { idSchema, ownerSchema } from "@genesiscz/utils/meetings/voice-library";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { z } from "zod";
+import { otherMeetingsRun } from "./setting";
+
+const { log } = logger.scoped("meetings-engine-jobs");
+
+/**
+ * How long nobody may answer or correct a voice before other meetings run again. In the owner's journals 98 % of the
+ * gaps under an hour are shorter, and a wait of 15 minutes finds the same rounds (ADR 0123).
+ */
+export const QUIET_ROUND_MS = 10 * 60_000;
+const LOCK_WAIT_MS = 10_000;
+
+/** Changes that belong to no answered meeting: a sample that somebody moved, refused or added in the voice library. */
+const LIBRARY = "";
+
+const usableRowSchema = z.object({ id: idSchema, owner: ownerSchema });
+/** A voice sample that may support a guess, and whose it is. No voice is saved here, only the name and the id. */
+export type UsableRow = z.output<typeof usableRowSchema>;
+
+const roundSchema = z.object({
+    /** The first and the last change of the round. */
+    since: z.string(),
+    last: z.string(),
+    /** When each meeting was decided in last. */
+    meetings: z.record(z.string(), z.string()),
+    /** The meetings where a correction took guesses away. They have no name on these lines until a run. */
+    emptied: z.array(z.string()).optional(),
+});
+export type VoiceRound = z.output<typeof roundSchema>;
+
+const stateSchema = z.object({
+    version: z.literal(1),
+    /** The usable samples when the engine looked last. The difference to those of today is what changed. */
+    usable: z.array(usableRowSchema).optional(),
+    round: roundSchema.optional(),
+});
+type State = z.output<typeof stateSchema>;
+
+/** Why a meeting does not run again. The counts go to the log, so a person can see why nothing happened. */
+export const LEFT_OUT = [
+    "off",
+    "answered-last",
+    "copy",
+    "nobody-compared",
+    "nobody-changed-here",
+    "all-decided",
+    "voices-not-saved",
+    "same-names",
+    "shown-already",
+    "lines-not-read",
+] as const;
+export type LeftOut = (typeof LEFT_OUT)[number];
+
+export const voicePlanSchema = z.object({
+    /** Newest meeting first, each with the sentence that its job shows. */
+    meetings: z.array(z.object({ meeting: z.string(), reason: z.string() })),
+    /** How many usable samples each person of the round had and has. */
+    changed: z.array(z.object({ before: z.number(), after: z.number() })),
+    left: z.partialRecord(z.enum(LEFT_OUT), z.number()),
+    usable: z.array(usableRowSchema),
+});
+export type VoicePlan = z.output<typeof voicePlanSchema>;
+
+/** How long the round still waits for one more change. */
+export function roundQuietMs(round: Pick<VoiceRound, "last">, now: Date): number {
+    return Math.max(0, Date.parse(round.last) + QUIET_ROUND_MS - now.getTime());
+}
+
+/**
+ * Whether a round changed another meeting's evidence after somebody decided in this one. When not, the run after the
+ * answers of this meeting already knew everything.
+ */
+export function changedAfter({ meetings }: VoiceRound, meeting: string): boolean {
+    const own = meetings[meeting];
+    return own === undefined || Object.entries(meetings).some(([other, at]) => other !== meeting && at > own);
+}
+
+/**
+ * The changes of voice samples that no other meeting has heard of yet: `<genesis-tools>/meetings-cache/voice-round/`.
+ * It is a file, because the terminal, the window's service and the daemon all change voices or look at them.
+ */
+export class VoiceRounds {
+    readonly file: string;
+
+    constructor(readonly dir = toolDataDir("meetings-cache", "voice-round")) {
+        this.file = join(dir, "state.json");
+    }
+
+    read(): State {
+        if (!existsSync(this.file)) {
+            return { version: 1 };
+        }
+
+        try {
+            return stateSchema.parse(SafeJSON.parse(readFileSync(this.file, "utf8"), { strict: true }));
+        } catch (error) {
+            log.warn({ error }, "the round of voice changes does not read; it starts empty");
+            return { version: 1 };
+        }
+    }
+
+    open(): VoiceRound | undefined {
+        return this.read().round;
+    }
+
+    async note(options: {
+        meeting?: string;
+        at: string;
+        emptied?: readonly string[];
+        restored?: readonly string[];
+    }): Promise<void> {
+        const { meeting = LIBRARY, at, restored = [] } = options;
+        await this.change((state) => {
+            const { since = at, last = at, meetings = {}, emptied = [] } = state.round ?? {};
+            const still = emptied.filter((one) => !restored.includes(one));
+            const without = [...new Set([...still, ...(options.emptied ?? [])])];
+            return {
+                ...state,
+                round: {
+                    since,
+                    last: at > last ? at : last,
+                    meetings: { ...meetings, [meeting]: at },
+                    ...(without.length > 0 ? { emptied: without } : {}),
+                },
+            };
+        });
+    }
+
+    /** The engine looked at the round. One more change since then keeps it open, and only what is new counts next. */
+    async close(round: VoiceRound, usable?: UsableRow[]): Promise<void> {
+        await this.change((state) => ({
+            version: 1,
+            ...((usable ?? state.usable) ? { usable: usable ?? state.usable } : {}),
+            ...(state.round && state.round.last !== round.last ? { round: state.round } : {}),
+        }));
+    }
+
+    private async change(edit: (state: State) => State): Promise<void> {
+        await withFileLock(
+            join(this.dir, "state.lock"),
+            async () => {
+                atomicWriteFileSync(this.file, SafeJSON.stringify(edit(this.read()), { strict: true }), {
+                    mode: 0o600,
+                });
+            },
+            LOCK_WAIT_MS
+        );
+    }
+}
+
+/**
+ * Says that the voice samples may have changed: a person said who speaks in `meeting`, or a sample was moved, refused,
+ * removed or added. The service looks at it once nothing changed for ten minutes. Never throws: an answer or a
+ * correction is saved whatever the engine does.
+ */
+export async function noteVoiceChange(options: {
+    meeting?: string;
+    at?: string;
+    /** The meetings where a correction took guesses away, and those where its Undo put them back. */
+    emptied?: readonly string[];
+    restored?: readonly string[];
+    config?: () => Promise<MeetingsConfig>;
+    rounds?: VoiceRounds;
+}): Promise<void> {
+    try {
+        const config = await (options.config?.() ?? new MeetingsConfigStore().read());
+
+        if (otherMeetingsRun(config)) {
+            await (options.rounds ?? new VoiceRounds()).note({
+                ...(options.meeting === undefined ? {} : { meeting: options.meeting }),
+                at: options.at ?? new Date().toISOString(),
+                ...(options.emptied ? { emptied: options.emptied } : {}),
+                ...(options.restored ? { restored: options.restored } : {}),
+            });
+        }
+    } catch (error) {
+        log.warn({ error, meeting: options.meeting }, "a changed voice was not noted for the other meetings");
+    }
+}

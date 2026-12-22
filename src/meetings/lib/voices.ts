@@ -52,6 +52,7 @@ import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
 import { answerLineHasSeveralVoices, otherLineCheck } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
+import { noteVoiceChange } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
 import { OpenedMeeting } from "./opened-meeting";
 import {
@@ -884,6 +885,11 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
                   })
               ).restored
             : [];
+    await noteVoiceChange({
+        emptied: affected.map((row) => row.meeting),
+        restored,
+        ...(options.config ? { config: options.config } : {}),
+    });
     return { ...result, ...(restored.length > 0 ? { restored } : {}), status: "applied" as const };
 }
 
@@ -1335,6 +1341,11 @@ export async function addVoiceSample(
         },
     });
     const samples = results.filter((r) => r.status === "added").length;
+
+    if (samples > 0) {
+        await noteVoiceChange(options.config ? { config: options.config } : {});
+    }
+
     const skipped = results.flatMap((r) =>
         r.status === "refused" ? [r.reason] : r.status === "added" ? [] : [r.status]
     );

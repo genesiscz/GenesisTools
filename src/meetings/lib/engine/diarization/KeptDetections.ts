@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -18,6 +19,8 @@ const { log } = logger.scoped("meetings-kept-detections");
 
 /** In a meeting's folder: anonymous turns and voice vectors, beside the vectors of its lines (`voice-lines.json`). */
 export const KEPT_DETECTIONS_FILE = "voice-turns.json";
+/** Every detector gets the sound at this rate (`native-protocol.ts`). */
+const SAMPLE_RATE = 16_000;
 
 /** The answer of a detector that may only look a recording up (`TurnRequest.heardOnly`) and does not find it. */
 export const NOT_HEARD = "not heard yet";
@@ -49,6 +52,17 @@ export interface DetectionKey {
     readonly segmentationDigest: string;
     readonly embeddingDigest: string;
     readonly maxVoices?: number;
+}
+
+/** The anonymous voices of one recording and when each one speaks, with the digest of the model of their vectors. */
+export interface KeptVoices {
+    readonly encoder: string;
+    readonly turns: ReadonlyArray<{ readonly group: string; readonly fromSec: number; readonly toSec: number }>;
+    readonly voices: ReadonlyArray<{
+        readonly group: string;
+        readonly vector: readonly number[];
+        readonly seconds: number;
+    }>;
 }
 
 /** What a diarizer asks before it works, and tells after. */
@@ -99,6 +113,44 @@ export class KeptDetections implements DetectionMemory {
         }
 
         return row.value;
+    }
+
+    /**
+     * The voices of each recording as the newest run heard them, for a comparison that needs no sound. A recording that
+     * the present rules or runtimes would hear again is left out, because a run on the kept voices finds nothing there.
+     */
+    async heard(): Promise<KeptVoices[]> {
+        const rules = { recordingGrid, globalRule, globalLocalVoices };
+        const versions = this.versions();
+        const recordings = new Map<string, KeptVoices>();
+        for (const { value } of await this.rows()) {
+            const { runtime, voices = [], turns = [] } = value.kind === "ok" ? value : {};
+            const {
+                recordingGrid: grid,
+                globalRule: rule,
+                globalLocalVoices: local,
+                frameRuntime,
+            } = runtime?.settings ?? {};
+            if (
+                runtime &&
+                isDeepStrictEqual([runtime.version, frameRuntime], versions) &&
+                sha256Json({ recordingGrid: grid, globalRule: rule, globalLocalVoices: local }) === sha256Json(rules)
+            ) {
+                recordings.set(value.pcmDigest, {
+                    encoder: runtime.embeddingDigest,
+                    voices,
+                    turns: turns.map(({ group, fromSample, toSample }) => ({
+                        group,
+                        fromSec: fromSample / SAMPLE_RATE,
+                        toSec: toSample / SAMPLE_RATE,
+                    })),
+                });
+            } else {
+                recordings.delete(value.pcmDigest);
+            }
+        }
+
+        return [...recordings.values()];
     }
 
     /** Never fails the run: a detection that could not be kept is measured again next time. */

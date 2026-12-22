@@ -12,7 +12,7 @@ import { makeCall, ordinary } from "./scenarios";
  */
 export async function engineStaysQuiet(): Promise<void> {
     await new MeetingsConfigStore().update((raw) => {
-        raw.global = { engine: { afterAnswers: "off" } };
+        raw.global = { engine: { afterAnswers: "off", otherMeetings: "off" } };
     });
 }
 

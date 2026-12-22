@@ -39,6 +39,8 @@ struct EngineJob: Decodable, Equatable, Identifiable {
     var kind: String?
     var project: String?
     var trigger: String?
+    /// Why this meeting runs, in the service's words, when the trigger alone does not say it.
+    var reason: String?
     var waitsFor: Wait?
     var startedAt: String?
     var endedAt: String?

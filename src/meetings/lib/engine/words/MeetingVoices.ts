@@ -14,11 +14,8 @@ import { nameGroupsByLibrary } from "../identity/LibraryNames";
 import { nameGroupsByTranscript, transcriptPerson } from "../identity/TranscriptGroupNames";
 import { modelWitness } from "./model";
 import { wordProfiles } from "./ProfileCache";
-import { type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
+import { LISTED, type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
 import { type NameVoicesInput, nameVoices } from "./VoiceNames";
-
-/** Who was in the meeting is written down: nobody else in the library competes for its voices. */
-const LISTED: ReadonlySet<PossiblePeople["from"]> = new Set(["seats", "attendance"]);
 
 /** The voices that neither the sound nor the microphone rule names. */
 function openVoices(groups: VoiceGroups, sound: readonly GroupName[], microphone: NameVoicesInput["microphone"]) {

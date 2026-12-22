@@ -9210,6 +9210,27 @@
               ]
             },
             {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
+                }
+              ]
+            },
+            {
               "key": "engine.onBattery",
               "title": "On battery",
               "description": "Whether that work waits for the power adapter. Work you start yourself never waits.",
@@ -9332,6 +9353,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
                 }
               ]
             },
@@ -9460,6 +9502,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The other lines keep their guess until you ask for a run."
+                }
+              ]
+            },
+            {
+              "key": "engine.otherMeetings",
+              "title": "In other meetings",
+              "description": "What the engine does by itself in other meetings when a voice sample of a person changes.",
+              "value": "guess",
+              "from": "default",
+              "saved": {},
+              "fallback": "guess",
+              "choices": [
+                {
+                  "id": "guess",
+                  "title": "Guess again where a name would change",
+                  "description": "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "Other meetings keep their guesses until you ask for a run."
                 }
               ]
             },

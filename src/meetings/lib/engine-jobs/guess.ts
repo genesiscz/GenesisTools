@@ -12,7 +12,13 @@ import { resolveMode } from "../engine/modes/resolve";
 import { type OwnRecordingDone, type OwnRecordingStep, prepareOwnRecording } from "../own-recording/after-recording";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
-import { AUTOMATIC_TRIGGERS, ENGINE_STEP_ORDER, type EngineJobTrigger, type EngineStep } from "./job";
+import {
+    AUTOMATIC_TRIGGERS,
+    ENGINE_STEP_ORDER,
+    type EngineJobTrigger,
+    type EngineStep,
+    KEPT_VOICES_TRIGGERS,
+} from "./job";
 import { resolveEngineRun } from "./setting";
 
 const resultSchema = z.object({
@@ -99,7 +105,7 @@ function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: nu
     return { guesses: fresh.length - questions, questions };
 }
 
-/** Why a run after answers compared nothing, and what makes the next one work. */
+/** Why a run on the kept voices compared nothing, and what makes the next one work. */
 export function notKeptNote(meeting: string): string {
     return `The voices of this recording are not saved, so nothing was compared and no guess changed. A full run hears them once: ${toolCommand("meetings jobs start", meeting)}`;
 }
@@ -121,7 +127,8 @@ export function heldNote(held: number): string {
  * Before all of that it writes down a recording that no source gave a transcript of (`prepareOwnRecording`). A run that
  * nobody asked for by name ends there when the guesses after a recording are off.
  *
- * The run after answers (ADR 0119) does less, because it must cost nothing: only the rules about speakers, from the
+ * The run after answers (ADR 0119) and the one for a changed voice (ADR 0123) do less, because they must cost nothing: only
+ * the rules about speakers, from the
  * voices an earlier run kept, with no model. Without kept voices it changes nothing and says so. An automatic run also
  * leaves the open questions alone while a Meetings window or a listen round may show them.
  */
@@ -143,8 +150,8 @@ export async function runGuess(options: {
     }
 
     const config = await new MeetingsConfigStore().read();
-    const afterAnswers = trigger === "answers";
-    const own: OwnRecordingDone = afterAnswers
+    const keptVoicesOnly = KEPT_VOICES_TRIGGERS.has(trigger);
+    const own: OwnRecordingDone = keptVoicesOnly
         ? { lines: true, notes: [] }
         : await (options.own ?? prepareOwnRecording)({
               store,
@@ -162,7 +169,7 @@ export async function runGuess(options: {
     const { mode } = resolveMode({ command: "finish", record, config });
 
     if (
-        afterAnswers &&
+        keptVoicesOnly &&
         !(MeetingEngine.named(mode).needsRecording && KeptDetections.of(store.folder(record.id)).exists())
     ) {
         const text = notKeptNote(record.id);
@@ -177,7 +184,7 @@ export async function runGuess(options: {
         return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: own.notes };
     }
 
-    const notes = afterAnswers ? [] : [...own.notes, ...missingNotes(record)];
+    const notes = keptVoicesOnly ? [] : [...own.notes, ...missingNotes(record)];
     const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
     const questionsInUse = () => options.windowOpen === true || roundRunning(answerLog);
 
@@ -191,8 +198,8 @@ export async function runGuess(options: {
             store,
             record: store.read(record.id) ?? record,
             mode,
-            rules: afterAnswers ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
-            ...(afterAnswers ? { keptVoicesOnly: true } : {}),
+            rules: keptVoicesOnly ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
+            ...(keptVoicesOnly ? { keptVoicesOnly } : {}),
             ...(AUTOMATIC_TRIGGERS.has(trigger) ? { questionsInUse } : {}),
             signal,
             onStep: (next) => {
@@ -239,7 +246,7 @@ export async function runGuess(options: {
         tell({ kind: "note", text });
     }
 
-    if (afterAnswers && run.unheard?.some(({ reason }) => reason === NOT_HEARD)) {
+    if (keptVoicesOnly && run.unheard?.some(({ reason }) => reason === NOT_HEARD)) {
         const text = notKeptNote(record.id);
         tell({ kind: "note", text });
         return { guesses: 0, questions: 0, mode: run.mode.mode, words: "off", calls: [], notes: [text] };
@@ -258,7 +265,7 @@ export async function runGuess(options: {
         notes.push(heard);
     }
 
-    if (!afterAnswers) {
+    if (!keptVoicesOnly) {
         await askWithVoices(store, record.id);
     }
 

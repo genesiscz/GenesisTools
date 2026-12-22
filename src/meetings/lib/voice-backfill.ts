@@ -15,6 +15,7 @@ import { admitsGuess, voiceGuessSource, wholeVoicesTeach } from "./engine/learni
 import { type HeardMeeting, heardMeetingOf, voteOf } from "./engine/learning/heard-voice";
 import { hasHeardVoices, keepHeardVoices, teachesWholeVoice } from "./engine/learning/whole-voices";
 import { resolveMode } from "./engine/modes/resolve";
+import { noteVoiceChange } from "./engine-jobs/voice-round";
 import { recordPeople } from "./listen-answers";
 import { OpenedMeeting } from "./opened-meeting";
 import { errorText } from "./shared";
@@ -447,7 +448,13 @@ export async function learnMeetingVoices(options: {
     // Keep the prepared prints and their source checks. Each publication attempt rereads the meeting under its lock.
     const publish = () =>
         access.store.withRecords({ ids: [record.id], fn: (current) => finish(current.get(record.id)!) });
-    return job.publishWhenFree ? job.publishWhenFree(publish) : publish();
+    const published = await (job.publishWhenFree ? job.publishWhenFree(publish) : publish());
+
+    if (published.some((row) => row.added > 0)) {
+        await noteVoiceChange({ meeting: record.id, ...(access.config ? { config: access.config } : {}) });
+    }
+
+    return published;
 }
 
 export function backfillRecords(options: VoicesAccess & { meetings?: string[]; project?: string; dryRun?: boolean }) {

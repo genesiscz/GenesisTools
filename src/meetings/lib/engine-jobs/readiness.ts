@@ -9,7 +9,8 @@ import { wantsOwnWords } from "../own-recording/setting";
 import { readRecorderState } from "../recorder-shared";
 import { type LinkedSource, linkedSource, meetingSource, providerSourceIds } from "../sources";
 import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode, quietMs } from "./job";
-import { resolveEngineRun } from "./setting";
+import { ownRunSetting, resolveEngineRun } from "./setting";
+import { roundQuietMs, type VoiceRound } from "./voice-round";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -136,6 +137,22 @@ export function engineJobFacts(options: {
     };
 }
 
+/** Whether the engine may look now at which meetings a round of changed voices reaches. */
+export async function roundReady(input: {
+    round: VoiceRound;
+    config: MeetingsConfig;
+    facts: EngineJobFacts;
+    now: Date;
+}): Promise<boolean> {
+    const { round, config, facts, now } = input;
+
+    if (roundQuietMs(round, now) > 0 || (await facts.recording())) {
+        return false;
+    }
+
+    return resolveEngineRun({ record: {}, config }).onBattery.value === "run" || !(await facts.onBattery());
+}
+
 /** What a job may do now. */
 export type EngineJobReadiness =
     | { kind: "ready" }
@@ -153,6 +170,8 @@ export async function jobReadiness(input: {
     config: MeetingsConfig;
     facts: EngineJobFacts;
     now: Date;
+    /** Somebody still answers or corrects voices, or the engine has not yet looked at what that changed. */
+    voicesChanging?: boolean;
 }): Promise<EngineJobReadiness> {
     const { job, store, config, facts, now } = input;
     const record = store.read(job.meeting);
@@ -164,14 +183,16 @@ export async function jobReadiness(input: {
     const automatic = AUTOMATIC_TRIGGERS.has(job.trigger);
     const setting = resolveEngineRun({ record, config });
 
-    const afterAnswers = job.trigger === "answers";
+    const { name, what } = ownRunSetting(job.trigger);
     const ownWords = wantsOwnWords(store, record, config);
-    const off = automatic && (afterAnswers ? setting.afterAnswers : setting.afterRecording).value === "off";
 
     // Words that are missing are their own reason for the run after a recording, whatever the guesses are set to.
-    if (off && (afterAnswers || !ownWords)) {
-        const what = afterAnswers ? "your answers" : "a recording";
+    if (automatic && setting[name].value === "off" && (name !== "afterRecording" || !ownWords)) {
         return { kind: "cancel", text: `The run after ${what} was turned off in the settings.` };
+    }
+
+    if (job.trigger === "voices" && input.voicesChanging) {
+        return { kind: "wait", code: "voices" };
     }
 
     if (quietMs(job, now) > 0) {

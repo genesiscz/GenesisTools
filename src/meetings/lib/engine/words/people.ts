@@ -6,6 +6,9 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { type LocalSpeech, localSpeechLines } from "../../local-speech";
 import type { PeopleSource } from "./finding";
 
+/** The lists of somebody who saw the meeting. Every other list only says who may come. */
+export const LISTED: ReadonlySet<PeopleSource> = new Set(["seats", "attendance"]);
+
 export interface PossiblePeople {
     readonly from: PeopleSource;
     readonly people: ReadonlyArray<{ readonly name: string; readonly self: boolean }>;

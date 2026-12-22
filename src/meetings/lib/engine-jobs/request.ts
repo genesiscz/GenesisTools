@@ -8,9 +8,10 @@ import type { JournalEntry } from "../decision-actions";
 import { wantsOwnWords } from "../own-recording/setting";
 import { openQuestions } from "../questions";
 import { launchMeetingsService, meetingsServiceDir } from "../service/launch";
-import { type EngineJob, type EngineJobTrigger, isActive, quietMs } from "./job";
-import { resolveEngineRun } from "./setting";
+import { type EngineJob, type EngineJobTrigger, isActive, KEPT_VOICES_TRIGGERS, quietMs } from "./job";
+import { ownRunSetting, resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
+import { noteVoiceChange, type VoiceRounds } from "./voice-round";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -26,6 +27,7 @@ interface AfterOptions {
     /** False: the caller is the service, or starts it itself. */
     launch?: LaunchEngine | false;
     config?: MeetingsConfigStore;
+    rounds?: VoiceRounds;
 }
 
 /** Starts the Meetings service, which runs the jobs; a running one hears the new job from the jobs folder. */
@@ -45,6 +47,7 @@ export async function requestEngineJob(options: {
     trigger: EngineJobTrigger;
     quietUntil?: string;
     onPower?: boolean;
+    reason?: string;
     jobs?: EngineJobStore;
     launch?: LaunchEngine | false;
 }): Promise<{ job: EngineJob; joined: boolean; launch?: ServiceLaunch }> {
@@ -56,6 +59,7 @@ export async function requestEngineJob(options: {
         ...(project ? { project } : {}),
         ...(options.quietUntil ? { quietUntil: options.quietUntil } : {}),
         ...(options.onPower ? { onPower: true } : {}),
+        ...(options.reason ? { reason: options.reason } : {}),
     });
 
     if (options.launch === false) {
@@ -89,8 +93,8 @@ export async function requestAfterRecording(
 /**
  * A meeting the engine already worked on got its project: the project's dictionary and its proven samples now count, so
  * the run after a recording runs once more, under the same setting. A run that still waits or works needs nothing: it
- * reads the record when it starts, and an edit during it makes it try again. Only a run after answers does less than
- * this one, so that job becomes a full run. Never throws.
+ * reads the record when it starts, and an edit during it makes it try again. Only a run on the kept voices
+ * does less than this one, so that job becomes a full run. Never throws.
  */
 export async function requestAfterProject(
     store: MeetingStore,
@@ -99,7 +103,7 @@ export async function requestAfterProject(
 ): Promise<EngineJob | undefined> {
     try {
         const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
-        return ended.length > 0 && ended.every((job) => !isActive(job) || job.trigger === "answers")
+        return ended.length > 0 && ended.every((job) => !isActive(job) || KEPT_VOICES_TRIGGERS.has(job.trigger))
             ? await requestByItself(store, meeting, { trigger: "project-set" }, options)
             : undefined;
     } catch (error) {
@@ -142,14 +146,27 @@ export function saysWhoSpeaks(entry: JournalEntry): boolean {
 /**
  * A person decided something in a meeting. When it says who speaks, the engine guesses the other lines again once the
  * decisions stop: each one moves the start of the same job (ADR 0119). The answer to the last open question starts it
- * at once. The service starts in the background, so an answer never waits for it. Never throws.
+ * at once. The same decision can teach or take back a voice sample, so the other meetings hear of it too (ADR 0123).
+ * The service starts in the background, so an answer never waits for it. Never throws.
  */
 export async function requestAfterDecision(
     store: MeetingStore,
     entry: JournalEntry | undefined,
     options: AfterOptions = {}
 ): Promise<EngineJob | undefined> {
-    if (!entry || !saysWhoSpeaks(entry)) {
+    const { config, rounds } = options;
+    const speaks = entry !== undefined && saysWhoSpeaks(entry);
+
+    if (entry && (speaks || entry.voices?.length)) {
+        await noteVoiceChange({
+            meeting: entry.meeting,
+            at: entry.at,
+            ...(config ? { config: () => config.read() } : {}),
+            ...(rounds ? { rounds } : {}),
+        });
+    }
+
+    if (!entry || !speaks) {
         return undefined;
     }
 
@@ -215,10 +232,9 @@ async function requestByItself(
         }
 
         const config = await (options.config ?? new MeetingsConfigStore()).read();
-        const { afterRecording, afterAnswers } = resolveEngineRun({ record, config });
-        const setting = trigger === "answers" ? afterAnswers : afterRecording;
+        const setting = resolveEngineRun({ record, config })[ownRunSetting(trigger).name];
 
-        if (setting.value === "off" && (trigger === "answers" || !wantsOwnWords(store, record, config))) {
+        if (setting.value === "off" && (KEPT_VOICES_TRIGGERS.has(trigger) || !wantsOwnWords(store, record, config))) {
             log.info({ meeting, trigger, from: setting.from }, "the engine's own run is off");
             return undefined;
         }

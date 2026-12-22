@@ -17,17 +17,21 @@ import {
     engineJobLineSchema,
     engineJobSchema,
     isActive,
+    KEPT_VOICES_TRIGGERS,
 } from "./job";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
-/** Who asked decides what a run may do: one after answers hears nothing new, and one somebody asked for never waits. */
+/**
+ * Who asked decides what a run may do: one for a better voice may always wait, one after answers hears nothing new, and
+ * one somebody asked for never waits.
+ */
 function rank(trigger: EngineJobTrigger): number {
-    if (trigger === "answers") {
-        return 0;
+    if (KEPT_VOICES_TRIGGERS.has(trigger)) {
+        return trigger === "voices" ? 0 : 1;
     }
 
-    return AUTOMATIC_TRIGGERS.has(trigger) ? 1 : 2;
+    return AUTOMATIC_TRIGGERS.has(trigger) ? 2 : 3;
 }
 
 /** Finished jobs kept for `jobs list`; an active job is never dropped. */
@@ -153,21 +157,25 @@ export class EngineJobStore {
         trigger: EngineJobTrigger;
         quietUntil?: string;
         onPower?: boolean;
+        /** Why, in a sentence. It goes away when a stronger request takes the job over. */
+        reason?: string;
     }): Promise<{ job: EngineJob; joined: boolean }> {
         return this.locked(() => {
             const active = this.activeFor(input.meeting);
 
             if (active) {
-                const again = active.trigger === "answers" && input.trigger === "answers";
+                const again = active.trigger === input.trigger && KEPT_VOICES_TRIGGERS.has(input.trigger);
                 // One of many (`onPower`) makes a run after answers a full one, and leaves a job that waits by itself alone.
                 const stronger =
-                    rank(input.trigger) > rank(active.trigger) && !(input.onPower && rank(active.trigger) > 0);
+                    rank(input.trigger) > rank(active.trigger) &&
+                    !(input.onPower && !KEPT_VOICES_TRIGGERS.has(active.trigger));
                 const onPower = input.onPower
                     ? stronger || active.onPower
-                    : input.trigger === "answers" && active.onPower;
+                    : KEPT_VOICES_TRIGGERS.has(input.trigger) && active.onPower;
                 const job = this.apply(active.id, {
                     set: {
                         ...(stronger ? { trigger: input.trigger } : {}),
+                        ...(stronger || rank(input.trigger) === rank(active.trigger) ? { reason: input.reason } : {}),
                         ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
                         // A request without it: somebody waits for the job now, or its meeting has a new recording.
                         ...(Boolean(onPower) === Boolean(active.onPower) ? {} : { onPower }),
@@ -189,13 +197,18 @@ export class EngineJobStore {
                 meeting: input.meeting,
                 ...(input.project ? { project: input.project } : {}),
                 trigger: input.trigger,
+                ...(input.reason ? { reason: input.reason } : {}),
                 state: "waiting",
                 progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
                 queuedAt: at,
                 ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
                 ...(input.onPower ? { onPower: true } : {}),
             };
-            this.write({ version: 1, job, log: [{ n: 1, at, text: `Asked for by ${ASKED_BY[input.trigger]}.` }] });
+            this.write({
+                version: 1,
+                job,
+                log: [{ n: 1, at, text: input.reason ?? `Asked for by ${ASKED_BY[input.trigger]}.` }],
+            });
             this.dropOld();
             log.info({ job: job.id, meeting: job.meeting, trigger: job.trigger }, "engine job added");
             return { job, joined: false };
@@ -344,6 +357,7 @@ export const ASKED_BY: Record<EngineJobTrigger, string> = {
     "recording-end": "the end of the recording",
     "project-set": "the project the meeting got",
     answers: "the new answers about who speaks",
+    voices: "a changed voice in another meeting",
     person: "a person",
     agent: "an agent",
 };

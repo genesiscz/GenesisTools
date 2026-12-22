@@ -116,6 +116,10 @@ private struct EngineJobRow: View {
                         Text(verbatim: MeetingsFormat.dayTime(job.lastMoment))
                             .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                     }
+                    if let reason = job.reason {
+                        Text(verbatim: reason).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(verbatim: job.phase == .failed ? "Failed: \(job.sentence)" : job.sentence)
                         .font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.secondary)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)

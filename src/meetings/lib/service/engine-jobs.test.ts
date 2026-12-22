@@ -9,7 +9,14 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import {
+    correctVoiceSample,
+    insertVoiceSample,
+    type SampleId,
+    sourceForVoicePrint,
+} from "@genesiscz/utils/meetings/voice-library";
 import { Command } from "commander";
+import { z } from "zod";
 import { ANSWER_LOG_FILE, appendAnswerEvent } from "../answer-log";
 import type { DecisionAction } from "../decision-actions";
 import { DecisionJournal } from "../decision-journal";
@@ -44,6 +51,8 @@ import {
 } from "../engine-jobs/request";
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
+import { type ChangedVoice, planVoiceRound, reasonText } from "../engine-jobs/voice-plan";
+import { changedAfter, noteVoiceChange, QUIET_ROUND_MS, type UsableRow, VoiceRounds } from "../engine-jobs/voice-round";
 import { createEngineWaker } from "../engine-jobs/wake";
 import { setMeetingFields } from "../meeting-fields";
 import { ownRecordingSource } from "../own-recording/source";
@@ -165,6 +174,7 @@ describe("the setting", () => {
         expect(resolveEngineRun({ record: {}, config: config({}) })).toEqual({
             afterRecording: { value: "guess", from: "default" },
             afterAnswers: { value: "guess", from: "default" },
+            otherMeetings: { value: "guess", from: "default" },
             onBattery: { value: "wait", from: "default" },
             afterFinish: { value: "off", from: "default" },
         });
@@ -173,12 +183,13 @@ describe("the setting", () => {
                 record: { project: "work" },
                 config: config(
                     { afterRecording: "guess", afterAnswers: "guess", onBattery: "run", afterFinish: "off" },
-                    { afterRecording: "off", afterAnswers: "off", afterFinish: "summary" }
+                    { afterRecording: "off", afterAnswers: "off", otherMeetings: "off", afterFinish: "summary" }
                 ),
             })
         ).toEqual({
             afterRecording: { value: "off", from: "project" },
             afterAnswers: { value: "off", from: "project" },
+            otherMeetings: { value: "off", from: "project" },
             onBattery: { value: "run", from: "global" },
             afterFinish: { value: "summary", from: "project" },
         });
@@ -198,6 +209,7 @@ describe("the setting", () => {
                 config: config({
                     afterRecording: "finish",
                     afterAnswers: "hear",
+                    otherMeetings: "ask",
                     onBattery: "half",
                     afterFinish: "translate",
                 }),
@@ -205,6 +217,7 @@ describe("the setting", () => {
         ).toEqual({
             afterRecording: { value: "off", from: "global", unknown: "finish" },
             afterAnswers: { value: "off", from: "global", unknown: "hear" },
+            otherMeetings: { value: "off", from: "global", unknown: "ask" },
             onBattery: { value: "wait", from: "global", unknown: "half" },
             afterFinish: { value: "off", from: "global", unknown: "translate" },
         });
@@ -229,6 +242,7 @@ describe("the setting", () => {
                 },
                 { key: "sources.recorder.words.afterRecording", value: "when-missing", from: "default", saved: {} },
                 { key: "engine.afterAnswers", value: "guess", from: "default", saved: {} },
+                { key: "engine.otherMeetings", value: "guess", from: "default", saved: {} },
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
                 { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
             ],
@@ -236,6 +250,7 @@ describe("the setting", () => {
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
             ["guess", "off"],
             ["when-missing", "off"],
+            ["guess", "off"],
             ["guess", "off"],
             ["wait", "run"],
             ["off", "summary"],
@@ -258,7 +273,7 @@ describe("the setting", () => {
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
         expect(() => parseEngineSettingKey("battery")).toThrow(
-            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.onBattery, engine.afterFinish"
+            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.otherMeetings, engine.onBattery, engine.afterFinish"
         );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
@@ -271,7 +286,7 @@ describe("the setting", () => {
             "No project nope"
         );
         await expect(engineSettings({ config: store, record: {}, project: "work" })).rejects.toThrow("not both");
-        expect((await engineSettings({ config: store })).settings[3]).toMatchObject({ value: "wait", from: "default" });
+        expect((await engineSettings({ config: store })).settings[4]).toMatchObject({ value: "wait", from: "default" });
     });
 
     test("the words of our own recording are one value for every meeting, saved and cleared at the same door", async () => {
@@ -975,7 +990,7 @@ describe("after answers", () => {
     }
 
     test("five answers are one job, and a service that starts later runs it a minute after the last one", async () => {
-        const { answer, active, jobs, engine, runs, running, pass, clock } = await answering();
+        const { answer, active, meeting, jobs, engine, runs, running, pass, clock } = await answering();
 
         for (const n of [1, 2, 3, 4, 5]) {
             pass(20_000);
@@ -984,6 +999,9 @@ describe("after answers", () => {
 
         const quietUntil = new Date(clock().getTime() + QUIET_AFTER_ANSWER_MS).toISOString();
         expect(jobs.list()).toMatchObject([{ trigger: "answers", state: "waiting", quietUntil }]);
+        // The answers can teach a voice too, so the other meetings hear of them.
+        const last = clock().toISOString();
+        expect(new VoiceRounds().open()).toMatchObject({ last, meetings: { [meeting]: last } });
         const { id } = active()[0]!;
         expect(texts(jobs, id)).toEqual(["Asked for by the new answers about who speaks."]);
         await engine.start();
@@ -1008,6 +1026,7 @@ describe("after answers", () => {
         await undo(skip!.token);
         expect(await decide({ kind: "answer", question: "i11", answer: "", comment: "too quiet" })).toBeDefined();
         expect(await decide({ kind: "confirm", items: ["i30"] }, "agent")).toMatchObject({ actor: { kind: "agent" } });
+        expect(new VoiceRounds().open()).toBeUndefined();
         await new MeetingsConfigStore().update((raw) => {
             raw.global = { engine: { afterAnswers: "off" } };
         });
@@ -1166,6 +1185,539 @@ describe("after answers", () => {
     });
 });
 
+describe("a changed voice", () => {
+    const REASON = "The voice of Alice Example got better in another meeting.";
+
+    /** A queue whose look at the other meetings answers what the test says. */
+    async function changing(meetings: () => string[] | Promise<string[]> = () => []) {
+        const looks: number[] = [];
+        const usable: UsableRow[] = [{ id: "vs_1", owner: { name: "Alice Example" } }];
+        const base = await rig({
+            plan: async () => {
+                looks.push(base.clock().getTime());
+                return {
+                    meetings: (await meetings()).map((meeting) => ({ meeting, reason: REASON })),
+                    changed: [],
+                    left: {},
+                    usable,
+                };
+            },
+        });
+        const rounds = new VoiceRounds();
+        const note = (meeting?: string) => noteVoiceChange({ at: base.clock().toISOString(), rounds, meeting });
+        const wake = async () => {
+            await base.engine.wake();
+            await base.engine.settled();
+        };
+        return { ...base, looks, usable, rounds, note, wake };
+    }
+
+    test("the engine looks once, ten minutes after the last change in any meeting, and saves what it saw", async () => {
+        const { note, wake, pass, looks, rounds, usable, clock, engine } = await changing();
+        await note("one");
+        const since = clock().toISOString();
+        pass(QUIET_ROUND_MS - 1_000);
+        await note("two");
+        const last = clock().toISOString();
+        expect(rounds.open()).toEqual({ since, last, meetings: { one: since, two: last } });
+        pass(QUIET_ROUND_MS - 1);
+        await wake();
+        expect(looks).toEqual([]);
+        expect(engine.holds).toBe(true);
+        pass(1);
+        await wake();
+        await wake();
+        expect(looks).toHaveLength(1);
+        expect(rounds.read()).toEqual({ version: 1, usable });
+    });
+
+    test("the look waits for a recording and for power, and a change during it keeps the round open", async () => {
+        const { note, wake, pass, looks, is, rounds } = await changing(async () => {
+            await rounds.note({ meeting: "late", at: "2026-03-02T12:00:00.000Z" });
+            return [];
+        });
+        await note("one");
+        pass(QUIET_ROUND_MS);
+        Object.assign(is, { recording: true });
+        await wake();
+        Object.assign(is, { recording: false, battery: true });
+        await wake();
+        expect(looks).toEqual([]);
+        Object.assign(is, { battery: false });
+        await wake();
+        expect(looks).toHaveLength(1);
+        expect(rounds.open()?.last).toBe("2026-03-02T12:00:00.000Z");
+    });
+
+    test("a look that fails ends the round and keeps the samples of the last one", async () => {
+        const { rounds, note, usable, clock, pass } = await changing();
+        await note();
+        await rounds.close(rounds.open()!, usable);
+        await note();
+        const { engine } = await rig({
+            now: clock,
+            plan: async () => {
+                throw new Error("the library changed");
+            },
+        });
+        pass(QUIET_ROUND_MS);
+        await engine.wake();
+        await engine.settled();
+        expect(rounds.read()).toEqual({ version: 1, usable });
+    });
+
+    test("a round that cannot be closed is looked at once, not in a circle", async () => {
+        const { note, clock, pass } = await changing();
+        await note();
+        let looks = 0;
+        class Stuck extends VoiceRounds {
+            override async close() {}
+        }
+
+        const { engine } = await rig({
+            now: clock,
+            rounds: new Stuck(),
+            plan: async () => {
+                looks++;
+                return { meetings: [], changed: [], left: {}, usable: [] };
+            },
+        });
+        pass(QUIET_ROUND_MS);
+
+        for (let i = 0; i < 3; i++) {
+            await engine.wake();
+            await engine.settled();
+        }
+
+        expect(looks).toBe(1);
+        engine.stop();
+    });
+
+    test("each meeting it names gets a job that says why, behind every other job", async () => {
+        const named: string[] = [];
+        const { create, note, wake, pass, jobs, engine, runs, running } = await changing(() => named);
+        named.push((await create("Retro")).id);
+        await note("one");
+        pass(QUIET_ROUND_MS);
+        await engine.wake();
+        await running(1);
+        const [job] = jobs.list();
+        expect(job).toMatchObject({ meeting: named[0], trigger: "voices", reason: REASON });
+        expect(texts(jobs, job!.id)[0]).toBe(REASON);
+        expect(jobLine({ ...job!, state: "waiting" })).toStartWith(`${REASON} The engine will guess again here.`);
+
+        // Somebody waits for this one, so the run stops and comes after it.
+        const { id: asked } = await create("Planning");
+        await jobs.request({ meeting: asked, trigger: "answers" });
+        await engine.wake();
+        await running(2);
+        expect(runs.map(({ meeting, stopped }) => [meeting, stopped])).toEqual([
+            [named[0]!, true],
+            [asked, false],
+        ]);
+        expect(jobs.read(job!.id)).toMatchObject({ state: "queued", waitsFor: { code: "other-job" }, reason: REASON });
+        runs[1]!.finish();
+        await running(3);
+        expect(runs[2]!.meeting).toBe(named[0]!);
+        runs[2]!.finish();
+        await wake();
+        expect(jobs.list().map(({ state }) => state)).toEqual(["done", "done"]);
+    });
+
+    test("a waiting run stays behind a job that came later, and waits while voices still change", async () => {
+        const { create, note, wake, pass, jobs, engine, runs, running, is } = await changing();
+        const { id: other } = await create("Retro");
+        await jobs.request({ meeting: other, trigger: "voices", reason: REASON });
+        await note("one");
+        await wake();
+        expect(jobs.activeFor(other)?.waitsFor).toEqual({
+            code: "voices",
+            text: "It waits until nobody has answered or corrected a voice for ten minutes.",
+        });
+        Object.assign(is, { recording: true });
+        pass(QUIET_ROUND_MS);
+        const { id: later } = await create("Planning");
+        await jobs.request({ meeting: later, trigger: "recording-end" });
+        Object.assign(is, { recording: false });
+        await engine.wake();
+        await running(1);
+        expect(runs[0]!.meeting).toBe(later);
+        runs[0]!.finish();
+        await running(2);
+        expect(runs[1]!.meeting).toBe(other);
+        runs[1]!.finish();
+        await wake();
+    });
+
+    test("an answer in the meeting takes the job over, and the run starts again with it", async () => {
+        const { create, jobs, engine, runs, running, clock } = await changing();
+        const { id: meeting } = await create("Retro");
+        const { job } = await jobs.request({ meeting, trigger: "voices", reason: REASON });
+        await engine.wake();
+        await running(1);
+        await jobs.request({ meeting, trigger: "voices", reason: "again" });
+        expect(jobs.read(job.id)).toMatchObject({ trigger: "voices", reason: "again" });
+        await jobs.request({ meeting, trigger: "answers", quietUntil: clock().toISOString() });
+        await jobs.request({ meeting, trigger: "voices", reason: REASON });
+        const taken = jobs.read(job.id);
+        expect([taken?.trigger, taken?.reason]).toEqual(["answers", undefined]);
+        await engine.wake();
+        await running(2);
+        expect(runs.map(({ trigger, stopped }) => [trigger, stopped])).toEqual([
+            ["voices", true],
+            ["answers", false],
+        ]);
+        runs[1]!.finish();
+        await engine.settled();
+    });
+
+    test("off for every project notes nothing, and off for one ends the job that waits there", async () => {
+        const { create, note, jobs, config, rounds, wake, is } = await changing();
+        const saved = new MeetingsConfigStore();
+        await saved.update((raw) => {
+            raw.global = { engine: { otherMeetings: "off" } };
+        });
+        await note("one");
+        expect(rounds.open()).toBeUndefined();
+        await saved.update((raw) => {
+            raw.projects = { work: { engine: { otherMeetings: "guess" } } };
+        });
+        await note("one");
+        expect(rounds.open()).toBeDefined();
+        const { id: meeting } = await create("Retro");
+        await jobs.request({ meeting, trigger: "voices", reason: REASON });
+        Object.assign(is, { recording: true });
+        config.current = await saved.read();
+        await wake();
+        expect(jobs.list()).toMatchObject([
+            { state: "cancelled", error: "The run after a changed voice was turned off in the settings." },
+        ]);
+    });
+
+    test("the daemon starts the service for a round that outlived it, once the round is quiet", async () => {
+        const { note, jobs, store, facts, clock, pass, is } = await changing();
+        let launches = 0;
+        const wake = createEngineWaker({
+            jobs,
+            store,
+            facts,
+            now: clock,
+            launch: async () => {
+                launches++;
+                return { status: "failed", reason: "a test starts no service" };
+            },
+        });
+        expect(await wake()).toBe("nothing");
+        await note("one");
+        expect(await wake()).toBe("waits");
+        pass(QUIET_ROUND_MS);
+        Object.assign(is, { battery: true });
+        await wake();
+        expect(launches).toBe(0);
+        Object.assign(is, { battery: false });
+        await wake();
+        expect(launches).toBe(1);
+    });
+
+    describe("which meetings run", () => {
+        const now = "2026-03-02T10:00:00.000Z";
+        const round = { since: now, last: now, meetings: { taught: now } };
+        const ALICE = [1, 0, 0, 0];
+        const BETWEEN = [0.8, 0.6, 0, 0];
+        const voice = (vector: number[], seconds = 60) => [
+            {
+                encoder: "enc",
+                voices: [{ group: "0", vector, seconds }],
+                turns: [{ group: "0", fromSec: 0, toSec: 60 }],
+            },
+        ];
+        /** Five lines that the kept voice says. Bob is a guess on the first one, and the others have no name. */
+        const source = async () => ({
+            participants: [],
+            transcript: [0, 10, 20, 30, 40].map((startSec) => ({ speaker: "Room", startSec, text: "Fine." })),
+        });
+        const guessed = {
+            id: "i1",
+            kind: "speaker-range",
+            status: "suggested",
+            rules: ["voice-embedding"],
+            suggestedAt: now,
+            label: "Room",
+            fromSec: 0,
+            toSec: 4,
+            speaker: "Bob Example",
+        };
+
+        /** Bob has a saved voice that lies near Alice's, and `teach` gives Alice her own one. */
+        async function library() {
+            const store = new MeetingStore();
+            const create = async (title: string, more: Record<string, unknown> = {}) => {
+                const { people: given, items = [guessed], ...rest } = more;
+                const people = z.array(z.string()).parse(given ?? ["Alice Example", "Bob Example"]);
+                const { id } = await store.create(
+                    {
+                        title,
+                        start: "2026-03-02T09:00:00Z",
+                        createdBy: "new",
+                        project: "work",
+                        participants: people.map((name) => ({ name, from: ["fixture"] })),
+                        ...(people.length > 0 ? { seats: { room: [], remote: people.map((name) => ({ name })) } } : {}),
+                        items: z.array(meetingItemSchema).parse(items),
+                        ...rest,
+                    },
+                    { command: "new", change: "fixture" }
+                );
+                return id;
+            };
+            const taught = await create("Kickoff");
+            let sec = 0;
+            const save = (name: string, embedding: number[], confirmedAt: string) => {
+                sec += 10;
+                const print = {
+                    meeting: taught,
+                    sourceSha: "a".repeat(64),
+                    seat: "call" as const,
+                    track: "system" as const,
+                    fromSec: sec,
+                    toSec: sec + 5,
+                    embedding,
+                    confirmedAt,
+                };
+                const added = insertVoiceSample({
+                    project: "work",
+                    owner: { name },
+                    model: "campplus:enc",
+                    print,
+                    source: sourceForVoicePrint(print, taught, `line-${sec}`),
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                });
+                return added.status === "added" ? added.id : undefined;
+            };
+            save("Bob Example", BETWEEN, "2026-03-01T10:00:00.000Z");
+            const config = (engine: object = {}) =>
+                meetingsConfigSchema.parse({
+                    meetings: { voices: { guessFrom: "enrolments" } },
+                    projects: { work: {}, quiet: { engine } },
+                });
+            return { store, create, teach: (vector = ALICE) => save("Alice Example", vector, now), config, taught };
+        }
+
+        test("only one whose kept voice gets another name, and the plan counts why each other one stays", async () => {
+            const { store, create, teach, config, taught } = await library();
+            teach();
+            const runs = await create("Retro");
+            const open = await create("Call with nobody listed", { people: [], items: [] });
+            const free = await create("No project", { project: undefined, seats: undefined });
+            const answers = (count: number, by: string) =>
+                [...Array(count).keys()].map((n) => ({
+                    ...guessed,
+                    id: `i${n + 2}`,
+                    status: "confirmed",
+                    speaker: "Alice Example",
+                    decision: { token: "t", previous: { status: "suggested" }, actor: { kind: by } },
+                }));
+            const guesses = (count: number, more: object) =>
+                [...Array(count).keys()].map((n) => ({
+                    ...guessed,
+                    id: `i${n + 1}`,
+                    fromSec: 10 * n,
+                    toSec: 10 * n,
+                    ...more,
+                }));
+            const alice = { speaker: "Alice Example", confidence: 0.6 };
+            const mostly = await create("Two lines read Alice", { items: guesses(2, alice) });
+            const few = await create("Two answers", { items: [guessed, ...answers(2, "window")] });
+            const unreadable = await create("The source is gone");
+            const sourceKnows = await create("Its source names Cyril", { project: undefined, people: [], items: [] });
+            const unknown = await create("Decided by nobody known", { items: [guessed, ...answers(3, "unknown")] });
+            const heard = new Map([
+                [taught, voice(ALICE)],
+                [runs, voice(ALICE)],
+                [open, voice(ALICE)],
+                [free, voice(ALICE)],
+                [few, voice(ALICE)],
+                [mostly, voice(ALICE)],
+                [await create("Three lines read Alice", { items: guesses(3, alice) }), voice(ALICE)],
+                [await create("An agent named three", { items: guesses(3, { rules: ["agent"] }) }), voice(ALICE)],
+                [unreadable, voice(ALICE)],
+                [sourceKnows, voice(ALICE)],
+                [unknown, voice(ALICE)],
+                [await create("Three answers", { items: [guessed, ...answers(3, "window")] }), voice(ALICE)],
+                [await create("Nobody has a seat", { seats: undefined }), voice(ALICE)],
+                [await create("Short", { people: [], items: [] }), voice(ALICE, 29)],
+                [await create("Short with a list"), voice(ALICE, 29)],
+                [await create("Somebody else speaks"), voice([0, 0, 1, 0])],
+                [await create("Other people", { people: ["Cyril Example", "Dana Example"], items: [] }), voice(ALICE)],
+                [await create("Decided", { items: [{ ...guessed, status: "confirmed" }] }), voice(ALICE)],
+                [await create("Copy", { voiceRootMeeting: runs }), voice(ALICE)],
+                [await create("Quiet project", { project: "quiet" }), voice(ALICE)],
+            ]);
+            await create("Never heard");
+            const plan = await planVoiceRound({
+                store,
+                config: config({ otherMeetings: "off" }),
+                round: { ...round, meetings: { [taught]: now } },
+                heard: async ({ id }) => heard.get(id) ?? [],
+                source: async ({ id }) => {
+                    if (id === unreadable) {
+                        throw new Error("no transcript");
+                    }
+
+                    return id === sourceKnows
+                        ? { ...(await source()), participants: [{ name: "Cyril Example" }] }
+                        : source();
+                },
+            });
+            expect(new Map(plan.meetings.map(({ meeting, reason }) => [meeting, reason]))).toEqual(
+                new Map([runs, open, free, few, unknown, mostly].map((meeting) => [meeting, REASON]))
+            );
+            expect(plan.changed).toEqual([{ before: 0, after: 1 }]);
+            expect(plan.left).toEqual({
+                off: 1,
+                "answered-last": 1,
+                copy: 1,
+                "nobody-compared": 1,
+                "nobody-changed-here": 2,
+                "all-decided": 1,
+                "voices-not-saved": 1,
+                "same-names": 3,
+                "shown-already": 3,
+                "lines-not-read": 1,
+            });
+            expect(plan.usable.map(({ owner }) => owner.name)).toEqual(["Bob Example", "Alice Example"]);
+        });
+
+        test("a sample that is refused takes the name back, one more of a known voice changes nothing", async () => {
+            const { store, create, teach, config } = await library();
+            const bad = teach();
+            const meeting = await create("Retro");
+            const look = (known: UsableRow[]) =>
+                planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: {} },
+                    known,
+                    heard: async ({ id }) => (id === meeting ? voice(ALICE) : []),
+                    source,
+                });
+            const first = await look([]);
+            teach([0.99, 0.1, 0, 0]);
+            const more = await look(first.usable);
+            expect(more).toMatchObject({ meetings: [], changed: [{ before: 1, after: 2 }], left: { "same-names": 1 } });
+            for (const { id } of more.usable.filter((row) => row.owner.name === "Alice Example")) {
+                correctVoiceSample({ kind: "reject", id, reason: "wrong-person" });
+            }
+
+            expect(bad).toBeDefined();
+            expect((await look(more.usable)).meetings).toEqual([
+                { meeting, reason: "The voice of Alice Example was corrected in another meeting." },
+            ]);
+        });
+
+        test("what the lines read now decides: a lost name only where it stands, a plain name only over a percentage", async () => {
+            const { store, create, teach, config } = await library();
+            const people = ["Alice Example", "Dana Example"];
+            const reads = (speaker: string, confidence: number) =>
+                create(`${speaker} ${confidence}`, {
+                    people,
+                    items: [0, 10, 20].map((sec, n) => ({
+                        ...guessed,
+                        id: `i${n + 1}`,
+                        fromSec: sec,
+                        toSec: sec,
+                        speaker,
+                        confidence,
+                    })),
+                });
+            const alice = await reads("Alice Example", 0.6);
+            const plain = await reads("Alice Example", 0.95);
+            const dana = await reads("Dana Example", 0.6);
+            const look = async (known: UsableRow[]) => {
+                const plan = await planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: {} },
+                    known,
+                    heard: async ({ id }) => ([alice, plain, dana].includes(id) ? voice(ALICE) : []),
+                    source,
+                });
+                return { usable: plan.usable, runs: plan.meetings.map((row) => row.meeting).sort() };
+            };
+            const far = teach([0.5, 0, 0.87, 0]);
+            const { usable } = await look([]);
+            const near = teach();
+            // Alice is sure now: her percentage becomes a plain name, and the lines that read Dana can become hers. The
+            // meeting that shows her plain name already gains nothing.
+            expect((await look(usable)).runs).toEqual([alice, dana].sort());
+            const both = (await look(usable)).usable;
+            for (const id of [far, near]) {
+                correctVoiceSample({ kind: "reject", id: id!, reason: "wrong-person" });
+            }
+
+            expect((await look(both)).runs).toEqual([alice, plain].sort());
+        });
+
+        test("a meeting that lost its guesses to a correction runs, also when no name would change", async () => {
+            const { store, create, config } = await library();
+            const lines = [{ ...guessed, status: "confirmed", speaker: "Cyril Example" }];
+            const meeting = await create("Retro", { people: ["Cyril Example", "Dana Example"], items: lines });
+            const look = (emptied: string[]) =>
+                planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: { [meeting]: now }, emptied },
+                    known: [],
+                    heard: async ({ id }) => (id === meeting ? voice([0, 0, 1, 0]) : []),
+                    source,
+                });
+            expect((await look([])).meetings).toEqual([]);
+            expect((await look([meeting])).meetings).toEqual([{ meeting, reason: reasonText([]) }]);
+            expect(reasonText([])).toBe("The correction of a voice sample took guesses away in this meeting.");
+        });
+
+        test("a sample that supports no guess starts nothing, and a lost one asks where its name is shown", async () => {
+            const { store, create, teach } = await library();
+            teach();
+            const meeting = await create("Retro");
+            const plain = meetingsConfigSchema.parse({});
+            const look = (known: UsableRow[]) =>
+                planVoiceRound({ store, config: plain, round, known, heard: async () => voice(ALICE), source });
+            // An enrolment supports guesses only where the owner admits it.
+            expect(await look([])).toEqual({ meetings: [], changed: [], left: {}, usable: [] });
+            const gone: UsableRow[] = [{ id: "vs_gone", owner: { name: "Bob Example" } }];
+            expect((await look(gone)).meetings.map((row) => row.meeting)).toContain(meeting);
+        });
+
+        test("a meeting that was answered last knew every sample, unless another one changed after it", () => {
+            const times = { early: "2026-03-02T10:00:00.000Z", late: "2026-03-02T10:05:00.000Z" };
+            const both = { ...round, meetings: times };
+            expect([changedAfter(both, "early"), changedAfter(both, "late"), changedAfter(both, "never")]).toEqual([
+                true,
+                false,
+                true,
+            ]);
+        });
+
+        test("the reason names up to three people", () => {
+            const person = (name: string, before: SampleId[], after: SampleId[]): ChangedVoice => ({
+                owner: { name },
+                before: new Set(before),
+                after: new Set(after),
+                lostSound: false,
+            });
+            const [a, b, c, d] = ["Alice", "Bob", "Cyril", "Dana"].map((name) => person(name, [], ["vs_1"]));
+            expect(reasonText([a!, b!, c!])).toBe("The voices of Alice, Bob and Cyril got better in another meeting.");
+            expect(reasonText([a!, b!, c!, d!])).toBe(
+                "The voices of Alice, Bob and 2 more people got better in another meeting."
+            );
+            expect(reasonText([a!, person("Bob", ["vs_2"], [])])).toBe(
+                "The voices of Alice and Bob were corrected in another meeting."
+            );
+        });
+    });
+});
+
 describe("one run", () => {
     type Suggest = (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
     const answer = (mode: RunSuggestOptions["mode"]): Awaited<ReturnType<typeof runSuggest>> => ({
@@ -1231,6 +1783,20 @@ describe("one run", () => {
         await guess(suggest, undefined, { trigger: "person" });
         expect(seen[1]?.keptVoicesOnly).toBeUndefined();
         expect(seen[1]?.questionsInUse).toBeUndefined();
+    });
+
+    test("for a changed voice it does as little as after answers", async () => {
+        const seen: RunSuggestOptions[] = [];
+        await guess(
+            async (options) => {
+                seen.push(options);
+                return answer(options.mode);
+            },
+            undefined,
+            { trigger: "voices", kept: true }
+        );
+        expect(seen).toMatchObject([{ rules: ["speakers", "evidence"], keptVoicesOnly: true }]);
+        expect(seen[0]?.questionsInUse?.()).toBe(false);
     });
 
     test("after answers a recording without kept voices ends done, hears nothing and says why", async () => {

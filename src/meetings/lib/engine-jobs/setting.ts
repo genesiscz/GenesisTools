@@ -5,6 +5,7 @@ import {
     ENGINE_AFTER_FINISH,
     ENGINE_AFTER_RECORDING,
     ENGINE_ON_BATTERY,
+    ENGINE_OTHER_MEETINGS,
     type MeetingsConfig,
     type MeetingsConfigStore,
 } from "@genesiscz/utils/meetings/config";
@@ -24,6 +25,7 @@ import {
     type SettingWords,
     shownLevels,
 } from "../settings/levels";
+import type { EngineJobTrigger } from "./job";
 import {
     ENGINE_SETTING_KEYS,
     type EngineSettingKey,
@@ -35,12 +37,14 @@ const { log } = logger.scoped("meetings-engine-jobs");
 
 type AfterRecording = (typeof ENGINE_AFTER_RECORDING)[number];
 type AfterAnswers = (typeof ENGINE_AFTER_ANSWERS)[number];
+type OtherMeetings = (typeof ENGINE_OTHER_MEETINGS)[number];
 type OnBattery = (typeof ENGINE_ON_BATTERY)[number];
 type AfterFinish = (typeof ENGINE_AFTER_FINISH)[number];
 
 export interface ResolvedEngineRun {
     readonly afterRecording: Resolved<AfterRecording>;
     readonly afterAnswers: Resolved<AfterAnswers>;
+    readonly otherMeetings: Resolved<OtherMeetings>;
     readonly onBattery: Resolved<OnBattery>;
     readonly afterFinish: Resolved<AfterFinish>;
 }
@@ -53,6 +57,7 @@ interface EngineConfig {
 export const ENGINE_RUN_DEFAULTS = {
     afterRecording: "guess",
     afterAnswers: "guess",
+    otherMeetings: "guess",
     onBattery: "wait",
     afterFinish: "off",
 } as const;
@@ -78,6 +83,11 @@ export function resolveEngineRun(input: {
             "engine.afterAnswers",
             { project: project?.afterAnswers, global: global.afterAnswers },
             { values: ENGINE_AFTER_ANSWERS, fallback: ENGINE_RUN_DEFAULTS.afterAnswers, whenUnknown: "off" }
+        ),
+        otherMeetings: chooseSetting(
+            "engine.otherMeetings",
+            { project: project?.otherMeetings, global: global.otherMeetings },
+            { values: ENGINE_OTHER_MEETINGS, fallback: ENGINE_RUN_DEFAULTS.otherMeetings, whenUnknown: "off" }
         ),
         onBattery: chooseSetting(
             "engine.onBattery",
@@ -124,6 +134,27 @@ function engineSetting<N extends keyof ResolvedEngineRun>(
     };
 }
 
+/** The setting that allows an automatic run, and what the run comes after, for a sentence. */
+export function ownRunSetting(trigger: EngineJobTrigger): {
+    name: "afterRecording" | "afterAnswers" | "otherMeetings";
+    what: string;
+} {
+    if (trigger === "answers") {
+        return { name: "afterAnswers", what: "your answers" };
+    }
+
+    return trigger === "voices"
+        ? { name: "otherMeetings", what: "a changed voice" }
+        : { name: "afterRecording", what: "a recording" };
+}
+
+/** Whether a meeting of any project would run again for a better voice. When none would, nobody has to look. */
+export function otherMeetingsRun(config: EngineConfig): boolean {
+    return [undefined, ...Object.keys(config.projects)].some(
+        (project) => resolveEngineRun({ record: { project }, config }).otherMeetings.value === "guess"
+    );
+}
+
 /** What each choice means to a person; every door shows these words, and Swift holds none of them. */
 const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
     "engine.afterRecording": engineSetting("afterRecording", {
@@ -167,6 +198,18 @@ const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
                     "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model.",
             },
             off: { title: "Do nothing", description: "The other lines keep their guess until you ask for a run." },
+        },
+    }),
+    "engine.otherMeetings": engineSetting("otherMeetings", {
+        title: "In other meetings",
+        description: "What the engine does by itself in other meetings when a voice sample of a person changes.",
+        choices: {
+            guess: {
+                title: "Guess again where a name would change",
+                description:
+                    "It starts ten minutes after your last answer or voice correction. It looks only at meetings whose voices are saved, and asks no model.",
+            },
+            off: { title: "Do nothing", description: "Other meetings keep their guesses until you ask for a run." },
         },
     }),
     "engine.onBattery": engineSetting("onBattery", {

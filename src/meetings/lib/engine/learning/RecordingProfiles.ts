@@ -9,6 +9,7 @@ import {
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
+    meetingRecordSchema,
     SOURCE_COPY_FOLDER,
     toJoinedSec,
     voiceRootMeeting,
@@ -19,6 +20,7 @@ import {
     readVoiceLibrary,
     refused,
     type SampleId,
+    type VoiceLibrarySnapshot,
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
@@ -226,6 +228,28 @@ export class RecordingProfiles {
             participants: [...record.participants, ...[...names].map((name) => ({ name, from: [] }))],
         };
         return this.read(store, listed, policy, guessFrom)?.guess;
+    }
+
+    /**
+     * The library with only the samples that may support a guess somewhere, for a question about the library and not
+     * about one recording. A recording of these samples still leaves its own ones out. Whole voices are not in it.
+     */
+    static usable(store: MeetingStore, guessFrom: VoiceGuessSource = "answers"): VoiceLibrarySnapshot {
+        const now = new Date().toISOString();
+        const nobody = meetingRecordSchema.parse({
+            id: NO_PROJECT,
+            title: "",
+            start: now,
+            createdAt: now,
+            createdBy: "new",
+        });
+        const view = RecordingProfiles.everybody(store, nobody, "verified", guessFrom)?.voiceLibrary();
+        if (view) {
+            return view;
+        }
+
+        const empty = readVoiceLibrary();
+        return { ...empty, library: { ...empty.library, samples: [] } };
     }
 }
 

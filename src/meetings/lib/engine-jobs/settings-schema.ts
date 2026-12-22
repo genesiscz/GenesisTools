@@ -5,6 +5,7 @@ export const ENGINE_SETTING_KEYS = [
     "engine.afterRecording",
     "sources.recorder.words.afterRecording",
     "engine.afterAnswers",
+    "engine.otherMeetings",
     "engine.onBattery",
     "engine.afterFinish",
 ] as const;

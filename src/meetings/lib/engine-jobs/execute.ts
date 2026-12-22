@@ -5,6 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { GuessEvent, GuessResult } from "./guess";
 import type { EngineJobTrigger } from "./job";
+import { type VoicePlan, voicePlanSchema } from "./voice-round";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -13,6 +14,8 @@ const { log } = logger.scoped("meetings-engine-jobs");
  * take as long as the meeting did, and a run that ends here goes on from its saved clips when somebody starts it again.
  */
 const RUN_DEADLINE_MS = 6 * 60 * 60_000;
+/** To look for meetings that a changed voice reaches takes seconds. */
+const PLAN_DEADLINE_MS = 10 * 60_000;
 /** What a stopped run gets to stop its own workers before it is killed. */
 const STOP_GRACE_MS = 5_000;
 
@@ -35,6 +38,36 @@ export type ExecuteGuess = (options: {
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
 }) => Promise<GuessResult>;
+
+export type ExecuteVoicePlan = (options: { signal: AbortSignal }) => Promise<VoicePlan>;
+
+/** Looks for the meetings that the open round of changed voices reaches, in its own process like a run. */
+export const executeVoicePlan: ExecuteVoicePlan = async ({ signal }) => {
+    const worker = fileURLToPath(new URL("./voice-plan-worker.ts", import.meta.url));
+    const child = Bun.spawn([process.execPath, worker], {
+        env: env.getProcessEnv(),
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: PLAN_DEADLINE_MS,
+        killSignal: "SIGKILL",
+        signal,
+    });
+    const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+    ]);
+    signal.throwIfAborted();
+    const plan = voicePlanSchema.safeParse(jsonOrText(stdout.trimEnd().split("\n").at(-1) ?? ""));
+
+    if (code !== 0 || !plan.success) {
+        log.warn({ code, stderr: stderr.slice(-1500) }, "the look for meetings of a changed voice gave no plan");
+        throw new Error(`The look for other meetings ended without a plan (exit ${code ?? "by a signal"}).`);
+    }
+
+    return plan.data;
+};
 
 /**
  * Runs the engine in its own process: the planning is seconds of JavaScript that would stop the service from
