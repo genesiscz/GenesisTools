@@ -156,7 +156,11 @@ function canBeSyntax(char: string, before: string) {
   return true;
 }
 
-/** (GenesisTools) Writes the backslashes a block needs to be read back as typed, and no others. */
+// (GenesisTools) Every keystroke writes the block again, so the search for needless backslashes stops after it converted
+// this many characters. The backslashes it did not judge stay: they read back as typed too.
+const ESCAPE_SEARCH_CHARS = 60_000;
+
+/** (GenesisTools) Writes the backslashes a block needs to be read back as typed, and no others within the budget. */
 function escapeTyped(block: string) {
   let plain = "";
   const spots: number[] = [];
@@ -170,8 +174,10 @@ function escapeTyped(block: string) {
   if (markdownToHtml(plain) === meant) return plain;
   // Halves first: most backslashes are not needed, and a long block has many candidates.
   let kept = spots;
+  let budget = ESCAPE_SEARCH_CHARS;
   const drop = (group: number[]) => {
-    if (!group.length) return;
+    if (!group.length || budget < plain.length) return;
+    budget -= plain.length;
     const without = kept.filter(at => !group.includes(at));
     if (markdownToHtml(escaped(without)) === meant) { kept = without; return; }
     if (group.length === 1) return;
