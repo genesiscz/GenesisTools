@@ -474,6 +474,23 @@ describe("seatUsage", () => {
         expect(usage.modelMismatch).toBe(true);
     });
 
+    test("a seat that changes to another model mid-run is a mismatch, though one call matches", () => {
+        const events = [
+            { ts: "2026-12-01T10:00:00Z", event: "seat" as const, seat: 2, model: "fable" },
+            { ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 2, phase: "blind", agent: "b" },
+        ];
+
+        const usage = seatUsage(events, 2, () => ({
+            calls: [
+                call("2026-12-01T10:01:00Z", 0, 1000, "claude-fable-5-2"),
+                call("2026-12-01T10:02:00Z", 1000, 10, "claude-opus-5-5"),
+            ],
+            priced: {},
+        }));
+
+        expect(usage.modelMismatch).toBe(true);
+    });
+
     test("flags a report whose output tokens disagree with the transcript", () => {
         const events = [{ ts: "2026-12-01T10:00:00Z", event: "spawn" as const, seat: 1, phase: "blind", agent: "a" }];
         const calls = [{ ...call("2026-12-01T10:01:00Z", 0, 1000), output: 392_848 }];
@@ -887,6 +904,16 @@ describe("cli wait", () => {
 });
 
 describe("codeBlocks", () => {
+    test("an empty block is refused, and a command inherited from Object is not a command", () => {
+        const dir = scratch();
+        const final = join(dir, "final.ts");
+        writeFileSync(final, "// @arena-block row\n// @arena-end\n");
+        const run = cli("blocks", "--dir", dir, "--topic", "T", "--seat", "1", "--file", final);
+
+        expect([run.code, run.err]).toEqual([1, 'block "row" (line 1) is empty\n']);
+        expect(cli("constructor").code).toBe(2);
+    });
+
     test("finds marked blocks with 1-based lines without the markers, the target and a stable hash", () => {
         const text = [
             'import x from "y";',
