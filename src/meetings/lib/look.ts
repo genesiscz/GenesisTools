@@ -157,7 +157,7 @@ function lineNames(record: MeetingRecord, window: { fromSec: number; toSec: numb
 
 async function rangeSources(opened: OpenedMeeting) {
     if (!opened.sourceRef) {
-        const timeline = CallTimeline.stored(opened.record);
+        const timeline = CallTimeline.stored(opened.record, opened.store);
         return { entries: [], evidence: null, energy: undefined, presence: timeline.storedStays(), timeline };
     }
 

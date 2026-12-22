@@ -7,6 +7,7 @@ import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { OcrLine } from "./screen";
 import { readScreenRows } from "./screen-boxes";
+import { LineClock } from "./sound-clock";
 
 const { log } = logger.scoped("meetings-screen-note");
 
@@ -107,19 +108,19 @@ export function placeNoteFrames({
 
 /**
  * The screen note's markdown: one section per frame whose text changed on its display, with its picture and its text.
- * Times are local time and the transcript time (`zeroMs` is transcript second 0).
+ * Times are local time and the transcript time.
  */
 export function screenNoteMarkdown({
     record,
     rows,
-    zeroMs,
+    clock,
     links,
     ocrPath,
     picturesLabel,
 }: {
     record: MeetingRecord;
     rows: OcrLine[];
-    zeroMs: number;
+    clock: LineClock;
     links: Map<string, string>;
     ocrPath: string;
     picturesLabel: string;
@@ -140,7 +141,7 @@ export function screenNoteMarkdown({
         const link = links.get(row.file);
         const text = row.text.trim() || "(no text)";
         blocks.push(
-            { h2: `${clockTime(atMs)} · transcript ${formatClock(Math.max(0, (atMs - zeroMs) / 1000))} · ${display}` },
+            { h2: `${clockTime(atMs)} · transcript ${formatClock(Math.max(0, clock.secAt(atMs)))} · ${display}` },
             link ? { img: { source: link } } : { p: `_The picture ${row.file} is not on disk._` },
             { code: { language: "text", content: text } }
         );
@@ -188,7 +189,7 @@ export function writeScreenNote({
     const { markdown, shown } = screenNoteMarkdown({
         record,
         rows,
-        zeroMs,
+        clock: LineClock.of(meetingFolder, zeroMs),
         links: placed.links,
         ocrPath,
         picturesLabel,

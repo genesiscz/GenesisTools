@@ -49,6 +49,7 @@ import { meetingBadges, meetingsOverview } from "./overview";
 import { removeProject, renameProject, restoreProject } from "./project-admin";
 import { displayFocusSpans, screenTimeline } from "./screen-timeline";
 import { InProcessMeetingsClient } from "./service/client";
+import { saveSoundClock } from "./sound-clock";
 import { openMeetingsWindow, playInWindow, type WindowRequest, windowOpenArgs } from "./window";
 import { revisionsRead, revisionTokens } from "./window-reads";
 
@@ -520,6 +521,15 @@ describe("window revisions", () => {
         const added = await revisionsRead({ store: meetings, record: created });
 
         expect(added.timeline).not.toBe(framed.timeline);
+
+        const sources = { mic: { correctionSec: 0.1, pieces: 1, clear: 1 } };
+        saveSoundClock(folder, { version: 1, sources });
+        const plain = await revisionsRead({ store: meetings, record: created });
+        saveSoundClock(folder, { version: 1, sources: { mic: { ...sources.mic, clear: 2 } } });
+        expect((await revisionsRead({ store: meetings, record: created })).timeline).toBe(plain.timeline);
+        const step = { lostFrom: "2026-11-05T08:05:00.000Z", from: "2026-11-05T08:05:20.000Z", sources };
+        saveSoundClock(folder, { version: 1, sources, later: [step] });
+        expect((await revisionsRead({ store: meetings, record: created })).timeline).not.toBe(plain.timeline);
 
         const updated = await meetings.update(created.id, { command: "test", change: "label" }, (record) => {
             record.labels = ["demo"];

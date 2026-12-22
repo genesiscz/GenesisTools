@@ -15,7 +15,7 @@ import { OpenedMeeting } from "./opened-meeting";
 import { OWN_CHANNELS_FILE } from "./own-recording/files";
 import * as ownReadings from "./own-recording/readings";
 import { ownRecordingSource } from "./own-recording/source";
-import { saveSoundClock } from "./sound";
+import { saveSoundClock } from "./sound-clock";
 import { readSourceCopy } from "./source-copy";
 import { describeSources, type ReportedSource } from "./source-report";
 import { meetingSources } from "./source-report-read";

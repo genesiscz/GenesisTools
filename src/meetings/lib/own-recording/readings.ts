@@ -9,6 +9,7 @@ import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingPlatformId } from "@genesiscz/utils/meetings/platform";
 import type { EvidenceSpan } from "@genesiscz/utils/meetings/sources";
 import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
+import { LineClock } from "../sound-clock";
 
 const { log } = logger.scoped("meetings-call-readings");
 
@@ -120,12 +121,13 @@ function withoutUnprovenSilence(rows: readonly CallReading[]): CallReading[] {
     return checked;
 }
 
-const roundSec = (ms: number) => Math.round(ms) / 1000;
+const roundSec = (sec: number) => Math.round(sec * 1000) / 1000;
 export const personNames = (names: readonly string[]) =>
     names.map((name) => name.normalize("NFC").trim()).filter((name) => name && !isRosterControl(name));
 
 /** The saved readings on the transcript clock; undefined when the recording kept none. */
 export function readOwnReadings(folder: string, timelineZeroMs: number): OwnReadings | undefined {
+    const clock = LineClock.of(folder, timelineZeroMs);
     const rows = withoutUnprovenSilence(savedCallReadings(folder));
 
     if (rows.length === 0) {
@@ -146,35 +148,35 @@ export function readOwnReadings(folder: string, timelineZeroMs: number): OwnRead
             people.add(name);
         }
 
-        const span = {
-            fromSec: roundSec(Math.max(0, row.at - timelineZeroMs)),
-            toSec: roundSec(until - timelineZeroMs),
-        };
+        // What was read while the source recorded nothing is on no line.
+        for (const placed of clock.placed(row.at, until)) {
+            const span = { fromSec: roundSec(Math.max(0, placed.fromSec)), toSec: roundSec(placed.toSec) };
 
-        // The reader started before second 0 of the transcript, and this row ended there too.
-        if (span.toSec <= 0) {
-            continue;
-        }
+            // The reader started before second 0 of the transcript, and this row ended there too.
+            if (span.toSec <= 0) {
+                continue;
+            }
 
-        speaking.push({
-            tSec: span.fromSec,
-            speaking: personNames(row.speaking ?? []),
-            ...(row.speaking ? {} : { speakingUnknown: true }),
-            ...(row.reason ? { reason: row.reason } : {}),
-            validUntilSec: span.toSec,
-            ...(row.muted ? { muted: personNames(row.muted) } : {}),
-        });
+            speaking.push({
+                tSec: span.fromSec,
+                speaking: personNames(row.speaking ?? []),
+                ...(row.speaking ? {} : { speakingUnknown: true }),
+                ...(row.reason ? { reason: row.reason } : {}),
+                validUntilSec: span.toSec,
+                ...(row.muted ? { muted: personNames(row.muted) } : {}),
+            });
 
-        if (!row.speaking || span.toSec <= span.fromSec) {
-            continue;
-        }
+            if (!row.speaking || span.toSec <= span.fromSec) {
+                continue;
+            }
 
-        const last = coverage.at(-1);
+            const last = coverage.at(-1);
 
-        if (last && last.toSec >= span.fromSec) {
-            last.toSec = Math.max(last.toSec, span.toSec);
-        } else {
-            coverage.push(span);
+            if (last && last.toSec >= span.fromSec) {
+                last.toSec = Math.max(last.toSec, span.toSec);
+            } else {
+                coverage.push(span);
+            }
         }
     }
 

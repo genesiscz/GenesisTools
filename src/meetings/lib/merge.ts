@@ -280,12 +280,12 @@ export function attendanceShift(from: MeetingRecord, into: MeetingRecord): numbe
         return undefined;
     }
 
-    const merged = CallTimeline.stored({
+    const merged = CallTimeline.storedClock({
         ...into,
         start: earliest([from.start, into.start]) ?? into.start,
         recording: mergedRecording(into.recording, from.recording),
     });
-    return merged.secAt(CallTimeline.stored(from).zeroMs);
+    return (Date.parse(CallTimeline.storedClock(from).startedAt) - Date.parse(merged.startedAt)) / 1000;
 }
 
 /** One line of a row file with the wall time it carries (`at`; NaN when it has none). */

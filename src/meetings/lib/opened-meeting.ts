@@ -30,7 +30,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { Presence } from "@genesiscz/utils/transcribe/speakers";
 import { isLeavePhrase, speakerStats } from "@genesiscz/utils/transcribe/speakers";
 import { type SummaryPoint, summaryPoints } from "@genesiscz/utils/transcribe/summary";
-import { loadPresence } from "./attendance";
+import type { LoadedPresence } from "./attendance";
 import { CallTimeline } from "./call-timeline";
 import { identifiedDepartures, matchedCallVoices } from "./departure";
 import {
@@ -244,7 +244,7 @@ export class OpenedMeeting {
     private soundOnce?: Promise<MeetingSound>;
     private soundInputsOnce?: Promise<SoundInputs>;
     /** A platform's attendance per choice (spec and id): one read serves the statistics and the evidence alike. */
-    private readonly attendanceOnce = new Map<string, ReturnType<typeof loadPresence>>();
+    private readonly attendanceOnce = new Map<string, Promise<LoadedPresence>>();
     /** Opens the source on the first read: the record's linked source, or one recording's own (`recordingReading`). */
     private openLinked: () => Promise<LinkedSource> = () => linkedSource(this.current, this.store);
     /** Opens the sources beside the owner of the lines; a recording of a joined record has none of its own. */
@@ -422,7 +422,7 @@ export class OpenedMeeting {
             throw new Error(`${source.label} keeps no clock, so its evidence has no place on the transcript.`);
         }
 
-        const { zeroMs } = this.hasLines ? await this.timeline() : CallTimeline.stored(this.current);
+        const { zeroMs } = this.hasLines ? await this.timeline() : CallTimeline.stored(this.current, this.store);
         const offsetMs = Date.parse(clock.startedAt) - zeroMs;
         return offsetMs === 0 ? evidence : movedValue(evidence, clockMove(offsetMs));
     }
@@ -472,7 +472,7 @@ export class OpenedMeeting {
     /** The call on the transcript clock, with the source's second 0. */
     timeline(): Promise<CallTimeline> {
         this.timelineOnce ??= Promise.all([this.linked(), this.meeting()]).then(([linked, meeting]) =>
-            CallTimeline.ofSource(this.current, linked, meeting)
+            CallTimeline.ofSource(this.current, this.store, linked, meeting)
         );
         return this.timelineOnce;
     }
@@ -634,12 +634,10 @@ export class OpenedMeeting {
         const loading = (async () => {
             const timeline = await this.timeline();
             const meeting = await this.meeting();
-            return loadPresence(
-                { ...timeline.target(), title: meeting.title },
-                spec,
-                this.current.platform,
-                attendanceId === undefined ? undefined : { id: attendanceId }
-            );
+            return timeline.loadStays(spec, {
+                title: meeting.title,
+                ...(attendanceId === undefined ? {} : { id: attendanceId }),
+            });
         })();
         this.attendanceOnce.set(key, loading);
         // A failed read is not kept: the next ask tries the platform again.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type JoinPart, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { applyJoinSound, planJoinSound } from "./join-sound";
-import { readSoundClock, saveSoundClock } from "./sound";
+import { readSoundClock, saveSoundClock } from "./sound-clock";
 
 function part(record: string, offsetMs: number): JoinPart {
     return {

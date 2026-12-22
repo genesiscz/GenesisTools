@@ -47,6 +47,7 @@ import { meetingScreen, type ScreenBoxFrame } from "../lib/screen-boxes";
 import { screenTimeline } from "../lib/screen-timeline";
 import { type SetSettingsFlags, settingsPatchFromFlags } from "../lib/settings-flags";
 import { errorText, fail, TOOL, unknownMeetingText } from "../lib/shared";
+import { LineClock } from "../lib/sound-clock";
 import { captureCostRead, windowJson } from "../lib/window-reads";
 
 const { log } = logger.scoped("meetings-record-cmd");
@@ -678,7 +679,8 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
             : {}),
     });
     const { spans, recorded, displays, frames } = result;
-    const clockOf = (ms: number): string => formatClock(Math.max(0, (ms - result.zeroMs) / 1000));
+    const clock = LineClock.of(store.folder(record.id), result.zeroMs);
+    const clockOf = (ms: number): string => formatClock(Math.max(0, clock.secAt(ms)));
     const textOf = (line: { text: string; pending?: true }): string =>
         line.pending ? "(OCR pending)" : line.text.trim() || "(no text)";
 

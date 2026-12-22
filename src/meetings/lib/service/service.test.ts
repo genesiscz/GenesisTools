@@ -468,7 +468,7 @@ test("look suppresses a global name where a confirmed label is meaningless", asy
 test("screen look parses only the requested window and viable display baselines in capture order", async () => {
     const { store } = scratchStore();
     const record = store.read(REVIEW.id)!;
-    const timeline = CallTimeline.stored(record);
+    const timeline = CallTimeline.stored(record, store);
     const folder = store.folder(record.id);
     const file = ocrPath(folder);
     const row = (sec: number, text: string, displayId: number, failed?: string) =>

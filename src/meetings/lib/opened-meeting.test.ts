@@ -360,7 +360,7 @@ describe("OpenedMeeting", () => {
 describe("CallTimeline", () => {
     test("an open stay reaches the meeting end instead of the last departure", async () => {
         const { store, record } = await newRecord({ end: "2026-11-02T16:00:00.000Z" });
-        const saved = await CallTimeline.stored(record).store(
+        const saved = await CallTimeline.stored(record, store).store(
             store,
             {
                 note: "fixture",
@@ -386,7 +386,7 @@ describe("CallTimeline", () => {
                 },
             ],
         });
-        await CallTimeline.stored(record).store(
+        await CallTimeline.stored(record, store).store(
             store,
             {
                 note: "fixture",
@@ -403,10 +403,10 @@ describe("CallTimeline", () => {
     });
 
     test("second 0 is the source's clock, else what the recorder stored, else the record's start", async () => {
-        const { record } = await newRecord({
+        const { store, record } = await newRecord({
             recording: { clock: { source: "wisprflow", startedAt: "2026-11-02T15:00:02.000Z" } },
         });
-        const fromSource = await CallTimeline.ofSource(record, { source: fakeSource(), sourceMeetingId: "abc" });
+        const fromSource = await CallTimeline.ofSource(record, store, { source: fakeSource(), sourceMeetingId: "abc" });
 
         expect(fromSource.clock).toEqual({
             startedAt: "2026-11-02T15:00:05.000Z",
@@ -414,11 +414,11 @@ describe("CallTimeline", () => {
             source: "wisprflow",
         });
         expect(fromSource.secAt(Date.parse("2026-11-02T15:01:05.000Z"))).toBe(60);
-        expect(CallTimeline.stored(record).clock.from).toBe("recording");
+        expect(CallTimeline.stored(record, store).clock.from).toBe("recording");
 
         const { record: bare } = await newRecord();
-        expect(CallTimeline.stored(bare).clock).toEqual({ startedAt: bare.start, from: "record" });
-        const timeless = await CallTimeline.ofSource(bare, {
+        expect(CallTimeline.stored(bare, store).clock).toEqual({ startedAt: bare.start, from: "record" });
+        const timeless = await CallTimeline.ofSource(bare, store, {
             source: fakeSource({ clock: null }),
             sourceMeetingId: "abc",
         });
@@ -427,7 +427,7 @@ describe("CallTimeline", () => {
 
     test("stores stays once, with the user under their own name and sections derived", async () => {
         const { store, record } = await newRecord({ end: "2026-11-02T15:01:30.000Z" });
-        const timeline = CallTimeline.stored(record);
+        const timeline = CallTimeline.stored(record, store);
         const stored = await timeline.store(
             store,
             {
@@ -1510,7 +1510,7 @@ describe("the record's own copy of its source", () => {
             const reload = spyOn(CallTimeline, "forRecord").mockRejectedValue(new Error("reopened the provider"));
             try {
                 const read = await openScreenRecord(fixture.store, fixture.record, { opened, savedOnly: true });
-                expect(read?.zeroMs).toBe((await opened.timeline()).zeroMs);
+                expect(read?.clock.zeroMs).toBe((await opened.timeline()).zeroMs);
                 expect(reload).not.toHaveBeenCalled();
             } finally {
                 reload.mockRestore();

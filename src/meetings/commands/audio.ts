@@ -5,7 +5,7 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { recordOf } from "../lib/service/handlers";
 import { fail } from "../lib/shared";
-import type { SoundClock } from "../lib/sound";
+import type { SoundClock } from "../lib/sound-clock";
 import { recheckSoundClocks, type SoundRecheck } from "../lib/sound-recheck";
 import { applyLocalSourceAudio, planLocalSourceAudio } from "../lib/source-audio-backfill";
 import { sourceAudioPlanSchema } from "../lib/source-audio-discovery";
@@ -20,8 +20,10 @@ function shiftText(clock: Pick<SoundClock, "sources"> | undefined): string {
 function printClocks(result: SoundRecheck): void {
     out.println(`Compared ${result.checked} recordings of ours with the sound of their source.`);
 
-    for (const { meeting, clock } of result.meetings) {
-        out.println(`  ${meeting}: the source stopped and went on`);
+    for (const { meeting, clock, moved } of result.meetings) {
+        const tracks = Object.entries(moved).map(([source, by]) => `${source} moves by ${by.toFixed(2)} s`);
+        const reasons = [...(clock.later?.length ? ["the source stopped and went on"] : []), ...tracks];
+        out.println(`  ${meeting}: ${reasons.join(", ")}`);
         out.println(`    from the start: ${shiftText(clock)}`);
 
         for (const step of clock.later ?? []) {
@@ -58,7 +60,7 @@ export function registerAudioCommands(program: Command): void {
         .command("clock")
         .argument("[meeting]", "meeting id, a unique prefix, last, or wisprflow:<id>; every meeting when absent")
         .description(
-            "Find recordings whose source stopped and went on, so that our own tracks play the wrong seconds after it"
+            "Find recordings whose own tracks play the wrong seconds: a track lies beside the source's sound, or the source stopped and went on"
         )
         .option("--apply", "save the measured clock of those recordings, after a backup of the old one")
         .option("--json", "print the clocks as JSON")

@@ -658,8 +658,9 @@ recorded sound. Set it when recordings must not stay on disk.
 
 When a source ends a meeting and goes on with it later, its transcript closes the hole and our own tracks do not. A
 recording measured before 2026-12-22 then plays our microphone at the wrong seconds after it. `audio clock [<meeting>]
---json` (REPL `meetings.audio.clock({ meeting })`) finds such recordings, and `--apply` (`apply: true`) saves the repaired
-clock after a backup. A recording without a hole is never changed.
+--json` (REPL `meetings.audio.clock({ meeting })`) finds such recordings, and also those where one of our tracks lies more
+than 0.1 s beside the source's sound (`moved`). `--apply` (`apply: true`) saves the new clock after a backup. A voice
+sample that was cut before still plays the sound that it was cut from. Every other recording stays as it is.
 
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP with
 `global.capture.frameCompression.maxKb` (400 KB) as the size target (a frame larger even at the lowest quality stays that

@@ -101,7 +101,7 @@ export function alignScreenContext(options: {
     const captureByDisplay = Map.groupBy(read.displaySpans ?? [], (span) => span.displayId);
     const timed = rows.map((row) => {
         const atMs = Date.parse(row.at);
-        const meetingSec = (atMs - read.zeroMs) / 1000;
+        const meetingSec = read.clock.secAt(atMs);
         return { row, atMs, meetingSec, focusedDisplayId: row.focusedDisplayId };
     });
     const ordered = timed
@@ -137,8 +137,12 @@ export function alignScreenContext(options: {
             (span) =>
                 span.displayId === row.focusedDisplayId && span.fromSec <= atSec && atSec < (span.toSec ?? Infinity)
         );
-        const display = captureByDisplay.get(displayId)?.find((span) => span.fromMs <= atMs && atMs < span.toMs);
-        const captured = read.spans.find((span) => span.fromMs <= atMs && atMs < span.toMs);
+        // A picture from inside a hole of the source's recording is beside no line.
+        const onLines = read.clock.holds(atMs);
+        const display = onLines
+            ? captureByDisplay.get(displayId)?.find((span) => span.fromMs <= atMs && atMs < span.toMs)
+            : undefined;
+        const captured = onLines ? read.spans.find((span) => span.fromMs <= atMs && atMs < span.toMs) : undefined;
         const regions = row.pending ? [] : screenTextRegions(row);
         if (!regions.length || !display || !captured) {
             incomplete.add(row.file);
@@ -178,7 +182,8 @@ export function alignScreenContext(options: {
                       })
                   )
                 : [];
-        const recordedEndSec = (Math.min(display?.toMs ?? -Infinity, captured?.toMs ?? -Infinity) - read.zeroMs) / 1000;
+        const recordedEndSec =
+            display && captured ? read.clock.secAt(Math.min(display.toMs, captured.toMs)) : Number.NEGATIVE_INFINITY;
         const captureEndSec = Math.min(recordedEndSec, focusSpan?.toSec ?? Infinity);
         frames.push({ atSec, captureEndSec, observations });
         framesByDisplay.set(displayId, frames);
@@ -300,13 +305,13 @@ export async function screenTimeline(options: {
         throw new Error(`${record.id} has no screen recording (no frames.jsonl or ocr.jsonl)`);
     }
 
-    const zeroMs = (await CallTimeline.forRecord(record, store)).zeroMs;
+    const { lines: clock } = await CallTimeline.forRecord(record, store);
     const recorder = readRecorderState(store);
     const live =
         recorder.running && recorder.state?.meetingId === record.id && !recorder.state.paused
             ? recorder.state
             : undefined;
-    const coverage = screenCaptureCoverage({ record, zeroMs, live });
+    const coverage = screenCaptureCoverage({ record, clock, live });
     const screenRows = readScreenRows(folder);
     const rows = screenRows.rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const sizes = new Map<number | undefined, { width: number; height: number }>();
@@ -368,7 +373,7 @@ export async function screenTimeline(options: {
             file: row.file,
             path,
             at: row.at,
-            meetingSec: Math.round((Date.parse(row.at) - zeroMs) / 100) / 10,
+            meetingSec: Math.round(clock.secAt(Date.parse(row.at)) * 10) / 10,
             ...(row.displayId !== undefined ? { displayId: row.displayId } : {}),
             ...(row.focusedDisplayId !== undefined ? { focusedDisplayId: row.focusedDisplayId } : {}),
             width: size.width,

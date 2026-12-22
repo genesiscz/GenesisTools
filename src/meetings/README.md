@@ -595,14 +595,18 @@ The Meetings recorder keeps the microphone and the call beside the source's soun
 its tracks are from the transcript. When a source ends a meeting and goes on with it later, its transcript closes the
 hole and our tracks do not. The clock then has a correction for each side of the hole, and our sound from the hole has
 no place on the transcript: playback, clips and voice samples take the source's own sound there. A recording measured
-before 2026-12-22 has one correction only. This finds and repairs it:
+before 2026-12-22 has one correction only, and the call track of some has none, so it lies up to 2 seconds beside the
+transcript. This finds and repairs both:
 
 ```bash
 ./tools meetings audio clock <meeting>          # compare one recording; every recording without a meeting
-./tools meetings audio clock <meeting> --apply  # save the clocks that have a hole, after a backup of the old ones
+./tools meetings audio clock <meeting> --apply  # save the clocks that change, after a backup of the old ones
 ```
 
-A recording without a hole keeps the clock it has. The REPL has `meetings.audio.clock({ meeting, apply })`. Why and how:
+A recording whose tracks stay within 0.1 seconds keeps the clock it has. The measured clock is in
+`evidence/sound-clock.json`. It is made once, when the voices of a meeting are first compared, and again only by this
+command; no read of a meeting measures it. A voice sample that was cut before the tracks moved still plays the sound that
+it was cut from. Pictures, call readings, stays and captions follow a hole through the same file. The REPL has `meetings.audio.clock({ meeting, apply })`. Why and how:
 [ADR 0120](../../docs/adr/0120-meetings-the-clock-of-our-tracks-has-steps.md).
 
 ## The meeting record

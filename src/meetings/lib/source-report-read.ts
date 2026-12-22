@@ -63,16 +63,16 @@ async function linesOf(opened: OpenedMeeting, parts: readonly EvidencePart[]): P
 /** The length on the clock of the lines: to the end of the meeting, and to the last line when that is later. */
 function lengthOf(input: {
     record: MeetingRecord;
-    zeroMs: number;
+    timeline: CallTimeline;
     lines: SourceReportInput["lines"];
     parts: readonly EvidencePart[];
     tracks: readonly SoundTrack[];
 }): number {
-    const { record, zeroMs, lines, parts, tracks } = input;
+    const { record, timeline, lines, parts, tracks } = input;
     const lastLine = "missing" in lines ? 0 : lines.toSec;
 
     if (record.end) {
-        return Math.max(lastLine, (Date.parse(record.end) - zeroMs) / 1000);
+        return Math.max(lastLine, timeline.secAt(Date.parse(record.end)));
     }
 
     if (lastLine > 0) {
@@ -115,14 +115,15 @@ export async function meetingSources(options: {
     const opened = OpenedMeeting.of(store, record, linked, config);
     const [parts, tracks] = await Promise.all([opened.evidenceParts(), presentTracks(opened)]);
     const lines = await linesOf(opened, parts);
-    const { zeroMs } = opened.hasLines && !("missing" in lines) ? await opened.timeline() : CallTimeline.stored(record);
+    const timeline =
+        opened.hasLines && !("missing" in lines) ? await opened.timeline() : CallTimeline.stored(record, store);
     const missing = noCallWindow(record);
     const marks = hasCallReadings(store.folder(record.id))
         ? await checkRecordingMarks({ store, record, config, ...(linked ? { linked } : {}) })
         : undefined;
     const report = describeSources({
         meeting: record.id,
-        lengthSec: lengthOf({ record, zeroMs, lines, parts, tracks }),
+        lengthSec: lengthOf({ record, timeline, lines, parts, tracks }),
         lines,
         ...(missing ? { noCallWindow: missing } : {}),
         sources: parts.map(({ linked: { source }, evidence, failure }, index) => ({

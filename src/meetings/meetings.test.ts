@@ -153,6 +153,7 @@ import { type RawTerms, screenRecordFacts, termScreenConflict, withScreenLines }
 import { InProcessMeetingsClient } from "./lib/service/client";
 import { readScreen } from "./lib/service/reads-handlers";
 import { showText } from "./lib/show-text";
+import { LineClock } from "./lib/sound-clock";
 import { preservedSourceAudio, preserveSourceAudio } from "./lib/source-audio";
 import {
     addPolish,
@@ -3293,7 +3294,7 @@ describe("questions (R2.3)", () => {
             ...record,
             participants: [{ name: "Alice Example", self: true }],
         });
-        const presence = CallTimeline.stored(withSelf).named([
+        const presence = CallTimeline.stored(withSelf, new MeetingStore()).named([
             { name: "Bob Example", fromSec: 0, toSec: 200 },
             { name: "alice@example.com", self: true, fromSec: 0, toSec: 200 },
             { name: "Dan Example", fromSec: 150, toSec: 200 },
@@ -4497,7 +4498,7 @@ describe("evidence --raw", () => {
         ];
         const read: ScreenRecordRead = {
             folder: "/fixture",
-            zeroMs,
+            clock: new LineClock(zeroMs),
             rows,
             lines: rows.map(({ blocks: _blocks, ...frame }) => frame),
             pending: 0,
@@ -5388,7 +5389,7 @@ describe("the meetings recorder loop", () => {
                 stopReason: "error",
                 interrupted: true,
             });
-            const coverage = screenCaptureCoverage({ record: saved, zeroMs: Date.parse(first.from) });
+            const coverage = screenCaptureCoverage({ record: saved, clock: new LineClock(Date.parse(first.from)) });
             expect(coverage.recordingSpans?.[0]).toEqual({ fromSec: 0, toSec: 1800 });
             expect(coverage.recordingSpans?.filter((span) => span.fromSec === 3600)).toEqual(
                 keptFrame ? [{ fromSec: 3600, toSec: 3620 }] : []
@@ -7516,7 +7517,7 @@ describe("a meeting recording as an editor project", () => {
                 { speaker: "Alice", text: "a long one", startSec: 40 },
                 { speaker: "Alice", text: "after the end", startSec: 200 },
             ],
-            zeroMs,
+            clock: new LineClock(zeroMs),
             startedMs: zeroMs + 8_000,
             durationSec: 60,
         });
@@ -8469,7 +8470,7 @@ describe("capture coverage evidence", () => {
     const coverage = (recording?: MeetingRecord["recording"]) =>
         screenCaptureCoverage({
             record: meetingRecordSchema.parse({ ...record, history: [], recording }),
-            zeroMs,
+            clock: new LineClock(zeroMs),
         });
 
     test("missing metadata remains unknown while explicit empty intervals mean no capture", () => {
@@ -8520,7 +8521,7 @@ describe("capture coverage evidence", () => {
                 { at: at(20), command: "record stop", change: "stopped" },
             ],
         });
-        expect(screenCaptureCoverage({ record: historical, zeroMs })).toEqual({
+        expect(screenCaptureCoverage({ record: historical, clock: new LineClock(zeroMs) })).toEqual({
             recordingSpans: [{ fromSec: 10, toSec: 20 }],
         });
         expect(
@@ -8532,7 +8533,7 @@ describe("capture coverage evidence", () => {
                         displaySpans: [{ displayId: 2, from: at(30), to: at(60) }],
                     },
                 },
-                zeroMs,
+                clock: new LineClock(zeroMs),
             })
         ).toEqual({
             recordingSpans: [
@@ -8551,11 +8552,13 @@ describe("capture coverage evidence", () => {
                 displaySpans: [{ displayId: 1, from: at(12.345) }],
             },
         });
-        expect(screenCaptureCoverage({ record: open, zeroMs, nowMs: zeroMs + 20_789 })).toEqual({});
+        expect(screenCaptureCoverage({ record: open, clock: new LineClock(zeroMs), nowMs: zeroMs + 20_789 })).toEqual(
+            {}
+        );
         expect(
             screenCaptureCoverage({
                 record: open,
-                zeroMs,
+                clock: new LineClock(zeroMs),
                 nowMs: zeroMs + 20_789,
                 live: { startedAt: at(10), displaySpans: [{ displayId: 2, from: at(12.345) }] },
             })
@@ -8566,7 +8569,7 @@ describe("capture coverage evidence", () => {
         expect(
             screenCaptureCoverage({
                 record: open,
-                zeroMs,
+                clock: new LineClock(zeroMs),
                 nowMs: zeroMs + 20_789,
                 live: { startedAt: at(15) },
             })
@@ -8595,7 +8598,7 @@ describe("capture coverage evidence", () => {
         ).toEqual({
             recordingSpans: [{ fromSec: 0, toSec: 60 }],
         });
-        expect(screenCaptureCoverage({ record, zeroMs: Number.NaN })).toEqual({});
+        expect(screenCaptureCoverage({ record, clock: new LineClock(Number.NaN) })).toEqual({});
     });
 });
 
@@ -9271,7 +9274,7 @@ describe("document and review evidence", () => {
         ];
         const read: ScreenRecordRead = {
             folder: "/fixture",
-            zeroMs,
+            clock: new LineClock(zeroMs),
             rows: lines,
             lines,
             pending: 1,

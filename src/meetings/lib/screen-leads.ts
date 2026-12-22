@@ -172,7 +172,7 @@ export function screenRecordFacts(options: {
         };
     }
 
-    const secOf = (at: string) => Math.round((Date.parse(at) - read.zeroMs) / 100) / 10;
+    const secOf = (at: string) => Math.round(read.clock.secAt(Date.parse(at)) * 10) / 10;
     return {
         recorded: true,
         ocr: ocrPath(read.folder),
@@ -401,7 +401,7 @@ function screenNear(options: {
                 continue;
             }
 
-            const distance = Math.abs((Date.parse(frame.at) - read.zeroMs) / 1000 - atSec);
+            const distance = Math.abs(read.clock.secAt(Date.parse(frame.at)) - atSec);
             const seen = frames.get(frame.file);
 
             if (!seen || distance < seen.distance) {
@@ -441,7 +441,7 @@ function screenNear(options: {
             }
 
             byForm.set(form, {
-                atSec: Math.round((Date.parse(frame.at) - read.zeroMs) / 100) / 10,
+                atSec: Math.round(read.clock.secAt(Date.parse(frame.at)) * 10) / 10,
                 frame: frame.file,
                 ...(frame.displayId !== undefined ? { displayId: frame.displayId } : {}),
                 form: match.form,

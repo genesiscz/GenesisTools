@@ -23,16 +23,8 @@ import { SOURCE_AUDIO_FOLDER } from "@genesiscz/utils/meetings/source-audio-path
 import { shellWord } from "@genesiscz/utils/shell/quote";
 import { KEPT_DETECTIONS_FILE } from "./engine/diarization/KeptDetections";
 import { isClaimFile } from "./merge";
-import {
-    AUDIO_FOLDER,
-    AUDIO_INDEX,
-    audioRowZeroMs,
-    readAudioRows,
-    readSoundClock,
-    SOUND_CLOCK_FILE,
-    type SoundClock,
-    saveSoundClock,
-} from "./sound";
+import { AUDIO_FOLDER, AUDIO_INDEX, audioRowZeroMs, readAudioRows } from "./sound";
+import { readSoundClock, SOUND_CLOCK_FILE, type SoundClock, saveSoundClock } from "./sound-clock";
 import { present } from "./source-audio";
 import { sourceRefOf } from "./sources";
 

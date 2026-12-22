@@ -103,11 +103,11 @@ async function load(id: string): Promise<{ meeting: Meeting; source: string } | 
         return "no speaking marks";
     }
 
-    const { zeroMs } = await opened.timeline();
+    const timeline = await opened.timeline();
     const selfName = evidence.selfName ?? "";
     const pictures = rows.flatMap((row): Picture[] => {
         const path = join(folder, row.file);
-        return existsSync(path) ? [{ atSec: (Date.parse(row.at) - zeroMs) / 1000, path, row }] : [];
+        return existsSync(path) ? [{ atSec: timeline.secAt(Date.parse(row.at)), path, row }] : [];
     });
     pictures.sort((a, b) => a.atSec - b.atSec);
 
@@ -119,10 +119,10 @@ async function load(id: string): Promise<{ meeting: Meeting; source: string } | 
             marks: [...evidence.speaking].sort((a, b) => a.tSec - b.tSec),
             evidence,
             pictures,
-            zeroMs,
+            zeroMs: timeline.zeroMs,
             spans: recordedSpans(record).map((span) => ({
-                fromSec: (span.fromMs - zeroMs) / 1000,
-                toSec: (span.toMs - zeroMs) / 1000,
+                fromSec: timeline.secAt(span.fromMs),
+                toSec: timeline.secAt(span.toMs),
             })),
         },
     };

@@ -1,4 +1,5 @@
-import { meetingSound, readAudioRows, readSoundClock, type SoundTrack } from "../sound";
+import { meetingSound, readAudioRows, type SoundTrack } from "../sound";
+import { readSoundClock } from "../sound-clock";
 
 /** Our tracks alone: another source's sound needs a probe of its file, and nothing here reads it. */
 export function recorderTracksOf(folder: string, timelineZeroMs: number): readonly SoundTrack[] {

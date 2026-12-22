@@ -30,6 +30,7 @@ import {
     type ScreenFrame,
     screenCaptureCoverage,
 } from "./screen";
+import { LineClock } from "./sound-clock";
 
 const { log } = logger.scoped("meetings-screen-boxes");
 
@@ -343,8 +344,8 @@ function liveDisplaySpans(store: MeetingStore, meetingId: string) {
 /** A meeting's kept frames and when the recorder covered the screen, read once for many moments. */
 export interface ScreenRecordRead {
     folder: string;
-    /** Transcript second 0 on the wall clock. */
-    zeroMs: number;
+    /** The transcript's lines on the wall clock. */
+    clock: LineClock;
     /** A measured upper bound for wall-clock alignment, when the upstream reader has one. */
     clockUncertaintySec?: number;
     /** Same meeting whose transcript the caller supplies, when bound by the recorder reader. */
@@ -367,17 +368,16 @@ export function readScreenRecord(options: {
 }): ScreenRecordRead {
     const { store, record } = options;
     const folder = store.folder(record.id);
+    const clock = LineClock.of(folder, options.zeroMs);
     const { rows, pending } = readScreenRows(folder, options.savedOnly);
-    const saved = options.savedOnly
-        ? screenCaptureCoverage({ record, zeroMs: options.zeroMs, nowMs: options.zeroMs })
-        : undefined;
+    const saved = options.savedOnly ? screenCaptureCoverage({ record, clock, nowMs: options.zeroMs }) : undefined;
     const wall = ({ fromSec, toSec }: { fromSec: number; toSec: number }) => ({
-        fromMs: options.zeroMs + fromSec * 1000,
-        toMs: options.zeroMs + toSec * 1000,
+        fromMs: clock.msAt(fromSec),
+        toMs: clock.msAt(toSec),
     });
     return {
         folder,
-        zeroMs: options.zeroMs,
+        clock,
         ...(saved ? { meetingId: record.id } : {}),
         rows,
         lines: rows.map((row) => ocrLineSchema.parse(row)),
@@ -398,7 +398,7 @@ export function screenFramesAt(read: ScreenRecordRead, atSec: number, windowSec:
         lines: read.lines,
         spans: read.spans,
         displaySpans: read.displaySpans,
-        targetMs: read.zeroMs + atSec * 1000,
+        targetMs: read.clock.msAt(atSec),
         windowMs: windowSec * 1000,
     });
 }
@@ -416,7 +416,7 @@ export async function meetingScreen(request: MeetingScreenRequest): Promise<Meet
     }
 
     const read = readScreenRecord({ store, record, zeroMs: (await CallTimeline.forRecord(record, store)).zeroMs });
-    const { zeroMs, rows, pending, spans } = read;
+    const { clock, rows, pending, spans } = read;
     const picked =
         request.atSec === undefined
             ? {
@@ -432,9 +432,9 @@ export async function meetingScreen(request: MeetingScreenRequest): Promise<Meet
             : screenFramesAt(read, request.atSec, request.windowSec ?? 30);
     const frames = picked.displays
         .flatMap((display) => display.frames)
-        .map((frame) => ({ ...frame, meetingSec: (Date.parse(frame.at) - zeroMs) / 1000 }));
+        .map((frame) => ({ ...frame, meetingSec: clock.secAt(Date.parse(frame.at)) }));
     const screen: MeetingScreen = {
-        zeroMs,
+        zeroMs: clock.zeroMs,
         spans,
         recorded: picked.recorded,
         displays: picked.displays,

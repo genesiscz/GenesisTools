@@ -5,6 +5,7 @@ import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { type Presence, presenceSections } from "@genesiscz/utils/transcribe/speakers";
 import { type LoadedPresence, loadPresence } from "./attendance";
 import { personStays } from "./person-stays";
+import { LineClock } from "./sound-clock";
 import { type LinkedSource, linkedSource, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-timeline");
@@ -26,39 +27,49 @@ export interface TranscriptClock {
  * that maps a wall time to a transcript second, or a stay to a line, goes through here.
  */
 export class CallTimeline {
+    private linesOnce?: LineClock;
+
     private constructor(
         private readonly record: MeetingRecord,
+        private readonly meetings: MeetingStore,
         readonly clock: TranscriptClock,
         private readonly end: string | undefined,
         private readonly sourceTitle?: string
     ) {}
 
-    /** The clock without asking the source: what the recorder stored from it, else the record's own start. */
-    static stored(record: MeetingRecord): CallTimeline {
+    /** What the recorder stored of the source's clock, else the record's own start. */
+    static storedClock(record: MeetingRecord): TranscriptClock {
         const kept = record.recording?.clock;
-        return new CallTimeline(
-            record,
-            kept
-                ? { startedAt: kept.startedAt, from: "recording", source: kept.source }
-                : { startedAt: record.start, from: "record" },
-            record.end
-        );
+        return kept
+            ? { startedAt: kept.startedAt, from: "recording", source: kept.source }
+            : { startedAt: record.start, from: "record" };
+    }
+
+    /** The timeline on the stored clock, without asking the source. */
+    static stored(record: MeetingRecord, store: MeetingStore): CallTimeline {
+        return new CallTimeline(record, store, CallTimeline.storedClock(record), record.end);
     }
 
     /**
      * The source's clock: its `recordingClock`, else the start of its meeting. Falls back to the stored clock when the
      * source has no times or cannot be read.
      */
-    static async ofSource(record: MeetingRecord, linked: LinkedSource, meeting?: SourceMeeting): Promise<CallTimeline> {
+    static async ofSource(
+        record: MeetingRecord,
+        store: MeetingStore,
+        linked: LinkedSource,
+        meeting?: SourceMeeting
+    ): Promise<CallTimeline> {
         const clock = await CallTimeline.sourceClock(linked);
         const startedAt = clock?.startedAt ?? meeting?.start;
 
         if (!startedAt) {
-            return CallTimeline.stored(record);
+            return CallTimeline.stored(record, store);
         }
 
         return new CallTimeline(
             record,
+            store,
             { startedAt, from: "source", source: linked.source.id },
             meeting?.end ?? record.end,
             meeting?.title
@@ -66,21 +77,21 @@ export class CallTimeline {
     }
 
     /**
-     * The record's timeline on its linked source's clock, else on the stored one. Never throws. With its `store`, the
-     * record's own copy answers when the source cannot (a joined record reads no recording's source); it writes none.
+     * The record's timeline on its linked source's clock, else on the stored one. Never throws. The record's own copy
+     * answers when the source cannot (a joined record reads no recording's source); it writes none.
      */
-    static async forRecord(record: MeetingRecord, store?: MeetingStore): Promise<CallTimeline> {
+    static async forRecord(record: MeetingRecord, store: MeetingStore): Promise<CallTimeline> {
         if (!sourceRefOf(record)) {
-            return CallTimeline.stored(record);
+            return CallTimeline.stored(record, store);
         }
 
         try {
             const linked = await linkedSource(record, store, { saveCopy: false });
             const meeting = await linked.source.load(linked.sourceMeetingId);
-            return await CallTimeline.ofSource(record, linked, meeting);
+            return await CallTimeline.ofSource(record, store, linked, meeting);
         } catch (err) {
             log.warn({ err, meeting: record.id }, "source unavailable; the stored clock is used");
-            return CallTimeline.stored(record);
+            return CallTimeline.stored(record, store);
         }
     }
 
@@ -100,14 +111,20 @@ export class CallTimeline {
         return Date.parse(this.clock.startedAt);
     }
 
+    /** Every wall time of our recorder on the lines, also after a hole that the source closed. */
+    get lines(): LineClock {
+        this.linesOnce ??= LineClock.of(this.meetings.folder(this.record.id), this.zeroMs);
+        return this.linesOnce;
+    }
+
     /** The transcript second of a wall time (ms); negative before second 0. */
     secAt(ms: number): number {
-        return (ms - this.zeroMs) / 1000;
+        return this.lines.secAt(ms);
     }
 
     /** The wall time (ms) of a transcript second. */
     msAt(sec: number): number {
-        return this.zeroMs + sec * 1000;
+        return this.lines.msAt(sec);
     }
 
     /** The call a platform looks up: its title (some find the call by it) and its start on this clock. */
@@ -135,9 +152,30 @@ export class CallTimeline {
         return this.record.attendance?.people;
     }
 
-    /** Loads stays from a platform id or a platform's export file, named and on this clock. */
+    /**
+     * Stays from a platform id or a platform's export file, on this clock. A platform counts the seconds from the
+     * start of the call, and it knows no hole in a recording.
+     */
+    async loadStays(spec: string, options: { id?: string; title?: string } = {}): Promise<LoadedPresence> {
+        const { id, title } = options;
+        const target = { ...this.target(), ...(title === undefined ? {} : { title }) };
+        const loaded = await loadPresence(target, spec, this.record.platform, id === undefined ? undefined : { id });
+        const placed = (sec: number) => this.secAt(this.zeroMs + sec * 1000);
+        return this.lines.hasSteps
+            ? {
+                  ...loaded,
+                  presence: loaded.presence.map((stay) => ({
+                      ...stay,
+                      fromSec: placed(stay.fromSec),
+                      toSec: placed(stay.toSec),
+                  })),
+              }
+            : loaded;
+    }
+
+    /** `loadStays` with the user under their own name. */
     async stays(spec: string, selection?: { id: string }): Promise<LoadedPresence> {
-        const loaded = await loadPresence(this.target(), spec, this.record.platform, selection);
+        const loaded = await this.loadStays(spec, selection);
         return { ...loaded, presence: this.named(loaded.presence) };
     }
 

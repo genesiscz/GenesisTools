@@ -63,6 +63,7 @@ import {
     type Seat,
     type SoundSlice,
 } from "./sound";
+import { clockOfSample, readSoundClock } from "./sound-clock";
 import type { LinkedSource } from "./sources";
 import { proposeSpeakerLabels } from "./speaker-labels";
 import type { LineLabel } from "./speaker-labels/types";
@@ -169,6 +170,13 @@ function withJoinAliases(access: VoicesAccess, scope: VoiceScope): VoiceScope {
     const record = meetingAddress(access.store, scope.meeting)?.record;
     const aliases = record ? [...joinAliases(record).keys()] : [];
     return aliases.length > 0 ? { ...scope, meeting: record!.id, aliases } : scope;
+}
+
+/** The sound of a meeting as it lay when the sample was cut: our tracks can have moved since then. */
+async function soundOfSample(opened: OpenedMeeting, sample: SampleId): Promise<MeetingSound> {
+    const clock = readSoundClock(opened.store.folder(opened.record.id));
+    const cut = clockOfSample(clock, sample);
+    return cut === clock ? opened.sound() : meetingSound({ ...(await opened.soundInputs()), clock: cut });
 }
 
 /** Clock measurement belongs to an explicit writer; a preview keeps it in memory. */
@@ -348,7 +356,7 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 try {
                     const opened = openedMeetings.get(record.id) ?? openedOf(options, record);
                     openedMeetings.set(record.id, opened);
-                    available = !!(await opened.sound()).slice({ ...sample, purpose: "listen" });
+                    available = !!(await soundOfSample(opened, sample.id)).slice({ ...sample, purpose: "listen" });
                     // One time index per meeting: each sample visits only the lines around its interval.
                     let spoken = spokenIn.get(record.id);
                     if (!spoken) {
@@ -645,7 +653,7 @@ export async function voiceSample(
     const address = addressOf(options, saved.meeting);
     const record = address.record;
     const sample = onRecordClock(saved, address.offsetMs);
-    const sound = await openedOf(options, record).sound();
+    const sound = await soundOfSample(openedOf(options, record), saved.id);
     const slice = sound.slice({ ...sample, purpose: "listen" });
 
     if (!slice) {
@@ -915,7 +923,7 @@ async function resolveCorrectionSource(access: VoicesAccess, sample: VoiceSample
         const lines = new TranscriptLines(meeting.transcript);
         const match = lines.at(sample.fromSec, (_line, i) => lines.end(i) === sample.toSec);
         if (match.kind === "found" && lines.entries[match.index]?.startSec === sample.fromSec) {
-            const slice = (await opened.sound()).slice({ ...sample, purpose: "listen" });
+            const slice = (await soundOfSample(opened, sample.id)).slice({ ...sample, purpose: "listen" });
             if (slice?.track === sample.track && (await sha256FileAsync(slice.path)) === sample.sourceSha) {
                 return sourceForVoicePrint(
                     sample,

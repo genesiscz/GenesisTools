@@ -3,7 +3,7 @@ import type { AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { findShape, SHAPE_STEP_SEC, type SoundShape, shapeAgreement } from "./sound-align";
 
 /**
- * Where the clock of our tracks jumps against the sound of the source. A source that stopped and went on closes its
+ * Where our tracks lie against the sound of the source, and where their clock jumps. A source that stopped and went on closes its
  * own hole: its sound and its transcript run on as if no time had passed, and ours did not stop. From there on every
  * piece of ours is late by the length of the hole. Such a hole lasts to the end of the recording, so the first and the
  * last piece show whether there is one, and a search by halves finds it. Pure: the caller decodes.
@@ -35,8 +35,9 @@ export interface ClockStep {
 }
 
 export interface ClockSteps {
-    /** The corrections before the first step. */
+    /** The corrections before the first step. A track without a clear piece has none when there is no step. */
     first: Corrections;
+    /** Empty when the whole recording has one correction. */
     steps: ClockStep[];
 }
 
@@ -52,6 +53,8 @@ const CAPTURE_GAP_SEC = 1;
 const MARGIN_SEC = 5;
 /** Pieces per track that measure one stretch. */
 const PER_STRETCH = 3;
+/** When none of them is clear, so many more are tried: most minutes of a microphone hold only the others' voices. */
+const MORE_PIECES = 13;
 /** How much worse than the best place for a step another one may be and still count: about two seconds of speech. */
 const UNSURE = 2;
 const SNAP_SEC = 3;
@@ -59,6 +62,23 @@ const SNAP_SEC = 3;
 interface Measured {
     index: number;
     correctionSec: number;
+}
+
+/** The items in an order that starts wide and gets denser: the middle first, then the middles of what is left. */
+function spread<T>(items: readonly T[]): T[] {
+    const ordered: T[] = [];
+    const parts = [items];
+
+    for (const part of parts) {
+        const middle = Math.floor(part.length / 2);
+
+        if (part.length > 0) {
+            ordered.push(part[middle]!);
+            parts.push(part.slice(0, middle), part.slice(middle + 1));
+        }
+    }
+
+    return ordered;
 }
 
 export interface StepSearch {
@@ -185,6 +205,19 @@ class StepFinder {
                 clear.push(...(measured ? [measured.correctionSec] : []));
             }
 
+            const rest =
+                clear.length > 0 ? [] : spread(own.filter((index) => !chosen.has(index))).slice(0, MORE_PIECES);
+
+            for (const index of rest) {
+                chosen.add(index);
+                const measured = await this.measure(index);
+
+                if (measured) {
+                    clear.push(measured.correctionSec);
+                    break;
+                }
+            }
+
             if (clear.length > 0) {
                 result[source] = { correctionSec: median(clear)!, pieces: chosen.size, clear: clear.length };
             }
@@ -303,9 +336,10 @@ class StepFinder {
 
         const first = this.captureOf(opening.index);
         const startSec = this.pieces[0]!.stampSec;
+        const lateStart = Math.abs(opening.correctionSec) > NO_HOLE_SEC && first.fromSec > startSec;
 
         // A hole before the first clear piece: nothing measured what lies before its capture.
-        if (Math.abs(opening.correctionSec) > NO_HOLE_SEC && first.fromSec > startSec) {
+        if (lateStart) {
             steps.unshift({
                 lostFromSec: startSec,
                 fromSec: first.fromSec,
@@ -326,7 +360,11 @@ class StepFinder {
             });
         }
 
-        return steps.length > 0 ? { first: this.shared(stretches[0]!.sources), steps } : undefined;
+        if (steps.length === 0) {
+            return { first: stretches[0]!.sources, steps };
+        }
+
+        return { first: lateStart ? {} : this.shared(stretches[0]!.sources), steps };
     }
 
     /** A track that no piece measured takes the other one's correction: one recorder stamps both, 0.2 s apart. */
@@ -342,7 +380,7 @@ class StepFinder {
     }
 }
 
-/** The steps of the clock, undefined when the whole recording has one correction or nothing could be measured. */
+/** The corrections and the steps of the clock, undefined when no piece has a clear place. */
 export async function findClockSteps(search: StepSearch): Promise<ClockSteps | undefined> {
     return search.pieces.length > 0 ? new StepFinder(search).find() : undefined;
 }

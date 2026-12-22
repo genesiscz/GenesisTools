@@ -824,9 +824,10 @@ export const audioClock = defineMethod({
     name: "audio.clock",
     params: z.object({ meeting: z.string().min(1).optional(), apply: z.boolean().optional() }).strict(),
     result: soundRecheckSchema,
-    resultName: "{ checked, meetings: { meeting, before?, clock }[], skipped, applied, backup? }",
+    resultName:
+        "{ checked, meetings: { meeting, before?, clock, moved: { mic?, system? } }[], skipped, applied, backup? }",
     effect: "reversible",
-    doc: `Compares our own tracks with the sound of the source and returns the recordings whose source stopped and went on, each with its saved clock (before) and the measured one (clock: a correction before and after each step). Our tracks play the wrong seconds after such a hole until the clock is saved. Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
+    doc: `Compares our own tracks with the sound of the source and returns the recordings where they play the wrong seconds: a track lies more than 0.1 s beside the source (moved: by how many seconds each track moves), or the source stopped and went on (clock.later: a correction after each step). Each has its saved clock (before) and the measured one (clock). Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
 });
 
 export const configGet = defineMethod({

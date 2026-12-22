@@ -13,7 +13,8 @@
  *   lines   transcript lines that the saved clock plays from our microphone more than 0.5 s and 2 s beside their place
  *
  * A minute without a clear match (silence, a muted track) has no error and is counted under `unclear`. A recording
- * that the store holds more than once is measured once. `--cache` keeps the shapes, so a second run decodes nothing.
+ * that the store holds more than once is measured once. `--cache` keeps where each minute belongs (a few kB for each
+ * recording), so a second run decodes only what `measureSoundClock` reads.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,8 +24,10 @@ import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { formatTable } from "@genesiscz/utils/table";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { z } from "zod";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import {
     type AudioRow,
@@ -32,7 +35,6 @@ import {
     measureSoundClock,
     meetingSound,
     readSoundInputs,
-    type SoundClock,
     type SoundInputs,
     type SoundPiece,
 } from "../../../src/meetings/lib/sound";
@@ -43,6 +45,7 @@ import {
     type SoundShape,
     soundShape,
 } from "../../../src/meetings/lib/sound-align";
+import type { SoundClock } from "../../../src/meetings/lib/sound-clock";
 
 const RATE = 16_000;
 const WINDOW_SEC = 60;
@@ -59,14 +62,15 @@ const { values: args, positionals } = parseArgs({
     options: { cache: { type: "string" }, json: { type: "boolean", default: false } },
 });
 
-interface Minute {
-    source: AudioRow["source"];
-    file: string;
-    stampSec: number;
-    durationSec: number;
+const minuteSchema = z.object({
+    source: z.enum(AUDIO_SOURCES),
+    file: z.string(),
+    stampSec: z.number(),
+    durationSec: z.number(),
     /** Where the source's sound says that it starts; absent when no place is clear. */
-    trueSec?: number;
-}
+    trueSec: z.number().optional(),
+});
+type Minute = z.infer<typeof minuteSchema>;
 
 interface RecordingRow {
     meeting: string;
@@ -77,6 +81,8 @@ interface RecordingRow {
     steps: Array<{ source: string; atSec: number; bySec: number }>;
     savedError: number;
     newError: number;
+    /** `newError` of each track. */
+    tracks: Partial<Record<AudioRow["source"], number>>;
     linesOff: { half: number; two: number };
     /** Clear minutes that the new clock gives no place. */
     unplaced: number;
@@ -84,21 +90,7 @@ interface RecordingRow {
 }
 
 async function shapeOf(path: string, window: { fromSec: number; toSec: number; channel?: 0 | 1 }): Promise<SoundShape> {
-    const cached = args.cache && join(args.cache, `${Bun.hash(SafeJSON.stringify([path, window])).toString(16)}.f32`);
-
-    if (cached && existsSync(cached)) {
-        const bytes = readFileSync(cached);
-        const values = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-        return { values, steps: values.length / 8 };
-    }
-
-    const shape = soundShape(await toFloat32AudioWindow(path, window), RATE);
-
-    if (cached) {
-        writeFileSync(cached, shape.values);
-    }
-
-    return shape;
+    return soundShape(await toFloat32AudioWindow(path, window), RATE);
 }
 
 /** The source's channel of a seat as one shape. */
@@ -148,6 +140,23 @@ async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["s
         onError: (row, error) => out.log.warn(`${row.file} does not decode: ${String(error)}`),
     });
     return [...found.values()].sort((a, b) => a.stampSec - b.stampSec);
+}
+
+/** `minutesOf`, from the cache when a run before this one saved it. */
+async function savedMinutes(id: string, inputs: SoundInputs, source: NonNullable<SoundInputs["source"]>) {
+    const cached = args.cache && join(args.cache, `${id}.json`);
+
+    if (cached && existsSync(cached)) {
+        return z.array(minuteSchema).parse(SafeJSON.parse(readFileSync(cached, "utf8"), { strict: true }));
+    }
+
+    const minutes = await minutesOf(inputs, source);
+
+    if (cached) {
+        writeFileSync(cached, SafeJSON.stringify(minutes));
+    }
+
+    return minutes;
 }
 
 function gapsOf(rows: readonly AudioRow[]): number {
@@ -207,7 +216,7 @@ async function measure(record: MeetingRecord, copies: number): Promise<Recording
         return undefined;
     }
 
-    const minutes = await minutesOf(inputs, inputs.source);
+    const minutes = await savedMinutes(record.id, inputs, inputs.source);
     // The recordings of a join have a clock each, and a new measurement would put one in their place.
     const measured = inputs.clock?.later ? undefined : await measureSoundClock(inputs);
     const clock = measured?.clock ?? inputs.clock;
@@ -239,6 +248,12 @@ async function measure(record: MeetingRecord, copies: number): Promise<Recording
         steps: stepsOf(minutes),
         savedError: largest(saved),
         newError: largest(renewed),
+        tracks: Object.fromEntries(
+            [...Map.groupBy(renewed, ({ minute }) => minute.source)].map(([source, errors]) => [
+                source,
+                largest(errors),
+            ])
+        ),
         linesOff,
         unplaced: renewed.filter(({ errorSec }) => errorSec === undefined).length,
         ...(clock?.later ? { clock } : {}),

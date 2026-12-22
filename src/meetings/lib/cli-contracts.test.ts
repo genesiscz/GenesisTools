@@ -63,6 +63,7 @@ import { meetingsToolsetApi } from "./service/toolset-api";
 import { errorJSON, errorText, fail, formatFlag, TOOL } from "./shared";
 import * as soundModule from "./sound";
 import { appendAudioRow, meetingSound } from "./sound";
+import * as soundClockModule from "./sound-clock";
 import { cutSlice, playbackRange, playSoundSlice, slicePlaybackPlan } from "./sound-playback";
 import { preserveSourceAudio } from "./source-audio";
 import { saveSourceCopy } from "./source-copy";
@@ -1887,7 +1888,7 @@ describe("show sound tracks", () => {
             durationMs: 30000,
             mutedSpans: [],
         });
-        soundModule.saveSoundClock(store.folder(record.id), {
+        soundClockModule.saveSoundClock(store.folder(record.id), {
             version: 1,
             sources: { mic: { correctionSec: 0.1, pieces: 1, clear: 1 } },
         });
@@ -5068,7 +5069,7 @@ test("voice preview measures in memory, returns refusals and current names, and 
         rows: [{ file: "mic.m4a", source: "mic", at: "1970-01-01T00:00:00Z", durationMs: 30000, mutedSpans: [] }],
     };
     const before = readFileSync(store.path(record.id));
-    const saved = spyOn(soundModule, "saveSoundClock").mockImplementation(() => {
+    const saved = spyOn(soundClockModule, "saveSoundClock").mockImplementation(() => {
         throw new Error("preview must not save a clock");
     });
     const update = spyOn(store, "update").mockRejectedValue(new Error("preview must not save a record"));

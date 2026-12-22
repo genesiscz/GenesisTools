@@ -27,6 +27,7 @@ import { reviewRow } from "./review-rows";
 import { voicesPreview } from "./service/api";
 import * as soundModule from "./sound";
 import { meetingSound } from "./sound";
+import * as soundClockModule from "./sound-clock";
 import {
     fewSampleWarnings,
     mergeLineLabels,
@@ -796,9 +797,12 @@ test("the voice labeler measures and saves recorder clocks before taking recorde
         rows: [{ file: "piece", source: "mic", at: "1970-01-01T00:00:00Z", durationMs: 30000, mutedSpans: [] }],
         source: { path: "/fixture/source", source: "wisprflow", layout: "left-mic", durationSec: 60 },
     };
-    const clock: soundModule.SoundClock = { version: 1, sources: { mic: { correctionSec: 1, pieces: 1, clear: 1 } } };
+    const clock: soundClockModule.SoundClock = {
+        version: 1,
+        sources: { mic: { correctionSec: 1, pieces: 1, clear: 1 } },
+    };
     const measured = spyOn(soundModule, "measureSoundClock").mockResolvedValue({ clock, pieces: [] });
-    const saved = spyOn(soundModule, "saveSoundClock").mockImplementation(() => undefined);
+    const saved = spyOn(soundClockModule, "saveSoundClock").mockImplementation(() => undefined);
     const embedded = spyOn(voice, "embedVoiceLines").mockImplementation(async (options) =>
         options.spans.map((span) => ({ ...line([1, 0]), index: span.index }))
     );

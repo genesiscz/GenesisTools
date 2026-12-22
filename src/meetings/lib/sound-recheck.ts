@@ -2,40 +2,62 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
+import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
+import { CallTimeline } from "./call-timeline";
 import { OpenedMeeting } from "./opened-meeting";
+import { measureSoundClock, readAudioRows, readSoundInputs, SAME_PLACE_SEC } from "./sound";
 import {
     hasClockStep,
-    measureSoundClock,
-    readAudioRows,
+    LineClock,
+    measuredCorrection,
     readSoundClock,
-    readSoundInputs,
     SOUND_CLOCK_FILE,
     type SoundClock,
     saveSoundClock,
     soundClockSchema,
-} from "./sound";
+} from "./sound-clock";
 
 const { log } = logger.scoped("meetings-sound-recheck");
 
 export const soundRecheckSchema = z.object({
     /** Recordings of ours that were compared with the sound of their source. */
     checked: z.number(),
-    /** Those whose source closed a hole that the saved clock does not know. */
-    meetings: z.array(z.object({ meeting: z.string(), before: soundClockSchema.optional(), clock: soundClockSchema })),
+    /** Those whose tracks belong elsewhere: the source closed a hole that the saved clock does not know, or a track moves. */
+    meetings: z.array(
+        z.object({
+            meeting: z.string(),
+            before: soundClockSchema.optional(),
+            clock: soundClockSchema,
+            /** By how many seconds each track moves, before the first step. A track that stays is not in it. */
+            moved: z.partialRecord(z.enum(AUDIO_SOURCES), z.number()),
+        })
+    ),
     skipped: z.array(z.object({ meeting: z.string(), reason: z.string() })),
     applied: z.boolean(),
     /** Where the replaced clocks are; absent when none was saved before. */
     backup: z.string().optional(),
 });
 export type SoundRecheck = z.infer<typeof soundRecheckSchema>;
+type Found = SoundRecheck["meetings"][number];
+
+function movedTracks(before: SoundClock | undefined, after: SoundClock): Found["moved"] {
+    return Object.fromEntries(
+        AUDIO_SOURCES.flatMap((source) => {
+            const was = (before && measuredCorrection(before, source)) ?? 0;
+            const by = (measuredCorrection(after, source) ?? 0) - was;
+            return Math.abs(by) > SAME_PLACE_SEC ? [[source, by]] : [];
+        })
+    );
+}
 
 /** Undefined for a meeting without tracks of ours, or whose clock has its steps already. */
 async function recheckOne(
     store: MeetingStore,
     record: MeetingRecord
-): Promise<{ reason: string } | { reason?: undefined; before?: SoundClock; clock: SoundClock } | undefined> {
+): Promise<{ reason: string } | (Omit<Found, "meeting"> & { reason?: undefined }) | undefined> {
     const folder = store.folder(record.id);
     const before = readSoundClock(folder);
 
@@ -49,13 +71,44 @@ async function recheckOne(
 
     const measured = await measureSoundClock(await readSoundInputs(OpenedMeeting.of(store, record)));
     return measured
-        ? { ...(before ? { before } : {}), clock: measured.clock }
+        ? { ...(before ? { before } : {}), clock: measured.clock, moved: movedTracks(before, measured.clock) }
         : { reason: "its source keeps no sound to compare with" };
 }
 
+/** Every voice sample that was ever cut from our own tracks of a meeting, also one that a correction took away. */
+function ownTrackSamples(meeting: string): string[] {
+    const { library } = readVoiceLibrary();
+    const all = [
+        ...library.samples,
+        ...library.receipts.flatMap((one) => (one.kind === "correct" ? [...one.before, ...one.after] : [])),
+    ];
+    const own = all.filter((one) => one.meeting === meeting && (one.track === "mic-raw" || one.track === "system"));
+    return [...new Set(own.map(({ id }) => id))].sort();
+}
+
+/** Stays of a platform were placed by the clock of that day, so a hole moves them too. Stays set by hand are seconds of the lines. */
+async function replaceStays(store: MeetingStore, record: MeetingRecord, { before, clock }: Found): Promise<void> {
+    const { attendance } = record;
+
+    if (!attendance || attendance.from === "user" || !hasClockStep(clock)) {
+        return;
+    }
+
+    const timeline = await CallTimeline.forRecord(record, store);
+    const was = new LineClock(timeline.zeroMs, before);
+    const moved = (sec: number) => timeline.secAt(was.msAt(sec));
+    const presence = attendance.people.map((stay) => ({
+        ...stay,
+        fromSec: moved(stay.fromSec),
+        toSec: moved(stay.toSec),
+    }));
+    await timeline.store(store, { presence, note: "moved with the clock of the recording" }, attendance.from);
+}
+
 /**
- * Looks for a hole that the source closed in recordings whose clock was measured before the clock knew steps. Only a
- * recording that has one gets a new clock, and only with `apply`; every other clock stays as it is.
+ * Compares our tracks with the sound of the source again, in recordings whose clock was measured before the clock knew
+ * steps, or before the comparison placed every track. Only a recording whose tracks belong elsewhere gets a new clock,
+ * and only with `apply`; every other clock stays as it is.
  */
 export async function recheckSoundClocks(options: {
     store: MeetingStore;
@@ -74,9 +127,8 @@ export async function recheckSoundClocks(options: {
             } else if (found) {
                 result.checked++;
 
-                if (hasClockStep(found.clock)) {
-                    const { before, clock } = found;
-                    result.meetings.push({ meeting: record.id, ...(before ? { before } : {}), clock });
+                if (hasClockStep(found.clock) || Object.keys(found.moved).length > 0) {
+                    result.meetings.push({ meeting: record.id, ...found });
                 }
             }
         } catch (error) {
@@ -94,8 +146,10 @@ export async function recheckSoundClocks(options: {
 
     const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
     const backup = genesisToolsDir("backups", "meetings", `${stamp}-sound-clock`);
+    const byId = new Map(records.map((record) => [record.id, record]));
 
-    for (const { meeting, clock } of result.meetings) {
+    for (const found of result.meetings) {
+        const { meeting, before, clock } = found;
         const folder = store.folder(meeting);
         const saved = join(folder, SOUND_CLOCK_FILE);
 
@@ -104,8 +158,14 @@ export async function recheckSoundClocks(options: {
             copyFileSync(saved, join(backup, meeting, basename(saved)));
         }
 
-        saveSoundClock(folder, clock);
-        log.info({ meeting, backup, later: clock.later }, "the clock of a recording got its steps");
+        const replaced = { samples: ownTrackSamples(meeting), sources: before?.sources ?? {} };
+        found.clock = { ...clock, earlier: [...(before?.earlier ?? []), replaced] };
+        saveSoundClock(folder, found.clock);
+        await replaceStays(store, byId.get(meeting)!, found);
+        log.info(
+            { meeting, backup, moved: found.moved, later: clock.later },
+            "the tracks of a recording have a new clock"
+        );
     }
 
     return { ...result, applied: true, ...(existsSync(backup) ? { backup } : {}) };

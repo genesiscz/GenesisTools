@@ -256,7 +256,8 @@ async function inputsOf(options: OwnWordsOptions) {
     const folder = store.folder(record.id);
     const owner = sourceRefOf(record);
     // Without another source the lines get the record's own clock, on which its items and frames are already.
-    const timeline = owner && owner.sourceId !== "recorder" ? await opened.timeline() : CallTimeline.stored(record);
+    const timeline =
+        owner && owner.sourceId !== "recorder" ? await opened.timeline() : CallTimeline.stored(record, store);
     const tracks = recorderTracksOf(folder, timeline.zeroMs);
     registerBuiltInPlugins();
     const provider = options.provider ?? LOCAL_PROVIDER;
