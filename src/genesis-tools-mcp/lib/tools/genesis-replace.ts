@@ -928,7 +928,7 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
         verifyControl: {
             type: "string",
             enum: [...VERIFY_CONTROLS],
-            description: "ts: first prove that verify reports a planted type error",
+            description: "ts: first prove that verify fails on a planted type error and reports it",
         },
         sessionId: { type: "string", description: "the session that owns the backup, when the caller is unknown" },
     },
