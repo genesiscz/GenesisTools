@@ -9,6 +9,9 @@ final class LiveOcrCache {
     var state: OcrCacheState = .missing
 }
 
+/// The last picture this process took of a window. A live session compares the next one with it.
+var lastWindowPixels: WindowPixels?
+
 struct VisualPerceptionOptions {
     let ocr: Bool
     let liveCache: LiveOcrCache?
@@ -114,9 +117,11 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
             }
         }
     }
+    let pixels = try WindowPixels(image)
+    lastWindowPixels = pixels
     let identity = VisualCaptureIdentity(pid: pid, launch: launch, windowID: windowID, bounds: VisualRect(bounds),
         created: capturedAt, pngHash: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined(),
-        pixelHash: try visualPixelHash(image), transform: transform, regions: regions)
+        pixelHash: pixels.hash, transform: transform, regions: regions)
     let encoded = try JSONEncoder().encode(identity)
     let metadata = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]
     var result: [String: Any] = ["capture": metadata, "regions": descriptions, "method": options?.ocr == true ? "vision-ocr" : "screenshot",

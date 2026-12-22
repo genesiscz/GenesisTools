@@ -103,4 +103,24 @@ final class VisualCaptureTests: XCTestCase {
         XCTAssertEqual(try visualPixelHash(image(0)), try visualPixelHash(image(0)))
         XCTAssertNotEqual(try visualPixelHash(image(0)), try visualPixelHash(image(1)))
     }
+    func testAWindowLooksTheSameUntilAPersonCanSeeADifference() throws {
+        func pixels(_ base: Int, dot: (x: Int, y: Int, value: Int)? = nil, width: Int = 40) throws -> WindowPixels {
+            var bytes = [UInt8](repeating: UInt8(base), count: width * 30 * 4)
+            if let dot { bytes[(dot.y * width + dot.x) * 4] = UInt8(dot.value) }
+            for alpha in stride(from: 3, to: bytes.count, by: 4) { bytes[alpha] = 255 }
+            return try bytes.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: width, height: 30, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+                return try WindowPixels(context.makeImage()!)
+            }
+        }
+        let seen = try pixels(100)
+        XCTAssertTrue(seen.looksLike(try pixels(101), rim: 4), "one step of color")
+        XCTAssertTrue(seen.looksLike(try pixels(100, dot: (39, 15, 200)), rim: 4), "the edge of the window")
+        XCTAssertFalse(seen.looksLike(try pixels(100, dot: (4, 4, 104)), rim: 4), "one pixel inside")
+        XCTAssertFalse(seen.looksLike(try pixels(100, dot: (35, 25, 104)), rim: 4), "one pixel inside")
+        XCTAssertFalse(seen.looksLike(try pixels(100, width: 41), rim: 4), "another size")
+        XCTAssertTrue(try pixels(100, dot: (20, 15, 9)).looksLike(try pixels(100), rim: 20), "nothing but edge")
+    }
 }
