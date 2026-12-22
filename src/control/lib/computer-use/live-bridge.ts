@@ -11,7 +11,16 @@ const reply = z.object({ ok: z.boolean(), error: z.string().optional() }).passth
 export const UNSTABLE_OBSERVATION = "UI changed during observation";
 
 /** Native refusals after which the session goes on: nothing was sent, or the user took over and may give it back. */
-const RECOVERABLE = new Set(["no_window", "window_gone", "not_started", "user_takeover", "user_stop", "tap_changed"]);
+const RECOVERABLE = new Set([
+    "no_window",
+    "window_gone",
+    "not_started",
+    "invalid_arguments",
+    "user_takeover",
+    "user_stop",
+    "tap_changed",
+    "no_frames",
+]);
 
 /** The app has no window in the accessibility tree yet. */
 export function windowMissing(details: unknown) {
@@ -26,11 +35,19 @@ export function windowGone(details: unknown) {
     return gone.success ? (gone.data.windows ?? []) : undefined;
 }
 
+/**
+ * Native processes that were closed and still end. macOS serves the captures of one process of ours at a time: a new
+ * one that starts beside one that is still going away loses its first screenshots.
+ */
+const leaving = new Set<Promise<void>>();
+const LEAVE_LIMIT_MS = 1500;
+
 type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;
 
 async function startLiveProcess(app: string, signal?: AbortSignal): Promise<JsonLineTransport> {
     // Asynchronous, so a missing or stale binary never blocks the calling server while it builds.
     const binary = await ensureBinaryAsync({ signal, trigger: "live-session" });
+    await Promise.race([Promise.all(leaving), Bun.sleep(LEAVE_LIMIT_MS)]);
     return new JsonLineProcess({ command: axCommandLine(binary, ["live-session", "--app", app]) });
 }
 
@@ -111,6 +128,11 @@ export class LiveBridge implements NativeBridge {
         if (!this.closed) {
             this.closed = true;
             this.transport?.close();
+            const ended = this.transport?.ended;
+            if (ended) {
+                leaving.add(ended);
+                void ended.then(() => leaving.delete(ended));
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { LiveBridge } from "./live-bridge";
 import { readDrive, type StepPlan } from "./live-contract";
@@ -21,6 +22,10 @@ function world(options: {
     press?: (label: string, app: { buttons: string[]; repaint: () => void }) => void;
     repaints?: number;
     timeoutMs?: number;
+    /** The real picture of the window. Without it a picture is only its number. */
+    draw?: () => Uint8Array;
+    click?: (at: { x: number; y: number }, app: { repaint: () => void }) => void;
+    frames?: boolean;
 }) {
     const app = { buttons: options.buttons, repaint: () => void pixels++ };
     let pixels = 1;
@@ -68,11 +73,14 @@ function world(options: {
         };
     }
 
-    computer.read_image = async () => new TextEncoder().encode(String(pixels));
+    computer.read_image = async () => options.draw?.() ?? new TextEncoder().encode(String(pixels));
     computer.click = async (input) => {
         const label = "element_ref" in input ? String(input.element_ref) : "";
         pressed.push(label);
         options.press?.(label, app);
+        if ("x" in input && input.x !== undefined && input.y !== undefined) {
+            options.click?.({ x: input.x, y: input.y }, app);
+        }
         return {
             ok: true,
             action: { native: "press", effect: "dispatched" },
@@ -124,7 +132,7 @@ function world(options: {
         },
         accept: (next) => next,
         satisfied: (next) => next.elements.some((row) => row.label === "Finished"),
-        startFrames: async () => {},
+        startFrames: async () => options.frames ?? true,
         patience: { waitMs: 30, actionMs: 60 },
     };
     return { driver, asked, pressed, app, closes: () => closes };
@@ -170,6 +178,29 @@ test("a slow app gets the whole time budget, and the same button is never presse
     expect(w.asked.at(-1)?.prompt).not.toMatch(/"A\d+":"Click Next/);
 });
 
+test("a window with nothing to press yet is watched until something comes, when the caller said what ends it", async () => {
+    const appears = () => {
+        const w = world({
+            buttons: [],
+            answer: (asked) => (asked.prompt.includes('"A1"') ? "A1" : "STOP"),
+            press: (_, app) => {
+                app.buttons = ["Finished"];
+                app.repaint();
+            },
+        });
+        setTimeout(() => {
+            w.app.buttons = ["Next"];
+            w.app.repaint();
+        }, 100);
+        return w;
+    };
+    const w = appears();
+    expect(await driveWindow(plan, w.driver)).toMatchObject({ ok: true, status: "verified", completed: 1 });
+    expect(w.pressed).toEqual(["Next"]);
+    const open = readDrive({ goal: "Finish the wizard", allow_points: false }) as StepPlan;
+    expect(await driveWindow(open, appears().driver)).toMatchObject({ ok: false, error: "The vision model abstained" });
+});
+
 test("the model studies the picture after a repaint, not the one that is already old", async () => {
     const w = world({
         buttons: ["Next"],
@@ -185,4 +216,68 @@ test("the model studies the picture after a repaint, not the one that is already
     expect(w.asked.map((a) => a.pixels)).toEqual(["4"]);
     expect(result.trace.filter((t) => t.stale)).toEqual([]);
     expect(w.closes()).toBe(1);
+});
+
+test("a window without a frame stream is worked in all the same", async () => {
+    const w = world({
+        buttons: ["Next"],
+        frames: false,
+        answer: () => "A1",
+        press: (_, app) => {
+            setTimeout(() => {
+                app.buttons = ["Finished"];
+                app.repaint();
+            }, 20);
+        },
+    });
+    expect(await driveWindow(plan, w.driver)).toMatchObject({ ok: true, status: "verified", completed: 1 });
+    expect(w.pressed).toEqual(["Next"]);
+});
+
+test("a dot that goes away and comes back elsewhere is found once by the model and then by its look", async () => {
+    const { createCanvas } = await loadCanvas();
+    const places = [
+        [30, 30],
+        [70.4, 60.6],
+        [25.5, 75.3],
+        [60, 20],
+    ];
+    let hits = 0;
+    let shown = true;
+    const w = world({
+        buttons: [],
+        answer: () => "A1",
+        draw: () => {
+            const canvas = createCanvas(100, 100);
+            const context = canvas.getContext("2d");
+            context.fillStyle = "white";
+            context.fillRect(0, 0, 100, 100);
+            if (shown) {
+                context.fillStyle = "purple";
+                context.beginPath();
+                context.arc(places[hits][0], places[hits][1], 8, 0, Math.PI * 2);
+                context.fill();
+            }
+            return canvas.toBuffer("image/png");
+        },
+        click: (at, app) => {
+            if (Math.hypot(at.x - places[hits][0], at.y - places[hits][1]) > 8) {
+                return;
+            }
+            hits++;
+            shown = false;
+            app.repaint();
+            setTimeout(() => {
+                shown = hits < places.length;
+                if (!shown) {
+                    w.app.buttons = ["Finished"];
+                }
+                app.repaint();
+            }, 40);
+        },
+    });
+    const dots = readDrive({ goal: "Keep clicking the dot", until, allow_points: true }) as StepPlan;
+    const result = await driveWindow(dots, w.driver);
+    expect(result).toMatchObject({ ok: true, status: "verified", completed: 4 });
+    expect(w.asked.length).toBe(1);
 });

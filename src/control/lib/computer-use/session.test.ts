@@ -712,7 +712,7 @@ test("blocked predictors never start the prefix and vision refuses API accounts 
             await expect(
                 owner.run_live({
                     session: { app: "Fixture" },
-                    drive: { goal: "Choose a tab", model: { ...chat, share_window: true } },
+                    drive: { goal: "Choose a tab and say what it shows", model: { ...chat, share_window: true } },
                 })
             ).rejects.toThrow(hint);
             expect(f.calls).toHaveLength(0);
@@ -1052,7 +1052,10 @@ test("a repaint during generation cancels the obsolete request before planning a
         },
         { interrupt: true }
     );
-    const result = await f.computer.run_live({ session: sessionInput, drive: { goal: "Observe progress" } });
+    const result = await f.computer.run_live({
+        session: sessionInput,
+        drive: { goal: "Observe the progress until the copy ends" },
+    });
     expect(result).toMatchObject({ ok: true, status: "reported", metrics: { requests: 2, actions: 0 } });
     expect(interrupted).toBe(true);
 });

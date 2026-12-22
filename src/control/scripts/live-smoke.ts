@@ -297,6 +297,7 @@ async function exerciseFixture() {
             const result = await live.drive({
                 goal: "Click Show shapes, then keep clicking the square until Complete appears.",
                 until: { target: { identifier: "result" }, value: "Complete" },
+                instant: false,
             });
             out.result({
                 ok: result.ok,

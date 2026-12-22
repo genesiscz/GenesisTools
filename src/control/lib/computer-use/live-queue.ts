@@ -1,16 +1,16 @@
 import { AsyncQueue } from "@genesiscz/utils/agent-harness/async-queue";
-import { abortableSleep } from "@genesiscz/utils/async";
+import { abortableSleep, untilAborted } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { profiler } from "@genesiscz/utils/profile";
 import { type CheckResult, runCheck } from "./live-check";
-import type { QueuePlan } from "./live-contract";
+import type { DriveHooks, QueuePlan } from "./live-contract";
 import { frameFor } from "./live-drive";
 import { finishText, statusText } from "./live-grounding";
 import { Halt, Hands, type HandsDriver, type StepReceipt } from "./live-hands";
 import { pagePrompt } from "./live-page";
 import type { LivePlanner, PlanReceipt } from "./live-planner";
 import { hidePicture } from "./live-privacy";
-import { foldText, isQuestion } from "./live-risk";
+import { isQuestion, isStop } from "./live-risk";
 import { type ScriptLine, ScriptReader, type ScriptStep } from "./live-script";
 import type { VisionFrame } from "./live-vision";
 
@@ -22,7 +22,7 @@ const LAST_WORDS_MS = 300;
 /** A question changes nothing. */
 const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "look", "stop"]);
 
-export interface QueueDriver extends HandsDriver {
+export interface QueueDriver extends HandsDriver, DriveHooks {
     planner: LivePlanner;
     /** New words of the user while the run goes on. */
     steering?: AsyncQueue<string>;
@@ -53,10 +53,6 @@ export interface RoundTrace {
 type Ending =
     | { status: "verified" | "reported"; answer?: string }
     | { status: "stopped"; error: string; needs?: string };
-
-/** The whole message is a wish to end the run. */
-const stopWords =
-    /^(?:stop|cancel|abort|halt|never ?mind|stuj|zastav(?:it)?|prestan|dost|nech (?:toho|to(?: byt)?)|zrus(?:it)?(?: to)?|konec)[.! ]*$/;
 
 function reason(error: unknown) {
     return error instanceof Error ? error.message : "The run failed";
@@ -102,8 +98,22 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
     }
 
+    /** The plan may be ready before the caller is sure of the goal. The clock stands still until then. */
+    async function untilCleared() {
+        if (!driver.cleared) {
+            return;
+        }
+        const wait = budget.hold();
+        try {
+            await untilAborted(driver.cleared, signal);
+        } finally {
+            wait.release();
+        }
+    }
+
     /** Runs one line. Returns how the run ends, or nothing when the list goes on. */
     async function perform({ line, step }: ScriptLine, round: number): Promise<Ending | undefined> {
+        await untilCleared();
         if (!step) {
             throw new Halt("hold", `This is not a step: ${line.slice(0, 200)}`);
         }
@@ -133,6 +143,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             default: {
                 const trace: StepTrace = { line, round, startMs: clock(), endMs: 0, effect: "none" };
                 steps.push(trace);
+                driver.onStep?.(line);
                 try {
                     await hands.run(step, trace);
                 } catch (error) {
@@ -156,7 +167,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         if (!words) {
             return;
         }
-        if (stopWords.test(foldText(words))) {
+        if (isStop(words)) {
             throw new Halt("stop", `The user said: ${words}`);
         }
         brief.goal = `${brief.goal}\nThe user added while you worked: ${words}`;
@@ -182,19 +193,26 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         steered?: boolean;
     }
 
-    async function round(problem: string | undefined, picture: boolean): Promise<RoundEnd> {
+    async function round(problem: string | undefined, wanted: boolean): Promise<RoundEnd> {
         const before = brief.goal;
         await ready;
-        const page = await hands.observe(picture);
+        const page = await hands.observe(wanted);
+        const picture = wanted && page.state.screenshot !== null;
         const open: { frame?: VisionFrame; hidden?: number } = picture
             ? await hidePicture(await frameFor(page.state, driver.place().computer), page.state)
             : {};
         const { kept } = hands;
         const prompt = pagePrompt({
             goal: brief.goal,
+            earlier: plan.earlier,
             page,
             done: done(),
-            problem,
+            problem:
+                wanted && !picture
+                    ? [problem, "This window changes all the time, so there is no picture. Use the names."]
+                          .filter(Boolean)
+                          .join(" ")
+                    : problem,
             question,
             picture,
             apps: plan.apps,

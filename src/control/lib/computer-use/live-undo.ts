@@ -1,4 +1,4 @@
-import type { Change, QueuePlan } from "./live-contract";
+import type { Change, Drive } from "./live-contract";
 import { Halt, Hands, type HandsDriver, type StepReceipt, switchedOn } from "./live-hands";
 import { findControl } from "./live-page";
 
@@ -9,10 +9,9 @@ export interface UndoRow {
     reason?: string;
 }
 
-const plan: QueuePlan = {
+const plan: Drive = {
     goal: "Take back the last changes",
     model: { kind: "session", model: "none", share_window: true },
-    pace: "queue",
     allow_command: false,
     max_actions: 50,
     allow_points: false,
@@ -22,6 +21,8 @@ const plan: QueuePlan = {
     takeover: "resume",
     picture: "never",
     apps: [],
+    earlier: [],
+    instant: false,
 };
 
 /**

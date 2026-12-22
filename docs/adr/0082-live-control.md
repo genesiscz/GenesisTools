@@ -11,5 +11,6 @@ permits a window observer to outlive a single request. A separate executor would
 modal admission, foreground protection and clipboard recovery.
 
 A resident process has a cost. Command state and input admission must reset at each boundary.
-The session ends after five minutes, a native refusal, a transport error or owner disposal.
+The session ends after five minutes, a transport error, owner disposal, or a native refusal that leaves the
+delivery unknown. After a refusal that says that nothing was sent, or that the user took over, it stays open (0087).
 No reconnect repeats an action. The existing one-shot commands remain independent.

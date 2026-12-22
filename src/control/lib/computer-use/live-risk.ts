@@ -112,6 +112,14 @@ export function isQuestion(goal: string) {
     return goal.endsWith("?") || question.test(goal);
 }
 
+const stopWords =
+    /^(?:stop|cancel|abort|halt|never ?mind|stuj|zastav(?:it)?|prestan|dost|nech (?:toho|to(?: byt)?)|zrus(?:it)?(?: to)?|konec)[.! ]*$/;
+
+/** The whole message is a wish to end the run. */
+export function isStop(words: string) {
+    return stopWords.test(foldText(words.trim()));
+}
+
 /** The goal asks for the same action again and again. */
 export function asksToRepeat(goal: string) {
     return /(?<!\p{L})(?:keep clicking|repeatedly click|keep tapping|klikej|klepej|[tť]ukej)(?!\p{L})/iu.test(goal);
@@ -155,7 +163,7 @@ export function secretText(label: string) {
 }
 
 const harmlessKeys =
-    /^(?:(?:shift\+)?(?:tab|up|down|left|right|home|end|pageup|pagedown)|escape|f\d{1,2}|cmd\+(?:[flntcapos0]|z|shift\+z|plus|minus|up|down|left|right)|cmd\+shift\+(?:z|f|p))$/;
+    /^(?:(?:shift\+)?(?:tab|up|down|left|right|home|end|pageup|pagedown)|escape|f\d{1,2}|cmd\+(?:[flntcapos0]|z|shift\+z|plus|minus|up|down|left|right)|cmd\+shift\+(?:z|f|p)|ctrl\+(?:shift\+)?tab)$/;
 const searchField =
     /(?<!\p{L})(?:search|find|filter|hled\p{L}*|najit|vyhled\p{L}*|such\p{L}*|szukaj|buscar|recherch\p{L}*)(?!\p{L})/u;
 

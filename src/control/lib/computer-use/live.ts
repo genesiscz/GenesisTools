@@ -1,6 +1,6 @@
 import { AsyncQueue } from "@genesiscz/utils/agent-harness/async-queue";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
-import { abortableSleep } from "@genesiscz/utils/async";
+import { abortableSleep, untilAborted } from "@genesiscz/utils/async";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import { controlChatAccount, requireControlModels } from "../model-policy";
@@ -13,6 +13,8 @@ import {
     type Condition,
     changesSchema,
     condition,
+    type Drive,
+    type DriveHooks,
     type driveSchema,
     framesSchema,
     type LiveStep,
@@ -24,14 +26,18 @@ import {
     stepSchema,
 } from "./live-contract";
 import { LiveDecision, type LiveDecisionAdapter } from "./live-decision";
-import { driveWindow } from "./live-drive";
+import { driveWindow, frameFor } from "./live-drive";
+import { finishText } from "./live-grounding";
 import type { HandsDriver } from "./live-hands";
+import { type InstantStep, readInstant, runInstant } from "./live-instant";
 import { nativeStep } from "./live-native";
+import { pagePrompt, readPage } from "./live-page";
 import { livePlanner, type PlannerFactory } from "./live-planner";
 import { predictContinuation, type ScheduledStep } from "./live-prediction";
-import { requireOpenApp } from "./live-privacy";
+import { hidePicture, requireOpenApp } from "./live-privacy";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import { runQueue } from "./live-queue";
+import { isQuestion } from "./live-risk";
 import { undoChanges } from "./live-undo";
 import { type VisionFactory, visionAdapter } from "./live-vision";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
@@ -58,6 +64,8 @@ type DriveInput = z.input<typeof driveSchema>;
 export type StepResult = Awaited<ReturnType<typeof driveWindow>>;
 /** One model call for a list of steps. */
 export type QueueResult = Awaited<ReturnType<typeof runQueue>>;
+/** A goal that was one plain command. No model was asked. */
+export type InstantResult = NonNullable<Awaited<ReturnType<typeof runInstant>>>;
 
 const routineSchema = z.object({ version: z.literal(1), app: appSchema, steps: batch }).strict();
 type LiveRoutine = z.infer<typeof routineSchema>;
@@ -167,6 +175,8 @@ export class LiveSession {
     private disposed = false;
     private history: z.output<typeof framesSchema> = [];
     private steering?: AsyncQueue<string>;
+    /** What "again" repeats. */
+    private last?: InstantStep;
 
     get frames() {
         return structuredClone(this.history);
@@ -256,7 +266,10 @@ export class LiveSession {
             throw new Error("OCR evidence unavailable");
         }
         if (this.options.frame_rate && !drive) {
-            await this.captureFrames(budget, this.options.frame_rate);
+            const report = await this.captureFrames(budget, this.options.frame_rate);
+            if (!report.ok) {
+                throw new Error(report.error ?? "Window capture failed");
+            }
         }
         return state;
     }
@@ -267,10 +280,10 @@ export class LiveSession {
             signal: budget.signal,
             timeoutMs: budget.remaining(),
         });
-        if (!report.ok) {
-            throw new Error(report.error ?? "Window capture failed");
+        if (report.ok) {
+            this.history = framesSchema.parse(report.frames);
         }
-        this.history = framesSchema.parse(report.frames);
+        return report;
     }
 
     private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal, maxActions = 50) {
@@ -384,12 +397,28 @@ export class LiveSession {
         return this.execute(plan, () => plan, signal);
     }
 
-    drive(input: DriveInput & { model?: { kind: "apple" }; pace?: "step" }, signal?: AbortSignal): Promise<StepResult>;
-    drive(input: DriveInput, signal?: AbortSignal): Promise<StepResult | QueueResult>;
-    async drive(input: DriveInput, signal?: AbortSignal): Promise<StepResult | QueueResult> {
+    drive(
+        input: DriveInput & { model?: { kind: "apple" }; pace?: "step"; instant: false },
+        signal?: AbortSignal,
+        hooks?: DriveHooks
+    ): Promise<StepResult>;
+    drive(
+        input: DriveInput,
+        signal?: AbortSignal,
+        hooks?: DriveHooks
+    ): Promise<StepResult | QueueResult | InstantResult>;
+    async drive(
+        input: DriveInput,
+        signal?: AbortSignal,
+        hooks: DriveHooks = {}
+    ): Promise<StepResult | QueueResult | InstantResult> {
         const plan = readDrive(input);
         if (this.options.planner || this.options.jev) {
             throw new Error("Specify drive.model for vision. Session planners only select text choices.");
+        }
+        const instant = await this.instant(plan, signal, hooks);
+        if (instant) {
+            return instant;
         }
         this.checkVision(plan.until ? [plan.until] : []);
         if (plan.pace === "queue") {
@@ -398,6 +427,7 @@ export class LiveSession {
                 async (budget) => {
                     this.steering = steering;
                     return runQueue(plan, {
+                        ...hooks,
                         ...this.hands(budget),
                         observe: async (picture) =>
                             this.open(await this.look(budget, { picture, words: picture, dialogs: true })),
@@ -416,6 +446,7 @@ export class LiveSession {
                 }
             });
         }
+        await untilAborted(Promise.resolve(hooks.cleared), signal);
         if (plan.model.kind === "chat") {
             await controlChatAccount(plan.model.model);
         } else {
@@ -424,6 +455,7 @@ export class LiveSession {
         return this.exclusive(
             (budget) =>
                 driveWindow(plan, {
+                    onStep: hooks.onStep,
                     budget,
                     model: this.vision(plan.model),
                     computer: this.computer,
@@ -434,7 +466,7 @@ export class LiveSession {
                     },
                     accept: (state) => this.accept(state),
                     satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
-                    startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 30),
+                    startFrames: async () => (await this.captureFrames(budget, this.options.frame_rate ?? 30)).ok,
                     stopFrames: this.options.frame_rate
                         ? undefined
                         : async () => {
@@ -448,6 +480,62 @@ export class LiveSession {
             signal,
             plan.max_actions
         );
+    }
+
+    /** What a model would get of this window for this goal. Nothing leaves this Mac, and nothing is pressed. */
+    preview(goal: string, { picture, apps }: { picture: boolean; apps?: string[] }, signal?: AbortSignal) {
+        return this.exclusive(async (budget) => {
+            const state = await this.look(budget, { picture, words: picture, dialogs: true });
+            const open = picture ? await hidePicture(await frameFor(state, this.computer), state) : undefined;
+            const refused = await requireOpenApp(this.at.app, state.appName, state.bundleId).then(
+                () => undefined,
+                (error: unknown) => (error instanceof Error ? error.message : "This app is private.")
+            );
+            return {
+                prompt: pagePrompt({
+                    goal,
+                    page: readPage(state),
+                    done: [],
+                    question: isQuestion(goal),
+                    picture,
+                    apps,
+                }),
+                /** Places blacked out in the picture. */
+                hidden: open?.hidden ?? 0,
+                ...(open ? { picture: open.frame.bytes } : {}),
+                ...(refused ? { refused } : {}),
+            };
+        }, signal);
+    }
+
+    /** Runs a goal that is one plain command. Returns nothing when a model has to read it. */
+    private async instant(plan: Drive, signal: AbortSignal | undefined, { cleared, onStep }: DriveHooks) {
+        const proof = plan.until || plan.check || finishText(plan);
+        if (!plan.instant || proof || plan.max_actions === 0) {
+            return undefined;
+        }
+        const step = readInstant(plan.goal, { apps: [this.options.app, ...plan.apps], last: this.last });
+        if (!step) {
+            return undefined;
+        }
+        await untilAborted(Promise.resolve(cleared), signal);
+        onStep?.(plan.goal);
+        const result = await this.exclusive(
+            (budget) =>
+                runInstant(step, plan, {
+                    ...this.hands(budget),
+                    enter: (app) => this.enter(app, plan.apps, budget),
+                }),
+            signal,
+            1
+        ).finally(() => {
+            this.at = this.home;
+        });
+        if (result?.ok) {
+            this.last = step;
+        }
+
+        return result;
     }
 
     /** A model outside this Mac reads this window from here on, so its app must not be a private one. */
