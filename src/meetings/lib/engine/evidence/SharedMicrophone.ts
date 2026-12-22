@@ -7,9 +7,9 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
-import { groupAnchors } from "../identity/GroupAnchors";
+import { answeredShare, groupAnchors } from "../identity/GroupAnchors";
 import { dotOf, poolVoice, unitOf } from "../identity/GroupNaming";
-import { lendsItsName } from "../identity/MainVoice";
+import { lendsItsName, mainVoiceConfidence } from "../identity/MainVoice";
 import type { GroupVoiceRow, Hearing } from "../input/RecordingObservations";
 import { majority, samePerson, type Vote, voteOf } from "../learning/heard-voice";
 import { persistent } from "./RecordingSupport";
@@ -30,10 +30,19 @@ const microphoneLine = z.object({
 });
 
 /**
- * What the voices say of one microphone line. `owner`: the owner's voice. `other`: another person's voice. `unclear`:
- * no one clear voice, so the owner is a guess. `unknown`: nothing says yet which of the voices is the owner.
+ * What the voices say of one microphone line. `owner`: the owner's voice. `other`: another person's voice, or a line
+ * that such a voice speaks for the most part (then without `group`). `unclear`: no one clear voice, so the owner is a
+ * guess. `unknown`: nothing says yet which of the voices is the owner.
  */
-export type MicrophoneLine = Readonly<z.infer<typeof microphoneLine>>;
+export interface MicrophoneLine extends Readonly<z.infer<typeof microphoneLine>> {
+    /** Whom a person's answer about the voice of the line names, as a guess. Only on an `other` line. */
+    readonly named?: NamedVoice;
+}
+
+export interface NamedVoice {
+    readonly person: string;
+    readonly confidence: number;
+}
 
 /** A voice that a person must name, with the lines it speaks alone. */
 export interface UnnamedVoice {
@@ -131,13 +140,22 @@ export class SharedMicrophone {
                 continue;
             }
 
-            const owned = ownersVoices(voices, answers, (person) => same(person, selfName));
+            const isOwner = (person: string) => same(person, selfName);
+            const owned = ownersVoices(voices, answers, isOwner);
             const here = new Set(groups.flatMap((row) => (row.recording === recording ? [row.group] : [])));
             for (const row of heard) {
                 const clear = row.group ?? (row.main && lendsItsName(row.main) ? row.main.group : undefined);
                 const group = clear ?? row.main?.group;
                 if (group === undefined || here.has(group)) {
-                    lines.set(row.index, lineOf({ single: row.group, clear }, owned));
+                    const answer = clear ? answers.get(clear) : undefined;
+                    const named =
+                        answer && !isOwner(answer.person)
+                            ? {
+                                  person: answer.person,
+                                  confidence: mainVoiceConfidence(answer.confidence, row.group ? 1 : row.main!.share),
+                              }
+                            : undefined;
+                    lines.set(row.index, lineOf({ single: row.group, clear, named }, owned));
                 }
             }
 
@@ -173,35 +191,48 @@ export class SharedMicrophone {
     }
 }
 
-function lineOf({ single, clear }: { single?: string; clear?: string }, owned: ReadonlySet<string>): MicrophoneLine {
-    if (!owned.size) {
-        return { voice: "unknown", ...(single ? { group: single } : {}) };
-    }
-
+function lineOf(
+    { single, clear, named }: { single?: string; clear?: string; named?: NamedVoice },
+    owned: ReadonlySet<string>
+): MicrophoneLine {
+    // A line that a voice speaks for the most part has no group: an answer about that voice decides only the lines it
+    // speaks alone, and lends this one its name as a guess.
+    const group = single ? { group: single } : {};
     if (clear && owned.has(clear)) {
         return { voice: "owner", group: clear };
     }
 
-    return single ? { voice: "other", group: single } : { voice: "unclear" };
+    if (named) {
+        return { voice: "other", ...group, named };
+    }
+
+    if (!owned.size) {
+        return { voice: "unknown", ...group };
+    }
+
+    return clear ? { voice: "other", ...group } : { voice: "unclear" };
 }
 
-/** Whom the decisions of a person give each voice of the microphone. A line named by ear counts before an answer. */
+/**
+ * Whom the decisions of a person give each voice of the microphone, and how sure that makes the rest of the voice's
+ * lines. A line named by ear counts before an answer.
+ */
 function answeredVoices(input: {
     record: MeetingRecord;
     heard: readonly Hearing[];
     transcript: readonly LineEvidence[];
     same: ReturnType<typeof samePerson>;
-}): Map<string, string> {
+}): Map<string, NamedVoice> {
     const source = new Map(input.transcript.map((line) => [line.index, line]));
     const decided = input.record.items.flatMap((item) => {
         const vote = voteOf(item);
         return vote && item.kind === "speaker-range" ? [{ item, vote }] : [];
     });
     const votes = new Map<string, Vote[]>();
-    const byEar = new Map<string, string>();
+    const byEar = new Map<string, string[]>();
     for (const row of input.heard) {
         if (row.earNamed && row.main) {
-            byEar.set(row.main.group, row.earNamed);
+            byEar.set(row.main.group, [...(byEar.get(row.main.group) ?? []), row.earNamed]);
         }
 
         const line = source.get(row.index);
@@ -222,23 +253,37 @@ function answeredVoices(input: {
         }
     }
 
+    const sure = (person: string, people: readonly string[]) => ({
+        person,
+        confidence: answeredShare(people.filter((other) => input.same(other, person)).length, people.length),
+    });
     return new Map([
         ...[...votes].flatMap(([group, own]) => {
             const person = majority(own, input.same);
-            return person ? [[group, person] as const] : [];
+            return person
+                ? [
+                      [
+                          group,
+                          sure(
+                              person,
+                              own.map((vote) => vote.person)
+                          ),
+                      ] as const,
+                  ]
+                : [];
         }),
-        ...byEar,
+        ...[...byEar].map(([group, people]) => [group, sure(people.at(-1)!, people)] as const),
     ]);
 }
 
 /** The owner's voices: what a person said, else the voice nearest to the saved samples, else the last one left. */
 function ownersVoices(
     voices: readonly MicrophoneGroup[],
-    answers: ReadonlyMap<string, string>,
+    answers: ReadonlyMap<string, NamedVoice>,
     isOwner: (person: string) => boolean
 ): ReadonlySet<string> {
     const answered = voices.filter(({ group }) => answers.has(group));
-    const said = answered.filter(({ group }) => isOwner(answers.get(group)!));
+    const said = answered.filter(({ group }) => isOwner(answers.get(group)!.person));
     if (said.length) {
         return new Set(said.map(({ group }) => group));
     }

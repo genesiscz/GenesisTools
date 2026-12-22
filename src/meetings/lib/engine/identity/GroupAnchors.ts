@@ -56,7 +56,7 @@ export interface AnsweredGroups {
  * group (the rule of succession): 1 of 1 gives 0.67, 3 of 3 give 0.8, 12 of 12 give 0.93, 13 of 14 give 0.88, 7 of 12
  * give 0.57. Answers for somebody else lower it, because they show a second voice in the group.
  */
-function confidenceOf(count: number, total: number, rule: GroupAnchorRule): number {
+export function answeredShare(count: number, total: number, rule: GroupAnchorRule = groupAnchors): number {
     return Math.min(rule.ceiling, (count + 1) / (total + 2));
 }
 
@@ -100,7 +100,7 @@ export function nameGroupsByAnswers(input: {
         const [top, second] = [...counts].sort((a, b) => b[1] - a[1]);
         if (top && top[1] > (second?.[1] ?? 0)) {
             const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-            const confidence = confidenceOf(top[1], total, rule);
+            const confidence = answeredShare(top[1], total, rule);
             names.push({
                 group: group.group,
                 person: top[0],
@@ -130,8 +130,8 @@ export function nameGroupsByAnswers(input: {
         const count = answers(best.person).length;
         const compared = Math.max(0, count + rule.sureAnswers - rule.sureCompared);
         const confidence = lone
-            ? Math.min(rule.merged, confidenceOf(count, count, rule))
-            : confidenceOf(compared, compared, rule);
+            ? Math.min(rule.merged, answeredShare(count, count, rule))
+            : answeredShare(compared, compared, rule);
         names.push({
             group: group.group,
             person: best.person,

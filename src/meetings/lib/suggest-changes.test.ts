@@ -2011,7 +2011,7 @@ describe("several voices at a microphone that no seat describes", () => {
     const [owner, guest] = ["Dana Example", "Eli Example"];
     const spoken = ["mine", "theirs", undefined] as const;
 
-    /** Sixty microphone lines, in turn: the owner's voice, another person's voice, no clear voice. */
+    /** Sixty microphone lines, in turn: the owner's voice, another person's voice, no clear voice. `~theirs`: mostly that voice. */
     function scene(patch: Partial<SuggestInputs> & { voices?: readonly (string | undefined)[] } = {}) {
         const { voices = spoken, ...inputs } = patch;
         const voiceAt = (index: number) => voices[index % voices.length];
@@ -2066,8 +2066,11 @@ describe("several voices at a microphone that no seat describes", () => {
                 toSec: endSec,
                 side: "mic",
                 verified: false,
-                kind: voiceAt(index) ? "single" : "uncertain",
-                ...(voiceAt(index) ? { group: voiceAt(index) } : {}),
+                ...(voiceAt(index)?.startsWith("~")
+                    ? { kind: "multiple", main: { group: voiceAt(index)!.slice(1), share: 0.8, seconds: 3 } }
+                    : voiceAt(index)
+                      ? { kind: "single", group: voiceAt(index) }
+                      : { kind: "uncertain" }),
                 samples: 48000,
                 seconds: 80,
                 share: 0.5,
@@ -2167,6 +2170,36 @@ describe("several voices at a microphone that no seat describes", () => {
         );
         expect(entries[0]!.speaker).toBe(owner);
         expect(entries[3]!.suggestedSpeaker).toBe(owner);
+    });
+
+    test("a line that another voice mostly speaks never has the owner's name, and an answer lends it a name as a guess", async () => {
+        const { data, voiceAt } = scene({ voices: ["mine", "theirs", "~theirs", "~mine"] });
+        const mostly = (entries: Awaited<ReturnType<typeof run>>["entries"]) =>
+            entries.filter((_, index) => voiceAt(index) === "~theirs");
+        const first = await run(data);
+        expect(mostly(first.entries)).toHaveLength(15);
+        for (const line of mostly(first.entries)) {
+            expect(line.speaker).toContain("another person at the microphone");
+            expect(line.suggestedSpeaker).toBeUndefined();
+        }
+
+        expect(first.entries[3]!.suggestedSpeaker ?? first.entries[3]!.speaker).toBe(owner);
+        // The answer decides only the lines that the voice speaks alone.
+        expect(first.open[0]!.decides).toHaveLength(15);
+        const guessed = await run({ ...data, record: await answered(first.record, first.open[0]!.id, guest) });
+        expect(guessed.open).toEqual([]);
+        for (const line of mostly(guessed.entries)) {
+            // 15 of 15 answered lines (16 / 17), and the voice speaks 80 % of this one.
+            expect(line).toMatchObject({ suggestedSpeaker: guest, confidence: 0.85 });
+        }
+
+        expect((await run({ ...data, record: guessed.record })).record.items).toEqual(guessed.record.items);
+        // Taken back, the answer lends its name to no line.
+        const back = structuredClone(guessed.record);
+        back.items = back.items.filter((item) => item.status !== "confirmed");
+        for (const line of mostly((await run({ ...data, record: back })).entries)) {
+            expect(line.suggestedSpeaker).toBeUndefined();
+        }
     });
 
     test("without a saved voice of the owner no line has the owner's name before the answer", async () => {

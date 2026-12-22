@@ -605,7 +605,13 @@ export function correctTranscript(options: {
                 ];
             }
             const stranger = options.withSuggested && proposal && microphoneVoiceOf(proposal);
-            if (stranger && stranger.voice !== "unclear" && !assigned && proposal.status === "suggested") {
+            if (
+                stranger &&
+                stranger.voice !== "unclear" &&
+                !assigned &&
+                !proposal.speaker &&
+                proposal.status === "suggested"
+            ) {
                 const why =
                     stranger.voice === "other"
                         ? "another person at the microphone"

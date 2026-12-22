@@ -119,6 +119,11 @@ export function eligibleRanges(item: NewItem, context: AttributionContext, polic
         if (stranger && (now?.voice !== stranger.voice || (now.group && voiceId(now.group)) !== stranger.group)) {
             return [];
         }
+        // An answer named the voice, took the name back or changed it.
+        const named = stranger?.voice === "other" ? now?.named?.person : item.speaker;
+        if (stranger && named !== item.speaker && !(named && item.speaker && sameName(named, item.speaker))) {
+            return [];
+        }
 
         const allows = (name: string) =>
             !speakers.isRoomDevice(name) && eligible.choices.some((other) => sameName(name, other));

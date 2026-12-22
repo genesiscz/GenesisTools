@@ -569,15 +569,6 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 }
 
 /**
- * The question a suggested item needs before anyone confirms it, or nothing when it is not worth a person's time
- * (Martin, 2026-11-02: "just on those which are really important and not sure of"):
- * - a speaker range under `listenBelow` with more than 5 words that are not all fillers, and 15 words or a decision;
- * - a term under `listenBelow` whose time is known and that is seen twice, looks like an identifier, is a person's
- *   name from the summary, or sits in a line with a decision; an unknown word with nothing proposed only when shaped
- *   like an identifier, or seen twice with a capital that no sentence start explains (a name).
- * The question carries its impact and signature in `evidence`; `selectQuestions` clusters and ranks them.
- */
-/**
  * The one question about the voices of a microphone that no seat describes (`SharedMicrophone`): one voice at a time,
  * the one with the most speech first, and never twice about the same voice. Its answer names every line of the voice.
  */
@@ -637,6 +628,15 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
     return undefined;
 }
 
+/**
+ * The question a suggested item needs before anyone confirms it, or nothing when it is not worth a person's time
+ * (Martin, 2026-11-02: "just on those which are really important and not sure of"):
+ * - a speaker range under `listenBelow` with more than 5 words that are not all fillers, and 15 words or a decision;
+ * - a term under `listenBelow` whose time is known and that is seen twice, looks like an identifier, is a person's
+ *   name from the summary, or sits in a line with a decision; an unknown word with nothing proposed only when shaped
+ *   like an identifier, or seen twice with a capital that no sentence start explains (a name).
+ * The question carries its impact and signature in `evidence`; `selectQuestions` clusters and ranks them.
+ */
 export function questionFor(item: MeetingItem, context: QuestionContext): NewQuestion | undefined {
     // A range that findings from other evidence agree with (`evidence.agreeing`) is asked by their joint confidence.
     const confidence = item.kind === "speaker-range" ? fusedConfidence(item) : item.confidence;

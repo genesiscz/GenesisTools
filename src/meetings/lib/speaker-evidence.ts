@@ -153,8 +153,10 @@ export class LineSpeakers {
             return eligible;
         }
 
-        const choices = eligible.choices.filter((name) => !sameName(name, selfName));
-        return choices.length === eligible.choices.length
+        // Without seats the microphone allows the owner alone, so a person's answer about the voice brings its own name.
+        const named = this.microphone.at(line.index)?.named?.person;
+        const choices = named ? [named] : eligible.choices.filter((name) => !sameName(name, selfName));
+        return !named && choices.length === eligible.choices.length
             ? eligible
             : {
                   ...eligible,
@@ -262,7 +264,7 @@ export class LineSpeakers {
         const heard = this.microphoneLine(index);
         return row
             ? [
-                  ...(heard ? [heard.voice, heard.group] : []),
+                  ...(heard ? [heard.voice, heard.group, heard.named?.person] : []),
                   row.channel.side,
                   row.channel.strong,
                   row.reviewOnly,
@@ -1356,9 +1358,10 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                 const { choices } = speakers.eligibility.get(line.index)!;
                 const finding: EvidenceFinding = {
                     microphoneVoice: heard,
-                    ...(choices.length ? { candidates: choices } : {}),
+                    ...(heard.named
+                        ? { speaker: heard.named.person, confidence: heard.named.confidence }
+                        : { ...(choices.length ? { candidates: choices } : {}), confidence: STRANGER_CONFIDENCE }),
                     rules: [MeetingRule.Channel, MeetingRule.LocalVoice],
-                    confidence: STRANGER_CONFIDENCE,
                 };
                 outcomes.push({ kind: "finding", line, finding, nearby: [] });
                 continue;
