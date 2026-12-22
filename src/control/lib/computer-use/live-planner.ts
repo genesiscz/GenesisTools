@@ -26,6 +26,8 @@ export interface PlanReceipt {
 
 /** Writes steps for the live queue. It never touches the window and never sees a native reference. */
 export interface LivePlanner {
+    /** False when it can write no more plans, for example because its process stopped. */
+    readonly usable?: boolean;
     prepare?(turn: { signal: AbortSignal; timeoutMs: number }): Promise<void>;
     plan(request: PlanRequest): Promise<PlanReceipt>;
     close(): void;

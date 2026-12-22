@@ -24,7 +24,7 @@ interface DriveFlags {
     json?: boolean;
 }
 
-function wholeNumber(value: string) {
+export function wholeNumber(value: string) {
     const number = Number(value);
     if (!Number.isInteger(number) || number < 1) {
         throw new InvalidArgumentError("a whole number above 0");
@@ -33,7 +33,7 @@ function wholeNumber(value: string) {
     return number;
 }
 
-function modelFor({ model, warm, shareWindow }: DriveFlags): DriveModel {
+export function modelFor({ model, warm, shareWindow }: Pick<DriveFlags, "model" | "warm" | "shareWindow">): DriveModel {
     if (model === "apple") {
         return { kind: "apple" };
     }

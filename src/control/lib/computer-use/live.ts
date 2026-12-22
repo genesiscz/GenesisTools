@@ -850,6 +850,11 @@ export class LiveSession {
         }, signal);
     }
 
+    /** False when a new session is needed for the next command. */
+    get usable() {
+        return !this.lifetime.signal.aborted && this.home.bridge.open;
+    }
+
     get timings() {
         return this.bridge.timings.slice();
     }

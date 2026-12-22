@@ -1,0 +1,186 @@
+import { isInteractive } from "@genesiscz/utils/cli";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { ui } from "@genesiscz/utils/cli/ui";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
+import { openVoiceCapsule, type VoiceCapsuleHandle } from "@genesiscz/utils/macos/voice-capsule";
+import { type Command, Option } from "commander";
+import type { TalkStatus } from "../lib/computer-use/live-talk";
+import { modelFor, wholeNumber } from "./drive";
+
+interface TalkFlags {
+    app?: string;
+    language: string;
+    input: string;
+    model: string;
+    warm: boolean;
+    shareWindow?: boolean;
+    apps?: string[];
+    confirm: "ask" | "refuse";
+    compose?: boolean;
+    capsule?: "on" | "off";
+    timeout: number;
+    json?: boolean;
+}
+
+/** The words a person reads for one status. */
+function sentence(status: TalkStatus): string {
+    switch (status.kind) {
+        case "draft":
+            return `plans: ${status.goal}`;
+        case "start":
+            return status.goal;
+        case "step":
+            return `  ${status.step}`;
+        case "steer":
+            return `changes the plan: ${status.words}`;
+        case "next":
+            return `next: ${status.goal}`;
+        case "stop":
+            return `stopped: ${status.goal}`;
+        case "end": {
+            const { ok, answer, error, needs } = status.result;
+            return ok ? (answer ?? "done") : needs ? `waits for a yes: ${needs}` : (error ?? "not done");
+        }
+    }
+}
+
+function show(status: TalkStatus, capsule: VoiceCapsuleHandle | null) {
+    if (status.kind === "draft") {
+        capsule?.send({ kind: "state", state: "thinking" });
+    } else if (status.kind === "start" || status.kind === "steer") {
+        capsule?.send({ kind: "state", state: "acting" });
+    } else if (status.kind === "step") {
+        capsule?.send({ kind: "decision", status: "act", label: status.step.trim() });
+    } else if (status.kind === "end") {
+        const { ok, answer, needs } = status.result;
+        if (ok && answer) {
+            capsule?.send({ kind: "final", text: answer });
+        }
+        capsule?.send(
+            ok
+                ? { kind: "state", state: "idle" }
+                : { kind: "decision", status: "hold", label: needs ?? sentence(status) }
+        );
+    }
+}
+
+async function talk(flags: TalkFlags) {
+    const [
+        { ComputerUse },
+        { PlannerKeeper },
+        { LiveTalkHost },
+        { Talk },
+        { ensureBinaryAsync, axCommandLine },
+        { openAppleStt },
+        feed,
+    ] = await Promise.all([
+        import("../lib/computer-use/session"),
+        import("../lib/computer-use/live-planner-kept"),
+        import("../lib/talk-host"),
+        import("../lib/computer-use/live-talk"),
+        import("../lib/runner"),
+        import("@genesiscz/utils/ai/stt/providers/apple"),
+        import("@genesiscz/utils/macos/voice-capsule-feed"),
+    ]);
+    const model = modelFor({ ...flags, warm: flags.warm && flags.model.startsWith("openai-sub/") });
+    const planners = new PlannerKeeper();
+    const computer = new ComputerUse({ livePlanner: planners.lease });
+    if (model.kind !== "apple") {
+        planners.warm(model);
+    }
+    const isMic = flags.input === "mic";
+    await withInterrupt(
+        async (signal) => {
+            const wantsCapsule = flags.capsule ? flags.capsule === "on" : isMic && isInteractive();
+            const capsule = wantsCapsule ? openVoiceCapsule({ signal }) : null;
+            const host = new LiveTalkHost(computer, {
+                app: flags.app,
+                model,
+                confirm: flags.confirm,
+                compose: flags.compose,
+                apps: flags.apps,
+                timeoutMs: flags.timeout * 1000,
+                onStatus: (status) => {
+                    if (flags.json) {
+                        out.print(`${SafeJSON.stringify({ ms: Math.round(performance.now()), ...status })}\n`);
+                    } else {
+                        ui.info(sentence(status));
+                    }
+                    show(status, capsule);
+                },
+            });
+            const conversation = new Talk(host);
+            const binary = await ensureBinaryAsync({ signal, trigger: "live-speech" });
+            const speech = openAppleStt({
+                command: axCommandLine(binary, ["live-speech", "--languages", flags.language, "--rate", "16000"]),
+                signal,
+            });
+            try {
+                await speech.ready;
+                const sound = feed.pumpAudio(speech, flags.input, signal, capsule);
+                void sound.catch(() => speech.close());
+                for await (const event of speech.events()) {
+                    feed.showOnCapsule(capsule, event);
+                    if (event.kind === "partial") {
+                        conversation.partial(event.text);
+                    } else if (event.kind === "speech_end") {
+                        conversation.pause(event.text);
+                    } else if (event.kind === "final") {
+                        conversation.final(event.text);
+                    } else if (event.kind === "error") {
+                        throw new Error(event.error);
+                    }
+                }
+                await sound;
+                await conversation.idle();
+            } finally {
+                await conversation.close();
+                await speech.close();
+                await capsule?.close();
+                host.close();
+                computer.close_session();
+                planners.close();
+            }
+        },
+        { handleTermination: true }
+    );
+}
+
+export function registerTalkCommand(program: Command): void {
+    program
+        .command("talk")
+        .description(
+            "Speak to the app in front of you. Your words become text on this Mac. A plain command (scroll down, next tab, click Save, in English or Czech) runs without a model, a longer one runs like `drive`, and new words correct a run under way. Say stop to end it."
+        )
+        .option("--app <name>", "work only in this app (default: the one in front when you begin to speak)")
+        .option("--language <codes>", "what you speak, one to three", "en-US,cs-CZ")
+        .option("--input <source>", "mic, - for sound on stdin, or a file (16-bit mono, 16 kHz)", "mic")
+        .option("--model <id>", "apple (on this Mac), or provider/model, such as openai-sub/gpt-6-luna", "apple")
+        .option("--share-window", "allow a model outside this Mac to read the window you speak to")
+        .option(
+            "--no-warm",
+            "start a new conversation with the model for each plan (ChatGPT subscriptions keep one open)"
+        )
+        .option("--apps <names>", "other apps a run may go to, separated by commas", (value) =>
+            value
+                .split(",")
+                .map((app) => app.trim())
+                .filter(Boolean)
+        )
+        .addOption(
+            new Option("--confirm <how>", "before a step that cannot be undone")
+                .choices(["ask", "refuse"])
+                .default("ask")
+        )
+        .option("--compose", "allow typed text that you did not say")
+        .addOption(
+            new Option("--capsule <when>", "the small voice window (default: on with a microphone)").choices([
+                "on",
+                "off",
+            ])
+        )
+        .option("--timeout <seconds>", "end one command after this time", wholeNumber, 60)
+        .option("--json", "print each status as one JSON line")
+        .action(talk);
+}

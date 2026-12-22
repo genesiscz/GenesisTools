@@ -25,13 +25,13 @@ const key = (chord: string): InstantStep => ({ op: "key", key: chord });
 const phrases: Array<{ step: InstantStep; en: string; cs: string }> = [
     {
         step: scroll("down"),
-        en: "(?:scroll|page) down",
-        cs: "(?:sjed|jed|posun(?: se)?|roluj|scrolluj|skroluj) (?:dolu|niz|nize)",
+        en: "(?:(?:scroll|page) )?down",
+        cs: "(?:(?:sjed|jed|posun(?: se)?|roluj|scrolluj|skroluj) )?(?:dolu|niz|nize)",
     },
     {
         step: scroll("up"),
-        en: "(?:scroll|page) up",
-        cs: "(?:vyjed|jed|posun(?: se)?|roluj|scrolluj|skroluj) (?:nahoru|vys|vyse)",
+        en: "(?:(?:scroll|page) )?up",
+        cs: "(?:(?:vyjed|jed|posun(?: se)?|roluj|scrolluj|skroluj) )?(?:nahoru|vys|vyse)",
     },
     { step: scroll("left"), en: "scroll (?:to the )?left", cs: "(?:posun(?: se)?|roluj|scrolluj) (?:doleva|vlevo)" },
     {
