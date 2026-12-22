@@ -10,6 +10,7 @@ import {
     type Project,
     passedProgram,
     programFiles,
+    programKey,
     readState,
     reasonToRun,
 } from "./typecheck";
@@ -19,7 +20,7 @@ const PROJECTS: Project[] = [
     { name: "ui", tsconfig: "src/app/ui/tsconfig.json" },
 ];
 
-const key = (file: string) => resolve(file).toLowerCase();
+const key = programKey;
 const programs = new Map<string, Set<string> | null>([
     ["root", new Set(["src/utils/date.ts", "src/app/index.ts"].map(key))],
     ["ui", new Set(["src/app/ui/Page.tsx", "src/utils/date.ts"].map(key))],
@@ -36,6 +37,20 @@ describe("reasonToRun", () => {
         expect(reasons({ files: ["README.md", "src/macos/App.swift"], added: [] })).toEqual([null, null]);
     });
 
+    it("finds a changed file in a worktree under /tmp, whichever of its two paths the build info holds", () => {
+        const dir = mkdtempSync(join(tmpdir(), "typecheck-program-"));
+        const buildInfo = join(dir, "root.tsbuildinfo");
+        for (const [stored, asked] of [
+            ["/tmp/work/src/a.ts", "/private/tmp/work/src/a.ts"],
+            ["/private/tmp/work/src/a.ts", "/tmp/work/src/a.ts"],
+        ]) {
+            writeFileSync(buildInfo, SafeJSON.stringify({ fileNames: [stored] }));
+            const known = new Map([["root", programFiles(buildInfo)]]);
+            expect(reasonToRun({ project: PROJECTS[0], changes: { files: [asked], added: [] }, programs: known })).toBe(
+                "in its program"
+            );
+        }
+    });
     it("runs everything for shared config, and a project with no build info", () => {
         expect(reasons({ files: ["bun.lock"], added: [] })).toEqual(["shared config", "shared config"]);
         expect(reasons({ files: ["src/app/ui/tsconfig.json"], added: [] })).toEqual(["shared config", "shared config"]);
