@@ -123,13 +123,7 @@ private struct DisplayRowView: View {
         .onTapGesture(count: 1, coordinateSpace: .local) { point in
             focused = true
             guard let slot = slots.first(where: { $0.rect.minX <= point.x && point.x < $0.rect.maxX }) else { return }
-            if slot.shown {
-                model.seek(slot.outputFromUs)
-            } else if slot.available {
-                model.switchDisplay(fromUs: slot.range.fromUs, toUs: slot.range.toUs, displayId: display.id)
-            } else {
-                model.show("\(display.name) has no picture before \(formatClock(slot.range.toUs, tenths: true)).", error: true)
-            }
+            activate(slot)
         }
         .contextMenu { menu(for: hoveredSlot.map { (range: $0.range, shown: $0.shown) }) }
         // lint-rules-ignore: short list (one row per captured display)
@@ -145,16 +139,46 @@ private struct DisplayRowView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Show \(display.name) at the playhead") { _ = showAtPlayhead() }
         .accessibilityAction(named: "Hide \(display.name) at the playhead") { _ = hideAtPlayhead() }
+        // The actions above reach only the segment under the playhead; these reach every slot of the row.
+        .accessibilityChildren {
+            ForEach(slots, id: \.index) { slot in
+                Button("\(display.name), \(span(slot)), \(slot.shown ? "shown" : "hidden")") { activate(slot) }
+                    .accessibilityHint(tooltip(slot))
+                    .accessibilityActions {
+                        if slot.shown {
+                            Button("Hide \(display.name) here") {
+                                model.hideDisplay(fromUs: slot.range.fromUs, toUs: slot.range.toUs,
+                                                  displayId: display.id)
+                            }
+                        }
+                    }
+            }
+        }
         .accessibilityIdentifier("recorder.timeline.display.\(display.id)")
         .frameProbe("recorder.timeline.display.\(display.id)")
     }
 
+    /// What a click on `slot` does: a shown slot moves the playhead to it, an empty one shows the display there.
+    private func activate(_ slot: Slot) {
+        if slot.shown {
+            model.seek(slot.outputFromUs)
+        } else if slot.available {
+            model.switchDisplay(fromUs: slot.range.fromUs, toUs: slot.range.toUs, displayId: display.id)
+        } else {
+            model.show("\(display.name) has no picture before \(formatClock(slot.range.toUs, tenths: true)).", error: true)
+        }
+    }
+
+    private func span(_ slot: Slot) -> String {
+        "\(formatClock(slot.range.fromUs, tenths: true)) to \(formatClock(slot.range.toUs, tenths: true))"
+    }
+
     private func tooltip(_ slot: Slot?) -> String {
         guard let slot else { return "\(display.name): click a faint slot to show this display there; right-click for more" }
-        let span = "\(formatClock(slot.range.fromUs, tenths: true)) to \(formatClock(slot.range.toUs, tenths: true))"
-        if slot.shown { return "\(display.name) shows from \(span). Right-click to hide it here." }
-        if slot.available { return "Click to show \(display.name) from \(span) (Return at the playhead)." }
-        return "\(display.name) has no picture from \(span)."
+        let times = span(slot)
+        if slot.shown { return "\(display.name) shows from \(times). Right-click to hide it here." }
+        if slot.available { return "Click to show \(display.name) from \(times) (Return at the playhead)." }
+        return "\(display.name) has no picture from \(times)."
     }
 
     private var accessibilityValue: String {
