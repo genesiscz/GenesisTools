@@ -192,7 +192,8 @@ extension LiveNotifications {
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText"))
-            if depth < 50, let children = values["AXChildren"] as? [AXUIElement] {
+            let list = LongList(element, role: role, source: LiveHierarchySource())
+            if depth < 50, let children = list?.children ?? values["AXChildren"] as? [AXUIElement] {
                 stack.append(contentsOf: children.reversed().map { ($0, depth + 1) })
             }
         }

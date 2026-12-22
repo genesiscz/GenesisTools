@@ -186,6 +186,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0105 | [Give each process that takes pictures at the same time a program path of its own](0105-program-path-for-each-capture.md) | Accepted | 2026-12-22 |
 | 0106 | [Do a goal again from the steps that did it, and ask the model only when they do not fit](0106-plans-from-memory.md) | Accepted | 2026-12-22 |
 | 0107 | [A spoken command may go to the apps that it names](0107-apps-named-by-the-user.md) | Accepted | 2026-12-22 |
+| 0109 | [Read a long list by its visible rows only](0109-long-lists-by-visible-rows.md) | Accepted | 2026-12-22 |
 
 ## Music
 
