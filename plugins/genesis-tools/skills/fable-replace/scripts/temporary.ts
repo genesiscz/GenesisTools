@@ -822,7 +822,15 @@ export const runTemporarily = async ({
         };
     }
 
-    const done = await runSwapped({ recordPath, cwd, changes, command: run, timeoutMs: timeLeft(deadline, timeoutMs) });
+    const done = await runSwapped({
+        recordPath,
+        cwd,
+        changes,
+        // A file of the batch that ends up unchanged is still one the command may read.
+        claimed: touched.map((file) => path.resolve(cwd, file)),
+        command: run,
+        timeoutMs: timeLeft(deadline, timeoutMs),
+    });
     const { exitCode, lines, unknown } = done.run;
     const asExpected = unknown === undefined && (exitCode === 0) === (expect === "pass");
     return {
