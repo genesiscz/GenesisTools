@@ -420,6 +420,57 @@ describe("monitor report", () => {
         expect(run({}).recentFiles).toBe(3);
     });
 
+    test("sweeps that each run out of time go on where the last one stopped, and together reach every folder", () => {
+        const storage = new Storage("ai-spend");
+        const cache = () =>
+            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
+                .agents.claude;
+        const run = (sweepBudgetMs?: number): MonitorReport =>
+            buildMonitorReport({
+                home,
+                pricing: DEFAULT_PRICING,
+                storage,
+                drivers: [claudeDriver],
+                sweepTtlMs: 0,
+                sweepBudgetMs,
+            });
+        run();
+        const known = cache().sweepAt;
+
+        // In a known project, but in folders no transcript was in: only a sweep finds these.
+        for (const folder of ["a", "m", "z"]) {
+            mkdirSync(join(home, ".claude", "projects", "p1", folder, "deep"), { recursive: true });
+            const text = line(`msg-new-${folder}`, new Date().toISOString(), { output_tokens: 250_000 });
+            writeFileSync(join(home, ".claude", "projects", "p1", folder, "deep", "new.jsonl"), text);
+        }
+
+        const seen: number[] = [];
+
+        // Each run reads one folder: the two roots, the two projects, the subagents and the six new ones.
+        for (let part = 0; part < 14 && cache().sweepAt === known; part++) {
+            seen.push(run(0).recentFiles);
+        }
+
+        expect(cache().sweepAt).toBeGreaterThan(known);
+        expect(cache().unfinished).toBeUndefined();
+        expect(seen).toEqual([...seen].sort((a, b) => a - b));
+        expect(seen.at(-1)).toBe(6);
+        expect(run().today.cost).toBeCloseTo(3.48 + 3, 5);
+    });
+
+    test("a pass between sweeps stops at the budget too, and a project it did not finish stays new", () => {
+        const storage = new Storage("ai-spend");
+        const run = (extra: Partial<BuildMonitorOptions>): MonitorReport =>
+            buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, drivers: [claudeDriver], ...extra });
+        run({ sweepTtlMs: 0 });
+        const project = join(home, ".claude", "projects", "p-new");
+        mkdirSync(project);
+        writeFileSync(join(project, "n.jsonl"), line("msg-n", new Date().toISOString(), { output_tokens: 250_000 }));
+
+        expect(run({ sweepBudgetMs: 0 }).recentFiles).toBe(3);
+        expect(run({}).recentFiles).toBe(4);
+    });
+
     test("a run that changed nothing does not rewrite the cache, and a run that parsed does", () => {
         const storage = new Storage("ai-spend");
         const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
@@ -985,6 +1036,15 @@ describe("monitor account rows", () => {
         // Negative control: the two bound homes still report from the cache.
         expect(byId.get(WORK)?.today.cost).toBeCloseTo(1, 6);
         expect(byId.get(SHOP)?.today.cost).toBeCloseTo(2, 6);
+    });
+
+    test("a home that leaves the root set is dropped also when the sweep runs out of time", () => {
+        const storage = new Storage("ai-spend");
+        run({ accounts, discoveredHomes: { codex: [{ home: homes.loose }] }, storage });
+
+        const cut = run({ accounts, storage, sweepBudgetMs: 0 });
+        expect(cut.agents.codex.today.cost).toBeCloseTo(3, 6);
+        expect((cut.accounts ?? []).some((row) => row.accountId === UNBOUND_ACCOUNT_ID)).toBe(false);
     });
 
     test("--account restricts the totals as well as the breakdown", () => {

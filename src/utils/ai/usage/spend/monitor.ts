@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-features";
 import { byHarness } from "@genesiscz/utils/ai/providers/alias-list";
@@ -140,13 +140,17 @@ export function findRecentTranscripts(
     driver: MonitorDriver,
     /** Path test run BEFORE stat(), so a rejected transcript costs no syscall. */
     accept?: (file: string) => boolean,
-    /** Asked before each folder: true stops the walk with what it has. */
-    expired?: () => boolean
+    limit?: WalkLimit
 ): string[] {
     const found = new Set<string>();
 
-    const walk = (dir: string, depth: number): void => {
-        if (expired?.()) {
+    /** `toward`: the folders left on the way to the resume point. They and the point itself are always read. */
+    const walk = (root: string, dir: string, depth: number, toward?: readonly string[]): void => {
+        if (limit?.stoppedAt || (toward === undefined && limit?.expired())) {
+            if (limit) {
+                limit.stoppedAt ??= { root, dir };
+            }
+
             return;
         }
 
@@ -159,12 +163,19 @@ export function findRecentTranscripts(
             return;
         }
 
+        if (limit) {
+            // A resume point means something only when every walk visits the folders in one order.
+            entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        }
+
+        const next = toward?.[0];
+
         for (const entry of entries) {
             const full = join(dir, entry.name);
 
             if (entry.isDirectory()) {
-                if (depth < driver.maxDepth) {
-                    walk(full, depth + 1);
+                if (depth < driver.maxDepth && (next === undefined || entry.name >= next)) {
+                    walk(root, full, depth + 1, entry.name === next ? toward?.slice(1) : undefined);
                 }
 
                 continue;
@@ -188,13 +199,39 @@ export function findRecentTranscripts(
         }
     };
 
-    for (const root of roots) {
-        if (existsSync(root)) {
-            walk(root, 0);
+    const resume = limit?.resume;
+    const resumeRoot = resume ? roots.indexOf(resume.root) : -1;
+
+    for (const [index, root] of roots.entries()) {
+        if (index < resumeRoot || !existsSync(root)) {
+            continue;
         }
+
+        const toward =
+            resume && index === resumeRoot ? relative(root, resume.dir).split(sep).filter(Boolean) : undefined;
+        walk(root, root, 0, toward);
     }
 
     return [...found];
+}
+
+/** The first folder a stopped walk did not read, and the root it was walking. */
+interface WalkPoint {
+    root: string;
+    dir: string;
+}
+
+/** Bounds a walk in time. A walk that starts at `resume` reads at least that folder, so repeated short walks end. */
+interface WalkLimit {
+    /** Asked before each folder: true stops the walk with what it has. */
+    expired: () => boolean;
+    resume?: WalkPoint;
+    /** Set by the walk when it stopped early. */
+    stoppedAt?: WalkPoint;
+}
+
+function walkLimit(deadline: number, resume?: WalkPoint): WalkLimit {
+    return { expired: () => performance.now() >= deadline, resume };
 }
 
 interface DaySums {
@@ -238,6 +275,8 @@ interface AgentCache {
     rootsKey?: string;
     /** First-level children (project dirs) of the roots at the last sweep. */
     rootChildren: string[];
+    /** Where a sweep that ran out of time goes on, and the roots it walks in their order. Absent when the last one ended. */
+    unfinished?: WalkPoint & { roots: string };
     files: Record<string, FileCacheEntry>;
 }
 
@@ -354,11 +393,11 @@ function loadCache(storage: Storage): MonitorCache {
                     }
 
                     // A dropped row's transcript may sit in a directory the fast pass already
-                    // knows, so only a full sweep is sure to parse it again.
+                    // knows, so only a full sweep from the first folder is sure to parse it again.
                     cache.agents[id] = {
                         ...agent,
                         files: Object.fromEntries(files),
-                        ...(dropped > 0 ? { sweepAt: 0 } : {}),
+                        ...(dropped > 0 ? { sweepAt: 0, unfinished: undefined } : {}),
                     };
                 }
             }
@@ -395,7 +434,15 @@ function listRootChildren(roots: string[]): string[] {
 }
 
 /** Between sweeps: known files + new siblings in hot dirs + fully-walked new project dirs. */
-function fastCandidates(driver: MonitorDriver, roots: string[], cache: AgentCache, minMtimeMs: number): string[] {
+function fastCandidates(options: {
+    driver: MonitorDriver;
+    roots: string[];
+    cache: AgentCache;
+    minMtimeMs: number;
+    /** When the walks of new project dirs stop (`performance.now()`). */
+    deadline: number;
+}): string[] {
+    const { driver, roots, cache, minMtimeMs, deadline } = options;
     const out = new Set(Object.keys(cache.files));
     const hotDirs = new Set<string>();
 
@@ -415,11 +462,16 @@ function fastCandidates(driver: MonitorDriver, roots: string[], cache: AgentCach
             continue;
         }
 
-        for (const file of findRecentTranscripts([child], minMtimeMs, driver)) {
+        const limit = walkLimit(deadline);
+
+        for (const file of findRecentTranscripts([child], minMtimeMs, driver, undefined, limit)) {
             out.add(file);
         }
 
-        cache.rootChildren.push(child);
+        // A child whose walk was cut stays unknown, so the next pass walks it again.
+        if (!limit.stoppedAt) {
+            cache.rootChildren.push(child);
+        }
     }
 
     for (const dir of hotDirs) {
@@ -680,28 +732,38 @@ function scanAgent(options: ScanOptions): ScanResult {
     const rootsChanged = cache.rootsKey !== rootsKey;
     const sweepDue = rootsChanged || now.getTime() - cache.sweepAt >= options.sweepTtlMs;
     let files: string[];
-    // False when the walk stopped at its time budget: its list is then not the whole window.
+    // False when the walk stopped at its time budget: the roots are then not walked to the end.
     let complete = true;
-
-    if (sweepDue) {
-        const deadline = performance.now() + options.sweepBudgetMs;
-        files = findRecentTranscripts(roots, minMtimeMs, driver, undefined, () => {
-            const late = performance.now() >= deadline;
-            complete &&= !late;
-            return late;
-        });
-
-        // What the last complete sweep knew still counts, so a slow disk never shrinks a total.
-        if (!complete && Object.keys(cache.files).length > 0) {
-            files = [...new Set([...files, ...fastCandidates(driver, roots, cache, minMtimeMs)])];
-        }
-    } else {
-        files = fastCandidates(driver, roots, cache, minMtimeMs);
-    }
-
     let parsedFiles = 0;
     // A sweep moves sweepAt and may drop rows; anything else marks the cache below.
     let dirty = sweepDue;
+
+    // The report sums every cached row, so a root that left the scope must not wait for a sweep that ends in time.
+    if (rootsChanged) {
+        for (const file of Object.keys(cache.files)) {
+            if (!roots.some((root) => file.startsWith(join(root, sep)))) {
+                delete cache.files[file];
+            }
+        }
+    }
+
+    const deadline = performance.now() + options.sweepBudgetMs;
+
+    if (sweepDue) {
+        const walked = roots.join("\n");
+        const resume = cache.unfinished?.roots === walked ? cache.unfinished : undefined;
+        const limit = walkLimit(deadline, resume);
+        files = findRecentTranscripts(roots, minMtimeMs, driver, undefined, limit);
+        complete = limit.stoppedAt === undefined;
+        cache.unfinished = limit.stoppedAt && { ...limit.stoppedAt, roots: walked };
+
+        // The known files still count when this walk did not visit every folder, so a slow disk never shrinks a total.
+        if (!complete || resume) {
+            files = [...new Set([...files, ...fastCandidates({ driver, roots, cache, minMtimeMs, deadline })])];
+        }
+    } else {
+        files = fastCandidates({ driver, roots, cache, minMtimeMs, deadline });
+    }
 
     for (const file of files) {
         let stat: import("node:fs").Stats;
@@ -776,8 +838,9 @@ function scanAgent(options: ScanOptions): ScanResult {
         // Drop cache rows for files that fell out of the window (or were deleted).
         const live = new Set(files);
 
-        for (const key of Object.keys(cache.files)) {
-            if (!live.has(key)) {
+        for (const [key, entry] of Object.entries(cache.files)) {
+            // A sweep in several parts lists every known file, so the age decides there.
+            if (!live.has(key) || entry.mtimeMs < minMtimeMs) {
                 delete cache.files[key];
             }
         }
