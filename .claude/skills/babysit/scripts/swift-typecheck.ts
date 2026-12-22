@@ -13,7 +13,7 @@
  * in the main checkout, `<main>/<same relative path>/.build`). Measured 2026-10-14: GenesisKit 113 s plus its tests
  * 23 s; ax-tool and SnapshotSupport in under a minute.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { flag, loadRun } from "./run";
@@ -225,7 +225,8 @@ export function typecheckPackage(): number {
     const out = resolve(
         flag("--out") ?? join(loadRun().dir, "swift-typecheck", relative("/", pkg).replaceAll("/", "_"))
     );
-    const build = join(loadRun().main, relative(gitRoot(pkg), pkg), ".build");
+    // git names its root by the real path, so a package under a symlink (/tmp) has to be resolved the same way.
+    const build = join(loadRun().main, relative(gitRoot(pkg), realpathSync(pkg)), ".build");
     const deps =
         flag("--deps") ?? MODULE_DIRS.map((dir) => join(build, dir)).find((dir) => existsSync(dir)) ?? undefined;
 
