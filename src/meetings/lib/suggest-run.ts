@@ -4,6 +4,7 @@ import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-ca
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
+import { readCorrections } from "@genesiscz/utils/meetings/corrections";
 import { collectEcho, readEchoCache } from "@genesiscz/utils/meetings/echo";
 import type { RoomDeviceOffer } from "@genesiscz/utils/meetings/people";
 import { peopleDirectory } from "@genesiscz/utils/meetings/people-directory";
@@ -26,6 +27,7 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { contextEntryText } from "./context-file";
+import { taughtSpellings } from "./dictionary-suggest";
 import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
@@ -550,6 +552,19 @@ async function readSuggestInputs(
             ? await prof.measureAsync("terms.dictionary", () => opened.dictionary())
             : mergeDictionaries([]),
         sourceWords: terms ? await prof.measureAsync("terms.source-words", () => opened.sourceWords()) : [],
+        ...(terms && config.global.suggest.fixedBefore
+            ? {
+                  taught: prof.measure("terms.ledger", () =>
+                      taughtSpellings({
+                          corrections: readCorrections(),
+                          project: collected.project,
+                          meeting: record.id,
+                          transcript: meeting.transcript,
+                          records: () => store.list(),
+                      })
+                  ),
+              }
+            : {}),
         presence,
         evidence,
         energyMicShare: share,

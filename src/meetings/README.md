@@ -855,7 +855,12 @@ A word question finds its heard words as whole words (`TranscriptLines` in `src/
 "Ada" never matches inside "zadání"; its clip is cut around the spot the words are said, and two questions on the
 same words over the same range take the first and the second occurrence, each with its own time and line.
 
-A confirmed term or join is also written to `~/.genesis-tools/meetings/corrections.jsonl`.
+A confirmed term or join is also written to `~/.genesis-tools/meetings/corrections.jsonl`. `items suggest` reads it:
+a spelling fixed "everywhere" in another meeting of the same project becomes a term item again (rule `fixed-before`).
+It is applied where a sure term is (confidence 0.95) only when a person gave it or two items confirmed it, the ledger
+holds no other spelling for the same words, and the word check does not know the old one. Else it is a proposal at
+0.65 that nothing applies by itself. A dictionary `keep` entry, and a person's rejection in the project, stop it.
+`global.suggest.fixedBefore false` turns it off.
 
 ### Speaker candidate scores
 

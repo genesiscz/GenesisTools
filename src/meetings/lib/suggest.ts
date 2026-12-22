@@ -22,6 +22,7 @@ import type { SummaryPoint } from "@genesiscz/utils/transcribe/summary";
 import { arrivalItems } from "./arrival";
 
 import { identifiedDepartures, matchedCallVoices } from "./departure";
+import type { TaughtSpelling } from "./dictionary-suggest";
 import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
@@ -326,6 +327,8 @@ export interface SuggestInputs {
     rules: SuggestRule[];
     dictionary: ResolvedDictionary;
     sourceWords: DictionaryCandidate[];
+    /** The fixes the project's ledger teaches that this transcript says (`taughtSpellings`). */
+    taught?: TaughtSpelling[];
     presence?: Presence[];
     evidence?: MeetingEvidence | null;
     /** Measurements shared with the sampled questions of the same run, on the source labels. */

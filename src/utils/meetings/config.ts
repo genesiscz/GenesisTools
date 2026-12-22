@@ -952,6 +952,8 @@ const storedConfigSchema = z
                         questionCap: z.number().int().min(1).max(500).default(12),
                         /** `skip`: no meaning after words a plain code name only restates ("entity data" `EntityData`). */
                         restatedIdentifiers: z.enum(["skip", "mark"]).default("skip"),
+                        /** Propose the spellings fixed "everywhere" in earlier meetings of the project again. */
+                        fixedBefore: z.boolean().default(true),
                         terms: z
                             .object({
                                 /** With suggestions included, apply a proposed term at this confidence. */

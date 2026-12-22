@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import { MutedCallLines } from "./call-mutes";
+import { taughtSpellings } from "./dictionary-suggest";
 import { labeledItems } from "./engine/evidence/label-proposals";
 import { LegacyAgreement } from "./engine/evidence/SpeakerAgreement";
 import { addQualityQuestions } from "./listen-quality";
@@ -14,6 +18,7 @@ import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
 import { compareObservations, exercise, expectedChange, legacyDriver } from "./testing/behavior-driver";
 import { ordinary } from "./testing/scenarios";
+import { correctTranscript } from "./transcript-corrections";
 import { VOICE_TURNS_RETIREMENT } from "./voice-turn-retirement";
 
 test("a retired speaker range retires its question when no line choices can be rebuilt", () => {
@@ -2352,4 +2357,118 @@ describe("several voices at a microphone that no seat describes", () => {
             expect(share > 0).toBe(most > 0);
         }
     });
+});
+
+test("a spelling fixed everywhere in one meeting is proposed in the next meeting of the project", () => {
+    const at = "2026-11-02T09:00:00.000Z";
+    const rows = (...meetings: string[]): Correction[] =>
+        meetings.map((meeting) => ({
+            at,
+            meeting,
+            project: "demo",
+            kind: "term",
+            heard: "Zushtent",
+            fixed: "Zustand",
+            item: "i1",
+            scope: "everywhere",
+        }));
+    const record = (id: string, items: unknown[] = []) =>
+        meetingRecordSchema.parse({
+            id,
+            title: "Practice",
+            start: at,
+            createdAt: at,
+            createdBy: "new",
+            project: "demo",
+            items,
+        });
+    const decided = (status: "confirmed" | "rejected", kind: "window" | "agent") => ({
+        id: "i1",
+        kind: "term",
+        status,
+        heard: "Zushtent",
+        proposed: "Zustand",
+        suggestedAt: at,
+        decision: {
+            token: "t",
+            previous: { status: "suggested" },
+            actor: kind === "agent" ? { kind, harness: "codex", session: null } : { kind },
+        },
+    });
+    const transcript = [
+        { speaker: "Ada Example", startSec: 0, text: "Dáme to do Zushtent store." },
+        { speaker: "Ada Example", startSec: 9, text: "Zushtent to zvládne." },
+    ];
+    const meeting: SourceMeeting = {
+        sourceMeetingId: "later",
+        title: "Practice",
+        start: at,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript,
+    };
+    const config = meetingsConfigSchema.parse({});
+    const words = (known: string[]): WordCheck => ({
+        provider: "fixture",
+        language: "cs",
+        verdict: (word) => ({
+            class: word !== "Zushtent" || known.includes(word) ? "dictionary" : "unknown",
+            count: 0,
+        }),
+        dispose() {},
+    });
+    const next = (input: { corrections: Correction[]; others: MeetingRecord[]; keep?: boolean; known?: string[] }) => {
+        const later = record("later");
+        const changes = planSuggestions({
+            record: later,
+            meeting,
+            rules: ["terms"],
+            dictionary: {
+                abbrExpansion: "every",
+                entries: input.keep ? [{ type: "keep", value: "Zushtent" }] : [],
+            },
+            sourceWords: [],
+            wordCheck: words(input.known ?? []),
+            taught: taughtSpellings({
+                corrections: input.corrections,
+                project: "demo",
+                meeting: "later",
+                transcript,
+                records: () => input.others,
+            }),
+            now: at,
+        });
+        const proposed = changes.fresh.filter((item) => item.rules.includes("fixed-before"));
+        const shown = correctTranscript({
+            record: { ...later, items: proposed },
+            transcript,
+            config,
+            format: "json",
+            withSuggested: true,
+        }).entries[1]?.text;
+        return { proposed, shown };
+    };
+
+    const byPerson = next({ corrections: rows("a"), others: [record("a", [decided("confirmed", "window")])] });
+    expect(byPerson.proposed).toMatchObject([
+        { heard: "Zushtent", proposed: "Zustand", status: "suggested", confidence: 0.95, rules: ["fixed-before"] },
+    ]);
+    expect(byPerson.shown).toBe("Zustand to zvládne.");
+    const agentOnce = next({ corrections: rows("a"), others: [record("a", [decided("confirmed", "agent")])] });
+    expect(agentOnce.proposed).toMatchObject([{ confidence: 0.65, evidence: { reviewOnly: true } }]);
+    // Proposed, not applied: the line keeps the old word and shows the fix beside it.
+    expect(agentOnce.shown).toBe('[nejasné: "Zushtent"; 1) Zustand 65 %] to zvládne.');
+    expect(next({ corrections: rows("a", "b"), others: [] }).shown).toBe("Zustand to zvládne.");
+    const realWord = next({ corrections: rows("a", "b"), others: [], known: ["Zushtent"] });
+    expect(realWord.proposed).toMatchObject([{ evidence: { reviewOnly: true } }]);
+    expect(realWord.shown).toContain('"Zushtent"');
+    expect(next({ corrections: rows("a", "b"), others: [], keep: true }).proposed).toEqual([]);
+    const rejected = record("c", [decided("rejected", "window")]);
+    expect(next({ corrections: rows("a", "b"), others: [rejected] }).proposed).toEqual([]);
+    const undone = [...rows("a"), { ...rows("a")[0]!, retracted: true as const }];
+    expect(next({ corrections: undone, others: [] }).proposed).toEqual([]);
+    expect(
+        taughtSpellings({ corrections: rows("a"), project: undefined, meeting: "later", transcript, records: () => [] })
+    ).toEqual([]);
 });

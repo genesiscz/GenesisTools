@@ -159,6 +159,8 @@ search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools me
    later file changes, deletion and duplication retain it. Check `evidence <meeting> --raw` for the expected
    `terms.documents.readAloud` and `terms.documents.identifiers`. Without either flag, the ordinary file-reference
    fallback still applies. Check the project dictionary with `tools meetings dictionary show --project <p>`.
+  A term item with the rule `fixed-before` is a spelling fixed "everywhere" in an earlier meeting of the project.
+  With `evidence.reviewOnly` it is a proposal: read its sentences, then confirm or reject it.
    Ask the user about missing roles, aliases and uncertain join or leave times. Keep unknown roles open.
 
    **Seats and voices. Strongly recommended before pass 2.**
