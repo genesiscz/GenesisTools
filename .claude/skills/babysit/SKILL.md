@@ -90,11 +90,13 @@ numbers, `post` and the stop point with AskUserQuestion, and wait. A session the
 5. **Round policy** (the rule is `scripts/policy.ts`; `fill-brief.ts` derives it from the round, the changed-file
    count and `--dedicated-review`, and briefs and judging use that text). Count the fix rounds of the PR; a
    follow-up PR starts again at round 1.
+   - **Critical, Major and High are one level** under three names, here and in what the user says: a rule or a limit
+     about one of them is about all three. The scripts read it from `src/utils/review-text/declared-class.ts`.
    - 🛑 **The user's number of rounds is absolute** and beats the numbers below ("1 review round, max one more if
      security, critical or high"). After the last one, brief no worker: list the new findings, leave them open and ask
      before another round.
-   - Without a number from the user: one review round per PR, and one more only while a security, Critical or High
-     finding is open.
+   - Without a number from the user: one review round per PR, and one more only while a security, Critical, Major
+     or High finding is open.
    - Rounds 1 and 2 fix every valid finding. No deferral; a file a valid fix needs is in scope. A rejection needs a
      cited file:line.
    - Round 3 and later fix every valid Critical, High and Major. A Medium or Low is fixed only when it is cheap (about
@@ -103,8 +105,8 @@ numbers, `post` and the stop point with AskUserQuestion, and wait. A session the
    - **A valid security finding is always fixed**, at any severity, in any round; no cap (`stopAfter`, a round limit,
      a budget) applies to it.
    - **A review the user asked for** is fixed in full.
-   - **Merge bar:** when the last round's Critical and High findings are fixed and judged, merge without waiting for
-     the review of that last fix (green CI, replies posted). No reviewer is named: `scripts/review-state.ts` knows who
+   - **Merge bar:** when the last round's Critical, Major and High findings are fixed and judged, merge without
+     waiting for the review of that last fix (green CI, replies posted). No reviewer is named: `scripts/review-state.ts` knows who
      reviews here. When a reviewer refuses (a rate or size limit) or is silent, the scripts print it, nothing waits,
      and your report says it.
 6. **Scope:** `git fetch origin <branch>`, then `bun .claude/skills/babysit/scripts/pr-scope.ts <N> --compare HEAD`: the PR's files, the test file of

@@ -249,7 +249,7 @@ Flags: `--repo <owner/repo>`, `-u, --unresolved-only`, `-g, --group-by-file`, `-
 `.claude/github/reviews/`; the code writes the paths above.
 
 Severity is HIGH, MED or LOW. It comes from the label a review bot declares in its first line (Critical, High and
-Major are high; Medium and Minor are medium; Low, Trivial and Info are low), or from a word heuristic when the
+Major are one level, high; Medium and Minor are medium; Low, Trivial and Info are low), or from a word heuristic when the
 comment declares none.
 
 #### LLM mode: sessions with short refs

@@ -10,11 +10,11 @@ running review rounds while the question is open: a missing answer never blocks 
 
 A PR lands when all hold: the list in "Before you call a PR ready" below passes; the rounds followed the round policy
 (SKILL.md step 3.5), which sets no minimum count; every finding required by the derived policy is fixed and judged (every valid security finding and all
-dedicated-review findings included), so no critical or high finding is open; every reviewer that is expected reviewed
+dedicated-review findings included), so no critical, major or high finding is open; every reviewer that is expected reviewed
 the PR once (the merge bar, step 3.5); a reply on every thread that needs one (SKILL.md step 7, replies); CI green on the landing tree; its base is master or a parent the run merges first (a PR stacked on another session's branch
 waits for that branch). Merge without waiting for the review of the last judged fix. Policy-deferred Medium/Low
 threads may remain OPEN. In an unattended land-it job a red CI, an open
-Critical or High, a conflict or a failing test is the next task (within the round limit of step 3.5: after the last
+Critical, Major or High, a conflict or a failing test is the next task (within the round limit of step 3.5: after the last
 round, list the open findings and ask before another round; a valid security finding is still fixed), never a reason to park the PR with a note (the user,
 2026-10-05: "you just resolve the issues and iterate until ur able to drive it to master"); keep the guardrails
 (`tools github merge` only, no bypassed check, no paid CodeRabbit usage). Then the recipe below, which
@@ -132,7 +132,7 @@ bun .claude/skills/babysit/scripts/merge-train.ts          # every open PR: base
 - **The gate is facts, not size.** A PR is READY when CI is green on its head, nothing blocks a merge (the list
   `land.ts --merge` refuses on) and no expected reviewer still owes it a first review. Once a finding in a review body
   is fixed and answered, pass `--ack <id>` (the id the table prints). Size only decides the order. A valid Security thread is fixed before the
-  merge in any round; a High gets one more round only while the round limit allows it (SKILL.md step 3.5), else list
+  merge in any round; a Critical, Major or High gets one more round only while the round limit allows it (SKILL.md step 3.5), else list
   it and ask before another round. Everything else that is open goes into ONE tracking handoff
   (`handoff_post`, one task per PR with its thread count and severities), worked later as a batch.
 - **The order.** Ready PRs that merge clean first, smallest first; then the ready ones that conflict; then stacks

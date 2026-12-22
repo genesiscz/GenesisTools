@@ -4,6 +4,7 @@
  */
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isObject } from "@genesiscz/utils/object";
+import { HIGH_SEVERITY_LABELS } from "@genesiscz/utils/review-text/declared-class";
 import { reviewerOf, withoutBilledMentions } from "./reviewers";
 
 export const VERDICTS = [
@@ -22,7 +23,9 @@ export const SEVERITIES = ["critical", "major", "high", "security", "medium", "m
 export type ReplySeverity = (typeof SEVERITIES)[number];
 
 /** Severities whose thread always gets a reply on the thread, from any reviewer. */
-export const REPLY_SEVERITIES: readonly ReplySeverity[] = ["critical", "major", "high", "security"];
+export const REPLY_SEVERITIES: readonly ReplySeverity[] = SEVERITIES.filter(
+    (label) => label === "security" || HIGH_SEVERITY_LABELS.includes(label)
+);
 
 /** Verdicts that leave the work undone: the thread stays open for the maintainer. */
 export const DEFERRALS: readonly Verdict[] = ["belongs-elsewhere", "deferred"];
