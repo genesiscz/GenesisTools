@@ -20,6 +20,8 @@ const fake = join(moduleDir(import.meta), "__fixtures__", "fake-ax-tool.ts");
 // Every test starts a bun process for the fake tool and reads its files with ffprobe; under a loaded suite run the crash
 // test outlived bun's default 5 s once while it passed alone. A passing test ends as soon as its work does.
 setDefaultTimeout(30_000);
+// Without ffprobe a salvaged file has only a guessed length, and the salvage tests measure the real one.
+const noFfprobe = Bun.which("ffprobe") === null;
 // Offline Apple AAC silence, with a finalized edit list declaring the encoder's 2,112 priming frames.
 const aacFixtures = [
     {
@@ -152,40 +154,46 @@ describe("continuous sound over the fake tool", () => {
         }
     });
 
-    test("AAC salvage subtracts untrimmed encoder frames at the file's rate, and never subtracts them twice", async () => {
-        for (const fixture of aacFixtures) {
-            const dir = folder();
-            const file = join(dir, "audio-000001-system.m4a");
-            const at = "2026-11-03T12:00:00.700Z";
-            const finalized = Buffer.from(fixture.base64, "base64");
-            writeFileSync(file, finalized);
-            writeFileSync(
-                `${file}.json`,
-                SafeJSON.stringify({
-                    event: "segment-started",
-                    file: "audio-000001-system.m4a",
-                    source: "system",
-                    zeroAt: at,
-                    primingFrames: 2112,
-                })
-            );
-            const complete = await salvagedAudioTiming(file);
-            expect(complete).toMatchObject({ at, zeroAt: at });
-            // A kill leaves AAC packets without the final edit list. Preserve the packets, remove only that list.
-            const cut = Buffer.from(finalized);
-            const edit = cut.indexOf("elst");
-            expect(edit).toBeGreaterThan(0);
-            cut.write("free", edit);
-            writeFileSync(file, cut);
-            const recovered = await salvagedAudioTiming(file);
-            expect(Date.parse(at) - Date.parse(recovered.zeroAt ?? "")).toBeCloseTo((2112 * 1000) / fixture.rate, 0);
-            expect(complete.primingFrames).toBe(0);
-            expect(recovered.at).toBe(at);
-            expect(recovered.primingFrames).toBe(2112);
-            expect(recovered.primingGuess).toBeUndefined();
-            expect(recovered.durationMs).toBeGreaterThan(100);
+    test.skipIf(noFfprobe)(
+        "AAC salvage subtracts untrimmed encoder frames at the file's rate, and never subtracts them twice",
+        async () => {
+            for (const fixture of aacFixtures) {
+                const dir = folder();
+                const file = join(dir, "audio-000001-system.m4a");
+                const at = "2026-11-03T12:00:00.700Z";
+                const finalized = Buffer.from(fixture.base64, "base64");
+                writeFileSync(file, finalized);
+                writeFileSync(
+                    `${file}.json`,
+                    SafeJSON.stringify({
+                        event: "segment-started",
+                        file: "audio-000001-system.m4a",
+                        source: "system",
+                        zeroAt: at,
+                        primingFrames: 2112,
+                    })
+                );
+                const complete = await salvagedAudioTiming(file);
+                expect(complete).toMatchObject({ at, zeroAt: at });
+                // A kill leaves AAC packets without the final edit list. Preserve the packets, remove only that list.
+                const cut = Buffer.from(finalized);
+                const edit = cut.indexOf("elst");
+                expect(edit).toBeGreaterThan(0);
+                cut.write("free", edit);
+                writeFileSync(file, cut);
+                const recovered = await salvagedAudioTiming(file);
+                expect(Date.parse(at) - Date.parse(recovered.zeroAt ?? "")).toBeCloseTo(
+                    (2112 * 1000) / fixture.rate,
+                    0
+                );
+                expect(complete.primingFrames).toBe(0);
+                expect(recovered.at).toBe(at);
+                expect(recovered.primingFrames).toBe(2112);
+                expect(recovered.primingGuess).toBeUndefined();
+                expect(recovered.durationMs).toBeGreaterThan(100);
+            }
         }
-    });
+    );
 
     test("lost spans survive the fake tool, callback and reopened ledger; older rows still parse", async () => {
         const dir = folder();
@@ -268,7 +276,7 @@ describe("continuous sound over the fake tool", () => {
         expect(rows(dir).map((row) => row.source)).toEqual(["system"]);
     });
 
-    test("a crashed process reports failure and leaves its open file for salvage", async () => {
+    test.skipIf(noFfprobe)("a crashed process reports failure and leaves its open file for salvage", async () => {
         const dir = folder();
         const session = await start(dir, "--fixture-audio-crash").catch((error: unknown) => error);
         if (session instanceof AudioSession) {

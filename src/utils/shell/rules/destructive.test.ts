@@ -232,7 +232,8 @@ describe("stopped-job-wake", () => {
     it("ends killall's options at --, takes its last signal option, and reads -s and -d outside Linux as a dry run", () => {
         expect(ids("/usr/bin/killall -- -CONT")).toEqual([]);
         expect(ids("/usr/bin/killall -TERM -CONT fixture-worker")).toEqual([WAKE]);
-        expect(ids("/usr/bin/killall -CONT -s fixture-worker")).toEqual(process.platform === "linux" ? [WAKE] : []);
+        // On Linux `-s` takes the next word as its signal, so this call names no process and no CONT.
+        expect(ids("/usr/bin/killall -CONT -s fixture-worker")).toEqual([]);
         expect(ids("/usr/bin/killall -CONT -d fixture-worker")).toEqual(process.platform === "linux" ? [WAKE] : []);
         expect(ids("pkill -- -CONT")).toEqual([]);
     });

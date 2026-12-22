@@ -102,22 +102,21 @@ describe("vault root in the shared plugin config", () => {
         const { plugin, legacy, vault } = sandbox();
         const home = dirname(vault);
         const obsidianJson = configCandidates({ HOME: home })[0];
+        // A Linux runner sets XDG_CONFIG_HOME, and Obsidian's config is looked up there before `~/.config`.
+        const noObsidian = { OBSIDIAN_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined };
 
         write(obsidianJson, { vaults: { real: { path: vault, ts: 1, open: true } } });
 
         await env.testing.withOverrides(
-            { HOME: home, GENESIS_TOOLS_HOME: join(home, "sandbox"), OBSIDIAN_CONFIG_DIR: undefined },
+            { ...noObsidian, HOME: home, GENESIS_TOOLS_HOME: join(home, "sandbox") },
             () => {
                 expect(resolveVaultRoot(plugin, legacy)).toBeNull();
             }
         );
         // The control: a data root that is the home itself still finds the open vault.
-        await env.testing.withOverrides(
-            { HOME: home, GENESIS_TOOLS_HOME: home, OBSIDIAN_CONFIG_DIR: undefined },
-            () => {
-                expect(resolveVaultRoot(plugin, legacy)).toBe(vault);
-            }
-        );
+        await env.testing.withOverrides({ ...noObsidian, HOME: home, GENESIS_TOOLS_HOME: home }, () => {
+            expect(resolveVaultRoot(plugin, legacy)).toBe(vault);
+        });
     });
 
     it("survives a corrupt shared config without throwing", () => {
