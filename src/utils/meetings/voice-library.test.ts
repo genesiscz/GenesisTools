@@ -387,28 +387,32 @@ test("a confirmation withdrawn after a rename to another name key removes the re
 
 test("a line named by ear and a whole voice give no name, and never hide the answer about the same line", async () => {
     const { insertVoiceSample, predictionPrints, readVoiceLibrary, sourceForVoicePrint } = await library();
-    const save = (print: VoicePrint, origin: ConfirmedSampleInput["origin"]) =>
+    const save = (print: VoicePrint, origin: ConfirmedSampleInput["origin"], line?: string) =>
         insertVoiceSample({
             project: "one",
             owner: first,
             print,
             model,
-            source: sourceForVoicePrint(print),
+            source: sourceForVoicePrint(print, print.meeting, line),
             origin,
             acquiredBy: "manual",
         });
-    save(print(2), "answer");
+    // Two samples repeat each other only on one transcript line, so the answer has the key of a line.
+    save(print(2), "answer", '["entry-v1",2]');
     save(print(30), "enrol");
     save(print(60), "assign");
     const view = readVoiceLibrary();
     const [answer] = view.library.samples;
     view.library.samples.unshift({ ...answer!, id: "vs_by-ear", origin: "assign" });
-    view.library.samples.push({ ...answer!, ...print(90), id: "vs_voice", origin: "voice" });
+    const source = { ...answer!.source, lineKey: '["voice-v1","v"]' };
+    view.library.samples.push({ ...answer!, ...print(90), id: "vs_voice", origin: "voice", source });
     const origins = (tier?: "strict" | "guess") =>
         predictionPrints({ project: "one", scope: "project", view, tier }).samples.map((sample) => sample.origin);
 
     expect(origins()).toEqual(["answer", "enrol"]);
-    expect(origins("guess")).toContain("assign");
+    expect(origins("guess").toSorted()).toEqual(["answer", "assign", "enrol", "voice"]);
+    const guesses = predictionPrints({ project: "one", scope: "project", view, tier: "guess" }).samples;
+    expect(guesses.some((sample) => sample.id === "vs_by-ear")).toBe(false);
     expect(predictionPrints({ project: "one", scope: "project" }).samples).toHaveLength(2);
 });
 

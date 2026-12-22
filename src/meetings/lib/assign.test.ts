@@ -225,6 +225,15 @@ describe("proposals", () => {
         expect(reasons({ participants: [], recognised: [{ name: "Novak Alice" }] })).toEqual([[15, "people"]]);
         // Somebody the project does not list still counts.
         expect(reasons({ participants: [{ name: "alice novak" }, BOB] })).toEqual([[25, "people", "people-history"]]);
+        // The reason counts the meetings of the people it names, not those of the paired one.
+        const often = [1, 2, 3].map((at) => ({ ...history[0]!, id: `alice-${at}`, people: [{ name: "alice novak" }] }));
+        const [offers] = proposeProjects(config, {
+            title: "Untitled",
+            calendars: [],
+            history: [...often, ...history],
+            participants: [{ name: "alice novak" }, BOB],
+        }).projects;
+        expect(offers!.reasons[1]).toEqual({ kind: "people-history", people: [BOB.name], meetings: 1 });
     });
 
     test("one entry in two calendars merges: the source's people and Apple's calendar name", () => {

@@ -311,7 +311,7 @@ function peopleReason(
  * The project each person of this meeting was in most, by the earlier meetings. A person who was in two projects
  * equally often points to neither, and nor does the owner, who is in every meeting.
  */
-function projectsOfPeople(facts: MeetingFacts): Map<string, { people: PersonRef[]; meetings: number }> {
+function projectsOfPeople(facts: MeetingFacts): Map<string, Array<{ person: PersonRef; meetings: number }>> {
     const here = [
         ...facts.participants,
         ...(facts.recognised ?? []),
@@ -325,7 +325,7 @@ function projectsOfPeople(facts: MeetingFacts): Map<string, { people: PersonRef[
             here.findIndex((other) => samePerson(other, person)) === at
     );
     const rows = facts.history.flatMap(({ project, people: named }) => (project && named ? [{ project, named }] : []));
-    const found = new Map<string, { people: PersonRef[]; meetings: number }>();
+    const found = new Map<string, Array<{ person: PersonRef; meetings: number }>>();
     for (const person of people) {
         const counts = new Map<string, number>();
         for (const { project, named } of rows) {
@@ -339,11 +339,7 @@ function projectsOfPeople(facts: MeetingFacts): Map<string, { people: PersonRef[
             continue;
         }
 
-        const known = found.get(first[0]) ?? { people: [], meetings: 0 };
-        found.set(first[0], {
-            people: [...known.people, person],
-            meetings: Math.max(known.meetings, first[1]),
-        });
+        found.set(first[0], [...(found.get(first[0]) ?? []), { person, meetings: first[1] }]);
     }
 
     return found;
@@ -420,16 +416,20 @@ export function proposeProjects(config: MeetingsConfig, facts: MeetingFacts): Pr
             );
         }
 
-        const seen = earlierPeople.get(project);
-        const unpaired =
-            seen?.people.filter((person) => !people?.matched.some((counted) => samePerson(counted, person))) ?? [];
+        const unpaired = (earlierPeople.get(project) ?? []).filter(
+            ({ person }) => !people?.matched.some((counted) => samePerson(counted, person))
+        );
 
-        if (seen && unpaired.length > 0) {
+        if (unpaired.length > 0) {
             add(
                 scores,
                 project,
                 Math.min(REASON_WEIGHT.earlierPeopleCap, unpaired.length * REASON_WEIGHT.earlierPerson),
-                { kind: "people-history", people: unpaired.map((person) => person.name), meetings: seen.meetings }
+                {
+                    kind: "people-history",
+                    people: unpaired.map(({ person }) => person.name),
+                    meetings: Math.max(...unpaired.map(({ meetings }) => meetings)),
+                }
             );
         }
 
