@@ -32,13 +32,16 @@ const SEVERITY_BADGE = /!\[(critical|high|medium|low)\]/i;
 const HTML_COMMENT_LINE = /^<!--.*-->$/;
 const HEADER_SEPARATOR = /[|·•]/;
 const HEADER_DECORATION = /<[^>]*>|[*_`]|\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu;
+/** The mark a reviewer puts on its severity label: an icon, bold or italic (Markdown or HTML), or an HTML picture. */
+const MARKED_PART = /^\s*(?:\p{Extended_Pictographic}|[*_]|<(?:picture|img|strong|b|em|i)\b)/u;
 const CONFIDENCE_PART = /^\(?confidence\s*:?\s*\d+\s*\/\s*100\)?$/i;
 
 /**
  * Reads the header line a review bot puts first. eve writes "🧹 Quality | 🟡 Medium · confidence 98/100"; CodeRabbit
  * writes "**<picture>…</picture> Major** · **Functional Correctness** · **Quick win**" under an HTML comment line, or
  * the older "_⚠️ Potential issue_ | _🟠 Major_". A header is a line of two or more parts of which exactly one is a
- * severity label; the category is the first other part that is not the confidence.
+ * severity label; the category is the first other part that is not the confidence. A line with no mark on that label
+ * and no confidence is prose ("Low | latency fix") unless it is `category | severity` with a one-word category.
  */
 function parseDeclaredHeader(body: string): ReviewCommentClass | null {
     const firstLine = body
@@ -49,10 +52,9 @@ function parseDeclaredHeader(body: string): ReviewCommentClass | null {
         return null;
     }
 
-    const parts = firstLine
-        .replace(HEADER_DECORATION, "")
-        .split(HEADER_SEPARATOR)
-        .map((part) => part.trim().replace(/\s+/g, " "))
+    const rawParts = firstLine.split(HEADER_SEPARATOR);
+    const parts = rawParts
+        .map((part) => part.replace(HEADER_DECORATION, "").trim().replace(/\s+/g, " "))
         .filter((part) => part !== "");
     const declared = parts.flatMap((part) => {
         const severity = DECLARED_SEVERITY.get(part.toLowerCase());
@@ -63,6 +65,18 @@ function parseDeclaredHeader(body: string): ReviewCommentClass | null {
     }
 
     const [{ part: label, severity }] = declared;
+    const isHeader =
+        rawParts.some(
+            (part) =>
+                MARKED_PART.test(part) && part.replace(HEADER_DECORATION, "").trim().replace(/\s+/g, " ") === label
+        ) ||
+        parts.some((part) => CONFIDENCE_PART.test(part)) ||
+        (parts.length === 2 && parts[1] === label && !parts[0].includes(" "));
+
+    if (!isHeader) {
+        return null;
+    }
+
     const category = parts.find((part) => part !== label && !CONFIDENCE_PART.test(part));
     return { severity, category: category ? category.toLowerCase() : null };
 }

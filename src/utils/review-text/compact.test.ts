@@ -39,6 +39,19 @@ describe("compactComment", () => {
         );
     });
 
+    test("a code span that crosses a line keeps its HTML comment, also inside a quote", () => {
+        const span = "`before\n<!-- example -->\nafter`";
+
+        expect(compactComment(span).text).toBe(span);
+        expect(compactComment(span.replace(/^/gm, "> ")).text).toBe(span.replace(/^/gm, "> "));
+    });
+
+    test.each(["\n\n", "\n- item ", "\n## "])("a stray backtick does not pair across %p", (gap) => {
+        const text = compactComment(`a \`stray${gap}one <!-- hidden --> two \``).text;
+
+        expect(text).not.toContain("hidden");
+    });
+
     test("an icon becomes its alt text, a picture with content keeps its link", () => {
         const icon = '<picture><source srcset="d.svg"><img src="l.svg" alt=""></picture> Major';
         const named = '<img src="https://example.com/severity-high.svg" width="20"> Path traversal';
@@ -115,6 +128,14 @@ describe("compactComment", () => {
             expect(text).toContain(finding);
             expect(folded).toEqual([]);
         }
+    });
+
+    test.each([
+        "- ```suggestion\n  const a = 1;\n  ```",
+        "1. ~~~suggestion\n   const a = 1;\n   ~~~",
+        "> **Major** · **Security**\n> The token is logged.",
+    ])("a known section is kept when its finding sits behind list or quote marks: %p", (finding) => {
+        expect(compactComment(section("Prompt for AI Agents", finding)).folded).toEqual([]);
     });
 
     test("only the leaves of a container are folded, so a finding beside them stays", () => {

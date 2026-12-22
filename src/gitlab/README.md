@@ -125,7 +125,8 @@ tools gitlab pr 42 review --receive --expand T01 --full          # the notes exa
 tools gitlab pr 57 review --give --repo ~/Projects/app      # facts JSON (the default)
 tools gitlab pr 57 review --give --md                        # the numbered report
 tools gitlab pr 57 review --give --llm                       # compact view with ids
-tools gitlab pr 57 review --give --expand F03,T01            # those ids in full, from the saved facts
+tools gitlab pr 57 review --give --expand F03,T01            # those ids, comments as compact text, from the saved facts
+tools gitlab pr 57 review --give --expand T01 --full         # the comments exactly as posted
 tools gitlab pr 57 review --give --proposal-skeleton --agent claude > /tmp/review-57.json
 tools gitlab pr 57 review --give --mine-only --threads --md  # critique your own comments
 ```
@@ -162,7 +163,8 @@ tools gitlab pr 57 review --give --mine-only --threads --md  # critique your own
 - **Output.** stdout is the facts JSON by default. `--md` (or `--print`) is the numbered report (rendered with
   json2md). `--llm` is a compact view with ids (`F01` files, `T01` threads, `Y01` your threads, `D01` your
   drafts, `M01` affected MRs). `--format summary` prints nothing on stdout, only the summary lines on stderr.
-  `--expand F03,T01` prints those ids in full from the saved facts (`--refresh` collects them again). The
+  `--expand F03,T01` prints those ids from the saved facts, with each comment as compact text; add `--full` for the
+  comments as posted (`--refresh` collects the facts again). The
   `--llm` view ends with that expand command, `--out` included, so it reads the facts this run saved.
 - **Files.** Every collecting run writes `$TMPDIR/gitlab-pr-<project>-<key>-<iid>.json` and `.md`, where
   `<key>` is a hash of the host and the project, so two hosts never share a file. `--out <file>` puts the
