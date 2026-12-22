@@ -4,7 +4,7 @@
  * before; then the plain words (the owner and the roles). Typing matches the name, the session id and the project.
  * Each session row has a copy control for its whole id.
  */
-import { usePickerPeople, useSessions } from "@app/work/ui/components/pickers/data";
+import { enterRow, usePickerPeople, useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
 import { type PersonRow, personRows } from "@app/work/ui/components/worker-face";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
@@ -65,7 +65,7 @@ export function PersonPicker({
         sessionAs,
         sessionsOnly,
     });
-    const exact = rows.some((row) => row.value.toLowerCase() === needle || row.face.text.toLowerCase() === needle);
+    const { row: entered, exact } = enterRow(rows, needle);
     const choose = (next: string | null): void => onChange(next);
 
     const plain = (label: ReactNode, picked: boolean, onClick: () => void, key: string) => (
@@ -123,10 +123,8 @@ export function PersonPicker({
                 onKeyDown={(event) => {
                     if (event.key === "Enter" && word !== "") {
                         event.preventDefault();
-                        const first = rows[0];
-
-                        if (first !== undefined) {
-                            choose(first.value);
+                        if (entered !== undefined) {
+                            choose(entered.value);
                         } else if (!sessionsOnly) {
                             choose(word);
                         }
