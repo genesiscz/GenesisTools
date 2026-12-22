@@ -404,7 +404,7 @@ console.log("run(): verifyCommand");
     check("passing verifyCommand keeps the write", ok.ok && read("vc.ts") === "verified\n");
     check("a passing verify is reported on the run", ok.verify?.status === "pass" && ok.verify.exitCode === 0);
 
-    // A check that rewrites files (a formatter) must not make the undo command fail with drift.
+    // Nothing tells what a check wrote from what somebody else wrote meanwhile, so the undo keeps such a file.
     write("vc2.ts", "verify me\n");
     const fmtDir = path.join(tmp, "backup-fmt");
     const fmt = await run({
@@ -414,11 +414,14 @@ console.log("run(): verifyCommand");
         verbose: false,
     }).catch((e: FableReplaceError) => e);
     const fmtUndo = rollback({ backupDir: fmtDir });
+    const fmtKept = read("vc2.ts");
+    rollback({ backupDir: fmtDir, force: true });
     check(
-        "the undo works after a verify that rewrote the file",
+        "after a verify that rewrote the file the undo keeps it, and a forced undo restores it",
         fmt instanceof FableReplaceError &&
             fmt.code === 3 &&
-            fmtUndo.drifted.length === 0 &&
+            fmtUndo.drifted.length === 1 &&
+            fmtKept === "formatted\n" &&
             read("vc2.ts") === "verify me\n",
         `${String(fmt)} | drifted=${fmtUndo.drifted.length} | ${stringifyJson(read("vc2.ts"))}`
     );

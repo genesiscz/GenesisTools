@@ -192,6 +192,30 @@ describe("the checks and what the edit asked for", () => {
     }, 60_000);
 });
 
+describe("the undo after a verify command", () => {
+    test("keeps a file that changed while the command ran, restores the others, and says so", async () => {
+        put("a.txt", "one\n");
+        put("b.txt", "two\n");
+        const backupDir = path.join(dir, "backup");
+        const report = await sweep(
+            [
+                { file: "a.txt", ops: [{ find: "one", replace: "uno" }] },
+                { file: "b.txt", ops: [{ find: "two", replace: "dos" }] },
+            ],
+            { backupDir, verifyCommand: "cp b.txt a.txt" }
+        );
+
+        expect(report.warnings?.join()).toContain("changed while the verify command ran");
+        const undo = rollback({ backupDir });
+        expect(undo.drifted).toEqual([path.join(dir, "a.txt")]);
+        expect(read("a.txt")).toBe("dos\n");
+        expect(read("b.txt")).toBe("two\n");
+
+        rollback({ backupDir, force: true });
+        expect(read("a.txt")).toBe("one\n");
+    });
+});
+
 describe("one op", () => {
     test("atLine changes the occurrence on that line only, and a wrong line names the right ones", async () => {
         put("a.txt", "x\ny\nx\n");

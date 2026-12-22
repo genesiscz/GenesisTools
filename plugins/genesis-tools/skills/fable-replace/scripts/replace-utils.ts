@@ -54,6 +54,7 @@ export { shortAnswer, undoId } from "./answer";
 export type { ScratchContext } from "./backup-and-rollback";
 export {
     backupDirInUse,
+    markChangedDuringVerify,
     pruneScratch,
     recordCreatedDirs,
     recordGitMove,

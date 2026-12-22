@@ -8,6 +8,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { lastBunSummary, OTHER_RUNNER_SUMMARY } from "../internal";
 import { displayPath, listProjectFiles, toPosix } from "../move-imports-shared";
 import { createResolver, maskNonCode, parseImports, type Resolver } from "../move-imports-ts";
 import { foldersUpward, type GroupRun, realPath, runInGroup } from "./type-errors";
@@ -159,18 +160,20 @@ const sum = (lines: string[], pattern: RegExp): number | undefined => {
 
 /** The counts of Bun, Vitest or Jest; null when none of the three can be read. */
 const readCounts = (lines: string[]): Counts | null => {
-    const bunPass = sum(lines, /^\s*(\d+) pass$/);
-    if (bunPass !== undefined) {
-        return {
-            passed: bunPass,
-            failed: (sum(lines, /^\s*(\d+) fail$/) ?? 0) + (sum(lines, /^\s*(\d+) errors?$/) ?? 0),
-            files: sum(lines, /^Ran \d+ tests? across (\d+) files?\./),
-        };
-    }
-
-    const summaries = lines.filter((line) => /^Tests:\s.*\d+ total$|^\s*Tests\s{2,}.*\(\d+\)$/.test(line));
+    const own = lastBunSummary(lines);
+    const summaries = own === null ? lines.filter((line) => OTHER_RUNNER_SUMMARY.test(line)) : [];
     if (summaries.length === 0) {
-        return null;
+        const scope = own ?? lines;
+        const passed = sum(scope, /^\s*(\d+) pass$/);
+        if (passed === undefined) {
+            return null;
+        }
+
+        return {
+            passed,
+            failed: (sum(scope, /^\s*(\d+) fail$/) ?? 0) + (sum(scope, /^\s*(\d+) errors?$/) ?? 0),
+            files: sum(scope, /^Ran \d+ tests? across (\d+) files?\./),
+        };
     }
 
     return {
@@ -266,7 +269,8 @@ const readRun = ({ run, files, timeoutMs }: { run: GroupRun; files: number; time
     }
 
     const counts = readCounts(lines);
-    const failed = readFailures(lines);
+    // A green run with no failure in its own summary: a "(fail)" line is then output of a command a test started.
+    const failed = run.exitCode === 0 && counts?.failed === 0 ? [] : readFailures(lines);
     if ((run.exitCode !== 0 || (counts?.failed ?? 0) > 0) && failed.length === 0) {
         failed.push({ name: `the test command failed (exit ${run.exitCode})`, detail: tail });
     }

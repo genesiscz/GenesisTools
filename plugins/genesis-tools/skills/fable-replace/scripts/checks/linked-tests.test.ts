@@ -208,6 +208,26 @@ describe("runLinkedTests: no verdict is unknown", () => {
 describe("runLinkedTests: the output of a runner", () => {
     const linked = () => run([put("a.ts", "export const a = 1;\n")]);
 
+    test("the summary of a run that a test started does not count, only the last one", async () => {
+        playback(
+            [
+                "(fail) inner > breaks on purpose",
+                " 0 pass",
+                " 1 fail",
+                "Ran 1 test across 1 file. [1.00ms]",
+                " 2 pass",
+                " 0 fail",
+                "Ran 2 tests across 1 file. [2.00ms]",
+            ],
+            0
+        );
+        const result = await linked();
+
+        expect(result.failed).toEqual([]);
+        expect(result.unknown).toBeUndefined();
+        expect(result.passed).toBe(2);
+    });
+
     test("Vitest", async () => {
         playback(
             [

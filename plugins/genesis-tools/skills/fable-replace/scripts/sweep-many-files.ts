@@ -23,6 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     backupDirInUse,
+    markChangedDuringVerify,
     recordCreatedDirs,
     recordGitMove,
     recordPostWriteHashes,
@@ -1212,13 +1213,13 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
     // The hashes are metadata about a sweep that IS on disk. A failure here (a verify
     // command that turned a tracked path into a directory, a manifest the disk refuses)
     // used to surface as a generic exit 1 with no undo command, as if nothing was written.
-    const recordHashesOrBail = (): void => {
+    const recordOrBail = (record: (dir: string) => void): void => {
         if (opts.backupDir === undefined) {
             return;
         }
 
         try {
-            recordPostWriteHashes(opts.backupDir);
+            record(opts.backupDir);
         } catch (err) {
             console.error(
                 paint(COLORS.miss, `\nSWEEP WRITTEN, but the backup manifest could not be updated: ${String(err)}`)
@@ -1394,7 +1395,7 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             : "";
         console.log(paint(COLORS.bold, `\nWrote ${written.length} file(s).`) + suffix);
         if (written.length > 0) {
-            recordHashesOrBail();
+            recordOrBail(recordPostWriteHashes);
             opts.onWritten?.({ written, backupDir: opts.backupDir });
         }
 
@@ -1424,10 +1425,18 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                     probeDir,
                 });
                 verify = result;
-                // The check may have rewritten files (a formatter, codegen). The hashes the
-                // rollback compares against must describe what is on disk NOW, or the undo
-                // command printed on failure refuses with "changed since the sweep".
-                recordHashesOrBail();
+                // No new hashes: the command (a formatter, codegen) or somebody else may have written a swept file,
+                // and nothing tells them apart, so the undo must keep such a file unless it is forced.
+                let changed: string[] = [];
+                recordOrBail((dir) => {
+                    changed = markChangedDuringVerify(dir);
+                });
+                if (changed.length > 0) {
+                    const names = changed.map((file) => path.relative(cwd, file)).join(", ");
+                    warn(
+                        `${names}: changed while the verify command ran, by it or by somebody else. The undo keeps such a file unless it is forced (--force).`
+                    );
+                }
 
                 if (result.status !== "pass") {
                     printVerifyFailure({ verify: result, written, backupDir: opts.backupDir });
