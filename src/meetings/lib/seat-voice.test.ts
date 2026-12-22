@@ -1487,7 +1487,10 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     ).toThrow("clock");
 });
 
-test("a line whose recorder and sound disagree is heard where its sound is, and offers nothing but its main voice", async () => {
+/** The recording's tracks are read by ffprobe, which a Linux runner does not have. */
+const withFfprobe = test.skipIf(!Bun.which("ffprobe"));
+
+withFfprobe("a line whose recorder and sound disagree is heard at its sound, with only its main voice", async () => {
     const { RecordingInputs } = await import("./engine/input/RecordingInputs");
     const { MeetingEngine } = await import("./engine/MeetingEngine");
     const { store, record } = await fixture([
