@@ -35,11 +35,11 @@ struct TimelineScale: Equatable {
     }
 }
 
-/// The scroll view's left edge in the timeline's content, read on every scroll and kept by the timeline only when it
-/// crosses into another viewport-wide page.
-private enum TimelineScrollX: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// The viewport-wide page the scroll view's left edge is in. It changes when a scroll crosses into another page and when
+/// the viewport's width changes, which moves the page borders under an unmoved scroll.
+private enum TimelineScrollPage: PreferenceKey {
+    static var defaultValue: Int { 0 }
+    static func reduce(value: inout Int, nextValue: () -> Int) { value = nextValue() }
 }
 
 struct TimelineView: View {
@@ -137,7 +137,8 @@ struct TimelineView: View {
             }
             .frame(width: contentWidth, height: layout.totalHeight, alignment: .topLeading)
             .background(GeometryReader { geo in
-                Color.clear.preference(key: TimelineScrollX.self, value: -geo.frame(in: .named("recorder.timeline.scroll")).minX)
+                Color.clear.preference(key: TimelineScrollPage.self,
+                                       value: Int(max(0, -geo.frame(in: .named("recorder.timeline.scroll")).minX) / max(1, viewportWidth)))
             })
             .dropDestination(for: URL.self) { urls, _ in
                 guard urls.count == 1, let url = urls.first else { return false }
@@ -145,8 +146,7 @@ struct TimelineView: View {
             }
         }
         .coordinateSpace(name: "recorder.timeline.scroll")
-        .onPreferenceChange(TimelineScrollX.self) { x in
-            let page = Int(max(0, x) / max(1, viewportWidth))
+        .onPreferenceChange(TimelineScrollPage.self) { page in
             if page != scrollPage { scrollPage = page }
         }
         .background(RecorderPalette.window)

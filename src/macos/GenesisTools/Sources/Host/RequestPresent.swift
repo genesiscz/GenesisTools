@@ -23,7 +23,8 @@ enum RequestWindowContent {
             details: [ApprovalFact("Request", params.id, monospaced: true)],
             warning: nil,
             footnote: footnote(allow: allow, deny: deny, declared: params.buttons != nil,
-                               actions: actions + rowButtons.values.prefix(1), rows: !checks.isEmpty),
+                               actions: actions + (params.rows ?? []).compactMap { rowButtons[$0.id] },
+                               rows: !checks.isEmpty),
             rememberChoices: [], rememberNote: nil, allowTitle: allow,
             deadline: deadline ?? Date().addingTimeInterval(params.deadlineSeconds ?? 120), identifier: "request-present",
             links: actions.map(\.link), selectable: !checks.isEmpty, deadlineLabel: "Stops waiting in ", denyTitle: deny,
@@ -44,7 +45,9 @@ enum RequestWindowContent {
         let answers = rows
             ? "\(allow) answers for the ticked rows and \(deny) for none; the window itself saves and runs nothing else."
             : "\(allow) and \(deny) answer the request; the window itself saves and runs nothing else."
-        return (actions.map(\.footnote) + [answers]).joined(separator: " ")
+        // Forty rows with the same button say it once.
+        var said: Set<String> = []
+        return (actions.map(\.footnote).filter { said.insert($0).inserted } + [answers]).joined(separator: " ")
     }
 }
 
@@ -223,7 +226,7 @@ final class RequestPresenter {
         }
         // A request with rows answers done with the rows still ticked, in their order; none ticked cannot confirm.
         model.onAllow = { [weak model] _ in
-            guard let rows = params.rows else { return finish(.value0, nil, nil) }
+            guard let rows = params.rows, !rows.isEmpty else { return finish(.value0, nil, nil) }
             let picked = rows.map(\.id).filter { model?.selected.contains($0) ?? false }
             guard !picked.isEmpty else { return }
             finish(.value0, nil, picked)
