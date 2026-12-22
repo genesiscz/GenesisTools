@@ -33,3 +33,14 @@
 .kit-swim-head {
     letter-spacing: var(--t-kicker-track);
 }
+
+/* app-rules.css turns the record's motion off under reduced motion with one class of specificity, so the rules for an
+   entering, leaving, hopping or popping record (and the modal panel) win over it and still move. */
+@media (prefers-reduced-motion: reduce) {
+    :is(.kit-record, .kit-record-body, .kit-record-under, .kit-record-scrim, .kit-record-stack, .kit-modal),
+    .kit-record-grip::after,
+    .kit-record-under::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}

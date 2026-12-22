@@ -106,8 +106,18 @@ export function labeledItems(options: {
     const spans = new TranscriptLines(meeting.transcript);
     const proposed = new Map<number, NewItem>();
     const strangers = new Map<number, { owner: string; stretch: number }>();
-    const covers = (item: NewItem, label: string, at: number) =>
-        item.kind === "speaker-range" && item.label === label && item.fromSec <= at && item.toSec >= at;
+    // A point range that names its transcript line covers that line only, not a sibling row in the same second.
+    const addresses = (item: NewItem, index: number) =>
+        item.kind !== "speaker-range" ||
+        item.fromSec !== item.toSec ||
+        typeof item.evidence?.transcriptLine !== "number" ||
+        item.evidence.transcriptLine === index;
+    const covers = (item: NewItem, label: string, at: number, index: number) =>
+        item.kind === "speaker-range" &&
+        item.label === label &&
+        item.fromSec <= at &&
+        item.toSec >= at &&
+        addresses(item, index);
     // Indexed once by transcript label, so each proposed line reads only the ranges of its own label.
     const byLabel = <T extends { label: string }>(items: readonly T[]) => Map.groupBy(items, (item) => item.label);
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
@@ -116,14 +126,16 @@ export function labeledItems(options: {
     const askedAt = voiceTurnAsks(record);
     const assignments = byLabel(record.speakers.assignments ?? []);
     // A confirmed range or an assignment already names the line: it takes no proposal and no piece of a split range.
-    const settled = (speaker: string, at: number) =>
-        !!confirmed.get(speaker)?.some((item) => covers(item, speaker, at)) ||
+    const settled = (speaker: string, at: number, index: number) =>
+        !!confirmed.get(speaker)?.some((item) => covers(item, speaker, at, index)) ||
         !!assignments.get(speaker)?.some((item) => item.fromSec <= at && item.toSec >= at);
     const foundByLabel = ranges(options.found);
     const storedByLabel = ranges(record.items.filter((one) => one.status === "suggested" || one.status === "rejected"));
     // The lines a range covers: a binary search over the lines by start, then its own label.
     const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
-        spans.startingBetween(item.fromSec, item.toSec).filter(({ entry }) => entry.speaker === item.label);
+        spans
+            .startingBetween(item.fromSec, item.toSec)
+            .filter(({ entry, index }) => entry.speaker === item.label && addresses(item, index));
     const people = [...record.participants, ...meeting.participants].map((person) => person.name);
     // A source label that names a participant, with no other range or label item over its line, is the line's name.
     const open = [...options.found, ...record.items].filter(
@@ -142,7 +154,7 @@ export function labeledItems(options: {
             continue;
         }
 
-        if (settled(entry.speaker, at)) {
+        if (settled(entry.speaker, at, label.index)) {
             continue;
         }
 
@@ -165,7 +177,7 @@ export function labeledItems(options: {
             .get(entry.speaker)
             ?.find(
                 (one) =>
-                    covers(one, entry.speaker, at) &&
+                    covers(one, entry.speaker, at, label.index) &&
                     one.kind === "speaker-range" &&
                     one.speaker &&
                     (one.rules.includes(MeetingRule.Voice) || one.evidence?.decisionGate === "cosine and margin")
@@ -218,7 +230,9 @@ export function labeledItems(options: {
         // Nobody names the voice: its lines show a number, so the reader can follow who speaks. Any other finding for
         // the line, and a source label that names somebody, says more.
         if (label.witnesses?.shownAs !== undefined && !label.person) {
-            const found = (foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at));
+            const found = (foundByLabel.get(entry.speaker) ?? []).filter((one) =>
+                covers(one, entry.speaker, at, label.index)
+            );
             if (!sourceNames(entry.speaker, at) && !found.some((one) => one.kind === "speaker-range" && one.speaker)) {
                 proposed.set(label.index, unnamedVoice(label, entry, at, spans.end(label.index), found));
             }
@@ -325,7 +339,7 @@ export function labeledItems(options: {
         };
         const stored = (storedByLabel.get(entry.speaker) ?? []).filter(
             (one) =>
-                covers(one, entry.speaker, at) &&
+                covers(one, entry.speaker, at, label.index) &&
                 (one.status === "suggested" ||
                     (one.status === "rejected" &&
                         one.evidence?.retired === "calibrated-seat" &&
@@ -338,7 +352,7 @@ export function labeledItems(options: {
                         sameName(one.speaker, label.person!)))
         );
         const older = [
-            ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at)),
+            ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at, label.index)),
             // The name a whole voice gave the line in an earlier run is this finding, not a second one.
             ...stored.filter((one) => label.witnesses === undefined || !ownVoiceName(one)),
         ];
@@ -400,7 +414,7 @@ export function labeledItems(options: {
                 (one) =>
                     one !== old &&
                     one.kind === "speaker-range" &&
-                    covers(one, entry.speaker, at) &&
+                    covers(one, entry.speaker, at, label.index) &&
                     !!one.speaker &&
                     sameName(one.speaker, label.person!) &&
                     rangeStrength(one) === RangeStrength.Automatic &&
@@ -492,7 +506,7 @@ export function labeledItems(options: {
                         !!item.speaker &&
                         !sameName(winner.speaker, item.speaker) &&
                         entry.startSec !== undefined &&
-                        covers(item, entry.speaker, entry.startSec)
+                        covers(item, entry.speaker, entry.startSec, index)
                     );
                 }))
     );
@@ -503,7 +517,7 @@ export function labeledItems(options: {
             ...item.evidence,
             retired: [...strangers.keys()].some((i) => {
                 const line = meeting.transcript[i]!;
-                return line.startSec !== undefined && covers(item, line.speaker, line.startSec);
+                return line.startSec !== undefined && covers(item, line.speaker, line.startSec, i);
             })
                 ? "not-the-seat-person"
                 : "independent-voice",
@@ -523,7 +537,7 @@ export function labeledItems(options: {
         // Only the covered lines are replaced. The rest of a coarse old range keeps its rule and person, except on a
         // line that already has a name: a leftover there would ask about a line a person answered.
         return lines
-            .filter((line) => !proposed.has(line.index) && !settled(item.label, line.at))
+            .filter((line) => !proposed.has(line.index) && !settled(item.label, line.at, line.index))
             .map((line) => ({
                 ...item,
                 fromSec: line.at,

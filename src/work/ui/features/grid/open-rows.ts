@@ -37,13 +37,33 @@ function writeStored(project: string, rows: OpenOverrides): void {
     }
 }
 
+export interface ScratchRows {
+    project: string;
+    filter: string;
+    rows: OpenOverrides;
+}
+
+/** The rows of a filtered view, only while the same filter of the same project is still on. */
+export function scratchFor(
+    scratch: ScratchRows | undefined,
+    project: string,
+    filter: string | undefined
+): ScratchRows | undefined {
+    return scratch?.project === project && scratch.filter === filter ? scratch : undefined;
+}
+
 /** The open overrides of the project's tree, and the setter. `filter` is the key of an active filter, if any. */
 export function useOpenRows(
     project: string,
     filter: string | undefined
 ): [OpenOverrides, (next: OpenOverrides) => void] {
     const [saved, setSaved] = useState<{ project: string; rows: OpenOverrides }>();
-    const [scratch, setScratch] = useState<{ filter: string; rows: OpenOverrides }>();
+    const [scratch, setScratch] = useState<ScratchRows>();
+
+    // Another filter or project ends the filtered view, so its rows are forgotten, not found again later.
+    if (scratch !== undefined && scratchFor(scratch, project, filter) === undefined) {
+        setScratch(undefined);
+    }
 
     // Read after the first paint: the server render has no storage, and the first client render must match it.
     useEffect(() => {
@@ -55,14 +75,12 @@ export function useOpenRows(
             ? saved?.project === project
                 ? saved.rows
                 : {}
-            : scratch?.filter === filter
-              ? scratch.rows
-              : {};
+            : (scratchFor(scratch, project, filter)?.rows ?? {});
 
     const setRows = useCallback(
         (next: OpenOverrides) => {
             if (filter !== undefined) {
-                setScratch({ filter, rows: next });
+                setScratch({ project, filter, rows: next });
                 return;
             }
 

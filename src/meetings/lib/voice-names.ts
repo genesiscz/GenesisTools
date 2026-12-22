@@ -108,6 +108,8 @@ interface NamingInputs {
     certain?: LabelContext["certain"];
     /** The lines a person named in this meeting: they name their voice groups (`nameGroupsByAnswers`). */
     answered?: LabelContext["answered"];
+    /** Lines that have a name already and may not teach, so they are not in `certain`. Exclusion leaves them out. */
+    named?: ReadonlySet<number>;
     applyAbove?: number;
     /**
      * Remote people the call's speaking indicator never shows speaking in this meeting, while it shows another remote
@@ -927,6 +929,7 @@ function nameLinesByVoice(options: NamingInputs): LineLabel[] {
             missing.length === 1 &&
             (!enrolled.has(unknown.person) || few.has(unknown.person)) &&
             !options.certain?.has(line.index) &&
+            !options.named?.has(line.index) &&
             touching.every((stay) => present.has(stay.person)) &&
             (!line.eligible ||
                 line.eligible.every((name) => eligiblePeople.some((person) => sameName(person, name)))) &&

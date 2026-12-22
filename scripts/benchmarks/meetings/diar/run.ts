@@ -157,11 +157,11 @@ async function diarizeOne(): Promise<void> {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const started = performance.now();
     const sha256 = await sha256FileAsync(item.audio);
-    const { pcm, sampleCount } = await decodeTrack(
-        { sha256, sourceMeetingId: item.id, path: item.audio, offsetMs: 0 },
-        "mic",
-        0
-    );
+    const { pcm, sampleCount } = await decodeTrack({
+        piece: { sha256, sourceMeetingId: item.id, path: item.audio, offsetMs: 0 },
+        seat: "mic",
+        channel: 0,
+    });
     const decoded = performance.now();
     const models = { embedding: EMBEDDING_MODEL.file, segmentation: SEGMENTATION_MODEL.file };
     const applied = bounds() ?? item.bounds;

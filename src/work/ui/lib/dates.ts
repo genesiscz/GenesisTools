@@ -5,7 +5,30 @@
  */
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+/** The words a person may type for each weekday and month, Sunday and January first. */
+const WEEKDAY_WORDS: readonly (readonly string[])[] = [
+    ["sun", "sunday"],
+    ["mon", "monday"],
+    ["tue", "tues", "tuesday"],
+    ["wed", "weds", "wednesday"],
+    ["thu", "thur", "thurs", "thursday"],
+    ["fri", "friday"],
+    ["sat", "saturday"],
+];
+const MONTH_WORDS: readonly (readonly string[])[] = [
+    ["jan", "january"],
+    ["feb", "february"],
+    ["mar", "march"],
+    ["apr", "april"],
+    ["may"],
+    ["jun", "june"],
+    ["jul", "july"],
+    ["aug", "august"],
+    ["sep", "sept", "september"],
+    ["oct", "october"],
+    ["nov", "november"],
+    ["dec", "december"],
+];
 const DAY_MS = 86_400_000;
 
 export type DateStyle = "day" | "dayTime" | "relative";
@@ -17,11 +40,15 @@ type Distance =
 
 /** A YYYY-MM-DD day as a local date at midnight; a timestamp as itself; undefined when it is not a date. */
 function dateOf(iso: string): Date | undefined {
-    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    const day = /^(\d{4})-(\d{2})-(\d{2})(?=$|[T ])/.exec(iso);
 
     if (day !== null) {
-        const date = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
-        return Number.isNaN(date.getTime()) ? undefined : date;
+        // `new Date` rolls "2026-02-30" over to March; such a text is not a date.
+        const valid = validDay(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
+
+        if (valid === undefined || day[0] === iso) {
+            return valid;
+        }
     }
 
     const date = new Date(iso);
@@ -171,7 +198,7 @@ export function formatDate(iso: string, style: DateStyle, now: Date = new Date()
 }
 
 function monthIndex(word: string): number {
-    return MONTHS.findIndex((month) => word.toLowerCase().startsWith(month.toLowerCase()));
+    return MONTH_WORDS.findIndex((words) => words.includes(word.toLowerCase()));
 }
 
 function validDay(year: number, month: number, day: number): Date | undefined {
@@ -228,9 +255,7 @@ export function parseDateInput(text: string, today: Date = new Date()): string |
     const weekday = /^(next )?([a-z]{2,9})$/.exec(typed);
 
     if (weekday !== null) {
-        const index = WEEKDAYS.findIndex(
-            (day) => weekday[2]?.startsWith(day) && day.startsWith(weekday[2].slice(0, 3))
-        );
+        const index = WEEKDAY_WORDS.findIndex((words) => words.includes(weekday[2] ?? ""));
 
         if (index >= 0) {
             const strict = weekday[1] !== undefined;

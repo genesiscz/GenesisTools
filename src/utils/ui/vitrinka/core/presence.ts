@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/presence.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/presence.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The one presence clock (de-duplicated from the menu's, the dialog's and
 // the selection bar's own copies): something a host mounts on demand stands
 // while it is on and for its close token's duration once it turns off, so

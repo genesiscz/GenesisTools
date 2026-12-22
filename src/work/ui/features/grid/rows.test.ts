@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
 import { batchDone, bulkApplies, callsByProject, planEdits, stateInverse } from "@app/work/ui/features/filters/bulk";
+import { scratchFor } from "@app/work/ui/features/grid/open-rows";
 import {
     columnStates,
     dropMove,
@@ -15,6 +16,7 @@ import {
     parentOf,
     refChars,
     refLabel,
+    refsBelow,
     sortingOf,
     sortParam,
     stepMove,
@@ -154,6 +156,27 @@ describe("ticks", () => {
         const item = find(treeItems(nodes()), "w_a");
         expect([...toggledSelection(new Set(["w_c"]), item, "some")].sort()).toEqual(["w_a", "w_a1", "w_a1x", "w_c"]);
         expect([...toggledSelection(new Set(["w_a", "w_a1", "w_a1x"]), item, "all")]).toEqual([]);
+    });
+});
+
+describe("a long chain of rows", () => {
+    test("every ref below comes back, the top first, without a stack overflow", () => {
+        const length = 100_000;
+        let top: GridItem = { node: node(`w_${length - 1}`, 0, null), subRows: [] };
+
+        for (let index = length - 2; index >= 0; index--) {
+            top = { node: node(`w_${index}`, 0, null), subRows: [top] };
+        }
+
+        const refs = refsBelow(top);
+        expect(refs.length).toBe(length);
+        expect([refs[0], refs[1], refs.at(-1)]).toEqual(["w_0", "w_1", `w_${length - 1}`]);
+    });
+
+    test("siblings keep their order, each with its rows before the next", () => {
+        const item = (ref: string, subRows: GridItem[] = []): GridItem => ({ node: node(ref, 0, null), subRows });
+        const top = item("a", [item("b", [item("c")]), item("d")]);
+        expect(refsBelow(top)).toEqual(["a", "b", "c", "d"]);
     });
 });
 
@@ -403,5 +426,14 @@ describe("where a row hangs", () => {
         expect(deep === undefined ? [] : refs(deep)).toEqual(["w_e", "w_a", "w_a1"]);
         expect(deep === undefined ? [] : refs(deep, "w_e")).toEqual(["w_a", "w_a1"]);
         expect(top === undefined ? ["?"] : refs(top)).toEqual([]);
+    });
+});
+
+describe("the open rows of a filtered view", () => {
+    test("they belong to one project and one filter", () => {
+        const scratch = { project: "demo", filter: "q=a", rows: { w_a: false } };
+        expect(scratchFor(scratch, "demo", "q=a")).toBe(scratch);
+        expect(scratchFor(scratch, "infra", "q=a")).toBeUndefined();
+        expect(scratchFor(scratch, "demo", undefined)).toBeUndefined();
     });
 });

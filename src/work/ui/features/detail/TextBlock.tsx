@@ -137,6 +137,9 @@ export function TextBlock({
         setMode("view");
     };
 
+    // Plain markdown is saved as typed: leading spaces can make a first line a code block.
+    const current = (): string => (mode === "rich" ? rich.current.trim() : plain);
+
     /** Escape leaves the editor (V-13): changed words wait as the draft with Restore, unchanged ones leave none. */
     const leave = (): void => {
         keep(current());
@@ -161,17 +164,24 @@ export function TextBlock({
         return true;
     });
 
-    const current = (): string => (mode === "rich" ? rich.current : plain).trim();
     const discardTitle = `Throw the draft away; the ${label.toLowerCase()} stays as it is`;
+    const inFlight = useRef(false);
 
     const save = async (ifRev = base.current): Promise<void> => {
+        // Both the button and the keys come here; one write at a time.
+        if (inFlight.current) {
+            return;
+        }
+
+        inFlight.current = true;
         const next = current();
+        const changed = mode === "rich" ? next !== text.trim() : next !== text;
         setSaving(true);
         setError(null);
 
         try {
-            if (next !== text.trim() || ifRev !== base.current) {
-                await onSave(next.length > 0 ? next : null, ifRev);
+            if (changed || ifRev !== base.current) {
+                await onSave(next.trim().length > 0 ? next : null, ifRev);
             }
 
             close();
@@ -180,6 +190,7 @@ export function TextBlock({
             setConflict(refused);
             setError(refused === null ? failure : null);
         } finally {
+            inFlight.current = false;
             setSaving(false);
         }
     };

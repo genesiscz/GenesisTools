@@ -5,6 +5,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import {
     type MeetingRecord,
@@ -520,7 +521,7 @@ export async function runFinishIntent(
                 context.onSelection(report);
             } catch {
                 // An observer is outside the publication transaction and its error can include private text.
-                return published;
+                logger.warn({ meeting: record.id }, "excerpt comparison failed after publication");
             }
         }
         return published;

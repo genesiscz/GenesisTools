@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/chip.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/chip.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Chips (Vitrinka for Teams D11, D12): a property value in a composer row, a
 // facet value, a focus a view holds. A pressable chip says aria-pressed; a
 // removable one ends in its own named ✕ — never a click on the whole chip

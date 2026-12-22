@@ -70,7 +70,7 @@ export function registerCapture(program: Command): void {
         )
         .argument(
             "[path]",
-            "output image: .png, or .webp (quality 85) for a page at most 16,383 px high",
+            "output image: .png, or .webp (quality 85) for a page at most 16,383 px wide and high",
             artifactPath("snap.png")
         )
         .option(

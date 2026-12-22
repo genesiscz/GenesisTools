@@ -110,7 +110,8 @@ export function createViewsStore(options: {
 
     const send = async (views: readonly WebView[]) => {
         const value: WebViewsDoc = { v: 1, views: [...views] };
-        return options.call("uiSet", { key: WEB_VIEWS_KEY, value, ...(rev === undefined ? {} : { ifRev: rev }) });
+        // Revision 0 says the key was read as absent, so a second tab's first write is a conflict, not an overwrite.
+        return options.call("uiSet", { key: WEB_VIEWS_KEY, value, ifRev: rev ?? 0 });
     };
 
     const write = async (change: (views: readonly WebView[]) => WebView[]) => {

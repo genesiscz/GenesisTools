@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { parentsFirst } from "@genesiscz/utils/work/connectors/order";
 import { judgeFacts } from "@genesiscz/utils/work/connectors/three-way";
 import type {
     Connector,
@@ -743,7 +744,8 @@ export async function readTasks(
         level = below;
     }
 
-    return remotes;
+    // Asked keys that sit below one another arrive on one level, so the walk alone does not order them.
+    return parentsFirst(remotes);
 }
 
 export const trackerConnector: Connector<unknown> = {

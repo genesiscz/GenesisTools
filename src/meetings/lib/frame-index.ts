@@ -22,6 +22,14 @@ export const SOURCE_FRAME_FILE = /\.(jpe?g|png)$/i;
 const WEBP_FRAME_FILE = /\.webp$/i;
 
 /**
+ * A frame's name without its extension: the same frame before and after the frame pass, whose rows name the WebP one
+ * file at a time, so a pass that stopped between two row files still matches them.
+ */
+export function frameKey(file: string): string {
+    return file.replace(/\.(jpe?g|png|webp)$/i, "");
+}
+
+/**
  * The frames among the file names of a `frames/` folder. While the frame pass runs, and after one that died, a WebP
  * stands beside its JPEG or PNG and the rows still name the original: only the original is the frame then.
  */
@@ -367,8 +375,8 @@ export function ocrBacklog(folder: string): FrameIndexRow[] {
         return [];
     }
 
-    const done = ocrRowFiles(ocrPath(folder));
-    return readIndexFile(index).filter((row) => !done.has(row.file));
+    const done = new Set([...ocrRowFiles(ocrPath(folder))].map(frameKey));
+    return readIndexFile(index).filter((row) => !done.has(frameKey(row.file)));
 }
 
 /**

@@ -7,7 +7,7 @@ import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { registerCommands } from "@app/work/ui/lib/commands";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
-import { parseWorkSearch } from "@app/work/ui/lib/search";
+import { decodedSegment, parseWorkSearch } from "@app/work/ui/lib/search";
 import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -34,14 +34,14 @@ export function viewsNavGroup(): SidebarNavGroup {
     };
 }
 
-function placeOf(pathname: string, rawSearch: Record<string, unknown>): { item?: string; project?: string } {
+export function placeOf(pathname: string, rawSearch: Record<string, unknown>): { item?: string; project?: string } {
     const page = /^\/item\/([^/]+)/.exec(pathname)?.[1];
     const project = /^\/p\/([^/]+)/.exec(pathname)?.[1];
     const item = page ?? parseWorkSearch(rawSearch).item;
 
     return {
-        item: item === undefined ? undefined : decodeURIComponent(item),
-        project: project === undefined ? undefined : decodeURIComponent(project),
+        item: item === undefined ? undefined : decodedSegment(item),
+        project: project === undefined ? undefined : decodedSegment(project),
     };
 }
 

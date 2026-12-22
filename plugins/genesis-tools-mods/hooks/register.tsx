@@ -34,6 +34,7 @@ import {
     runOutput,
     SCRIPT_ERROR,
     scriptStep,
+    showsFailure,
     thrownScriptRow,
 } from "./codemode";
 import {
@@ -1194,10 +1195,15 @@ export const register: Register = (on) => {
             const result = await next(e);
 
             if (scriptCall) {
-                noteScriptCallEnd(scriptCtx, e, scriptCall, {
-                    failed: result.deny !== undefined || result.isError === true,
-                    denied: result.deny !== undefined,
-                    output: result.result,
+                noteScriptCallEnd({
+                    ctx: scriptCtx,
+                    event: e,
+                    call: scriptCall,
+                    outcome: {
+                        failed: result.deny !== undefined || result.isError === true,
+                        denied: result.deny !== undefined,
+                        output: result.result,
+                    },
                 });
             }
 
@@ -1582,7 +1588,10 @@ export const register: Register = (on) => {
     // `mods.view.injected` and `mods.view.thinking` (`context-ledger.tsx`): every stored row passes here before it is
     // kept. An injected row goes into the Context ledger; a main-loop thinking block gets a placed row right after it.
     on("session.append", async ($, e, next) => {
-        const id = noteAppended(e, settingsNow().view);
+        // The saved settings, not the defaults: a row can be stored right after a reload, before the first read. A
+        // read that fails must not lose the row.
+        const { view } = await settingsOf(hostOf($)).catch(() => settingsNow());
+        const id = noteAppended(e, view);
         const kept = await next(e);
 
         if (id) {
@@ -1818,10 +1827,13 @@ export const register: Register = (on) => {
                             planRow($, { ...e.props, input: undefined, isRunning: false }, all.codemode)
                         );
 
+                        // A failed call's error stays readable, also when its row carries the summary.
+                        const failure = plan?.kind !== "hidden" && plan?.call && showsFailure(plan.call);
+
                         if (
                             plan?.kind === "hidden" ||
-                            plan?.kind === "summary" ||
-                            (plan?.kind === "row" && plan.call?.probe && all.codemode.probes === "line") ||
+                            (plan?.kind === "summary" && !failure) ||
+                            (plan?.kind === "row" && plan.call?.probe && !failure && all.codemode.probes === "line") ||
                             (plan?.kind === "row" &&
                                 all.codemode.results === "line" &&
                                 !plan.call?.breaks &&

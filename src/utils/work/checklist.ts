@@ -3,8 +3,9 @@
  * outside code fences, in a list item, maybe quoted. A tick rewrites that one line and nothing else.
  */
 
+import { markdownLineKinds } from "@genesiscz/utils/markdown/outside-code";
+
 const TASK = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])(?=[ \t])/;
-const FENCE = /^\s*(?:>\s*)*(`{3,}|~{3,})/;
 
 export interface ChecklistLine {
     /** The line of the text, from 0. */
@@ -21,24 +22,11 @@ export interface Checklist {
 
 export function checklistOf(markdown: string | undefined | null): Checklist {
     const items: ChecklistLine[] = [];
-    let fence: string | null = null;
+    const text = markdown ?? "";
+    const kinds = markdownLineKinds(text);
 
-    (markdown ?? "").split("\n").forEach((raw, line) => {
-        const opened = FENCE.exec(raw);
-
-        if (opened !== null) {
-            const mark = opened[1].slice(0, 3);
-
-            if (fence === null) {
-                fence = mark;
-            } else if (fence === mark) {
-                fence = null;
-            }
-
-            return;
-        }
-
-        if (fence !== null) {
+    text.split("\n").forEach((raw, line) => {
+        if (kinds[line] !== "text") {
             return;
         }
 

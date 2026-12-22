@@ -7,7 +7,7 @@ const { log } = logger.scoped("webp");
 /** The lowest cwebp quality the size search tries. */
 export const WEBP_LOWEST_QUALITY = 10;
 /** One cwebp run of a screen-sized picture takes under 2 s; a run past this is stuck. */
-const CWEBP_TIMEOUT_MS = 120_000;
+export const CWEBP_TIMEOUT_MS = 120_000;
 
 /** One cwebp run: the WebP bytes of `source` at `quality`. */
 export type WebpRunner = (input: { source: string; quality: number; signal?: AbortSignal }) => Promise<Uint8Array>;
@@ -184,6 +184,24 @@ function nextQuality(input: {
     return Math.max(lowest, miss.quality - Math.max(QUALITY_STEP, drop));
 }
 
+/** Whether a RIFF chunk walk finds picture data (`VP8 ` or `VP8L`); a `VP8X` header alone holds none. */
+function hasImageChunk(data: Buffer): boolean {
+    const end = Math.min(data.readUInt32LE(4) + 8, data.length);
+
+    for (let offset = 12; offset + 8 <= end; ) {
+        const type = data.toString("ascii", offset, offset + 4);
+        const size = data.readUInt32LE(offset + 4);
+
+        if ((type === "VP8 " || type === "VP8L") && size > 0 && offset + 8 + size <= end) {
+            return true;
+        }
+
+        offset += 8 + size + (size % 2);
+    }
+
+    return false;
+}
+
 /** Whether `data` is a whole WebP picture of exactly `size` pixels. */
 export function isWebpOfSize(data: Uint8Array, size: ImageDimensions): boolean {
     const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
@@ -194,7 +212,7 @@ export function isWebpOfSize(data: Uint8Array, size: ImageDimensions): boolean {
 
     try {
         const found = checkImageDimensions({ data: buffer, maxPixels: Number.MAX_SAFE_INTEGER });
-        return found.width === size.width && found.height === size.height;
+        return found.width === size.width && found.height === size.height && hasImageChunk(buffer);
     } catch (err) {
         log.debug({ err }, "a WebP with no readable size");
         return false;

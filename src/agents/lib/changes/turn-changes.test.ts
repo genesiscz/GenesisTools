@@ -668,6 +668,40 @@ it("bounds a Codex period's window by its turn times at both ends", async () => 
     });
 });
 
+it("keeps the turns without a start time that may belong to a period, in both windows", async () => {
+    const claude = claudeFixture("basic");
+    const codex = codexFixture();
+    if (!claude.transcript || !codex.transcript) {
+        throw new Error("missing fixture");
+    }
+    // u1 is the last turn known to be before the period; u2 and u3 have no start time; u4 is inside it.
+    const times = [700, 800, null, null, 1000];
+    const since = Date.parse(at(900));
+    const claudeTurns = times.map((time, i) => ({
+        ...prompt(`u${i}`, `ask ${i}`, time ?? 0),
+        ...(time === null ? { timestamp: undefined } : {}),
+    }));
+    writeFileSync(claude.transcript, `${jsonl([{ padding: "x".repeat(CHUNK_BYTES) }, ...claudeTurns])}\n`);
+    const codexTurns = times.map((time, i) => ({
+        type: "event_msg",
+        ...(time === null ? {} : { timestamp: at(time) }),
+        payload: { type: "task_started", turn_id: `u${i}` },
+    }));
+    appendFileSync(codex.transcript, `${jsonl([{ padding: "x".repeat(CHUNK_BYTES) }, ...codexTurns])}\n`);
+    for (const [f, window] of [
+        [claude, claudeChangesWindow],
+        [codex, codexChangesWindow],
+    ] as const) {
+        await inFixture(f, async () => {
+            const read = window(f.session, { turns: 1, since });
+            if (!read?.supported || read.window.complete) {
+                throw new Error("expected a bounded window");
+            }
+            expect(read.window.transcript.turns.map((turn) => turn.turnId)).toEqual(["u1", "u2", "u3", "u4"]);
+        });
+    }
+});
+
 it("ends an old Codex period's read once the states of its changes are settled", async () => {
     const f = codexFixture();
     if (!f.transcript) {

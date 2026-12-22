@@ -11,16 +11,10 @@ import {
 } from "@/drizzle";
 import { requireUserId } from "@/lib/auth/requireUser";
 import { emitDomainEvent } from "@/lib/events/event-bus.server";
+import { type ReadingItemPatch, toReadingItemRow, updateReadingItemForUser } from "./reading-items.server";
 
 export type ReadingItemRow = Omit<ReadingItem, "tags"> & { tags: string[] };
 export type ReadingHighlightRow = ReadingHighlight;
-
-function toReadingItemRow(item: ReadingItem): ReadingItemRow {
-    return {
-        ...item,
-        tags: item.tags ?? [],
-    };
-}
 
 // ============================================
 // Items — List
@@ -72,71 +66,11 @@ export const createReadingItem = createServerFn({ method: "POST" })
 // Items — Update (status / page / rating / fields)
 // ============================================
 
-const READING_ITEM_PATCH_FIELDS = [
-    "title",
-    "author",
-    "type",
-    "url",
-    "coverUrl",
-    "status",
-    "currentPage",
-    "totalPages",
-    "rating",
-    "tags",
-] as const satisfies ReadonlyArray<keyof ReadingItem>;
-
-type ReadingItemPatch = Partial<Pick<ReadingItem, (typeof READING_ITEM_PATCH_FIELDS)[number]>>;
-
-function copyPatchField<K extends keyof ReadingItemPatch>(
-    target: ReadingItemPatch,
-    source: ReadingItemPatch,
-    field: K
-): void {
-    target[field] = source[field];
-}
-
-/** The client sends an untyped object; only editable fields may reach `.set()`, never `userId` or `id`. */
-function pickReadingItemPatch(patch: ReadingItemPatch): ReadingItemPatch {
-    const picked: ReadingItemPatch = {};
-    for (const field of READING_ITEM_PATCH_FIELDS) {
-        if (Object.hasOwn(patch, field)) {
-            copyPatchField(picked, patch, field);
-        }
-    }
-
-    return picked;
-}
-
-interface UpdateReadingItemForUserOptions {
-    userId: string;
-    data: { id: string; patch: ReadingItemPatch };
-    onUpdated: (userId: string) => void;
-}
-
-export function updateReadingItemForUser({ userId, data, onUpdated }: UpdateReadingItemForUserOptions): ReadingItemRow {
-    const updated = db
-        .update(readingItems)
-        .set({ ...pickReadingItemPatch(data.patch), updatedAt: new Date().toISOString() })
-        .where(and(eq(readingItems.id, data.id), eq(readingItems.userId, userId)))
-        .returning()
-        .get();
-
-    if (!updated) {
-        throw new Error(`[reading] updateReadingItem: item ${data.id} not found after update`);
-    }
-
-    onUpdated(userId);
-
-    return toReadingItemRow(updated);
-}
-
 export const updateReadingItem = createServerFn({ method: "POST" })
     .validator((d: { id: string; patch: ReadingItemPatch }) => d)
     .handler(async ({ data }): Promise<ReadingItemRow> => {
         const userId = await requireUserId();
         try {
-            // The handler hands over the event bus: a reference outside a handler would pull the server-only
-            // event-bus.server module into the client bundle, which the Start import protection refuses.
             return updateReadingItemForUser({
                 userId,
                 data,

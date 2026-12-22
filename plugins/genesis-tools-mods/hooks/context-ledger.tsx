@@ -315,7 +315,9 @@ async function contextPane(host: Host, kit: Kit): Promise<RenderElement> {
                   .slice(0, OPEN_LINES)
             : [];
         // The open entry shows its first lines; a cut one says so and copies the text the ledger kept.
-        const isCut = all.length > shownLines.length || row.chars > row.text.length;
+        // `wrapWords` also cuts a single word wider than the pane, which loses text without losing a line.
+        const isWordCut = isOpen && row.text.split(/\s+/).some((word) => [...word].length > width);
+        const isCut = all.length > shownLines.length || row.chars > row.text.length || isWordCut;
 
         return (
             <Box key={`ctx:${row.uuid}`} flexDirection="column">
@@ -353,7 +355,9 @@ async function contextPane(host: Host, kit: Kit): Promise<RenderElement> {
                                   <Text dimColor>
                                       {row.chars > row.text.length
                                           ? `cut · the ledger kept ${grouped(KEPT_CHARS)} of ${grouped(row.chars)} characters`
-                                          : `cut · ${shownLines.length} of ${all.length} lines`}
+                                          : all.length > shownLines.length
+                                            ? `cut · ${shownLines.length} of ${all.length} lines`
+                                            : "cut · long words are shortened"}
                                   </Text>
                               )
                             : null}

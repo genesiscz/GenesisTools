@@ -341,7 +341,7 @@ function voiceEndsHere(
     const { ignoredIndicator } = options;
     const { name } = stay;
     const group = hearings.find((h) => h.index === line.index)?.group;
-    if (!group || hearings.some((h) => h.group === group && h.fromSec >= line.endSec)) {
+    if (!group || hearings.some((h) => h.group === group && (h.fromSec >= line.endSec || h.toSec > line.endSec))) {
         return;
     }
     const measured = new Map(

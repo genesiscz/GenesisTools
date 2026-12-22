@@ -1,14 +1,20 @@
 #!/usr/bin/env bun
 /**
  * Meeting frames to WebP: the old halving search against the guided search (and cwebp's own -size search) on the
- * same frames, arms interleaved, same job count. Nothing is written: each WebP stays in memory.
+ * same frames, arms interleaved, same job count. Every arm encodes with the frame pass's default settings; `hinted` is
+ * an experiment that also starts each search at the quality of the display's frame before. Nothing is written: each
+ * WebP stays in memory.
  *
  *   bun scripts/benchmarks/meetings/webp-frames.ts --dir ~/.genesis-tools/meetings/<id> --limit 80 --rounds 2
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join } from "node:path";
+import { frameCwebpOptions } from "@app/meetings/lib/frame-compress";
 import {
+    CWEBP_TIMEOUT_MS,
+    type CwebpOptions,
+    cwebpArgs,
     cwebpRunner,
     encodeWebp,
     WEBP_LOWEST_QUALITY,
@@ -16,8 +22,18 @@ import {
     type WebpRunner,
 } from "@genesiscz/utils/image/webp";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { Command } from "commander";
 import pLimit from "p-limit";
+
+const { log, out } = logger.scoped("bench-webp-frames");
+
+interface SearchOptions {
+    source: string;
+    quality: number;
+    maxBytes: number;
+}
 
 interface Frame {
     path: string;
@@ -35,7 +51,7 @@ interface ArmRun {
 }
 
 /** The search before the guided one, kept here as the baseline: the top quality, then the lowest, then halving. */
-async function bisect(source: string, quality: number, maxBytes: number, run: WebpRunner): Promise<WebpEncoded> {
+async function bisect({ source, quality, maxBytes, run }: SearchOptions & { run: WebpRunner }): Promise<WebpEncoded> {
     const at = (q: number) => run({ source, quality: q });
     const top = await at(quality);
     if (top.length <= maxBytes) {
@@ -67,30 +83,37 @@ async function bisect(source: string, quality: number, maxBytes: number, run: We
     return { data: best, quality: chosen, over: false, encodes };
 }
 
-/** cwebp's own target-size search in one run; refused when it lands over the ceiling. */
-async function sizeSearch(source: string, quality: number, maxBytes: number): Promise<WebpEncoded | undefined> {
-    const proc = Bun.spawn(
-        [
-            "cwebp",
-            "-quiet",
-            "-size",
-            String(Math.floor(maxBytes * 0.97)),
-            "-qrange",
-            String(WEBP_LOWEST_QUALITY),
-            String(quality),
-            "-pass",
-            "6",
-            "-metadata",
-            "icc",
-            "-sharp_yuv",
-            source,
-            "-o",
-            "-",
-        ],
-        { stdout: "pipe", stderr: "pipe", stdin: "ignore" }
+/** cwebp's own target-size search in one run; refused when it fails, hangs or lands over the ceiling. */
+async function sizeSearch({
+    source,
+    quality,
+    maxBytes,
+    production,
+}: SearchOptions & { production: CwebpOptions }): Promise<WebpEncoded | undefined> {
+    const argv = cwebpArgs({ ...production, source, quality });
+    argv.splice(
+        argv.indexOf("-metadata"),
+        0,
+        "-size",
+        String(Math.floor(maxBytes * 0.97)),
+        "-qrange",
+        String(WEBP_LOWEST_QUALITY),
+        String(quality),
+        "-pass",
+        "6"
     );
-    const [data, code] = await Promise.all([new Response(proc.stdout).arrayBuffer(), proc.exited]);
-    if (code !== 0 || data.byteLength > maxBytes) {
+    const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: CWEBP_TIMEOUT_MS });
+    const [data, stderr, code] = await Promise.all([
+        new Response(proc.stdout).arrayBuffer(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+    ]);
+    if (code !== 0) {
+        log.warn({ source, code, stderr: stderr.trim() }, "cwebp -size failed; the arm falls back to the search");
+        return undefined;
+    }
+
+    if (data.byteLength > maxBytes) {
         return undefined;
     }
 
@@ -131,21 +154,28 @@ async function runArm(input: {
     maxBytes: number;
 }): Promise<ArmRun> {
     const { arm, frames, jobs, quality, maxBytes } = input;
-    const run = cwebpRunner();
+    const production = frameCwebpOptions(meetingsConfigSchema.parse({}).global.capture.frameCompression);
+    const run = cwebpRunner(production);
     const limit = pLimit(jobs);
     const last = new Map<number, number>();
     const result: ArmRun = { arm, jobs, ms: 0, encodes: 0, bytes: 0, over: 0, qualities: [] };
     const started = performance.now();
     const one = async (frame: Frame, index: number) => {
         let made: WebpEncoded;
+        const source = frame.path;
         if (arm === "bisect") {
-            made = await bisect(frame.path, quality, maxBytes, run);
+            made = await bisect({ source, quality, maxBytes, run });
         } else if (arm === "size") {
-            made =
-                (await sizeSearch(frame.path, quality, maxBytes)) ??
-                (await encodeWebp({ source: frame.path, quality, maxBytes, run }));
+            const sized = await sizeSearch({ source, quality, maxBytes, production });
+            if (sized) {
+                made = sized;
+            } else {
+                const fallback = await encodeWebp({ source, quality, maxBytes, run });
+                // The refused -size run was a cwebp run too.
+                made = { ...fallback, encodes: fallback.encodes + 1 };
+            }
         } else {
-            const startQuality = last.get(frame.display);
+            const startQuality = arm === "hinted" ? last.get(frame.display) : undefined;
             made = await encodeWebp({
                 source: frame.path,
                 quality,
@@ -170,7 +200,7 @@ const program = new Command()
     .name("webp-frames")
     .requiredOption("--dir <dirs...>", "meeting folders (each with frames/)")
     .option("--limit <n>", "frames per folder", "80")
-    .option("--arms <list>", "bisect,guided,size", "bisect,guided,size")
+    .option("--arms <list>", "bisect,guided,hinted,size", "bisect,guided,hinted,size")
     .option("--jobs <list>", "job counts to run each arm with", "4")
     .option("--rounds <n>", "rounds; each round reverses the arm order of the one before", "2")
     .option("--quality <n>", "top quality", "80")
@@ -204,7 +234,7 @@ const program = new Command()
                             maxBytes: Number(opts.maxKb) * 1000,
                         });
                         runs.push(r);
-                        console.error(
+                        log.info(
                             `round ${round + 1} ${arm} x${job}: ${r.ms} ms, ${r.encodes} cwebp runs, ${(r.bytes / 1e6).toFixed(1)} MB, load ${loadavg()[0]!.toFixed(1)}`
                         );
                     }
@@ -233,8 +263,8 @@ const program = new Command()
                         : null,
                 };
             });
-            const out = { notes, summary };
-            console.log(opts.json ? SafeJSON.stringify(out) : SafeJSON.stringify(out, null, 2));
+            const report = { notes, summary };
+            out.result(opts.json ? SafeJSON.stringify(report) : SafeJSON.stringify(report, null, 2));
         }
     );
 

@@ -291,6 +291,21 @@ test("a directory merge and its undo preserve raw homonyms, unresolved ownership
     expect(readFileSync(libraryPath())).toEqual(bytes);
 });
 
+test("undoing a replacement restores the earlier print under an owner an older version accepted", async () => {
+    const { changeVoiceLearning, readVoiceLibrary } = await library();
+    const owner = { name: "Ann Example,Bea Example" };
+    legacy("one", [print(2)], owner);
+
+    changeVoiceLearning({
+        add: [],
+        remove: [{ project: "one", owner, model, print: print(2), before: print(4) }],
+    });
+
+    expect(readVoiceLibrary().library.samples.map((row) => [row.owner.name, row.fromSec])).toEqual([
+        [owner.name, print(4).fromSec],
+    ]);
+});
+
 test("simultaneous transcript entries can persist distinct samples and undo only their own attachment", async () => {
     const { changeVoiceLearning, insertVoiceSample, sourceForVoicePrint } = await library();
     const p = print(2);

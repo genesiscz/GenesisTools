@@ -307,6 +307,8 @@ export function ResizablePanels({ label, children, onLayoutChange, className }: 
       else if (canCollapseAfter) collapse(handle, "after");
       return;
     }
+    // (GenesisTools) From a collapsed pane only the arrow that walks out does anything; begin() must not run for the rest.
+    if (mode !== "open" && !(event.key === "ArrowLeft" && mode === "after") && !(event.key === "ArrowRight" && mode === "before")) return;
     // Repeated presses build on where the divider is heading, not on where the spring happens to be this frame.
     const heading = goals.current && (sizes[handle]!.isAnimating() || sizes[handle + 1]!.isAnimating()) ? goals.current : null;
     const values = begin([handle, handle + 1]);

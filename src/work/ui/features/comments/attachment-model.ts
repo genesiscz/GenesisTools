@@ -46,14 +46,17 @@ export function attachmentsIn(text: string, place: AttachmentPlace): Attachment[
         }
     };
 
-    for (const found of text.matchAll(LINK)) {
-        add("link", found[0]);
-    }
+    // A link becomes spaces of its own length, so both finds keep their place in the text.
+    const withoutLinks = text.replace(LINK, (link) => " ".repeat(link.length));
+    const links = [...text.matchAll(LINK)].map((found) => ({ at: found.index, kind: "link" as const, to: found[0] }));
+    const paths = [...withoutLinks.matchAll(PATH)].map((found) => ({
+        at: found.index + found[0].indexOf(found[1]),
+        kind: "path" as const,
+        to: found[1],
+    }));
 
-    const withoutLinks = text.replace(LINK, " ");
-
-    for (const found of withoutLinks.matchAll(PATH)) {
-        add("path", found[1]);
+    for (const { kind, to } of [...links, ...paths].sort((a, b) => a.at - b.at)) {
+        add(kind, to);
     }
 
     return out;

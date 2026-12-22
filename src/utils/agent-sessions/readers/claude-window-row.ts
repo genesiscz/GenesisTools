@@ -3,6 +3,7 @@ import {
     type JsonMember,
     type JsonReplacement,
     jsonItems,
+    jsonLengthWith,
     jsonMembers,
     jsonStringPrefix,
     skipJsonSpace,
@@ -53,9 +54,9 @@ export function claudeWindowRow(line: Buffer): Record<string, unknown> | null {
             return null;
         }
 
-        const slim = withJsonValues(line, replacements);
-        if (slim.length <= MAX_ROW_BYTES) {
-            return parsedRow(slim);
+        // A cut that stays too large is not built: the copy of a wide row would be thrown away.
+        if (jsonLengthWith(line, replacements) <= MAX_ROW_BYTES) {
+            return parsedRow(withJsonValues(line, replacements));
         }
     }
 

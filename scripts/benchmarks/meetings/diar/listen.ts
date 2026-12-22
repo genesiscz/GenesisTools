@@ -179,7 +179,7 @@ async function prepare(): Promise<void> {
         if (channel === undefined) {
             throw new Error(`${id}: a piece has no microphone channel (layout ${pieceLayout})`);
         }
-        const { pcm } = await decodeTrack(piece, "mic", channel);
+        const { pcm } = await decodeTrack({ piece, seat: "mic", channel });
         parts.push({ at: Math.round((piece.offsetMs / 1000) * RATE), samples: pcm.copySamples() });
     }
     const total = Math.max(...parts.map((part) => part.at + part.samples.length));

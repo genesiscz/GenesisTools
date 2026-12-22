@@ -26,8 +26,8 @@ import {
     peopleMatching,
     replyText,
 } from "./mentions";
-import { noticesOf, watchScope } from "./notices";
-import { watchedRootOf } from "./watched";
+import { noticesOf } from "./notices";
+import { scopeOfNodes, watchedRootOf } from "./watched";
 
 describe("checklist", () => {
     const text = [
@@ -195,13 +195,7 @@ describe("notices", () => {
             row(3, "w_epic0001", { actor: "owner" }),
             row(2, "w_other002"),
         ];
-        const scope = watchScope(
-            ["w_epic0001"],
-            new Map([
-                ["w_child001", "w_epic0001"],
-                ["w_epic0001", null],
-            ])
-        );
+        const scope = new Set(["w_epic0001", "w_child001"]);
         const notices = noticesOf(rows, scope, { watched: true, mentions: true });
         expect(notices.map((notice) => `${notice.seq}:${notice.reason}`)).toEqual(["5:watched", "4:mention"]);
         expect(noticesOf(rows, scope, { watched: false, mentions: true }).map((notice) => notice.seq)).toEqual([4]);
@@ -285,5 +279,48 @@ describe("close notes", () => {
         expect(metaWithoutNote("nobody needs it", note)).toBeUndefined();
         expect(metaWithoutNote("from the old store · nobody needs it", note)).toBe("from the old store");
         expect(metaWithoutNote(undefined, note)).toBeUndefined();
+    });
+});
+
+describe("the scope of a long watch list", () => {
+    test("every watched item covers what is below it, also past the fortieth", () => {
+        const refs = Array.from({ length: 45 }, (_, index) => `w_${index}`);
+        const nodes = [
+            ...refs.map((ref) => ({ ref, key: ref, above: null, title: ref, project: "demo", state: "open" as const })),
+            {
+                ref: "w_child",
+                key: "w_44>w_child",
+                above: "w_44",
+                title: "child",
+                project: "demo",
+                state: "open" as const,
+            },
+        ];
+        expect(scopeOfNodes(refs, nodes).scope.has("w_child")).toBe(true);
+    });
+
+    test("a child of a watched epic that also sits in a handoff stays below the epic", () => {
+        const node = (key: string) => {
+            const path = key.split(">");
+            const ref = path.at(-1) ?? key;
+            return { ref, key, above: path.at(-2) ?? null, title: ref, project: "demo", state: "open" as const };
+        };
+        // The outline lists an item once per place: under its epic first, under its handoff later.
+        const found = scopeOfNodes(
+            ["w_epic"],
+            ["w_epic", "w_epic>w_task", "w_epic>w_task>w_sub", "h_1", "h_1>w_task", "h_1>w_task>w_sub"].map(node)
+        );
+        expect([...found.scope].sort()).toEqual(["w_epic", "w_sub", "w_task"]);
+        expect(watchedRootOf("w_sub", ["w_epic"], found.above)).toBe("w_epic");
+        // The handoff first: the same scope and the same root.
+        const other = scopeOfNodes(["w_epic"], ["h_1", "h_1>w_task", "w_epic", "w_epic>w_task"].map(node));
+        expect(watchedRootOf("w_task", ["w_epic"], other.above)).toBe("w_epic");
+    });
+});
+
+describe("the order of what a text names", () => {
+    test("a path before a link stays before it", () => {
+        const found = attachmentsIn("see ./notes/a.md then https://example.com/x", { kind: "body" });
+        expect(found.map((one) => one.kind)).toEqual(["path", "link"]);
     });
 });

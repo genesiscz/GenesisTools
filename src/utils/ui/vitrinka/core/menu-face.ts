@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/menu-face.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/menu-face.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The kit menu face as class strings (DESIGN.md § Component map, the
 // menu row; shell polish § 5.4): ONE panel and ONE row, painted by
 // DropdownMenu's React rows and by `ui/dom/menu`'s DOM painters (the shell's

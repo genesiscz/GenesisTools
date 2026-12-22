@@ -661,6 +661,36 @@ extension WorkWaitsTests {
         XCTAssertNil(window.editingText, "Esc closes the field")
     }
 
+    /// While a save runs the item still holds the old text, so typing that text back is an edit: it stays after
+    /// the save and after the field closes.
+    func testTheOldTextTypedBackWhileASaveRunsStaysADraft() async throws {
+        let model = WorkScreenModel(source: PickerFixtureSource())
+        let drafts = WorkItemInspectorDrafts()
+        let context = WorkEditContext(model: model, drafts: drafts, sessions: [])
+        let field = "work.detail.wait.note"
+        drafts.setInline("The API lands later", "w_draft0001", field, saved: "The API lands")
+        var finish: CheckedContinuation<Bool, Never>?
+        let editor = WorkInlineText(value: "The API lands", empty: "Add what exactly it waits for",
+                                    label: "What exactly it waits for", identifier: field, ref: "w_draft0001") { _ in
+            await withCheckedContinuation { finish = $0 }
+        }
+        let window = QuietWindow(AnyView(editor.padding(12).frame(width: 380, alignment: .topLeading)
+            .environment(\.workEditContext, context).environment(\.colorScheme, .dark)),
+            size: NSSize(width: 380, height: 200))
+        defer { window.close() }
+        window.claimKey()
+        await window.settle(0.4)
+        window.press(.returnKey)
+        await window.settle(0.2)
+        XCTAssertNotNil(finish, "Return starts the save")
+        window.editingText?.selectAll(nil)
+        window.type("The API lands")
+        await window.settle(0.2)
+        finish?.resume(returning: true)
+        await window.settle(0.2)
+        XCTAssertEqual(drafts.inline("w_draft0001", field), "The API lands", "the typed-back text waits")
+    }
+
     /// The create sheet keeps typed words at once, so Esc closes it and the next opening shows them with its line;
     /// Cancel throws them away.
     func testACreateDraftSurvivesACloseAndDiesOnCancel() async throws {

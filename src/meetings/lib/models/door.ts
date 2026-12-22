@@ -269,9 +269,9 @@ class LoggedRunner implements ModelRunner {
             }).access.value;
         return {
             profile,
-            compute: localCompute(
-                nameVoicesWorker({ profile, ask: accountAsk({ ...deps, settings, accessNow, facts }) })
-            ),
+            compute: localCompute({
+                worker: nameVoicesWorker({ profile, ask: accountAsk({ ...deps, settings, accessNow, facts }) }),
+            }),
         };
     }
 }

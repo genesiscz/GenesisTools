@@ -18,6 +18,7 @@ import {
     REF_KINDS,
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
+import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
 
@@ -596,9 +597,7 @@ export function pointerView(pointer: Pointer): PointerView {
  */
 export function childMove(
     order: readonly string[],
-    ref: string,
-    target: string,
-    side: "before" | "after"
+    { ref, target, side }: { ref: string; target: string; side: "before" | "after" }
 ): { ref: string; before?: string; after?: string } | null {
     const from = order.indexOf(ref);
 
@@ -1103,4 +1102,41 @@ export function splitGripModel(
     }
 
     return { value: measured.aside, ...asideBounds(measured.container) };
+}
+
+/** The blocker count of one item as the newest of the held outlines says it; undefined when none can say. */
+export function newestBlockedBy(
+    held: { data?: { nodes: OutlineNode[] }; updatedAt: number; stale: boolean }[],
+    ref: string
+): number | undefined {
+    let best: { at: number; count: number } | undefined;
+
+    for (const { data, updatedAt, stale } of held) {
+        const node = stale ? undefined : data?.nodes.find((entry) => entry.ref === ref && entry.via !== "member");
+
+        if (node !== undefined && (best === undefined || updatedAt > best.at)) {
+            best = { at: updatedAt, count: node.blockedBy };
+        }
+    }
+
+    return best?.count;
+}
+
+/**
+ * The first `max` differing lines of a two-sided preview. Each side keeps its half of the room, and a short side
+ * leaves the rest to the other, so a long stored text never hides the draft.
+ */
+export function previewSides(
+    removed: string[],
+    added: string[],
+    max: number
+): { removed: string[]; added: string[]; more: number } {
+    const theirs = Math.min(removed.length, Math.max(Math.ceil(max / 2), max - added.length));
+    const mine = Math.min(added.length, max - theirs);
+
+    return {
+        removed: removed.slice(0, theirs),
+        added: added.slice(0, mine),
+        more: removed.length - theirs + added.length - mine,
+    };
 }

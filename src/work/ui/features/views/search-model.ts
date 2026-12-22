@@ -115,7 +115,7 @@ interface RefLike {
     to: string;
 }
 
-function isChainKind(kind: string): kind is ChainKind {
+export function isChainKind(kind: string): kind is ChainKind {
     return CHAIN_KINDS.some((chain) => chain === kind);
 }
 
@@ -163,7 +163,13 @@ export function resultsByProject(nodes: readonly OutlineNode[]): ProjectResults[
             continue;
         }
 
-        groups.set(node.project, [...(groups.get(node.project) ?? []), node]);
+        const group = groups.get(node.project);
+
+        if (group === undefined) {
+            groups.set(node.project, [node]);
+        } else {
+            group.push(node);
+        }
     }
 
     return [...groups].map(([project, list]) => ({ project, nodes: list }));

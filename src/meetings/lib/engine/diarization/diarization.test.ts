@@ -12,26 +12,19 @@ function turn(group: string, [from, to]: [number, number]): AnonymousTurn {
 
 const same = () => [1, 0];
 
-test("only the pinned segmentation frame grid may end past the physical audio", async () => {
-    const { frameModelDigest, boundNativeTail } = await import("./native-protocol");
+test("a native turn past the physical audio is bounded, and one that starts past it is dropped", async () => {
+    const { boundNativeTail } = await import("./native-protocol");
     const length = 808000;
     const raw = (end: number) => [{ start: 46.1, end, speaker: 3 }];
-    // Both observed final-frame centres on the 50.5 s probe. One was followed by another group's segment.
-    for (const last of [50.50409698486328, 50.52096939086914]) {
+    // Both observed final-frame centres on the 50.5 s probe, and ends far past them.
+    for (const last of [50.50409698486328, 50.52096939086914, 51]) {
         const original = [...raw(last), { start: 45, end: 49, speaker: 4 }];
-        const converted = boundNativeTail(original, length, frameModelDigest);
-        expect(converted.clipped).toBe(1);
-        expect(converted.bounded).toEqual([...raw(50.5), original[1]!]);
+        expect(boundNativeTail(original, length)).toEqual([...raw(50.5), original[1]!]);
         expect(original[0]!.end).toBe(last);
-        expect(() => boundNativeTail(raw(last), length, "different")).toThrow();
     }
-    expect(boundNativeTail(raw(49), length, "different").clipped).toBe(0);
-    for (const end of [50.501, 50.53784375, 51]) {
-        expect(() => boundNativeTail(raw(end), length, frameModelDigest)).toThrow();
-    }
-    expect(() =>
-        boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length, frameModelDigest)
-    ).toThrow();
+
+    expect(boundNativeTail(raw(49), length)).toEqual(raw(49));
+    expect(boundNativeTail([{ start: 50.5, end: 50.52096939086914, speaker: 2 }], length)).toEqual([]);
 });
 
 describe("one segmentation grid over the entire track", () => {

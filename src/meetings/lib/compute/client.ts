@@ -1,5 +1,6 @@
 import { untilAborted } from "@genesiscz/utils/async";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { logger } from "@genesiscz/utils/logger";
 import {
     type Compute,
     encode,
@@ -73,28 +74,38 @@ class DelegatedCompute implements Compute {
                 submission,
                 signal,
                 run: (state) =>
-                    this.transfer({ submission, body }, { ...scope, signal, deadlineMs, caller: scope.signal }, state),
+                    this.transfer({
+                        job: { submission, body },
+                        scope: { ...scope, signal, deadlineMs, caller: scope.signal },
+                        state,
+                    }),
             });
         } catch (error) {
             if (error instanceof Refusal) {
                 return error.outcome;
             }
-            return fail(
+            const fault =
                 scope.signal.aborted || this.options.revoked?.aborted
                     ? "cancelled"
                     : signal.aborted
                       ? "timeout"
-                      : "unknown"
-            );
+                      : "unknown";
+            // The error name only: a message can quote the job's content or the credential.
+            logger.debug({ intent: submission.intent, fault, errorName: errorName(error) }, "compute transfer failed");
+            return fail(fault);
         } finally {
             body.fill(0);
         }
     }
-    private async transfer(
-        job: Job,
-        scope: Scope & { caller: AbortSignal },
-        state: Pending
-    ): Promise<Result | Failure> {
+    private async transfer({
+        job,
+        scope,
+        state,
+    }: {
+        job: Job;
+        scope: Scope & { caller: AbortSignal };
+        state: Pending;
+    }): Promise<Result | Failure> {
         const { profile, exchange, authorize, isCurrent, offline } = this.options;
         const { submission, body } = job;
         const { signal } = scope;
@@ -109,7 +120,7 @@ class DelegatedCompute implements Compute {
         let reconciled = false;
         let cleanupRequested = false;
         let verified = false;
-        const cleanup = async (expected?: Status) => {
+        const cleanup = async ({ expected }: { expected?: Status } = {}) => {
             if (cleanupRequested) {
                 return;
             }
@@ -145,14 +156,18 @@ class DelegatedCompute implements Compute {
                 } else {
                     void response.body?.cancel().catch(() => undefined);
                 }
-            } catch {
+            } catch (error) {
+                logger.debug({ intent: submission.intent, errorName: errorName(error) }, "compute cleanup failed");
                 confirmed = false;
             }
             try {
                 this.options.onCleanup?.(confirmed ? "confirmed" : "unconfirmed");
-            } catch {
-                // A local observer cannot revoke a verified response. Its error can contain private job data.
-                return;
+            } catch (error) {
+                // A local observer cannot revoke a verified response.
+                logger.debug(
+                    { intent: submission.intent, errorName: errorName(error) },
+                    "compute cleanup observer failed"
+                );
             }
         };
         const check = () => {
@@ -310,6 +325,7 @@ class DelegatedCompute implements Compute {
                         }
                         const snapshot = parse(new TextEncoder().encode(part.slice(6)));
                         const next = statusSchema.safeParse(snapshot);
+                        // The identity is checked before a gap is reconciled, so a snapshot cannot hide the event.
                         if (
                             !next.success ||
                             next.data.intent !== submission.intent ||
@@ -344,19 +360,19 @@ class DelegatedCompute implements Compute {
             const raw = await send("GET", "/result");
             if (row.expiresMs <= Date.now()) {
                 state.retire();
-                await cleanup(row);
+                await cleanup({ expected: row });
                 return fail("expired");
             }
             const result = validateResult({ raw, submission, profile });
             if (!result || sha256Json(result) !== row.status.resultHash) {
                 state.retire();
-                await cleanup(row);
+                await cleanup({ expected: row });
                 return fail("invalid");
             }
             check();
             state.retire();
             verified = true;
-            await cleanup(row);
+            await cleanup({ expected: row });
             if (scope.caller.aborted || this.options.revoked?.aborted || authorize() !== credential) {
                 return fail("cancelled");
             }
@@ -376,6 +392,10 @@ class DelegatedCompute implements Compute {
         }
     }
 }
+function errorName(error: unknown): string {
+    return error instanceof Error ? error.name : typeof error;
+}
+
 export function delegatedCompute(options: Options): Compute {
     return new DelegatedCompute(options);
 }

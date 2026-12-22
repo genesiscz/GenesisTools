@@ -377,6 +377,8 @@ export function UndoToast<T>({
   useEffect(() => {
     if (!undoShortcut || !pending) return;
     const onKey = (event: KeyboardEvent) => {
+      // (GenesisTools) A control that already answered the keystroke keeps it.
+      if (event.defaultPrevented) return;
       if (event.key.toLowerCase() !== "z" || event.shiftKey || event.altKey || !(event.metaKey || event.ctrlKey)) return;
       if (event.target instanceof Element && event.target.closest(EDITABLE)) return;
       event.preventDefault();

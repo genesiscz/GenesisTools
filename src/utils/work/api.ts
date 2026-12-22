@@ -172,14 +172,17 @@ const ifRev = z
     .optional()
     .describe("the revision you read; a change since then refuses the write with REV_CONFLICT and writes nothing");
 
-const oneOrMany = z.union([z.string(), z.array(z.string())]);
+/** Each value of a filter is one bound value of the query, and SQLite limits how many one query binds. */
+const MAX_FILTER_VALUES = 500;
+const manyValues = z.array(z.string()).max(MAX_FILTER_VALUES);
+const oneOrMany = z.union([z.string(), manyValues]);
 
 /** The filters list and outline share (UX round P3); a string of one value or a comma list, or an array. */
 const readFilters = {
-    projects: z.array(z.string()).optional().describe("any of these projects"),
+    projects: manyValues.optional().describe("any of these projects"),
     tag: oneOrMany.optional().describe("a tag, without case; several: any of them (all with --tag-mode all)"),
     tagMode: z.enum(["any", "all"]).optional(),
-    notTag: z.array(z.string()).optional().describe("none of these tags"),
+    notTag: manyValues.optional().describe("none of these tags"),
     worker: oneOrMany
         .optional()
         .describe(
@@ -355,7 +358,7 @@ export const workMethods = {
         name: "facets",
         params: z.object({
             project: z.string().optional().describe("one project; with none, every project"),
-            projects: z.array(z.string()).optional().describe("these projects"),
+            projects: manyValues.optional().describe("these projects"),
             all: z.boolean().optional().describe("every project"),
             root: z.string().optional().describe("count this item and what is below it"),
         }),
@@ -393,21 +396,25 @@ export const workMethods = {
         name: "changes",
         params: z.object({
             project: z.string().optional(),
-            projects: z.array(z.string()).optional(),
+            projects: manyValues.optional(),
             item: z.string().optional().describe("only the changes of this item"),
             actor: z.string().optional().describe("owner, a session id, a session title or a harness"),
-            kinds: z.array(z.string()).optional().describe("created, edited, moved, claimed, commented, logged, …"),
+            kinds: manyValues.optional().describe("created, edited, moved, claimed, commented, logged, …"),
             since: z
                 .union([z.number().int().nonnegative(), z.string()])
                 .optional()
                 .describe("after this seq (a number), or at or after this time (ISO)"),
             before: z.number().int().positive().optional().describe("before this seq: the next page"),
             limit: z.number().int().positive().max(500).optional().describe("default 100"),
+            follow: z
+                .boolean()
+                .optional()
+                .describe("with since and no before: the oldest matches first, to read on from head"),
         }),
         result: changesResultSchema,
         resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data?, title?, toTitle?, session? }[], head }`,
         effect: "read",
-        doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since.",
+        doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since. A since read cut at its limit gives the newest matches; with follow it gives the oldest matches after since, so reading on from head skips nothing.",
     }),
     triage: defineMethod({
         name: "triage",
@@ -818,6 +825,12 @@ export const workMethods = {
                 .enum(["ours", "theirs"])
                 .optional()
                 .describe("ours writes this side outside; theirs copies the outside here"),
+            connector: z
+                .string()
+                .optional()
+                .describe(
+                    "the pairing --resolve settles, for an item paired with several; default: the one that differs"
+                ),
             facts: z
                 .array(z.enum(SYNCED_FACTS))
                 .optional()

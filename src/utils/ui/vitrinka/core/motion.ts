@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/motion.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/motion.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // kit/core/motion.ts — the ONE motion door for script (Reader v2 D12,
 // vt-2070; Vitrinka for Teams D12). app.css :root declares every duration,
 // easing, distance, scale and blur once (the transitions.dev scale and its
@@ -141,12 +141,16 @@ export function scrollMotion(): ScrollBehavior {
   return motionOff() ? "auto" : "smooth";
 }
 
+const played = new WeakMap<Element, Animation>();
+
 /** Plays keyframes on el, or snaps to the last frame with motion off
  *  (reduced motion or press; returns null then). The animation fills forwards and is cancelled by
  *  the next `play` on the same element, so a reversed gesture never
  *  stacks two. */
 export function play(el: Element, frames: Keyframe[], opts: { duration: number; easing?: string; delay?: number }): Animation | null {
-  for (const running of el.getAnimations()) running.cancel();
+  // (GenesisTools) Only the animation this helper started: a CSS transition or another script's run stays.
+  played.get(el)?.cancel();
+  played.delete(el);
   if (motionOff() || typeof el.animate !== "function") {
     const last = frames[frames.length - 1];
     if (last && el instanceof HTMLElement) {
@@ -156,7 +160,9 @@ export function play(el: Element, frames: Keyframe[], opts: { duration: number; 
     }
     return null;
   }
-  return el.animate(frames, { duration: opts.duration, easing: opts.easing ?? ease.smoothOut, delay: opts.delay ?? 0, fill: "forwards" });
+  const animation = el.animate(frames, { duration: opts.duration, easing: opts.easing ?? ease.smoothOut, delay: opts.delay ?? 0, fill: "forwards" });
+  played.set(el, animation);
+  return animation;
 }
 
 /** Replays a one-shot CSS class (an animation keyed on it): off, reflow,

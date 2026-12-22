@@ -104,7 +104,7 @@ async function decodePieces(prepared: Prepared): Promise<Decoded[]> {
     const decoded: Decoded[] = [];
     for (const [index, piece] of prepared.pieces.entries()) {
         if (used.has(index) && piece.channel !== null) {
-            decoded[index] = { pcm: (await decodeTrack(piece, "mic", piece.channel)).pcm, piece };
+            decoded[index] = { pcm: (await decodeTrack({ piece, seat: "mic", channel: piece.channel })).pcm, piece };
         }
     }
     return decoded;
@@ -147,12 +147,14 @@ async function measureEmbeddings(prepared: Prepared, decoded: Decoded[]) {
 }
 
 async function embed(
-    encoder: { embed(samples: Float32Array): unknown },
+    encoder: { embed(input: { samples: Float32Array }): unknown },
     pcm: Decoded["pcm"],
     from: number,
     size: number
 ): Promise<number[] | undefined> {
-    const encoded = (await encoder.embed(pcm.copySamples({ fromSample: from, toSample: from + size }))) as {
+    const encoded = (await encoder.embed({
+        samples: pcm.copySamples({ fromSample: from, toSample: from + size }),
+    })) as {
         kind: string;
         embedding?: number[];
     };

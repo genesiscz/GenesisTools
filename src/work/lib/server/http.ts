@@ -3,6 +3,12 @@
  * table that the CLI, the MCP tools and the service answer. A route has no behaviour of its own: the entry (`entry.ts`,
  * `people-entry.ts`) says who asks, then the route calls the door as that caller.
  */
+import { decodedSegment } from "@app/work/ui/lib/search";
+import {
+    RequestBodyTimeoutError,
+    RequestBodyTooLargeError,
+    readBoundedWebBody,
+} from "@genesiscz/utils/http/bounded-body";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
@@ -23,8 +29,46 @@ import { secretRoute } from "./secret";
 
 const log = logger.child({ component: "work:http" });
 
-const MAX_BODY_CHARS = 1_000_000;
+const MAX_BODY_BYTES = 1_000_000;
 const PING_MS = 25_000;
+/** Stored files a browser shows without running anything of theirs; every other one is saved, never rendered here. */
+const INLINE_TYPES = /^(image\/(png|jpeg|gif|webp|avif|bmp)|video\/|audio\/|application\/pdf|text\/plain)/;
+
+/** The body while it stays under `maxBytes`: the read stops, and the stream is cancelled, at the first byte over it. */
+async function boundedBody(request: Request, maxBytes: number, over: string): Promise<Uint8Array | Response> {
+    try {
+        return await readBoundedWebBody(request, maxBytes);
+    } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) {
+            return refuse(413, "too-large", over);
+        }
+
+        if (error instanceof RequestBodyTimeoutError) {
+            return refuse(408, "timeout", "The body did not arrive in time.");
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * An uploaded HTML or SVG file would run its script with the owner's origin when a tab renders it. Such a file is a
+ * download, and a sandbox policy covers a browser that renders it anyway.
+ */
+function storedFile(path: string): Response {
+    const file = Bun.file(path);
+    const headers: Record<string, string> = {
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    };
+
+    if (!INLINE_TYPES.test(file.type)) {
+        headers["Content-Disposition"] = "attachment";
+        headers["Content-Security-Policy"] = "sandbox";
+    }
+
+    return new Response(file, { headers });
+}
 
 function isMethod(name: string): name is WorkMethodName {
     return Object.hasOwn(workMethods, name);
@@ -96,18 +140,18 @@ async function attachFile(input: {
 }): Promise<Response> {
     const { request, ref, name, call, admitted } = input;
 
-    if (Number(request.headers.get("content-length") ?? "0") > ATTACHMENT_MAX_BYTES) {
-        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
-    }
+    const bytes = await boundedBody(
+        request,
+        ATTACHMENT_MAX_BYTES,
+        "A file over 20 MB is not kept; attach its path instead."
+    );
 
-    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes instanceof Response) {
+        return bytes;
+    }
 
     if (bytes.byteLength === 0) {
         return refuse(400, "body", "The file is empty.");
-    }
-
-    if (bytes.byteLength > ATTACHMENT_MAX_BYTES) {
-        return refuse(413, "too-large", "A file over 20 MB is not kept; attach its path instead.");
     }
 
     const shown = await call("show", { ref }, { caller: admitted.caller(undefined, "unknown") });
@@ -178,7 +222,7 @@ export function createWorkHttpHandler(options: {
         const secretKind = /^\/secret\/([^/]+)$/.exec(path)?.[1];
 
         if (secretKind !== undefined) {
-            return secretRoute({ request, url, kind: decodeURIComponent(secretKind), entry, door });
+            return secretRoute({ request, url, kind: decodedSegment(secretKind), entry, door });
         }
 
         const kept = /^\/attachment\/([wh]_[a-z0-9]+)\/([^/]+)$/.exec(path);
@@ -211,16 +255,14 @@ export function createWorkHttpHandler(options: {
         }
 
         if (kept !== null) {
-            const file = attachmentPath(kept[1], decodeURIComponent(kept[2]));
-            return file === null
-                ? refuse(404, "not-found", "No such stored file.")
-                : new Response(Bun.file(file), { headers: { "Cache-Control": "private, max-age=3600" } });
+            const file = attachmentPath(kept[1], decodedSegment(kept[2]));
+            return file === null ? refuse(404, "not-found", "No such stored file.") : storedFile(file);
         }
 
         if (attachTo !== undefined) {
             return attachFile({
                 request,
-                ref: decodeURIComponent(attachTo),
+                ref: decodedSegment(attachTo),
                 name: url.searchParams.get("name") ?? "attachment",
                 call: door.call,
                 admitted,
@@ -267,12 +309,13 @@ async function callRoute(input: {
     admitted: Admitted;
 }): Promise<Response> {
     const { request, method, call, admitted } = input;
-    const text = await request.text();
+    const read = await boundedBody(request, MAX_BODY_BYTES, "The body is over the limit.");
 
-    if (text.length > MAX_BODY_CHARS) {
-        return refuse(413, "too-large", "The body is over the limit.");
+    if (read instanceof Response) {
+        return read;
     }
 
+    const text = new TextDecoder().decode(read);
     let raw: unknown;
 
     try {

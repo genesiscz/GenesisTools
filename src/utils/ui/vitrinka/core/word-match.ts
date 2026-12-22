@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/word-match.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/word-match.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The pickers' one search (Combobox, PeoplePicker, the Add menu): every word
 // typed must find a word of the row, in any order, folded for case and
 // diacritics ("eliska" finds "Eliška"). A word that starts a row's word

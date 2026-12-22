@@ -98,6 +98,7 @@ export function connectorConfigOf(layers: readonly RuleLayerInput[], connector: 
             ...(merged.linkTemplate !== undefined && merged.linkTemplate !== ""
                 ? { linkTemplate: merged.linkTemplate }
                 : {}),
+            ...(merged.name !== undefined && merged.name !== "" ? { name: merged.name } : {}),
             createTypes: merged.createTypes ?? [],
             scope: {
                 handoffTasks: merged.scope?.handoffTasks ?? false,

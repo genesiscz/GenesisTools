@@ -15,6 +15,7 @@ import { openWorkDb } from "../store/db";
 import { journalHead, selectItem, selectPairings } from "../store/rows";
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
+import { parentsFirst } from "./order";
 import { outOfScope, outsideRefs } from "./scope";
 import {
     noteStandingDrift,
@@ -123,9 +124,18 @@ class FakeConnector implements Connector<unknown> {
         const found = ask.remoteKeys.map((key) => this.remote.get(key)).filter((r): r is RemoteItem => r !== undefined);
         let level = [...found];
 
+        const seen = new Set(found.map((remote) => remote.remoteKey));
+
         while (ask.tree && level.length > 0) {
             const keys = new Set(level.map((remote) => remote.remoteKey));
-            level = [...this.remote.values()].filter((remote) => keys.has(remote.parentKey ?? ""));
+            level = [...this.remote.values()].filter(
+                (remote) => keys.has(remote.parentKey ?? "") && !seen.has(remote.remoteKey)
+            );
+
+            for (const remote of level) {
+                seen.add(remote.remoteKey);
+            }
+
             found.push(...level);
         }
 
@@ -924,6 +934,28 @@ describe("the connector methods", () => {
         expect(selectPairings(db, { connector: "fake" })).toEqual([]);
     });
 
+    test("a resolve that names a connector settles that pairing, not the first one that differs", async () => {
+        const id = await spot("s1", "bug", "ours");
+        await runSyncOnce(deps());
+        const pairing = selectPairings(db, { item: id })[0];
+        for (const connector of ["fake", "missing"]) {
+            applyChange(db, {
+                v: 1,
+                ts: new Date().toISOString(),
+                item: id,
+                actor: actor("s1"),
+                kind: "paired",
+                payload: { pairing: { ...pairing, connector, state: "drift" } },
+                origin: { via: "connector", id: connector },
+            });
+        }
+
+        const reply = await callWork("sync", { resolve: id, take: "theirs", connector: "missing" }, session(true));
+
+        expect(reply.ok).toBe(false);
+        expect(reply.diagnostics[0]?.message).toContain("missing");
+    });
+
     test("bulk resolution attempts every pairing and reports every thrown connector error", async () => {
         const id = await spot("s1", "bug", "ours");
         await runSyncOnce(deps());
@@ -1201,5 +1233,21 @@ describe("the counts per project (P8)", () => {
         await write(ctx("other"), { verb: "comment", ref: id, text: "a note" });
         await runSyncOnce(deps());
         expect(projectCounts(db)).toEqual([{ project: "App", spotted: 2, reopened: 0, fixed: 0, held: 1 }]);
+    });
+});
+
+describe("parentsFirst", () => {
+    test("a chain read child first is ordered without recursion, and a loop of parent keys ends", () => {
+        const chain = Array.from({ length: 100_000 }, (_, index) => ({
+            remoteKey: String(index),
+            parentKey: index === 99_999 ? null : String(index + 1),
+        }));
+        const ordered = parentsFirst(chain);
+        expect([ordered[0].remoteKey, ordered.at(-1)?.remoteKey, ordered.length]).toEqual(["99999", "0", 100_000]);
+        const loop = [
+            { remoteKey: "a", parentKey: "b" },
+            { remoteKey: "b", parentKey: "a" },
+        ];
+        expect(parentsFirst(loop)).toHaveLength(2);
     });
 });

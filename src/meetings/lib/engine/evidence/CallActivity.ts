@@ -12,12 +12,23 @@ import type { Hearing } from "../input/RecordingObservations";
 export class CallActivity {
     protected readonly heard;
     protected readonly people;
-    constructor(
-        protected readonly record: MeetingRecord,
-        protected readonly speakers: LineSpeakers,
-        hearings: readonly Hearing[],
-        protected readonly alternatives: ReadonlyMap<number, Hearing> = new Map()
-    ) {
+    protected readonly record: MeetingRecord;
+    protected readonly speakers: LineSpeakers;
+    protected readonly alternatives: ReadonlyMap<number, Hearing>;
+    constructor({
+        record,
+        speakers,
+        hearings,
+        alternatives = new Map(),
+    }: {
+        record: MeetingRecord;
+        speakers: LineSpeakers;
+        hearings: readonly Hearing[];
+        alternatives?: ReadonlyMap<number, Hearing>;
+    }) {
+        this.record = record;
+        this.speakers = speakers;
+        this.alternatives = alternatives;
         this.heard = new Map(hearings.map((row) => [row.index, row]));
         this.people = record.participants.filter((p) => !p.self).map((p) => p.name);
     }
@@ -83,6 +94,7 @@ export class CallActivity {
             heard.kind === "single" &&
             heard.samples >= 16000 &&
             heard.group &&
+            heard.opposite !== "speech" &&
             (!line.voice?.person || sameName(line.voice.person, person)) &&
             (!earlier?.speaker || sameName(earlier.speaker, person))
         ) {

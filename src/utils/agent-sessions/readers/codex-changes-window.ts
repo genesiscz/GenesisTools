@@ -4,7 +4,14 @@ import { isDeepStrictEqual } from "node:util";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { logger } from "@genesiscz/utils/logger";
 import type { ChangesWindowRead, ChangesWindowRequest, WindowWriter } from "../types";
-import { advanceLines, CHUNK_BYTES, changesCache, type LineFold, sameGeneration } from "./changes-window-cache";
+import {
+    advanceLines,
+    CHUNK_BYTES,
+    changesCache,
+    type LineFold,
+    periodStartIndex,
+    sameGeneration,
+} from "./changes-window-cache";
 import { parseCodexRollout, visitRolloutLine } from "./codex-changes";
 import { findCodexRollout } from "./codex-locate";
 
@@ -142,9 +149,7 @@ export function codexChangesWindow(sessionId: string, request: ChangesWindowRequ
         let index = Math.max(0, ledger.length - request.turns);
         // A period starts the window at the last turn before it, so its first read already reaches back far enough.
         if (request.since !== undefined) {
-            const since = request.since;
-            const first = ledger.findIndex((entry) => entry.at !== null && entry.at >= since);
-            index = Math.min(index, Math.max(0, first === -1 ? ledger.length - 1 : first - 1));
+            index = Math.min(index, periodStartIndex(ledger, request.since));
         }
         let start = ledger[index]?.offset ?? 0;
         for (const call of request.cover ?? []) {

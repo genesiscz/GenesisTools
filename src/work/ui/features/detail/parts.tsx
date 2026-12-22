@@ -294,6 +294,11 @@ export function InlineText({
     }
 
     const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+        // A key an input method takes for its candidates belongs to it.
+        if (event.nativeEvent.isComposing) {
+            return;
+        }
+
         if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             void save();

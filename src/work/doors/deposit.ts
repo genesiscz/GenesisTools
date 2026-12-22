@@ -1,5 +1,5 @@
 /**
- * One secret into the vault of this machine, behind a slot (ADR 0069). The secret is never a method parameter, a flag
+ * One secret into the vault of this machine, behind a slot (ADR 0086). The secret is never a method parameter, a flag
  * or a log field: a slot names where it goes, and the secret travels beside it. A new kind of slot is one row in
  * `DEPOSITS` and one in `SLOT_NEEDS`.
  */

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/button.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/button.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Buttons (Vitrinka for Teams D12; DESIGN.md § Component map, § Where
 // actions live): calm from spacing, not from removing actions. One primary
 // per surface (accent fill), secondaries bordered on surface-2, ghosts for

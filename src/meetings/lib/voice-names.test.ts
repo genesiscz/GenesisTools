@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -499,6 +499,22 @@ test("a stranger on a seat of one vetoes its owner, and never supplies a differe
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.every((row) => !row.person && row.reason === "not-the-seat-person")).toBe(true);
 });
+test("a named line that may not teach stays out of the exclusion label", async () => {
+    const { opened, record } = await sampledMeeting("named-exclusion");
+    addVoicePrint(record.project!, alice.person, basePrint, "fixture-model");
+    const lines = [5, 10, 15, 20].map((at, i) => ({
+        ...timedLine(i, at, [0, 1], "mic"),
+        canUseAsSeed: i !== 0,
+    }));
+    const labels = await voiceLabeler({ opened, settings, readLines: async () => lines }).propose({
+        project: record.project,
+        attended: [alice, bob],
+        lines: lines.map((l) => ({ index: l.index, fromSec: l.fromSec!, toSec: l.toSec!, seat: l.seat })),
+        certain: new Map([[0, alice.person]]),
+    });
+    expect(labels.map((row) => row.person)).toEqual([undefined, bob.person, bob.person, bob.person]);
+});
+
 test("sound selection uses a measured recorder clock or falls back to the seat's source channel", async () => {
     const sound = meetingSound({
         folder: "/fixture",
@@ -1037,6 +1053,27 @@ test("X6 saves only opted-in voice support, compares the frozen library and refu
     ).rejects.toThrow("support");
     const lost = await preparePreviewLabels({ opened, settings, voiceLibrary: snapshot.voiceLibrary });
     expect((await lost(settings.voice, 0.7))[0]?.learning).toBeUndefined();
+
+    // Another address under the same name leaves the saved name-only profile with no single owner.
+    const { prepareAffectedDrafts } = await import("./engine/learning/correction-draft");
+    const rivalPrint = { ...basePrint, embedding: [1, 1], sourceSha: "rival", meeting: "rival", track: "source-mic" };
+    const rival = insertVoiceSample({
+        project,
+        print: rivalPrint as typeof basePrint,
+        owner: { name: alice.person, email: "rival@example.com" },
+        source: sourceForVoicePrint(rivalPrint as typeof basePrint),
+        model: "fixture-model",
+        origin: "enrol",
+        acquiredBy: "manual",
+        decision: { token: "rival-token", item: "i9" },
+    });
+    if (rival.status !== "added") {
+        throw new Error("Missing rival print");
+    }
+    const config = meetingsConfigSchema.parse({});
+    config.global.speakerLabels.voice.prepareCorrectionDrafts = true;
+    await prepareAffectedDrafts({ store, config: async () => config, tokens: new Set(["rival-token"]) });
+    expect(existsSync(join(store.folder(record.id), "voice-correction-draft.json"))).toBe(true);
 });
 
 test("E10 preview consumes verified journal support, keeps refusals and withholds a missing proof", async () => {
@@ -1159,6 +1196,11 @@ test("E10 preview consumes verified journal support, keeps refusals and withhold
         learning: { policy: "verified", profiles: [{ ids: [sample.id] }] },
     });
     expect(label?.learning?.trialProfiles).toBeUndefined();
+    // A later write beside the decision (here a confidence) leaves the same decision standing.
+    await store.update(training.id, { command: "fixture", change: "refresh" }, (current) => {
+        current.items[0]!.confidence = 0.42;
+    });
+    expect((await run([proof]))[0]?.learning?.profiles).toMatchObject([{ ids: [sample.id] }]);
     expect(currentProfileDigest(readVoiceLibrary(), label!.learning!)).toBe(label!.learning!.digest);
     expect(await run([])).toEqual([]);
     await journal.revert({ meeting: training.id, token: entry!.token, actor: { kind: "window" } });

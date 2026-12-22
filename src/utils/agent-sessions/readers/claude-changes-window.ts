@@ -5,7 +5,7 @@ import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { logger } from "@genesiscz/utils/logger";
 import { cpuMeta, profiler } from "@genesiscz/utils/profile";
 import type { ChangesWindowRead, ChangesWindowRequest, SessionChangesWindow } from "../types";
-import { advanceLines, CHUNK_BYTES, changesCache, type LineFold } from "./changes-window-cache";
+import { advanceLines, CHUNK_BYTES, changesCache, type LineFold, periodStartIndex } from "./changes-window-cache";
 import { advanceFrom, type FileFold, merge } from "./claude-changes";
 import { advanceClaudeFacts, type FoldedFacts, sessionFacts } from "./claude-changes-facts";
 import { loadClaudeFacts, saveClaudeFacts } from "./claude-changes-facts-store";
@@ -111,9 +111,7 @@ function readWindow(path: string, request: ChangesWindowRequest, cache: Cache, q
     let index = Math.max(0, ledger.length - request.turns);
     // A period starts the window at the last turn before it, so its first read already reaches back far enough.
     if (request.since !== undefined) {
-        const since = request.since;
-        const first = ledger.findIndex((entry) => entry.at !== null && entry.at >= since);
-        index = Math.min(index, first === -1 ? ledger.length - 1 : Math.max(0, first - 1));
+        index = Math.min(index, periodStartIndex(ledger, request.since));
     }
     const previous = cache.main ? ledger.findIndex((entry) => entry.offset === cache.main?.start) : -1;
     if (previous >= 0 && ledger.length - previous <= Math.max(4 * request.turns, request.turns + 64)) {

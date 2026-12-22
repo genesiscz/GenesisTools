@@ -34,7 +34,7 @@ percentage.
    both candidates first, the longest clean line to hear and what each witness says. The answer names every line that
    holds this voice alone. A voice with less than 60 seconds of speech asks nothing. A line without a voice
    asks only when a decision or a task depends on it.
-6. **The model is the second layer.** With `words.witness` at `model`, the door of ADR 0086 is asked once, after the
+6. **The model is the second layer.** With `words.witness` at `model`, the door of ADR 0099 is asked once, after the
    rules, about the open voices alone. A refusal becomes a note, and the result of the rules stands. A preview never
    asks a model.
 7. **A guess stays a guess.** Nothing here applies a name, teaches a voice or changes a confirmed line. The evidence of

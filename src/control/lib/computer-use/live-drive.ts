@@ -2,12 +2,15 @@ import { createHash } from "node:crypto";
 import { untilAborted } from "@genesiscz/utils/async";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
+import { profiler } from "@genesiscz/utils/profile";
 import type { LiveBridge } from "./live-bridge";
 import type { Drive } from "./live-contract";
 import { dispatchVisual, finishText, groundWindow, statusText } from "./live-grounding";
 import type { Tracking } from "./live-tracking";
 import type { VisionAdapter, VisionFrame } from "./live-vision";
 import type { ComputerState, ComputerUse } from "./session";
+
+const prof = profiler.scope("control-live");
 
 interface Driver {
     computer: ComputerUse;
@@ -106,6 +109,8 @@ export async function driveWindow(plan: Drive, driver: Driver) {
             trace.push(turn);
             const view = await groundWindow(state, frame.bytes, plan, history, tracker);
             turn.groundingMs = performance.now() - start - turn.captureMs;
+            prof.record("capture", turn.captureMs);
+            prof.record("grounding", turn.groundingMs);
             await untilAborted(ready, signal);
             let command: string | undefined;
             let decision: ReturnType<typeof view.decode> | undefined = view.exact ?? view.tracked;
@@ -130,6 +135,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 ).finally(() => {
                     finished = true;
                     turn.modelMs = performance.now() - modelStart;
+                    prof.record("model", turn.modelMs);
                 });
                 // A notification can invalidate generation while the model
                 // is still working. Discard at most two such requests early.
@@ -165,6 +171,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 const check = performance.now();
                 const validation = await call(["current"]);
                 turn.validationMs = performance.now() - check;
+                prof.record("validation", turn.validationMs);
                 if (!validation.ok || typeof validation.current !== "boolean") {
                     throw new Error(validation.error ?? "Could not validate the live observation");
                 }
@@ -202,6 +209,7 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 turn.effect = "unknown";
                 const result = await dispatchVisual(decision, state, computer, budget);
                 turn.actionMs = performance.now() - before;
+                prof.record("dispatch", turn.actionMs);
                 turn.elapsedMs = performance.now() - start;
                 turn.effect = result.action.effect;
                 if (!result.ok && turn.effect === "not_started" && result.action.frameInvalidated) {

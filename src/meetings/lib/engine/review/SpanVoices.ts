@@ -8,7 +8,7 @@ import {
     type ReviewQuestionEvidence,
     rangeLines,
 } from "../../questions";
-import { reviewTargetVersion, voiceReviewScope } from "./RecurringReview";
+import { activityHolds, reviewTargetVersion, voiceReviewScope } from "./RecurringReview";
 import type { ReviewRequest } from "./ReviewPolicy";
 
 type Voice = NonNullable<ReviewQuestionEvidence["voice"]>;
@@ -120,8 +120,7 @@ function eligible(target: RangeItem) {
         evidence?.recordingClip &&
         !target.voices &&
         !target.segments &&
-        evidence.callActivity !== "stale" &&
-        evidence.callActivity !== "disputed" &&
+        activityHolds(evidence) &&
         !evidence.channelConflict &&
         !evidence.labelConflict &&
         evidence.strangerStretch === undefined &&

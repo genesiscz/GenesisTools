@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/came-by.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/came-by.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // How a change came (DESIGN.md § Motion rule 1, convergence P21-M7): a hand
 // (a press, a key) or a restore (a reload or a link landing before any hand
 // touched the document, Back or Forward a moment ago). ONE reading for every

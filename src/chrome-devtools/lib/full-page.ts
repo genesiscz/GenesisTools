@@ -71,7 +71,7 @@ export async function readPageMetrics(cdp: CdpLike): Promise<PageMetrics> {
 
 /**
  * Writes the whole page to `path` as ONE image: PNG, or WebP when the path ends in .webp and the image is at most
- * 16,383 px high (a taller one is refused before anything is captured). `maxHeight` (CSS px) cuts a longer page.
+ * 16,383 px a side (a larger one is refused before anything is captured). `maxHeight` (CSS px) cuts a longer page.
  */
 export async function captureFullPage(
     cdp: CdpLike,
@@ -87,10 +87,12 @@ export async function captureFullPage(
     const cut = options.maxHeight !== undefined && metrics.height > options.maxHeight;
     const height = cut && options.maxHeight !== undefined ? options.maxHeight : metrics.height;
     const segments = planSegments({ ...metrics, height });
+    const imageWidth = Math.round(metrics.width * metrics.scale);
     const imageHeight = Math.round(height * metrics.scale);
-    if (format === "webp" && imageHeight > WEBP_MAX_PX) {
+    if (format === "webp" && (imageWidth > WEBP_MAX_PX || imageHeight > WEBP_MAX_PX)) {
+        const remedy = imageWidth > WEBP_MAX_PX ? "write a .png" : "write a .png, or cut the page";
         throw new Error(
-            `the page is ${imageHeight} px high and a WebP image holds at most ${WEBP_MAX_PX} px: write a .png, or cut the page; nothing was written`
+            `the image would be ${imageWidth} x ${imageHeight} px and a WebP image holds at most ${WEBP_MAX_PX} px a side: ${remedy}; nothing was written`
         );
     }
 
@@ -104,7 +106,7 @@ export async function captureFullPage(
         }
 
         await writeFile(path, await encodeImage(await stackImages(parts), "webp"));
-        size = { width: Math.round(metrics.width * metrics.scale), height: imageHeight };
+        size = { width: imageWidth, height: imageHeight };
     } else {
         let writer: PngBandWriter | undefined;
         for (const segment of segments) {

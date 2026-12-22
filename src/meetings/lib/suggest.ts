@@ -419,7 +419,7 @@ function buildSuggestions(
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
     const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
-    const proposals = new ProposalReconciler(record.items, options.now, ties, reserved);
+    const proposals = new ProposalReconciler({ existing: record.items, now: options.now, ties, reserved });
     const prehistory = indicated.filter((item) => !proposals.has(item));
     const unlabeled = unlabeledView(
         options.meeting,
@@ -617,7 +617,12 @@ function buildSuggestions(
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(record, speakers, options.hearings, options.channelAlternatives)
+            ? new assignment.activity({
+                  record,
+                  speakers,
+                  hearings: options.hearings,
+                  alternatives: options.channelAlternatives,
+              })
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
@@ -653,6 +658,8 @@ function buildSuggestions(
         );
     }
 
+    let lineFindings: ReturnType<typeof evidenceItems>["findings"] | undefined;
+
     if (options.rules.includes("evidence") && options.evidence) {
         using _evidence = prof.section("rule.evidence");
         // Departures can shorten attendance. Only the present names depend on that change.
@@ -673,7 +680,9 @@ function buildSuggestions(
             activity,
             speakers,
             samePerson: options.samePerson,
+            ties,
         });
+        lineFindings = channel.findings;
 
         // A shared device's range may name the room person whose anchored voice cluster holds every line of it: the
         // one exception to candidate-only shared-device ranges. It stays a proposal at 0.7 with its candidates, to
@@ -806,6 +815,7 @@ function buildSuggestions(
         activity,
         ties,
         speakers,
+        findings: lineFindings,
         heard: options.hearings && new Map(options.hearings.map((row) => [row.index, row])),
         support: options.hearings && supportForRecord({ record, lines: sourceLines, heard: options.hearings }),
         labels: options.labels && new Map(options.labels.map((label) => [label.index, label])),
@@ -856,20 +866,18 @@ function buildSuggestions(
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
     }
-    // A previous presentation hint must not survive a missing recording or a different review policy.
-    if (options.rules.includes("evidence")) {
-        for (const item of taken) {
-            if (
-                item.kind === "speaker-range" &&
-                item.status === "suggested" &&
-                !item.decision &&
-                item.evidence?.repeatedLabel
-            ) {
-                delete item.evidence.repeatedLabel;
-            }
+    // A previous presentation hint must not survive a run that does not compute it again.
+    for (const item of taken) {
+        if (
+            item.kind === "speaker-range" &&
+            item.status === "suggested" &&
+            !item.decision &&
+            item.evidence?.repeatedLabel
+        ) {
+            delete item.evidence.repeatedLabel;
         }
     }
-    const askedItems = policy.asked(record.items, taken, context);
+    const askedItems = policy.asked({ previous: record.items, taken, context, record });
     // A line with a confirmed name is asked again only when the voice says that this person is not the speaker.
     const nameOf = confirmedNames(record.items);
     const unnamed = taken.filter(

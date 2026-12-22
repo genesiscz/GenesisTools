@@ -144,6 +144,8 @@ interface Edge {
 /** Every item with what orders and counts it, and every edge of the tree, in both directions. */
 interface Graph {
     items: Map<string, Slim>;
+    /** The same items per project, so a read over every project does not scan them all once per project. */
+    byProject: Map<string, Slim[]>;
     /** Under an id: the members of a handoff in slot order, then its children in the manual order. */
     below: Map<string, Edge[]>;
     above: Map<string, Edge[]>;
@@ -185,6 +187,18 @@ function loadGraph(db: Database): Graph {
         items.set(row.id, row);
     }
 
+    const byProject = new Map<string, Slim[]>();
+
+    for (const item of items.values()) {
+        const list = byProject.get(item.project);
+
+        if (list === undefined) {
+            byProject.set(item.project, [item]);
+        } else {
+            list.push(item);
+        }
+    }
+
     const edges = db
         .query<Edge, []>(`
         SELECT to_id AS above, from_id AS below, 'parent' AS via, NULL AS slot FROM refs WHERE kind = 'parent'
@@ -197,18 +211,25 @@ function loadGraph(db: Database): Graph {
     const below = new Map<string, Edge[]>();
     const above = new Map<string, Edge[]>();
 
+    /** Per parent, where each child sits in its list. */
+    const places = new Map<string, Map<string, number>>();
+
     for (const edge of edges) {
         if (!items.has(edge.above) || !items.has(edge.below) || edge.above === edge.below) {
             continue;
         }
 
         const siblings = below.get(edge.above) ?? [];
-        const twin = siblings.findIndex((other) => other.below === edge.below);
+        const place = places.get(edge.above) ?? new Map<string, number>();
+        const twin = place.get(edge.below);
 
-        // A member that is also a child of its handoff hangs there once, in its slot.
-        if (twin === -1) {
+        // A member that is also a child of its handoff hangs there once, in its slot. A membership without a slot (an
+        // epic's) orders nothing, so the child edge stays and the row keeps its place in the manual order.
+        if (twin === undefined) {
+            place.set(edge.below, siblings.length);
+            places.set(edge.above, place);
             siblings.push(edge);
-        } else if (edge.via === "member") {
+        } else if (edge.via === "member" && edge.slot !== null) {
             siblings[twin] = edge;
         } else {
             continue;
@@ -232,14 +253,18 @@ function loadGraph(db: Database): Graph {
         }
     }
 
-    return { items, below, above };
+    return { items, byProject, below, above };
 }
 
-/** The ids below an id on every level, each once. A loop of references ends where it closes. */
+/**
+ * The ids below an id on every level, each once, a child before the ids under it. It walks without recursion, so a
+ * chain of any depth fits, and a loop of references ends where it closes. Only the asked ids are kept: a set for every
+ * link of a long chain would grow with the square of its length.
+ */
 function descendantsIn(graph: Graph): (id: string) => Set<string> {
     const known = new Map<string, Set<string>>();
-    const open = new Set<string>();
-    const of = (id: string): Set<string> => {
+
+    return (id) => {
         const done = known.get(id);
 
         if (done !== undefined) {
@@ -247,28 +272,42 @@ function descendantsIn(graph: Graph): (id: string) => Set<string> {
         }
 
         const all = new Set<string>();
+        const walked = new Set<string>([id]);
+        const stack: string[] = [];
+        const push = (above: string) => {
+            const edges = graph.below.get(above) ?? [];
 
-        if (open.has(id)) {
-            return all;
-        }
+            for (let index = edges.length - 1; index >= 0; index--) {
+                stack.push(edges[index].below);
+            }
+        };
+        push(id);
 
-        open.add(id);
+        for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+            all.add(next);
 
-        for (const edge of graph.below.get(id) ?? []) {
-            all.add(edge.below);
+            if (walked.has(next)) {
+                continue;
+            }
 
-            for (const deeper of of(edge.below)) {
+            walked.add(next);
+            const held = known.get(next);
+
+            if (held === undefined) {
+                push(next);
+                continue;
+            }
+
+            for (const deeper of held) {
                 all.add(deeper);
+                walked.add(deeper);
             }
         }
 
-        open.delete(id);
         all.delete(id);
         known.set(id, all);
         return all;
     };
-
-    return of;
 }
 
 function rollupIn(graph: Graph, ids: Iterable<string>): Rollup {
@@ -298,9 +337,8 @@ function rollupIn(graph: Graph, ids: Iterable<string>): Rollup {
  */
 function rootsIn(graph: Graph, project: string | undefined): string[] {
     const inScope = (id: string) => project === undefined || graph.items.get(id)?.project === project;
-    const tops = [...graph.items.values()].filter(
-        (item) => inScope(item.id) && !(graph.above.get(item.id) ?? []).some((edge) => inScope(edge.above))
-    );
+    const candidates = project === undefined ? [...graph.items.values()] : (graph.byProject.get(project) ?? []);
+    const tops = candidates.filter((item) => !(graph.above.get(item.id) ?? []).some((edge) => inScope(edge.above)));
     const reached = new Set<string>();
     const queue = tops.filter((item) => !graph.above.has(item.id)).map((item) => item.id);
 
@@ -629,8 +667,8 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
         const below = descendants(node.id);
         const blockedBy = facts.blockedBy.get(node.id) ?? 0;
         const outside = item.fields.blockers?.length ?? 0;
-        const openBelow = (graph.below.get(node.id) ?? []).some((edge) => {
-            const state = graph.items.get(edge.below)?.state;
+        const openBelow = [...below].some((id) => {
+            const state = graph.items.get(id)?.state;
             return state !== undefined && isOpenState(state);
         });
         const hours = hoursIn(graph, [node.id, ...below]);
@@ -683,7 +721,7 @@ export function outline(db: Database, query: OutlineQuery): OutlineResult | { mi
 
 /** The synthetic top of one project: its counts over every item of the project, open and closed. */
 function projectNode(graph: Graph, entry: { project: string; roots: number }): OutlineNode {
-    const ids = [...graph.items.values()].filter((item) => item.project === entry.project);
+    const ids = graph.byProject.get(entry.project) ?? [];
     const key = projectNodeKey(entry.project);
     const created = ids.reduce(
         (min, item) => (item.created_ts < min ? item.created_ts : min),

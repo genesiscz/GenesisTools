@@ -83,7 +83,9 @@ describe("UI state on the server (ADR 0058)", () => {
 
     test("a stale ifRev is refused with REV_CONFLICT and writes nothing", async () => {
         await callWork("uiSet", { key: "web.views", value: { v: 1, views: [] } }, session());
-        await callWork("uiSet", { key: "web.views", value: { v: 1, views: [{ id: "a" }] } }, session());
+        expect(
+            await callWork("uiSet", { key: "web.views", value: { v: 1, views: [{ id: "a" }] }, ifRev: 1 }, session())
+        ).toMatchObject({ ok: true, data: { rev: 2 } });
 
         const stale = await callWork("uiSet", { key: "web.views", value: { v: 1, views: [] }, ifRev: 1 }, session());
         expect(stale).toMatchObject({ ok: false, diagnostics: [{ code: "REV_CONFLICT", data: { rev: 2 } }] });

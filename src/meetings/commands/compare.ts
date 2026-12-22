@@ -5,8 +5,8 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import type { Command } from "commander";
-import { fail, unknownMeetingText } from "../lib/shared";
-import { channelLevels, compareTranscripts, savedTranscript } from "../lib/transcript-comparison";
+import { fail } from "../lib/shared";
+import { compareMeetings } from "../lib/transcript-comparison";
 
 export function registerComparisonCommands(program: Command): void {
     program
@@ -19,24 +19,13 @@ export function registerComparisonCommands(program: Command): void {
         .option("--json", "include both readings of every source line and reference diagnostics")
         .action(async (left: string, right: string, opts: { reference?: string; json?: boolean }) => {
             try {
-                const store = new MeetingStore();
-                const config = await new MeetingsConfigStore().read();
-                const load = (ref: string) => {
-                    const record = store.read(ref);
-                    if (!record) {
-                        throw new Error(unknownMeetingText(store, ref));
-                    }
-                    return savedTranscript(store, record, config);
-                };
-                const a = await load(left),
-                    b = await load(right);
-                const ref = opts.reference;
-                const reference = ref?.endsWith(".json")
-                    ? channelLevels.parse(SafeJSON.parse(await Bun.file(ref).text(), { strict: true }))
-                    : ref
-                      ? await load(ref)
-                      : undefined;
-                const result = compareTranscripts(a, b, reference);
+                const result = await compareMeetings({
+                    store: new MeetingStore(),
+                    config: await new MeetingsConfigStore().read(),
+                    left,
+                    right,
+                    reference: opts.reference,
+                });
                 if (opts.json) {
                     out.result(SafeJSON.stringify(result, null, 2));
                     return;

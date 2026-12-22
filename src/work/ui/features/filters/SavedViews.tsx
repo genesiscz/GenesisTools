@@ -12,6 +12,7 @@ import {
     viewSearchString,
     viewsFor,
     type WebView,
+    withParentScope,
 } from "@app/work/ui/features/filters/filters";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
 import { formField, useKeptText } from "@app/work/ui/lib/drafts";
@@ -125,7 +126,7 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
             columns: visible,
             sort: settings.sort,
         };
-        void update((list) => upsertView(list, view));
+        void update((list) => upsertView(list, withParentScope(view, project)));
         clearName();
         setReplacing(undefined);
     };
@@ -264,12 +265,18 @@ export function SavedViews({ project, search, onSearchChange }: SavedViewsProps)
                                                     .filter((c) => c.visible)
                                                     .map((c) => c.id);
                                                 void update((list) =>
-                                                    upsertView(list, {
-                                                        ...view,
-                                                        search: viewSearchString(search),
-                                                        columns: visible,
-                                                        sort: settings.sort,
-                                                    })
+                                                    upsertView(
+                                                        list,
+                                                        withParentScope(
+                                                            {
+                                                                ...view,
+                                                                search: viewSearchString(search),
+                                                                columns: visible,
+                                                                sort: settings.sort,
+                                                            },
+                                                            project
+                                                        )
+                                                    )
                                                 );
                                             }}
                                         >

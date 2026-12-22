@@ -11,21 +11,52 @@ final class WidgetAwaitingConfirm: ObservableObject {
     /// The last confirm's outcome; a refusal carries the store's own words.
     @Published private(set) var outcome: WorkActionOutcome?
     private let source: WorkSource
+    /// The project of the rows on screen, and the number of the newest load; only that load publishes.
+    private var project: String?
+    private var generation = 0
+    /// How long a burst of store changes is gathered before one read.
+    var settle: Duration = .milliseconds(500)
+    /// The rows of one read of the service; a full read can leave more behind.
+    static let pageSize = 200
 
     init(source: WorkSource? = nil) {
         self.source = source ?? LiveWorkSource()
     }
 
+    var mayHaveMore: Bool { rows.count >= Self.pageSize }
+
     /// Reads what waits for the owner in one project, or in every project when `project` is nil.
     func load(project: String?) async {
+        generation += 1
+        let mine = generation
+        // The rows of another project are not this list's: they would be confirmed under the wrong heading.
+        if project != self.project { rows = []; failure = nil; outcome = nil }
+        self.project = project
         loading = true
-        defer { loading = false }
         do {
-            rows = try await source.awaitingConfirm(project: project)
+            let read = try await source.awaitingConfirm(project: project)
+            guard mine == generation else { return }
+            rows = read
             failure = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard mine == generation, !Task.isCancelled else { return }
             failure = error.localizedDescription
+        }
+        loading = false
+    }
+
+    /// Reads the list again when the store changes, one read for a burst.
+    func followChanges(project: String?) async {
+        let source = source
+        let (signals, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let events = Task { @MainActor in
+            for await event in source.changes() where event != .serviceDisconnected { signal.yield() }
+            signal.finish()
+        }
+        defer { events.cancel() }
+        for await _ in signals {
+            do { try await Task.sleep(for: settle) } catch { return }
+            await load(project: project)
         }
     }
 
@@ -43,10 +74,16 @@ final class WidgetAwaitingConfirm: ObservableObject {
             result = WorkActionOutcome(ok: false, message: error.localizedDescription)
         }
         if result.ok {
-            rows.removeAll { refs.contains($0.ref) }
-            result.message = refs.count == 1 ? "Confirmed" : "Confirmed \(refs.count) items"
+            let done = refs.filter { !result.skipped.contains($0) }
+            rows.removeAll { done.contains($0.ref) }
+            result.message = done.count == 1 ? "Confirmed" : "Confirmed \(done.count) items"
+            if !result.skipped.isEmpty {
+                result.message += " · \(Plural.count(result.skipped.count, "item")) had changed already"
+            }
         }
         outcome = result
+        // A read holds one page, and a skipped row has another state now.
+        if result.ok { await load(project: self.project) }
     }
 }
 
@@ -75,6 +112,10 @@ struct WidgetAwaitingList: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("tasks.awaiting.outcome")
             }
+            if model.mayHaveMore {
+                Text("These are the first \(WidgetAwaitingConfirm.pageSize); more wait behind them.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if model.rows.count > 1 {
                 let refs = model.rows.map(\.ref)
                 KitButton("Confirm all \(refs.count)", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,
@@ -87,7 +128,10 @@ struct WidgetAwaitingList: View {
             }
             ForEach(model.rows) { row in self.row(row) }
         }
-        .task(id: project ?? "") { await model.load(project: project) }
+        .task(id: project ?? "") {
+            await model.load(project: project)
+            await model.followChanges(project: project)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.awaiting")
     }

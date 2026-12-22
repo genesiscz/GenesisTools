@@ -80,7 +80,15 @@ export interface OfferInput {
     readonly single?: string;
 }
 
-function intervalReason(groups: readonly string[], masks: readonly MaskKind[], target?: string): IntervalReason {
+function intervalReason({
+    groups,
+    masks,
+    target,
+}: {
+    groups: readonly string[];
+    masks: readonly MaskKind[];
+    target?: string;
+}): IntervalReason {
     if (masks.includes("echo")) {
         return "echo";
     }
@@ -128,7 +136,11 @@ function partitions(input: VoiceSamplingInput, unit: "line" | "turn"): SamplingI
         return {
             fromSample,
             toSample,
-            reason: intervalReason(groups, contributing, target ?? (unit === "turn" ? groups[0] : undefined)),
+            reason: intervalReason({
+                groups,
+                masks: contributing,
+                target: target ?? (unit === "turn" ? groups[0] : undefined),
+            }),
             masks: contributing,
             groups,
         };

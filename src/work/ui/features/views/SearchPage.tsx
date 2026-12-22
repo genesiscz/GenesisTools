@@ -134,7 +134,7 @@ export function SearchPage({
                             autoFocus
                             onChange={(event) => setTyped(event.currentTarget.value)}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter") {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                                     const next = typed.trim() === "" ? undefined : typed;
                                     sent.current = next;
                                     onSearchChange({ q: next });

@@ -208,6 +208,14 @@ export interface JsonReplacement extends JsonSpan {
     value: Buffer;
 }
 
+/** The length `withJsonValues` would return, without building it: a caller that caps the result checks first. */
+export function jsonLengthWith(bytes: Buffer, replacements: readonly JsonReplacement[]): number {
+    return replacements.reduce(
+        (length, replacement) => length + replacement.value.length - (replacement.end - replacement.start),
+        bytes.length
+    );
+}
+
 /** `bytes` with each span replaced by its value. The spans must not overlap. */
 export function withJsonValues(bytes: Buffer, replacements: readonly JsonReplacement[]): Buffer {
     const sorted = [...replacements].sort((a, b) => a.start - b.start);

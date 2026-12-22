@@ -18,7 +18,9 @@ final class HubWorkModel: ObservableObject {
 
     init(source: WorkSource? = nil, defaults: UserDefaults = HubDefaults.store) {
         self.defaults = defaults
-        screen = WorkScreenModel(source: source ?? LiveWorkSource(), outlinePreferences: HubDefaults.workOutline)
+        // A caller's own store holds the outline options too, so a scratch store never reaches the shared one.
+        let outline = defaults === HubDefaults.store ? HubDefaults.workOutline : WorkOutlinePreferences(store: defaults)
+        screen = WorkScreenModel(source: source ?? LiveWorkSource(), outlinePreferences: outline)
         // No reload while nobody can see the hub (Hub/HubVisibility.swift); one when it shows again.
         screen.setVisible(HubVisibility.shared.visible)
         HubVisibility.shared.onChange(self) { model, visible in model.screen.setVisible(visible) }
@@ -390,6 +392,7 @@ struct WorkMain: View {
                 }
                 // `.edit`, not the default: a click takes the focus only for an edit interaction. The default asks for
                 // all-controls keyboard navigation, which is off on a new Mac, so a row click left the arrows with no target.
+                .onChange(of: beside, initial: true) { _, beside in screen.listIsReplacedByDetail = !beside }
                 .focusable(interactions: .edit)
                 // The selected row shows where the keys go; a ring around the list and the inspector together says nothing.
                 .focusEffectDisabled()
@@ -410,7 +413,7 @@ struct WorkMain: View {
                               screen.results?.containers.contains(where: { $0.ref == ref }) == true else { return .ignored }
                         screen.toggleContainer(ref)
                     case .escape:
-                        if screen.isMultiSelection { screen.clearMultiSelection(); return .handled }
+                        if !screen.selectedRefs.isEmpty { screen.clearMultiSelection(); return .handled }
                         guard screen.selection != nil else { return .ignored }
                         screen.closeItem()
                     default: return .ignored
@@ -636,7 +639,8 @@ struct WorkHeader: View {
         let awaiting = snapshot.awaitingConfirm.count
         let confirm: [(text: String, section: String, count: Int, symbol: String)] = awaiting == 0 ? []
             : [("\(Plural.count(awaiting, "item")) to confirm", WorkItemsView.awaitingTitle, awaiting, "checkmark.seal")]
-        return confirm + [(Plural.count(snapshot.containers.count, "handoff or epic", "handoffs and epics"), WorkItemsView.containersTitle, snapshot.containers.count, "tray.full"),
+        let containers = WorkItemsProjection.sectionContainers(snapshot.containers, outline: screen.outline?.nodes ?? []).count
+        return confirm + [(Plural.count(containers, "handoff or epic", "handoffs and epics"), WorkItemsView.containersTitle, containers, "tray.full"),
                 (Plural.count(snapshot.spotted.count, "spotted item"), WorkItemsView.spottedTitle, snapshot.spotted.count, "eye"),
                 (Plural.count(snapshot.reopened.count, "reopened item"), WorkItemsView.reopenedTitle, snapshot.reopened.count, "arrow.uturn.backward")]
     }

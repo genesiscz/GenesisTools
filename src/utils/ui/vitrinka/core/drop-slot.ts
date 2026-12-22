@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/drop-slot.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/drop-slot.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Where a moved row lands in a rank-ordered list, in the rank door's words
 // (POST /tasks/{id}/rank, store.RankTask): `before` is the neighbour that
 // ends up ABOVE the moved row, `after` the one BELOW it — the server refuses

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/record-host.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/record-host.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // RecordHost (DESIGN.md § Interaction "Opening things: one stack, one zoom",
 // § Measures (record), § Motion; unify Phase 1): the ONE frame a record
 // stands in — a task, the sprint card, Eve's plan card, a queue's detail —

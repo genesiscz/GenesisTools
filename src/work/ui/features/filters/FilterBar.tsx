@@ -162,6 +162,11 @@ function QueryField({ inputRef, value, onCommit }: QueryFieldProps) {
                 onValueChange={setText}
                 data-e2e="work-filter-query"
                 onKeyDown={(event) => {
+                    // An input method's own Enter and Escape pick or drop a candidate.
+                    if (event.nativeEvent.isComposing) {
+                        return;
+                    }
+
                     // Escape hands the keys back to the view; Enter writes the URL without the wait.
                     if (event.key === "Escape") {
                         event.currentTarget.blur();

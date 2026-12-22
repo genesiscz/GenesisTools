@@ -15,6 +15,7 @@ import {
 import { type MeetingItem, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { localTime } from "@genesiscz/utils/transcribe/render";
 import { checkDocumentFacts, checkDocumentOutput } from "../testing/document-checks";
 import { correctedTranscriptRead } from "../window-reads";
 import { adoptPolishedDraft, initPolished, polishedModuleSource } from "./adopt";
@@ -519,6 +520,44 @@ describe("buildPolished", () => {
     });
 });
 
+describe("automatic commitments", () => {
+    const record = { id: "m", items: [], participants: [], speakers: { labels: {} } } as unknown as Parameters<
+        typeof buildAutomaticPolished
+    >[0]["record"];
+    const actions = (text: string) =>
+        buildAutomaticPolished({
+            record,
+            transcript: {
+                state: "available",
+                sourceId: "source",
+                entries: [{ speaker: "Alice Example", text, startSec: 0, endSec: 8 }],
+            },
+        }).claims.filter((claim) => claim.kind === "action");
+
+    test("the sentence that promises decides whether it is a question and which date is due", () => {
+        expect(actions("I will send the draft? Thanks.")).toEqual([]);
+        expect(actions("I will send the draft. Thanks.")).toMatchObject([{ citation: { line: 1 } }]);
+        expect(actions("I will send the draft. The audit is due by 2028-04-20.")).toMatchObject([{ due: null }]);
+        expect(actions("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([{ due: "2028-04-20" }]);
+        expect(actions("I will send the draft to Acme Inc. The audit is due by 2028-04-20.")).toMatchObject([
+            { due: null },
+        ]);
+    });
+
+    test.each([
+        "I will send the draft to Acme Inc. by 2028-04-20.",
+        "We will review ticket no. 5 by 2028-04-20.",
+        "I will send the draft, the notes etc. by 2028-04-20.",
+        "I will send the draft as č. 5 by 2028-04-20.",
+        "I will send the draft to Acme s.r.o. by 2028-04-20.",
+        "I will send the draft to Acme Inc. (London) by 2028-04-20.",
+        "We will review ticket no. B12 by 2028-04-20.",
+        "I will send the draft as č. B12 by 2028-04-20.",
+    ])("an abbreviation does not end the commitment: %s", (text) => {
+        expect(actions(text)).toMatchObject([{ due: "2028-04-20" }]);
+    });
+});
+
 describe("polish final document evidence", () => {
     test("renders the authored facts and consequential question, and catches corrupt final bytes", async () => {
         using _router = withoutPlaybackRouter();
@@ -650,7 +689,7 @@ describe("polish final document evidence", () => {
         const checkOutput = (output: string) =>
             checkDocumentOutput({
                 markdown: output,
-                allowedDates: ["2028-04-12", "2028-04-20"],
+                allowedDates: [localTime(start).slice(0, 10), "2028-04-20"],
                 consequentialQuestions: [{ id: "i1", text: question }],
             });
 
@@ -724,6 +763,17 @@ describe("polish final document evidence", () => {
                 { kind: "changed-fact", fact, field, expected: original, observed: changed },
             ]);
         }
+        // Without the delimiter row the lines below the header are not a table, so no row is read from them.
+        const noTable = markdown.replace("| --- | --- | --- | --- | --- | --- | --- |", "");
+        expect(noTable).not.toBe(markdown);
+        expect(checkDocumentFacts(noTable, expected)).toContainEqual({ kind: "missing-fact", fact: "metrics review" });
+        // A quote of the question in the summary is not the review row that asks it.
+        const onlyQuoted = markdown
+            .split("\n")
+            .filter((line) => !(line.startsWith("- **") && line.includes(question)))
+            .join("\n")
+            .replace("covered the sandbox.", `covered the sandbox. ${question}`);
+        expect(checkOutput(onlyQuoted)).toContainEqual({ kind: "hidden-consequential-question", value: "i1" });
         expect(checkDocumentFacts(markdown.replace(/^\| metrics review .*\n/m, ""), expected)).toEqual([
             { kind: "missing-fact", fact: "metrics review" },
         ]);
@@ -920,7 +970,7 @@ describe("authorless document", () => {
                 input,
                 language: "en",
                 signal: new AbortController().signal,
-                binding: excerptBinding({ compute: localCompute(worker), profile, languages: ["en"] }),
+                binding: excerptBinding({ compute: localCompute({ worker: worker }), profile, languages: ["en"] }),
             });
         };
         expect((await run([0], false)).status).toBe("fallback");
@@ -1105,6 +1155,16 @@ describe("authorless document", () => {
         expect(buildAutomaticPolished({ ...source, screenSpellingLines: [1] }).markdown).toBe(clean.markdown);
     });
 
+    test("a later refusal of something else keeps the promise", () => {
+        const text = "I will send the draft. I won't attend the call.";
+        const source = {
+            ...input,
+            transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+        };
+        const claims = buildAutomaticPolished(source).claims;
+        expect(claims.map((c) => c.kind)).toContain("action");
+    });
+
     test("a retraction in the same source turn blocks the positive claim, even with no owner", () => {
         for (const text of [
             "I will send the draft. I changed my mind and will not send it.",
@@ -1236,6 +1296,19 @@ describe("authorless document", () => {
         ]);
         expect(claimsFor("I will send the draft by 2028-04-20. Thanks.")).toMatchObject([
             { quote: "I will send the draft by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("Platí plán B. Já pošlu návrh do 2028-04-20.")).toMatchObject([
+            { quote: "Já pošlu návrh do 2028-04-20.", due: "2028-04-20" },
+        ]);
+        expect(claimsFor("I will send plan B. The review is by 2028-04-20.")).toMatchObject([
+            { quote: "I will send plan B.", due: null },
+        ]);
+        expect(claimsFor("I will call J. Smith by 2028-04-20. Thanks.")).toMatchObject([
+            { quote: "I will call J. Smith by 2028-04-20.", due: "2028-04-20" },
+        ]);
+        // The clear-statement path shares the join, so an abbreviation does not cut a later promise either.
+        expect(claimsFor("Hotovo. Já to pošlu jako č. 5 zítra.")).toMatchObject([
+            { quote: "Já to pošlu jako č. 5 zítra." },
         ]);
         expect(claimsFor("Ja ti to pošlem zajtra.")).toHaveLength(1);
         expect(claimsFor("Hotovo. Já to připravím.")).toHaveLength(1);

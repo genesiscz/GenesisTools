@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/dropdown-menu.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/dropdown-menu.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // shadcn DropdownMenu on radix: the `.` actions menu and per-row "more".
 // Items are text rows at body ink with a hairline between groups; a row may
 // carry a fixed leading slot (`lead`, ItemLead) — never a free icons grid.
@@ -83,14 +83,17 @@ function OpenOnChecked() {
   return <span ref={ref} hidden />;
 }
 
-export function DropdownMenuSubContent({ className, ...props }: ComponentProps<typeof Primitive.SubContent>) {
+export function DropdownMenuSubContent({ className, children, ...props }: ComponentProps<typeof Primitive.SubContent>) {
   return (
     <Primitive.Portal>
       <Primitive.SubContent
         data-tier="panel"
-        className={cn("vt-island vt-menu z-[var(--z-menu)] min-w-[180px] overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-vk-foreground shadow-float outline-none", className)}
+        // (GenesisTools) A long submenu caps at the room Radix says is left and scrolls inside, as the menu does.
+        className={cn("vt-island vt-menu z-[var(--z-menu)] flex max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[180px] flex-col overflow-hidden rounded-panel border border-hairline-2 p-1 leading-5 text-vk-foreground shadow-float outline-none", className)}
         {...props}
-      />
+      >
+        <div className="pm-picker-scroll min-h-0 overflow-y-auto overscroll-contain">{children}</div>
+      </Primitive.SubContent>
     </Primitive.Portal>
   );
 }

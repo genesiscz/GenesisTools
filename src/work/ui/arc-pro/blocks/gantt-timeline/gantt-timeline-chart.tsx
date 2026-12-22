@@ -8,7 +8,7 @@ import type { MotionValue, Transition } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import { motionTokens } from "@ui/arc/lib/motion-tokens";
 import type { GanttGrouping, GanttZoom, Lane, Plan } from "./gantt-timeline-model";
-import { DAY, clamp, monthName, monthShort, short } from "./gantt-timeline-model";
+import { DAY, clamp, committedSpan, monthName, monthShort, short } from "./gantt-timeline-model";
 import { Face, StatusIcon, TeamIcon, toneVar } from "./gantt-timeline-parts";
 import styles from "./gantt-timeline.module.css";
 
@@ -164,9 +164,17 @@ function Bar({ plan, stage, scale, days, reduced, hidden, first, selected, tabba
     event.stopPropagation();
     session.current = null;
     if (!s.moved) { onSelect(task.id, true); return; }
-    const nextStart = Math.round(start.get()), nextLen = task.milestone ? 0 : Math.max(1, Math.round(len.get()));
+    const next = committedSpan(s.mode, { start: start.get(), len: len.get() }, plan, Boolean(task.milestone));
     setDrag(null);
-    onCommit(task.id, nextStart, nextLen, s.mode === "move" ? "move" : "resize");
+    onCommit(task.id, next.start, next.len, s.mode === "move" ? "move" : "resize");
+  }
+  // (GenesisTools) A gesture the browser took over saves nothing and opens nothing; the bar settles back.
+  function cancel(event: ReactPointerEvent<HTMLElement>) {
+    const s = session.current;
+    if (!s || s.pointer !== event.pointerId) return;
+    event.stopPropagation();
+    session.current = null;
+    setDrag(null);
   }
 
   function onKey(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -182,7 +190,7 @@ function Bar({ plan, stage, scale, days, reduced, hidden, first, selected, tabba
     if (event.key === "Escape" && selected) { event.preventDefault(); onSelect(null, false); }
   }
 
-  const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: end };
+  const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: cancel };
   const pct = Math.round((task.progress ?? 0) * 100);
   const tip = <AnimatePresence>
     {drag && <motion.span key="tip" className={styles.tip} data-below={first || undefined}

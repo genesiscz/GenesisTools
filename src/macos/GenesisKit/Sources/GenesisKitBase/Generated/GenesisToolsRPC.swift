@@ -12634,8 +12634,9 @@ public struct WorkChangesParams: Codable, Sendable {
     public var `since`: WorkChangesParamsSince?
     public var `before`: Int?
     public var `limit`: Int?
+    public var `follow`: Bool?
     public var `call`: WorkChangesParamsCall?
-    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: Int? = nil, `limit`: Int? = nil, `call`: WorkChangesParamsCall? = nil) {
+    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: Int? = nil, `limit`: Int? = nil, `follow`: Bool? = nil, `call`: WorkChangesParamsCall? = nil) {
         self.`project` = `project`
         self.`projects` = `projects`
         self.`item` = `item`
@@ -12644,9 +12645,10 @@ public struct WorkChangesParams: Codable, Sendable {
         self.`since` = `since`
         self.`before` = `before`
         self.`limit` = `limit`
+        self.`follow` = `follow`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `projects`; case `item`; case `actor`; case `kinds`; case `since`; case `before`; case `limit`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `projects`; case `item`; case `actor`; case `kinds`; case `since`; case `before`; case `limit`; case `follow`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -12657,6 +12659,7 @@ public struct WorkChangesParams: Codable, Sendable {
         self.`since` = try box.decodeIfPresent(WorkChangesParamsSince.self, forKey: .`since`)
         self.`before` = try box.decodeIfPresent(Int.self, forKey: .`before`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
+        self.`follow` = try box.decodeIfPresent(Bool.self, forKey: .`follow`)
         self.`call` = try box.decodeIfPresent(WorkChangesParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -12669,6 +12672,7 @@ public struct WorkChangesParams: Codable, Sendable {
         try box.encodeIfPresent(`since`, forKey: .`since`)
         try box.encodeIfPresent(`before`, forKey: .`before`)
         try box.encodeIfPresent(`limit`, forKey: .`limit`)
+        try box.encodeIfPresent(`follow`, forKey: .`follow`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }
@@ -26694,23 +26698,26 @@ public struct WorkSyncParams: Codable, Sendable {
     public var `all`: Bool?
     public var `resolve`: String?
     public var `take`: WorkSyncParamsTake?
+    public var `connector`: String?
     public var `facts`: [WorkSyncParamsFactsItem]?
     public var `call`: WorkSyncParamsCall?
-    public init(`release`: String? = nil, `all`: Bool? = nil, `resolve`: String? = nil, `take`: WorkSyncParamsTake? = nil, `facts`: [WorkSyncParamsFactsItem]? = nil, `call`: WorkSyncParamsCall? = nil) {
+    public init(`release`: String? = nil, `all`: Bool? = nil, `resolve`: String? = nil, `take`: WorkSyncParamsTake? = nil, `connector`: String? = nil, `facts`: [WorkSyncParamsFactsItem]? = nil, `call`: WorkSyncParamsCall? = nil) {
         self.`release` = `release`
         self.`all` = `all`
         self.`resolve` = `resolve`
         self.`take` = `take`
+        self.`connector` = `connector`
         self.`facts` = `facts`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `release`; case `all`; case `resolve`; case `take`; case `facts`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `release`; case `all`; case `resolve`; case `take`; case `connector`; case `facts`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`release` = try box.decodeIfPresent(String.self, forKey: .`release`)
         self.`all` = try box.decodeIfPresent(Bool.self, forKey: .`all`)
         self.`resolve` = try box.decodeIfPresent(String.self, forKey: .`resolve`)
         self.`take` = try box.decodeIfPresent(WorkSyncParamsTake.self, forKey: .`take`)
+        self.`connector` = try box.decodeIfPresent(String.self, forKey: .`connector`)
         self.`facts` = try box.decodeIfPresent([WorkSyncParamsFactsItem].self, forKey: .`facts`)
         self.`call` = try box.decodeIfPresent(WorkSyncParamsCall.self, forKey: .`call`)
     }
@@ -26720,6 +26727,7 @@ public struct WorkSyncParams: Codable, Sendable {
         try box.encodeIfPresent(`all`, forKey: .`all`)
         try box.encodeIfPresent(`resolve`, forKey: .`resolve`)
         try box.encodeIfPresent(`take`, forKey: .`take`)
+        try box.encodeIfPresent(`connector`, forKey: .`connector`)
         try box.encodeIfPresent(`facts`, forKey: .`facts`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }

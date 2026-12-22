@@ -348,7 +348,7 @@ sanitized), `--documents <n>` (document hops to print, default 40), `--summary` 
 | `nav <url> [--new] [--spa] [--wait-for <sel>] [--wait-text <t>]` | Navigates a tab, opens a new one, or moves a single-page app in place |
 | `shot [path] [--full]` | Screenshot of what the tab shows now, default `/tmp/shot.png`; `--full` is ONE image of the whole page at any height, without a scroll first (segments of 8,192 device px, joined); refuses an output that is no `.png`; with `--mark` or `--annotate`, an annotated shot (see [Annotated page shots](#annotated-page-shots-shot---mark-shots)) |
 | `shot <path> --mark <loc> [--label <t>] [--at <side>] [--clip <loc>] [--pad <px>] [--annotate <plan>] [--preset <name>] [--raw]` | An annotated image of what the tab shows now and the marks; `--raw` adds the raw image (see below) |
-| `snap [path] [--timeout <ms>] [--step <px>] [--max-height <px>] [--json]` | The whole page as ONE image, default `/tmp/snap.png`: scrolls from the top in steps of one screen so lazy images load (each step waits up to 1.5 s for its images, the pass up to `--timeout`, 30 s), puts the scroll back, then captures. Prints the path, then the size, the segment count and how many images did not load. `.webp` only up to 16,383 px high |
+| `snap [path] [--timeout <ms>] [--step <px>] [--max-height <px>] [--json]` | The whole page as ONE image, default `/tmp/snap.png`: scrolls from the top in steps of one screen so lazy images load (each step waits up to 1.5 s for its images, the pass up to `--timeout`, 30 s), puts the scroll back, then captures. Prints the path, then the size, the segment count and how many images did not load. `.webp` only up to 16,383 px a side |
 | `archive <url...> --out <dir> [--no-image] [--timeout <ms>] [--step <px>] [--max-height <px>] [--json]` | Saves each page as a folder in `--out`, named by the host and the path (`example-com-blog`, a taken name gets `-2`, so no folder is written into twice): `page.png` (the `snap` pass, then ONE image), `page.mhtml`, `page.html` (the rendered DOM), `page.txt` (innerText) and `meta.json` (url, final URL, HTTP status, title, time, size, segments, images not loaded, notes: a login wall, a captcha, a timeout, a cut). Writes `README.md` with one row per page. Each URL opens in a new tab that closes when its page is saved; an open tab is never navigated or closed. A page that fails does not stop the others; the exit code is then 1 |
 | `grid [path] [--region x,y,w,h] [--step 60] [--full]` | Screenshot with a pixel grid burned in (needs ImageMagick) |
 | `snapshot [--text] [--json]` | The tab's controls (role, label, value) and, with `--text`, its visible text |
@@ -356,7 +356,7 @@ sanitized), `--documents <n>` (document hops to print, default 40), `--summary` 
 | `fill <label> [text] [--stdin] [--nth <n>] [--json]` | Replaces a field's text, then reads it back inside the page |
 | `scroll [down or up]` | Scrolls by most of a screen, so controls below the fold come into view |
 
-Every command in this table except `cookies`, `rm-cookie` and `grid` takes `--match`. `grid` shoots the most recently
+Every command in this table except `cookies`, `rm-cookie`, `grid` and `archive` takes `--match`. `grid` shoots the most recently
 active tab, with ImageMagick's `magick` (default output `/tmp/grid.png`): read the label, click the pixel, on pages
 where accessibility-tree tools see nothing.
 

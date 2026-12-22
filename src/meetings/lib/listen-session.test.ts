@@ -37,6 +37,7 @@ import {
     questionKey,
     questionView,
     questionWarnings,
+    reviewTargetBounds,
     wordQuestions,
 } from "./questions";
 import { sineToneSound } from "./tone-sound";
@@ -671,7 +672,7 @@ describe("optional review policy", () => {
             },
         });
         const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
-        const proposals = new ProposalReconciler(meeting.items, now);
+        const proposals = new ProposalReconciler({ existing: meeting.items, now });
         const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
         expect(voiceQuestions[0]?.choices).toEqual(names.slice(0, 1));
         new ConsequentialReview().schedule({
@@ -737,7 +738,7 @@ describe("optional review policy", () => {
             },
         });
         const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
-        const proposals = new ProposalReconciler(meeting.items, now);
+        const proposals = new ProposalReconciler({ existing: meeting.items, now });
         const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
         new ConsequentialReview().schedule({
             context,
@@ -752,6 +753,7 @@ describe("optional review policy", () => {
         const q = openQuestions(meeting)[0]!;
         expect(q.choices).toEqual([remote, local]);
         expect(speakers.choices([0])).toEqual([remote]);
+        expect(speakers.correctionChoices(0, [remote, "Dana Other"])).toEqual([remote, "Dana Other", local]);
         expect(q.evidence?.review).toMatchObject({ inputChoices: [remote] });
         const reloaded = structuredClone(meeting);
         refreshSpeakerQuestions(reloaded.items, context);
@@ -847,6 +849,22 @@ describe("optional review policy", () => {
         expect(selected.questions.map((q) => q.decides)).toEqual([["i1"], ["i2"]]);
         expect(selected.questions[1]?.clip).toEqual({ fromSec: 30, toSec: 34 });
         expect(selected.questions[1]?.evidence?.review).toMatchObject({ representative: { fromSec: 30, toSec: 34 } });
+    });
+
+    test("a narrowed line question names the time it now plays", async () => {
+        const { meeting } = await fixture([speaker("i1", 10, "Alice Example"), speaker("i2", 30, "Bob Example")]);
+        const selected = selectReviewQuestions(
+            [
+                candidate("i1", 10, { evidence: { consequential: true } }),
+                candidate("i1", 10, {
+                    toSec: 34,
+                    decides: ["i1", "i2"],
+                    question: 'Who says "move the plan" (0:10 to 0:34, your side)?',
+                }),
+            ],
+            meeting.items
+        );
+        expect(selected.questions[1]?.question).toBe('Who says "move the plan" (00:30 to 00:34, your side)?');
     });
 
     test("a timed word keeps its own occurrence when the rules budget is already full", async () => {
@@ -1007,6 +1025,47 @@ describe("optional review policy", () => {
         expect(meeting.items).toEqual(original);
     });
 
+    test("a word clip belongs to the first term; every other target keeps its own occurrence", async () => {
+        const words = Array.from({ length: 40 }, (_, index) => `word${index}`).join(" ");
+        const entries: TranscriptEntry[] = [
+            { speaker: "A", startSec: 10, text: `Ada ${words} termo done` },
+            { speaker: "B", startSec: 30, text: "next" },
+        ];
+        const clip = { fromSec: 10, toSec: 14 };
+        const { meeting } = await fixture([
+            term("i1", 10),
+            term("i2", 10, { heard: "termo" }),
+            question("i3", { about: "term", heard: "Ada", decides: ["i1", "i2"], toSec: 14, clip }),
+        ]);
+        const { packet } = prepareMeetingReview({ record: meeting, sourceRevision: "r1", entries });
+        const late = packet.targets.find((target) => target.targetId === "i2");
+        expect(late?.fromSec).toBeGreaterThan(20);
+        expect(packet.targets.find((target) => target.targetId === "i1")).toMatchObject(clip);
+
+        const second = { ...meeting.items[1]!, atSec: 11 } as MeetingItem;
+        const word = asQuestion(meeting.items[2]);
+        expect(reviewTargetBounds(second, word)).toEqual({ fromSec: 11, toSec: 11 });
+    });
+
+    test("an answered first term takes its word clip with it", async () => {
+        const { meeting } = await fixture([
+            term("i1", 10, { status: "confirmed", rules: [MeetingRule.User] }),
+            term("i2", 30, { heard: "termo", evidence: { endSec: 33 } }),
+        ]);
+        const word = candidate("i1", 10, {
+            about: "term",
+            heard: "Ada",
+            question: 'What is "Ada" at 0:10?',
+            decides: ["i1", "i2"],
+            toSec: 34,
+            clip: { fromSec: 10, toSec: 14 },
+        });
+        const { questions } = selectReviewQuestions([word], meeting.items);
+        expect(questions[0]?.decides).toEqual(["i2"]);
+        expect(questions[0]?.clip?.fromSec).toBe(30);
+        expect(questions[0]?.fromSec).toBe(30);
+    });
+
     test("a skipped opt-in question reopens for a different hypothesis and keeps a distinct key", async () => {
         const { meeting } = await fixture([speaker("i1", 10, "Alice Example")]);
         const target = meeting.items[0];
@@ -1026,6 +1085,27 @@ describe("optional review policy", () => {
         const changed = { ...target, speaker: "Bob Example" };
         expect(previouslyAskedReviewTargets([changed, prior]).has(target.id)).toBe(false);
         expect(previouslyAskedReviewTargets([changed, { ...prior, status: "suggested" }]).has(target.id)).toBe(true);
+
+        const { voiceReviewScope } = await import("./engine/review/RecurringReview");
+        const { reviewTargetVersion } = await import("./engine/review/RecurringReview");
+        const peer = { ...target, id: "i9", fromSec: 40, toSec: 40 };
+        const review = {
+            rank: 1,
+            consequential: true,
+            inputChoices: ["Alice Example"],
+            voice: {
+                scope: voiceReviewScope(history),
+                group: "c".repeat(64),
+                side: "call" as const,
+                related: [{ targetId: peer.id, index: 4, fromSec: 40, toSec: 45, version: reviewTargetVersion(peer) }],
+            },
+        };
+        const asked = { ...prior, status: "confirmed" as const, evidence: { ...prior.evidence, review } };
+        const covered = (answer: string) =>
+            previouslyAskedReviewTargets([target, peer, { ...asked, answer }], history).has(peer.id);
+        expect(covered("Alice Example")).toBe(true);
+        // An answer from the other channel names nobody for the peer, so it can be asked.
+        expect(covered("Bob Example")).toBe(false);
         const next = selectReviewQuestions([candidate(target.id, 10)], [changed]).questions[0]!;
         expect(questionKey(next)).not.toBe(questionKey(prior));
     });

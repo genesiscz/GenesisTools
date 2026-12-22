@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import type { CdpLike } from "@genesiscz/utils/chrome-devtools/cdp-like";
 import { callInPage } from "@genesiscz/utils/chrome-devtools/evaluate";
 import { serveTallPage } from "./__tests__/tall-page-server";
 import { attach, nextLoadEvent, type Page } from "./cdp";
@@ -17,6 +18,33 @@ function imageState() {
         notLoaded: images.filter((image) => !image.complete || image.naturalWidth === 0).length,
     };
 }
+
+/** A page one screen high whose scroll step takes `stepMs`, so the step that reaches the bottom can end late. */
+function onePageCdp(stepMs: number): CdpLike {
+    return {
+        send: async (_method: string, params?: object) => {
+            const expression = String((params as { expression?: string }).expression);
+            const state = { x: 0, y: 0, viewport: 900, height: 900, images: 0, notLoaded: 0 };
+            if (expression.includes("function scrollStep")) {
+                await Bun.sleep(stepMs);
+            }
+
+            return { result: { value: expression.includes("function loadLazyRest") ? 0 : state } };
+        },
+        on: () => {},
+        off: () => {},
+    };
+}
+
+describe("settlePage timeout", () => {
+    test("a step that reaches the bottom after the deadline is a timeout", async () => {
+        expect((await settlePage(onePageCdp(60), { timeoutMs: 30 })).timedOut).toBe(true);
+    });
+
+    test("a pass that reaches the bottom within its budget is not", async () => {
+        expect((await settlePage(onePageCdp(0), { timeoutMs: 5000 })).timedOut).toBe(false);
+    });
+});
 
 describe.skipIf(!HAS_CHROME)("settlePage in a headless browser", () => {
     let chrome: HeadlessChrome;

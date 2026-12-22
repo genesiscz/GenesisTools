@@ -596,23 +596,40 @@
         }
         return n < gnLineMap.length ? gnLineMap[n] : gnLineMap[gnLineMap.length - 1] + (n - gnLineMap.length + 1);
     }
+    // The lines of fenced and indented code, as markdown-it itself reads the blocks (list items and quotes
+    // included): a code block shows its text as it is, a callout in it too.
+    function gnCodeBlockLines(text) {
+        var tokens = [],
+            code = new Set();
+        md.block.parse(text.replace(/\r\n?/g, "\n"), md, {}, tokens);
+        for (var t of tokens) {
+            if ((t.type === "fence" || t.type === "code_block") && t.map) {
+                for (var n = t.map[0]; n < t.map[1]; n++) {
+                    code.add(n);
+                }
+            }
+        }
+        return code;
+    }
+    // The stem of the callout placeholders: one the text does not hold, so a note that writes it keeps its own text.
+    function gnCalloutStem(text) {
+        var stem = "@@GNCALLOUT";
+        while (text.indexOf(stem) >= 0) {
+            stem += "X";
+        }
+        return stem;
+    }
     function gnExtractCallouts(text) {
         var lines = text.split("\n"),
+            code = gnCodeBlockLines(text),
+            stem = gnCalloutStem(text),
             out = [],
             map = [],
             callouts = [],
             added = false,
-            fence = null,
             i = 0;
         while (i < lines.length) {
-            // A fenced code block shows its text as it is, a callout in it too.
-            var fenceMark = /^[ \t]*(`{3,}|~{3,})/.exec(lines[i]);
-            if (fence || fenceMark) {
-                if (!fence) {
-                    fence = fenceMark[1];
-                } else if (fenceMark && fenceMark[1][0] === fence[0] && fenceMark[1].length >= fence.length) {
-                    fence = null;
-                }
+            if (code.has(i)) {
                 out.push(lines[i]);
                 map.push(i);
                 i++;
@@ -638,7 +655,7 @@
                 i++;
             }
             callouts.push({ type: head[2], title: head[4] || "", body: body.join("\n"), start: start });
-            var mark = "@@GNCALLOUT" + (callouts.length - 1) + "@@";
+            var mark = stem + (callouts.length - 1) + "@@";
             var previous = "";
             for (var back = out.length - 1; back >= 0 && !previous; back--) {
                 previous = out[back].trim() ? out[back] : "";
@@ -725,8 +742,7 @@
     // carries data-line (source sync), so its attributes go to the callout: a literal <p> never matches. Under a
     // list item the placeholder ends the item's text: in a loose list the paragraph closes before the callout, in a
     // tight one the callout follows the text, and the callout names its own source lines.
-    function gnPlaceCallout(html, i, c) {
-        var mark = "@@GNCALLOUT" + i + "@@";
+    function gnPlaceCallout(html, mark, c) {
         var alone = new RegExp("<p( [^>]*)?>" + mark + "</p>");
         if (alone.test(html)) {
             return html.replace(alone, (_, attrs) => gnRenderCallout(c, attrs || ""));
@@ -750,8 +766,9 @@
         } finally {
             gnLineMap = keep;
         }
+        var stem = gnCalloutStem(markdown);
         for (var i = 0; i < ex.callouts.length; i++) {
-            html = gnPlaceCallout(html, i, ex.callouts[i]);
+            html = gnPlaceCallout(html, stem + i + "@@", ex.callouts[i]);
         }
         return html;
     }

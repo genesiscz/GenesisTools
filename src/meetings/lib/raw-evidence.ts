@@ -22,6 +22,11 @@ export interface RawEvidenceOptions {
 }
 
 /** A line with its voice features and the people its device can name, as both JSON outputs of `evidence` give it. */
+/** The microphone's share of a line for device candidates: measured energy only. A capture tag never is a volume. */
+export function deviceShare(energy: number | null | undefined, fallback: number | null | undefined): number {
+    return energy ?? fallback ?? 0;
+}
+
 export function withDeviceFacts<L extends { index: number }>(options: {
     line: L;
     device: Parameters<typeof lineDeviceCandidates>[0];
@@ -82,7 +87,7 @@ export async function rawEvidence(opened: OpenedMeeting, options: RawEvidenceOpt
                     device: {
                         record: current,
                         atSec: line.fromSec,
-                        micShare: line.energyMicShare ?? line.channel.micShare ?? 0,
+                        micShare: deviceShare(line.energyMicShare, line.channel.micShare),
                         liveName: line.liveName,
                     },
                     voice: options.voice,

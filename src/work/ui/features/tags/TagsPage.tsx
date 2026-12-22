@@ -61,8 +61,21 @@ async function snapshot(name: string, project: string): Promise<TaggedItem[]> {
     return taggedItems(unwrapWork("outline", read).nodes, name);
 }
 
-async function restore(client: QueryClient, before: readonly TaggedItem[]): Promise<void> {
-    for (const [project, calls] of restoreCalls(before)) {
+async function restore(
+    client: QueryClient,
+    before: readonly TaggedItem[],
+    project: string,
+    names: readonly string[]
+): Promise<void> {
+    // The tags as they are now: the undo takes back only its own write.
+    const read = await callWork(
+        "outline",
+        project === EVERY ? { all: true, closed: true, limit: 20000 } : { project, closed: true, limit: 20000 },
+        callOf(project)
+    );
+    const now = new Map(unwrapWork("outline", read).nodes.map((node) => [node.ref, node.tags]));
+
+    for (const [project, calls] of restoreCalls(before, now, names)) {
         await writeWorkLoose(client, "batch", { calls }, { project });
     }
 }
@@ -494,7 +507,7 @@ function RenameDialog({
         setBusy(true);
 
         try {
-            const before = await snapshot(row.name, project);
+            let before = await snapshot(row.name, project);
             const old = names.find((other) => other !== row && tagKey(other.name) === tagKey(target));
             const reply = await writeWork(client, "tagRename", { params, call: callOf(project) });
             const sameKey = tagKey(row.name) === tagKey(target);
@@ -507,7 +520,7 @@ function RenameDialog({
                         await setRow(client, old);
                     }
 
-                    await restore(client, before);
+                    await restore(client, before, project, [row.name, target]);
 
                     if (!reply.data.merged && !sameKey) {
                         await writeWork(client, "tagDelete", {
@@ -517,6 +530,8 @@ function RenameDialog({
                     }
                 },
                 redo: async () => {
+                    // The next undo takes back what this run changes, which may be more items than the first one.
+                    before = await snapshot(row.name, project);
                     await writeWork(client, "tagRename", { params, call: callOf(project) });
                 },
             });
@@ -601,15 +616,16 @@ function DeleteDialog({ row, project, onClose }: { row: TagRow; project: string;
         setBusy(true);
 
         try {
-            const before = await snapshot(row.name, project);
+            let before = await snapshot(row.name, project);
             await writeWork(client, "tagDelete", { params, call: callOf(project) });
             pushUndo({
                 label: `Delete ${row.name}`,
                 undo: async () => {
                     await setRow(client, row);
-                    await restore(client, before);
+                    await restore(client, before, project, [row.name]);
                 },
                 redo: async () => {
+                    before = await snapshot(row.name, project);
                     await writeWork(client, "tagDelete", { params, call: callOf(project) });
                 },
             });

@@ -47,7 +47,7 @@ tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
 tools work openers   (how a path of this Mac opens from a link: the openers, and the opener of each kind of path)
 tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
      a session T3 Code runs goes by the title of its T3 thread)
-tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>]
+tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>] [--follow]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
@@ -121,7 +121,9 @@ or reopened, unclaimed, not blocked, no open item below it) and `hours` (its est
 `--ready`, `--blocked`, `--created-after` and `--created-before`; `outline --order created|updated|due` and
 `list --order rank|due` sort by another key. `list --due none` (or `--start none`) keeps only the items without that
 day, and `any` only the ones with it. Tags match without case. `changes` reads the journal newest first, one summary
-line per change; `head` is the cursor for the next `--since`.
+line per change; `head` is the cursor for the next `--since`. A `--since` read cut at
+its limit gives the newest matches. With `--follow` it gives the oldest matches after `--since` (and no `--before`),
+so reading on from `head` skips nothing.
 
 ## UI state
 
@@ -174,7 +176,7 @@ has no store of its own: every read and write goes through the method table abov
   a Fixed column; a drop into Done confirms it and keeps the agent's proof. The timeline draws an item with a start and a due day as a bar and
   one with only a due day as a marker; a drag writes the days and can be undone from its note.
 - **Filters**: the filter is the address (state, type, severity, tag, worker, for, parent, text, closed, due range),
-  so a filtered address opened in another tab shows the same rows. Named views are kept in the browser. The epics of
+  so a filtered address opened in another tab shows the same rows. Named views are kept in `work.db` (see UI state above). The epics of
   the open project are a tree in the sidebar; a pick scopes the workspace to that epic.
 - **Selection**: the bar at the foot accepts, claims, confirms, tags and drops the selected items. `.` or Cmd K opens the
   command menu, `?` lists the keys.
@@ -194,7 +196,7 @@ has no store of its own: every read and write goes through the method table abov
   with a bulk accept, a bulk confirm and a bulk drop.
 - **Settings** (`/settings`): theme, component colours, density, the default view, where the detail opens, how many
   tree levels are open, closed items, the board card fields, the grid columns and the note for a change made
-  elsewhere. They are kept in the browser.
+  elsewhere. They are kept in `work.db` (see UI state above).
 
 The code is `src/work/ui/` (routes, `lib/` for the client data layer, one folder per feature) and the web door
 `src/work/lib/server/http.ts`. To work on it against a store that is not the live one, set `GENESIS_TOOLS_HOME` to
@@ -466,6 +468,18 @@ drops is deleted outside when the connector made it; a link made by hand there s
   `https://tracker.example/w/{workspace}/p/{project}/t/{key}`. Each pairing of `show`, `list`, `tree` and `triage`
   then carries `url`, and each `paired` row of `changes` carries `pairing` (the tracker's name, the key, the address),
   so the web shows the outside item as a link (`PairingLink`). Without it, or when a value is missing, the key is text.
+- **The way to the tracker.** `settings.transport` names it. `mcp` calls the tools of an MCP server of the registry
+  (`settings.mcp.server`); the gateway of mcp-manager holds the login. `api` calls the tracker's own HTTP API
+  (`settings.api.baseUrl` and `settings.api.token`, a pointer into the vault, never the token itself). Without
+  `transport` the MCP way is in use when it has settings, and a section written before (`settings.server`) reads as
+  `mcp.server`. Both ways send the same calls and read the same answers (`docs/adr/0086-work-tracker-door.md`).
+  `tools work connector api tracker --base-url <url> [--project <p>] [--use]` saves the address and the token: the
+  token is piped on standard input or typed at a hidden prompt, never given as a flag. `tools work connector check
+  tracker` makes one read through the way in use and changes nothing. `tools work config set
+  projects.<p>.rules.connectors.tracker.settings.transport '"mcp"'` switches back. A parent removed here goes out as
+  `parentId: 0`, which removes it outside.
+- **Name.** `name` (beside `settings`) is what a person calls the outside system; a pairing shows it. Without it
+  the name of the settings' MCP server stands in, and without that the connector's id.
 - **Types.** `settings.types` maps a local type to the tracker's type (defaults: feature story, incident bug, test
   qa, check qa, risk watch, epic, bug, task and todo as they are, the rest task). When the two differ, the task gets
   the label `settings.typeLabel` (`type:{type}`; an empty string turns it off), and a pull reads the local type

@@ -8,6 +8,7 @@ import type { SessionChangesRead } from "../types";
 import {
     CHUNK_BYTES,
     changesCache,
+    factsStillHold,
     grownGeneration,
     type LineFold,
     readBuffer,
@@ -171,8 +172,12 @@ export function advanceFrom(options: {
         const checkpoint = prefix?.finish();
         const now = fstatSync(fd);
         if (bounded) {
-            // The facts hashed these bytes this call; a rewrite since would have changed the inode or shortened the file.
-            if (current.consumed !== size || (!sameGeneration(verified, now) && !grownGeneration(verified, now))) {
+            // The read hashed nothing. A generation that moved since the facts is accepted only after their bytes
+            // hash the same: an append can follow a rewrite in place.
+            if (
+                current.consumed !== size ||
+                (!sameGeneration(verified, now) && (!grownGeneration(verified, now) || !factsStillHold(fd, verified)))
+            ) {
                 return null;
             }
         } else if (grown) {

@@ -22,6 +22,8 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import { Command } from "commander";
 import { parseRereadSince } from "../commands/ocr";
 import { registerRecordCommands } from "../commands/record";
+import { CallTimeline } from "./call-timeline";
+import { loadMeetingContext } from "./engine/context/observations";
 import { appendFrameIndex, ocrBacklog, ocrPendingNote, readFrameIndex } from "./frame-index";
 import {
     ensureOcrWorkers,
@@ -38,7 +40,9 @@ import { runRecorder } from "./recorder";
 import { meetingLiveId, readRecorderState } from "./recorder-shared";
 import { meetingMovieZeroMs, writeMeetingRecordingManifest } from "./recording-manifest";
 import { recordingSummary } from "./screen";
+import * as screenBoxes from "./screen-boxes";
 import { meetingScreen, readScreenRows } from "./screen-boxes";
+import { contextScreenIdentifiers, contextSpellingEvidence } from "./screen-leads";
 import { audioRowZeroMs, readAudioRows } from "./sound";
 
 /** Three frame pieces on a generated sample clock. Each frame releases the corresponding sound segment. */
@@ -414,6 +418,94 @@ const record = {
         displays: [{ id: 2, name: "Side", frames: 2 }],
     },
 } as unknown as MeetingRecord;
+
+describe("saved screen evidence", () => {
+    it("verified reading drops an OCR row the frame index does not hold", () => {
+        const dir = mkdtempSync(join(folder, "unindexed-"));
+        writeFileSync(
+            join(dir, "ocr.jsonl"),
+            `${SafeJSON.stringify({ file: "frames/f1-d1.jpg", at: "2026-03-02T09:00:01.000Z", displayId: 1, text: "Roadmap", blocks: [] })}\n`
+        );
+
+        expect(readScreenRows(dir).rows[0]?.text).toBe("Roadmap");
+        expect(readScreenRows(dir, true).rows[0]).toMatchObject({ text: "", blocks: [], pending: true });
+    });
+
+    it("verified reading keeps a row whose frame the pass has renamed in the index alone", () => {
+        const dir = mkdtempSync(join(folder, "half-renamed-"));
+        const at = "2026-03-02T09:00:01.000Z";
+        const indexed = { file: "frames/f1-d1.webp", at, displayId: 1, focusedDisplayId: 2, changePercent: 100 };
+        const read = { file: "frames/f1-d1.jpg", at, displayId: 1, text: "Roadmap", blocks: [] };
+        writeFileSync(join(dir, "frames.jsonl"), `${SafeJSON.stringify({ ...indexed, reason: "change" })}\n`);
+        writeFileSync(join(dir, "ocr.jsonl"), `${SafeJSON.stringify(read)}\n`);
+
+        const { rows, pending } = readScreenRows(dir, true);
+        expect(pending).toBe(0);
+        expect(rows).toEqual([{ ...read, focusedDisplayId: 2 }]);
+    });
+
+    it("places saved frames on the transcript's zero, not on the stored recording clock", async () => {
+        const store = new MeetingStore(new Storage("meetings"));
+        const id = "2026-03-02_10-00-context";
+        const saved = {
+            id,
+            context: [],
+            items: [],
+            participants: [],
+            sources: { wisprflow: { meetingId: "planning" } },
+            recording: { clock: { source: "wisprflow", startedAt: "2026-03-02T09:00:00.000Z" } },
+        } as unknown as MeetingRecord;
+        mkdirSync(store.folder(id), { recursive: true });
+        writeFileSync(join(store.folder(id), "ocr.jsonl"), "");
+        const read = spyOn(screenBoxes, "readScreenRecord").mockImplementation(() => {
+            throw new Error("stop after the zero is chosen");
+        });
+
+        const timeline = spyOn(CallTimeline, "forRecord").mockResolvedValue({
+            zeroMs: 12_000,
+        } as unknown as CallTimeline);
+
+        try {
+            await loadMeetingContext({
+                store,
+                record: saved,
+                meeting: { sourceMeetingId: "planning", transcript: [], folders: [] } as unknown as Parameters<
+                    typeof loadMeetingContext
+                >[0]["meeting"],
+                config: meetingsConfigSchema.parse({}),
+                mode: "stored-ocr",
+            });
+            expect(read.mock.calls.map(([options]) => options.zeroMs)).toEqual([12_000]);
+        } finally {
+            timeline.mockRestore();
+            read.mockRestore();
+        }
+    });
+
+    it("corroborates a dotted identifier as one spelling and never by a fragment of it", () => {
+        const seen = [{ text: "QueueRetry.v2 failed.", confidence: 0.95, atSec: 4 }] as unknown as Parameters<
+            typeof contextSpellingEvidence
+        >[0];
+
+        expect(contextSpellingEvidence(seen, "QueueRetry.v2")).toBeDefined();
+        expect(contextSpellingEvidence(seen, "QueueRetry")).toBeUndefined();
+    });
+
+    it.each([
+        ["Open VoiceSampler.ts now", ["VoiceSampler"]],
+        ["await queueRetry.enqueueAll()", ["queueRetry", "enqueueAll"]],
+    ])("reads the identifiers of a file name and of a member call: %s", (text, names) => {
+        const observation = { text, confidence: 0.95, atSec: 4 } as unknown as Parameters<
+            typeof contextScreenIdentifiers
+        >[0];
+
+        expect(contextScreenIdentifiers(observation)).toEqual(names);
+
+        for (const name of names) {
+            expect(contextSpellingEvidence([observation], name)).toBeDefined();
+        }
+    });
+});
 
 describe("a meeting's screen recording as a recorder recording", () => {
     it("gives nothing for a meeting without frames", () => {
@@ -1238,5 +1330,25 @@ describe("the frame index and the OCR worker (two phases)", () => {
 
         expect(failedRows()).toBe(0);
         expect(retry.reads).toContain("f2-d1.jpg");
+    });
+});
+
+describe("a meeting's recording while the frame pass settles", () => {
+    it("lists a capture once when the index names its WebP and the original is still there", () => {
+        const dir = mkdtempSync(join(tmpdir(), "gt-test-meeting-settling-"));
+        mkdirSync(join(dir, "frames"));
+        writeFileSync(join(dir, "frames", "10-00-01-500-d2.jpg"), "x");
+        writeFileSync(join(dir, "frames", "10-00-01-500-d2.webp"), "x");
+        writeFileSync(
+            join(dir, "frames.jsonl"),
+            `${SafeJSON.stringify({ file: "frames/10-00-01-500-d2.webp", at: "2026-03-02T09:00:01.500Z", displayId: 2, changePercent: 100, reason: "first" })}\n`
+        );
+
+        try {
+            const manifest = writeMeetingRecordingManifest(dir, record);
+            expect(manifest?.frames.map((frame) => frame.file)).toEqual(["frames/10-00-01-500-d2.webp"]);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

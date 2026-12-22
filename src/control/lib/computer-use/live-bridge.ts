@@ -1,37 +1,63 @@
 import { assertGenesisAppNotUpdating } from "@genesiscz/utils/macos/genesis-app";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
-import { axCommandLine, ensureBinary, withNativeBudget } from "../runner";
+import { axCommandLine, ensureBinaryAsync, withNativeBudget } from "../runner";
 import type { NativeBridge } from "./session";
 
 const reply = z.object({ ok: z.boolean(), error: z.string().optional() }).passthrough();
 
+/** The native refusal of a read whose two tree walks differed. Nothing was sent, so it is safe to read again. */
+export const UNSTABLE_OBSERVATION = "UI changed during observation";
+
+type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;
+
+async function startLiveProcess(app: string, signal?: AbortSignal): Promise<JsonLineTransport> {
+    // Asynchronous, so a missing or stale binary never blocks the calling server while it builds.
+    const binary = await ensureBinaryAsync({ signal, trigger: "live-session" });
+    return new JsonLineProcess({ command: axCommandLine(binary, ["live-session", "--app", app]) });
+}
+
 /** A single app, one outstanding operation, no reconnect after uncertain input. */
 export class LiveBridge implements NativeBridge {
-    private readonly transport: JsonLineTransport;
+    private transport?: JsonLineTransport;
+    private connecting?: Promise<JsonLineTransport>;
+    private readonly start: StartLiveTransport;
     private closed = false;
     private readonly real: boolean;
     readonly timings: Array<{ command: string; ms: number; dispatchMs?: number }> = [];
 
-    constructor(app: string, transport?: JsonLineTransport) {
-        this.real = !transport;
-        this.transport =
-            transport ??
-            new JsonLineProcess({ command: axCommandLine(ensureBinary(), ["live-session", "--app", app]) });
+    constructor(app: string, transport?: JsonLineTransport, start?: StartLiveTransport) {
+        this.real = !transport && !start;
+        this.transport = transport;
+        this.start = start ?? ((signal) => startLiveProcess(app, signal));
+    }
+
+    private connect(signal?: AbortSignal) {
+        this.connecting ??= this.start(signal).then((transport) => {
+            if (this.closed) {
+                transport.close();
+                throw new Error("Live session ended. Open a new session and observe before acting.");
+            }
+
+            this.transport = transport;
+            return transport;
+        });
+        return this.connecting;
     }
 
     async run({ args, timeoutMs = 10000, signal }: Parameters<NativeBridge["run"]>[0]) {
         if (this.closed) {
             throw new Error("Live session ended. Open a new session and observe before acting.");
         }
-        const start = performance.now();
+        const started = performance.now();
         let dispatchMs: number | undefined;
         try {
             if (this.real) {
                 assertGenesisAppNotUpdating();
             }
+            const transport = this.transport ?? (await this.connect(signal));
             const result = reply.parse(
-                await this.transport.request({ input: { args: withNativeBudget(args, timeoutMs) }, timeoutMs, signal })
+                await transport.request({ input: { args: withNativeBudget(args, timeoutMs) }, timeoutMs, signal })
             );
             if (
                 args[0] === "act" &&
@@ -43,7 +69,8 @@ export class LiveBridge implements NativeBridge {
             }
             const repaint =
                 args[0] === "act" && result.frameInvalidated === true && result.dispatchState === "not_started";
-            if (!result.ok && !repaint) {
+            const unstable = args[0] === "see" && result.error?.includes(UNSTABLE_OBSERVATION) === true;
+            if (!result.ok && !repaint && !unstable) {
                 this.close();
             }
             return result;
@@ -53,7 +80,7 @@ export class LiveBridge implements NativeBridge {
         } finally {
             this.timings.push({
                 command: args[0],
-                ms: performance.now() - start,
+                ms: performance.now() - started,
                 ...(dispatchMs === undefined ? {} : { dispatchMs }),
             });
             if (this.timings.length > 200) {
@@ -65,7 +92,7 @@ export class LiveBridge implements NativeBridge {
     close() {
         if (!this.closed) {
             this.closed = true;
-            this.transport.close();
+            this.transport?.close();
         }
     }
 }

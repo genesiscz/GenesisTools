@@ -1,21 +1,34 @@
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { plainIssues } from "@genesiscz/utils/cli/flag-issues";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { colorizeUnifiedDiff } from "@genesiscz/utils/diff";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
 import { describeMode } from "../lib/engine/modes/resolve";
 import { withJob } from "../lib/engine-jobs/gate";
-import { type FinishParams, type FinishResult, finishMode, finishParamsSchema } from "../lib/finish";
+import { FINISH_MODES, type FinishParams, type FinishResult, finishMode, finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
 import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, warnOriginal } from "../lib/shared";
+import { fail, TOOL, warnOriginal } from "../lib/shared";
+
+const { log } = logger.scoped("meetings-polish");
+
+/** The record `finish` writes to, for `last`, a prefix and a source ref too. */
+function finishTarget(ref: string) {
+    try {
+        return new MeetingStore().resolve(ref);
+    } catch (error) {
+        log.debug({ error, ref }, "no single meeting for the original-meeting warning");
+        return undefined;
+    }
+}
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
 const DIFF_LINES_SHOWN = 80;
@@ -104,54 +117,68 @@ export function registerPolishCommands(program: Command): void {
             "the ID of an earlier attempt, to repeat it after an interruption; a new one is made without it"
         )
         .option(
-            "--mode <mode>",
+            "--mode [mode]",
             "automatic or three-pass for this call; without it the meeting's saved mode, its project's, then automatic"
         )
         .option("--review <file>", "blind observations as JSON, for three-pass mode")
         .option("--json", "print the full receipt, including any review packet")
-        .action(async (ref: string, opts: { intent?: string; mode?: string; review?: string; json?: boolean }) => {
-            const review = opts.review
-                ? SafeJSON.parse(await Bun.file(opts.review).text(), { strict: true })
-                : undefined;
-            const input = { ref, intent: opts.intent ?? crypto.randomUUID(), mode: opts.mode, review };
-            const parsed = finishParamsSchema.safeParse(input);
-
-            if (!parsed.success) {
-                const flags = { intent: "--intent", mode: "--mode" };
-                fail(plainIssues({ error: parsed.error, input, flags }));
-                return;
-            }
-
-            const params = parsed.data;
-            const actor = callerActor();
-            if (actor.kind === "agent") {
-                warnOriginal(new MeetingStore().read(ref), actor);
-            }
-            if (!opts.intent) {
-                // Before the call: an interrupted run has no receipt, and the same attempt needs this ID.
-                ui.dim(`If this is interrupted, run it again with --intent ${params.intent}`);
-            }
-
-            await withInterrupt(async (signal) => {
-                const result = await withMeetingsClient((client) =>
-                    client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
-                );
-                if (opts.json) {
-                    out.result(SafeJSON.stringify(withJob(result), { strict: true }, 2));
+        .action(
+            async (ref: string, opts: { intent?: string; mode?: string | true; review?: string; json?: boolean }) => {
+                const intent = opts.intent ?? crypto.randomUUID();
+                const mode = await pickEnumFlag({
+                    tool: TOOL,
+                    subcommand: ["finish", ref, "--intent", intent],
+                    flag: "--mode",
+                    given: opts.mode,
+                    values: FINISH_MODES,
+                });
+                if (mode === null) {
                     return;
                 }
 
-                out.result(
-                    [
-                        `${result.ref} — ${result.status}`,
-                        `Mode: ${await finishModeText(params, result)}.`,
-                        ...(result.document ? [result.document.path] : []),
-                        ...result.reasons,
-                        ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),
-                    ].join("\n")
-                );
-            });
-        });
+                const review = opts.review
+                    ? SafeJSON.parse(await Bun.file(opts.review).text(), { strict: true })
+                    : undefined;
+                const input = { ref, intent, mode, review };
+                const parsed = finishParamsSchema.safeParse(input);
+
+                if (!parsed.success) {
+                    const flags = { intent: "--intent", mode: "--mode" };
+                    fail(plainIssues({ error: parsed.error, input, flags }));
+                    return;
+                }
+
+                const params = parsed.data;
+                const actor = callerActor();
+                if (actor.kind === "agent") {
+                    warnOriginal(finishTarget(ref), actor);
+                }
+                if (!opts.intent) {
+                    // Before the call: an interrupted run has no receipt, and the same attempt needs this ID.
+                    ui.dim(`If this is interrupted, run it again with --intent ${params.intent}`);
+                }
+
+                await withInterrupt(async (signal) => {
+                    const result = await withMeetingsClient((client) =>
+                        client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
+                    );
+                    if (opts.json) {
+                        out.result(SafeJSON.stringify(withJob(result), { strict: true }, 2));
+                        return;
+                    }
+
+                    out.result(
+                        [
+                            `${result.ref} — ${result.status}`,
+                            `Mode: ${await finishModeText(params, result)}.`,
+                            ...(result.document ? [result.document.path] : []),
+                            ...result.reasons,
+                            ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),
+                        ].join("\n")
+                    );
+                });
+            }
+        );
 
     const polish = program
         .command("polish")

@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { RECORDING_MANIFEST, type RecordingManifest } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
-import { frameFiles, readFrameIndex } from "./frame-index";
+import { frameFiles, frameKey, readFrameIndex } from "./frame-index";
 
 interface TimedFrame {
     at: number;
@@ -41,10 +41,15 @@ function frameTimes(folder: string): Map<string, TimedFrame> | undefined {
         }
     }
 
-    for (const name of frameFiles(readdirSync(framesDir))) {
+    // While a frame pass settles, a frame's WebP and its original can both be there and the index may name either.
+    const listed = new Set([...timed.keys()].map(frameKey));
+    const names = frameFiles(readdirSync(framesDir));
+
+    for (const name of names) {
         const file = join("frames", name);
 
-        if (!timed.has(file)) {
+        if (!listed.has(frameKey(file))) {
+            listed.add(frameKey(file));
             const display = /-d(\d+)\.\w+$/.exec(name);
             timed.set(file, {
                 at: statSync(join(framesDir, name)).mtimeMs,

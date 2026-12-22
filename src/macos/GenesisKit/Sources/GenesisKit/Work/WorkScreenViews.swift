@@ -356,7 +356,7 @@ public struct WorkItemsView: View, Equatable {
             // A read that failed after an earlier one keeps its rows: one line over them says so, from when and why.
             if let staleRead { staleLine(staleRead) }
             VStack(alignment: .leading, spacing: 22) {
-                if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil {
+                if filter.isActive && items.isEmpty && !indexLoading && indexFailure == nil && items.outlineFailure == nil {
                     // A ref names one item in the whole store, so the empty list of this project says where it is.
                     if let found = foundElsewhere, let home = found.item.project {
                         EmptyState(symbol: "arrow.turn.up.right", text: Self.foundElsewhereWords(found.item, home: home), detail: found.item.id,
@@ -368,7 +368,15 @@ public struct WorkItemsView: View, Equatable {
                                    actionTitle: "Clear filters", action: clearFilters)
                             .accessibilityIdentifier("work-clear-empty-filters")
                     }
-                } else { sections(items) }
+                } else {
+                    // A match in this project's text does not stand for the item the full ref names, which is elsewhere.
+                    if let found = foundElsewhere, let home = found.item.project {
+                        InfoStrip(Self.foundElsewhereWords(found.item, home: home), symbol: "arrow.turn.up.right",
+                                  action: { openElsewhere(found.item.id) }, actionTooltip: "Open it in \(home)")
+                            .accessibilityIdentifier("work-found-elsewhere")
+                    }
+                    sections(items)
+                }
             }
             .overlay(alignment: .topTrailing) { listOptions(hasOutline: items.hasOutline) }
         }
@@ -561,8 +569,13 @@ public struct WorkItemsView: View, Equatable {
                                    dropping: outlineDrag.ref != nil,
                                    drafts: drafts ?? localDrafts, select: select,
                                    toggle: { open in toggleExpansion?(row.id, open) },
-                                   beginDrag: { outlineDrag.begin($0) }, perform: perform, looks: looks)
+                                   beginDrag: { outlineDrag.begin($0); return outlineDrag.provider() }, perform: perform,
+                                   looks: looks)
                         .equatable()
+                }
+                if items.outlineDepthCut {
+                    Text("Items more than \(WorkOutlineValue.depthLimit) levels deep are not shown here. Open the row above them.")
+                        .font(.system(size: 11)).foregroundStyle(KitPalette.faint)
                 }
                 if items.outlineTruncated {
                     Text("The plan tree is longer than one read of the service. Find narrows it.")
@@ -735,7 +748,7 @@ public struct WorkItemsView: View, Equatable {
         let select: (String) -> Void
         let toggle: (Bool) -> Void
         /// Starts a plan-tree drag; the parent owns the drag state, so the row does not observe it.
-        let beginDrag: (String) -> Void
+        let beginDrag: (String) -> NSItemProvider
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
         let looks: WorkRowLooks
         @State private var targeted = false
@@ -779,7 +792,6 @@ public struct WorkItemsView: View, Equatable {
                 content
                     .onDrag {
                         beginDrag(node.ref)
-                        return NSItemProvider(object: node.ref as NSString)
                     }
                     // The drop target comes only while a plan-tree drag runs, as an overlay, so the row keeps its
                     // identity (and its drag) when it comes and goes.
@@ -1360,11 +1372,15 @@ final class WorkOutlineDrag: ObservableObject {
     static let shared = WorkOutlineDrag()
     /// The dragged item; nil while no plan-tree drag runs.
     @Published private(set) var ref: String?
+    /// The token of the running drag. A drop moves an item only when the dragged text carries it, so text dragged in
+    /// from another place never does, even one that spells the ref of an earlier drag.
+    private var session = UUID()
     private var watch: Timer?
 
     /// A row's drag began. A drag holds the mouse button down, so once no button is down it ended, with a drop or
     /// without one, and the rows lose their drop targets again. `watchesButton` false is for a test with no mouse.
     func begin(_ ref: String, watchesButton: Bool = true) {
+        session = UUID()
         self.ref = ref
         watch?.invalidate()
         watch = nil
@@ -1375,6 +1391,20 @@ final class WorkOutlineDrag: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         watch = timer
+    }
+
+    /// What the running drag carries; only this app can read it.
+    var payload: String? { ref.map { "work-row:\(session.uuidString):\($0)" } }
+
+    func provider() -> NSItemProvider {
+        let text = payload ?? ""
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier,
+                                            visibility: .ownProcess) { done in
+            done(Data(text.utf8), nil)
+            return nil
+        }
+        return provider
     }
 
     func end() {
@@ -1423,13 +1453,13 @@ private struct WorkOutlineDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         targeted = false
-        guard allowed, let expected = WorkOutlineDrag.shared.ref,
+        guard allowed, let expected = WorkOutlineDrag.shared.ref, let payload = WorkOutlineDrag.shared.payload,
               let provider = info.itemProviders(for: [.utf8PlainText, .plainText]).first else { return false }
         WorkOutlineDrag.shared.end()
         let move = move
         _ = provider.loadObject(ofClass: NSString.self) { item, _ in
-            guard let ref = item as? String, ref == expected else { return }
-            Task { @MainActor in move(ref) }
+            guard let text = item as? String, text == payload else { return }
+            Task { @MainActor in move(expected) }
         }
         return true
     }

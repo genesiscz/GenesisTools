@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/collection/tree.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/collection/tree.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // Tree (vitr:dec/28e20jc; VIT-2473): a folder tree in the
 // sidebar's own voice — the explorer's left pane. Rows stand --row-nav
 // tall in `meta`, --text-2 at rest and body ink on hover (the wash), the
@@ -19,7 +19,7 @@
 // drop hands the host the DataTransfer, so one gesture moves rows already
 // in the app and lands files from the desktop. The kit owns no data: the
 // host passes the nodes, what is open and what is current.
-import { useCallback, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { FoldChevron } from "../atoms/fold-chevron";
 import { Spinner } from "../atoms/spinner";
 import { cn } from "../core/cn";
@@ -84,7 +84,13 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
   const rows = useMemo(() => shownRows(nodes, open), [nodes, open]);
   const ref = useRef<HTMLUListElement>(null);
   const [over, setOver] = useState<string | null>(null);
-  const stop = rows.some((r) => r.node.id === current) ? current : rows[0]?.node.id;
+  // (GenesisTools) The tab stop follows the focused row, so Tab comes back to where the arrows left; a new current row
+  // takes it over.
+  const [focused, setFocused] = useState<{ id: string; current: string | undefined } | null>(null);
+  const shownId = (id: string | undefined) => rows.some((r) => r.node.id === id);
+  const stop = focused && focused.current === current && shownId(focused.id) ? focused.id : shownId(current) ? current : rows[0]?.node.id;
+  const indexOf = useMemo(() => new Map(rows.map((r, i) => [r.node.id, i])), [rows]);
+  const treeId = useId();
 
   const focusRow = useCallback((id: string | undefined) => {
     if (!id) return;
@@ -149,7 +155,9 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
 
   const renderLevel = (list: readonly TreeNode[], level: number): ReactNode =>
     list.map((node) => {
-      const at = rows.findIndex((r) => r.node.id === node.id);
+      const at = indexOf.get(node.id) ?? -1;
+      // (GenesisTools) The group of children is a sibling of its treeitem in the DOM, so the treeitem owns it by id.
+      const groupId = `${treeId}-group-${at}`;
       const branch = isBranch(node);
       const expanded = branch && open.has(node.id);
       const lit = node.id === current;
@@ -163,6 +171,8 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
             aria-expanded={branch ? expanded : undefined}
             aria-selected={lit}
             aria-busy={busy || undefined}
+            aria-owns={expanded && node.children?.length ? groupId : undefined}
+            onFocus={(e) => { if (e.target === e.currentTarget) setFocused({ id: node.id, current }); }}
             data-tree-id={node.id}
             data-drop-over={over === node.id || undefined}
             data-tip={node.label}
@@ -205,7 +215,7 @@ export function Tree({ nodes, "aria-label": label, open, onOpen, current, onSele
           </div>
           {branch ? (
             <FoldBody open={expanded}>
-              {node.children?.length ? <ul role="group" className="m-0 flex list-none flex-col p-0">{renderLevel(node.children, level + 1)}</ul> : null}
+              {node.children?.length ? <ul role="group" id={groupId} className="m-0 flex list-none flex-col p-0">{renderLevel(node.children, level + 1)}</ul> : null}
             </FoldBody>
           ) : null}
         </li>

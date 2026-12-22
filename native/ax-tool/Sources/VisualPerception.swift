@@ -74,8 +74,8 @@ func visualPerception(image: CGImage, png: Data, gray: GrayImage?, pid: pid_t, l
         let found: [OcrText]
         var cached: (key: OcrReuseKey, thumb: GrayImage, lines: [OcrLine])?
         let prior = options?.liveCache?.state ?? options?.reusePath.map { loadOcrReuseCache(path: $0) }
-        if let prior {
-            guard let gray else { throw VisualCaptureError.invalid("cannot prepare the OCR reuse image") }
+        // A capture too large for a grayscale copy has nothing to compare, so it is read whole.
+        if let prior, let gray {
             let key = OcrReuseKey(pid: pid, launch: launch, windowID: windowID, bounds: VisualRect(bounds), transform: transform)
             let outcome = try readOcrLines(state: prior, key: key, image: gray, region: region, read: read)
             found = outcome.lines.map { OcrText(text: $0.text, confidence: $0.confidence, source: $0.source.cgRect) }

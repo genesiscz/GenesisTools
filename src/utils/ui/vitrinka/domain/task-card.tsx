@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/domain/task-card.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/domain/task-card.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // TaskCard (PM page grammar § 13b; polish loop 2, P47): a task on Work ›
 // Board is an OBJECT ON THE GROUND, the board canvas's register (ref 01):
 // an <article> on L2 --surface with a 1px --hairline-2 ring (inset, as

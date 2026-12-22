@@ -94,6 +94,13 @@ describe("per-line speaker evidence", () => {
         expect(seeds.size).toBe(0);
     });
 
+    test("two rows of one label in one second keep their own ranges and addresses", () => {
+        const input = scene([callLine(7, 0), callLine(8, 0)]);
+        expect(evidenceItems(input).items).toHaveLength(1);
+        const items = evidenceItems({ ...input, ties: new Set([7, 8]) }).items;
+        expect(items.map((item) => item.evidence?.transcriptLine)).toEqual([7, 8]);
+    });
+
     test("a named indicator line below the apply threshold cannot seed", () => {
         const { evidence, seeds } = evaluate(scene([callLine(0, 0)]), 0.81);
         expect(evidence.labels[0]?.outcomes[0]).toMatchObject({

@@ -6,7 +6,7 @@
 import { WorkCallError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { textDiff } from "./model";
+import { previewSides, textDiff } from "./model";
 
 export interface RevConflict {
     rev: number;
@@ -63,13 +63,11 @@ export function ConflictNote({
     const who = conflict.changedBy ?? "another session";
     const when = conflict.changedTs === undefined ? "" : ` at ${formatDate(conflict.changedTs, "dayTime")}`;
     const diff = theirs === undefined ? undefined : textDiff(theirs, mine);
-    const lines =
-        diff === undefined
-            ? []
-            : [
-                  ...diff.removed.map((line) => ({ side: "theirs" as const, line })),
-                  ...diff.added.map((line) => ({ side: "mine" as const, line })),
-              ];
+    const preview = previewSides(diff?.removed ?? [], diff?.added ?? [], SHOWN_LINES);
+    const lines = [
+        ...preview.removed.map((line) => ({ side: "theirs" as const, line })),
+        ...preview.added.map((line) => ({ side: "mine" as const, line })),
+    ];
 
     return (
         <div
@@ -91,7 +89,7 @@ export function ConflictNote({
                     className="m-0 flex max-h-48 list-none flex-col overflow-auto rounded border border-[var(--work-hairline)] p-1 font-mono text-[0.6875rem]"
                     aria-label="What differs"
                 >
-                    {lines.slice(0, SHOWN_LINES).map((entry, index) => (
+                    {lines.map((entry, index) => (
                         <li
                             // The lines repeat, so the place in the list is part of the key.
                             key={`${entry.side}:${index}`}
@@ -105,9 +103,7 @@ export function ConflictNote({
                             {entry.line.length > 0 ? entry.line : " "}
                         </li>
                     ))}
-                    {lines.length > SHOWN_LINES && (
-                        <li className="text-muted-foreground">{lines.length - SHOWN_LINES} more lines differ</li>
-                    )}
+                    {preview.more > 0 && <li className="text-muted-foreground">{preview.more} more lines differ</li>}
                 </ul>
             )}
             <div className="flex flex-wrap gap-2">

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { isPersonActor } from "@genesiscz/utils/meetings/record";
 import { type Origin, ownerKey, type VoiceSample, voicePrintSchema } from "@genesiscz/utils/meetings/voice-library";
 import type { JournalEntry } from "../../decision-actions";
@@ -24,6 +25,21 @@ export class VerifiedLibrary extends CurrentLibrary {
             ratifications: input.ratifications,
             liveItems: input.liveItems,
         });
+        const claimKey = (meeting: string, item: string, token: string) => sha256Json([meeting, item, token]);
+        const claimsByKey = new Map<string, (typeof claims)[number]>();
+        for (const row of claims) {
+            const key = claimKey(row.meeting, row.item, row.token);
+            if (!claimsByKey.has(key)) {
+                claimsByKey.set(key, row);
+            }
+        }
+        const entriesByKey = new Map<string, (typeof journals)[number]>();
+        for (const row of journals) {
+            const key = sha256Json([row.meeting, row.token]);
+            if (!entriesByKey.has(key)) {
+                entriesByKey.set(key, row);
+            }
+        }
         const receipts = Map.groupBy(
             view.library.receipts.filter((r) => r.kind === "learn" && r.active !== false),
             (r) => (r.kind === "learn" ? r.id : "")
@@ -56,7 +72,7 @@ export class VerifiedLibrary extends CurrentLibrary {
         /** The meeting whose journal holds the sample's decision now. */
         const homeOf = (sample: VoiceSample) => input.joinedInto?.get(sample.meeting) ?? sample.meeting;
         const entryOf = (sample: VoiceSample, receipt: LearnReceipt) =>
-            journals.find((row) => row.meeting === homeOf(sample) && row.token === receipt.token);
+            entriesByKey.get(sha256Json([homeOf(sample), receipt.token]));
         /** Why a claim gives no human authority. */
         const unauthorized = (claim: DecisionClaim | undefined) => {
             if (claim?.disposition === "confirmed" && (claim.origin === "direct" || claim.origin === "ratified")) {
@@ -73,9 +89,7 @@ export class VerifiedLibrary extends CurrentLibrary {
                 return "missing-receipt";
             }
 
-            const claim = claims.find(
-                (row) => row.meeting === homeOf(sample) && row.item === receipt.item && row.token === receipt.token
-            );
+            const claim = claimsByKey.get(claimKey(homeOf(sample), receipt.item, receipt.token));
             const why = unauthorized(claim);
             if (why) {
                 return why;

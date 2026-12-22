@@ -129,3 +129,21 @@ describe("exports", () => {
         expect(text).toContain('Ready to start:\n- w_c Say "hi", then go');
     });
 });
+
+describe("round fixes of the share rules", () => {
+    test("a link for an item of another project goes to that project", () => {
+        expect(itemLink("http://localhost:3078/p/atlas-web?view=list", "w_a", "infra")).toBe(
+            "http://localhost:3078/p/infra?item=w_a"
+        );
+    });
+
+    test("a malformed project part of the page does not throw", () => {
+        expect(itemLink("http://localhost:3078/p/100%?view=list", "w_a")).toBe(
+            "http://localhost:3078/p/100%?view=list&item=w_a"
+        );
+    });
+
+    test("a Sunday standup reaches back to Friday", () => {
+        expect(standupText([], new Date(2026, 11, 20, 9))).toContain("Done since 2026-12-18");
+    });
+});

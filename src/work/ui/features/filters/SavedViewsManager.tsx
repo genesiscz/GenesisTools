@@ -7,6 +7,7 @@ import {
     viewPatch,
     viewSearchString,
     type WebView,
+    withParentScope,
 } from "@app/work/ui/features/filters/filters";
 import { removeWithUndo } from "@app/work/ui/features/filters/SavedViews";
 import { useWebViews } from "@app/work/ui/features/filters/views-store";
@@ -93,8 +94,10 @@ export function SavedViewsManager() {
                                     parseViewSearch(text.startsWith("?") ? text : `?${text}`)
                                 );
 
+                                // A view for every project names no parent: an item belongs to one project.
                                 if (name.length > 0) {
-                                    void update((list) => upsertView(list, { ...view, name, search }));
+                                    const next = withParentScope({ ...view, name, search }, undefined);
+                                    void update((list) => upsertView(list, next));
                                 }
 
                                 setEditing(undefined);

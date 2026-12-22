@@ -3,7 +3,7 @@ import { writeSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
 import { RpcPeer } from "@genesiscz/utils/rpc/peer";
 import { z } from "zod";
-import { encode, fail, limits } from "../compute/contract";
+import { limits } from "../compute/contract";
 import { ComputeExchange } from "../compute/exchange";
 import { ComputeHost } from "../compute/jobs";
 import { openLedger } from "../compute/ledger";
@@ -87,13 +87,6 @@ if (import.meta.main) {
             );
             const content = await response.text();
             checkBudget();
-            if (input.headers.authorization === "owner" && ownerGrant.signal.aborted) {
-                return {
-                    status: 401,
-                    media: "application/json",
-                    content: new TextDecoder().decode(encode(fail("unauthenticated"))),
-                };
-            }
             if (Buffer.byteLength(content) > limits.output) {
                 throw new Error("Oversized response");
             }

@@ -21,6 +21,8 @@ public struct WorkTagPicker: View {
 
     @State private var typed = ""
     @State private var found: [WorkTagValue] = []
+    /// The query `found` answers; Return waits for the answer to the word in the field.
+    @State private var foundFor: String?
     @State private var failure: String?
     @State private var loading = false
     @State private var active = 0
@@ -57,6 +59,9 @@ public struct WorkTagPicker: View {
         return rows.map(Choice.tag) + create
     }
 
+    /// Whether the rows on screen answer the word in the field.
+    static func answers(_ foundFor: String?, word: String) -> Bool { foundFor == word }
+
     public var body: some View {
         let choices = Self.choices(found, chosen: tags, query: word)
         let current = min(active, max(choices.count - 1, 0))
@@ -69,7 +74,13 @@ public struct WorkTagPicker: View {
             TextField("Find or create a tag", text: $typed)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { pick(choices.indices.contains(current) ? choices[current] : nil) }
+                .onSubmit {
+                    // Read at the key press: the field can hold the closure of an older body.
+                    guard Self.answers(foundFor, word: word) else { return }
+                    let now = Self.choices(found, chosen: tags, query: word)
+                    let chosen = min(active, max(now.count - 1, 0))
+                    pick(now.indices.contains(chosen) ? now[chosen] : nil)
+                }
                 .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in step(-1, count: choices.count, from: current) }
                 .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in step(1, count: choices.count, from: current) }
                 .onKeyPress(.escape) {
@@ -182,6 +193,7 @@ public struct WorkTagPicker: View {
             let rows = try await options(query)
             guard !Task.isCancelled else { return }
             found = rows
+            foundFor = query
         } catch {
             guard !Task.isCancelled else { return }
             failure = error.localizedDescription
@@ -223,13 +235,15 @@ public struct WorkTagField: View {
     /// Tags only the store writes (the one a state gives): shown, never offered for removal, always kept.
     let derived: [String]
     let options: @MainActor (String) async throws -> [WorkTagValue]
-    let change: ([String]) -> Void
+    /// Writes the tags and says whether the store took them.
+    let change: @MainActor ([String]) async -> Bool
     var disabled: Bool
     @State private var picking = false
     @State private var shown: [String]?
 
     public init(tags: [String], derived: [String] = [], disabled: Bool = false,
-                options: @escaping @MainActor (String) async throws -> [WorkTagValue], change: @escaping ([String]) -> Void) {
+                options: @escaping @MainActor (String) async throws -> [WorkTagValue],
+                change: @escaping @MainActor ([String]) async -> Bool) {
         self.tags = tags
         self.derived = derived
         self.disabled = disabled
@@ -264,8 +278,12 @@ public struct WorkTagField: View {
         .accessibilityLabel("Tags")
     }
 
+    /// The chips show `next` while the write runs; a refused write gives the item's own tags back.
     private func save(_ next: [String]) {
         shown = next
-        change(derived + next)
+        let all = derived + next
+        Task { @MainActor in
+            if await change(all) == false, shown == next { shown = nil }
+        }
     }
 }

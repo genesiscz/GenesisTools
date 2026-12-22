@@ -170,10 +170,78 @@ function applyHunk(entries: Entry[], start: number, lines: readonly string[]): b
     return true;
 }
 
+/** The most line pairs `commonPairs` compares; a larger middle of a block draws as it is. */
+const MAX_PAIRS = 1_000_000;
+
 /**
- * The lines with each block of changes in the usual order, removed lines then added ones. Lines a block removes and
- * adds back at its start or its end (a change a later step took back) are unchanged lines; a block that adds back all
- * it removed is no change.
+ * The lines of a block that are unchanged, as pairs of indexes into `removed` and `added`. The equal lines at its start
+ * and end pair up at any size; the lines between them go to `commonPairs`.
+ */
+function unchangedPairs(removed: readonly Line[], added: readonly Line[]): [number, number][] {
+    const least = Math.min(removed.length, added.length);
+    let head = 0;
+    let tail = 0;
+
+    while (head < least && removed[head]?.text === added[head]?.text) {
+        head += 1;
+    }
+
+    while (tail < least - head && removed[removed.length - 1 - tail]?.text === added[added.length - 1 - tail]?.text) {
+        tail += 1;
+    }
+
+    const between = commonPairs(removed.slice(head, removed.length - tail), added.slice(head, added.length - tail));
+
+    return [
+        ...Array.from({ length: head }, (_, i): [number, number] => [i, i]),
+        ...between.map(([i, j]): [number, number] => [head + i, head + j]),
+        ...Array.from({ length: tail }, (_, i): [number, number] => [
+            removed.length - tail + i,
+            added.length - tail + i,
+        ]),
+    ];
+}
+
+/** The lines both sides hold in the same order (their longest common subsequence), as pairs of indexes. */
+function commonPairs(removed: readonly Line[], added: readonly Line[]): [number, number][] {
+    if (removed.length * added.length > MAX_PAIRS) {
+        return [];
+    }
+
+    // `longest[i][j]`: the lines in common between `removed` from i and `added` from j.
+    const longest = Array.from({ length: removed.length + 1 }, () => new Array<number>(added.length + 1).fill(0));
+    const at = (i: number, j: number): number => longest[i]?.[j] ?? 0;
+    const same = (i: number, j: number): boolean => removed[i]?.text === added[j]?.text;
+
+    for (let i = removed.length - 1; i >= 0; i--) {
+        for (let j = added.length - 1; j >= 0; j--) {
+            (longest[i] as number[])[j] = same(i, j) ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
+        }
+    }
+
+    const pairs: [number, number][] = [];
+    let i = 0;
+    let j = 0;
+
+    while (i < removed.length && j < added.length) {
+        if (same(i, j)) {
+            pairs.push([i, j]);
+            i += 1;
+            j += 1;
+        } else if (at(i + 1, j) >= at(i, j + 1)) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+
+    return pairs;
+}
+
+/**
+ * The lines with each block of changes in the usual order, removed lines then added ones. A line a block removes and
+ * adds back in the same order (a change a later step took back) is an unchanged line; a block that adds back all it
+ * removed is no change.
  */
 function settled(run: readonly Line[]): Line[] {
     const lines: Line[] = [];
@@ -182,28 +250,20 @@ function settled(run: readonly Line[]): Line[] {
     const close = (): void => {
         const removed = block.filter((line) => line.mark === "-");
         const added = block.filter((line) => line.mark === "+");
-        let head = 0;
+        let fromRemoved = 0;
+        let fromAdded = 0;
 
-        while (head < removed.length && head < added.length && removed[head]?.text === added[head]?.text) {
-            head += 1;
+        for (const [i, j] of unchangedPairs(removed, added)) {
+            lines.push(
+                ...removed.slice(fromRemoved, i),
+                ...added.slice(fromAdded, j),
+                ...unchanged(removed.slice(i, i + 1))
+            );
+            fromRemoved = i + 1;
+            fromAdded = j + 1;
         }
 
-        let tail = 0;
-
-        while (
-            tail < removed.length - head &&
-            tail < added.length - head &&
-            removed[removed.length - 1 - tail]?.text === added[added.length - 1 - tail]?.text
-        ) {
-            tail += 1;
-        }
-
-        lines.push(
-            ...unchanged(removed.slice(0, head)),
-            ...removed.slice(head, removed.length - tail),
-            ...added.slice(head, added.length - tail),
-            ...unchanged(removed.slice(removed.length - tail))
-        );
+        lines.push(...removed.slice(fromRemoved), ...added.slice(fromAdded));
         block = [];
     };
 

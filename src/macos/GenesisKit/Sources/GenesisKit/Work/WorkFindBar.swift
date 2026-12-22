@@ -336,14 +336,14 @@ struct WorkSprintLine: View {
 
 /// One stable set of controls through every size: resizing never replaces the focused text field.
 /// A wide pane uses one row. At medium widths facets follow the field. At 320 pt they form two rows.
-private struct WorkFindControlsLayout: Layout {
+struct WorkFindControlsLayout: Layout {
     private let gap: CGFloat = 8
     private let rowHeight: CGFloat = 30
 
     /// The least width of the find field beside the facets; below it the facets go under the field.
     private let leastSearchWidth: CGFloat = 200
 
-    private func frames(width: CGFloat, ideal: [CGFloat]) -> [CGRect] {
+    func frames(width: CGFloat, ideal: [CGFloat]) -> [CGRect] {
         // A facet is as wide as its label, so a chosen value ("Type: Bug +2") is never cut to "Type:…".
         let least: [CGFloat] = [60, 116, 76, 50, 104]
         let facets = least.indices.map { max(least[$0], min(ceil($0 < ideal.count ? ideal[$0] : 0), 190)) }
@@ -356,7 +356,9 @@ private struct WorkFindControlsLayout: Layout {
             }
             return frames
         }
-        let columns = width >= 560 ? facets.count : width >= 400 ? 3 : 2
+        // As many columns as hold the widest facet in each cell, so no label is cut; two at the least.
+        let fits: (Int) -> Bool = { (width - CGFloat($0 - 1) * gap) / CGFloat($0) >= (facets.max() ?? 0) }
+        let columns = width >= 560 && fits(facets.count) ? facets.count : width >= 400 && fits(3) ? 3 : 2
         let facetWidth = max(0, (width - CGFloat(columns - 1) * gap) / CGFloat(columns))
         return [CGRect(x: 0, y: 0, width: width, height: rowHeight)]
             + facets.indices.map { index in

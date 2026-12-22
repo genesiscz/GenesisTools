@@ -270,16 +270,21 @@ const BLOCKED_SQL = `EXISTS (SELECT 1 FROM refs b JOIN items s ON s.id = b.from_
 const OUTSIDE_BLOCKED_SQL = "COALESCE(json_array_length(items.fields, '$.blockers'), 0) > 0";
 /** The item waits for someone (fields.waitingFor). */
 const WAITING_SQL = "json_extract(items.fields, '$.waitingFor') IS NOT NULL";
-/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member. */
+/** Open or reopened, waits for nobody, unclaimed, not blocked (by an item or from outside), and no open child or member at any depth below. */
 const READY_SQL = `(items.state IN ('open', 'reopened')
     AND NOT ${WAITING_SQL}
     AND NOT ${BLOCKED_SQL}
     AND NOT ${OUTSIDE_BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.item = items.id AND c.active = 1)
-    AND NOT EXISTS (SELECT 1 FROM refs k JOIN items d ON d.id = k.from_id
-        WHERE k.kind = 'parent' AND k.to_id = items.id AND d.state IN (${OPEN_SQL}))
-    AND NOT EXISTS (SELECT 1 FROM refs m JOIN items d ON d.id = m.to_id
-        WHERE m.kind = 'member' AND m.from_id = items.id AND d.state IN (${OPEN_SQL})))`;
+    AND NOT EXISTS (
+        WITH RECURSIVE below(id) AS (
+            VALUES (items.id)
+            UNION
+            SELECT k.from_id FROM refs k JOIN below ON k.to_id = below.id WHERE k.kind = 'parent'
+            UNION
+            SELECT m.to_id FROM refs m JOIN below ON m.from_id = below.id WHERE m.kind = 'member'
+        )
+        SELECT 1 FROM below JOIN items d ON d.id = below.id WHERE d.id <> items.id AND d.state IN (${OPEN_SQL})))`;
 
 /** The local day or minute a snooze ends (fields.waitingFor.until, w_5ijkz4x5). */
 const SNOOZE_UNTIL_SQL = "json_extract(items.fields, '$.waitingFor.until')";

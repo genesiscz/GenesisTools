@@ -12,7 +12,8 @@ import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/r
  * command writes (`AuthoredPublication`), so a meeting that saves one of them is refused with the command that changes
  * it (docs/adr/0073-meetings-mode-per-project.md).
  */
-const mode = z.enum(["automatic", "three-pass"]);
+export const FINISH_MODES = ["automatic", "three-pass"] as const;
+const mode = z.enum(FINISH_MODES);
 const ref = z.string().trim().min(1);
 const intent = z.string().min(1).max(256).regex(/^\S+$/);
 

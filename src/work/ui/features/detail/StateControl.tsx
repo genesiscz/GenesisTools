@@ -13,7 +13,7 @@ import { Button } from "@ui/vitrinka/atoms/button";
 import { Ban } from "lucide-react";
 import { type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { allowedVerbs } from "./model";
+import { allowedVerbs, newestBlockedBy } from "./model";
 
 /**
  * The verbs that ask the person for words: the proof of a finish, the reason of a drop or a reopen, and the optional
@@ -45,15 +45,16 @@ function verbParams(verb: StateVerb, ref: string, said: string, commits: string[
 
 /** The open blockers of the item as an outline this tab already holds says them (the grid's, the board's, the timeline's). */
 function loadedBlockedBy(client: QueryClient, ref: string): number | undefined {
-    for (const [, outline] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
-        const node = outline?.nodes.find((entry) => entry.ref === ref && entry.via !== "member");
-
-        if (node !== undefined) {
-            return node.blockedBy;
-        }
-    }
-
-    return undefined;
+    // Only an outline a view shows now: one that nothing watches is not read again and can be long out of date.
+    const shown = client.getQueryCache().findAll({ queryKey: workKeys.of("outline"), type: "active" });
+    return newestBlockedBy(
+        shown.map((query) => ({
+            data: client.getQueryData<OutlineResult>(query.queryKey),
+            updatedAt: query.state.dataUpdatedAt,
+            stale: query.state.isInvalidated,
+        })),
+        ref
+    );
 }
 
 /**

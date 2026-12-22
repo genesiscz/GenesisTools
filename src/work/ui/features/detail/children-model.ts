@@ -164,6 +164,82 @@ export function childTree(nodes: readonly TreeNode[], query: ChildTreeQuery): Ch
     };
 }
 
+/**
+ * The outline read as the block may use it. A disabled query still hands out its cached read and error: once nothing
+ * hangs below the item, neither is shown.
+ */
+export function liveOutline<T>(below: boolean, query: { data: T | undefined; error: unknown }) {
+    return below ? { data: query.data, error: query.error } : { data: undefined, error: null };
+}
+
+/**
+ * Whether the outline still lists the direct rows that the item's own read lists. A cached outline of before a child
+ * came or left would hide the new row, so the block shows the direct rows until the outline catches up. A read cut at
+ * its row limit can lack rows, and an item that is no epic and no handoff lists no members.
+ */
+export function outlineMatches({
+    nodes,
+    truncated,
+    children,
+    members,
+}: {
+    nodes: readonly Pick<TreeNode, "ref" | "depth" | "via">[];
+    truncated: boolean;
+    children: readonly { ref: string }[];
+    members: readonly { ref: string }[] | undefined;
+}): boolean {
+    const direct = nodes.filter((node) => node.depth === 1);
+    const listed = new Set([...children, ...(members ?? [])].map((row) => row.ref));
+
+    if (direct.some((node) => !listed.has(node.ref) && (members !== undefined || node.via !== "member"))) {
+        return false;
+    }
+
+    const shown = new Set(direct.map((node) => node.ref));
+
+    return truncated || [...listed].every((ref) => shown.has(ref));
+}
+
+/** What a find looked through, when that is not every item below. */
+export interface FindReach {
+    /** Every level is read. */
+    read: boolean;
+    /** The read stopped at its row limit or its depth. */
+    partial: boolean;
+    /** "Open only" took closed rows out before the find. */
+    openOnly: boolean;
+}
+
+/** The words after the find's count. */
+export function findScope({ read, partial, openOnly }: FindReach): string {
+    const where = !read ? " in the direct rows" : partial ? " in the part read" : "";
+
+    return openOnly ? `${where}, closed items left out` : where;
+}
+
+/** The line of a find with no match. */
+export function noMatchWords(find: string, { read, partial, openOnly }: FindReach): string {
+    const words = `"${find.trim()}"`;
+    const open = openOnly ? "open " : "";
+
+    if (!read) {
+        return `No title or ref of the ${open}direct rows has ${words}. The levels below them are not read yet.`;
+    }
+
+    if (partial) {
+        return `No title or ref of the ${open}items in the part of the tree read here has ${words}.`;
+    }
+
+    return openOnly
+        ? `No title or ref of an open item below it has ${words}.`
+        : `No title or ref below it has ${words}.`;
+}
+
+/** The line of a tree whose every row "Open only" hides. A partial read cannot speak for the rows it did not read. */
+export function allClosedWords(partial: boolean): string {
+    return partial ? "Every item read here is closed. The tree is not fully read." : "Every item below it is closed.";
+}
+
 /** The children of one row in the store's order (no slots of a handoff): a move among them names its neighbour. */
 export function siblingRefs(nodes: readonly TreeNode[], above: string): string[] {
     return nodes.filter((node) => node.above === above && node.via !== "member").map((node) => node.ref);

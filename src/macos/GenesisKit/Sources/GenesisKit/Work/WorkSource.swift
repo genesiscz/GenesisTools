@@ -391,8 +391,12 @@ public struct WorkActionOutcome: Equatable, Sendable {
     public var changes: [WorkNotifyChange]
     /// The ref of the item a create made, so the screen can open it.
     public var created: String?
-    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = [], created: String? = nil) {
+    /// The refs a confirm or an accept left alone: the store answers ok and skips an item that is no longer waiting.
+    public var skipped: [String]
+    public init(ok: Bool, message: String, partial: Bool = false, changes: [WorkNotifyChange] = [], created: String? = nil,
+                skipped: [String] = []) {
         self.ok = ok; self.message = message; self.partial = partial; self.changes = changes; self.created = created
+        self.skipped = skipped
     }
 }
 
@@ -592,6 +596,10 @@ public struct WorkOutlineValue: Equatable, Sendable, Decodable {
     public var nodes: [WorkOutlineNodeValue]
     /// The service stopped at its node limit.
     public var truncated: Bool
+    /// The levels one read of the service holds (`MAX_DEPTH` in src/utils/work/tree.ts); it cuts below them silently.
+    public static let depthLimit = 32
+    /// A node at the last level still holds open items below it, so the read left them out.
+    public var isDepthCut: Bool { nodes.contains { $0.depth >= Self.depthLimit - 1 && $0.rollup.open > 0 } }
 
     public init(project: String? = nil, nodes: [WorkOutlineNodeValue], truncated: Bool = false) {
         self.project = project; self.nodes = nodes; self.truncated = truncated
@@ -907,9 +915,13 @@ public final class LiveWorkSource: WorkSource {
                               limit: 200, call: project.map { WorkListParamsCall(project: $0) })
     }
 
+    /// The most rows one read of the items below an item gives. The service cannot page this query, so a full page
+    /// may be cut short.
+    public static let belowLimit = 5000
+
     /// Every level below `ref`, handoff members included, in one page of the service's largest size.
     static func belowParams(ref: String) -> WorkListParams {
-        WorkListParams(under: ref, deep: true, fields: ["ref"], limit: 5000)
+        WorkListParams(under: ref, deep: true, fields: ["ref"], limit: belowLimit)
     }
 
     private func listRows<Row: Decodable>(project: String? = nil, fields: [String],
@@ -978,13 +990,14 @@ public final class LiveWorkSource: WorkSource {
     public func outline(project: String, root: String?) async throws -> WorkOutlineValue {
         let span = PerfSpans.begin("work.outline.load", awaits: true)
         defer { span.end() }
-        // Every level: 32 is the deepest the service reads. The node limit stays the service's own.
+        // Every level up to the deepest the service reads. The node limit stays the service's own.
         // Snoozed items come too: the screen leaves them out by itself, so showing them reads nothing again.
         return try reply(await rpc.work.outline(Self.outlineParams(project: project, root: root)))
     }
 
     static func outlineParams(project: String, root: String?) -> WorkOutlineParams {
-        WorkOutlineParams(project: project, root: root, depth: 32, snoozed: .value1, call: .init(project: project))
+        WorkOutlineParams(project: project, root: root, depth: WorkOutlineValue.depthLimit, snoozed: .value1,
+                          call: .init(project: project))
     }
 
     public func move(ref: String, parent: WorkParentChoice?, before: String?, after: String?) async throws -> WorkActionOutcome {
@@ -1066,7 +1079,8 @@ public final class LiveWorkSource: WorkSource {
         case let .comment(ref, text):
             outcome = try decode(await rpc.work.comment(.init(ref: ref, text: text, call: .init(project: project))))
         case let .accept(ref):
-            outcome = try decode(await rpc.work.accept(WorkAcceptParams(refs: [ref], call: .init(project: project))))
+            return try Self.checked(decode(await rpc.work.accept(WorkAcceptParams(refs: [ref], call: .init(project: project)))),
+                                    becomes: "open", done: action.done)
         case let .drop(ref, why):
             outcome = try decode(await rpc.work.drop(WorkDropParams(refs: [ref], why: why, call: .init(project: project))))
         case let .finish(ref, proof):
@@ -1085,11 +1099,13 @@ public final class LiveWorkSource: WorkSource {
             outcome = try decode(await rpc.work.move(Self.moveParams(ref: ref, parent: parent, before: before,
                                                                      after: after, project: project)))
         case let .confirm(refs):
-            outcome = try decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project))))
+            return try Self.checked(decode(await rpc.work.confirm(WorkConfirmParams(refs: refs, call: .init(project: project)))),
+                                    becomes: "done", done: action.done)
         case let .setTags(ref, tags):
             outcome = try decode(await rpc.work.edit(WorkEditParams(ref: ref, tags: tags, call: .init(project: project))))
         case let .acceptMany(refs):
-            outcome = try decode(await rpc.work.accept(WorkAcceptParams(refs: refs, call: .init(project: project))))
+            return try Self.checked(decode(await rpc.work.accept(WorkAcceptParams(refs: refs, call: .init(project: project)))),
+                                    becomes: "open", done: action.done)
         case let .dropMany(refs, why):
             outcome = try decode(await rpc.work.drop(WorkDropParams(refs: refs, why: why, call: .init(project: project))))
         case let .create(item):
@@ -1199,6 +1215,34 @@ public final class LiveWorkSource: WorkSource {
                 : WorkActionOutcome(ok: false, message: value.diagnostics.first?.message ?? "The store refused it")
         }
         return WorkActionOutcome(ok: false, message: outcome.skipped.first?.reason ?? "The work service could not run it")
+    }
+
+    /// The items a write answers with, each with its state after the write.
+    private struct WrittenData: Decodable {
+        struct Item: Decodable { var id: String; var state: String }
+        var items: [Item]
+    }
+
+    /// The outcome of a verb over items that skips the ones it cannot change: the ones that did not reach `state`
+    /// are reported as skipped, and an outcome that changed none of them is refused with the store's words.
+    nonisolated static func checked(_ written: [(id: String, state: String)], refused: String?, becomes state: String,
+                                    done: String) -> WorkActionOutcome {
+        let skipped = written.filter { $0.state != state }.map(\.id)
+        if !written.isEmpty, skipped.count == written.count {
+            return WorkActionOutcome(ok: false, message: refused ?? "Nothing changed: it no longer waits for this.",
+                                     skipped: skipped)
+        }
+        return WorkActionOutcome(ok: true, message: done, skipped: skipped)
+    }
+
+    private static func checked(_ envelope: Envelope<WrittenData>, becomes state: String,
+                                done: String) -> WorkActionOutcome {
+        guard let value = envelope.value, value.ok, let data = value.data else {
+            return WorkActionOutcome(ok: false, message: envelope.value?.diagnostics.first?.message
+                ?? envelope.skipped.first?.reason ?? "The work service could not run it")
+        }
+        return checked(data.items.map { ($0.id, $0.state) }, refused: value.diagnostics.first?.message,
+                       becomes: state, done: done)
     }
 
     public func changes() -> AsyncStream<WorkSourceEvent> {

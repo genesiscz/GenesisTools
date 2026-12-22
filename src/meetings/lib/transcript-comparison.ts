@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { OpenedMeeting } from "./opened-meeting";
+import { unknownMeetingText } from "./shared";
 import { composedMeeting, savedMeetingSource } from "./sources";
 import { correctTranscript } from "./transcript-corrections";
 
@@ -22,7 +24,15 @@ function segment(entry: TranscriptEntry) {
 }
 type Segment = ReturnType<typeof segment>;
 
-export async function savedTranscript(store: MeetingStore, record: MeetingRecord, config: MeetingsConfig) {
+export async function savedTranscript({
+    store,
+    record,
+    config,
+}: {
+    store: MeetingStore;
+    record: MeetingRecord;
+    config: MeetingsConfig;
+}) {
     const link = savedMeetingSource(record, store);
     if (!link) {
         throw new Error(`${record.id} has no saved transcript. No provider data was requested.`);
@@ -60,7 +70,48 @@ function supported(parts: Segment[]) {
     return entry.band === "applied" || entry.band === "confirmed" ? entry.speaker : null;
 }
 
-export function compareTranscripts(a: Saved, b: Saved, reference?: Saved | z.infer<typeof channelLevels>) {
+/** `tools meetings diff` and `meetings.diff()`: two records, and a third record or a levels file as reference. */
+export async function compareMeetings({
+    store,
+    config,
+    left,
+    right,
+    reference,
+}: {
+    store: MeetingStore;
+    config: MeetingsConfig;
+    left: string;
+    right: string;
+    reference?: string;
+}) {
+    const load = (ref: string) => {
+        const record = store.resolve(ref);
+        if (!record) {
+            throw new Error(unknownMeetingText(store, ref));
+        }
+
+        return savedTranscript({ store, record, config });
+    };
+    return compareTranscripts({
+        left: await load(left),
+        right: await load(right),
+        reference: reference?.endsWith(".json")
+            ? channelLevels.parse(SafeJSON.parse(await Bun.file(reference).text(), { strict: true }))
+            : reference
+              ? await load(reference)
+              : undefined,
+    });
+}
+
+export function compareTranscripts({
+    left: a,
+    right: b,
+    reference,
+}: {
+    left: Saved;
+    right: Saved;
+    reference?: Saved | z.infer<typeof channelLevels>;
+}) {
     const levels = Array.isArray(reference) ? reference : undefined;
     const other = reference && !Array.isArray(reference) ? reference : undefined;
     if (a.revision !== b.revision || (other && other.revision !== a.revision)) {

@@ -37,6 +37,29 @@ function readSidebarWidth(): number | null {
     }
 }
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
+/** One arrow press on the rail; with Shift, four of them. */
+const SIDEBAR_KEY_STEP = 16;
+
+/** The width a key on the rail asks for, or null when the key is not one it answers. */
+export function sidebarKeyWidth(
+    key: string,
+    { width, fromLeft, big = false }: { width: number; fromLeft: boolean; big?: boolean }
+): number | null {
+    if (key === "Home") {
+        return SIDEBAR_WIDTH_MIN;
+    }
+
+    if (key === "End") {
+        return SIDEBAR_WIDTH_MAX;
+    }
+
+    if (key !== "ArrowLeft" && key !== "ArrowRight") {
+        return null;
+    }
+
+    const grows = (key === "ArrowRight") === fromLeft;
+    return clampSidebarWidth(width + (grows ? 1 : -1) * SIDEBAR_KEY_STEP * (big ? 4 : 1));
+}
 const MOBILE_BREAKPOINT = 768;
 
 type SidebarContextProps = {
@@ -338,7 +361,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 /**
  * The edge of the sidebar. A drag resizes it (the width is kept in this browser), and a click hides or shows it.
  */
-function SidebarRail({ className, onClick, onPointerDown, ...props }: React.ComponentProps<"button">) {
+function SidebarRail({ className, onClick, onPointerDown, onKeyDown, ...props }: React.ComponentProps<"button">) {
     const { toggleSidebar, state, setWidth, setResizing } = useSidebar();
     const dragged = React.useRef(false);
 
@@ -392,13 +415,39 @@ function SidebarRail({ className, onClick, onPointerDown, ...props }: React.Comp
         rail.addEventListener("pointercancel", end);
     };
 
+    const keyResize = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        onKeyDown?.(event);
+
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || state === "collapsed") {
+            return;
+        }
+
+        const sidebar = event.currentTarget.closest('[data-slot="sidebar"]');
+        const container = sidebar?.querySelector('[data-slot="sidebar-container"]');
+
+        if (!(container instanceof HTMLElement)) {
+            return;
+        }
+
+        const next = sidebarKeyWidth(event.key, {
+            width: container.getBoundingClientRect().width,
+            fromLeft: sidebar?.getAttribute("data-side") !== "right",
+            big: event.shiftKey,
+        });
+
+        if (next !== null) {
+            event.preventDefault();
+            setWidth(next);
+        }
+    };
+
     return (
-        <IconTooltip tooltip="Drag to resize, click to hide">
+        <IconTooltip tooltip="Drag or use the arrow keys to resize, click to hide">
             <button
                 data-sidebar="rail"
                 data-slot="sidebar-rail"
                 aria-label="Resize or hide the sidebar"
-                tabIndex={-1}
+                onKeyDown={keyResize}
                 onPointerDown={startDrag}
                 onClick={(event) => {
                     onClick?.(event);
@@ -412,7 +461,7 @@ function SidebarRail({ className, onClick, onPointerDown, ...props }: React.Comp
                     toggleSidebar();
                 }}
                 className={cn(
-                    "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
+                    "hover:after:bg-sidebar-border focus-visible:after:bg-sidebar-ring outline-none absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
                     "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
                     "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
                     "hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full",

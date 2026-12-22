@@ -32,7 +32,7 @@ export async function replayTurns(scratch: string, file?: string) {
     const right = record.evidence?.channels?.layout === "right-mic";
     for (const channel of [0, 1] as const) {
         const seat = (channel === 1) === right ? "mic" : "call";
-        const { pcm } = await decodeTrack({ ...audio, path, offsetMs: 0 }, seat, channel);
+        const { pcm } = await decodeTrack({ piece: { ...audio, path, offsetMs: 0 }, seat, channel });
         const bounds = voiceBounds(record.seats, seat);
         const result = await engine.diarizer.detect({ pcm, models, lines: [], timeoutMs: 240000, bounds });
         if (result.kind === "empty") {

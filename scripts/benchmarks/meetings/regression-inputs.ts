@@ -4,15 +4,18 @@ import {
     copyFileSync,
     existsSync,
     lstatSync,
+    mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     realpathSync,
     renameSync,
+    unlinkSync,
     writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { isInsideDir } from "@genesiscz/utils/fs/canonical";
+import { canonicalPath, isInsideDir } from "@genesiscz/utils/fs/canonical";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -168,7 +171,8 @@ function plainFile(file: string) {
     return st;
 }
 function within(root: string, file: string) {
-    return isInsideDir(root, file);
+    // canonicalPath also resolves the parents of a path that does not exist yet, such as an unused tools root.
+    return isInsideDir(canonicalPath(root), canonicalPath(file));
 }
 export async function inspectInventory(input: string) {
     const source = resolve(input);
@@ -242,6 +246,70 @@ export function writeReceipt(file: string, report: unknown) {
     writeFileSync(file, `${SafeJSON.stringify(report, null, 2)}\n`, { flag: "wx", mode: 0o400 });
 }
 
+/** Refuses receipt paths that are already taken, or two that name one file, before any expensive work starts. */
+export function assertFreshReceipts(files: readonly string[]) {
+    const resolved = files.map((file) => canonicalPath(file));
+    if (new Set(resolved).size !== resolved.length) {
+        throw new Error("two receipts name one file");
+    }
+    const taken = files.find((file) => existsSync(file));
+    if (taken) {
+        throw new Error(`receipt already exists: ${taken}`);
+    }
+}
+/** All of them or none: a failed write removes only the receipts this call created. */
+export function writeReceipts(receipts: readonly { file: string; report: unknown }[]) {
+    assertFreshReceipts(receipts.map((receipt) => receipt.file));
+    const created: string[] = [];
+    try {
+        for (const { file, report } of receipts) {
+            writeReceipt(file, report);
+            created.push(file);
+        }
+    } catch (error) {
+        for (const file of created) {
+            unlinkSync(file);
+        }
+        throw error;
+    }
+}
+
+/** A baseline receipt holds one forward and one reverse run for each of 2 to 4 arms. */
+export const priorControl = z.object({
+    pin: z.object({
+        input: z.string(),
+        history: z.string(),
+        dependencies: z.string(),
+        executable: z.string(),
+    }),
+    control: z.record(z.string(), z.unknown()),
+    runs: z
+        .array(z.object({ semanticHash: z.string(), differences: z.array(z.string()) }))
+        .refine((runs) => [4, 6, 8].includes(runs.length), "expected forward and reverse runs of 2 to 4 arms"),
+});
+
+/**
+ * Moves the staged files into a folder this call creates. The exclusive mkdir refuses a destination that another
+ * process took, and the manifest goes last, so a half published archive is never read as a whole one.
+ */
+function publishStaged(staging: string, folder: string) {
+    mkdirSync(folder);
+    let complete = false;
+    try {
+        const names = readdirSync(staging).sort(
+            (a, b) => Number(a === "manifest.json") - Number(b === "manifest.json")
+        );
+        for (const name of names) {
+            renameSync(join(staging, name), join(folder, name));
+        }
+        complete = true;
+    } finally {
+        if (!complete) {
+            removeRecursive(folder);
+        }
+    }
+}
+
 export async function freezeInventory({
     input,
     family,
@@ -297,11 +365,9 @@ export async function freezeInventory({
             scope: "archive-only",
         };
         writeReceipt(join(staging, "manifest.json"), receipt);
-        if (existsSync(folder)) {
-            throw new Error("Archive destination was taken");
-        }
-        renameSync(staging, folder);
+        publishStaged(staging, folder);
         published = true;
+        removeRecursive(staging);
         return { files: sealed.length, unique: copied.size, hash: sha256Json(receipt) };
     } finally {
         if (!published) {

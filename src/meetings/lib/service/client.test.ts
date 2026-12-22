@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withTimeout } from "@genesiscz/utils/async";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -46,8 +47,8 @@ afterEach(() => {
 });
 
 /** A fresh folder for a service's socket and entry, removed after the test once its services stopped. */
-function scratchDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), "mtg-"));
+function scratchDir(prefix = "mtg-"): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
     closing.push(() => rmSync(dir, { recursive: true, force: true }));
     return dir;
 }
@@ -281,6 +282,26 @@ describe("meetings clients", () => {
         expect(store.read(RETRO.id)).toEqual(before);
     });
 
+    test("an in-process call whose handler never settles ends when the caller cancels", async () => {
+        const reached = Promise.withResolvers<void>();
+        const client = new InProcessMeetingsClient({
+            hello,
+            deps: {
+                freeCores: () => {
+                    reached.resolve();
+                    return new Promise(() => {});
+                },
+            },
+        });
+        closing.push(() => client.close());
+        const caller = new AbortController();
+        const pending = failure(client.call("voices.workers", {}, { signal: caller.signal, timeoutMs: 60_000 }));
+        await withTimeout(reached.promise, 2000);
+        caller.abort();
+
+        expect((await withTimeout(pending, 2000)).message).toBe("voices.workers: cancelled");
+    });
+
     serviceTest(
         "after the service went, a call reaches a new service of the same code and the listeners hear it",
         async () => {
@@ -431,7 +452,7 @@ test("private inference routes authenticate every operation, enforce byte leases
     const events = await request("/events");
     expect((await request("/events")).status).toBe(429);
     expect((await request("/input", upload)).status).toBe(202);
-    await host.settled();
+    await withTimeout(host.settled(), 2000);
     // The unread stream cannot pin a terminal subscription or queue a stale snapshot.
     const reconnected = await request("/events");
     expect(reconnected.status).toBe(200);
@@ -532,7 +553,7 @@ test("a private acoustic adapter accepts only the pinned route and falls back on
     const { PendingStore } = await import("../compute/pending");
     const pcm = fixturePcm();
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
-    const pending = new PendingStore(scratchDir());
+    const pending = new PendingStore(scratchDir("local-only-"));
     let sent = 0;
     const options = {
         profile: fixtureProfile,
@@ -540,7 +561,7 @@ test("a private acoustic adapter accepts only the pinned route and falls back on
         pending,
         isCurrent: () => true,
         authorize: () => "owner",
-        offline: localCompute(fixtureWorker),
+        offline: localCompute({ worker: fixtureWorker }),
         exchange: async () => {
             sent++;
             throw new Error("offline");
@@ -580,7 +601,7 @@ test.skipIf(process.platform !== "darwin")(
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = scratchDir();
+        const folder = scratchDir("pipe-resume-");
         for (const drop of ["create", "result", "delete", "corrupt", "observer", "none"]) {
             const job = audioJob(fixturePcm(), fixtureProfile.id);
             const context = {
@@ -627,7 +648,7 @@ test.skipIf(process.platform !== "darwin")(
                 }).run(job, fixtureScope());
             const first = await run();
             const recovered = "fault" in first && first.fault === "unknown" && drop === "result" ? await run() : first;
-            expect(recovered).toEqual(await localCompute(fixtureWorker).run(job, fixtureScope()));
+            expect(recovered).toEqual(await localCompute({ worker: fixtureWorker }).run(job, fixtureScope()));
             expect(cleanup).toEqual([["delete", "corrupt"].includes(drop) ? "unconfirmed" : "confirmed"]);
             const before = requests.length;
             expect(await run()).toMatchObject({ fault: "expired" });
@@ -647,7 +668,7 @@ test("revoking a device grant interrupts an outstanding reply and fences the ori
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
     const revoked = new AbortController();
-    const pending = new PendingStore(scratchDir());
+    const pending = new PendingStore(scratchDir("revoked-"));
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     const cleanup: string[] = [];
@@ -679,7 +700,7 @@ test("reopening a pending creation checks the original attempt before sending mo
     const { audioJob } = await import("../compute/contract");
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
-    const folder = scratchDir();
+    const folder = scratchDir("uncertain-");
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     let reachable = false;
@@ -710,7 +731,6 @@ test("reopening a pending creation checks the original attempt before sending mo
 });
 
 test("live grant revocation cancels the worker and prevents slow readers from receiving earlier snapshots", async () => {
-    const { withTimeout } = await import("@genesiscz/utils/async");
     const { Database } = await import("bun:sqlite");
     const { ComputeExchange } = await import("../compute/exchange");
     const { ComputeHost } = await import("../compute/jobs");
@@ -765,10 +785,16 @@ test("live grant revocation cancels the worker and prevents slow readers from re
     });
     expect(upload.status).toBe(202);
     const worker = await withTimeout(started.promise, 2000);
-    revoked.abort();
-    gate.resolve();
-    await host.settled();
-    expect(worker.aborted).toBeTrue();
+    const aborted = Promise.withResolvers<void>();
+    worker.addEventListener("abort", () => aborted.resolve(), { once: true });
+    try {
+        revoked.abort();
+        // The host aborts the worker at once; it does not wait for the worker to finish first.
+        await withTimeout(aborted.promise, 2000);
+    } finally {
+        gate.resolve();
+    }
+    await withTimeout(host.settled(), 2000);
     expect(await withTimeout(events.text(), 2000)).toBe("");
     expect(host.bufferedBytes).toBe(0);
     for (const suffix of ["", "/result", "/events"]) {
@@ -785,7 +811,7 @@ test.skipIf(process.platform !== "darwin")(
         const { digest, encode, submissionSchema } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = scratchDir();
+        const folder = scratchDir("selection-resume-");
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),
@@ -892,7 +918,7 @@ test("a contradictory or expired status never authorizes an upload", async () =>
     const { audioJob, encode } = await import("../compute/contract");
     const { sha256Json } = await import("@genesiscz/utils/hash");
     const { PendingStore } = await import("../compute/pending");
-    const folder = scratchDir();
+    const folder = scratchDir("malformed-status-");
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     for (const variation of ["sequence", "expired", "media", "code"]) {
         const job = audioJob(fixturePcm(), fixtureProfile.id);
@@ -935,7 +961,7 @@ test.skipIf(process.platform !== "darwin")(
         const { delegatedCompute } = await import("../compute/client");
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
-        const folder = scratchDir();
+        const folder = scratchDir("lost-worker-");
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),
@@ -982,3 +1008,138 @@ test.skipIf(process.platform !== "darwin")(
     },
     15000
 );
+
+/** The real exchange and host in this process, so a test can change one reply on the way back. */
+async function inProcessCompute() {
+    const { Database } = await import("bun:sqlite");
+    const { ComputeExchange } = await import("../compute/exchange");
+    const { ComputeHost } = await import("../compute/jobs");
+    const { openLedger } = await import("../compute/ledger");
+    const { fixtureWorker, fixturePrincipal } = await import("../testing/compute");
+    const db = new Database(":memory:");
+    const host = new ComputeHost({ ledger: openLedger(db), workers: [fixtureWorker] });
+    const exchange = new ComputeExchange({
+        host,
+        secret: crypto.getRandomValues(new Uint8Array(32)),
+        authenticate: fixturePrincipal,
+    });
+    closing.push(() => {
+        host[Symbol.dispose]();
+        db.close();
+    });
+    return { host, exchange };
+}
+
+test("a throwing cleanup observer, a late cleanup and a foreign event are each judged on their own", async () => {
+    const { fixturePcm, fixtureProfile, fixtureScope } = await import("../testing/compute");
+    const { delegatedCompute } = await import("../compute/client");
+    const { audioJob } = await import("../compute/contract");
+    const { PendingStore } = await import("../compute/pending");
+    const { exchange } = await inProcessCompute();
+    const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
+    const options = {
+        context,
+        profile: fixtureProfile,
+        pending: new PendingStore(scratchDir()),
+        isCurrent: () => true,
+        authorize: () => "owner",
+        exchange: (request: Request) => exchange.handle(request),
+    };
+    const observed = delegatedCompute({
+        ...options,
+        onCleanup: () => {
+            throw new Error("the observer failed");
+        },
+    });
+    expect(await observed.run(audioJob(fixturePcm(), fixtureProfile.id), fixtureScope())).toHaveProperty("output");
+
+    const stalled = delegatedCompute({
+        ...options,
+        exchange: (request) =>
+            request.method === "DELETE" ? new Promise<Response>(() => {}) : exchange.handle(request),
+    });
+    const scope = { ...fixtureScope(), deadlineMs: Date.now() + 1500 };
+    expect(await stalled.run(audioJob(fixturePcm(), fixtureProfile.id), scope)).toMatchObject({ fault: "timeout" });
+
+    const foreign = delegatedCompute({
+        ...options,
+        async exchange(request) {
+            const reply = await exchange.handle(request);
+            if (!request.url.endsWith("/events")) {
+                return reply;
+            }
+
+            await reply.body?.cancel();
+            const event = {
+                v: 1,
+                intent: crypto.randomUUID(),
+                requestHash: "4".repeat(64),
+                status: { state: "stopped", fault: "failed" },
+                seq: 9,
+                expiresMs: Date.now() + 10000,
+            };
+            return new Response(`data: ${SafeJSON.stringify(event)}\n\n`, {
+                headers: { "content-type": "text/event-stream" },
+            });
+        },
+    });
+    expect(await foreign.run(audioJob(fixturePcm(), fixtureProfile.id), fixtureScope())).toMatchObject({
+        fault: "invalid",
+    });
+});
+
+test("a request that aborts after its body arrived creates no job and queues no input", async () => {
+    const { fixturePcm, fixtureProfile, fixturePrincipal } = await import("../testing/compute");
+    const { audioJob, encode } = await import("../compute/contract");
+    const { ComputeExchange } = await import("../compute/exchange");
+    const { host } = await inProcessCompute();
+    // The grant is read again between the body and the commit, which is where the abort lands.
+    let calls = 0;
+    let abortAt: { call: number; controller: AbortController } | undefined;
+    const exchange = new ComputeExchange({
+        host,
+        secret: crypto.getRandomValues(new Uint8Array(32)),
+        authenticate(token) {
+            calls++;
+            if (abortAt && calls === abortAt.call) {
+                abortAt.controller.abort();
+            }
+
+            return fixturePrincipal(token);
+        },
+    });
+    const job = audioJob(fixturePcm(), fixtureProfile.id);
+    const url = `https://compute.invalid/v1/jobs/${job.submission.intent}`;
+    const put = (
+        suffix: string,
+        body: Uint8Array<ArrayBuffer>,
+        headers: Record<string, string>,
+        signal?: AbortSignal
+    ) =>
+        exchange.handle(
+            new Request(url + suffix, {
+                method: "PUT",
+                body,
+                signal,
+                headers: { authorization: "owner", ...headers },
+            })
+        );
+    const describe = (signal?: AbortSignal) =>
+        put("", Uint8Array.from(encode(job.submission)), { "content-type": "application/json" }, signal);
+
+    abortAt = { call: 2, controller: new AbortController() };
+    const dropped = await describe(abortAt.controller.signal);
+    expect(await dropped.json()).toMatchObject({ fault: "cancelled" });
+    abortAt = undefined;
+    const created = await describe();
+    expect(created.status).toBe(201);
+    const row = await created.json();
+
+    calls = 0;
+    // The host's read and lease ask for the grant too, so the check after the body is the fifth.
+    abortAt = { call: 5, controller: new AbortController() };
+    const headers = { "content-type": "application/octet-stream", "if-match": row.requestHash };
+    const late = await put("/input", Uint8Array.from(job.body), headers, abortAt.controller.signal);
+    expect(await late.json()).toMatchObject({ fault: "cancelled" });
+    expect(host.bufferedBytes).toBe(0);
+});

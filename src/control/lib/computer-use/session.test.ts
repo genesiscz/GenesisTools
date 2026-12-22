@@ -12,6 +12,7 @@ import { toMcpTools } from "@genesiscz/utils/api-descriptor";
 import { env } from "@genesiscz/utils/env";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -35,6 +36,43 @@ test("live timings distinguish an AX call or event post from a full action and n
     await bridge.run({ args: ["act"] });
     await bridge.run({ args: ["see"] });
     expect(bridge.timings.map((t) => t.dispatchMs)).toEqual([0.25, undefined]);
+    bridge.close();
+});
+
+test("the live bridge starts its worker on the first request, with that request's cancel signal", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    let closes = 0;
+    const ready = Promise.withResolvers<JsonLineTransport>();
+    const bridge = new LiveBridge("Fixture", undefined, (signal) => {
+        signals.push(signal);
+        return ready.promise;
+    });
+    expect(signals).toHaveLength(0);
+    const signal = new AbortController().signal;
+    const pending = bridge.run({ args: ["see"], signal });
+    expect(signals).toEqual([signal]);
+    bridge.close();
+    ready.resolve({
+        request: async () => ({ ok: true }),
+        close() {
+            closes++;
+        },
+    });
+    await expect(pending).rejects.toThrow("ended");
+    expect(closes).toBe(1);
+});
+
+test("an unstable read keeps the live session open, so the observation can be read again", async () => {
+    let requests = 0;
+    const bridge = new LiveBridge("Fixture", {
+        async request() {
+            requests++;
+            return requests === 1 ? { ok: false, error: "UI changed during observation; run see again" } : { ok: true };
+        },
+        close() {},
+    });
+    expect((await bridge.run({ args: ["see"] })).ok).toBe(false);
+    expect((await bridge.run({ args: ["see"] })).ok).toBe(true);
     bridge.close();
 });
 
@@ -1265,6 +1303,40 @@ test("live provider dispatch begins on a complete choice while generation contin
     expect(f.snapshot.elements[2].AXValue).toBe("local-only");
     finish.resolve();
     expect(await pending).toMatchObject({ ok: true, completed: 1, metrics: { requests: 1, actions: 1 } });
+    f.live.close();
+});
+
+test("a streamed step is judged against the state after the model answered, not before it", async () => {
+    const box = { index: 4, depth: 1, role: "AXCheckBox", AXIdentifier: "flag", AXValue: "1", actions: ["AXPress"] };
+    const f = liveFixture(undefined, {
+        liveProvider: async ({ onChunk }) => {
+            // Someone unticks the box while the model is still answering.
+            box.AXValue = "0";
+            onChunk("tick\nEND");
+        },
+    });
+    f.snapshot.elements.push(box);
+    const run = f.native.run;
+    f.native.run = async (call) => {
+        if (call.args.includes("AXPress")) {
+            box.AXValue = "1";
+        }
+
+        return run(call);
+    };
+    const result = await f.live.stream({
+        model: "fixture",
+        goal: "Tick the box",
+        choices: [
+            {
+                id: "tick",
+                description: "Tick the box",
+                step: { op: "set_checked", target: { identifier: "flag" }, checked: true },
+            },
+        ],
+    });
+    expect(result).toMatchObject({ ok: true, completed: 1, metrics: { actions: 1 } });
+    expect(box.AXValue).toBe("1");
     f.live.close();
 });
 

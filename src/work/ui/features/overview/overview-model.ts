@@ -103,18 +103,24 @@ export interface EpicLine {
 
 /**
  * The open epics of an outline asked with `type: ["epic"]`. The outline also carries the items on the path to an
- * epic; those are left out, and an epic is indented by the epics above it, not by those items.
+ * epic; those are left out, and an epic is indented by the epics above it, also across the other items between them.
  */
 export function epicLines(outline: OutlineResult): EpicLine[] {
     const lines: EpicLine[] = [];
     const depthOf = new Map<string, number>();
 
     for (const node of outline.nodes) {
+        const parentDepth = node.above === null ? undefined : depthOf.get(node.above);
+
         if (!node.match || node.type !== "epic") {
+            // Any other item hands the depth of the epic above it on to what hangs below it.
+            if (parentDepth !== undefined) {
+                depthOf.set(node.ref, parentDepth);
+            }
+
             continue;
         }
 
-        const parentDepth = node.above === null ? undefined : depthOf.get(node.above);
         const depth = parentDepth === undefined ? 0 : parentDepth + 1;
         depthOf.set(node.ref, depth);
         lines.push({
@@ -323,4 +329,18 @@ export function activeByProject(lines: readonly ItemLine[]): Map<string, ItemLin
     }
 
     return out;
+}
+
+/** The refs a write took from the triage list, and the read of the list it was made on. */
+export interface TakenRows {
+    readAt: number;
+    refs: ReadonlySet<string>;
+}
+
+/**
+ * The triage rows with the ones a write just took left out. It holds only for the read the write was made on: a
+ * newer read says itself what is still there.
+ */
+export function withoutTaken<T extends { ref: string }>(rows: readonly T[], taken: TakenRows, readAt: number): T[] {
+    return rows.filter((row) => taken.readAt !== readAt || !taken.refs.has(row.ref));
 }

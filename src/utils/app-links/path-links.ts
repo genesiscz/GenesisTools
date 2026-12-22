@@ -123,6 +123,12 @@ export function pathKind(path: string): PathKind {
     }
 
     const name = path.split(/[/\\]/).at(-1) ?? path;
+
+    // "." and ".." name directories: their dot starts no extension and no dotfile.
+    if (name === "." || name === "..") {
+        return "folder";
+    }
+
     const dot = name.lastIndexOf(".");
 
     // A name with no extension is a folder, but for a dotfile (".gitignore") and the build files with a fixed name.

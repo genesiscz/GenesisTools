@@ -6,6 +6,7 @@
  * preview and (clipped) result. A large Claude session is scanned as raw bytes first and only the
  * turns whose lines contain the query are parsed and checked, so a hit on a JSON key never counts.
  */
+import { errorMessage } from "@genesiscz/utils/error-message";
 import { logger } from "@genesiscz/utils/logger";
 import { allTranscriptTurns, FULL_PARSE_MAX_BYTES, transcriptByteSize } from "./load";
 import type { ResolvedTranscript } from "./resolve";
@@ -15,6 +16,7 @@ import {
     MAX_RESULT_REACH,
     readRange,
     type TurnIndex,
+    TurnIndexMismatchError,
     type TurnIndexOptions,
     turnIndexOfTranscript,
     usesTurnIndex,
@@ -34,9 +36,10 @@ export interface TranscriptSearchOptions {
 
 /**
  * Why a session too large to parse whole was not searched: its turn index is still being built (each call builds a
- * part, so a later call can answer), or the index disagrees with the lines it points at.
+ * part, so a later call can answer), the index disagrees with the lines it points at, or building or reading it failed
+ * (running again helps only once the cause is gone).
  */
-export type SearchIncomplete = "index-building" | "index-mismatch";
+export type SearchIncomplete = "index-building" | "index-mismatch" | "index-unavailable";
 
 export interface TranscriptSearchResult {
     sessionId: string;
@@ -47,9 +50,12 @@ export interface TranscriptSearchResult {
     truncated: boolean;
     /**
      * Set when the turns were not searched, and why: a session too large to parse whole whose turn index is still
-     * being built (each read adds a capped part) or disagrees with the file. Such a session is never parsed whole here.
+     * being built (each read adds a capped part), disagrees with the file, or failed. Such a session is never parsed
+     * whole here.
      */
     incomplete?: SearchIncomplete;
+    /** The error behind `index-unavailable`. */
+    indexError?: string;
 }
 
 /** Whether a reader would find `lowerQuery` (already lower-cased) in the turn. */
@@ -264,6 +270,11 @@ function pagedMatches(input: {
             }
         }
     } catch (error) {
+        if (!(error instanceof TurnIndexMismatchError)) {
+            options.onError?.(error);
+            return "index-unavailable";
+        }
+
         logger.debug({ error, path: resolved.filePath, position }, "transcript search: a turn index page disagreed");
         return "index-mismatch";
     }
@@ -287,20 +298,32 @@ export async function searchTranscript(
         return resultOf({ sessionId: resolved.sessionId, matches: [], limit });
     }
 
+    let indexError: string | undefined;
+    const options: TurnIndexOptions = {
+        ...indexOptions,
+        onError: (error) => {
+            indexError = errorMessage(error);
+            indexOptions.onError?.(error);
+        },
+    };
     const indexed = rawNeedleOf(lowerQuery)
-        ? indexedMatches({ resolved, lowerQuery, options: indexOptions })
-        : pagedMatches({ resolved, lowerQuery, options: indexOptions });
+        ? indexedMatches({ resolved, lowerQuery, options })
+        : pagedMatches({ resolved, lowerQuery, options });
     if (Array.isArray(indexed)) {
         return resultOf({ sessionId: resolved.sessionId, matches: indexed, limit });
     }
 
     if (usesTurnIndex(resolved) && transcriptByteSize(resolved) >= FULL_PARSE_MAX_BYTES) {
-        const incomplete = indexed ?? "index-building";
+        const incomplete = indexError === undefined ? (indexed ?? "index-building") : "index-unavailable";
         logger.info(
-            { file: resolved.filePath, query: opts.query.length, incomplete },
+            { file: resolved.filePath, query: opts.query.length, incomplete, indexError },
             "transcript search: no usable turn index for a large session, so it is not parsed whole"
         );
-        return { ...resultOf({ sessionId: resolved.sessionId, matches: [], limit }), incomplete };
+        return {
+            ...resultOf({ sessionId: resolved.sessionId, matches: [], limit }),
+            incomplete,
+            ...(indexError === undefined ? {} : { indexError }),
+        };
     }
 
     const matches: number[] = [];

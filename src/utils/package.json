@@ -228,6 +228,11 @@
             "types": "./fs/native/fast-walk.ts",
             "default": "./fs/native/fast-walk.ts"
         },
+        "./fs/copy-free-name": {
+            "bun": "./fs/copy-free-name.ts",
+            "types": "./fs/copy-free-name.ts",
+            "default": "./fs/copy-free-name.ts"
+        },
         "./fs/file-tailer": {
             "bun": "./fs/file-tailer.ts",
             "types": "./fs/file-tailer.ts",

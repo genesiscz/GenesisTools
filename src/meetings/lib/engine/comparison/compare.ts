@@ -33,7 +33,13 @@ export async function probe<I, O>({
     signal?: AbortSignal;
     observe?: Parameters<ProbeSession["execute"]>[0]["observe"];
 }) {
-    if (!adapters.length || new Set(adapters.map((a) => a.id)).size !== adapters.length) {
+    // Snapshot the descriptors now. A caller that changes a queued adapter cannot make it answer for another arm.
+    const submittedAdapters = adapters.map((adapter) => ({
+        id: adapter.id,
+        version: adapter.version,
+        run: adapter.run.bind(adapter),
+    }));
+    if (!adapters.length || new Set(submittedAdapters.map((a) => a.id)).size !== adapters.length) {
         throw new Error("empty or duplicate adapter list");
     }
     if (
@@ -46,7 +52,7 @@ export async function probe<I, O>({
     ) {
         throw new Error("invalid probe limits");
     }
-    for (const a of adapters) {
+    for (const a of submittedAdapters) {
         if (
             !meetingParts[operation].ids.some((id) => id === a.id) ||
             !Number.isSafeInteger(a.version) ||
@@ -68,7 +74,7 @@ export async function probe<I, O>({
     const deadline = AbortSignal.timeout(timeoutMs);
     const generation = session.generation;
     return mapPool({
-        items: [...adapters],
+        items: submittedAdapters,
         jobs,
         task: async (adapter) => {
             const { id, version } = adapter;

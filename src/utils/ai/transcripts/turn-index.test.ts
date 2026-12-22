@@ -391,6 +391,23 @@ describe("a build in pages", () => {
         expect(again?.turnOffsets).toEqual(built?.turnOffsets ?? []);
     });
 
+    test("an index that disagrees with its lines is discarded, so a period read recovers", () => {
+        const { resolved, dir, file } = setup(conversation(6));
+        const options = { minBytes: 0, dir, budget: UNLIMITED };
+        turnIndexFor(file, options);
+        const indexFile = join(dir, readdirSync(dir)[0] ?? "");
+        const saved: unknown = SafeJSON.parse(readFileSync(indexFile, "utf8"), { strict: true });
+        if (!isObject(saved) || !Array.isArray(saved.turnOffsets)) {
+            throw new Error("expected a saved turn index");
+        }
+        saved.turnOffsets[0] += 1;
+        writeFileSync(indexFile, SafeJSON.stringify(saved, { strict: true }));
+        const range = { sinceMs: 0, untilMs: Number.MAX_SAFE_INTEGER };
+
+        expect(indexedTurnsWithin(resolved, range, options)).toBeNull();
+        expect(indexedTurnsWithin(resolved, range, options)?.length).toBe(12);
+    });
+
     test("a line longer than a page widens the page instead of stopping", async () => {
         const { resolved, dir, file } = setup(conversation(3) + user("x".repeat(5000)) + conversation(2, "after "));
         const index = turnIndexFor(file, { minBytes: 0, dir, pageBytes: 256, budget: UNLIMITED });
@@ -466,6 +483,9 @@ describe("searchTranscript", () => {
             saved.turnOffsets[0] += 1;
             writeFileSync(indexFile, SafeJSON.stringify(saved, { strict: true }));
             expect((await searchTranscript(resolved, { query: "prompt" }, finished)).incomplete).toBe("index-mismatch");
+            // The call that found the mismatch discarded the index, so the next one builds it again.
+            expect(await searchTranscript(resolved, { query: "answer" }, finished)).not.toHaveProperty("incomplete");
+            writeFileSync(indexFile, SafeJSON.stringify(saved, { strict: true }));
             expect((await searchTranscript(resolved, { query: "ť" }, finished)).incomplete).toBe("index-mismatch");
         } finally {
             size.mockRestore();
@@ -1019,5 +1039,24 @@ describe("bounded receipt transcript context", () => {
         expect(transcriptAround({ resolved: { ...fixture.resolved, source: "worker" }, anchor }).status).toBe(
             "unsupported"
         );
+    });
+});
+
+describe("searchTranscript without a buildable index", () => {
+    test("a turn index that cannot be built is named with its error, not reported as still being built", async () => {
+        const { resolved, dir } = setup(conversation(3));
+        const size = spyOn(load, "transcriptByteSize").mockReturnValue(FULL_PARSE_MAX_BYTES);
+        // A file where the index folder should be: every build fails when it saves.
+        const blocked = `${dir}-not-a-folder`;
+        writeFileSync(blocked, "");
+        try {
+            for (const query of ["answer", "ť"]) {
+                const result = await searchTranscript(resolved, { query }, { minBytes: 0, dir: blocked });
+                expect(result.incomplete).toBe("index-unavailable");
+                expect(result.indexError).toContain("not-a-folder");
+            }
+        } finally {
+            size.mockRestore();
+        }
     });
 });

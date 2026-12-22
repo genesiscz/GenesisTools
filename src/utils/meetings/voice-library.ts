@@ -1045,13 +1045,14 @@ function singleOwner(owner: VoiceOwner) {
 function insertLocked(
     library: LibraryV2,
     input: ConfirmedSampleInput,
-    replace: boolean
+    { replace, restoring = false }: { replace: boolean; restoring?: boolean }
 ): {
     changed: boolean;
     result: InsertReceipt;
 } {
     const project = projectNameSchema.parse(input.project);
-    const owner = singleOwner(input.owner);
+    // A restored attachment keeps the owner it was stored with, also one an earlier version accepted.
+    const owner = restoring ? ownerSchema.parse(input.owner) : singleOwner(input.owner);
     const print = voicePrintSchema.parse(input.print);
     const source = sourceSchema.parse(input.source);
     const store = new MeetingStore();
@@ -1208,7 +1209,7 @@ function insertLocked(
 }
 
 export function insertVoiceSample(input: ConfirmedSampleInput): InsertReceipt {
-    return transact((library) => insertLocked(library, input, false)).result;
+    return transact((library) => insertLocked(library, input, { replace: false })).result;
 }
 
 export interface OwnedVoicePrint {
@@ -1381,7 +1382,7 @@ export function changeVoiceLearning(options: {
                         origin: "legacy",
                         acquiredBy: "live",
                     },
-                    false
+                    { replace: false, restoring: true }
                 );
                 indexSamples();
             }
@@ -1389,7 +1390,7 @@ export function changeVoiceLearning(options: {
         if (options.remove?.length) {
             library.samples = [...remaining.values()].map(({ sample }) => sample);
         }
-        const results = options.add.map((input) => insertLocked(library, input, false).result);
+        const results = options.add.map((input) => insertLocked(library, input, { replace: false }).result);
         const previousSamples = new Set(beforeSamples),
             currentSamples = new Set(library.samples);
         const previousReceipts = new Set(beforeReceipts),
@@ -1799,7 +1800,7 @@ export function addProjectVoicePrints(input: {
                     origin: "legacy",
                     acquiredBy: input.requireMissing ? "backfill" : "live",
                 },
-                true
+                { replace: true }
             );
             if (insertion.result.status === "refused") {
                 throw new Error(`Voice sample refused: ${insertion.result.reason}`);

@@ -19,7 +19,7 @@ import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
 import { useItem, workQuery } from "@app/work/ui/lib/hooks";
 import { setKnownProjects } from "@app/work/ui/lib/labels";
 import { changedOnScreen, useLiveWork } from "@app/work/ui/lib/live";
-import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { decodedSegment, parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings, WORK_SETTINGS_DEFAULTS, WorkSettingsProvider } from "@app/work/ui/lib/settings";
 import { useUndoKeys } from "@app/work/ui/lib/undo";
 import appCss from "@app/work/ui/styles.css?url";
@@ -178,22 +178,13 @@ function projectUrl(project: string): string {
 function projectOf(pathname: string): string | undefined {
     const segment = /^\/p\/([^/]+)/.exec(pathname)?.[1];
 
-    if (segment === undefined) {
-        return undefined;
-    }
-
-    try {
-        return decodeURIComponent(segment);
-    } catch (error) {
-        console.debug("[work] a project segment that does not decode", error);
-        return segment;
-    }
+    return segment === undefined ? undefined : decodedSegment(segment);
 }
 
 /** The ref of the item on screen: its own page, or the detail beside a view. */
 function itemOf(pathname: string, search: WorkSearch): string | undefined {
     const page = /^\/item\/([^/]+)/.exec(pathname)?.[1];
-    return page !== undefined ? decodeURIComponent(page) : search.item;
+    return page !== undefined ? decodedSegment(page) : search.item;
 }
 
 const VIEW_LABEL: Record<string, string> = { tree: "Tree", list: "List", board: "Board", timeline: "Timeline" };

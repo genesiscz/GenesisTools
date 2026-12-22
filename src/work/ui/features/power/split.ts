@@ -30,25 +30,34 @@ function plainWords(text: string): string {
 }
 
 /**
- * The lines a text selection covers (M1-18, the right click form): a line whose words the selection holds, or the one
- * line that holds a part of it, of at least three characters. `source` keeps the pick to the block it was made in.
+ * The lines a text selection covers (M1-18, the right click form): each selected line that is a whole line, or else
+ * the one line that holds it, of at least three characters. A part that several lines hold names none of them, so no
+ * line leaves the source by guess. `source` keeps the pick to the block it was made in.
  */
 export function linesInSelection(lines: readonly SplitLine[], selection: string, source?: SplitSource): Set<string> {
     const parts = selection
         .split("\n")
         .map((part) => plainWords(part.replace(BULLET, "")))
-        .filter((part) => part.length >= 3);
-    const whole = plainWords(selection);
+        .filter((part) => part.length > 0);
+    const candidates = lines
+        .filter((line) => source === undefined || line.source === source)
+        .map((line) => ({ id: line.id, words: plainWords(line.title) }));
+    const picked = new Set<string>();
 
-    return new Set(
-        lines
-            .filter((line) => source === undefined || line.source === source)
-            .filter((line) => {
-                const words = plainWords(line.title);
-                return words.length > 0 && (whole.includes(words) || parts.some((part) => words.includes(part)));
-            })
-            .map((line) => line.id)
-    );
+    for (const part of parts) {
+        const equal = candidates.filter((line) => line.words === part);
+        const holding =
+            equal.length > 0 ? equal : part.length >= 3 ? candidates.filter((line) => line.words.includes(part)) : [];
+
+        // As many equal lines as the selection says it holds are picked; more than that is ambiguous.
+        if (holding.length > 0 && holding.length <= parts.filter((other) => other === part).length) {
+            for (const line of holding) {
+                picked.add(line.id);
+            }
+        }
+    }
+
+    return new Set(candidates.filter((line) => picked.has(line.id)).map((line) => line.id));
 }
 
 /** Every line with words of the acceptance, then of the text. */
@@ -92,8 +101,7 @@ export interface SplitPlan {
 
 function without(text: string | undefined, source: SplitSource, picked: ReadonlySet<string>): string | null {
     const kept = (text ?? "").split("\n").filter((_, index) => !picked.has(`${source}:${index}`));
-    const joined = kept.join("\n").trim();
-    return joined === "" ? null : joined;
+    return trimBlankLines(kept) ?? null;
 }
 
 /** The batch of a split: the new items first, then the edit that takes the moved lines out of the source. */
@@ -139,10 +147,17 @@ export function splitCalls(item: SplitItem, lines: readonly SplitLine[], plan: S
 }
 
 function joinLines(lines: readonly SplitLine[], source: SplitSource): string | undefined {
-    const text = lines
-        .filter((line) => line.source === source)
-        .map((line) => line.text)
-        .join("\n")
-        .trim();
-    return text === "" ? undefined : text;
+    return trimBlankLines(lines.filter((line) => line.source === source).map((line) => line.text));
+}
+
+/** The lines as one text without blank lines at its ends; the indentation of the first line that says something stays. */
+function trimBlankLines(lines: readonly string[]): string | undefined {
+    const from = lines.findIndex((line) => line.trim() !== "");
+
+    if (from === -1) {
+        return undefined;
+    }
+
+    const to = lines.findLastIndex((line) => line.trim() !== "");
+    return lines.slice(from, to + 1).join("\n");
 }

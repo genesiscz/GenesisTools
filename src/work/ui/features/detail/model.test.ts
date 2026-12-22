@@ -20,16 +20,22 @@ import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+    allClosedWords,
     belowWords,
     childFindOf,
     childTree,
+    findScope,
     levelChoice,
     levelChoices,
     levelsBelow,
+    liveOutline,
+    noMatchWords,
+    outlineMatches,
     siblingRefs,
     type TreeNode,
     withChildFind,
 } from "./children-model";
+import { projectOfPath } from "./ItemPanel";
 import {
     actorLabel,
     addTags,
@@ -45,9 +51,11 @@ import {
     fieldRows,
     groupRefs,
     middleSplit,
+    newestBlockedBy,
     oneRowPerAction,
     parseHours,
     pointerView,
+    previewSides,
     progressOf,
     proofOf,
     remoteNotice,
@@ -168,11 +176,11 @@ describe("item detail model", () => {
 
     test("a child move names its neighbour, and a drop on its own place moves nothing", () => {
         const order = ["a", "b", "c"];
-        expect(childMove(order, "c", "a", "before")).toEqual({ ref: "c", before: "a" });
-        expect(childMove(order, "a", "c", "after")).toEqual({ ref: "a", after: "c" });
-        expect(childMove(order, "a", "b", "before")).toBeNull();
-        expect(childMove(order, "b", "a", "after")).toBeNull();
-        expect(childMove(order, "a", "a", "after")).toBeNull();
+        expect(childMove(order, { ref: "c", target: "a", side: "before" })).toEqual({ ref: "c", before: "a" });
+        expect(childMove(order, { ref: "a", target: "c", side: "after" })).toEqual({ ref: "a", after: "c" });
+        expect(childMove(order, { ref: "a", target: "b", side: "before" })).toBeNull();
+        expect(childMove(order, { ref: "b", target: "a", side: "after" })).toBeNull();
+        expect(childMove(order, { ref: "a", target: "a", side: "after" })).toBeNull();
     });
 
     test("tags, fields, pointers and progress as words", () => {
@@ -812,5 +820,76 @@ describe("the find of the Children block in the address", () => {
         // The router reads a find of digits only back as a number.
         expect(childFindOf({ childFind: 12, childFindOf: "w_parent" }, "w_parent")).toBe("12");
         expect(withChildFind(kept, "w_parent", "")).toEqual({ item: "w_parent", view: "list" });
+    });
+});
+
+describe("what the Children block says and draws while its reads differ", () => {
+    const node = (ref: string, via: "parent" | "member" = "parent") => ({ ref, depth: 1, via });
+
+    test("an outline of before a row came or left is not drawn", () => {
+        const nodes = [node("a")];
+        const read = { nodes, truncated: false, members: undefined };
+        expect(outlineMatches({ ...read, children: [{ ref: "a" }] })).toBe(true);
+        expect(outlineMatches({ ...read, children: [{ ref: "b" }] })).toBe(false);
+        expect(outlineMatches({ ...read, children: [{ ref: "a" }, { ref: "b" }] })).toBe(false);
+        expect(outlineMatches({ ...read, truncated: true, children: [{ ref: "a" }, { ref: "b" }] })).toBe(true);
+        expect(outlineMatches({ ...read, nodes: [node("a"), node("m", "member")], children: [{ ref: "a" }] })).toBe(
+            true
+        );
+        expect(outlineMatches({ ...read, nodes: [node("m", "member")], children: [], members: [] })).toBe(false);
+    });
+
+    test("an item with nothing below it shows no cached outline and no cached error", () => {
+        const query = { data: "tree", error: new Error("read failed") };
+        expect(liveOutline(true, query)).toEqual(query);
+        expect(liveOutline(false, query)).toEqual({ data: undefined, error: null });
+    });
+
+    test("a find says that it left the closed items out, and a cut read claims nothing about the rest", () => {
+        const reach = { read: true, partial: false, openOnly: true };
+        expect(findScope(reach)).toBe(", closed items left out");
+        expect(noMatchWords("Archive ", reach)).toBe('No title or ref of an open item below it has "Archive".');
+        expect(noMatchWords("Archive", { ...reach, partial: true })).toBe(
+            'No title or ref of the open items in the part of the tree read here has "Archive".'
+        );
+        expect(allClosedWords(false)).toBe("Every item below it is closed.");
+        expect(allClosedWords(true)).toBe("Every item read here is closed. The tree is not fully read.");
+    });
+});
+
+describe("the blocker count of a held outline", () => {
+    const held = (count: number, updatedAt: number, stale = false) => ({
+        data: { nodes: [{ ref: "DEMO-1", blockedBy: count } as never] },
+        updatedAt,
+        stale,
+    });
+
+    test("the newest read says it, and a stale one says nothing", () => {
+        expect(newestBlockedBy([held(3, 10), held(1, 20)], "DEMO-1")).toBe(1);
+        expect(newestBlockedBy([held(3, 30, true)], "DEMO-1")).toBeUndefined();
+    });
+});
+
+describe("the preview of a save conflict", () => {
+    const lines = (word: string, count: number) => Array.from({ length: count }, (_, at) => `${word} ${at}`);
+
+    test("a long stored side leaves half of the room to the draft", () => {
+        const shown = previewSides(lines("theirs", 30), lines("mine", 30), 12);
+
+        expect([shown.removed.length, shown.added.length, shown.more]).toEqual([6, 6, 48]);
+    });
+
+    test("a short side leaves its room to the other", () => {
+        const shown = previewSides(lines("theirs", 30), lines("mine", 2), 12);
+
+        expect([shown.removed.length, shown.added.length, shown.more]).toEqual([10, 2, 20]);
+    });
+});
+
+describe("the project of the address", () => {
+    test("a malformed part is read as typed", () => {
+        expect(projectOfPath("/p/a%20b/triage")).toBe("a b");
+        expect(projectOfPath("/p/100%")).toBe("100%");
+        expect(projectOfPath("/all")).toBeUndefined();
     });
 });

@@ -18,21 +18,33 @@ export interface RecordingSupport {
 
 /** Give independent, non-overlapping passages one vote each. Never infer ownership from a short visit. */
 export function persistent(rows: readonly Hearing[]) {
-    let through = -Infinity,
-        first = Infinity,
-        count = 0;
-    for (const row of rows.toSorted((a, b) => a.fromSec - b.fromSec)) {
-        if (row.fromSec < through) {
-            continue;
+    const byEnd = rows.toSorted((a, b) => a.toSec - b.toSec);
+    // A long passage can overlap the short ones that satisfy both limits, so every passage gets to be the first.
+    return byEnd.some((first) => {
+        let through = first.toSec;
+        let count = 1;
+        for (const row of byEnd) {
+            if (row.fromSec < through) {
+                continue;
+            }
+
+            // Seven taken at the earliest possible ends: any later passage can be the eighth and close the span.
+            if (count === 7) {
+                if (row.toSec - first.fromSec >= 60) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            through = row.toSec;
+            count++;
         }
-        first = Math.min(first, row.fromSec);
-        through = row.toSec;
-        count++;
-    }
-    return count >= 8 && through - first >= 60;
+        return false;
+    });
 }
 
-function cleanLocal(line: LineEvidence, minimumSegment = 0.95, minimumEnergy = 0.9) {
+function cleanLocal(line: LineEvidence, { minimumSegment = 0.95, minimumEnergy = 0.9 } = {}) {
     return (
         !line.tie &&
         !line.liveName &&
@@ -92,11 +104,14 @@ export function supportForRecord({ record, lines, heard }: SupportRequest) {
             row.kind === "single" &&
             row.group &&
             row.samples >= 12000 &&
-            cleanLocal(line, 0.8, 0.8)
+            cleanLocal(line, { minimumSegment: 0.8, minimumEnergy: 0.8 })
         );
     });
     // A continuation can consume an existing anchor but cannot become one.
-    const anchors = mic.filter((row) => row.samples >= 16000 && cleanLocal(source.get(row.index)!));
+    // Speech on the other input at the same time is never proof of who owns the microphone.
+    const anchors = mic.filter(
+        (row) => row.samples >= 16000 && row.opposite !== "speech" && cleanLocal(source.get(row.index)!)
+    );
     const groups = Map.groupBy(anchors, (row) => row.group!);
     const contenders = [...groups.values()].filter((rows) => rows[0]!.seconds >= 30 && persistent(rows));
     if (contenders.length !== 1) {

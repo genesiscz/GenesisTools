@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/row-room.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/row-room.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // What row-motion plays only once rows move (DESIGN.md § Motion rule 5): a
 // removed row's ghost and the room a moving row paints in. Loaded beside
 // the PM first paint, never in it: the first paint has no byte to spare

@@ -70,6 +70,14 @@ export function referenceRows({
     const byId = new Map(claims.map((claim) => [claim.item, claim]));
     let unmapped = 0;
     const rank = { listen: 3, window: 2, grouped: 1 };
+    /** A clip that also plays another passage does not show which voice the answer was about. */
+    function hearsAnother(clip: { fromSec: number; toSec: number }, target: number) {
+        return transcript.some((entry, index) => {
+            const from = entry.startSec;
+            const to = entry.endSec ?? lines.span(index)?.toSec;
+            return index !== target && from !== undefined && to !== undefined && from < clip.toSec && to > clip.fromSec;
+        });
+    }
     function addresses(target: SpeakerRange) {
         return transcript.flatMap((entry, index) =>
             rangeCovers(target, index, entry.speaker, entry.startSec) ? [index] : []
@@ -163,7 +171,9 @@ export function referenceRows({
                     end !== undefined &&
                     (item.toSec === start || item.toSec === end) &&
                     (!item.clip || (item.clip.fromSec <= start && item.clip.toSec >= end)) &&
-                    (!playback || (playback.fromSec <= start && playback.toSec >= end));
+                    (!item.clip || !hearsAnother(item.clip, index)) &&
+                    (!playback ||
+                        (playback.fromSec <= start && playback.toSec >= end && !hearsAnother(playback, index)));
                 add(index, item.answer, exact ? (claim.actor.kind === "listen" ? "listen" : "window") : "grouped");
             }
         }
@@ -180,7 +190,15 @@ export function referenceRows({
 /** Compute the exact blind input digest by the same staging procedure as the predictor.
  * The pinned journal and original record are read only here and never copied to that child.
  */
-export function historicalReferences(folder: string, journalFile: string, history?: string) {
+export function historicalReferences({
+    folder,
+    journalFile,
+    history,
+}: {
+    folder: string;
+    journalFile: string;
+    history?: string;
+}) {
     const stat = lstatSync(journalFile);
     assert.ok(
         stat.isFile() && stat.nlink === 1 && realpathSync(journalFile) === journalFile,
@@ -188,6 +206,7 @@ export function historicalReferences(folder: string, journalFile: string, histor
     );
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "meeting-references-")));
     try {
+        // The input digest covers the staged history, so a history trial needs the same file here.
         const input = stageCase(folder, scratch, history);
         const original = meetingRecordSchema.parse(readJson(join(folder, "meeting.json")));
         const prepared = meetingRecordSchema.parse(readJson(join(scratch, "case", "meeting.json")));

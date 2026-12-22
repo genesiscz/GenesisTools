@@ -197,6 +197,9 @@ describe("changedNothing", () => {
         expect(changedNothing({ data: { items: [], changes: [] }, receipt: { changes: [] } })).toBe(true);
         expect(changedNothing({ data: { items: [], changes: [4] }, receipt: { changes: [4] } })).toBe(false);
         expect(changedNothing({ data: { items: [], changes: [{ seq: -1 }], noop: false } })).toBe(false);
+        // A handoff member's release writes to the old store only.
+        const legacy = [{ action: "unclaim", ok: true }];
+        expect(changedNothing({ data: { items: [], changes: [], legacy }, receipt: { changes: [] } })).toBe(false);
     });
 });
 

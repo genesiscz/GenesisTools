@@ -7,6 +7,7 @@ import {
     readFileSync,
     readSync,
     renameSync,
+    type Stats,
     statSync,
     unlinkSync,
     utimesSync,
@@ -25,7 +26,7 @@ import {
     type WebpRunner,
 } from "@genesiscz/utils/image/webp";
 import { logger } from "@genesiscz/utils/logger";
-import { readPowerState } from "@genesiscz/utils/macos/power";
+import { type PowerState, readPowerState } from "@genesiscz/utils/macos/power";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { claimPidFile, clearPidFile, inspectPidFile } from "@genesiscz/utils/process/pidfile";
@@ -101,9 +102,14 @@ export interface FrameCompressResult {
     encoded: number;
     /** Of those: an APFS clone of the WebP of an identical frame (a copy of the meeting), so both share one file. */
     cloned: number;
+    /** Of those: a full copy of an identical frame's WebP, on a volume that cannot clone; it takes its own space. */
+    copied: number;
     /** Of those: encoded by a run that ended before it renamed the rows; this run finished them. */
     finished: number;
-    /** Of those: a frame of a small change that took the picture of the last kept frame of its display (a clone). */
+    /**
+     * Of those: a frame of a small change that took the picture of the last kept frame of its display (a clone, or a
+     * copy on a volume that cannot clone).
+     */
     dropped: number;
     /** Of those: over the ceiling even at the lowest quality. */
     over: number;
@@ -297,7 +303,7 @@ async function webpOf({
     twins: FrameTwins;
     run: WebpRunner;
     signal?: AbortSignal;
-}): Promise<{ kind: "encoded" | "cloned" | "finished"; over: boolean }> {
+}): Promise<{ kind: "encoded" | "cloned" | "copied" | "finished"; over: boolean }> {
     const source = join(framesDir, name);
     const target = join(framesDir, `${stemOf(name)}${WEBP}`);
     const bytes = readFileSync(source);
@@ -314,11 +320,11 @@ async function webpOf({
     const part = join(framesDir, `.${stemOf(name)}${WEBP}.part`);
     const key = createHash("sha256").update(bytes).digest("hex");
     const twin = twins.get(key);
-    let made: { kind: "encoded" | "cloned"; over: boolean };
+    let made: { kind: "encoded" | "cloned" | "copied"; over: boolean };
 
     if (twin && existsSync(twin.path)) {
-        cloneOrCopy({ source: twin.path, destination: part, mode: CAPTURE_FILE_MODE, mayCopy: true });
-        made = { kind: "cloned", over: twin.over };
+        const placed = cloneOrCopy({ source: twin.path, destination: part, mode: CAPTURE_FILE_MODE, mayCopy: true });
+        made = { kind: placed === "copied" ? "copied" : "cloned", over: twin.over };
     } else {
         const encoded = await encodeWebp({
             source,
@@ -389,8 +395,9 @@ function framesInTimeOrder(folder: string, frames: readonly string[]): string[] 
 
 /**
  * A frame of a small change takes the WebP of the last kept frame of its display as an APFS clone: the same blocks,
- * no new bytes, under the frame's own name, so its rows, its OCR text and the timeline stay as they were. Undefined
- * when that WebP is not there or not of the frame's size: the frame then gets its own encode.
+ * no new bytes, under the frame's own name, so its rows, its OCR text and the timeline stay as they were. A volume that
+ * cannot clone gets a copy (`shares` false). Undefined when that WebP is not there or not of the frame's size: the
+ * frame then gets its own encode.
  */
 function takeSibling({
     framesDir,
@@ -400,7 +407,7 @@ function takeSibling({
     framesDir: string;
     name: string;
     keeper: string;
-}): "dropped" | "finished" | undefined {
+}): { kind: "dropped" | "finished"; shares: boolean } | undefined {
     const source = join(framesDir, name);
     const target = join(framesDir, `${stemOf(name)}${WEBP}`);
     const size = checkImageDimensions({ data: readFileSync(source), maxPixels: Number.MAX_SAFE_INTEGER });
@@ -410,7 +417,7 @@ function takeSibling({
             throw new Error(`${target} is there and is no WebP of ${size.width} x ${size.height}`);
         }
 
-        return "finished";
+        return { kind: "finished", shares: false };
     }
 
     const picture = join(framesDir, `${keeper}${WEBP}`);
@@ -419,11 +426,11 @@ function takeSibling({
     }
 
     const part = join(framesDir, `.${stemOf(name)}${WEBP}.part`);
-    cloneOrCopy({ source: picture, destination: part, mode: CAPTURE_FILE_MODE, mayCopy: true });
+    const placed = cloneOrCopy({ source: picture, destination: part, mode: CAPTURE_FILE_MODE, mayCopy: true });
     const stat = statSync(source);
     utimesSync(part, stat.atime, stat.mtime);
     renameSync(part, target);
-    return "dropped";
+    return { kind: "dropped", shares: placed === "cloned" };
 }
 
 /** Points the rows of one batch at its WebPs, then removes the batch's originals. */
@@ -482,7 +489,7 @@ export interface CompressMeetingOptions {
 }
 
 /**
- * Encodes a meeting's JPEG and PNG frames as WebP of at most `settings.maxKb`, each at its own size in pixels, and
+ * Encodes a meeting's JPEG and PNG frames as WebP aiming at `settings.maxKb`, each at its own size in pixels, and
  * removes the originals, one batch of `FRAME_BATCH` frames after another in time order. A frame of a small change
  * takes the last kept frame's WebP instead (`siblingFrames`). In this order, so every row names a file that exists at
  * each moment, and a run that dies is finished by the next one: every WebP of a batch is written whole beside its
@@ -504,6 +511,7 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         frames: 0,
         encoded: 0,
         cloned: 0,
+        copied: 0,
         finished: 0,
         dropped: 0,
         over: 0,
@@ -528,9 +536,11 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         return { ...result, skip: "ocr-running" };
     }
 
-    const folderTimes = statSync(framesDir);
+    let folderTimes: Stats | undefined;
 
     try {
+        folderTimes = statSync(framesDir);
+
         for (const name of readdirSync(framesDir).filter((entry) => PART.test(entry))) {
             unlinkSync(join(framesDir, name));
         }
@@ -595,7 +605,7 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
                     break;
                 }
 
-                let taken: "dropped" | "finished" | undefined;
+                let taken: ReturnType<typeof takeSibling>;
 
                 try {
                     taken = takeSibling({ framesDir, name, keeper });
@@ -610,11 +620,11 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
                     continue;
                 }
 
-                result[taken]++;
+                result[taken.kind]++;
                 ready.push(name);
                 progress();
 
-                if (taken === "dropped") {
+                if (taken.shares) {
                     shared.add(name);
                 }
             }
@@ -637,8 +647,13 @@ export async function compressMeetingFrames(options: CompressMeetingOptions): Pr
         log.warn({ err, meeting: meetingId }, "the rows changed during the pass; the originals stay for the next one");
         result.failed.push({ file: FRAME_INDEX_FILE, error: errorText(err) });
     } finally {
-        utimesSync(framesDir, folderTimes.atime, folderTimes.mtime);
-        clearPidFile(ocrPid);
+        try {
+            if (folderTimes) {
+                utimesSync(framesDir, folderTimes.atime, folderTimes.mtime);
+            }
+        } finally {
+            clearPidFile(ocrPid);
+        }
     }
 
     log.info({ ...result, failed: result.failed.length }, "a meeting's frames encoded as WebP");
@@ -749,6 +764,7 @@ function emptyResult(meetingId: string): FrameCompressResult {
         frames: 0,
         encoded: 0,
         cloned: 0,
+        copied: 0,
         finished: 0,
         dropped: 0,
         over: 0,
@@ -768,7 +784,12 @@ let lastDueCheck = 0;
  */
 export async function startDueFrameCompression(
     store: MeetingStore,
-    options: { now?: number; start?: () => void; installed?: () => boolean; onBattery?: () => Promise<boolean> } = {}
+    options: {
+        now?: number;
+        start?: () => void;
+        installed?: () => boolean;
+        readPower?: () => Promise<PowerState | null>;
+    } = {}
 ): Promise<string[] | undefined> {
     const now = options.now ?? Date.now();
 
@@ -799,9 +820,10 @@ export async function startDueFrameCompression(
         return [];
     }
 
-    const onBattery = options.onBattery ?? (async () => (await readPowerState())?.source === "battery");
-    if (await onBattery()) {
-        log.debug({ meetings: due.length }, "frames wait to be encoded as WebP: the Mac is on battery");
+    // Only a reading that says wall power starts the pass: a failed read may be a Mac on battery.
+    const power = await (options.readPower ?? readPowerState)();
+    if (power?.source !== "ac") {
+        log.debug({ meetings: due.length, power }, "frames wait to be encoded as WebP: not on wall power");
         return [];
     }
 

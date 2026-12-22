@@ -353,7 +353,11 @@ export function Pairings({ data }: { data: ShowResult }) {
                         </div>
                         {pairing.note !== undefined && <p className="text-xs text-muted-foreground">{pairing.note}</p>}
                         {pairing.state === "drift" && (
-                            <Resolve itemRef={data.item.id} connector={pairing.displayName ?? pairing.connector} />
+                            <Resolve
+                                itemRef={data.item.id}
+                                connector={pairing.connector}
+                                name={pairing.displayName ?? pairing.connector}
+                            />
                         )}
                     </li>
                 ))}
@@ -464,7 +468,7 @@ function OutsideDetails({ itemRef }: { itemRef: string }) {
     );
 }
 
-function Resolve({ itemRef, connector }: { itemRef: string; connector: string }) {
+function Resolve({ itemRef, connector, name }: { itemRef: string; connector: string; name: string }) {
     const sync = useWorkWrite("sync");
 
     return (
@@ -472,15 +476,15 @@ function Resolve({ itemRef, connector }: { itemRef: string; connector: string })
             <div className="flex gap-2">
                 <ResolveButton
                     label="Keep this side"
-                    question={`Write this item's facts to ${connector}?`}
+                    question={`Write this item's facts to ${name}?`}
                     busy={sync.isPending}
-                    onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "ours" } })}
+                    onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "ours", connector } })}
                 />
                 <ResolveButton
                     label="Take theirs"
-                    question={`Copy the facts of ${connector} over this item?`}
+                    question={`Copy the facts of ${name} over this item?`}
                     busy={sync.isPending}
-                    onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "theirs" } })}
+                    onConfirm={() => sync.mutateAsync({ params: { resolve: itemRef, take: "theirs", connector } })}
                 />
             </div>
             <InlineError error={sync.error} onRetry={retryOf(sync)} typed={false} />

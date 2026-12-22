@@ -21,7 +21,7 @@ public struct WorkSelectionSummary: View {
         let items = model.selectedItems
         let fixed = items.filter { $0.state == "fixed" }.map(\.id)
         let spotted = items.filter { $0.state == "spotted" }.map(\.id)
-        let open = items.filter { !["done", "dropped"].contains($0.state) }.map(\.id)
+        let open = Self.droppable(items)
         let busy = refs.contains(where: model.pending.contains)
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -74,6 +74,11 @@ public struct WorkSelectionSummary: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.selection.summary")
+    }
+
+    /// The rows Drop can take: open ones, and no handoff, which the store cancels through its own action only.
+    static func droppable(_ items: [WorkItemDetail.Item]) -> [String] {
+        items.filter { !["done", "dropped"].contains($0.state) && $0.type != "handoff" }.map(\.id)
     }
 
     /// "3 fixed · 2 spotted", most first; rows the list has not read count as "not read".

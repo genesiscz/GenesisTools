@@ -21,6 +21,16 @@ export interface AttributionContext {
     heard?: ReadonlyMap<number, Hearing>;
     support?: ReadonlyMap<number, RecordingSupport>;
     labels?: ReadonlyMap<number, LineLabel>;
+    /** What the current pass measured on each line. A saved proposal is never trusted over it. */
+    findings?: ReadonlyMap<number, { confidence: number; echo?: boolean }>;
+}
+
+/** Whether `current` can stay in the range that ends with `previous`. */
+export interface ContinuationRequest {
+    item: SpeakerProposal;
+    previous: LineEvidence;
+    current: LineEvidence;
+    context: AttributionContext;
 }
 
 export interface AttributionPolicy {
@@ -29,12 +39,7 @@ export interface AttributionPolicy {
     readonly labelMode: AttributionMode;
     readonly addressParts: boolean;
     lines(item: SpeakerProposal, speakers: LineSpeakers): LineEvidence[];
-    continues(
-        item: SpeakerProposal,
-        previous: LineEvidence,
-        current: LineEvidence,
-        context: AttributionContext
-    ): boolean;
+    continues(request: ContinuationRequest): boolean;
     judge(item: NewItem, context: AttributionContext): NewItem;
 }
 
@@ -45,7 +50,7 @@ export class LegacyAttribution implements AttributionPolicy {
     lines(item: SpeakerProposal, speakers: LineSpeakers) {
         return speakers.linesFor(item);
     }
-    continues(_item: SpeakerProposal, _previous: LineEvidence, _current: LineEvidence, _context: AttributionContext) {
+    continues(_request: ContinuationRequest) {
         return true;
     }
     judge(item: NewItem, _context: AttributionContext) {
@@ -103,7 +108,7 @@ export function eligibleRanges(item: NewItem, context: AttributionContext, polic
             !context.ties?.has(line.index) &&
             !context.ties?.has(prev.at(-1)!.index) &&
             speakers.key(prev[0]!.index) === speakers.key(line.index) &&
-            policy.continues(item, prev.at(-1)!, line, context)
+            policy.continues({ item, previous: prev.at(-1)!, current: line, context })
         ) {
             prev.push(line);
         } else {

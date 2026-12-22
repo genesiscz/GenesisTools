@@ -26,8 +26,10 @@ interface NativeModule {
 
 // A timer on the inference thread cannot run while the native add-on blocks. The guard signals only its own process.
 if (parentPort && workerData?.guard === "meeting-turns") {
+    // Elapsed time only: a wall clock change must not end or extend the run. Each thread has its own origin.
+    const deadline = performance.now() + workerData.remainingMs;
     const check = () => {
-        if (process.ppid !== workerData.parentPid || Date.now() >= workerData.deadline) {
+        if (process.ppid !== workerData.parentPid || performance.now() >= deadline) {
             // pid-verified: process.pid identifies this running worker process, independent of the supplied parent pid.
             process.kill(process.pid, "SIGKILL");
         }
@@ -36,7 +38,7 @@ if (parentPort && workerData?.guard === "meeting-turns") {
     setInterval(check, 250);
     parentPort.postMessage("ready");
 } else if (import.meta.main) {
-    const [parent, deadline, segmentation, embedding, method, from, most] = process.argv.slice(2);
+    const [parent, remainingMs, segmentation, embedding, method, from, most] = process.argv.slice(2);
     const origin = Number(from);
     const grouping = groupingMethod.parse(method);
     const parentPid = Number(parent);
@@ -49,13 +51,13 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         (maxVoices !== undefined && (!Number.isSafeInteger(maxVoices) || maxVoices < 1)) ||
         !segmentation ||
         !embedding ||
-        !Number.isSafeInteger(Number(deadline))
+        !Number.isSafeInteger(Number(remainingMs))
     ) {
         throw new Error("Missing inference scope");
     }
 
     const guard = new Worker(import.meta.path, {
-        workerData: { guard: "meeting-turns", parentPid, deadline: Number(deadline) },
+        workerData: { guard: "meeting-turns", parentPid, remainingMs: Number(remainingMs) },
     });
     guard.on("error", () => process.exit(1));
     guard.on("exit", () => process.exit(1));
@@ -131,11 +133,10 @@ if (parentPort && workerData?.guard === "meeting-turns") {
             throw new Error("Incompatible or changing runtime assets");
         }
 
-        const { bounded: segments, clipped } = boundNativeTail(
-            segmentSchema.parse(diarizer.process(samples)),
-            samples.length,
-            segmentationDigest
-        );
+        const raw = segmentSchema.parse(diarizer.process(samples));
+        // A segment past the last sample would make the parent refuse every turn of the clip.
+        const clipped = raw.filter((segment) => Math.round(segment.end * 16000) > samples.length).length;
+        const segments = boundNativeTail(raw, samples.length);
         const nativeDigest = acousticDigest(localTurns(segments));
         return { segments, frames: undefined, clipped, nativeDigest, voices: undefined };
     }

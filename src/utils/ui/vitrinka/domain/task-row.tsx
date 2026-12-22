@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/domain/task-row.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/domain/task-row.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // TaskRow (editorial-ui P19; Vitrinka for Teams D9, D12; PM page grammar
 // § 5, polish loop 1 P2–P4): the ONE row painter wherever tasks are listed,
 // harvested from the PM list row (pm/components/task-row.tsx TaskRowView and

@@ -11,6 +11,7 @@ import {
     listSortOf,
 } from "@app/work/ui/lib/calendar";
 import { parseWorkSearch } from "@app/work/ui/lib/search";
+import { parseSettingsDoc, patchDoc } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -56,8 +57,9 @@ import {
 } from "./calendar-model";
 import { lateNodes } from "./calendar-time";
 import { axisStep, flowWeeks, type JournalRow, percentile } from "./charts-model";
-import { addMonths, dayRange, weekOf } from "./days";
+import { addDays, addMonths, dayRange, weekOf } from "./days";
 import { layoutLinkGraph } from "./link-graph";
+import { linkReadParams, linksOf } from "./link-reads";
 import {
     forgetRecents,
     isGone,
@@ -70,6 +72,7 @@ import {
 } from "./pins";
 import { chainLinks, chainWords, highlightParts, queryWords, resultsByProject, snippetOf } from "./search-model";
 import { createUiDocStore, type DocStorage } from "./ui-doc";
+import { placeOf } from "./ViewsSidebar";
 import {
     countRows,
     hoursLabel,
@@ -249,6 +252,55 @@ describe("an early change", () => {
         });
         await store.update((doc) => recordRecent(doc, "item", "w_new", NOW));
         expect(parseRecents(server.value).items.map((item) => item.ref)).toEqual(["w_new", "older"]);
+    });
+});
+
+describe("a pin when the server holds none yet", () => {
+    test("another tab's first write in between is a conflict, so both pins stay", async () => {
+        const server: { doc: { value: unknown; rev: number } | null } = { doc: null };
+        let reads = 0;
+        const store = createUiDocStore({
+            key: "web.favorites",
+            localKey: "local",
+            parse: parseFavorites,
+            storage: { read: () => null, write: () => undefined },
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    const reply = ok({ values: { "web.favorites": server.doc } });
+                    reads += 1;
+
+                    if (reads === 1) {
+                        // Another tab writes right after this read said the key is absent.
+                        server.doc = { value: { v: 1, items: [{ kind: "project", ref: "other", ts: "t" }] }, rev: 1 };
+                    }
+
+                    return reply;
+                }
+
+                const rev = server.doc?.rev ?? 0;
+
+                if (params.ifRev !== undefined && params.ifRev !== rev) {
+                    return conflict();
+                }
+
+                server.doc = { value: params.value, rev: rev + 1 };
+                return ok({ rev: server.doc.rev });
+            },
+        });
+
+        await store.update((doc) => togglePin(doc, "item", "w_new", NOW));
+        expect(
+            parseFavorites(server.doc?.value)
+                .items.map((item) => item.ref)
+                .sort()
+        ).toEqual(["other", "w_new"]);
+    });
+});
+
+describe("the place in the address", () => {
+    test("a malformed item or project part is read as typed", () => {
+        expect(placeOf("/item/w_%E0%A4%A", {})).toEqual({ item: "w_%E0%A4%A", project: undefined });
+        expect(placeOf("/p/100%", { item: "50%" })).toEqual({ item: "50%", project: "100%" });
     });
 });
 
@@ -496,7 +548,7 @@ describe("workload", () => {
                 node("w_epic", { type: "epic", estimate: 50, worker: "alice" }),
                 node("w_feat", { type: "feature", estimate: 6, worker: "carol", due: "2026-12-09" }),
                 node("w_done", { state: "done", estimate: 50, worker: "alice" }),
-                node("w_a", { estimate: 4, worker: "alice", due: "2026-12-09", above: "w_epic" }),
+                node("w_a", { estimate: 4, worker: "alice", due: "2026-12-09", above: "w_epic", key: "w_epic>w_a" }),
                 node("w_b", { estimate: 8, worker: "bob", due: "2026-12-09" }),
                 node("w_c", { estimate: 20, due: "2026-12-09" }),
             ],
@@ -825,5 +877,169 @@ describe("the lists beside the calendar (V-08, V-15)", () => {
             Array.from({ length: 3 }, (_, index) => node(`w_${day}_${index}`, { due: day }))
         );
         expect(crowdedDay(entriesByKind({ nodes: spread, days, mode: "week", kind: "due" }))).toBeUndefined();
+    });
+});
+
+describe("round fixes of the view models", () => {
+    test("a year below 100 keeps its century", () => {
+        expect(addDays("0099-12-31", 0)).toBe("0099-12-31");
+        expect(addDays("0099-12-31", 1)).toBe("0100-01-01");
+    });
+
+    test("the items of a cycle share a column, whatever unrelated items stand beside them", () => {
+        const cycle = [
+            { from: "a", kind: "blocks" as const, to: "b" },
+            { from: "b", kind: "blocks" as const, to: "a" },
+            { from: "b", kind: "blocks" as const, to: "c" },
+        ];
+        const columns = (members: string[]) =>
+            layoutLinkGraph(members, cycle)
+                .nodes.filter((one) => "abc".includes(one.ref))
+                .map((one) => [one.ref, one.layer]);
+
+        expect(columns(["a", "b", "c"])).toEqual([
+            ["a", 0],
+            ["b", 0],
+            ["c", 1],
+        ]);
+        expect(columns(["a", "b", "c", "d", "e", "f"])).toEqual(columns(["a", "b", "c"]));
+    });
+
+    test("an item finished, reopened and finished again counts once", () => {
+        const moved = (seq: number, from: string, to: string): JournalRow => ({
+            seq,
+            ts: `2026-12-0${seq}T10:00:00.000Z`,
+            item: "w_a",
+            kind: "moved",
+            data: { from, to },
+        });
+        const { summary } = flowWeeks(
+            [
+                moved(1, "open", "active"),
+                moved(2, "active", "done"),
+                moved(3, "done", "reopened"),
+                moved(4, "reopened", "done"),
+            ],
+            ["2026-11-30"]
+        );
+        expect(summary.finished).toBe(1);
+    });
+
+    test("a span of years is counted per column", () => {
+        const weeks = weekColumns("2026-12-09", 2);
+        const spread = spreadHours(node("w_a", { estimate: 100, start: "2026-12-07", due: "9999-12-31" }), weeks);
+        expect([...spread.keys()]).toEqual(["2026-12-07", "2026-12-14", LATER]);
+        expect([...spread.values()].reduce((sum, hours) => sum + hours, 0)).toBeCloseTo(100);
+        const weekend = spreadHours(node("w_b", { estimate: 4, start: "2026-12-12", due: "2026-12-13" }), weeks);
+        expect([...weekend]).toEqual([["2026-12-07", 4]]);
+    });
+
+    test("a child that also sits in a handoff still covers its epic's estimate", () => {
+        const rows = workloadRows(
+            [
+                node("w_epic", { type: "epic", estimate: 6, worker: "alice" }),
+                node("w_a", { above: "w_epic", key: "w_epic>w_a" }),
+                node("w_sub", { estimate: 4, worker: "alice", above: "w_a", key: "w_epic>w_a>w_sub" }),
+                node("w_a", { above: "h_1", key: "h_1>w_a" }),
+                node("w_sub", { estimate: 4, worker: "alice", above: "w_a", key: "h_1>w_a>w_sub" }),
+            ],
+            "worker",
+            weekColumns("2026-12-09", 2)
+        );
+        expect(rows.map((row) => row.total)).toEqual([4]);
+    });
+
+    test("a closed child's estimate does not take the open parent's hours away", () => {
+        const rows = workloadRows(
+            [
+                node("w_epic", { estimate: 6, worker: "alice" }),
+                node("w_done", { state: "done", estimate: 4, worker: "alice", above: "w_epic" }),
+            ],
+            "worker",
+            weekColumns("2026-12-09", 2)
+        );
+        expect(rows.map((row) => row.total)).toEqual([6]);
+    });
+
+    test("a batch of show reads gives every reference", () => {
+        expect(linkReadParams(["w_a"]).calls).toEqual([{ method: "show", params: { ref: "w_a", section: "refs" } }]);
+        const link = { from: "w_b", kind: "blocks", to: "w_a" };
+        expect(linksOf([ok({ refs: { out: [], in: [link] } })])).toEqual([link]);
+    });
+});
+
+describe("the doc store under a slow or absent server", () => {
+    const pins = (value: unknown) => parseFavorites(value).items.map((pin) => pin.ref);
+    const storage = (): DocStorage => ({ read: () => null, write: () => undefined });
+
+    test("a pin toggled before the first read of an empty server stays pinned", async () => {
+        let server: { value: unknown; rev: number } | null = null;
+        const store = createUiDocStore({
+            key: "web.favorites",
+            localKey: "local",
+            parse: parseFavorites,
+            storage: storage(),
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    return ok({ values: { "web.favorites": server } });
+                }
+
+                server = { value: params.value, rev: (server?.rev ?? 0) + 1 };
+                return ok({ rev: server.rev });
+            },
+        });
+        await store.update((doc) => togglePin(doc, "item", "w_a", NOW));
+        expect(pins(store.get().value)).toEqual(["w_a"]);
+        expect(pins((server as { value: unknown } | null)?.value)).toEqual(["w_a"]);
+    });
+
+    test("a failed first read is tried again, and a conflict keeps the changes made meanwhile", async () => {
+        let server: { value: unknown; rev: number } = { value: { v: 1, items: [] }, rev: 1 };
+        let reads = 0;
+        let conflicts = 1;
+        const store = createUiDocStore({
+            key: "web.favorites",
+            localKey: "local",
+            parse: parseFavorites,
+            storage: storage(),
+            call: async (method, params) => {
+                if (method === "uiGet") {
+                    reads += 1;
+
+                    if (reads === 1) {
+                        throw new Error("offline");
+                    }
+
+                    return ok({ values: { "web.favorites": server } });
+                }
+
+                if (conflicts > 0) {
+                    conflicts -= 1;
+                    server = { value: server.value, rev: 2 };
+                    return conflict();
+                }
+
+                server = { value: params.value, rev: server.rev + 1 };
+                return ok({ rev: server.rev });
+            },
+        });
+        await store.start();
+        expect(store.get().source).toBe("local");
+        const first = store.update((doc) => togglePin(doc, "item", "w_a", NOW));
+        const second = store.update((doc) => togglePin(doc, "item", "w_b", NOW));
+        await Promise.all([first, second]);
+        expect(pins(server.value)).toEqual(["w_a", "w_b"]);
+        expect(pins(store.get().value)).toEqual(["w_a", "w_b"]);
+    });
+});
+
+describe("a settings patch that takes an override back", () => {
+    test("an undefined key is no override, and a project without one leaves the document", () => {
+        const before = parseSettingsDoc({ global: {}, projects: {} });
+        const after = patchDoc(before, { density: "compact" }, "project", "demo");
+        const undone = patchDoc(after, { density: undefined }, "project", "demo");
+
+        expect(after.projects.demo).toEqual({ density: "compact" });
+        expect(Object.keys(undone.projects)).toEqual([]);
     });
 });

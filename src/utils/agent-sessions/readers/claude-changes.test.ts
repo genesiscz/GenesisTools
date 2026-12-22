@@ -6,6 +6,7 @@ import { resolveHistoryProvider } from "@genesiscz/utils/agent-sessions/provider
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { applyReplacement, computeSessionChanges } from "@genesiscz/utils/session-changes";
+import { advanceLines } from "./changes-window-cache";
 import { advanceFrom, readClaudeTranscriptFolded } from "./claude-changes";
 import { advanceClaudeFacts } from "./claude-changes-facts";
 import {
@@ -435,4 +436,10 @@ it("reads a transcript that grew after its facts up to their end, and refuses on
 
     writeFileSync(main, `${read.replace("two", "TWO")}\n${appended}\n`);
     expect(advanceFrom({ path: main, agentId: null, fold: null, start, verified: facts })).toBeNull();
+    // A bounded read hashes nothing by itself, so a rewrite followed by an append has to be caught by the facts' mark.
+    const rewritten = { path: main, agentId: null, fold: null, start: 0, verified: facts, until: start };
+    expect(advanceFrom(rewritten)).toBeNull();
+    const range = () =>
+        advanceLines({ path: main, start: 0, until: start, verified: facts, initial: () => [], line: () => {} });
+    expect(range).toThrow("transcript changed during scan");
 });

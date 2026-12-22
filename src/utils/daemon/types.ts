@@ -111,7 +111,7 @@ export interface TaskState {
     failureStreak?: { count: number; notifiedAt: number };
     /** Why the run at `nextRunAt` happens. Absent means "scheduled". */
     reason?: RunReason;
-    /** Time-of-day tasks: the regular slot the pending run belongs to. */
+    /** The regular slot the pending run belongs to: time-of-day tasks, and an interval task the power rules hold. */
     slotAt?: Date;
     /** `retry-at` tasks: retry times (epoch ms) still open for this slot. */
     retryQueue?: number[];

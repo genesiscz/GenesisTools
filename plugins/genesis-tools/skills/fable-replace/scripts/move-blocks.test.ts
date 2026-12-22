@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { FableReplaceError } from "./internal";
 import { blockEndLine, docCommentStart, expandMoves, locateBlock } from "./move-blocks";
-import { runsAtLoadText, selectTsReader } from "./move-imports-ts";
+import { parseImports, runsAtLoadText, selectTsReader } from "./move-imports-ts";
 import { parseSpec } from "./spec";
 import { externalParseError, run } from "./sweep-many-files";
 
@@ -4011,5 +4011,316 @@ describe("PR #914 review round 1", () => {
         const a = read(dir, "a.ts");
         expect(a).not.toContain('"./dep"');
         expect(a).toContain("return 0;");
+    });
+});
+
+describe("PR #914 review round 2", () => {
+    const put = (dir: string, files: Record<string, string>): void => {
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const PSR4 = '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n';
+    const php = (namespace: string, ...body: string[]): string =>
+        `<?php\n\nnamespace ${namespace};\n\n${body.join("\n\n")}\n`;
+    const make = (files: Record<string, string>): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-914-r2-"));
+        put(dir, files);
+        return dir;
+    };
+    const apply = (dir: string, ...moves: Parameters<typeof run>[0]["moves"] & object) =>
+        run({ cwd: dir, verbose: false, syntaxCheck: false, moves });
+    const copy = (from: string, to: string, symbol: string) =>
+        ({ from, to, symbol, mode: "copy", imports: "fix" }) as const;
+
+    test("PHP: an ambiguous constant move leaves strings and union types to the class", async () => {
+        const dir = make({
+            "composer.json": PSR4,
+            "app/A/consts.php": php("App\\A", "const Mode = 1;", "const Other = 2;"),
+            "app/A/Mode.php": php("App\\A", "class Mode\n{\n}"),
+            "app/Http/Use.php": php(
+                "App\\Http",
+                "function a(\\App\\A\\Mode|null $v): int|\\App\\A\\Mode\n{\n    return ['\\App\\A\\Mode', \\App\\A\\Mode];\n}"
+            ),
+        });
+        await apply(dir, { from: "app/A/consts.php", to: "app/B/consts.php", symbol: "Mode", imports: "fix" });
+        const after = read(dir, "app/Http/Use.php");
+        expect(after).toContain("function a(\\App\\A\\Mode|null $v): int|\\App\\A\\Mode");
+        expect(after).toContain("return ['\\App\\A\\Mode', \\App\\B\\Mode];");
+    });
+
+    test("PHP: a call written with a space is not a use of the constant of that name", async () => {
+        const dir = make({
+            "composer.json": PSR4,
+            "seat/a.php": php(
+                "Seat",
+                "use function F\\MODE;\nuse const A\\MODE;",
+                "function go(): int\n{\n    return MODE ();\n}"
+            ),
+            "app/Http/View.php": php("App\\Http", "use const B\\MODE;", "function v(): int\n{\n    return MODE;\n}"),
+        });
+        await apply(dir, copy("seat/a.php", "app/Http/View.php", "go"));
+        expect(read(dir, "app/Http/View.php")).toContain("use function F\\MODE;");
+    });
+
+    test("PHP: a use const stays when the block that leaves is replaced by one that reads it too", async () => {
+        const reads = (name: string) => `function ${name}(): int\n{\n    return LIMIT;\n}`;
+        const dir = make({
+            "composer.json": PSR4,
+            "app/Fn/Calc.php": php("App\\Fn", "use const Config\\LIMIT;", reads("over")),
+            "seat/c.php": php("Seat", "use const Config\\LIMIT;", reads("under")),
+        });
+        await apply(
+            dir,
+            { from: "app/Fn/Calc.php", to: "app/Fn/Lim.php", symbol: "over", imports: "fix" },
+            copy("seat/c.php", "app/Fn/Calc.php", "under")
+        );
+        expect(read(dir, "app/Fn/Calc.php")).toContain("use const Config\\LIMIT;");
+    });
+
+    test("PHP: a copied const mode does not stand for the MODE the code reads", async () => {
+        const dir = make({
+            "composer.json": PSR4,
+            "app/A/Tools.php": php(
+                "App\\A",
+                "const mode = 1;",
+                "const MODE = 2;",
+                "function go(): int\n{\n    return MODE;\n}"
+            ),
+            "app/B/Use.php": php("App\\B", "function b(): int\n{\n    return 1;\n}"),
+        });
+        await apply(
+            dir,
+            copy("app/A/Tools.php", "app/B/Use.php", "mode"),
+            copy("app/A/Tools.php", "app/B/Use.php", "go")
+        );
+        expect(read(dir, "app/B/Use.php")).toContain("use const App\\A\\MODE;");
+    });
+
+    test("PHP: a copied call is refused when the target declares a function of its own by that name", async () => {
+        const dir = make({
+            "composer.json": PSR4,
+            "app/A/Tools.php": php(
+                "App\\A",
+                "function helper(): int\n{\n    return 1;\n}",
+                "function go(): int\n{\n    return helper();\n}"
+            ),
+            "app/B/Use.php": php("App\\B", "function helper(): int\n{\n    return 2;\n}"),
+        });
+        const failure = String(
+            await apply(dir, copy("app/A/Tools.php", "app/B/Use.php", "go")).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("app/B/Use.php declares its own helper");
+    });
+
+    test("PHP: a replace that removes the last qualified name leaves the move's rewrite count right", async () => {
+        const dir = make({
+            "composer.json": PSR4,
+            "app/A/Mode.php": php("App\\A", "class Mode\n{\n}"),
+            "app/Http/User.php": php("App\\Http", "function old(): object\n{\n    return new \\App\\A\\Mode();\n}"),
+            "seat/u.php": php("Seat", "function old(): ?object\n{\n    return null;\n}"),
+        });
+        await apply(
+            dir,
+            { from: "app/A/Mode.php", to: "app/B/Mode.php", symbol: "Mode", imports: "fix" },
+            { ...copy("seat/u.php", "app/Http/User.php", "old"), at: { replace: { symbol: "old" } } }
+        );
+        expect(read(dir, "app/Http/User.php")).toContain("return null;");
+    });
+
+    const swiftCopy = async (source: string, target = "func main() {}\n"): Promise<string> => {
+        const dir = make({ "seat/Clock.swift": source, "App/Main.swift": target });
+        const failure = await apply(dir, copy("seat/Clock.swift", "App/Main.swift", "run")).then(
+            () => "",
+            (err: unknown) => String(err)
+        );
+        return failure;
+    };
+
+    test("Swift: a for loop's where filter sees the loop variable", async () => {
+        const source =
+            "private func helper() {}\n\nfunc run(values: [Int]) {\n    for helper in values where helper > 0 {\n        print(helper)\n    }\n}\n";
+        expect(await swiftCopy(source)).toBe("");
+    });
+
+    test("Swift: a guard binding does not hide the private function its else block calls", async () => {
+        const source =
+            "private func helper() -> Int { 1 }\n\nfunc run(input: Int?) -> Int {\n    guard let helper = input else { return helper() }\n    return helper\n}\n";
+        expect(await swiftCopy(source)).toContain("uses helper, which is private");
+    });
+
+    test("Swift: a target overload answers for a private function only with the same parameters", async () => {
+        const source = "private func helper(_ n: Int) {}\n\nfunc run() {\n    helper(1)\n}\n";
+        expect(await swiftCopy(source, "func helper(_ s: String) {}\n")).toContain("uses helper, which is private");
+        expect(await swiftCopy(source, "func helper(_ count: Int) {}\n")).toBe("");
+    });
+
+    test("TypeScript: getters, static blocks and computed static fields run at load", () => {
+        for (const text of [
+            "export const installed = registry.ready;\n",
+            "export const { a } = source;\n",
+            'export const b = table["k"];\n',
+            "export default registry.ready;\n",
+            "export class Setup {\n    static {\n        register();\n    }\n}\n",
+            "export class Setup {\n    static ready = register();\n}\n",
+            "export const Setup = class {\n    static {\n        register();\n    }\n};\n",
+        ]) {
+            expect({ text, runs: runsAtLoadText(text) }).toEqual({ text, runs: true });
+        }
+
+        for (const text of [
+            "export const ratio = 1.5;\n",
+            "export class Box {\n    static count = 0;\n    static make = () => register();\n    open(): void {\n        register();\n    }\n}\n",
+        ]) {
+            expect({ text, runs: runsAtLoadText(text) }).toEqual({ text, runs: false });
+        }
+    });
+
+    test("TypeScript: a module path on the line after from is still an import", () => {
+        expect(parseImports('export { setup } from\n"./setup";\n').map((s) => s.specifier)).toEqual(["./setup"]);
+    });
+
+    const EFFECTS =
+        "export const x = 1;\nexport interface T {\n    n: number;\n}\n\nboot();\n\nfunction boot(): void {}\n";
+
+    test("TypeScript: a statement left with inline types only keeps the module's load", async () => {
+        const dir = make({
+            "effects.ts": EFFECTS,
+            "a.ts": 'import { type T, x } from "./effects";\n\nexport function cutMe(): number {\n    return x;\n}\n\nexport const keep: T = { n: 1 };\n',
+        });
+        await apply(dir, { from: "a.ts", to: "b.ts", symbol: "cutMe", imports: "fix" });
+        expect(read(dir, "a.ts")).toContain('import "./effects";\nimport { type T } from "./effects";');
+    });
+
+    test("TypeScript: reviving a bare import with types only keeps the bare line", async () => {
+        const dir = make({
+            "effects.ts": EFFECTS,
+            "a.ts": 'import { x } from "./effects";\n\nexport function cutMe(): number {\n    return x;\n}\n',
+            "seat.ts": 'import { type T } from "./effects";\n\nexport function yy(t: T): T {\n    return t;\n}\n',
+        });
+        await apply(dir, { from: "a.ts", to: "b.ts", symbol: "cutMe", imports: "fix" }, copy("seat.ts", "a.ts", "yy"));
+        expect(read(dir, "a.ts")).toContain('import "./effects";\nimport { type T } from "./effects";');
+    });
+
+    test("TypeScript: a moved name landing in the importer leaves no empty import after its default went", async () => {
+        const dir = make({
+            "a.ts": "const D = 1;\n\nexport default D;\n\nexport const x = 2;\n",
+            "u.ts": 'import D, { x } from "./a";\n\nexport function cutMe(): number {\n    return D;\n}\n\nexport const k = x;\n',
+        });
+        await apply(
+            dir,
+            { from: "u.ts", to: "c.ts", symbol: "cutMe", imports: "fix" },
+            { from: "a.ts", to: "u.ts", symbol: "x", imports: "fix" }
+        );
+        expect(read(dir, "u.ts")).not.toContain('"./a"');
+    });
+});
+
+describe("PR #914 review round 3", () => {
+    const make = (files: Record<string, string>): string => {
+        const dir = mkdtempSync(join(tmpdir(), "fr-914-r3-"));
+        for (const [file, content] of Object.entries(files)) {
+            mkdirSync(dirname(join(dir, file)), { recursive: true });
+            writeFileSync(join(dir, file), content);
+        }
+
+        return dir;
+    };
+    const read = (dir: string, file: string): string => readFileSync(join(dir, file), "utf8");
+    const php = (namespace: string, ...body: string[]): string =>
+        `<?php\n\nnamespace ${namespace};\n\n${body.join("\n\n")}\n`;
+
+    test("PHP: an ambiguous constant after many flags is rewritten in linear time", async () => {
+        const flags = (count: number, separator: string): string =>
+            Array.from({ length: count }, (_, i) => `FLAG_${i}`).join(separator);
+        const lines = "\n            | ";
+        const dir = make({
+            "composer.json": '{ "autoload": { "psr-4": { "App\\\\": "app/" } } }\n',
+            "app/A/consts.php": php("App\\A", "const Mode = 1;", "const Other = 2;"),
+            "app/A/Mode.php": php("App\\A", "class Mode\n{\n}"),
+            "app/Http/Use.php": php(
+                "App\\Http",
+                `function a(): int\n{\n    return f(${flags(9, " | ")} | \\App\\A\\Mode);\n}`,
+                `function b(): int\n{\n    return f(${flags(5, lines)}${lines}\\App\\A\\Mode);\n}`
+            ),
+        });
+        const start = performance.now();
+        await run({
+            cwd: dir,
+            verbose: false,
+            syntaxCheck: false,
+            moves: [{ from: "app/A/consts.php", to: "app/B/consts.php", symbol: "Mode", imports: "fix" }],
+        });
+        expect(performance.now() - start).toBeLessThan(1000);
+        expect(read(dir, "app/Http/Use.php").split("\\App\\B\\Mode")).toHaveLength(3);
+    }, 60_000);
+
+    test("TypeScript: a static field value ends outside its brackets, not at its first newline", () => {
+        for (const value of [
+            "[\n        register(),\n    ];",
+            "{\n        a: register(),\n    };",
+            '[\n        ")]}",\n        register(),\n    ];',
+            "[\n        // ] };\n        register(),\n    ];",
+            "[\n        `;\\n]`,\n        register(),\n    ];",
+            "\n        register();",
+        ]) {
+            const text = `export class A {\n    static list = ${value}\n}\n`;
+            expect({ text, runs: runsAtLoadText(text) }).toEqual({ text, runs: true });
+        }
+
+        for (const value of [
+            "[\n        1,\n    ];",
+            '"([{";\n    static make = () => register();',
+            "1\n    static make = () => register()",
+        ]) {
+            const text = `export class A {\n    static list = ${value}\n}\n`;
+            expect({ text, runs: runsAtLoadText(text) }).toEqual({ text, runs: false });
+        }
+    });
+
+    test("Swift: a guard case binding inside parentheses does not hide the function its else block calls", async () => {
+        for (const binding of ["case .some(let helper) = input", "case (let helper, _) = (input, 1)"]) {
+            const dir = make({
+                "seat/Clock.swift": `private func helper() -> Int { 1 }\n\nfunc run(input: Int?) -> Int {\n    guard ${binding} else { return helper() }\n    return 0\n}\n`,
+                "App/Main.swift": "func main() {}\n",
+            });
+            const failure = await run({
+                cwd: dir,
+                verbose: false,
+                syntaxCheck: false,
+                moves: [
+                    { from: "seat/Clock.swift", to: "App/Main.swift", symbol: "run", mode: "copy", imports: "fix" },
+                ],
+            }).then(
+                () => "",
+                (err: unknown) => String(err)
+            );
+            expect(failure).toContain("uses helper, which is private");
+        }
+    });
+
+    test("a file written by someone else between the plan and the write is not overwritten", async () => {
+        const dir = make({ "first.ts": "export const a = 1;\n", "second.ts": "export const b = 2;\n" });
+        // Ops run at plan time, so this replacer writes after first.ts was read and before anything is written.
+        const intrude = (): string => {
+            writeFileSync(join(dir, "first.ts"), "export const a = 100;\n");
+            return "3";
+        };
+        const failure = String(
+            await run({
+                cwd: dir,
+                verbose: false,
+                syntaxCheck: false,
+                edits: [
+                    { file: "first.ts", ops: [{ kind: "regex", find: /1/g, replace: "10", expect: 1 }] },
+                    { file: "second.ts", ops: [{ kind: "regex", find: /2/g, replace: intrude, expect: 1 }] },
+                ],
+            }).catch((err: unknown) => err)
+        );
+        expect(failure).toContain("first.ts changed on disk after it was read");
+        expect(read(dir, "first.ts")).toBe("export const a = 100;\n");
+        expect(read(dir, "second.ts")).toBe("export const b = 2;\n");
     });
 });

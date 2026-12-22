@@ -121,10 +121,24 @@ function RollingCount({ value, reduced }: { value: number; reduced: boolean }) {
   </span>;
 }
 
+/** (GenesisTools) One formatter per time zone: building one for every event made each pass of a long feed slow. */
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+
 function dayKey(time: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(time));
+  let format = dayFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayFormats.set(timeZone, format);
+  }
+  const parts = format.formatToParts(new Date(time));
   const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** (GenesisTools) The calendar day before one "YYYY-MM-DD". 24 hours less can be the same day when the clocks go back. */
+function dayBefore(day: string) {
+  const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date - 1)).toISOString().slice(0, 10);
 }
 
 function relative(time: number, now: number) {
@@ -207,13 +221,17 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
 
+  // (GenesisTools) An event whose time does not parse is left out, so it cannot take the whole feed down with it.
+  const timed = useMemo(() => events.flatMap(event => { const time = new Date(event.at).getTime(); return Number.isFinite(time) ? [{ ...event, time }] : []; }), [events]);
+
   // Rows added after the first render are fresh: they slide in and the rest glide down. Their titles are announced.
-  const ids = events.map(event => event.id).join("|");
-  const [known, setKnown] = useState(() => ({ ids, set: new Set(events.map(event => event.id)), fresh: new Set<string>(), announcement: "" }));
-  if (known.ids !== ids) {
-    const added = events.filter(event => !known.set.has(event.id));
+  // (GenesisTools) The ids are compared one by one: an id may hold any character, so no joined string can tell two lists apart.
+  const ids = timed.map(event => event.id);
+  const [known, setKnown] = useState(() => ({ ids, set: new Set(ids), fresh: new Set<string>(), announcement: "" }));
+  if (known.ids.length !== ids.length || known.ids.some((id, index) => id !== ids[index])) {
+    const added = timed.filter(event => !known.set.has(event.id));
     const told = added.filter(event => !event.quiet);
-    setKnown({ ids, set: new Set(events.map(event => event.id)), fresh: new Set([...known.fresh, ...added.map(event => event.id)]), announcement: told.length ? `New update: ${told.map(event => [event.actor, event.title].filter(Boolean).join(" ")).join(". ")}` : known.announcement });
+    setKnown({ ids, set: new Set(ids), fresh: new Set([...known.fresh, ...added.map(event => event.id)]), announcement: told.length ? `New update: ${told.map(event => [event.actor, event.title].filter(Boolean).join(" ")).join(". ")}` : known.announcement });
   }
   // The bottom edge feathers while more updates wait below, and clears once the end is in view.
   const trackRef = useRef<HTMLDivElement>(null);
@@ -230,27 +248,33 @@ export function Timeline({ events, now, label, timeZone = "UTC", locale = "en-US
     return () => { scroller.removeEventListener("scroll", update); observer.disconnect(); };
   }, [scrolls]);
 
-  const newestId = events.reduce<TimelineEvent | null>((latest, event) => !latest || new Date(event.at).getTime() > new Date(latest.at).getTime() ? event : latest, null)?.id;
+  const newestId = timed.reduce<Omit<Row, "day"> | null>((latest, event) => !latest || event.time > latest.time ? event : latest, null)?.id;
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scrollToNew || !scroller || scroller.scrollTop < 1) return;
     scroller.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
   }, [newestId, scrollToNew, reduced]);
 
-  const [initialDays] = useState(() => new Set(events.map(event => dayKey(new Date(event.at).getTime(), timeZone))));
-  const groups = useMemo<Group[]>(() => {
-    const today = dayKey(now, timeZone), yesterday = dayKey(now - 24 * HOUR, timeZone);
-    const heading = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone });
+  const [initialDays] = useState(() => new Set(timed.map(event => dayKey(event.time, timeZone))));
+  // (GenesisTools) The grouping does not depend on "now", so a clock tick only renames the headings.
+  const days = useMemo(() => {
     const byDay = new Map<string, Row[]>();
-    [...events].map(event => ({ ...event, time: new Date(event.at).getTime() })).sort((a, b) => b.time - a.time).forEach(event => {
+    [...timed].sort((a, b) => b.time - a.time).forEach(event => {
       const day = dayKey(event.time, timeZone);
-      byDay.set(day, [...(byDay.get(day) ?? []), { ...event, day }]);
+      const rows = byDay.get(day);
+      if (rows) rows.push({ ...event, day });
+      else byDay.set(day, [{ ...event, day }]);
     });
-    return [...byDay].map(([day, rows]) => {
+    return [...byDay];
+  }, [timed, timeZone]);
+  const groups = useMemo<Group[]>(() => {
+    const today = dayKey(now, timeZone), yesterday = dayBefore(today);
+    const heading = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone });
+    return days.map(([day, rows]) => {
       const label = day === today ? "Today" : day === yesterday ? "Yesterday" : heading.format(new Date(rows[0]!.time));
       return { day, rows, label, heading: formatDay ? formatDay(label, rows[0]!.time) : label };
     });
-  }, [events, now, timeZone, locale, formatDay]);
+  }, [days, now, timeZone, locale, formatDay]);
   const formats = useMemo(() => ({
     clock: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }),
     full: new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }),

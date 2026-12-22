@@ -27,7 +27,8 @@ const HARNESS_DELIVERY_PREFIXES = [
  * prompt, and their first words are words a person types too ("Update on pull request #42: rename the export"). So
  * the whole header must match, as T3 writes it: the pull-request watch (`pullRequestWatchMessage`) and its give-up
  * notice name the number and the URL in parentheses, and a background command that finished in a Codex thread
- * (`CodexAdapterV2`) names its exit code and then the command after a colon.
+ * (`CodexAdapterV2`) names the command after a colon, with its exit code before the colon only when Codex reports one.
+ * So a typed prompt that opens "Background command completed: " is read as that notice.
  */
 const HARNESS_DELIVERY_HEADERS: readonly RegExp[] = [
     /^Update on pull request #\d+ \([^\s)]+\), which T3 Code is watching for you:/,

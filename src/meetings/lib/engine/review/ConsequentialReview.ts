@@ -1,14 +1,13 @@
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { previouslyAskedReviewTargets, selectReviewQuestions } from "./material-questions";
 import { refreshVoiceOffers } from "./RecurringReview";
 import { ReviewPassages } from "./ReviewPassages";
-import type { ReviewPolicy, ReviewRequest } from "./ReviewPolicy";
+import type { AskedRequest, ReviewPolicy, ReviewRequest } from "./ReviewPolicy";
 
 export class ConsequentialReview implements ReviewPolicy {
     readonly material = true;
-    asked(_previous: MeetingItem[], taken: MeetingItem[], context: ReviewRequest["context"]) {
-        refreshVoiceOffers(taken, context.recording?.record);
-        return previouslyAskedReviewTargets(taken, context.recording?.record);
+    asked({ taken, record }: AskedRequest) {
+        refreshVoiceOffers(taken, record);
+        return previouslyAskedReviewTargets(taken, record);
     }
     schedule(request: ReviewRequest) {
         const { voiceQuestions, candidates, taken, words, context, budget, minPriority } = request;

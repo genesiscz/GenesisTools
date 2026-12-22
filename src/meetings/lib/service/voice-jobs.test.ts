@@ -28,6 +28,14 @@ beforeEach(() => {
 });
 afterEach(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
 
+// A test that fails before its own `try` must not leave spies for the next test.
+const openRestores: Array<() => void> = [];
+afterEach(() => {
+    for (const restore of openRestores.splice(0)) {
+        restore();
+    }
+});
+
 test("P6 naming delay reads the persisted Meetings setting and defaults old configs to one second", async () => {
     expect(meetingsConfigSchema.parse({}).meetings.voices.reproposeDelaySec).toBe(1);
     expect(
@@ -142,15 +150,14 @@ function rehearsalAudio(store: MeetingStore, record: MeetingRecord, canEmbed: bo
             ],
         }));
     });
-    return {
-        embed,
-        restore() {
-            embed.mockRestore();
-            for (const spy of spies.reverse()) {
-                spy.mockRestore();
-            }
-        },
+    const restore = () => {
+        embed.mockRestore();
+        for (const spy of spies.reverse()) {
+            spy.mockRestore();
+        }
     };
+    openRestores.push(restore);
+    return { embed, restore };
 }
 
 test.each(["Undo", "reject"])(
@@ -463,6 +470,10 @@ test("T6 restart reconciles two committed prints after only the first receipt wa
     expect(persisted).toMatchObject({ action: confirm, actor: directActor, decided: ["i2"] });
     expect(store.read(meeting)?.items[1]?.decision?.token).toBe(persisted!.token);
     expect((await journal.apply({ meeting, actor: directActor, action: confirm })).entry).toBeUndefined();
+    // The same call with the lost response's token answers the saved entry and writes no second row.
+    expect(
+        (await journal.apply({ meeting, actor: directActor, action: confirm, retryToken: persisted!.token })).entry
+    ).toEqual(persisted);
     expect(journal.read(meeting).map((entry) => entry.token)).toEqual([persisted!.token, first.token!]);
 
     const second: VoicePrintChange = {

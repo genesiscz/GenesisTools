@@ -731,6 +731,18 @@ test("user-query extraction pulls the tagged query and skips harness info blobs"
     expect(
         extractGrokUserQueriesFromRecord({
             type: "user",
+            content: [
+                {
+                    type: "text",
+                    text: "<user_query>\nUpdate on pull request #42 (https://github.com/example/shop/pull/42), which T3 Code is watching for you:\n- a new comment\n</user_query>",
+                },
+            ],
+        })
+    ).toEqual([]);
+
+    expect(
+        extractGrokUserQueriesFromRecord({
+            type: "user",
             content: [{ type: "text", text: "<user_info>\nOS Version: macos\n</user_info>" }],
         })
     ).toEqual([]);
@@ -859,6 +871,24 @@ test("activeSince names a Grok session whose updates grew since the moment, in t
     expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([["new", CWD]]);
 });
 
+test("activeSince names a Grok session whose folder name encodes a Windows path", () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-win-"));
+    const since = Date.parse("2026-12-16T20:00:00Z");
+    const windows = "C:\\proj";
+    const dir = join(root, encodeURIComponent(windows), "win");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "updates.jsonl"), "{}\n");
+    utimesSync(join(dir, "updates.jsonl"), (since + 5_000) / 1000, (since + 5_000) / 1000);
+    // A folder whose name is no path is not a session folder.
+    mkdirSync(join(root, "notes", "x"), { recursive: true });
+    writeFileSync(join(root, "notes", "x", "updates.jsonl"), "{}\n");
+
+    const read = grokActiveSince(since, [root]);
+    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([
+        ["win", windows],
+    ]);
+});
+
 test("lastPrompt is the newest typed query; synthetic rows, the compaction summary included, are none, and rows carry no time", () => {
     const { lastPrompt } = createGrokHistoryOperations();
     const { rows, prompt, lastActivityAt, before } = GROK_LAST_PROMPT;
@@ -889,22 +919,4 @@ test("a task delegated through T3 is the chat's first prompt without T3's label"
     };
 
     expect((await readGrokMetadata(source)).metadata?.firstPrompt).toBe(GROK_LAST_PROMPT.firstPrompt);
-});
-
-test("activeSince names a Grok session whose folder name encodes a Windows path", () => {
-    const root = mkdtempSync(join(tmpdir(), "gt-grok-active-win-"));
-    const since = Date.parse("2026-12-16T20:00:00Z");
-    const windows = "C:\\proj";
-    const dir = join(root, encodeURIComponent(windows), "win");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "updates.jsonl"), "{}\n");
-    utimesSync(join(dir, "updates.jsonl"), (since + 5_000) / 1000, (since + 5_000) / 1000);
-    // A folder whose name is no path is not a session folder.
-    mkdirSync(join(root, "notes", "x"), { recursive: true });
-    writeFileSync(join(root, "notes", "x", "updates.jsonl"), "{}\n");
-
-    const read = grokActiveSince(since, [root]);
-    expect(read.supported ? read.sessions.map((entry) => [entry.sessionId, entry.cwd]) : read).toEqual([
-        ["win", windows],
-    ]);
 });

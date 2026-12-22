@@ -980,6 +980,29 @@ describe("batch call shape", () => {
         const rows = listItems(db, { q: "orphan" });
         expect(rows.ok && rows.rows).toEqual([]);
     });
+
+    test("a batch that stops gives back the replies of the calls that ran", async () => {
+        const made = { method: "add", params: { title: "made first", type: "task" } };
+
+        for (const last of [
+            { method: "add", params: { title: "orphan", type: "task", parent: "$3" } },
+            { method: "edit", params: { ref: "w_nowhere0", title: "x" } },
+        ]) {
+            const reply = await callWork("batch", { calls: [made, last] }, liveSession(false));
+            expect(reply.diagnostics[0]?.data).toMatchObject({ completed: [{ ok: true, verb: "add" }] });
+        }
+    });
+
+    test("a day that the calendar does not have is refused", async () => {
+        const call = { method: "add", params: { title: "dated", type: "task", due: "2027-02-30" } };
+        const reply = await callWork(call.method, call.params, liveSession(false));
+        expect(reply.diagnostics.map((d) => d.code)).toEqual(["INVALID_DATE"]);
+    });
+
+    test("a filter over the bound of one query is refused at the door", async () => {
+        const reply = await callWork("changes", { kinds: Array(501).fill("created") }, liveSession(false));
+        expect(reply.ok).toBe(false);
+    });
 });
 
 describe("add-member (P5 decision 5)", () => {
@@ -1443,7 +1466,9 @@ describe("the tracker connector", () => {
         const read = await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["10"], tree: true });
 
         expect(read).toHaveLength(203);
-        expect(read.at(-1)).toMatchObject({ remoteKey: "212", parentKey: "10" });
+        expect(read.slice(1).map((child) => [child.remoteKey, child.parentKey])).toEqual(
+            childIds.map((id) => [String(id), "10"])
+        );
         expect(calls.filter(({ tool }) => tool === "list").map(({ args }) => args)).toEqual([
             { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200 },
             { kind: "task", project: "demo", parent: 10, lens: "all", limit: 200, cursor: "page-2" },
@@ -1718,6 +1743,17 @@ describe("the tracker connector", () => {
         }
     });
 
+    test("asked keys that sit below one another come back parent first", async () => {
+        const call = async (_server: string, _tool: string, args?: Record<string, unknown>) => {
+            const id = Number(args?.id);
+            const task = { id, title: `task ${id}`, status: "todo", ...(id === 11 ? { parentId: 10 } : {}) };
+            return { content: [{ type: "text", text: SafeJSON.stringify(task) }] };
+        };
+        const settings = trackerSettings.parse({ server: "tracker", project: "demo" });
+        const read = await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["11", "10"] });
+        expect(read.map((task) => task.remoteKey)).toEqual(["10", "11"]);
+    });
+
     test("the links follow the item: a missing one is made, a dropped one this side made is deleted, a hand-made one stays", async () => {
         const calls: { tool: string; args?: Record<string, unknown> }[] = [];
         const call = async (_server: string, tool: string, args?: Record<string, unknown>) => {
@@ -1868,8 +1904,12 @@ describe("unaccept and logged hours (UX round F1)", () => {
         // Another session's release of a claim it does not hold stays a no-op.
         await call("claim", { ref: id });
         const other: Actor = { ...actor, sessionId: "sess-other" };
+        const claims = () => sqlView(db).claims({ item: id, active: true });
+        const held = claims();
+        expect(held).toHaveLength(1);
         await callWork("release", { ref: id }, { ...session(), ctx: { ...ctx(), actor: other } });
         expect(showItem(db, id)?.item.state).toBe("active");
+        expect(claims()).toEqual(held);
     });
 });
 

@@ -268,6 +268,14 @@ function withTranscript(fx: Awaited<ReturnType<typeof voiceAnswerFixture>>): Dec
     });
 }
 
+// A fixture that fails before its test's own `try` must not leave spies for the next test.
+const openRestores: Array<() => void> = [];
+afterEach(() => {
+    for (const restore of openRestores.splice(0)) {
+        restore();
+    }
+});
+
 function waitForVoiceJob<T>(promise: Promise<T>, event: string): Promise<T> {
     return withTimeout(promise, 2_500, new Error(`Timed out waiting for ${event}`));
 }
@@ -327,6 +335,11 @@ async function voiceAnswerFixture(
         }),
         spyOn(opened, "sound").mockResolvedValue({ tracks: [], slice: () => undefined }),
     ];
+    openRestores.push(() => {
+        for (const mock of mocks) {
+            mock.mockRestore();
+        }
+    });
     const embedLines: typeof voiceLabeler.embedSeatLines = async ({ lines }) =>
         lines.map((line) => ({
             ...line,
@@ -345,6 +358,7 @@ async function voiceAnswerFixture(
             ],
         }));
     const embed = spyOn(voiceLabeler, "embedSeatLines").mockImplementation(embedLines);
+    openRestores.push(() => embed.mockRestore());
     return {
         ...fx,
         embedLines,
@@ -400,6 +414,58 @@ async function voiceAnswerFixture(
             }),
     };
 }
+
+test("a retry with a token waits for the record lock and ignores undefined properties", async () => {
+    const fx = await fixture([speakerRange("i1", 0, { toSec: 5 })]);
+    const meeting = fx.meeting.id;
+    const action = { kind: "set", title: "Field notes", project: undefined } as const;
+    const first = await fx.journal.apply({ meeting, actor: person, action });
+    const retry = () => fx.journal.apply({ meeting, actor: person, action, retryToken: first.entry!.token });
+    expect((await retry()).entry?.token).toBe(first.entry!.token);
+
+    // The writer holds the record lock while its journal line can still be rolled back.
+    const release = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const writer = fx.store.withRecords({
+        ids: [meeting],
+        fn: async () => {
+            held.resolve();
+            await release.promise;
+        },
+    });
+    await held.promise;
+    let settled = false;
+    const waiting = retry().finally(() => {
+        settled = true;
+    });
+    await Bun.sleep(100);
+    expect(settled).toBe(false);
+    release.resolve();
+    await writer;
+    expect((await waiting).entry?.token).toBe(first.entry!.token);
+
+    // A writer that rolls its line back under the lock leaves no receipt for the queued retry.
+    const journalFile = join(fx.store.folder(meeting), JOURNAL_FILE);
+    const rollback = Promise.withResolvers<void>();
+    const locked = Promise.withResolvers<void>();
+    const remover = fx.store.withRecords({
+        ids: [meeting],
+        fn: async () => {
+            locked.resolve();
+            await rollback.promise;
+            writeFileSync(journalFile, "");
+        },
+    });
+    await locked.promise;
+    const refused = retry().then(
+        () => "returned",
+        (error: Error) => error.message
+    );
+    await Bun.sleep(100);
+    rollback.resolve();
+    await remover;
+    expect(await refused).toBe("No matching decision receipt for this token and payload.");
+});
 
 describe("speaker answers and their project voice prints", () => {
     let previousHome: string;
@@ -2306,6 +2372,36 @@ describe("speaker answers and their project voice prints", () => {
             fx.restore();
         }
     });
+    test("a comment alone leaves the clip of an open question clean", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i6", 10),
+            question("i7", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 10,
+                toSec: 10,
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i6"],
+                evidence: {
+                    labels: ["Voice"],
+                    cleanWindow: true,
+                    review: { rank: 1, consequential: true, inputChoices: ["Alice Example"] },
+                },
+            }),
+        ]);
+        try {
+            const { entry } = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "answer", question: "i7", answer: "", comment: "Not sure." },
+            });
+            const saved = entry!.changes.find((row) => row.id === "i7")!.after;
+            expect(saved).toMatchObject({ status: "suggested", evidence: { cleanWindow: true } });
+        } finally {
+            fx.restore();
+        }
+    });
+
     test("a Listen replay of a known answer is not a second voice confirmation", async () => {
         const fx = await voiceAnswerFixture();
         try {

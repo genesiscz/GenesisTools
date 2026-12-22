@@ -133,13 +133,19 @@ type Request = {
 };
 type LocalSource = SourceAudioPiece & { verified: boolean; until: number };
 
-export async function decodeTrack(
-    piece: Pick<SourceAudioPiece, "sha256" | "sourceMeetingId" | "path" | "offsetMs">,
-    seat: Seat,
-    channel: 0 | 1,
-    signal?: AbortSignal,
-    timing?: { engine: MeetingEngine; measurements?: readonly PieceClockInput[] }
-) {
+export async function decodeTrack({
+    piece,
+    seat,
+    channel,
+    signal,
+    timing,
+}: {
+    piece: Pick<SourceAudioPiece, "sha256" | "sourceMeetingId" | "path" | "offsetMs">;
+    seat: Seat;
+    channel: 0 | 1;
+    signal?: AbortSignal;
+    timing?: { engine: MeetingEngine; measurements?: readonly PieceClockInput[] };
+}) {
     const zeroSec = piece.offsetMs / 1000;
     const track = seat === "mic" ? "source-mic" : "source-call";
     const samples = await scope.measureAsync("decode.recording", () =>
@@ -322,7 +328,7 @@ export class RecordingInputs {
                     const channel = channelForSeat({ seat, layout: pieceLayout });
                     if (channel !== undefined) {
                         stage = seat;
-                        await this.measureChannel(bound, seat, channel, opposite);
+                        await this.measureChannel({ piece: bound, seat, channel, opposite });
                     }
                 }
                 for (const [index, status] of opposite) {
@@ -420,12 +426,17 @@ export class RecordingInputs {
         this.report.groupVoices = this.groupVoices.size;
     }
 
-    private async measureChannel(
-        piece: LocalSource,
-        seat: Seat,
-        channel: 0 | 1,
-        opposite: Map<number, NonNullable<Hearing["opposite"]>>
-    ) {
+    private async measureChannel({
+        piece,
+        seat,
+        channel,
+        opposite,
+    }: {
+        piece: LocalSource;
+        seat: Seat;
+        channel: 0 | 1;
+        opposite: Map<number, NonNullable<Hearing["opposite"]>>;
+    }) {
         const { engine, inputs, signal } = this.request;
         const zeroSec = piece.offsetMs / 1000;
         const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
@@ -436,9 +447,12 @@ export class RecordingInputs {
         if (!inPiece.length) {
             return;
         }
-        const { clock, pcm, clamped, sampleCount } = await decodeTrack(piece, seat, channel, signal, {
-            engine,
-            measurements: this.request.measurements,
+        const { clock, pcm, clamped, sampleCount } = await decodeTrack({
+            piece,
+            seat,
+            channel,
+            signal,
+            timing: { engine, measurements: this.request.measurements },
         });
         const capture = engine.diarizer.needsProjection
             ? []

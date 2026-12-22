@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { logger } from "@genesiscz/utils/logger";
 import { isPersonActor, type MeetingItem } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "../../decision-actions";
@@ -71,6 +72,10 @@ function originOf(entry: JournalEntry, item: MeetingItem, input: AuthorityInput)
         return isDeepStrictEqual(actor, verified) ? "ratified" : "unverified";
     } catch (error) {
         if (error instanceof Error) {
+            logger.debug(
+                { error, meeting: entry.meeting, token: entry.token, item: item.id },
+                "ratification refused; the decision counts as unverified"
+            );
             return "unverified";
         }
         throw error;
@@ -97,6 +102,15 @@ function disposition(item: MeetingItem, entry: JournalEntry): DecisionClaim["dis
     return "confirmed";
 }
 
+/** Status, decision and shown value. A refreshed evidence field does not end a decision. */
+export function sameDecision(live: MeetingItem | undefined, after: MeetingItem): boolean {
+    return (
+        live?.status === after.status &&
+        live.decision?.token === after.decision?.token &&
+        shownValue(live) === shownValue(after)
+    );
+}
+
 /** Rebuild the live token per item from its actual after images. Never use a later revertedBy in a historical view. */
 export function authorityAt(input: AuthorityInput): DecisionClaim[] {
     const cutoff = Date.parse(input.asOf);
@@ -115,11 +129,8 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                     continue;
                 }
                 seen.add(id);
-                if (
-                    !after ||
-                    after.status === "suggested" ||
-                    (input.liveItems && !isDeepStrictEqual(input.liveItems.get(meeting)?.get(id), after))
-                ) {
+                const live = input.liveItems?.get(meeting)?.get(id);
+                if (!after || after.status === "suggested" || (input.liveItems && !sameDecision(live, after))) {
                     continue;
                 }
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;

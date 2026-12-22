@@ -3,6 +3,7 @@ import { nameKey } from "@genesiscz/utils/meetings/people";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { echoChangesSide } from "../../energy";
 import { speakingStateFor } from "../../speaker-eligibility";
 import type { EvidenceFinding } from "../../speaker-evidence";
 import type { Hearing } from "../input/RecordingObservations";
@@ -28,7 +29,7 @@ export class RecurringCallActivity extends CallActivity {
 
     constructor(...args: ConstructorParameters<typeof CallActivity>) {
         super(...args);
-        const [record, speakers] = args;
+        const [{ record, speakers }] = args;
         if (record.join || record.recordedBy || record.speakers.assignments?.length) {
             return;
         }
@@ -44,7 +45,9 @@ export class RecurringCallActivity extends CallActivity {
                 row.fromSec !== line.startSec ||
                 row.toSec !== line.endSec ||
                 line.tie ||
-                speakers.assessment.ignored.has(line.index)
+                speakers.assessment.ignored.has(line.index) ||
+                // The attribution judge holds these for a channel conflict, so they anchor nothing.
+                (row.opposite === "speech" && echoChangesSide(line))
             ) {
                 continue;
             }

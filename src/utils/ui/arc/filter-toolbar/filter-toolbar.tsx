@@ -41,6 +41,13 @@ const blur = (px: number) => `blur(${px}px)`;
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const toOption = (entry: string | FilterOption): FilterOption => typeof entry === "string" ? { value: entry } : entry;
 const optionText = (entry: FilterOption) => entry.label ?? entry.value;
+/** (GenesisTools) The words for a chip's value. A chip of one of these fields carries the option's stable value. */
+const valueText = (fields: FilterField[], chip: FilterChip) => {
+  if (chip.value === undefined) return undefined;
+  const option = fields.find(entry => entry.id === chip.id)?.options.map(toOption).find(entry => entry.value === chip.value);
+  return option ? optionText(option) : chip.value;
+};
+const withValueText = (fields: FilterField[], chips: FilterChip[]) => chips.map(chip => ({ ...chip, value: valueText(fields, chip) }));
 const textMotion = (reduced: boolean) => ({
   initial: reduced ? { opacity: 0 } : { opacity: 0, y: "0.3em", filter: blur(motionTokens.blur.soft) },
   animate: { opacity: 1, y: 0, filter: blur(0) },
@@ -340,15 +347,15 @@ export function FilterMenu({ fields, onSelect, active = [], label = "Add filter"
   }
   function chooseValue(row: Row, keyboard: boolean) {
     if (!field) return;
-    onSelect({ id: field.id, label: field.label, value: row.label }, field);
+    onSelect({ id: field.id, label: field.label, value: row.key }, field);
     closeMenu(keyboard ? "keyboard" : "pointer");
   }
 
   const current = (entry: FilterField) => active.find(filter => filter.id === entry.id)?.value;
   const fieldRows: Row[] = fields.map(entry => ({ key: entry.id, label: entry.label, icon: entry.icon, drill: true,
-    meta: <>{current(entry) ? <span className={styles.metaValue}>{current(entry)}</span> : null}<ChevronRight size={15} strokeWidth={1.8} aria-hidden="true" /></> }));
+    meta: <>{current(entry) ? <span className={styles.metaValue}>{valueText(fields, { id: entry.id, label: entry.label, value: current(entry) })}</span> : null}<ChevronRight size={15} strokeWidth={1.8} aria-hidden="true" /></> }));
   const valueRows: Row[] = field ? field.options.map(toOption).map(entry => {
-    const text = optionText(entry), checked = current(field) === text;
+    const text = optionText(entry), checked = current(field) === entry.value;
     return { key: entry.value, label: text, icon: entry.icon, checked, meta: entry.hint != null || checked ? <>{entry.hint != null ? <span className={styles.hint}>{entry.hint}</span> : null}<span className={styles.check} data-on={checked || undefined}><Check size={15} strokeWidth={2} aria-hidden="true" /></span></> : null };
   }) : [];
   // Steps travel in the direction of the move: forward slides in from the end edge, back from the start edge.
@@ -403,7 +410,8 @@ export function FilterToolbar({ filters, onRemove, onClearAll, children, label =
   const armed = useRef(0), pendingFocus = useRef<number | null>(null);
   const [seen, setSeen] = useState(filters);
   const [message, setMessage] = useState("");
-  if (seen !== filters) { setSeen(filters); const next = describeChange(seen, filters); if (next) setMessage(next); }
+  const fields = addFilter?.fields ?? [];
+  if (seen !== filters) { setSeen(filters); const next = describeChange(withValueText(fields, seen), withValueText(fields, filters)); if (next) setMessage(next); }
   const signature = filters.map(filter => `${filter.id}:${filter.value ?? ""}`).join("|");
   // Layout motion runs only for a moment after the filters change, so window resizes and font swaps settle at once.
   useLayoutEffect(() => { armed.current = performance.now() + 900; }, [signature]);
@@ -441,7 +449,7 @@ export function FilterToolbar({ filters, onRemove, onClearAll, children, label =
     <motion.div className={styles.frame} style={{ height: frameHeight }}>
       <div ref={list} className={styles.chips}>
         <AnimatePresence initial={false}>
-          {filters.map((filter, index) => <motion.span className={styles.slot} key={filter.id} {...slot(8)}><motion.span className={styles.chip} {...chip}><span className={styles.chipLabel}>{filter.label}{filter.value ? <span className={styles.value}><span className={styles.separator}> · </span>{filter.display ?? <MorphText text={filter.value} />}</span> : null}</span><button type="button" data-chip-remove={filter.id} aria-label={`Remove ${filter.label}${filter.value ? `: ${filter.value}` : ""}`} onClick={event => { if (document.activeElement === event.currentTarget) pendingFocus.current = index; onRemove(filter.id); }}><X size={14} strokeWidth={1.8} aria-hidden="true" /></button></motion.span></motion.span>)}
+          {withValueText(fields, filters).map((filter, index) => <motion.span className={styles.slot} key={filter.id} {...slot(8)}><motion.span className={styles.chip} {...chip}><span className={styles.chipLabel}>{filter.label}{filter.value ? <span className={styles.value}><span className={styles.separator}> · </span>{filter.display ?? <MorphText text={filter.value} />}</span> : null}</span><button type="button" data-chip-remove={filter.id} aria-label={`Remove ${filter.label}${filter.value ? `: ${filter.value}` : ""}`} onClick={event => { if (document.activeElement === event.currentTarget) pendingFocus.current = index; onRemove(filter.id); }}><X size={14} strokeWidth={1.8} aria-hidden="true" /></button></motion.span></motion.span>)}
         </AnimatePresence>
         {/* The empty note sits over the leading edge instead of in the flow, so it fades in where the chips were rather than riding their collapsing slots across the row. */}
         <AnimatePresence initial={false}>
@@ -453,7 +461,7 @@ export function FilterToolbar({ filters, onRemove, onClearAll, children, label =
       {addFilter ? <FilterMenu fields={addFilter.fields} onSelect={addFilter.onAdd} active={filters} label={addFilter.label} align={addFilter.align} /> : null}
       {children}
       <AnimatePresence initial={false}>
-        {filters.length > 0 ? <motion.span key="clear" className={styles.slot} {...slot(12)}><button className={styles.clear} type="button" onClick={() => { pendingFocus.current = -1; onClearAll?.(); }}><motion.span className={styles.clearText} {...text}>Clear all</motion.span></button></motion.span> : null}
+        {onClearAll && filters.length > 0 ? <motion.span key="clear" className={styles.slot} {...slot(12)}><button className={styles.clear} type="button" onClick={() => { pendingFocus.current = -1; onClearAll(); }}><motion.span className={styles.clearText} {...text}>Clear all</motion.span></button></motion.span> : null}
       </AnimatePresence>
     </div>
     <span className={styles.srOnly} role="status">{message}</span>

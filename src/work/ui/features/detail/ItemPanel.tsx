@@ -23,6 +23,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useItem, useWorkWrite } from "@app/work/ui/lib/hooks";
 import { typesText } from "@app/work/ui/lib/layers";
+import { decodedSegment } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -91,8 +92,12 @@ function isMissing(error: unknown): boolean {
 /** The project the address shows, when it shows one. */
 function useRouteProject(): string | undefined {
     const pathname = useRouterState({ select: (state) => state.location.pathname });
+    return projectOfPath(pathname);
+}
+
+export function projectOfPath(pathname: string): string | undefined {
     const match = /^\/p\/([^/]+)/.exec(pathname);
-    return match === null ? undefined : decodeURIComponent(match[1]);
+    return match === null ? undefined : decodedSegment(match[1]);
 }
 
 /** The element of the panel that scrolls: the record frame's body, or the first part of it that scrolls. */
@@ -283,7 +288,10 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
     // The body draws in a deferred render (null until then): React builds the long detail in slices between frames, so
     // an open paints the panel at once instead of holding the page in one long task (w_jx04jrby). The bar and the
     // label follow the item at once.
-    const body = useDeferredValue<ShowResult | null | undefined>(data, null);
+    const deferred = useDeferredValue<ShowResult | null | undefined>(data, null);
+    // On a step to another cached item the deferred value is still the last one for a moment. Its fields and buttons
+    // write to that item, so it never shows under the new title.
+    const body = deferred && data && deferred.item.id !== data.item.id ? null : deferred;
     const label = data === undefined ? `Item ${itemRef}` : `${typeFace(data.item.type).label} · ${data.item.title}`;
     usePageKeys(host === "drawer");
     useDialogFocus(host === "modal");
@@ -827,29 +835,7 @@ function ItemDetail({
         </>
     );
 
-    // The revision, the rank and the raw read are for a person who debugs the store, so they sit folded at the end.
-    const details = (
-        <details className="text-xs" data-section="details">
-            <summary className="cursor-default text-muted-foreground">Details</summary>
-            <dl className="mt-2 grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
-                <dt className="text-muted-foreground">
-                    <Term word="revision" />
-                </dt>
-                <dd className="work-ref">{item.rev}</dd>
-                {item.rank !== undefined && (
-                    <>
-                        <dt className="text-muted-foreground">
-                            <Term word="rank" />
-                        </dt>
-                        <dd className="work-ref">{item.rank}</dd>
-                    </>
-                )}
-            </dl>
-            <pre className="mt-2 max-h-96 overflow-auto rounded border border-[var(--work-hairline)] p-2 font-mono text-[0.6875rem]">
-                {SafeJSON.stringify(data, { strict: true }, 2)}
-            </pre>
-        </details>
-    );
+    const details = <StoreDetails data={data} />;
 
     const activity = (
         <Section title="Activity">
@@ -902,5 +888,37 @@ function ItemDetail({
                 </EditPlacesProvider>
             </BackendLinkScope>
         </RecordFlow>
+    );
+}
+
+/** The revision, the rank and the raw read are for a person who debugs the store, so they sit folded at the end. */
+function StoreDetails({ data }: { data: ShowResult }) {
+    // The raw read holds the whole log, so it is written out only while someone looks at it.
+    const [open, setOpen] = useState(false);
+    const item = data.item;
+
+    return (
+        <details className="text-xs" data-section="details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+            <summary className="cursor-default text-muted-foreground">Details</summary>
+            <dl className="mt-2 grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+                <dt className="text-muted-foreground">
+                    <Term word="revision" />
+                </dt>
+                <dd className="work-ref">{item.rev}</dd>
+                {item.rank !== undefined && (
+                    <>
+                        <dt className="text-muted-foreground">
+                            <Term word="rank" />
+                        </dt>
+                        <dd className="work-ref">{item.rank}</dd>
+                    </>
+                )}
+            </dl>
+            {open && (
+                <pre className="mt-2 max-h-96 overflow-auto rounded border border-[var(--work-hairline)] p-2 font-mono text-[0.6875rem]">
+                    {SafeJSON.stringify(data, { strict: true }, 2)}
+                </pre>
+            )}
+        </details>
     );
 }

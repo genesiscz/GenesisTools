@@ -41,6 +41,13 @@ export async function applySuggestedSeats(options: {
     return true;
 }
 
+/** A microphone-only selection never states another seat and never replaces existing ones. */
+export function refuseMixedRoomOnly(options: { room?: unknown; remote?: unknown; replace?: boolean; apply?: boolean }) {
+    if (options.room || options.remote || options.replace || options.apply) {
+        throw new Error("Use --room-only by itself. It never replaces existing seats.");
+    }
+}
+
 /** One explicit occupancy answer cannot also accept the inference for another person. */
 export function onlyMicrophoneUsers(
     view: MeetingsResult<"meeting.seats.suggest">,

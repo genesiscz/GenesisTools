@@ -54,6 +54,32 @@ describe("markdown page text passes", () => {
         expect(fenced).toContain("[!note] Shown as text");
     });
 
+    test("leaves a callout in any code block as text, and reads the fences the way markdown-it does", () => {
+        const text = createMarkdownText(markdownit);
+        const indentedFence = text.render("    ```\n\n> [!note] Visible\n> Body");
+        expect(indentedFence).toContain('class="markdown-alert markdown-alert-note"');
+
+        for (const note of [
+            "```md\n```not-a-close\n> [!note] literal\n```",
+            "Paragraph\n\n    > [!note] literal",
+            "- item\n\n  ```md\n  > [!note] literal\n  ```",
+            "> ```\n> [!note] literal\n> ```",
+        ]) {
+            const html = text.render(note);
+            expect(html).not.toContain("markdown-alert");
+            expect(html).not.toContain("@@GNCALLOUT");
+            expect(html).toContain("[!note] literal");
+        }
+    });
+
+    test("keeps a placeholder the note writes itself, beside a callout under a list item", () => {
+        const text = createMarkdownText(markdownit);
+        const html = text.render("`@@GNCALLOUT0@@`\n\n1. Item\n   > [!note] Title");
+        expect(html).toContain("<code>@@GNCALLOUT0@@</code>");
+        expect(html.match(/class="markdown-alert markdown-alert-note"/g)).toHaveLength(1);
+        expect(html).not.toContain("@@GNCALLOUTX");
+    });
+
     test("renders wikilinks, aliases, heading links and note embeds with the page rules", () => {
         const text = createMarkdownText(markdownit);
         const html = text.render("[[Other#Heading|Alias]] [[#Here]] ![[Other]]");

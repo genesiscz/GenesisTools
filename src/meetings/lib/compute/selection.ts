@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { untilAborted, withTimeout } from "@genesiscz/utils/async";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import type { compareExcerptSelection } from "../polish/excerpt-selector";
 import {
@@ -15,6 +16,8 @@ import {
 } from "./contract";
 import type { WorkerBinding } from "./local";
 
+const { log } = logger.scoped("meetings-selection");
+
 export interface Selector {
     id: string;
     choose(request: {
@@ -29,18 +32,23 @@ export interface SelectionOptions {
     profile: Profile;
     approved: () => boolean;
     open: (signal: AbortSignal) => Promise<Selector>;
+    /** The longest wait for the selector's teardown. After it the job fails and frees its slot. */
+    disposeMs?: number;
 }
 const keys = z.array(z.number().int().nonnegative()).max(12);
 
-/** A pending provider teardown must not consume the host's execution slot indefinitely. */
-async function release(selector: Selector, deadlineMs: number) {
-    const remaining = Math.max(1, Math.min(500, deadlineMs - Date.now()));
-    const expired = new Error("Excerpt release deadline");
+/**
+ * A pending provider teardown must not consume the host's execution slot indefinitely. It returns false when
+ * the job's deadline ends the wait, and throws when the teardown is stuck or failed on its own.
+ */
+async function release(selector: Selector, { deadlineMs, disposeMs }: { deadlineMs: number; disposeMs: number }) {
+    const untilDeadline = Math.max(1, deadlineMs - Date.now());
+    const expired = new Error("selector teardown stuck");
     try {
-        await withTimeout(Promise.resolve(selector.dispose()), remaining, expired);
+        await withTimeout(Promise.resolve(selector.dispose()), Math.min(disposeMs, untilDeadline), expired);
         return true;
     } catch (error) {
-        if (error !== expired) {
+        if (error !== expired || disposeMs < untilDeadline) {
             throw error;
         }
         return false;
@@ -49,21 +57,24 @@ async function release(selector: Selector, deadlineMs: number) {
 
 // A provider can ignore cancellation while it is still opening. Detach only that
 // wait, before passing it any candidates. Dispose a late handle exactly once.
-async function openSelector(open: SelectionOptions["open"], signal: AbortSignal, deadlineMs: number) {
+async function openSelector(open: SelectionOptions["open"], signal: AbortSignal, disposeMs: number) {
     const pending = open(signal);
     try {
         return await untilAborted(pending, signal);
     } catch (error) {
         if (signal.aborted) {
             // The caller has already cancelled. Observe late open and disposal failures too.
-            void pending.then((late) => release(late, deadlineMs)).catch(() => undefined);
+            void pending
+                // The detached handle has no job left to wait for, so only the teardown bound applies.
+                .then((late) => release(late, { deadlineMs: Number.POSITIVE_INFINITY, disposeMs }))
+                .catch((late) => log.warn({ error: late }, "late selector open or disposal failed after cancellation"));
         }
         throw error;
     }
 }
 
 /** The owner supplies a single bounded binding. There is no automatic provider fallback. */
-export function selectionWorker({ profile, approved, open }: SelectionOptions): WorkerBinding {
+export function selectionWorker({ profile, approved, open, disposeMs = 5000 }: SelectionOptions): WorkerBinding {
     return {
         profile,
         async execute({ body, submission }, { signal, deadlineMs }) {
@@ -72,7 +83,7 @@ export function selectionWorker({ profile, approved, open }: SelectionOptions): 
             }
             const { candidates } = choices.parse(parse(body));
             signal.throwIfAborted();
-            const selector = await openSelector(open, signal, deadlineMs);
+            const selector = await openSelector(open, signal, disposeMs);
             let selected: number[];
             let released = false;
             try {
@@ -91,7 +102,7 @@ export function selectionWorker({ profile, approved, open }: SelectionOptions): 
                 }
                 selected = response.data;
             } finally {
-                released = await release(selector, deadlineMs);
+                released = await release(selector, { deadlineMs, disposeMs });
             }
 
             signal.throwIfAborted();

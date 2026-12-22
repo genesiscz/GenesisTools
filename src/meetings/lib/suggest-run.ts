@@ -448,6 +448,7 @@ async function readSuggestInputs(
                       if (error instanceof StaleSuggestionError) {
                           throw error;
                       }
+                      logger.warn({ error, meeting: record.id }, "playback estimation failed");
                       warnings.push("Playback estimation failed. Raw levels cannot establish the speaker.");
                       return undefined;
                   }
@@ -917,7 +918,7 @@ export async function previewComparison({
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory && !resources.learning,
     });
-    const result = await previewWithInputs(options, engine, resources, true);
+    const result = await previewWithInputs({ options, engine, resources, trial: true });
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.
     return { ...result, recipe: engine.mode, revision: revision.digest };
@@ -932,19 +933,29 @@ export async function previewSuggestions(options: PreviewOptions) {
         record: options.record,
         config: await opened.config(),
     });
-    return previewWithInputs({ ...options, opened }, MeetingEngine.named(mode.mode), {});
+    return previewWithInputs({
+        options: { ...options, opened },
+        engine: MeetingEngine.named(mode.mode),
+        resources: {},
+    });
 }
 
 export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engine: MeetingEngine }) {
-    return previewWithInputs(options, options.engine, {});
+    return previewWithInputs({ options, engine: options.engine, resources: {} });
 }
 
-async function previewWithInputs(
-    options: PreviewOptions,
-    engine: MeetingEngine,
-    resources: ComparisonInputs,
-    trial = false
-) {
+async function previewWithInputs({
+    options,
+    engine,
+    resources,
+    trial = false,
+}: {
+    options: PreviewOptions;
+    engine: MeetingEngine;
+    resources: ComparisonInputs;
+    /** A recording trial fails when a selected input is unavailable, instead of only warning. */
+    trial?: boolean;
+}) {
     const localRecording = engine.needsRecording && !resources.sampling && !resources.turns;
     if (resources.measurements && !localRecording) {
         throw new Error("Independent clock marks must be supplied with the original recording");
@@ -995,11 +1006,11 @@ async function previewWithInputs(
                       evidence: {
                           encoder: resources.sampling.encoder,
                           requestFor: resources.sampling.requestFor.bind(resources.sampling),
-                          onWindows(line, selection, windows) {
-                              observedExcerpts ||= windows.some(
+                          onWindows(evidence) {
+                              observedExcerpts ||= evidence.embeddings.some(
                                   (w) => w.kind === "ok" && (route || w.window.turnGroup !== undefined)
                               );
-                              resources.sampling?.onWindows?.(line, selection, windows);
+                              resources.sampling?.onWindows?.(evidence);
                           },
                       },
                       route,

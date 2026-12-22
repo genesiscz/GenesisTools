@@ -5930,4 +5930,10 @@ test("links: a work item id opens that item in the hub's Work mode, and stays te
         "it is [w_8hrsi77f](https://links.example.test/hub?work=w_8hrsi77f).\n"
     );
     expect(await linkLine(reply(NO_LINKS), "w_8hrsi77f\n")).toBe("w_8hrsi77f\n");
+    // An id inside an email address is part of the address; one next to an address is still an item.
+    const addresses = "mail alice+w_8hrsi77f@example.com, w_8hrsi77f@example.com or w_8hrsi77f+x@example.com\n";
+    expect(await linkLine(reply(ALL_LINKS), addresses)).toBe(addresses);
+    expect(await linkLine(reply(ALL_LINKS), "alice@example.com owns w_8hrsi77f\n")).toBe(
+        "alice@example.com owns [w_8hrsi77f](https://links.example.test/hub?work=w_8hrsi77f)\n"
+    );
 });

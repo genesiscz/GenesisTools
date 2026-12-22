@@ -241,7 +241,7 @@ const captureSchema = z.object({
     /**
      * The watcher moves a meeting's pictures (`frames/` and the editor files made from them) to the trash this many
      * days after its newest capture file. The screen text (`ocr.jsonl`), the frame list (`frames.jsonl`) and the
-     * meeting record stay. The recorded sound follows `audioRetentionDays`.
+     * meeting record stay, and so does the picture of a frame whose OCR is missing, failed or blank. The recorded sound follows `audioRetentionDays`.
      */
     retentionDays: z.number().int().positive().default(365),
     /**
@@ -258,7 +258,7 @@ const captureSchema = z.object({
     frameCompression: z
         .object({
             enabled: z.boolean().default(true),
-            /** Each frame at most this many KB (1 KB = 1,000 bytes). */
+            /** The size target of a frame in KB (1 KB = 1,000 bytes); one larger even at the lowest quality stays larger. */
             maxKb: z.number().int().min(20).max(10_000).default(400),
             /** The highest cwebp quality tried (10 to 100). */
             quality: z.number().int().min(10).max(100).default(80),
@@ -603,7 +603,7 @@ const speakerLabelsSchema = z.object({
             enabled: z.boolean().default(true),
             /** The samples prediction may consult. Browsing and corrections carry their own scope. */
             sampleScope: z.enum(["all", "project"]).default("all"),
-            /** Prepare a private review of suggestions with stale voice support. Applying one still needs a person. */
+            /** Collect the voice support receipts that a private review of stale suggestions needs. Applying one still needs a person. */
             prepareCorrectionDrafts: z.boolean().default(false),
             /** Seat preview's limit on opposite-side matches as a fraction of the stronger side's count. */
             seatOppositeShare: z.number().min(0).max(0.5).default(0.1),

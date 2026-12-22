@@ -1,7 +1,8 @@
-import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { composeNote, type NoteWindow } from "./compose";
+import { basename, join } from "node:path";
+import { copyToFreeName } from "@genesiscz/utils/fs/copy-free-name";
+import { type ComposeInput, composeNote, type NoteWindow } from "./compose";
 import { resolveMediaFile } from "./media";
 import { parseNoteBody } from "./note-body";
 import type { NoteStore } from "./note-store";
@@ -27,6 +28,8 @@ export interface ExportNoteOptions extends ReadNoteOptions {
 export interface ExportNoteResult extends ReadNoteResult {
     outDir: string;
     exported: number;
+    /** Copies saved under a new name because the output folder already held a file with theirs. */
+    renamed: number;
 }
 
 interface LoadedNote {
@@ -78,13 +81,13 @@ function loadNote(store: NoteStore, ref: string): LoadedNote {
 function compose(
     store: NoteStore,
     loaded: LoadedNote,
-    options: { window?: NoteWindow; outDir?: string }
+    options: { window?: NoteWindow; placeCopy?: ComposeInput["placeCopy"] }
 ): ComposedNote {
     const mediaRoots = store.mediaRoots();
     return composeNote({
         body: loaded.body,
         attachments: loaded.attachments,
-        outDir: options.outDir,
+        placeCopy: options.placeCopy,
         window: options.window,
         resolveSource: (attachment) => resolveMediaFile(mediaRoots, attachment),
     });
@@ -98,24 +101,30 @@ export function readNote(store: NoteStore, options: ReadNoteOptions): ReadNoteRe
     return { note: loaded.note, composed, missing };
 }
 
-/** Reads one note like readNote, then copies the files of the printed part into the output folder. */
+/**
+ * Reads one note like readNote, and copies the files of the printed part into the output folder. It never replaces a
+ * file there: a taken name gets a number, and the marker names the path that was written.
+ */
 export function exportNote(store: NoteStore, options: ExportNoteOptions): ExportNoteResult {
     const loaded = loadNote(store, options.ref);
     const outDir = options.outDir ?? mkdtempSync(join(tmpdir(), "notes-"));
     mkdirSync(outDir, { recursive: true });
 
-    const composed = compose(store, loaded, { window: options.window, outDir });
-    let exported = 0;
-    let missing = 0;
+    let renamed = 0;
+    const composed = compose(store, loaded, {
+        window: options.window,
+        placeCopy: (sourcePath, fileName) => {
+            const written = copyToFreeName(sourcePath, join(outDir, fileName));
 
-    for (const item of composed.items) {
-        if (item.sourcePath && item.exportPath) {
-            copyFileSync(item.sourcePath, item.exportPath);
-            exported++;
-        } else {
-            missing++;
-        }
-    }
+            if (basename(written) !== fileName) {
+                renamed++;
+            }
 
-    return { note: loaded.note, outDir, composed, exported, missing };
+            return written;
+        },
+    });
+    const exported = composed.items.filter((item) => item.exportPath).length;
+    const missing = composed.items.length - exported;
+
+    return { note: loaded.note, outDir, composed, exported, missing, renamed };
 }

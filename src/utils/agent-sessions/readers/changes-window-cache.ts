@@ -86,6 +86,27 @@ export function grownGeneration(facts: LineFold<unknown>, stat: Stats): boolean 
     return facts.ino === stat.ino && stat.size >= facts.consumed && !sameGeneration(facts, stat);
 }
 
+/**
+ * Where a period's window starts in a turn ledger: the last turn known to be before `since`. A turn without a start
+ * time between it and the first timed turn of the period may belong to the period (the full computation computes it),
+ * so the window holds it. Zero when no turn is known to be before the period.
+ */
+export function periodStartIndex(ledger: ReadonlyArray<{ at: number | null }>, since: number): number {
+    const first = ledger.findIndex((entry) => entry.at !== null && entry.at >= since);
+    const before = ledger
+        .slice(0, first === -1 ? ledger.length : first)
+        .findLastIndex((entry) => entry.at !== null && entry.at < since);
+    return Math.max(0, before);
+}
+
+/**
+ * A file that grew may also have been rewritten before it grew. The bytes its facts hashed must still hash the same,
+ * or a read that hashes none of them would pass rewritten bytes off as the facts' own.
+ */
+export function factsStillHold(fd: number, facts: LineFold<unknown>): boolean {
+    return readPrefixMark(fd, facts.consumed).digest() === facts.mark;
+}
+
 export function sameGeneration(facts: LineFold<unknown>, stat: Stats): boolean {
     return (
         facts.ino === stat.ino &&
@@ -183,10 +204,8 @@ export function advanceLines<T>(options: {
             mark = again.stable && again.digest === mark.digest ? again : mark;
         }
         const after = fstatSync(fd);
-        if (
-            mark?.stable === false ||
-            (verified && !sameGeneration(verified, after) && !grownGeneration(verified, after))
-        ) {
+        const moved = verified !== undefined && !sameGeneration(verified, after);
+        if (mark?.stable === false || (moved && (!grownGeneration(verified, after) || !factsStillHold(fd, verified)))) {
             throw new Error("transcript changed during scan");
         }
         // A range of a verified generation keeps that generation, so its reader can tell it belongs to those facts.

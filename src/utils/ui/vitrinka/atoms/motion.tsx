@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/motion.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/motion.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // kit/atoms/motion — the React faces of the motion vocabulary (Reader v2
 // D12, vt-2070): the transitions.dev snippets a status, a count or a feed
 // needs, each on its app.css `.t-*` rules and the :root tokens they read.
@@ -125,9 +125,11 @@ export function useArrivals(keys: readonly string[], ready = true, scope = "", a
   if (base.current === null) base.current = { scope, seen: new Set(keys), arrived: new Set() };
   const { seen, arrived } = base.current;
   // the held edge on the live side: past it is new, before it is history
+  // (GenesisTools) A row that arrived live is held too, though it sits in `arrived` and never in `seen`.
+  const held = (k: string) => seen.has(k) || arrived.has(k);
   let edge = -1;
-  if (at === "tail") { for (let i = keys.length - 1; i >= 0; i--) if (seen.has(keys[i]!)) { edge = i; break; } }
-  else { edge = keys.length; for (let i = 0; i < keys.length; i++) if (seen.has(keys[i]!)) { edge = i; break; } }
+  if (at === "tail") { for (let i = keys.length - 1; i >= 0; i--) if (held(keys[i]!)) { edge = i; break; } }
+  else { edge = keys.length; for (let i = 0; i < keys.length; i++) if (held(keys[i]!)) { edge = i; break; } }
   const off = motionOff();
   const out = new Set<string>();
   keys.forEach((k, i) => {

@@ -76,7 +76,7 @@ export class DeclaredInputActivity extends RecurringCallActivity {
         }
     }
 
-    private accepts(row: Hearing, line: LineEvidence, advisory = false) {
+    private accepts(row: Hearing, line: LineEvidence, { advisory = false } = {}) {
         const mic = row.side === "mic";
         return (
             row.verified &&
@@ -116,7 +116,7 @@ export class DeclaredInputActivity extends RecurringCallActivity {
             !row ||
             !person ||
             !eligible ||
-            !this.accepts(row, line, !primary) ||
+            !this.accepts(row, line, { advisory: !primary }) ||
             !eligible.choices.some((name) => sameName(name, person)) ||
             (line.voice?.person && !sameName(line.voice.person, person)) ||
             (earlier?.speaker && !sameName(earlier.speaker, person)) ||

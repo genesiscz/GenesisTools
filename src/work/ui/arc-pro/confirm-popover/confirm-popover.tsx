@@ -276,6 +276,8 @@ export function ConfirmPopover({
   useEffect(() => () => { abortRef.current?.abort(); window.clearTimeout(resultTimer.current); }, []);
 
   const matched = !confirmText || normalize(typed) === normalize(confirmText);
+  // (GenesisTools) With no action to run, confirming would report a success that never happened.
+  const runnable = matched && Boolean(onConfirm);
 
   const onType = (value: string) => {
     setTyped(value);
@@ -291,6 +293,7 @@ export function ConfirmPopover({
   const run = async (event?: FormEvent) => {
     event?.preventDefault();
     if (phase === "working") return;
+    if (!onConfirm) return;
     if (!matched) {
       shake();
       inputRef.current?.focus();
@@ -495,10 +498,10 @@ export function ConfirmPopover({
                 ref={confirmRef}
                 type="submit"
                 className={styles.confirm}
-                data-locked={!matched || undefined}
+                data-locked={!runnable || undefined}
                 data-working={phase === "working" || undefined}
                 data-indeterminate={phase === "working" && progress === null || undefined}
-                aria-disabled={!matched || phase === "working" || undefined}
+                aria-disabled={!runnable || phase === "working" || undefined}
               >
                 <span className={styles.confirmLabel}>
                   <span>{barLabel}</span>

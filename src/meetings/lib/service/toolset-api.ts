@@ -122,7 +122,7 @@ export const open = defineMethod({
 export const finish = defineMethod({
     ...meetingFinish,
     name: "finish",
-    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref and mode, and review {packetId, sourceRevision, observations}. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> [--intent <id>] [--mode automatic|three-pass] [--review <file>] --json.`,
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref, mode "three-pass" set explicitly, and review {packetId, sourceRevision, observations} copied from that packet. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> [--intent <id>] [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -672,7 +672,7 @@ export const locate = defineMethod({
     result: z.unknown(),
     resultName: "{ store, setting? } | { stopped: { folders, roots } } | null",
     effect: "read",
-    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use). { stopped } means the scratch scan stopped at its folder bound before it found the id, so a store past it can still hold it: run it again with GENESIS_TOOLS_AGENT_SCRATCH_ROOT set to a smaller folder. null means no store holds it. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
+    doc: `Which meetings store holds this exact id: this one (no setting), the ordinary home or an agent scratch home (setting names the GENESIS_TOOLS_HOME to use). { stopped } means the scratch scan stopped at its folder bound before it found the id, so a store past it can still hold it: run it again with GENESIS_TOOLS_AGENT_SCRATCH_ROOT set to a smaller folder. null means that no store within the scan's reach holds it: a scratch store whose .genesis-tools folder is more than 8 levels below a scratch root is not read. A missing meeting never searches the other stores by itself. CLI: ${toolCommand("meetings", "locate")} <id>.`,
 });
 export const overview = defineMethod({
     name: "overview",
@@ -845,9 +845,9 @@ export const framesCompressMethod = defineMethod({
         .strict(),
     result: z.unknown(),
     resultName:
-        "{ busy?, dryRun, meetings: { meetingId, skip?, frames, encoded, cloned, finished, over, failed, bytesBefore, bytesAfter, rows }[], plans: { meetingId, frames, bytes, skip? }[] }",
+        "{ busy?, dryRun, meetings: { meetingId, skip?, frames, encoded, cloned, copied, finished, dropped, over, failed, bytesBefore, bytesAfter, rows }[], plans: { meetingId, frames, bytes, skip? }[] }",
     effect: "destructive",
-    doc: `Encode the JPEG frames of meetings as WebP of at most capture.frameCompression.maxKb, each at its own size in pixels, point the rows of frames.jsonl, ocr.jsonl and recording.json at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; skip says why one waits (no-frames, recording, ocr-running, ocr-pending, recent). meetings: ids or references (absent: every meeting); due: only meetings whose capture is capture.frameCompression.afterMinutes old; dryRun: plans only, nothing written. Needs cwebp (brew install webp). A JPEG that is gone does not come back. CLI twin: ${toolCommand("meetings", "frames", "compress")} [meetings...] [--due] [--all] [--dry-run].`,
+    doc: `Encode the JPEG frames of meetings as WebP, each at its own size in pixels, with capture.frameCompression.maxKb as the size target: a frame over it even at the lowest quality is still installed and counted in over. dropped counts the frames of a small change that took an earlier frame's picture instead of their own. The pass also points the rows of frames.jsonl, ocr.jsonl and recording.json at them and removes the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; skip says why one waits (no-frames, recording, ocr-running, ocr-pending, recent). meetings: ids or references (absent: every meeting); due: only meetings whose capture is capture.frameCompression.afterMinutes old; dryRun: plans only, nothing written. Needs cwebp (brew install webp). A JPEG that is gone does not come back. CLI twin: ${toolCommand("meetings", "frames", "compress")} [meetings...] [--due] [--all] [--dry-run].`,
 });
 export const screenTimelineMethod = defineMethod({
     name: "screenTimeline",
@@ -995,10 +995,13 @@ export const decideRoomDevice = defineMethod({
 const thresholdsRpc = meetingsMethod("meeting.thresholds.preview");
 export const applySeats = defineMethod({
     name: "applySeats",
-    params: seatsRpc.params.extend({ replace: z.boolean().optional() }),
+    params: seatsRpc.params.extend({
+        replace: z.boolean().optional(),
+        roomOnly: z.array(z.string().min(1)).min(1).optional(),
+    }),
     result: seatsRpc.result.extend({ saved: z.boolean() }),
     effect: "reversible",
-    doc: `Return the seat preview and saved flag. Accept names or timed room and remote entries. Save when seats are absent, or replace them with replace: true. CLI: ${toolCommand("meetings", "seats")} <meeting> --apply --json.`,
+    doc: `Return the seat preview and saved flag. Accept names or timed room and remote entries. Save when seats are absent, or replace them with replace: true. roomOnly records just those microphone users from the preview, only when no seats exist. CLI: ${toolCommand("meetings", "seats")} <meeting> --apply --json, or --room-only <names...>.`,
 });
 export const voiceJobs = defineMethod({
     ...voicesJobs,
@@ -1096,15 +1099,40 @@ export const play = defineMethod({
             player: z.enum(MEETING_PLAYERS).optional(),
             /** false: plan only; nothing is cut, written or started. */
             start: z.boolean().optional(),
+            /** With track and toSec: cut exactly that range and return its file; nothing plays. */
+            clip: z.boolean().optional(),
+            /** As clip, and keep the file in the meeting's clips folder and Context. */
+            save: z.boolean().optional(),
+            title: z.string().optional(),
+            quote: z.string().optional(),
         })
         .refine((params) => params.toSec === undefined || (params.track !== undefined && params.toSec > params.atSec), {
             message: "toSec needs track and must be after atSec; a range without a track is a Moment (play --to).",
-        }),
+        })
+        .refine(
+            (params) =>
+                !(params.clip || params.save) ||
+                (params.toSec !== undefined && params.beforeSec === undefined && params.player === undefined),
+            { message: "A track clip needs an exact atSec to toSec range with track. Omit beforeSec and player." }
+        ),
     result: z.unknown(),
     resultName:
         "{ track, path, channel?, fileFromSec, fileToSec, clock, fromSec, audioPath?, plannedCut?, startSec, cut, cutParts?, parts, list?, player, argv, pid? }",
     effect: "reversible",
-    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start].`,
+    doc: `Play the meeting's sound from atSec (transcript seconds) in VLC or ffplay, on through the track's later pieces, or with toSec and track that range as one cut. Returns what plays (parts with their file seconds), the player's command line and, once started, its pid; start: false plans only. A future WAV appears under plannedCut with audioPath and cutParts, and cut is false. CLI twin: ${toolCommand("meetings", "play")} <meeting> <time> [--to <time> --track <kind>] --json [--no-start]. clip: true cuts the exact range without playing and save: true keeps it (--clip, --save); start: false plans the cut and writes nothing.`,
+});
+
+export const diff = defineMethod({
+    name: "diff",
+    params: z.object({
+        left: z.string().min(1),
+        right: z.string().min(1),
+        /** A third copy of the same source, or a .json file of ordered { i, level } rows. */
+        reference: z.string().min(1).optional(),
+    }),
+    result: z.unknown(),
+    effect: "read",
+    doc: `Compare the suggested transcripts of two copies on the same saved source, line by line. Returns both readings, the counts and the reference checks. CLI twin: ${toolCommand("meetings", "diff")} <left> <right> [--reference <meeting-or-levels.json>] --json.`,
 });
 
 export const join = defineMethod({
@@ -1291,6 +1319,7 @@ export const meetingsToolsetApi = defineApi({
         voiceReadiness,
         voices,
         lineEligibility,
+        diff,
         play,
         join,
         joinRepair,

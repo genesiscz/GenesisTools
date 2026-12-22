@@ -156,11 +156,11 @@ let warmed = false;
 const items = (await ownCorpus.items("test")).filter((item) => !args.meeting || args.meeting.includes(item.id));
 for (const item of items) {
     const sha256 = await sha256FileAsync(item.audio);
-    const { pcm, sampleCount } = await decodeTrack(
-        { sha256, sourceMeetingId: item.id, path: item.audio, offsetMs: 0 },
-        "mic",
-        0
-    );
+    const { pcm, sampleCount } = await decodeTrack({
+        piece: { sha256, sourceMeetingId: item.id, path: item.audio, offsetMs: 0 },
+        seat: "mic",
+        channel: 0,
+    });
     const lines = ownLinesByTruth(item.id)[truthPart].filter((line) => line.toSec - line.fromSec >= minSec);
     const pieces = args.pieces ? piecesOf(item.id, args.pieces, lines) : undefined;
     const clips = lines.flatMap((line) =>

@@ -100,10 +100,10 @@ export function renderSwiftSchema(
     if (variants) {
         const nonNull = variants.filter((s) => s.type !== "null");
         if (nonNull.length === 1 && variants.length !== nonNull.length) {
-            return optional(renderSwiftSchema(nonNull[0], name, declarations, owner));
+            return optional(renderSwiftSchema(nonNull[0], name, declarations, owner, explicitNull));
         }
         const types = variants.map((variant, i) =>
-            renderSwiftSchema(variant, `${name}Option${i}`, declarations, owner)
+            renderSwiftSchema(variant, `${name}Option${i}`, declarations, owner, explicitNull)
         );
         declarations.push(
             `public enum ${name}: Codable, Sendable {\n${types.map((type, i) => `    case option${i}(${type})`).join("\n")}\n    public init(from decoder: Decoder) throws {\n${types.map((type, i) => `        if let value = try? ${type}(from: decoder) { self = .option${i}(value); return }`).join("\n")}\n        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No ${name} variant matched"))\n    }\n    public func encode(to encoder: Encoder) throws {\n        switch self {\n${types.map((_, i) => `        case let .option${i}(value): try value.encode(to: encoder)`).join("\n")}\n        }\n    }\n}`
@@ -115,7 +115,8 @@ export function renderSwiftSchema(
             { anyOf: schema.type.map((type) => ({ ...schema, type })) },
             name,
             declarations,
-            owner
+            owner,
+            explicitNull
         );
     }
     if (typeof schema.const === "boolean") {
@@ -142,14 +143,14 @@ export function renderSwiftSchema(
     switch (schema.type) {
         case "object": {
             if (!schema.properties && typeof schema.additionalProperties === "object") {
-                return `[String: ${renderSwiftSchema(schema.additionalProperties, `${name}Value`, declarations, owner)}]`;
+                return `[String: ${renderSwiftSchema(schema.additionalProperties, `${name}Value`, declarations, owner, explicitNull)}]`;
             }
             if (!schema.properties && schema.additionalProperties === true) {
                 return "[String: GenesisToolsJSON]";
             }
             const fields: SwiftField[] = Object.entries(schema.properties ?? {}).map(([key, value]) => {
                 const required = (schema.required ?? []).includes(key);
-                const type = renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner);
+                const type = renderSwiftSchema(value, `${name}${title(key)}`, declarations, owner, explicitNull);
                 // A param that a caller may leave out or set to null keeps the two apart: nil leaves the key out.
                 const clears = explicitNull && !required && takesNull(value);
                 return {
@@ -178,7 +179,7 @@ export function renderSwiftSchema(
             return name;
         }
         case "array":
-            return `[${renderSwiftSchema(schema.items ?? {}, `${name}Item`, declarations, owner)}]`;
+            return `[${renderSwiftSchema(schema.items ?? {}, `${name}Item`, declarations, owner, explicitNull)}]`;
         case "string":
             return "String";
         case "integer":

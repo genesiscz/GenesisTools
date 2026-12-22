@@ -348,7 +348,7 @@ async function micOnRecordClock(prepared: Prepared): Promise<Float32Array> {
             continue;
         }
 
-        const { pcm } = await decodeTrack(piece, "mic", piece.channel);
+        const { pcm } = await decodeTrack({ piece, seat: "mic", channel: piece.channel });
         decoded.push({ at: Math.round((piece.offsetMs / 1000) * RATE), samples: pcm.copySamples() });
     }
 

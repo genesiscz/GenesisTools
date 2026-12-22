@@ -835,6 +835,10 @@ test("every generated fixture parses in TypeScript and generated files are curre
         "fixture.mixed"
     );
     expect(unionDeclarations.join("\n")).toContain("case option2(GenesisToolsNull)");
+    const nested: string[] = [];
+    const patch = { type: "object", properties: { due: { type: ["string", "null"] } } };
+    renderSwiftSchema({ type: "object", properties: { set: patch } }, "Params", nested, "fixture.nested", true);
+    expect(nested.join("\n")).toContain("public var `due`: GenesisToolsNullable<String>?");
     expect(() => renderSwiftSchema({ type: "array", prefixItems: [] }, "Tuple", [], "fixture.tuple")).toThrow(
         "fixture.tuple"
     );

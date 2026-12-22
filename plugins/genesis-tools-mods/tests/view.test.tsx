@@ -546,3 +546,41 @@ test("mods.view.sendRow engine keeps Claude Code's SendMessage row", async ($, o
     expect(await ui.find({ text: "engine SendMessage" })).toBeDefined();
     await ui.unmount();
 });
+test("an opened Context entry with a word wider than the pane says so and offers the copy", async ($, on) => {
+    engine(on, {});
+    storeRows(on);
+    await $.session.append({
+        ...REMINDER,
+        uuid: "row-word",
+        message: { ...REMINDER.message, content: [{ type: "text", text: "x".repeat(400) }] },
+        origin: { kind: "model", model: "m" },
+    });
+    const ui = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "Pane",
+        requestId: CONTEXT_PANE,
+        props: { ...PANE_PROPS, title: "Context" },
+    });
+
+    await ui.press({ key: "ctx:row-word" });
+    let cut = await ui.find({ text: "cut · long words are shortened" });
+
+    for (let tries = 0; tries < 50 && !cut; tries += 1) {
+        await ui.redraw();
+        cut = await ui.find({ text: "cut · long words are shortened" });
+    }
+
+    expect(cut).toBeDefined();
+    expect(await ui.find({ key: "ctx:row-word:copy" })).toBeDefined();
+    await ui.unmount();
+});
+
+test("a thinking block stored before any settings read obeys the saved `hidden`", async ($, on) => {
+    engine(on, { view: { thinking: "hidden" } });
+    const placed = storeRows(on);
+    // The first call of the session: the mod holds no settings yet, as right after a reload.
+    await $.session.append({ ...THOUGHT, origin: { kind: "model", model: "m" } });
+
+    expect(placed).toEqual([]);
+});

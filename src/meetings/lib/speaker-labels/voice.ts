@@ -145,7 +145,11 @@ export interface SamplingEvidence {
         | Promise<{ clock: PieceClockMap; input: VoiceSamplingInput } | undefined>
         | { clock: PieceClockMap; input: VoiceSamplingInput }
         | undefined;
-    onWindows?(line: SeatLine, selection: VoiceWindowSelection, embeddings: readonly WindowEmbedding[]): void;
+    onWindows?(evidence: {
+        line: SeatLine;
+        selection: VoiceWindowSelection;
+        embeddings: readonly WindowEmbedding[];
+    }): void;
 }
 
 interface SeatVoiceSampling extends SamplingEvidence {
@@ -206,9 +210,10 @@ async function embedSampledSeatLines(options: {
             throw new Error("Sampled PCM does not address the requested verified line");
         }
 
+        const { size, mtimeMs } = await stat(slice.path);
         let source = sourceFiles.get(slice.path);
-        if (!source) {
-            const { size, mtimeMs } = await stat(slice.path);
+        // The cached hash only stands for the file it was read from.
+        if (!source || source.size !== size || source.mtimeMs !== mtimeMs) {
             source = { size, mtimeMs, revision: await sha256FileAsync(slice.path, { signal }) };
             sourceFiles.set(slice.path, source);
         }
@@ -251,7 +256,7 @@ async function embedSampledSeatLines(options: {
             channels,
             canUseAsSeed: !sampling.matchOnly && embeddings[firstReady]?.window.canTeach === true,
         });
-        sampling.onWindows?.(line, selection, embeddings);
+        sampling.onWindows?.({ line, selection, embeddings });
         options.onProgress?.(result.length, options.lines.length);
     }
 
@@ -484,8 +489,10 @@ export async function embeddedLineSource(options: {
         return undefined;
     }
     const file = ready.source.audioPath;
-    const sourceSha = hashes.get(file) ?? (await sha256FileAsync(file));
-    hashes.set(file, sourceSha);
+    // A replaced recording is another file, also under the same path.
+    const key = `${file}\0${ready.source.size}\0${ready.source.mtimeMs}`;
+    const sourceSha = hashes.get(key) ?? (await sha256FileAsync(file));
+    hashes.set(key, sourceSha);
     return sourceForVoicePrint(
         {
             meeting: root,
@@ -677,9 +684,15 @@ export function voiceLabeler(options: {
             };
             const certain = new Map([...(context.certain ?? [])].map(([index, name]) => [index, canonical(name)]));
             const hashes = new Map<string, string>();
+            // A line that may not teach keeps its name: exclusion must not offer it to another person.
+            const named = new Set<number>();
             for (const line of lines) {
                 const name = certain.get(line.index);
                 if (line.canUseAsSeed === false) {
+                    if (name) {
+                        named.add(line.index);
+                    }
+
                     certain.delete(line.index);
                     continue;
                 }
@@ -740,7 +753,7 @@ export function voiceLabeler(options: {
             // An answer names its line also where the audio is no training material, so the seed checks above do not
             // apply to it.
             const answered = new Map([...(context.answered ?? [])].map(([index, name]) => [index, canonical(name)]));
-            const named = nameByVoice({ ...inputs, certain, answered });
+            const labelled = nameByVoice({ ...inputs, certain, answered, named });
             if (options.groups) {
                 logger.debug(
                     {
@@ -755,24 +768,25 @@ export function voiceLabeler(options: {
                         lines: lines.length,
                         groupedLines: lines.filter((line) => line.group !== undefined).length,
                         mainVoiceLines: lines.filter((line) => line.mainVoice !== undefined).length,
-                        mainVoiceNames: named.filter((label) => label.mainVoice !== undefined && label.person).length,
-                        labels: named.length,
-                        groupLabels: named.filter((label) => label.voiceGroup !== undefined).length,
-                        groupNames: named.filter((label) => label.voiceGroup !== undefined && label.person).length,
+                        mainVoiceNames: labelled.filter((label) => label.mainVoice !== undefined && label.person)
+                            .length,
+                        labels: labelled.length,
+                        groupLabels: labelled.filter((label) => label.voiceGroup !== undefined).length,
+                        groupNames: labelled.filter((label) => label.voiceGroup !== undefined && label.person).length,
                         certainLines: certain.size,
                         answeredLines: answered.size,
                         answeredGrouped: lines.filter((line) => line.group !== undefined && answered.has(line.index))
                             .length,
-                        answeredNames: named.filter((label) => label.groupBasis === "answered").length,
+                        answeredNames: labelled.filter((label) => label.groupBasis === "answered").length,
                         turnLines: turnLines.length,
-                        turnLabels: named.filter((label) => label.turns).length,
-                        turnShare: named.filter((label) => label.turns?.placement === "share").length,
+                        turnLabels: labelled.filter((label) => label.turns).length,
+                        turnShare: labelled.filter((label) => label.turns?.placement === "share").length,
                     },
                     "voice group naming"
                 );
             }
 
-            return named.map((label) => {
+            return labelled.map((label) => {
                 const support = supports.get(label.index);
                 const result = vetoes.get(label.index) ?? (support ? { ...label, voiceSupport: support } : label);
                 const line = scored?.get(result.index);

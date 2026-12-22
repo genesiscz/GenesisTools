@@ -81,6 +81,9 @@ function idsSpottedIn(db: Database, ref: string): string[] | null {
     ).map((row) => row.from_id);
 }
 
+/** The most rows one query reads (`selectItems`); a handoff list is read whole before it is paged by slot. */
+const SLOT_PAGE_CAP = 5000;
+
 export type ListResult = { ok: true; rows: ItemRow[] } | { ok: false; missing: string };
 
 /** The store filter of a list query, with the slots of the handoff it reads under; empty when no item can match. */
@@ -136,13 +139,21 @@ export function listItems(db: Database, query: ListQuery): ListResult {
         return { ok: true, rows: [] };
     }
 
-    const rows = selectItems(db, scope.filter).map((item) => toRow(item, scope.slots.get(item.id)));
+    const { filter, slots } = scope;
 
-    if (scope.slots.size > 0 && scope.filter.order !== "updated") {
-        rows.sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
+    if (slots.size === 0 || filter.order === "updated") {
+        return { ok: true, rows: selectItems(db, filter).map((item) => toRow(item, slots.get(item.id))) };
     }
 
-    return { ok: true, rows };
+    // The slot order is the order of this list, so the cursor and the limit apply to it, not to the rank order.
+    const all = selectItems(db, { ...filter, after: undefined, limit: SLOT_PAGE_CAP })
+        .map((item) => toRow(item, slots.get(item.id)))
+        .sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
+    const at = query.after === undefined ? -1 : all.findIndex((row) => row.ref === query.after);
+    const from = query.after !== undefined && at === -1 ? all.length : at + 1;
+    const limit = query.limit !== undefined && Number.isFinite(query.limit) ? query.limit : 500;
+
+    return { ok: true, rows: all.slice(from, from + Math.max(0, Math.trunc(limit))) };
 }
 
 /** How many items `listItems` gives for the query, with no page, cursor or order (w_5spr2xrb). */
@@ -470,11 +481,12 @@ export async function triage(db: Database, project: string | undefined, alive: L
 
         return probe;
     };
-    const candidates = selectItems(db, {
-        ...(project !== undefined ? { project } : {}),
-        states: ["spotted", "reopened", "active", "fixed"],
-        limit: 2000,
-    });
+    const scope = project !== undefined ? { project } : {};
+    // What waits for the owner is read by itself, so no backlog of the other states pushes it past a limit.
+    const candidates = [
+        ...selectItems(db, { ...scope, states: ["spotted", "reopened", "active"], limit: 2000 }),
+        ...selectItems(db, { ...scope, states: ["fixed"], limit: 5000 }),
+    ];
 
     for (const item of candidates) {
         if (item.type === "handoff") {

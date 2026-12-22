@@ -141,6 +141,14 @@ function readPresets(input: { raw: unknown; policy: PowerPolicy; problems: Polic
             continue;
         }
 
+        if (RESERVED_PRESET_NAMES.includes(name)) {
+            input.problems.push({
+                path,
+                message: `"${name}" is reserved: the rule editors offer it beside the presets`,
+            });
+            continue;
+        }
+
         const nameCheck = presetNameSchema.safeParse(name);
         if (!nameCheck.success) {
             input.problems.push({ path, message: zodMessage(nameCheck.error) });

@@ -3,6 +3,7 @@
  * and the behaviour cannot disagree. A sequence such as "g t" is two presses within 800 ms.
  */
 import { ensureEscapeListener, escapeReachesPage, typesText } from "@app/work/ui/lib/layers";
+import { workSettingsStore } from "@app/work/ui/lib/settings";
 import { useEffect, useRef } from "react";
 
 export interface WorkKeySpec {
@@ -77,6 +78,26 @@ function pressOf(event: KeyboardEvent): string | undefined {
     return parts.join("+");
 }
 
+/** True for a press that types a character: one letter or sign, with or without Shift. */
+export function isCharacterPress(press: string): boolean {
+    return press.replace(/^shift\+/, "").length === 1;
+}
+
+/** False while the person turned single-letter shortcuts off in Settings. */
+export function letterKeysOn(): boolean {
+    return workSettingsStore().get().doc.global.letterKeys;
+}
+
+/**
+ * The shortcut a press completes, after the first key of a sequence when one is waiting. A press that completes no
+ * sequence is read on its own; `opens` says it is the first key of one.
+ */
+export function matchKeys(started: string | undefined, press: string) {
+    const find = (keys: string) => WORK_KEYS.find((entry) => entry.keys === keys);
+    const spec = (started === undefined ? undefined : find(`${started} ${press}`)) ?? find(press);
+    return { spec, opens: spec === undefined && WORK_KEYS.some((entry) => entry.keys.startsWith(`${press} `)) };
+}
+
 /** Calls the handler of each shortcut the person presses. A shortcut with no handler is left to the browser. */
 export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: boolean } = {}): void {
     const latest = useRef(handlers);
@@ -98,6 +119,10 @@ export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: bool
                 return;
             }
 
+            if (isCharacterPress(press) && !letterKeysOn()) {
+                return;
+            }
+
             // The page's Escape runs only when no popover, dialog or field took the press first.
             if (press === "escape" && !escapeReachesPage(event)) {
                 return;
@@ -106,11 +131,10 @@ export function useWorkKeys(handlers: WorkKeyHandlers, options: { enabled?: bool
             const started =
                 prefix !== undefined && event.timeStamp - prefix.at <= SEQUENCE_MS ? prefix.press : undefined;
             prefix = undefined;
-            const typed = started === undefined ? press : `${started} ${press}`;
-            const spec = WORK_KEYS.find((entry) => entry.keys === typed);
+            const { spec, opens } = matchKeys(started, press);
 
             if (spec === undefined) {
-                if (started === undefined && WORK_KEYS.some((entry) => entry.keys.startsWith(`${press} `))) {
+                if (opens) {
                     prefix = { press, at: event.timeStamp };
                 }
 

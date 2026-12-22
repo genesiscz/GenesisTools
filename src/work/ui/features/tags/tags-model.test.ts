@@ -40,9 +40,19 @@ describe("tag page model", () => {
             ],
             "perf"
         );
-        expect(restoreCalls(before)).toEqual([
+        const unchanged = new Map(before.map((item) => [item.ref, item.tags]));
+        expect(restoreCalls(before, unchanged, ["perf"])).toEqual([
             ["infra", [{ method: "edit", params: { ref: "w_a", tags: ["Perf", "ui"] } }]],
             ["atlas-web", [{ method: "edit", params: { ref: "w_c", tags: ["perf"] } }]],
+        ]);
+    });
+
+    test("an undo of a rename keeps the tags added and removed since", () => {
+        const before = [{ ref: "w_a", project: "infra", tags: ["Perf", "ui", "old"] }];
+        const now = new Map([["w_a", ["speed", "ui", "urgent"]]]);
+
+        expect(restoreCalls(before, now, ["perf", "speed"])).toEqual([
+            ["infra", [{ method: "edit", params: { ref: "w_a", tags: ["Perf", "ui", "urgent"] } }]],
         ]);
     });
 });

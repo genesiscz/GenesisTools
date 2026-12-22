@@ -285,3 +285,18 @@ export function useBulkReady(): boolean {
         () => false
     );
 }
+
+/**
+ * What a batch that stopped part way did, by ref: the writes that went through, the one the store refused and the
+ * ones it never got. The writes run project by project, and `done` counts from the start of that order.
+ */
+export function partialWords(calls: readonly BulkCall[], done: number): string {
+    const refs = callsByProject(calls).flatMap(([, group]) => group.map((call) => String(call.params.ref)));
+    const parts: [string, string[]][] = [
+        ["Done", refs.slice(0, done)],
+        ["Refused", refs.slice(done, done + 1)],
+        ["Not tried", refs.slice(done + 1)],
+    ];
+
+    return parts.flatMap(([word, list]) => (list.length === 0 ? [] : [`${word}: ${list.join(", ")}.`])).join(" ");
+}

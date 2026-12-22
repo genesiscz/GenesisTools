@@ -1,9 +1,11 @@
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
+import { CallTimeline } from "../../call-timeline";
 import { frameIndexPath, ocrPath } from "../../frame-index";
 import { type ContextProject, contextProject } from "../../project-suggestions";
 import { readScreenRecord, type ScreenRecordRead } from "../../screen-boxes";
@@ -240,17 +242,20 @@ export async function loadMeetingContext(
             return without("unverified-clock");
         }
 
+        // Frames are placed on the transcript's clock, which can differ from the stored recording clock.
+        const zeroMs = input.transcriptZeroMs ?? (await CallTimeline.forRecord(record, store)).zeroMs;
         const screen = readScreenRecord({
             store,
             record,
-            zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
+            zeroMs,
             savedOnly: true,
         });
         if (!restrictToParts(screen, record, meeting)) {
             return without("unverified-clock");
         }
         return extractMeetingContext({ ...input, screen });
-    } catch (_error) {
+    } catch (error) {
+        logger.warn({ error, meeting: record.id }, "screen record unreadable; context comes from metadata only");
         return without("unreadable");
     }
 }

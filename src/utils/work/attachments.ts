@@ -5,7 +5,7 @@
  * typed path is a plain pointer with no copy (ADR 0059).
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
@@ -24,6 +24,8 @@ export function attachmentsDir(): string {
 export function safeFileName(name: string): string {
     const base = basename(name.replaceAll("\\", "/"))
         .replace(/[^A-Za-z0-9._-]+/g, "-")
+        // A stored name with ".." is refused by every reader, so none is written.
+        .replace(/\.{2,}/g, ".")
         .replace(/^[-.]+/, "")
         .slice(-120);
     return base.length > 0 ? base : "attachment";
@@ -49,11 +51,20 @@ export function storeAttachment(input: { item: string; name: string; bytes: Uint
     const file = `${hash}-${safeFileName(input.name)}`;
     const dir = join(attachmentsDir(), input.item);
     const path = join(dir, file);
-    const created = !existsSync(path);
+    const folder = lstatSync(dir, { throwIfNoEntry: false });
+    const there = lstatSync(path, { throwIfNoEntry: false });
+
+    // A link in the store's folder would carry the write outside it.
+    if ((folder && !folder.isDirectory()) || (there && !there.isFile())) {
+        throw new Error(`${path} is not a file of the attachment store; remove the link there.`);
+    }
+
+    const created = !there;
 
     if (created) {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(path, input.bytes);
+        // "wx" fails on anything that appeared since, a link included.
+        writeFileSync(path, input.bytes, { flag: "wx" });
     }
 
     return { path, file, bytes: input.bytes.byteLength, created };
@@ -61,9 +72,17 @@ export function storeAttachment(input: { item: string; name: string; bytes: Uint
 
 /** Takes back a copy whose pointer the store refused, so no file stays that no item points at. */
 export function forgetAttachment(stored: StoredAttachment): void {
-    if (stored.created && existsSync(stored.path)) {
+    if (stored.created && isOwnFile(stored.path)) {
         unlinkSync(stored.path);
     }
+}
+
+/** True when the item's folder is a real folder and the file a real file: a link leads outside the store. */
+function isOwnFile(path: string): boolean {
+    return (
+        lstatSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() === true &&
+        lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
+    );
 }
 
 /** True for a copy in the store's folder (`attachments/<item id>/<file>`); a typed path elsewhere is never one. */
@@ -85,7 +104,7 @@ export function isStoredAttachment(path: string): boolean {
  * journal keeps the old path as text. A path outside the store's folder is never touched. True when a file went.
  */
 export function dropAttachment(path: string): boolean {
-    if (!isStoredAttachment(path) || !existsSync(path)) {
+    if (!isStoredAttachment(path) || !isOwnFile(path)) {
         return false;
     }
 
@@ -106,5 +125,5 @@ export function attachmentPath(item: string, file: string): string | null {
     }
 
     const path = join(attachmentsDir(), item, file);
-    return existsSync(path) ? path : null;
+    return isOwnFile(path) ? path : null;
 }

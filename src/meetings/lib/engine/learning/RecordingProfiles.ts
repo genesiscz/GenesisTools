@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
@@ -231,15 +232,25 @@ function proofRefusal(options: {
             const own = safeId(id) ? store.read(id) : undefined;
             const found =
                 own ?? (safeId(id) ? joinedAway(store, id, () => (listed ??= store.list()))?.record : undefined);
-            row =
-                found && (!own || found.id === id)
-                    ? {
-                          record: found,
-                          root: voiceRootMeeting(store, found),
-                          joined: !own,
-                          items: new Map(found.items.map((item) => [item.id, item])),
-                      }
-                    : { items: new Map() };
+            row = { items: new Map() };
+
+            if (found && (!own || found.id === id)) {
+                try {
+                    row = {
+                        record: found,
+                        root: voiceRootMeeting(store, found),
+                        joined: !own,
+                        items: new Map(found.items.map((item) => [item.id, item])),
+                    };
+                } catch (error) {
+                    // An old record with a broken copy history cannot prove it is another recording.
+                    logger.warn(
+                        { error, meeting: found.id },
+                        "prior voice profile excluded: lineage cannot be resolved"
+                    );
+                }
+            }
+
             priors.set(id, row);
         }
 

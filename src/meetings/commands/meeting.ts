@@ -297,9 +297,6 @@ async function set(
     const labels = opts.label ?? [];
     const unlabel = opts.unlabel ?? [];
 
-    if (opts.seats || opts.unsetSeats || opts.unsetSpeakerLabels || opts.unsetAssignments) {
-        warnOriginal(record, callerActor());
-    }
     const unset: UnsetSpeakerFields = [];
     if (opts.unsetSeats) {
         unset.push("seats");
@@ -311,8 +308,19 @@ async function set(
         unset.push("assignments");
     }
     if (!unset.length && !opts.seats && !opts.project && !opts.title && labels.length === 0 && unlabel.length === 0) {
-        fail("Nothing to set: give --project <name>, --title <text>, --label <text> or --unlabel <text>.");
+        fail(
+            "Nothing to set: give --project <name>, --title <text>, --label <text>, --unlabel <text>, --seats <text>, --unset-seats, --unset-speaker-labels or --unset-assignments."
+        );
         return;
+    }
+
+    if (opts.seats !== undefined && opts.unsetSeats) {
+        fail("Cannot both set and unset seats.");
+        return;
+    }
+
+    if (opts.seats || unset.length) {
+        warnOriginal(record, callerActor());
     }
 
     try {
@@ -564,7 +572,7 @@ async function duplicate(
         if (result.omittedFromId) {
             ui.info(`ID length limit omitted "${result.omittedFromId}". The full title is saved.`);
         }
-        if (result.kept) {
+        if (result.kept?.length) {
             ui.info(`Fresh copy without speaker decisions or seats. Kept ${result.kept.join(", ")}.`);
         }
     } catch (err) {

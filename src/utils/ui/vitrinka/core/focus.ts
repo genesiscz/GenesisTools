@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/core/focus.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/core/focus.ts at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // The ONE focus face of a bare kit control (polish loop 2, P45/P79): a quiet
 // verb, a FactButton, a SeeAll, a fold or a name button carries no box of
 // its own, so the keyboard's mark is the accent outline 2px off its words

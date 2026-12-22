@@ -1,9 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
+import { profiler } from "@genesiscz/utils/profile";
 import { z } from "zod";
 import { controlChatTarget, requireControlModels } from "../model-policy";
 import { axCommandLine, ensureBinaryAsync } from "../runner";
 import type { VisionModel } from "./live-contract";
+
+const prof = profiler.scope("control-live");
 
 const system = `Control one Mac window. Study the current picture and the user's goal. Return ONLY the single next command, no explanation or formatting.
 Use the listed action code when available. If no code fits a visible target and pointing is enabled, return POINT x y using integers 0 to 999 measured from top left, relative to the whole image.
@@ -136,9 +139,11 @@ class ChatVision implements VisionAdapter {
             // Provider errors can contain the serialized window contents.
             throw new Error("Configured vision request failed. Check image support and model access.");
         });
+        const inferenceMs = performance.now() - start;
+        prof.record("inference", inferenceMs);
         return {
             command: codes[0] === "ANSWER" ? `ANSWER ${reply.content}` : reply.content,
-            inferenceMs: performance.now() - start,
+            inferenceMs,
         };
     }
 

@@ -87,7 +87,7 @@ export async function compareAcoustics(models?: TurnModels) {
     });
     const request = { pcm, models, timeoutMs: 30000 };
     const detection = await probeTurnBackends(request);
-    const reverse = await probeTurnBackends(request, true);
+    const reverse = await probeTurnBackends(request, { reverse: true });
     const detectionChecks = detection.map(({ adapter, result }, i) => ({
         adapter,
         status: compareDetections(result, reverse[i]!.result),
@@ -111,7 +111,7 @@ export async function compareAcoustics(models?: TurnModels) {
         const { nativeProfile, localCompute, turnsWorker } = await import("../../../src/meetings/lib/compute/local");
         const { BoundDiarizer } = await import("../../../src/meetings/lib/compute/BoundDiarizer");
         const profile = nativeProfile(native.runtime);
-        const compute = localCompute(turnsWorker(profile, models));
+        const compute = localCompute({ worker: turnsWorker(profile, models) });
         const other = VerifiedPcm.create(new Float32Array(samples.length), {
             ...pcm.address,
             fromSample: 10000,

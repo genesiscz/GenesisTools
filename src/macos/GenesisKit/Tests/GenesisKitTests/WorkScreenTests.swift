@@ -28,9 +28,11 @@ private final class FakeWorkSource: WorkSource {
 
     func projects() async throws -> [String] { projectNames }
     var detailValue: WorkItemDetail?
+    var details: [String: WorkItemDetail] = [:]
     func detail(ref: String) async throws -> WorkItemDetail {
         if let detailValue, detailValue.item.id == ref { return detailValue }
-        throw WorkSourceError("No fixture item \(ref)")
+        guard let detail = details[ref] else { throw WorkSourceError("No fixture item \(ref)") }
+        return detail
     }
     func snapshot(project: String) async throws -> WorkSnapshotValue {
         reads += 1
@@ -65,8 +67,12 @@ private final class FakeWorkSource: WorkSource {
     var awaitingProjects: [String?] = []
     func awaitingConfirm(project: String?) async throws -> [WorkRowValue] {
         awaitingProjects.append(project)
-        return awaiting
+        let rows = awaiting
+        if let project, project == holdAwaitingProject { await withCheckedContinuation { resumeAwaiting = $0 } }
+        return rows
     }
+    var holdAwaitingProject: String?
+    var resumeAwaiting: CheckedContinuation<Void, Never>?
     func setNotify(project: String?, scope: WorkNotifyScope, type: String, action: String, level: String?) async throws -> WorkActionOutcome {
         notifyCall = [project, scope.rawValue, type, action, level]
         return WorkActionOutcome(ok: true, message: "Updated")
@@ -75,6 +81,7 @@ private final class FakeWorkSource: WorkSource {
         performed.append(action)
         if holdWrite { await withCheckedContinuation { resumeWrite = $0 }; resumeWrite = nil }
         if let writeResult { return writeResult }
+        if case let .confirm(refs) = action { awaiting.removeAll { refs.contains($0.ref) } }
         return WorkActionOutcome(ok: true, message: "\(action.done): \(action.ref)")
     }
     func changes() -> AsyncStream<WorkSourceEvent> {
@@ -1140,15 +1147,14 @@ final class WorkScreenTests: XCTestCase {
                        "a value a later build wrote stays")
     }
 
-    func testSavedFoldsKeepTheNewest500RowsThatDifferAndDropRowsTheTreeLost() {
+    func testSavedFoldsKeepTheNewest500RowsThatDiffer() {
         let deep = (0..<600).map { "w_a>w_b>w_\($0)" }
         let folds = WorkOutlineFolds(opened: Set(deep + ["w_a>w_open"]), closed: ["w_a", "w_a>w_b>w_shut"])
-        let saved = WorkSavedFolds(folds, order: ["w_a", "w_a>w_open", "w_a>w_b>w_shut"] + deep, openDepth: 2, known: nil)
+        let saved = WorkSavedFolds(folds, order: ["w_a", "w_a>w_open", "w_a>w_b>w_shut"] + deep, openDepth: 2)
         XCTAssertEqual(saved.open, Array(deep.suffix(500)), "the newest 500, and never a row the setting opens anyway")
         XCTAssertEqual(saved.closed, [], "the oldest row went past the limit")
-        XCTAssertEqual(WorkSavedFolds(folds, order: ["w_a"], openDepth: 2, known: ["w_a"]).closed, ["w_a"])
-        XCTAssertTrue(WorkSavedFolds(folds, order: ["w_a"], openDepth: 2, known: ["w_b"]).isEmpty, "a row the tree lost goes")
-        XCTAssertEqual(WorkSavedFolds(folds, order: deep, openDepth: 3, known: nil).open, [],
+        XCTAssertEqual(WorkSavedFolds(folds, order: ["w_a"], openDepth: 2).closed, ["w_a"])
+        XCTAssertEqual(WorkSavedFolds(folds, order: deep, openDepth: 3).open, [],
                        "with three levels open, no open row on the third level differs from the setting")
     }
 
@@ -1301,7 +1307,7 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertTrue(awaiting.rows.isEmpty)
         XCTAssertEqual(awaiting.outcome?.message, "Confirmed 2 items")
 
-        source.awaiting = [source.awaiting[0]]
+        source.awaiting = [WorkRowValue(ref: "w_fixed001", state: "fixed", type: "idea", title: "Cache the parse", project: "App")]
         await awaiting.load(project: "App")
         source.writeResult = WorkActionOutcome(ok: false, message: "w_fixed001 is done already.")
         await awaiting.confirm(["w_fixed001"], project: "App")
@@ -1416,6 +1422,363 @@ final class WorkScreenTests: XCTestCase {
         let withActions = try render(view, name: "work-plan-tree-actions")
         XCTAssertEqual(withActions.components(separatedBy: "Finish").count - 1, 3,
                        "only the leaves of the plan tree and the reopened task carry actions: \(withActions)")
+    }
+
+    // MARK: - Review round
+
+    private func detail(_ ref: String, type: String = "task", ancestors: [WorkRowValue] = [], refs: [WorkItemDetail.Ref] = [],
+                        children: [WorkRowValue] = []) -> WorkItemDetail {
+        WorkItemDetail(item: .init(id: ref, title: ref, type: type, state: "open", project: "App"), refs: refs,
+                       ancestors: ancestors, children: children)
+    }
+
+    private func scratch() throws -> (String, UserDefaults) {
+        let suite = "work-review-\(UUID().uuidString)"
+        return (suite, try XCTUnwrap(UserDefaults(suiteName: suite)))
+    }
+
+    func testAClosedEpicOfTheOutlineStaysInTheArchiveWhileTheDoneFilterHidesTheTreeAndTakesNoMoveTarget() {
+        var (snapshot, outline) = planFixture()
+        outline.nodes[0].state = "done"
+        snapshot.containers.removeAll { $0.ref == "w_epic0001" }
+        let done = WorkRowValue(ref: "w_epic0001", state: "done", type: "epic", title: "Plan the outline")
+        let shown = WorkItemsProjection(snapshot: snapshot, filter: WorkFilter(states: [.done]), index: [done],
+                                        outline: outline)
+        XCTAssertTrue(shown.archive.contains { $0.ref == "w_epic0001" }, "the only place the reader can see it")
+        XCTAssertFalse(shown.visibleRefs.contains("w_feat0001"), "a hidden tree holds no row to select")
+        let targets = WorkMoveTarget.candidates(for: "w_feat0002", outline: outline.nodes, rows: [])
+        XCTAssertFalse(targets.contains { $0.ref == "w_epic0001" })
+    }
+
+    func testAProjectChangeAndTheLastCommandClickDropTheSelection() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        model.toggleSelection("w_spot0001")
+        model.toggleSelection("w_spot0001")
+        XCTAssertNil(model.selection, "the only selected row clicked again leaves nothing open")
+        model.click("w_spot0001")
+        model.click("w_spot0002", command: true)
+        XCTAssertTrue(model.isMultiSelection)
+        model.project = "Other"
+        XCTAssertEqual(model.selectedRefs, [])
+    }
+
+    func testAWriteOfOneSelectionKeepsTheSelectionMadeWhileItRan() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        model.click("w_spot0001")
+        model.click("w_spot0002", command: true)
+        source.holdWrite = true
+        let write = Task { await model.write(.acceptMany(refs: ["w_spot0001", "w_spot0002"])) }
+        await settle { source.resumeWrite != nil }
+        model.click("w_reop0001")
+        model.click("h_build001:t2", command: true)
+        source.resumeWrite?.resume()
+        _ = await write.value
+        XCTAssertEqual(model.selectedRefs.count, 2)
+    }
+
+    func testAnUndoOfTheSecondMoveReturnsToTheFirstDestinationBeforeTheTreeIsReadAgain() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        // The reads after the moves give no newer tree, so the one on screen still names the old parent.
+        source.outlineError = "The service is busy"
+        await model.perform(.move(ref: "w_feat0002", parent: .under("w_feat0001")))
+        await model.perform(.move(ref: "w_feat0002", parent: .noParent))
+        undo.undo()
+        await settle { source.performed.count == 3 }
+        XCTAssertEqual(source.performed.last, .move(ref: "w_feat0002", parent: .under("w_feat0001")))
+    }
+
+    func testAnUndoNeverMakesAHandoffTheParentOfItsTask() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        source.details["w_task0009"] = detail("w_task0009",
+            ancestors: [WorkRowValue(ref: "h_plan0001", state: "open", type: "handoff", title: "Build the rows")])
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        model.select("w_task0009")
+        await settle { model.itemDetail != nil }
+        await model.perform(.move(ref: "w_task0009", parent: .under("w_feat0001")))
+        undo.undo()
+        await settle { source.performed.count == 2 }
+        XCTAssertEqual(source.performed.last, .move(ref: "w_task0009", parent: .noParent))
+    }
+
+    func testARefusedUndoFromAnOlderMovesNoticeKeepsTheStep() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        await model.perform(.move(ref: "w_feat0002", parent: .under("w_feat0001")))
+        let older = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+        await model.perform(.move(ref: "w_feat0001", parent: .noParent))
+        source.writeResult = WorkActionOutcome(ok: false, message: "The service stopped")
+        older.actions.first { $0.label == "Undo" }?.perform(older.id)
+        await settle { source.performed.count == 3 }
+        await settle { model.notice?.ok == false }
+        source.writeResult = nil
+        undo.undo()
+        await settle { source.performed.count == 4 }
+        undo.undo()
+        await settle { source.performed.count == 5 }
+        XCTAssertEqual(source.performed.last?.ref, "w_feat0002", "the refused Undo left its step on the list")
+    }
+
+    func testLocalMoveTargetsStayOutUntilWhatIsBelowTheItemIsKnown() async throws {
+        var snapshot = fixture()
+        snapshot.triage.append(WorkTriageValue(ref: "w_grand001", group: "spotted", type: "task", state: "spotted",
+                                               title: "A grandchild"))
+        let source = FakeWorkSource(snapshot)
+        source.outlineError = "The service has no plan tree"
+        source.details["w_spot0001"] = detail("w_spot0001",
+            children: [WorkRowValue(ref: "w_child001", state: "open", type: "task", title: "A child")])
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        model.select("w_spot0001")
+        await settle { model.itemDetail != nil }
+        XCTAssertEqual(model.moveTargets(for: "w_spot0001"), [])
+        XCTAssertFalse(model.parentTargets().isEmpty, "a new item has nothing below it")
+    }
+
+    func testAFoldOfAClosedSubtreeOutlivesAChangeOfAnotherRow() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        let closed = "w_epic0001>w_feat0001"
+        model.setOutline(closed, open: false)
+        source.outlineValue = WorkOutlineValue(project: "App", nodes: [outline.nodes[0]])
+        await awaitSnapshot(model) {
+            source.snapshotValue.triage.removeLast()
+            source.tick()
+        }
+        model.setOutline("w_epic0001", open: false)
+        XCTAssertTrue(model.outlinePreferences.savedFolds()["App"]?.closed.contains(closed) == true)
+    }
+
+    func testAFailedOutlineReadStaysVisibleWhenNothingMatchesTheFind() throws {
+        let (snapshot, _) = planFixture()
+        let filter = WorkFilter(text: "zzzz-nothing")
+        let items = WorkItemsProjection(snapshot: snapshot, filter: filter, outlineFailure: "The service has no plan tree")
+        let view = WorkItemsView(snapshot: snapshot, projection: items, filter: filter, selection: nil, pending: [],
+                                 select: { _ in }, toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {},
+                                 retryIndex: {}, perform: { _ in false })
+            .frame(width: 760)
+        let text = try render(view, name: "work-outline-failure-empty")
+        XCTAssertTrue(text.contains("plan tree"), text)
+    }
+
+    func testAResolvedRefElsewhereStaysOfferedBesideLocalMatches() throws {
+        let (snapshot, _) = planFixture()
+        let filter = WorkFilter(text: "Spotted")
+        let items = WorkItemsProjection(snapshot: snapshot, filter: WorkFilter.default)
+        let found = WorkItemDetail(item: .init(id: "w_faraway1", title: "Far item", type: "task", state: "open",
+                                               project: "Meadow"))
+        let view = WorkItemsView(snapshot: snapshot, projection: items, filter: filter, selection: nil, pending: [],
+                                 foundElsewhere: found, select: { _ in }, toggleExpansion: { _, _ in }, showMore: {},
+                                 clearFilters: {}, retryIndex: {}, perform: { _ in false })
+            .frame(width: 760)
+        let text = try render(view, name: "work-found-elsewhere-beside")
+        XCTAssertTrue(text.contains("Meadow"), text)
+    }
+
+    func testTheWidgetsAwaitingListReadsAgainAfterAConfirm() async throws {
+        let source = FakeWorkSource(fixture())
+        source.awaiting = [WorkRowValue(ref: "w_fixed001", state: "fixed", type: "task", title: "One", project: "App")]
+        let model = WidgetAwaitingConfirm(source: source)
+        await model.load(project: "App")
+        source.awaiting.append(WorkRowValue(ref: "w_fixed002", state: "fixed", type: "task", title: "Two", project: "App"))
+        await model.confirm(["w_fixed001"], project: "App")
+        XCTAssertEqual(model.rows.map(\.ref), ["w_fixed002"])
+    }
+
+
+    func testAConfirmThatSkipsAnItemSaysSoAndOneThatSkipsAllIsRefused() async throws {
+        let written = [(id: "w_fixed001", state: "done"), (id: "w_fixed002", state: "reopened")]
+        XCTAssertEqual(LiveWorkSource.checked(written, refused: "not fixed", becomes: "done", done: "Confirmed"),
+                       WorkActionOutcome(ok: true, message: "Confirmed", skipped: ["w_fixed002"]))
+        XCTAssertEqual(LiveWorkSource.checked([written[1]], refused: "not fixed", becomes: "done", done: "Confirmed"),
+                       WorkActionOutcome(ok: false, message: "not fixed", skipped: ["w_fixed002"]))
+        let source = FakeWorkSource(fixedFixture())
+        source.writeResult = WorkActionOutcome(ok: true, message: "Confirmed", skipped: ["w_fixed002"])
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        await model.perform(.confirm(refs: ["w_fixed001", "w_fixed002"]))
+        XCTAssertEqual(model.notice?.message, "Confirmed 1 of 2: 1 item had changed already")
+    }
+
+    func testAFullPageOfItemsBelowIsCheckedAgainstEachFoundItemsOwnChain() async throws {
+        let source = FakeWorkSource(fixture())
+        source.belowRefs = (0..<LiveWorkSource.belowLimit).map { "w_below\($0)" }
+        source.found = [WorkRowValue(ref: "w_deep0001", state: "open", type: "task", title: "Past the page"),
+                        WorkRowValue(ref: "w_free0001", state: "open", type: "task", title: "Elsewhere")]
+        source.details["w_deep0001"] = detail("w_deep0001",
+            ancestors: [WorkRowValue(ref: "w_parent01", state: "open", type: "epic", title: "Parent")])
+        source.details["w_free0001"] = detail("w_free0001")
+        let model = WorkScreenModel(source: source)
+        let found = try await model.searchMoveTargets(for: "w_parent01", query: "a")
+        XCTAssertEqual(found.map(\.ref), ["w_free0001"])
+    }
+
+    func testACommandClickKeepsTheListWhenDetailsWouldReplaceIt() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WorkScreenModel(source: source, reloadInterval: 0.2, settle: 0.05)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        model.listIsReplacedByDetail = true
+        model.click("w_spot0001", command: true)
+        XCTAssertNil(model.selection, "no inspector takes the list's place")
+        XCTAssertEqual(model.selectedRefs, ["w_spot0001"])
+        model.click("w_spot0002", command: true)
+        XCTAssertTrue(model.isMultiSelection)
+    }
+
+    func testDropSkipsHandoffsAndParentsKeepToTheSheetsProject() {
+        let items = [WorkItemDetail.Item(id: "h_one", title: "Handoff", type: "handoff", state: "open"),
+                     WorkItemDetail.Item(id: "w_one", title: "Task", type: "task", state: "open"),
+                     WorkItemDetail.Item(id: "w_two", title: "Done", type: "task", state: "done")]
+        XCTAssertEqual(WorkSelectionSummary.droppable(items), ["w_one"])
+        let targets = [WorkMoveTarget(ref: "w_one", title: "Snapshot row", type: "epic", state: "open"),
+                       WorkMoveTarget(ref: "w_two", title: "Tagged", type: "epic", state: "open", project: "Other")]
+        XCTAssertEqual(WorkCreateSheet.parentChoices(targets, screen: "App", sheet: "Other").map(\.ref), ["w_two"])
+    }
+
+    func testReturnNeverSubmitsARowTheResultsDroppedOrTagsOfAnOlderWord() {
+        let rows = [WorkMoveTarget(ref: "w_one", title: "One", type: "task", state: "open")]
+        XCTAssertNil(WorkMovePicker.returnTarget(highlighted: "w_gone", in: rows))
+        XCTAssertEqual(WorkMovePicker.returnTarget(highlighted: nil, in: rows), "w_one")
+        XCTAssertFalse(WorkTagPicker.answers("docs", word: "perf"))
+        XCTAssertTrue(WorkTagPicker.answers("perf", word: "perf"))
+    }
+
+    func testAFindBarTakesOnlyTheColumnsWhoseCellsHoldEveryFacet() {
+        let layout = WorkFindControlsLayout()
+        let ideal: [CGFloat] = [60, 150, 76, 50, 104]
+        XCTAssertEqual(layout.frames(width: 600, ideal: ideal)[1].width, (600 - 16) / 3,
+                       "three columns: five of 113 points would cut a 150 point facet")
+        XCTAssertEqual(layout.frames(width: 420, ideal: ideal)[1].width, (420 - 8) / 2,
+                       "two columns: three of 134 points would cut it too")
+        XCTAssertEqual(layout.frames(width: 700, ideal: ideal).count, 6)
+    }
+
+    func testAPlanTreeCutAtItsDeepestLevelSaysSo() {
+        let deep = WorkOutlineNodeValue(ref: "w_deep0001", title: "Deep", project: "App",
+                                        depth: WorkOutlineValue.depthLimit - 1, children: 1, rollup: .init(total: 1, open: 1))
+        XCTAssertTrue(WorkOutlineValue(project: "App", nodes: [deep]).isDepthCut)
+        let (snapshot, outline) = planFixture()
+        XCTAssertFalse(WorkItemsProjection(snapshot: snapshot, outline: outline).outlineDepthCut)
+    }
+
+    func testADraggedTextMovesAnItemOnlyWithTheRunningDragsToken() {
+        let drag = WorkOutlineDrag()
+        drag.begin("w_feat0001", watchesButton: false)
+        let first = drag.payload
+        XCTAssertNotEqual(first, "w_feat0001")
+        drag.begin("w_feat0001", watchesButton: false)
+        XCTAssertNotEqual(drag.payload, first, "an earlier drag's text no longer matches")
+        drag.end()
+        XCTAssertNil(drag.payload)
+    }
+
+    func testAnUndoWaitingForAStuckWriteGivesUpAtItsDeadline() async throws {
+        let (snapshot, outline) = planFixture()
+        let source = FakeWorkSource(snapshot)
+        source.outlineValue = outline
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = planModel(source, defaults: defaults)
+        model.turnDeadline = .milliseconds(100)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        await model.perform(.move(ref: "w_feat0002", parent: .under("w_feat0001")))
+        let moved = try XCTUnwrap(model.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+        source.holdWrite = true
+        let stuck = Task { await model.write(.claim(ref: "w_feat0002")) }
+        await settle { source.resumeWrite != nil }
+        moved.actions.first { $0.label == "Undo" }?.perform(moved.id)
+        await settle { model.noticeStack.notices.contains { $0.text.hasPrefix("Could not run") } }
+        source.holdWrite = false
+        source.resumeWrite?.resume()
+        _ = await stuck.value
+        XCTAssertEqual(source.performed.count, 2, "the Undo never ran")
+    }
+
+    func testTheOutlinePreferencesReadAnotherWritersChoice() throws {
+        let (suite, defaults) = try scratch()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        let writer = WorkOutlinePreferences(store: defaults)
+        writer.dragToMove = false
+        writer.openLevels = 3
+        preferences.refresh()
+        XCTAssertFalse(preferences.dragToMove)
+        XCTAssertEqual(preferences.openLevels, 3)
+    }
+
+    func testALateAnswerForAnotherProjectNeverReplacesTheWidgetsAwaitingList() async throws {
+        let source = FakeWorkSource(fixture())
+        source.awaiting = [WorkRowValue(ref: "w_fixed001", state: "fixed", type: "task", title: "One", project: "App")]
+        source.holdAwaitingProject = "App"
+        let model = WidgetAwaitingConfirm(source: source)
+        let slow = Task { await model.load(project: "App") }
+        await settle { source.resumeAwaiting != nil }
+        source.awaiting = [WorkRowValue(ref: "w_fixed002", state: "fixed", type: "task", title: "Two", project: "Other")]
+        await model.load(project: "Other")
+        source.resumeAwaiting?.resume()
+        await slow.value
+        XCTAssertEqual(model.rows.map(\.ref), ["w_fixed002"])
+    }
+
+    func testTheWidgetsAwaitingListFollowsStoreChanges() async throws {
+        let source = FakeWorkSource(fixture())
+        let model = WidgetAwaitingConfirm(source: source)
+        model.settle = .milliseconds(20)
+        let follow = Task { await model.followChanges(project: nil) }
+        defer { follow.cancel() }
+        await settle { source.subscriptions == 1 }
+        source.awaiting = [WorkRowValue(ref: "w_fixed001", state: "fixed", type: "task", title: "One", project: "App")]
+        source.tick()
+        await settle { model.rows.map(\.ref) == ["w_fixed001"] }
+    }
+
+    func testTheContainerCountLeavesOutEpicsThePlanTreeShows() {
+        let (snapshot, outline) = planFixture()
+        XCTAssertEqual(WorkItemsProjection.sectionContainers(snapshot.containers, outline: outline.nodes).map(\.ref),
+                       ["h_build001"])
     }
 
     private func render<V: View>(_ view: V, name: String) throws -> String {

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/layout/command.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/layout/command.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // shadcn Command on cmdk: the ⌘K palette and the combobox list. Quiet rows
 // at body ink, mono group labels, an optional fixed leading slot (`lead`).
 // The search row leads with a magnifier so it reads as a field, never as the

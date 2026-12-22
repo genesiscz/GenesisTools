@@ -207,6 +207,28 @@ test("locate says the scratch search stopped at its folder bound, never that no 
     }
 });
 
+test("locate finds a store right under a narrowed scratch root and one level below it", async () => {
+    const { locateMeeting } = await import("./shared");
+    const base = new Storage("meetings-location-shallow-fixture").getBaseDir();
+    const ordinary = genesisToolsDirIn(join(base, "user"), "meetings");
+    mkdirSync(ordinary, { recursive: true });
+
+    for (const [name, home] of [
+        ["at-root", ""],
+        ["one-below", "home"],
+    ]) {
+        const root = join(base, name);
+        const meetings = genesisToolsDirIn(join(root, home), "meetings");
+        const ref = `2026-11-02_17-00-${name}`;
+        mkdirSync(join(meetings, ref), { recursive: true });
+        writeFileSync(join(meetings, ref, "meeting.json"), "{}");
+
+        expect(locateMeeting({ ref, root: ordinary, ordinary, scratchRoots: [root] })).toMatchObject({
+            store: meetings,
+        });
+    }
+});
+
 test("an agent sees the original warning and can preview and undo only its journal entries on that recording", async () => {
     const store = new MeetingStore();
     const start = "2026-03-01T10:00:00Z";
@@ -339,6 +361,8 @@ test("diff addresses the same saved word and second across splits and removals, 
     saveSourceCopy(store.folder(left.id), "meeting", source, meeting);
     const { duplicateMeeting } = await import("./duplicate");
     const right = await duplicateMeeting({ store, ref: left.id, withoutItems: true });
+    expect(right.kept).not.toContain("labels");
+    expect(right.kept).not.toContain("participants");
     await store.update(right.id, { command: "test", change: "edit" }, (record) => {
         record.items = [
             {
@@ -381,9 +405,11 @@ test("diff addresses the same saved word and second across splits and removals, 
         expect(result.reference.kind).toBe("meeting");
         expect(lookup).not.toHaveBeenCalled();
         expect([left, right].map((r) => readFileSync(store.path(r.id)))).toEqual(before);
-        const { compareTranscripts, savedTranscript } = await import("./transcript-comparison");
+        const { compareMeetings, compareTranscripts, savedTranscript } = await import("./transcript-comparison");
         const config = meetingsConfigSchema.parse({});
-        const original = await savedTranscript(store, left, config);
+        const byPrefix = await compareMeetings({ store, config, left: left.id, right: right.id.slice(0, -1) });
+        expect(byPrefix.right).toBe(right.id);
+        const original = await savedTranscript({ store, record: left, config });
         const split = await store.update(right.id, { command: "test", change: "heard two people" }, (record) => {
             record.items.push({
                 id: "i3",
@@ -402,12 +428,16 @@ test("diff addresses the same saved word and second across splits and removals, 
                 suggestedAt: start,
             });
         });
-        const edited = await savedTranscript(store, split, config);
-        const diff = compareTranscripts(original, edited);
+        const edited = await savedTranscript({ store, record: split, config });
+        const diff = compareTranscripts({ left: original, right: edited });
         expect(diff.lines[1]?.right.map((r) => r.text)).toEqual(["Second", "word"]);
         expect(diff.lines[2]?.right).toEqual([]);
-        expect(() => compareTranscripts(original, edited, [{ i: 0, level: null }])).toThrow("every source line");
-        expect(() => compareTranscripts(original, { ...edited, revision: "different" })).toThrow("revisions");
+        expect(() => compareTranscripts({ left: original, right: edited, reference: [{ i: 0, level: null }] })).toThrow(
+            "every source line"
+        );
+        expect(() => compareTranscripts({ left: original, right: { ...edited, revision: "different" } })).toThrow(
+            "revisions"
+        );
     } finally {
         lookup.mockRestore();
         printer.mockRestore();
@@ -1346,6 +1376,49 @@ test("a range with --track over a piece boundary is cut from both pieces, joined
     }
 });
 
+test("set refuses a seats conflict before the write warning, and finish warns for any ref to the original", async () => {
+    const store = new MeetingStore();
+    const record = await store.create(
+        { title: "Warned", start: "2026-11-03T10:00:00Z", createdBy: "new" },
+        { command: "new", change: "fixture" }
+    );
+    const { registerMeetingCommands } = await import("../commands/meeting");
+    const { registerPolishCommands } = await import("../commands/polish");
+    const journal = await import("./decision-journal");
+    const clients = await import("./service/client");
+    const warning = spyOn(ui, "warn").mockImplementation(() => {});
+    const caller = spyOn(journal, "callerActor").mockReturnValue({
+        kind: "agent",
+        harness: "fixture",
+        session: "warn",
+    });
+    const connection = spyOn(clients, "withMeetingsClient").mockResolvedValue({
+        ref: record.id,
+        status: "partial",
+        reasons: [],
+    });
+    const printed = spyOn(out, "result").mockImplementation(() => {});
+    const run = async (register: (program: Command) => void, args: string[]) => {
+        const program = new Command().exitOverride();
+        register(program);
+        await program.parseAsync(args, { from: "user" });
+    };
+    try {
+        await run(registerMeetingCommands, ["set", record.id, "--seats", "Avery", "--unset-seats"]);
+        expect(process.exitCode).toBe(1);
+        expect(warning).not.toHaveBeenCalled();
+        process.exitCode = 0;
+        await run(registerPolishCommands, ["finish", "last", "--intent", "warn-1", "--json"]);
+        expect(warning.mock.calls.filter(([text]) => String(text).includes("original meeting"))).toHaveLength(1);
+    } finally {
+        warning.mockRestore();
+        caller.mockRestore();
+        connection.mockRestore();
+        printed.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
 test("default play chooses the line seat's best track and source setting is respected", async () => {
     const store = new MeetingStore();
     const record = await store.create(
@@ -1388,6 +1461,13 @@ test("default play chooses the line seat's best track and source setting is resp
             { track: "mic-raw", fileFromSec: 5, fileToSec: 10 },
         ]);
         expect(measured.mock.calls).toEqual([[15, 40]]);
+        const second = { ...base.rows[0]!, file: "mic-2.m4a", at: "1970-01-01T00:00:40Z" };
+        sound.mockResolvedValue(
+            meetingSound({ ...base, source: undefined, rows: [...base.rows, second], tracks: "best" })
+        );
+        expect(await playbackRange({ opened, atSec: 35, fromSec: 35, toSec: 60 })).toHaveLength(2);
+        await expect(playbackRange({ opened, atSec: 35, fromSec: 35, toSec: 100 })).rejects.toThrow("No audible track");
+        sound.mockResolvedValue(meetingSound({ ...base, tracks: "best" }));
         sound.mockResolvedValue(meetingSound({ ...base, tracks: "source" }));
         expect(await playbackRange({ opened, atSec: 15, fromSec: 15, toSec: 20 })).toMatchObject([
             { track: "source-mic", fileFromSec: 15, fileToSec: 20, channel: 0 },
@@ -2750,6 +2830,9 @@ describe("MEETINGS_REGISTRARS", () => {
         const missing = await help("-v", "nosuchcommand", "--help");
         expect(missing.status).toBe(1);
         expect(missing.stderr).toContain("unknown command 'nosuchcommand'");
+        const after = await help("--help", "nosuchcommand");
+        expect(after.status).toBe(1);
+        expect(after.stderr).toContain("unknown command 'nosuchcommand'");
         expect(await help("--help")).toMatchObject({ status: 0, stdout: expect.stringContaining("Usage: meetings") });
         expect(await help("ls", "-h")).toMatchObject({
             status: 0,
@@ -5468,6 +5551,7 @@ test("finish makes its own intent, a refused value is one sentence, and a questi
     const dim = spyOn(ui, "dim").mockImplementation(() => {});
     const human = spyOn(ui, "err").mockImplementation(() => {});
     const raw = spyOn(ui, "raw").mockImplementation(() => {});
+    const choices = spyOn(out, "printlnErr").mockImplementation(() => {});
     const run = async (...argv: string[]) => {
         const program = new Command().exitOverride();
         await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: argv[0]! });
@@ -5483,7 +5567,9 @@ test("finish makes its own intent, a refused value is one sentence, and a questi
         expect(receipt(1)).toEqual(receipt(0));
 
         await run("finish", record.id, "--mode", "fast");
-        expect(String(human.mock.calls.at(-1)?.[0])).toBe('--mode is "fast", use one of automatic, three-pass.');
+        expect(String(choices.mock.calls.at(-1)?.[0])).toStartWith(
+            '--mode does not accept "fast". Possible: automatic, three-pass'
+        );
         await run("decide", record.id, "--action", '{"kind":"name-label"}');
         expect(String(human.mock.calls.at(-1)?.[0])).toStartWith(
             '--action: "kind" is "name-label", use one of confirm, reject, respell,'
@@ -5504,6 +5590,7 @@ test("finish makes its own intent, a refused value is one sentence, and a questi
         dim.mockRestore();
         human.mockRestore();
         raw.mockRestore();
+        choices.mockRestore();
         process.exitCode = 0;
     }
 });
@@ -5616,6 +5703,23 @@ test("finish on a meeting with no project warns once and names the command for o
     } finally {
         config.mockRestore();
         warn.mockRestore();
+    }
+});
+
+test("finish with a bare --mode names the choices instead of failing on a missing argument", async () => {
+    const interactive = spyOn(await import("@genesiscz/utils/cli"), "isInteractive").mockReturnValue(false);
+    const printed = spyOn(out, "printlnErr").mockImplementation(() => {});
+    try {
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "finish" });
+        await program.parseAsync(["finish", "last", "--intent", "bare-mode", "--mode"], { from: "user" });
+
+        expect(process.exitCode).toBe(1);
+        expect(String(printed.mock.calls[0]?.[0])).toContain("automatic, three-pass");
+    } finally {
+        printed.mockRestore();
+        interactive.mockRestore();
+        process.exitCode = 0;
     }
 });
 

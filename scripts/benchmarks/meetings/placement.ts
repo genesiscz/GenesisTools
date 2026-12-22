@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -40,7 +40,11 @@ export function checkPlacement(control: Observed, observed: Observed) {
 }
 
 const settings = z.strictObject({ fixture: z.literal("placement-v1"), first: z.enum(["local", "pipe"]) });
-export async function comparePlacement(raw: unknown) {
+export async function comparePlacement(raw: unknown, { platform = process.platform } = {}) {
+    // Refused before any fixture exists: the pipe host runs in the macOS sandbox.
+    if (platform !== "darwin") {
+        throw new Error("The placement benchmark needs macOS");
+    }
     const { first } = settings.parse(raw);
     const root = realpathSync(tmpdir());
     if (!env.tools.hasExplicitHome() || !realpathSync(env.tools.getHome()).startsWith(`${root}/`)) {
@@ -58,7 +62,7 @@ export async function comparePlacement(raw: unknown) {
         peakRssKiB: number;
     }[] = [];
     const folder = mkdtempSync(join(root, "pending-"));
-    const local = localCompute(fixtureWorker);
+    const local = localCompute({ worker: fixtureWorker });
     const { pcm, clock } = fixtureWindow();
     const principalKey = sha256Json("fixture-owner");
     using _folder = { [Symbol.dispose]: () => removeRecursive(folder) };
@@ -229,6 +233,9 @@ export async function comparePlacement(raw: unknown) {
     }
     const child = pipe.usage();
     assert.ok(lastSaved);
+    // Roll back to local placement: the pipe is gone and the run's pending state goes too, checked before the claim.
+    removeRecursive(folder);
+    assert.ok(!existsSync(folder), "the pending state of the run is still there");
     const rollback = await lastSaved();
     await execute();
     const publicationControl = !baselineWarning && warnings.length === runs.length && warnings.every(Boolean);

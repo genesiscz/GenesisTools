@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { existsSync, linkSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    linkSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    renameSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import type { AreaClients } from "@genesiscz/utils/genesis-tools";
 import * as requestJournal from "@genesiscz/utils/genesis-tools/areas/person/journal";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { strongestRange } from "@genesiscz/utils/meetings/range-strength";
 import { type MeetingRecord, MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
@@ -22,6 +32,7 @@ import { groupTurns, transcriptMarkdown, transcriptTextLines } from "@genesiscz/
 import * as terms from "@genesiscz/utils/transcribe/terms";
 import { DecisionJournal } from "../decision-journal";
 import { alignTurns } from "../engine/diarization/alignment";
+import { boundNativeTail } from "../engine/diarization/native-protocol";
 import { detectTurns, diarizers } from "../engine/diarization/registry";
 import { nativeSegments, sherpaTurns } from "../engine/diarization/SherpaDiarizer";
 import { capturedTurns, projectTurnClusters, scoreTurns, type TurnProjection } from "../engine/diarization/turns";
@@ -50,7 +61,7 @@ import * as labelers from "./index";
 import { mergeLineLabels, proposeSpeakerLabels, strangerSettled } from "./index";
 import { seatLabeler } from "./seat";
 import type { LabelContext, LineLabel, SpeakerLabelerId } from "./types";
-import { voiceWorkerSettings, voiceWorkerStart } from "./voice";
+import { embeddedLineSource, voiceWorkerSettings, voiceWorkerStart } from "./voice";
 import { meetingVoiceSeeds } from "./voice-seeds";
 
 const START = "2026-11-01T10:00:00.000Z";
@@ -149,6 +160,23 @@ test("a line a person gave to somebody seeds that voice in its meeting, and an a
 });
 
 describe("suggest runner word settings", () => {
+    test("a settings edit during collection opens the meeting again for the plan", async () => {
+        const { store, record, opened } = await runnerFixture();
+        spies.push(
+            spyOn(opened, "joinParticipantNames").mockImplementation(async () => {
+                const { path } = new MeetingsConfigStore();
+                mkdirSync(dirname(path), { recursive: true });
+                writeFileSync(path, SafeJSON.stringify({ global: { suggest: { questionCap: 3 } } }));
+                return false;
+            })
+        );
+
+        await runSuggest({ store, record, rules: ["terms"] });
+
+        // Once for collection, once more for the plan: the reader that may hold the old settings is not reused.
+        expect(OpenedMeeting.of).toHaveBeenCalledTimes(2);
+    });
+
     test("suggest reopens identical voice frames and decodes again only for stale or damaged evidence", async () => {
         const { store, record, opened } = await runnerFixture();
         const folder = store.folder(record.id);
@@ -2514,7 +2542,7 @@ describe("provisional occupancy and independent voice evidence", () => {
                 model,
                 id: "synthetic",
                 sampleRate: 10,
-                embed: (samples: Float32Array) => ({
+                embed: ({ samples }: { samples: Float32Array }) => ({
                     kind: "ok" as const,
                     embedding: samples[0]! < 0.2 ? [0.85, 0.5] : [1, 0],
                 }),
@@ -2643,6 +2671,60 @@ describe("provisional occupancy and independent voice evidence", () => {
         ).toMatchObject({ kind: "answered", person: b });
     });
 
+    test("a peer that overlaps the target does not hide a disjoint peer from group support", () => {
+        const cut = (id: string, from: number, embedding: number[]): IdentityTarget => ({
+            ...target(3, embedding),
+            id,
+            feature: {
+                ...feature(3, embedding),
+                pcmDigest: `cut-${id}`,
+                window: { fromSample: from, toSample: from + 100, canTeach: false },
+            },
+        });
+        const judged: IdentityTarget = {
+            ...weak,
+            feature: { ...weak.feature, window: { fromSample: 1000, toSample: 1100, canTeach: false } },
+        };
+        const targets = [judged, cut("x", 1050, [1, 0]), cut("y", 1100, [1, 0]), cut("z", 1200, [1, 0])];
+        expect(matchIdentities("group-supported", { ...request, targets })[0]).toMatchObject({
+            kind: "proposed",
+            person: a,
+            support: ["y", "z"],
+        });
+    });
+
+    test("a short clip keeps its turns when a segment ends past the last sample", () => {
+        // 24768 samples is 1.548 s. sherpa pads a short clip, so ends and starts can lie frames past it.
+        const length = 24_768;
+        const raw = [
+            { start: 0.1, end: 0.9, speaker: 0 },
+            { start: 1, end: 2.5, speaker: 1 },
+            { start: 1.6, end: 2.5, speaker: 2 },
+        ];
+        expect(boundNativeTail(raw, length)).toEqual([
+            { start: 0.1, end: 0.9, speaker: 0 },
+            { start: 1, end: 1.548, speaker: 1 },
+        ]);
+    });
+
+    test("a recording replaced under the same path is hashed again within one pass", async () => {
+        const file = join(mkdtempSync(join(tmpdir(), "line-source-")), "take.wav");
+        const hashes = new Map<string, string>();
+        const addressed = async (content: string) => {
+            writeFileSync(file, content);
+            const source = { audioPath: file, size: content.length, mtimeMs: 1 };
+            const line = {
+                index: 0,
+                seat: "mic" as const,
+                track: "source-mic",
+                channels: [{ quality: "ready" as const, fromSec: 0, toSec: 2, source }],
+            } as unknown as Parameters<typeof embeddedLineSource>[0]["line"];
+            return (await embeddedLineSource({ line, root: "planning", hashes }))?.recordingKey;
+        };
+
+        expect(await addressed("first take")).not.toBe(await addressed("the second take"));
+    });
+
     test("unsampled rivals, lookalikes and changed model spaces remain explicit and block propagation", () => {
         const shared = { ...facts, seats: { room: [a, b, guest], remote: [] } };
         const expanded = provisionalOccupancy({ line, before: shared, after: shared });
@@ -2690,6 +2772,7 @@ describe("provisional occupancy and independent voice evidence", () => {
             clockMapId: "clock",
         });
         const calls: string[] = [];
+        const digests: string[] = [];
         const encode = async (model: string, index: number) => {
             const span = { fromSample: index * 20, toSample: (index + 1) * 20 };
             const input: VoiceSamplingInput = {
@@ -2699,6 +2782,7 @@ describe("provisional occupancy and independent voice evidence", () => {
                 masks: [{ ...span, kind: "speech" }],
                 upstream: { line: String(index), model, turns: "fixed", masks: "fixed" },
             };
+            let received: number[] = [];
             const [cut] = await embedVoiceWindows({
                 input,
                 selection: sampleVoiceWindows("whole-line", input),
@@ -2706,8 +2790,9 @@ describe("provisional occupancy and independent voice evidence", () => {
                     id: "fixture",
                     model,
                     sampleRate: 10,
-                    embed: (values) => {
+                    embed: ({ samples: values }) => {
                         calls.push(model);
+                        received = [...values];
                         const vector = values[0]! > 0 ? [1, 0] : [0, 1];
                         return { kind: "ok", embedding: model === "one" ? vector : vector.reverse() };
                     },
@@ -2716,6 +2801,8 @@ describe("provisional occupancy and independent voice evidence", () => {
             if (cut?.kind !== "ok") {
                 throw new Error("Fixture embedding missing");
             }
+            expect(received).toEqual([...samples.slice(span.fromSample, span.toSample)]);
+            digests.push(cut.pcmDigest);
             return cut;
         };
         for (const model of ["one", "two"]) {
@@ -2733,5 +2820,7 @@ describe("provisional occupancy and independent voice evidence", () => {
             ).toBe(a);
         }
         expect(calls).toEqual(["one", "one", "one", "two", "two", "two"]);
+        // Changing the encoder does not change which physical cut was read.
+        expect(digests.slice(3).sort()).toEqual(digests.slice(0, 3).sort());
     });
 });

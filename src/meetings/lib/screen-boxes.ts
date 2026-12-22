@@ -17,7 +17,7 @@ import {
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
 import { CallTimeline } from "./call-timeline";
-import { hasFrameIndex, readIndexRows } from "./frame-index";
+import { frameKey, hasFrameIndex, readIndexRows } from "./frame-index";
 import { readRecorderState } from "./recorder-shared";
 import {
     type DisplayFrames,
@@ -86,13 +86,15 @@ export function readOcrRows(path: string): OcrRow[] {
 export function readScreenRows(folder: string, verifyCapture = false): { rows: OcrRow[]; pending: number } {
     const path = join(folder, "ocr.jsonl");
     const indexed = readIndexRows(folder);
-    const captures = verifyCapture ? Map.groupBy(indexed, (row) => row.file) : undefined;
+    const captures = verifyCapture ? Map.groupBy(indexed, (row) => frameKey(row.file)) : undefined;
     const focused = new Map(
-        indexed.filter((row) => row.focusedDisplayId !== undefined).map((row) => [row.file, row.focusedDisplayId!])
+        indexed
+            .filter((row) => row.focusedDisplayId !== undefined)
+            .map((row) => [frameKey(row.file), row.focusedDisplayId!])
     );
     // A still-running older OCR worker may omit this capture metadata; the frame index is authoritative.
     const rows = (existsSync(path) ? readOcrRows(path) : []).map((row): OcrRow => {
-        const matches = captures?.get(row.file);
+        const matches = captures?.get(frameKey(row.file));
         if (verifyCapture && matches?.length !== 1) {
             return { ...row, text: "", blocks: [], pending: true };
         }
@@ -110,10 +112,11 @@ export function readScreenRows(folder: string, verifyCapture = false): { rows: O
             };
         }
 
-        return focused.has(row.file) ? { ...row, focusedDisplayId: focused.get(row.file) } : row;
+        const key = frameKey(row.file);
+        return focused.has(key) ? { ...row, focusedDisplayId: focused.get(key) } : row;
     });
-    const done = new Set(rows.map((row) => row.file));
-    const waiting = indexed.filter((entry) => !done.has(entry.file));
+    const done = new Set(rows.map((row) => frameKey(row.file)));
+    const waiting = indexed.filter((entry) => !done.has(frameKey(entry.file)));
 
     if (waiting.length === 0) {
         return { rows, pending: 0 };

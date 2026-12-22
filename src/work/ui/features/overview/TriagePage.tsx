@@ -8,6 +8,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { verbConfirm, verbEffect, verbHeading, verbKept } from "@app/work/ui/components/verb-words";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
+import { changedNothing } from "@app/work/ui/features/board/board-model";
 import { ChecksChip } from "@app/work/ui/features/comments/ChecksChip";
 import { isItemType, isSeverity } from "@app/work/ui/features/create/draft";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
@@ -39,11 +40,13 @@ import {
     confirmableRefs,
     duplicateRefs,
     spotterLabel,
+    type TakenRows,
     TRIAGE_GROUP_FACE,
     type TriageRow,
     type TriageSection,
     triageCounts,
     triageSections,
+    withoutTaken,
 } from "./overview-model";
 
 export interface TriagePageProps {
@@ -55,6 +58,8 @@ export interface TriagePageProps {
 }
 
 const NOTHING: ReadonlySet<string> = new Set();
+const NONE_TAKEN: TakenRows = { readAt: 0, refs: NOTHING };
+const UNCHANGED: Receipt = { text: "The store changed nothing.", changedNothing: true };
 const NOT_JUDGED = "none";
 
 const TYPE_OPTIONS = ITEM_TYPES.filter((type) => type !== "handoff").map((type) => ({
@@ -71,6 +76,8 @@ interface Receipt {
     text: string;
     item?: { ref: string; title: string };
     note?: string;
+    /** The store took the write and changed no item, so the rows stay. */
+    changedNothing?: boolean;
     /** Takes the write back; the receipt offers it as a button. */
     undo?: () => void;
 }
@@ -105,7 +112,7 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
     const [failure, setFailure] = useState<string | null>(null);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
     // Rows a write took: hidden until the next read of triage, which no longer lists them.
-    const [gone, setGone] = useState<ReadonlySet<string>>(NOTHING);
+    const [gone, setGone] = useState(NONE_TAKEN);
     const [working, setWorking] = useState<ReadonlySet<string>>(NOTHING);
     const whyId = useId();
 
@@ -115,13 +122,10 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
         return () => selection.clear();
     }, [project]);
 
-    useEffect(() => {
-        if (triage.dataUpdatedAt > 0) {
-            setGone(NOTHING);
-        }
-    }, [triage.dataUpdatedAt]);
-
-    const rows = useMemo(() => (triage.data ?? []).filter((row) => !gone.has(row.ref)), [triage.data, gone]);
+    const rows = useMemo(
+        () => withoutTaken(triage.data ?? [], gone, triage.dataUpdatedAt),
+        [triage.data, gone, triage.dataUpdatedAt]
+    );
     const byRef = useMemo(() => new Map(rows.map((row) => [row.ref, row])), [rows]);
     const sections = useMemo(() => triageSections(rows), [rows]);
     const duplicates = useMemo(() => duplicateRefs(rows), [rows]);
@@ -141,10 +145,20 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
         setReceipt(null);
         setWorking((was) => new Set([...was, ...refs]));
 
+        // The read the person acted on; a newer one is already past this write.
+        const readAt = triage.dataUpdatedAt;
+
         try {
             const done = await write();
-            setGone((was) => new Set([...was, ...refs]));
-            selection.replace([...selection.get()].filter((ref) => !refs.includes(ref)));
+
+            if (done.changedNothing !== true) {
+                setGone((was) => ({
+                    readAt,
+                    refs: new Set([...(was.readAt === readAt ? was.refs : []), ...refs]),
+                }));
+                selection.replace([...selection.get()].filter((ref) => !refs.includes(ref)));
+            }
+
             setReceipt(done);
             return true;
         } catch (error) {
@@ -164,27 +178,32 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
 
     const onConfirm = (refs: string[]): void =>
         void run(refs, async () => {
-            await confirm.mutateAsync({ params: { refs } });
-            return one(refs, "Confirmed");
+            const reply = await confirm.mutateAsync({ params: { refs } });
+            return changedNothing(reply) ? UNCHANGED : one(refs, "Confirmed");
         });
 
     const onRelease = (ref: string): void =>
         void run([ref], async () => {
-            await release.mutateAsync({ params: { ref } });
-            return one([ref], "Released, open again:");
+            const reply = await release.mutateAsync({ params: { ref } });
+            return changedNothing(reply) ? UNCHANGED : one([ref], "Released, open again:");
         });
 
     const onDuplicate = (ref: string, of: string): void =>
         void run([ref], async () => {
-            await link.mutateAsync({ params: { ref, kind: "duplicate-of", to: of }, call: { project } });
-            await drop.mutateAsync({ params: { refs: [ref], why: `Duplicate of ${of}.` } });
+            const linked = await link.mutateAsync({ params: { ref, kind: "duplicate-of", to: of }, call: { project } });
+            const dropped = await drop.mutateAsync({ params: { refs: [ref], why: `Duplicate of ${of}.` } });
+
+            if (changedNothing(linked) && changedNothing(dropped)) {
+                return UNCHANGED;
+            }
+
             return { text: `Dropped ${ref} as a duplicate of`, item: { ref: of, title: byRef.get(of)?.title ?? of } };
         });
 
     const onAccept = async (refs: string[], choice: AcceptChoice): Promise<boolean> =>
         run(refs, async () => {
             const before = refs.flatMap((ref) => byRef.get(ref) ?? []);
-            await accept.mutateAsync({
+            const reply = await accept.mutateAsync({
                 params: {
                     refs,
                     type: choice.type,
@@ -192,6 +211,11 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
                 },
                 undo: false,
             });
+
+            if (changedNothing(reply)) {
+                return UNCHANGED;
+            }
+
             const single = refs.length === 1 && refs[0] !== undefined ? byRef.get(refs[0]) : undefined;
             const retitled =
                 single !== undefined && choice.title.trim().length > 0 && choice.title.trim() !== single.title;
@@ -263,10 +287,10 @@ export function TriagePage({ project, item, onOpenItem }: TriagePageProps) {
     const onDrop = (): void => {
         const refs = dropRefs ?? [];
         void run(refs, async () => {
-            await drop.mutateAsync({ params: { refs, why: why.trim() } });
+            const reply = await drop.mutateAsync({ params: { refs, why: why.trim() } });
             setDropRefs(null);
             whyKept.clear();
-            return one(refs, "Dropped");
+            return changedNothing(reply) ? UNCHANGED : one(refs, "Dropped");
         });
     };
 

@@ -8,7 +8,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
-import { retag, typedTags } from "@app/work/ui/lib/tags";
+import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
@@ -153,6 +153,54 @@ describe("a write through the web door", () => {
     afterEach(() => {
         globalThis.fetch = realFetch;
         sent.length = 0;
+    });
+
+    test("a refused write leaves what a later write put in the cache", async () => {
+        const { client, key } = seeded();
+        const reply = {
+            v: 1,
+            verb: "finish",
+            ok: false,
+            diagnostics: [{ code: "REFUSED", severity: "error", message: "no" }],
+            next: [],
+        };
+        answer(reply, 200, () => {
+            client.setQueryData<OutlineResult>(key, (old) => old && patchOutline(old, ["w_b1"], { state: "active" }));
+        });
+
+        await writeWork(client, "finish", {
+            params: { ref: "w_a2", proof: "ran it" },
+            optimistic: (outline) => patchOutline(outline, ["w_a2"], { state: "done" }),
+        }).catch(() => undefined);
+
+        expect(byRef(client.getQueryData(key) as OutlineResult, "w_b1").state).toBe("active");
+    });
+
+    test("an undo that a reopen refuses in part asks again only for the items still to reopen", async () => {
+        const asked: string[] = [];
+        let refusals = 1;
+        globalThis.fetch = Object.assign(
+            async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+                const body = SafeJSON.parse(String(init?.body), { strict: true }) as { params: { ref: string } };
+                asked.push(body.params.ref);
+                const refused = body.params.ref === "w_b1" && refusals-- > 0;
+                return Response.json({
+                    v: 1,
+                    verb: "reopen",
+                    ok: !refused,
+                    data: {},
+                    diagnostics: refused ? [{ code: "REFUSED", severity: "error", message: "not yet" }] : [],
+                    next: [],
+                });
+            },
+            { preconnect: realFetch.preconnect }
+        );
+        const plan = await planUndo(new QueryClient(), "finish", { refs: ["w_a2", "w_b1"] }, {});
+        const entry = plan?.({ data: {} });
+
+        await expect(entry?.undo()).rejects.toThrow("not yet");
+        await entry?.undo();
+        expect(asked).toEqual(["w_a2", "w_b1", "w_b1"]);
     });
 
     test("a move shows in the cached outline before the reply, carries a request id, and leaves the cache stale", async () => {
@@ -364,6 +412,38 @@ describe("pages and the shell (Y-03)", () => {
 });
 
 describe("bulk tags", () => {
+    test("the tags of a large selection are read a few items at a time", async () => {
+        const realFetch = globalThis.fetch;
+        let running = 0;
+        let most = 0;
+        globalThis.fetch = Object.assign(
+            async (): Promise<Response> => {
+                running += 1;
+                most = Math.max(most, running);
+                await Bun.sleep(1);
+                running -= 1;
+                return Response.json({
+                    v: 1,
+                    verb: "show",
+                    ok: true,
+                    data: { item: { tags: ["ui"] } },
+                    diagnostics: [],
+                    next: [],
+                });
+            },
+            { preconnect: realFetch.preconnect }
+        );
+
+        try {
+            const refs = Array.from({ length: 40 }, (_, index) => `w_${index}`);
+            const found = await tagsOfRefs(refs, "demo");
+            expect(found.size).toBe(40);
+            expect(most).toBeLessThanOrEqual(6);
+        } finally {
+            globalThis.fetch = realFetch;
+        }
+    });
+
     test("reads typed tags once each and names a change only when the list changes", () => {
         expect(typedTags(" ui, release ,ui,, ")).toEqual(["ui", "release"]);
         expect(retag(["ui"], ["ui", "release"], "add")).toEqual(["ui", "release"]);

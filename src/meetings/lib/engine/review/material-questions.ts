@@ -1,6 +1,7 @@
 import { sha256Json } from "@genesiscz/utils/hash";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
+import { formatClock } from "@genesiscz/utils/transcribe/render";
 import { labelsOf, numberOf } from "../../question-select";
 import {
     consequentialQuestion,
@@ -20,6 +21,24 @@ export type ReviewDeferralReason = (typeof REVIEW_DEFERRAL_REASONS)[number];
 export interface ReviewDeferral {
     reason: ReviewDeferralReason;
     targetIds: string[];
+}
+
+/** The engine's question sentences hold their time, so a moved question is written again. Other text stays. */
+function retimed({ question, fromSec, toSec, decides }: NewQuestion & { decides: string[] }): string {
+    const speaker = /^(Who speaks under .+) from \S+ to \S+?(?: \(\d+ ranges\))?\?$/u.exec(question);
+    if (speaker) {
+        const ranges = decides.length > 1 ? ` (${decides.length} ranges)` : "";
+        return `${speaker[1]} from ${formatClock(fromSec)} to ${formatClock(toSec)}${ranges}?`;
+    }
+
+    const said = /^(Who says ".+") \(\S+ to \S+?(, [^)]*)?\)\?$/su.exec(question);
+    if (said) {
+        return `${said[1]} (${formatClock(fromSec)} to ${formatClock(toSec)}${said[2] ?? ""})?`;
+    }
+
+    return question.replace(/^((?:Is|What is) ".+") at \S+?( really ".+")?\?$/u, (_, start, really = "") => {
+        return `${start} at ${formatClock(fromSec)}${really}?`;
+    });
 }
 
 export interface ReviewQueueEntry {
@@ -52,7 +71,12 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[], reco
         if (record && review?.voice) {
             scope ??= voiceReviewScope(record);
         }
-        if (review?.voice && review.voice.scope === scope) {
+        // An answer from the other channel suggests no name to the peers, so they stay open to ask.
+        const correctedInput =
+            question.status === "confirmed" &&
+            review?.inputChoices !== undefined &&
+            !review.inputChoices.includes(question.answer ?? "");
+        if (review?.voice && review.voice.scope === scope && !correctedInput) {
             for (const peer of review.voice.related) {
                 const target = targets.get(peer.targetId);
                 if (
@@ -166,6 +190,19 @@ export function selectReviewQuestions(
     const byCluster = new Map<string, ReviewQueueEntry[]>();
     const lines = options.context && linesOf(options.context.transcript);
     const transcriptEnd = lines?.entries.reduce((end, _, index) => Math.max(end, lines.end(index) ?? 0), 0);
+    /** Nothing but fillers under the targets' own labels in these spans: not worth a person's answer. */
+    function fillerOnly(spans: ReadonlyArray<{ fromSec: number; toSec: number }>, targets: readonly MeetingItem[]) {
+        const spoken = spans.flatMap(({ fromSec, toSec }) =>
+            (lines?.startingBetween(fromSec, toSec) ?? []).filter(({ entry }) => {
+                const start = entry.startSec!;
+                return (
+                    (start < toSec || start === fromSec) &&
+                    targets.some((target) => target.kind === "speaker-range" && entry.speaker === target.label)
+                );
+            })
+        );
+        return spoken.length > 0 && spoken.every(({ entry }) => importanceOf(entry.text).fillersOnly);
+    }
 
     for (const candidate of candidates) {
         const targets = [...new Set(candidate.decides)].flatMap((id) => {
@@ -179,19 +216,20 @@ export function selectReviewQuestions(
 
         const { signature: _signature, ...question } = candidate;
         question.decides = targets.map((item) => item.id);
-        const consequential = consequentialQuestion(question, options.context, targets);
-        if (question.about === "speaker" && !consequential && lines) {
-            const spoken = lines.startingBetween(question.fromSec, question.toSec).filter(({ entry }) => {
-                const start = entry.startSec!;
-                return (
-                    (start < question.toSec || start === question.fromSec) &&
-                    targets.some((target) => target.kind === "speaker-range" && entry.speaker === target.label)
-                );
-            });
-            if (spoken.length > 0 && spoken.every(({ entry }) => importanceOf(entry.text).fillersOnly)) {
-                deferred.push({ reason: "low-consequence", targetIds: question.decides });
-                continue;
+        // A word question whose first term is already answered must not play or address that occurrence.
+        if (question.about === "term" && candidate.decides[0] !== question.decides[0]) {
+            const ranges = targets.flatMap((item) => reviewTargetBounds(item, question) ?? []);
+            if (ranges.length) {
+                delete question.clip;
+                question.fromSec = Math.min(...ranges.map((range) => range.fromSec));
+                question.toSec = Math.max(...ranges.map((range) => range.toSec));
+                question.question = retimed({ ...question, decides: question.decides });
             }
+        }
+        const consequential = consequentialQuestion(question, options.context, targets);
+        if (question.about === "speaker" && !consequential && fillerOnly([question], targets)) {
+            deferred.push({ reason: "low-consequence", targetIds: question.decides });
+            continue;
         }
 
         const scope = { fromSec: question.fromSec, toSec: question.toSec };
@@ -240,52 +278,66 @@ export function selectReviewQuestions(
         question.decides = [...targets];
         evidence.rank = rankReview(question, evidence);
     }
-    queue.sort((a, b) => b.evidence.rank - a.evidence.rank || a.question.fromSec - b.question.fromSec);
+    const byRank = (a: ReviewQueueEntry, b: ReviewQueueEntry) =>
+        b.evidence.rank - a.evidence.rank || a.question.fromSec - b.question.fromSec;
     const questions: NewQuestion[] = [];
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
     const selected = new Map<ReviewQueueEntry, number>();
-    for (const row of queue) {
-        const { question, evidence } = row;
-        if (represented?.has(row)) {
-            deferred.push({ reason: "priority", targetIds: question.decides });
-            continue;
-        }
-        if (
-            optionalPoint(row, byId.get(question.decides[0]!), options.context) &&
-            (!row.cluster || (byCluster.get(row.cluster)?.length ?? 0) <= 1)
-        ) {
-            deferred.push({ reason: "low-consequence", targetIds: question.decides });
-            continue;
-        }
+    const pendingRows = [...queue].sort(byRank);
+    /** Drops covered targets, moves the address to the remaining ones and judges and ranks on what is left. */
+    function narrow({ question, evidence }: ReviewQueueEntry) {
         const targetIds = question.decides.filter((id) => !covered.has(id));
-        if (targetIds.length === 0) {
-            question.decides = [];
-            continue;
+        if (targetIds.length === question.decides.length) {
+            return false;
         }
 
         // A consumed occurrence cannot lend its playback address, reach or priority
         // to the next question. Word clips can start later than the line timestamp.
-        const ranges = targetIds.flatMap((id) => reviewTargetBounds(byId.get(id)!, question) ?? []);
+        const targets = targetIds.map((id) => byId.get(id)!);
+        const spans = targets.flatMap((target) => {
+            const span = reviewTargetBounds(target, question);
+            return span ? [{ target, ...span }] : [];
+        });
         const prior = evidence.representative;
         const firstOccurrence = targetIds.includes(question.decides[0]!);
         const stillCovered =
             prior &&
-            ranges.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec));
-        if (
-            ranges.length &&
-            (!stillCovered || !firstOccurrence) &&
-            !(question.about === "term" && firstOccurrence && question.clip)
-        ) {
-            const fresh = ranges.find((r) => r.toSec > r.fromSec);
-            delete question.clip;
-            delete evidence.representative;
-            delete evidence.context;
-            question.fromSec = Math.min(...ranges.map((r) => r.fromSec));
-            question.toSec = Math.max(...ranges.map((r) => r.toSec));
-            if (fresh) {
-                evidence.representative = { fromSec: fresh.fromSec, toSec: Math.min(fresh.toSec, fresh.fromSec + 8) };
+            spans.some((r) => r.fromSec < prior.toSec && (r.toSec > prior.fromSec || r.fromSec === prior.fromSec));
+        // The clip can stay while the range it was asked about shrinks around it.
+        const keepsClip = firstOccurrence && (stillCovered || (question.about === "term" && question.clip));
+        evidence.consequential = spans.some(({ target, fromSec, toSec }) =>
+            consequentialQuestion(
+                {
+                    ...question,
+                    fromSec,
+                    toSec,
+                    evidence: {
+                        ...question.evidence,
+                        ...(target.kind === "speaker-range" ? { labels: [target.label] } : {}),
+                    },
+                },
+                options.context,
+                [target]
+            )
+        );
+        if (spans.length) {
+            question.fromSec = Math.min(...spans.map((r) => r.fromSec));
+            question.toSec = Math.max(...spans.map((r) => r.toSec));
+            question.question = retimed({ ...question, decides: targetIds });
+            if (!keepsClip) {
+                const fresh = spans.find((r) => r.toSec > r.fromSec);
+                delete question.clip;
+                delete evidence.representative;
+                if (fresh) {
+                    evidence.representative = {
+                        fromSec: fresh.fromSec,
+                        toSec: Math.min(fresh.toSec, fresh.fromSec + 8),
+                    };
+                }
             }
+
+            delete evidence.context;
             if (transcriptEnd !== undefined && transcriptEnd >= question.toSec) {
                 evidence.context = {
                     fromSec: Math.max(0, question.fromSec - 2),
@@ -293,21 +345,61 @@ export function selectReviewQuestions(
                 };
             }
         }
+
+        if (
+            targetIds.length > 0 &&
+            question.about === "speaker" &&
+            !evidence.consequential &&
+            fillerOnly(spans, targets)
+        ) {
+            deferred.push({ reason: "low-consequence", targetIds });
+            question.decides = [];
+            return true;
+        }
+
         question.decides = targetIds;
         evidence.rank = rankReview(question, evidence);
+        return true;
+    }
+
+    for (let row = pendingRows.shift(); row; row = pendingRows.shift()) {
+        const { question, evidence } = row;
+        const targetIds = question.decides;
+        if (represented?.has(row)) {
+            deferred.push({ reason: "priority", targetIds });
+            continue;
+        }
+        if (targetIds.length === 0) {
+            continue;
+        }
+
+        if (
+            optionalPoint(row, byId.get(targetIds[0]!), options.context) &&
+            (!row.cluster || (byCluster.get(row.cluster)?.length ?? 0) <= 1)
+        ) {
+            deferred.push({ reason: "low-consequence", targetIds });
+            continue;
+        }
+
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
+        // Word questions stand outside the question budget (`wordQuestions`).
         const outsideBudget = question.group === "words";
         if (!outsideBudget && !evidence.consequential && (priority < (options.minPriority ?? 0) || remaining <= 0)) {
             deferred.push({ reason: priority < (options.minPriority ?? 0) ? "priority" : "budget", targetIds });
             continue;
         }
+
         if (!outsideBudget) {
-            remaining--;
+            remaining -= 1;
         }
         for (const id of targetIds) {
             covered.add(id);
         }
         selected.set(row, priority);
+        if (pendingRows.filter(narrow).length > 0) {
+            // A question that lost a target may now rank below one it was ahead of.
+            pendingRows.sort(byRank);
+        }
     }
 
     // Finalize every contrary clip before giving any other question a reference to it.

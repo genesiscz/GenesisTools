@@ -486,3 +486,27 @@ describe("templates", () => {
         });
     });
 });
+
+describe("a selection that names no single line", () => {
+    const lines = splitLines({ body: "Fix\nFix database\nBack up the database" });
+    const ids = (selection: string) => [...linesInSelection(lines, selection)];
+
+    it("picks the whole line it names, and nothing for a part that several lines hold", () => {
+        expect(ids("Fix database")).toEqual(["body:1"]);
+        expect(ids("database")).toEqual([]);
+    });
+
+    it("leaves the indentation of the lines that stay", () => {
+        const body = "intro\n    code\n\ntail";
+        const split = splitLines({ body });
+        const calls = splitCalls({ id: "w_a", type: "task", rev: 1, body }, split, {
+            mode: "children",
+            picked: new Set(["body:0"]),
+            childType: "task",
+            title: "",
+            place: "child",
+            removeMoved: true,
+        });
+        expect(calls.at(-1)?.params).toMatchObject({ body: "    code\n\ntail" });
+    });
+});

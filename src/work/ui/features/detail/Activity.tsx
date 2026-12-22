@@ -397,6 +397,26 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
         return true;
     });
 
+    // The feed takes its open rows only when it mounts, and a remount would fold the rows, drop the focus and lose
+    // an open editor. So it stays mounted, and a comment that arrives is opened by its own control.
+    const feedKey = `${itemRef}:${show}`;
+    const commentKey = expandedComments.join(" ");
+    const seen = useRef({ feed: feedKey, ids: new Set(expandedComments) });
+    useEffect(() => {
+        if (seen.current.feed !== feedKey) {
+            seen.current = { feed: feedKey, ids: new Set(expandedComments) };
+            return;
+        }
+
+        for (const id of expandedComments) {
+            if (!seen.current.ids.has(id)) {
+                seen.current.ids.add(id);
+                const row = document.getElementById(logAnchor(id))?.closest("li");
+                row?.querySelector<HTMLElement>('[data-timeline-trigger][aria-expanded="false"]')?.click();
+            }
+        }
+    }, [feedKey, commentKey]);
+
     return (
         <div className="flex flex-col gap-3" data-section="activity">
             <CommentComposer
@@ -433,8 +453,7 @@ export function Activity({ data, onOpenItem }: { data: ShowResult; onOpenItem?: 
                 <Hint>{show === "comments" ? "No comments yet." : "Nothing happened to this item yet."}</Hint>
             ) : (
                 <Timeline
-                    // A new comment opens expanded: the feed takes the open rows only when it mounts.
-                    key={`${show}:${expandedComments.join(" ")}`}
+                    key={feedKey}
                     events={events}
                     now={now}
                     label="Activity"

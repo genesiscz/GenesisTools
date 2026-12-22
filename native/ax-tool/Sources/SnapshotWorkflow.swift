@@ -147,8 +147,23 @@ func cmdLiveSession(appName: String) {
     let launch = workflowLaunch(pid)
     var frames: LiveFrames?
     defer { frames?.stop() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+    // Neither the lifetime nor the caller's SIGTERM may end the process between a down event and its release.
+    let shutdown = LiveShutdown(exit: { exit(0) })
+    liveShutdown = shutdown
+    DispatchQueue.global().asyncAfter(deadline: .now() + 300) { shutdown.expire() }
+    // A handler, not SIG_IGN: a child process gets the default action back.
+    signal(SIGTERM) { _ in }
+    let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    terminate.setEventHandler {
+        shutdown.cancel()
+        // A call stuck in the target application must not keep the process alive.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(0) }
+    }
+    terminate.resume()
+    defer { terminate.cancel() }
     while let line = readLine() {
+        guard shutdown.begin() else { break }
+        defer { shutdown.end() }
         autoreleasepool {
             workflowDispatchState = nil
             livePreflightPassed = false
@@ -978,7 +993,8 @@ func cmdSee(appName _: String) {
                                         depth: depth, scope: scope, path: workflowArgument("--path"), settled: nil, captureImage: !workflowFlag("--no-image"), perception: perception))
     } catch let unstable as SnapshotUnstable {
         jsonOutput(["ok": false, "error": unstable.message, "changedElements": unstable.changes])
-        exit(1)
+        // A live session stays up: nothing was sent, and its caller reads again.
+        if liveArguments == nil { exit(1) }
     } catch {
         workflowFailure(error)
     }
@@ -1260,7 +1276,6 @@ func cmdAct(appName _: String) {
     workflowPermissions()
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
-    let observationStart = liveNotifications?.revision
     let token: SnapshotToken
     var elementIndex: Int
     var window: ObservedWindow
@@ -1533,19 +1548,9 @@ func cmdAct(appName _: String) {
             } else {
                 ActionCursor.emit(action, point: center, background: frontmostPid() != pid)
             }
-            // A live AX press or set has just resolved the target against
-            // a fresh tree. Only reuse that check across an uninterrupted dispatch. Keep
-            // the second walk after any wait, preparation, UI signal or change of window.
-            if let observationStart, !ActionCursor.presentationMayHaveBlocked, !prepared, !opensMenu,
-               action == "press" || action == "set", nativeAXWindowID(window.ax) == window.id,
-               observationStart == liveNotifications?.revision {
-                try inputGate.check()
-                guard try observedLaunch(pid) == launch, (axAttribute(element, "AXEnabled") as? Bool) != false else {
-                    throw SnapshotError.refusal(.staleObservation, "live target changed before dispatch")
-                }
-            } else {
-                try validateAfterFeedback()
-            }
+            // Presentation can span a cold helper launch or glide, and a missed or late AX
+            // notification proves nothing. Revalidate immediately before dispatch.
+            try validateAfterFeedback()
         } else {
             ActionCursor.emit(action, point: nil, background: frontmostPid() != pid)
         }

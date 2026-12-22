@@ -23,7 +23,16 @@ import {
     type Trace,
 } from "../../../src/meetings/lib/testing/behavior-driver";
 import { ordinary } from "../../../src/meetings/lib/testing/scenarios";
-import { freezeInventory, guardInputs, inspectInventory, readJson, writeReceipt } from "./regression-inputs";
+import {
+    assertFreshReceipts,
+    freezeInventory,
+    guardInputs,
+    inspectInventory,
+    priorControl,
+    readJson,
+    writeReceipt,
+    writeReceipts,
+} from "./regression-inputs";
 import { archiveComparison, mutationChecks, scoreSynthetic } from "./regression-score";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -42,30 +51,30 @@ const base = {
 };
 
 async function executeFixture(mode: z.infer<typeof binding>) {
-    const start = performance.now();
     const stages: number[] = [];
-    let last = start;
     const scope = profiler.scope("meetings-suggest");
+    const total = scope.start("harness-total");
+    let checkpoint = scope.start("harness-checkpoint");
     const trace = await exercise(
         {
             run: (scenario, sink) =>
                 scope.measureAsync("harness", () =>
                     driverFor(mode).run(scenario, (phase, row) => {
-                        const now = performance.now();
-                        stages.push(now - last);
-                        last = now;
+                        stages.push(checkpoint());
+                        checkpoint = scope.start("harness-checkpoint");
                         sink(phase, row);
                     })
                 ),
         },
         ordinary
     );
+    const elapsedMs = total();
     flushProfilerFile();
     const usage = process.resourceUsage();
     const stageMs = Object.fromEntries(phases.map((key, i) => [key, stages[i]]));
     return {
         trace,
-        elapsedMs: performance.now() - start,
+        elapsedMs,
         stageMs,
         cpuMicros: usage.userCPUTime + usage.systemCPUTime,
         maxRSS: usage.maxRSS,
@@ -296,16 +305,18 @@ async function compare(input: unknown, prior?: string) {
     }
     const revision = await createGit({ cwd: root }).getSha("HEAD");
     const hash = async (p: string) => sha256FileAsync(join(root, p));
+    const sources = () =>
+        Promise.all(
+            ["suggest-run", "suggest", "testing/behavior-driver", "testing/scenarios"].map((name) =>
+                hash(`src/meetings/lib/${name}.ts`)
+            )
+        );
     const pin = {
         revision,
         bun: Bun.version,
         executable: await sha256FileAsync(process.execPath),
         dependencies: await hash("bun.lock"),
-        sources: await Promise.all(
-            ["suggest-run", "suggest", "testing/behavior-driver", "testing/scenarios"].map((name) =>
-                hash(`src/meetings/lib/${name}.ts`)
-            )
-        ),
+        sources: await sources(),
         models: "none",
         fixture,
         input: sha256Json(ordinary),
@@ -314,18 +325,7 @@ async function compare(input: unknown, prior?: string) {
     };
     let control: Trace | undefined;
     if (prior) {
-        const frozen = z
-            .object({
-                pin: z.object({
-                    input: z.string(),
-                    history: z.string(),
-                    dependencies: z.string(),
-                    executable: z.string(),
-                }),
-                control: z.record(z.string(), z.unknown()),
-                runs: z.array(z.object({ semanticHash: z.string(), differences: z.array(z.string()) })).length(4),
-            })
-            .parse(readJson(prior));
+        const frozen = priorControl.parse(readJson(prior));
         for (const [field, value] of Object.entries(frozen.pin)) {
             assert.equal(Reflect.get(pin, field), value, `incompatible ${field}`);
         }
@@ -363,6 +363,8 @@ async function compare(input: unknown, prior?: string) {
         assert.deepEqual(trace.undone.lines, trace.saved.lines);
         runs.push({ arm: a, ...measurements, pre, post, observed, differences, semanticHash: sha256Json(trace) });
     }
+    // Every child loads the live checkout, so an edit between two launches would go unmeasured.
+    assert.deepEqual(await sources(), pin.sources, "a pinned source changed during the runs");
     return { pin, control, changedBinding: [...new Set(arms.map((a) => a.binding))], runs };
 }
 async function main() {
@@ -400,11 +402,16 @@ async function main() {
             const runs = [];
             const folder = realpathSync(need("case"));
             const output = need("out");
+            // A replay takes minutes, and a taken path must not fail it at the end.
+            assertFreshReceipts(values.audit ? [values.audit, output] : [output]);
             const { auditArm, scoreAudit } = await import("./whole-score");
             const audit: z.infer<typeof auditArm>[] = [];
             const modes = values.arm ? binding.array().min(1).max(4).parse(values.arm) : binding.options;
             if (new Set(modes).size !== modes.length || (values.answers && modes.length !== 4)) {
                 throw new Error("Use unique arms and all four controls for adjudication");
+            }
+            if ((values.acoustics || values.capture) && !modes.some((m) => m === "automatic" || m === "three-pass")) {
+                throw new Error("Acoustics and a capture need the automatic or three-pass arm");
             }
             if (
                 values["seat-drill"] &&
@@ -469,15 +476,20 @@ async function main() {
                 runs,
                 ...(values.answers ? { adjudication: scoreAudit(audit, readJson(values.answers)) } : {}),
             };
-            if (values.audit) {
-                writeReceipt(values.audit, audit);
-            }
-            writeReceipt(output, summary);
+            writeReceipts([
+                ...(values.audit ? [{ file: values.audit, report: audit }] : []),
+                { file: output, report: summary },
+            ]);
             return summary;
         }
         case "references": {
             const { historicalReferences } = await import("./whole-references");
-            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")), values.history);
+            const grades = historicalReferences({
+                folder: realpathSync(need("case")),
+                journalFile: resolve(need("journal")),
+                // `stageCase` refuses a path that is not its own real path, a symlink included, so only resolve it.
+                history: values.history === undefined ? undefined : resolve(values.history),
+            });
             writeReceipt(need("out"), grades);
             return {
                 input: grades.input,

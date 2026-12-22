@@ -782,10 +782,10 @@ describe("MeetingSound.slice", () => {
         const voice = sound.slice({ seat: "mic", fromSec: 40, toSec: 42, purpose: "voice" });
         expect(voice).toMatchObject({ track: "mic-raw", clock: "measured" });
         expect(voice?.fileFromSec).toBeCloseTo(10.14, 6);
-        expect(sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 })?.sourceClockZeroSec).toBeCloseTo(
-            29.86,
-            6
-        );
+        // The measured piece carries its zero, so a sampling clock with another zero is refused.
+        const verified = sound.verifiedVoiceSlice?.({ seat: "mic", fromSec: 40, toSec: 42 });
+        expect(verified).toMatchObject({ track: "mic-raw", clock: "measured" });
+        expect(verified?.sourceClockZeroSec).toBeCloseTo(40 - 10.14, 6);
     });
 
     test("a voice sample over a muted or lost recorder span falls back to the source's microphone", () => {
@@ -1314,6 +1314,11 @@ test("piece clocks measure a resumed piece and refuse stamps, unsupported tails,
         })
     ).toMatchObject({ kind: "unavailable" });
 
+    const sparse: Array<(typeof evidence.markers)[number]> = new Array(3);
+    sparse[0] = evidence.markers[0];
+    sparse[2] = evidence.markers[2];
+    expect(fitPieceClock("piece-drift", { ...evidence, markers: sparse })).toMatchObject({ kind: "unavailable" });
+
     const fitted = fitPieceClock("piece-drift", evidence);
     expect(fitted.kind).toBe("ok");
     if (fitted.kind !== "ok") {
@@ -1518,7 +1523,7 @@ test("portable inference validates exact bytes, model lineage and the answer bef
     const { fixtureProfile, fixtureWorker, fixturePcm, fixtureScope } = await import("./testing/compute");
     const pcm = fixturePcm();
     const job = audioJob(pcm, fixtureProfile.id);
-    const worker = localCompute(fixtureWorker);
+    const worker = localCompute({ worker: fixtureWorker });
     const run = () => worker.run(job, fixtureScope());
     const result = await run();
     expect(await run()).toEqual(result);
@@ -1562,7 +1567,7 @@ test("portable inference validates exact bytes, model lineage and the answer bef
         output: { kind: "silence" },
     });
     const missing = turnsWorker(fixtureProfile, { segmentation: "missing", embedding: "missing" });
-    expect(await localCompute(missing).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
+    expect(await localCompute({ worker: missing }).run(job, fixtureScope())).toMatchObject({ fault: "unavailable" });
     job.body[0]! ^= 1;
     expect(await run()).toMatchObject({ fault: "invalid" });
 });
@@ -1591,17 +1596,29 @@ test("a worker cannot publish after its deadline even if processing delayed the 
     const job = audioJob(fixturePcm(), fixtureProfile.id);
     let now = Date.now();
     const scope = fixtureScope();
-    const worker = localCompute(
-        {
+    const worker = localCompute({
+        worker: {
             profile: fixtureProfile,
             async execute() {
                 now = scope.deadlineMs + 1;
                 return { kind: "silence" };
             },
         },
-        () => now
-    );
+        now: () => now,
+    });
     expect(await worker.run(job, scope)).toMatchObject({ fault: "timeout" });
+    now = Date.now();
+    const thrown = localCompute({
+        worker: {
+            profile: fixtureProfile,
+            async execute() {
+                now = scope.deadlineMs + 1;
+                throw new Error("the worker failed after its deadline");
+            },
+        },
+        now: () => now,
+    });
+    expect(await thrown.run(job, scope)).toMatchObject({ fault: "timeout" });
 });
 
 test("overlap in the verified portion of a clipped line withholds attribution without claiming full coverage", async () => {
@@ -1785,7 +1802,7 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
                 };
             },
         });
-        const result = await localCompute(worker).run(
+        const result = await localCompute({ worker }).run(
             { submission, body },
             { ...fixtureScope(), signal: cancel.signal }
         );
@@ -1794,6 +1811,40 @@ test("synthetic excerpt selection releases its binding on error, cancellation an
         expect(aborted).toBe(stage === "abort");
         expect("fault" in result).toBe(stage !== "ok");
     }
+
+    const bound = (dispose: () => Promise<void>, approved: () => boolean, disposeMs?: number) =>
+        localCompute({
+            worker: selectionWorker({
+                profile,
+                approved,
+                disposeMs,
+                open: async () => ({ id: profile.id, choose: async () => [0], dispose }),
+            }),
+        }).run({ submission, body }, fixtureScope());
+
+    // Approval can go away while an asynchronous teardown is still pending.
+    let approved = true;
+    const teardown = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const pending = bound(
+        () => {
+            entered.resolve();
+            return teardown.promise;
+        },
+        () => approved
+    );
+    await entered.promise;
+    approved = false;
+    teardown.resolve();
+    expect(await pending).toMatchObject({ fault: "unavailable" });
+
+    // A teardown that never settles ends the job, so the host can free its slot.
+    const stuck = await bound(
+        () => new Promise<void>(() => {}),
+        () => true,
+        20
+    );
+    expect(stuck).toMatchObject({ fault: "failed" });
 });
 
 test.skipIf(!Bun.which("ffmpeg"))(
@@ -1824,7 +1875,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
             const { MeetingEngine } = await import("./engine/MeetingEngine");
             const { sha256File } = await import("@genesiscz/utils/fs/hash");
             const piece = { path, sha256: sha256File(path), sourceMeetingId: "fixture", offsetMs: 3000 };
-            const own = await decodeTrack(piece, "mic", 0);
+            const own = await decodeTrack({ piece, seat: "mic", channel: 0 });
             const engine = new MeetingEngine(
                 substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" })
             );
@@ -1837,13 +1888,18 @@ test.skipIf(!Bun.which("ffmpeg"))(
                 maxErrorSec: 0.0001,
                 markers: [0, 1, 2].map((sec) => ({ sample: sec * DECODE_RATE, transcriptSec: 3 + sec * 1.001 })),
             };
-            const drift = await decodeTrack(piece, "mic", 0, undefined, { engine, measurements: [input] });
+            const drift = await decodeTrack({
+                piece,
+                seat: "mic",
+                channel: 0,
+                timing: { engine, measurements: [input] },
+            });
             expect(drift.clock.binding).toBe("piece-drift");
             expect(drift.pcm.address.pcmDigest).toBe(own.pcm.address.pcmDigest);
             expect(drift.pcm.address.clockMapId).not.toBe(own.pcm.address.clockMapId);
             expect(drift.clock.secPerSample * DECODE_RATE).toBeCloseTo(1.001, 6);
             const fit = (measurements: (typeof input)[]) =>
-                decodeTrack(piece, "mic", 0, undefined, { engine, measurements });
+                decodeTrack({ piece, seat: "mic", channel: 0, timing: { engine, measurements } });
             await expect(fit([])).rejects.toThrow("clock");
             await expect(fit([input, input])).rejects.toThrow("clock");
             await expect(fit([{ ...input, sourceRevision: "f".repeat(64) }])).rejects.toThrow("clock");

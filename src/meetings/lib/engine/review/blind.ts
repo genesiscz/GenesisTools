@@ -214,7 +214,8 @@ export function prepareReview({
                 continue;
             }
 
-            const occurrence = question.clip;
+            // The question's clip plays its first term. Every other term target is placed where its word is said.
+            const occurrence = question.decides[0] === id ? question.clip : undefined;
             const timedWord =
                 item.kind === "term" &&
                 occurrence &&
@@ -222,7 +223,7 @@ export function prepareReview({
                 occurrence.fromSec >= question.fromSec &&
                 occurrence.toSec > occurrence.fromSec;
             const located = item.kind === "term" && lines ? termPassage(item, lines) : undefined;
-            const { fromSec, toSec } = located?.clip ?? (timedWord ? occurrence : scope);
+            const { fromSec, toSec } = timedWord ? occurrence : (located?.clip ?? scope);
             const context = located?.line ?? { fromSec, toSec };
             const contextTo = Math.min(playbackEnd ?? context.toSec + 2, context.toSec + 2);
             const about = item.kind === "speaker-range" ? "speaker" : item.kind === "term" ? "term" : "text";

@@ -1,4 +1,4 @@
-// Copied from /Users/Martin/Tresors/Projects/LEFTEQ/vitrinka/internal/web/src/kit/atoms/kbd.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
+// Copied from vitrinka/internal/web/src/kit/atoms/kbd.tsx at 2026-12-07T13:43:57+01:00 at commit hash 105f7bf7946714080091c3cc3efe965a1f2b22ab
 // ONE key face (PM page grammar § 13, polish loop 5 K5-17, P225): the kit
 // Kbd cap — mono at the key role in a --kbd-h box with --r-check corners and
 // a 1px ring — in running text, a menu's shortcut column and inside a verb

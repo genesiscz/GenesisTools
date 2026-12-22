@@ -124,7 +124,7 @@ export class SherpaDiarizer implements Diarizer {
             return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
         }
 
-        const deadline = Date.now() + timeoutMs;
+        const deadline = performance.now() + timeoutMs;
         let stage = "missing local models";
         try {
             const segmentation = modelPath(models.segmentation);
@@ -162,7 +162,7 @@ export class SherpaDiarizer implements Diarizer {
                     "--no-env-file",
                     join(import.meta.dir, "sherpa-worker.ts"),
                     String(process.pid),
-                    String(deadline),
+                    String(Math.max(1, Math.round(deadline - performance.now()))),
                     segmentation,
                     embedding,
                     this.grouping,
@@ -185,7 +185,7 @@ export class SherpaDiarizer implements Diarizer {
             );
             const stop = () => proc.kill("SIGKILL");
             signal?.addEventListener("abort", stop, { once: true });
-            const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
+            const timer = setTimeout(stop, Math.max(1, deadline - performance.now()));
             try {
                 const [exit, wire] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
                 const usage = proc.resourceUsage();
@@ -195,7 +195,7 @@ export class SherpaDiarizer implements Diarizer {
                     cpuMicros: usage ? Number(usage.cpuTime.total) : undefined,
                     maxRSS: usage?.maxRSS,
                 };
-                if (signal?.aborted || Date.now() >= deadline) {
+                if (signal?.aborted || performance.now() >= deadline) {
                     return { kind: "cancelled", reason: signal?.aborted ? "aborted" : "deadline", child };
                 }
 
