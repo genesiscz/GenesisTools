@@ -56,6 +56,11 @@ export interface WorktreeSection {
     install?: string;
     /** Copy `.claude/plans` back to the main checkout on every commit made in a worktree. */
     plansSync?: boolean;
+    /**
+     * Make the source files of a new worktree clones of the main checkout's files (APFS, btrfs, XFS), so a worktree
+     * takes only the space of what it changes. Off when absent. It adds a few seconds to each new worktree.
+     */
+    shareSource?: boolean;
 }
 
 export const WORKTREE_BASE_PRESETS = [".claude/worktrees", ".worktrees", "../"] as const;
@@ -171,6 +176,33 @@ export function validateRepoConfig(raw: unknown): string[] {
         problems.push("`git.mainPrBranch` must be a non-empty string");
     }
 
+    const worktrees = git.worktrees;
+
+    if (worktrees !== undefined) {
+        if (!isRecord(worktrees)) {
+            problems.push("`git.worktrees` must be an object");
+        } else {
+            if (worktrees.base !== undefined && (typeof worktrees.base !== "string" || !worktrees.base.trim())) {
+                problems.push("`git.worktrees.base` must be a non-empty string");
+            }
+
+            if (
+                worktrees.install !== undefined &&
+                (typeof worktrees.install !== "string" || !worktrees.install.trim())
+            ) {
+                problems.push("`git.worktrees.install` must be a non-empty command string");
+            }
+
+            if (worktrees.plansSync !== undefined && typeof worktrees.plansSync !== "boolean") {
+                problems.push("`git.worktrees.plansSync` must be a boolean");
+            }
+
+            if (worktrees.shareSource !== undefined && typeof worktrees.shareSource !== "boolean") {
+                problems.push("`git.worktrees.shareSource` must be a boolean");
+            }
+        }
+    }
+
     if (git.branches === undefined) {
         return problems;
     }
@@ -230,29 +262,6 @@ export function validateRepoConfig(raw: unknown): string[] {
             problems.push(`${where}.environment must be a string`);
         }
     });
-
-    const worktrees = git.worktrees;
-
-    if (worktrees !== undefined) {
-        if (!isRecord(worktrees)) {
-            problems.push("`git.worktrees` must be an object");
-        } else {
-            if (worktrees.base !== undefined && (typeof worktrees.base !== "string" || !worktrees.base.trim())) {
-                problems.push("`git.worktrees.base` must be a non-empty string");
-            }
-
-            if (
-                worktrees.install !== undefined &&
-                (typeof worktrees.install !== "string" || !worktrees.install.trim())
-            ) {
-                problems.push("`git.worktrees.install` must be a non-empty command string");
-            }
-
-            if (worktrees.plansSync !== undefined && typeof worktrees.plansSync !== "boolean") {
-                problems.push("`git.worktrees.plansSync` must be a boolean");
-            }
-        }
-    }
 
     return problems;
 }

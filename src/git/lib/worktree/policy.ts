@@ -18,6 +18,8 @@ export interface WorktreePolicy {
     /** Command to run inside a new worktree, or null when the repo opted out. */
     install: string | null;
     plansSync: boolean;
+    /** Whether a new worktree's source files become clones of the main checkout's. */
+    shareSource: boolean;
 }
 
 export class WorktreeNotConfiguredError extends Error {
@@ -49,6 +51,7 @@ export function worktreePolicy(config: RepoConfig, repoRoot: string): WorktreePo
         baseSetting: base.trim(),
         install: section?.install?.trim() ? section.install.trim() : null,
         plansSync: section?.plansSync === true,
+        shareSource: section?.shareSource === true,
     };
 }
 

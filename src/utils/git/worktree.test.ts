@@ -1,14 +1,25 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shareTrackedFiles } from "@genesiscz/utils/git/share-source";
 import {
     getMainRepoRootSync,
     listWorktrees,
     resolveWorktreeBasePath,
     worktreeByBranch,
 } from "@genesiscz/utils/git/worktree";
+import { getCloneId, supportsClone } from "@genesiscz/utils/macos/apfs";
 
 /** `getMainRepoRootSync` answers "which checkout owns this directory" for two
  *  consumers that resolve durable state from it: the clones daemon registers
@@ -145,5 +156,65 @@ describe("resolveWorktreeBasePath", () => {
     it("a missing .gitignore is created with the pattern", async () => {
         expect(await resolveWorktreeBasePath(repo)).toBe(join(repo, ".claude", "worktrees"));
         expect(readFileSync(gitignore, "utf8")).toBe("\n.claude/worktrees/\n");
+    });
+});
+
+describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
+    let outer: string;
+    let main: string;
+    let worktree: string;
+
+    const git = (cwd: string, ...args: string[]): string =>
+        execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    const read = (root: string, name: string): string => readFileSync(join(root, name), "utf8");
+
+    beforeEach(() => {
+        outer = realpathSync(mkdtempSync(join(tmpdir(), "gt-share-source-")));
+        main = join(outer, "main");
+        worktree = join(outer, "linked");
+        mkdirSync(join(main, "src"), { recursive: true });
+        git(main, "init", "-b", "main");
+        git(main, "config", "user.email", "tester@example.com");
+        git(main, "config", "user.name", "Tester");
+        writeFileSync(join(main, "same.txt"), "same\n");
+        writeFileSync(join(main, "src", "edited.ts"), "one\n");
+        writeFileSync(join(main, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+        writeFileSync(join(main, "gone.txt"), "gone\n");
+        git(main, "add", ".");
+        git(main, "commit", "-m", "seed");
+        git(main, "worktree", "add", "-b", "side", worktree);
+    });
+
+    afterEach(() => {
+        rmSync(outer, { recursive: true, force: true });
+    });
+
+    it("clones the files both checkouts hold, and nothing else", async () => {
+        expect(supportsClone(outer)).toBe(true);
+        // Uncommitted work of the same length, hidden from git: the size and `git status` both call it unchanged.
+        git(main, "update-index", "--assume-unchanged", "src/edited.ts");
+        writeFileSync(join(main, "src", "edited.ts"), "two\n");
+        rmSync(join(main, "gone.txt"));
+
+        const result = await shareTrackedFiles({ from: main, to: worktree });
+
+        expect(result).toEqual({ shared: 2, bytes: "same\n".length + "#!/bin/sh\n".length, kept: 2 });
+        expect(getCloneId(join(worktree, "same.txt"))).toBe(getCloneId(join(main, "same.txt")));
+        expect(read(worktree, "src/edited.ts")).toBe("one\n");
+        expect(read(worktree, "gone.txt")).toBe("gone\n");
+        expect(statSync(join(worktree, "run.sh")).mode & 0o111).toBe(0o111);
+        expect(git(worktree, "status", "--porcelain")).toBe("");
+    });
+
+    it("a later edit on one side never shows on the other", async () => {
+        await shareTrackedFiles({ from: main, to: worktree });
+        writeFileSync(join(worktree, "same.txt"), "mine\n");
+
+        expect(read(main, "same.txt")).toBe("same\n");
+        expect(git(worktree, "status", "--porcelain")).toBe(" M same.txt\n");
+    });
+
+    it("refuses the main checkout", async () => {
+        await expect(shareTrackedFiles({ from: worktree, to: main })).rejects.toThrow("not a linked worktree");
     });
 });
