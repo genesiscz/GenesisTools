@@ -6,6 +6,12 @@ const PAIR_ADDRESS_LIMIT = 10_000;
 export class PairRateLimit {
     private readonly entries = new Map<string, number[]>();
     private reapAt = 0;
+    private readonly attempts: number;
+
+    /** `attempts`: tries per address in the window; a budget that many callers share needs more than one person's. */
+    constructor(options: { attempts?: number } = {}) {
+        this.attempts = options.attempts ?? PAIR_ATTEMPTS;
+    }
 
     allow(address: string | undefined): boolean {
         const key = address ?? "unknown";
@@ -30,7 +36,7 @@ export class PairRateLimit {
         }
 
         const recent = previous?.filter((at) => at > cutoff) ?? [];
-        if (recent.length >= PAIR_ATTEMPTS) {
+        if (recent.length >= this.attempts) {
             return false;
         }
 

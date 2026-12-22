@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { claimedHandoffTree, handoffClaimantIds } from "@genesiscz/utils/work/claimed-handoffs";
 import { gatherContext } from "@genesiscz/utils/work/context";
@@ -28,7 +29,8 @@ const devices = {
         return 1;
     },
 };
-const server = serverHost({ devices, url: "https://work.example.com" });
+// A server with a vault key; the test of a server without one passes no answer and sets the environment.
+const server = serverHost({ devices, url: "https://work.example.com", vault: true });
 const PROJECT = "TestProj";
 let db: Database;
 const ids: Record<string, PersonId> = {};
@@ -396,6 +398,21 @@ describe("the table of hosts", () => {
             // Reminders are a connector, not a port: the host's connector table holds them exactly when it has them.
             expect("reminders" in connectorsFor(host.facts.has)).toBe(host.facts.has.has("reminders"));
         }
+    });
+
+    test("a server host has the vault only with a key, as its HTTP server says; an explicit answer wins", async () => {
+        const url = "https://work.example.com";
+        const vaultOf = (vault?: boolean) =>
+            serverHost({ devices, url, ...(vault !== undefined ? { vault } : {}) }).facts.has.has("vault");
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_MASTER_KEY: undefined }, () => {
+            expect(vaultOf()).toBe(false);
+            expect(vaultOf(true)).toBe(true);
+        });
+        await env.testing.withOverrides({ GENESIS_TOOLS_MASTER_KEY: Buffer.alloc(32, 7).toString("base64") }, () => {
+            expect(vaultOf()).toBe(true);
+            expect(vaultOf(false)).toBe(false);
+        });
     });
 
     test("a home with the server config is a server host", () => {

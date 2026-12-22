@@ -4,6 +4,7 @@
  * `tools work serve proxy caddy` prints a Caddy site that puts the server behind https.
  */
 import { resolve } from "node:path";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { logger, out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import {
@@ -13,7 +14,7 @@ import {
     type WorkServerConfig,
     writeWorkServerConfig,
 } from "../lib/server/config";
-import { startWorkServer } from "../lib/server/serve";
+import { startWorkServer, type WorkServer } from "../lib/server/serve";
 
 interface ServeFlags {
     publicUrl?: string;
@@ -77,16 +78,33 @@ async function serve(flags: ServeFlags): Promise<void> {
 
     if (started.firstAdminCode !== null) {
         out.println(
-            `No admin has a device yet. Join as the first admin within ${config.identity.providers.invite.ttlMinutes} minutes with this code: ${started.firstAdminCode}`
+            `No admin has signed in yet. Join as the first admin within ${config.identity.providers.invite.ttlMinutes} minutes with this code: ${started.firstAdminCode}`
         );
     }
 
-    const stop = async (): Promise<void> => {
-        await started.stop();
-        process.exit(0);
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    await holdUntilStopped(started);
+    process.exit();
+}
+
+/**
+ * Keeps the server until Ctrl-C or SIGTERM, then stops it. The interrupt handler stays while the server stops, so the
+ * copy of the Ctrl-C that the launcher forwards never ends the process in the middle of the cleanup.
+ */
+export async function holdUntilStopped(server: Pick<WorkServer, "stop">): Promise<void> {
+    await withInterrupt(
+        async (signal) => {
+            await new Promise<void>((resolve) => {
+                if (signal.aborted) {
+                    resolve();
+                    return;
+                }
+
+                signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            await server.stop();
+        },
+        { handleTermination: true }
+    );
 }
 
 /** A Caddy site for the public address, proxying to the listen address. */

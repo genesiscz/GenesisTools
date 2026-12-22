@@ -357,6 +357,16 @@ describe("passkey provider", () => {
         expect(isProven(await tryFrom("https://other.test", 2))).toBe(false);
     });
 
+    test("an IP address is no site for a passkey, over https too; a domain name and localhost are", () => {
+        const availableAt = (publicUrl: string) => passkey().available?.(ctxOf("passkey", null, publicUrl));
+
+        expect(availableAt("https://192.0.2.10")).toBe(false);
+        expect(availableAt("https://[2001:db8::1]:8443")).toBe(false);
+        expect(availableAt("http://127.0.0.1:3079")).toBe(false);
+        expect(availableAt("https://work.example.test")).toBe(true);
+        expect(availableAt(ORIGIN)).toBe(true);
+    });
+
     test("a registration needs a session, and the session that asked for the challenge", async () => {
         const provider = passkey();
         const authenticator = await softAuthenticator();

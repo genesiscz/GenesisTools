@@ -108,6 +108,8 @@ export class DeviceStore {
         }
 
         this.pending = this.pending.filter((entry) => entry !== match);
+        // Wrong codes in a row: a right one ends the row, so typos of different people never add up.
+        this.failures = 0;
         const issued = await this.addDevice({ name: deviceName, subject: match.subject });
         log.info({ deviceId: issued.deviceId }, "share device paired");
 

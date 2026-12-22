@@ -34,6 +34,11 @@ const log = logger.child({ component: "work:entry" });
 export const DEVICE_COOKIE = "work_device";
 /** About 400 days, the longest a browser keeps a cookie; the device itself lives until it is revoked. */
 const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60;
+/**
+ * Code tries in the window for all requests without a known address together. A code has 31^8 values, so this many
+ * guesses find none, and a team that shares one address still has room for its typos.
+ */
+export const UNKNOWN_ADDRESS_CODE_TRIES = 30;
 const LOOPBACK_HOST = /^(?:localhost|\[::1\]|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/;
 
 /**
@@ -130,6 +135,7 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
     const listed = new Set([new URL(options.publicUrl).origin, ...options.clientOrigins]);
     const clients = new Set(options.clientOrigins);
     const codeTries = new PairRateLimit();
+    const unknownCodeTries = new PairRateLimit({ attempts: UNKNOWN_ADDRESS_CODE_TRIES });
     const invite = providers.find(isInvite) ?? null;
     const cookieAttributes = deviceCookieAttributes(options.publicUrl);
 
@@ -146,6 +152,10 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
     function notSignedIn(clearCookie: boolean): Response {
         const response = authRefuse(401, "NOT_SIGNED_IN", "Not signed in to this work server.");
         return clearCookie ? withCookie(response, null) : response;
+    }
+
+    function codeTryAllowed(address: string | undefined): boolean {
+        return address === undefined ? unknownCodeTries.allow(undefined) : codeTries.allow(address);
     }
 
     function addressOf(request: Request): string | undefined {
@@ -271,10 +281,9 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             return surfaceRefusal();
         }
 
-        // Without a known address the device store's own limit holds: five wrong codes drop every pending code.
-        const address = addressOf(request);
-
-        if (provider.face.kind === "code" && address !== undefined && !codeTries.allow(address)) {
+        // A wrong code never drops the codes of other people, so the tries are bounded here: per address, and in one
+        // shared budget for the requests without a known address (no trusted proxy).
+        if (provider.face.kind === "code" && !codeTryAllowed(addressOf(request))) {
             return authRefuse(429, "TOO_MANY", "Too many tries; wait a few minutes.");
         }
 

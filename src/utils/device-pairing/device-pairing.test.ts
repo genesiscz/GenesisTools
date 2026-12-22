@@ -68,6 +68,23 @@ describe("device pairing", () => {
         expect(await devices.pair(live.code, "too late")).toBeNull();
     });
 
+    test("a right code ends the row of wrong ones, so typos before and after it never add up", async () => {
+        const first = devices.createPairingCode();
+        const second = devices.createPairingCode();
+
+        for (let attempt = 1; attempt < MAX_PAIR_FAILURES; attempt++) {
+            expect(await devices.pair("WRONG-CODE", "typo")).toBeNull();
+        }
+
+        expect(await devices.pair(first.code, "work")).not.toBeNull();
+
+        for (let attempt = 1; attempt < MAX_PAIR_FAILURES; attempt++) {
+            expect(await devices.pair("WRONG-CODE", "typo")).toBeNull();
+        }
+
+        expect(await devices.pair(second.code, "phone")).not.toBeNull();
+    });
+
     test("concurrent redemptions preserve both devices in the version 1 file", async () => {
         const first = devices.createPairingCode();
         const second = devices.createPairingCode();

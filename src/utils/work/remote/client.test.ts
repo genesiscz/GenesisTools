@@ -142,6 +142,47 @@ describe("workServerClient", () => {
         expect(SafeJSON.parse(seen[0].body, { strict: true })).toMatchObject({ call: { request: "req-7" } });
     });
 
+    test("a body that breaks after the headers is no answer: a write is sent again, a read is a WorkOfflineError", async () => {
+        const broken = (): Response =>
+            new Response(
+                new ReadableStream({
+                    pull(controller) {
+                        controller.error(new TypeError("the connection closed"));
+                    },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } }
+            );
+        let attempts = 0;
+        const halfway = Object.assign(
+            async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
+                attempts += 1;
+                return attempts === 1 ? broken() : okReply("add", { ref: "w_2" });
+            },
+            { preconnect: fetch.preconnect }
+        );
+
+        const reply = await workServerClient({
+            base: "http://127.0.0.1:9",
+            auth: { kind: "none" },
+            fetch: halfway,
+        }).call("add", {}, { call: { request: "req-9" } });
+
+        expect(reply.ok).toBe(true);
+        expect(attempts).toBe(2);
+
+        const alwaysBroken = Object.assign(async (): Promise<Response> => broken(), { preconnect: fetch.preconnect });
+        const error = await workServerClient({
+            base: "http://127.0.0.1:9",
+            auth: { kind: "none" },
+            fetch: alwaysBroken,
+        })
+            .call("list", {})
+            .catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(WorkOfflineError);
+        expect(error).toMatchObject({ kind: "read", method: "list" });
+    });
+
     test("a write that gets no answer twice is a WorkOfflineError of kind write", async () => {
         let attempts = 0;
         const dead = Object.assign(
