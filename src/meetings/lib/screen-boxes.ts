@@ -86,16 +86,35 @@ export function readOcrRows(path: string): OcrRow[] {
 export function readScreenRows(folder: string, verifyCapture = false): { rows: OcrRow[]; pending: number } {
     const path = join(folder, "ocr.jsonl");
     const indexed = readIndexRows(folder);
-    const captures = verifyCapture ? Map.groupBy(indexed, (row) => row.file) : undefined;
+    const captures = verifyCapture ? Map.groupBy(indexed, (row) => frameKey(row.file)) : undefined;
     const focused = new Map(
         indexed
             .filter((row) => row.focusedDisplayId !== undefined)
             .map((row) => [frameKey(row.file), row.focusedDisplayId!])
     );
     // A still-running older OCR worker may omit this capture metadata; the frame index is authoritative.
-    const rows = (existsSync(path) ? readOcrRows(path) : []).map((row) =>
-        focused.has(frameKey(row.file)) ? { ...row, focusedDisplayId: focused.get(frameKey(row.file)) } : row
-    );
+    const rows = (existsSync(path) ? readOcrRows(path) : []).map((row): OcrRow => {
+        const matches = captures?.get(frameKey(row.file));
+        if (verifyCapture && matches?.length !== 1) {
+            return { ...row, text: "", blocks: [], pending: true };
+        }
+        const capture = matches?.[0];
+        if (capture) {
+            const agrees =
+                Date.parse(row.at) === Date.parse(capture.at) &&
+                (row.displayId === undefined || row.displayId === capture.displayId);
+            return {
+                ...row,
+                at: capture.at,
+                displayId: capture.displayId,
+                focusedDisplayId: capture.focusedDisplayId,
+                ...(!agrees ? { text: "", blocks: [], pending: true as const } : {}),
+            };
+        }
+
+        const key = frameKey(row.file);
+        return focused.has(key) ? { ...row, focusedDisplayId: focused.get(key) } : row;
+    });
     const done = new Set(rows.map((row) => frameKey(row.file)));
     const waiting = indexed.filter((entry) => !done.has(frameKey(entry.file)));
 

@@ -431,6 +431,19 @@ describe("saved screen evidence", () => {
         expect(readScreenRows(dir, true).rows[0]).toMatchObject({ text: "", blocks: [], pending: true });
     });
 
+    it("verified reading keeps a row whose frame the pass has renamed in the index alone", () => {
+        const dir = mkdtempSync(join(folder, "half-renamed-"));
+        const at = "2026-03-02T09:00:01.000Z";
+        const indexed = { file: "frames/f1-d1.webp", at, displayId: 1, focusedDisplayId: 2, changePercent: 100 };
+        const read = { file: "frames/f1-d1.jpg", at, displayId: 1, text: "Roadmap", blocks: [] };
+        writeFileSync(join(dir, "frames.jsonl"), `${SafeJSON.stringify({ ...indexed, reason: "change" })}\n`);
+        writeFileSync(join(dir, "ocr.jsonl"), `${SafeJSON.stringify(read)}\n`);
+
+        const { rows, pending } = readScreenRows(dir, true);
+        expect(pending).toBe(0);
+        expect(rows).toEqual([{ ...read, focusedDisplayId: 2 }]);
+    });
+
     it("places saved frames on the transcript's zero, not on the stored recording clock", async () => {
         const store = new MeetingStore(new Storage("meetings"));
         const id = "2026-03-02_10-00-context";
