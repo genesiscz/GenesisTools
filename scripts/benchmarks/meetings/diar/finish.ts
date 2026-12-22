@@ -698,6 +698,9 @@ function guessedName(shown: string): string {
     return /^\[(.+?)(?:: \d+ %)?\]$/.exec(shown)?.[1] ?? shown;
 }
 
+/** A voice or a source label that shows its number (`[Person 2]`, `[Speaker 1: 90 %]`) names nobody. */
+const NUMBER = /^(?:Person|Speaker) \d+$/;
+
 function scoreMeeting(input: {
     lines: readonly LineResult[];
     truth: Map<number, string>;
@@ -711,7 +714,7 @@ function scoreMeeting(input: {
         tally.lines += 1;
         const line = lines[index];
         const shown = line?.shown ?? null;
-        if (!line || !shown) {
+        if (!line || !shown || NUMBER.test(guessedName(shown))) {
             tally.none += 1;
             continue;
         }
