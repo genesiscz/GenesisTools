@@ -46,10 +46,16 @@ Needs **Accessibility** access for the calling process (System Settings > Privac
 | Inspection | `get` |
 | Interaction | `press`, `perform`, `set`, `click`, `scroll`, `focus`, `type`, `hotkey`, `screenshot` |
 | Vision | `ocr` |
+| Speech | `live-speech` |
 | State | `snapshot`, `restore`, `record` |
 
 `hittest` takes screen coordinates and no `--app`. `apps`, `hotkey`, `snapshot`, `restore`,
-`record` and `ocr --image` also run without one.
+`record`, `live-speech` and `ocr --image` also run without one.
+
+`live-speech` prints one JSON line for each event, not one result: `ready`, `start`, `partial`, `pause` (a quick guess
+after `--pause-ms` of silence), `final` (the careful text after `--end-ms`) and `error`. It needs no permission: the
+caller owns the microphone and writes 16-bit mono PCM to its stdin. A language whose model is not on the Mac is
+downloaded by macOS once. See [the decision](../../docs/adr/0103-live-talk.md).
 
 All output is JSON on stdout: `{"ok": true, ...}` or `{"ok": false, "error": "..."}`.
 

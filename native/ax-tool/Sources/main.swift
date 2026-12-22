@@ -37,6 +37,9 @@ if args.count < 2 || args[1] == "--help" || args[1] == "-h" {
                               [--selection text|cursor_before|cursor_after]
                       paste: --text TEXT [--format text|md|html]; restores the clipboard on every exit path unless another writer copied something new
                       Refuses stale app/window/tree/index. No automatic retries or focus. Refresh with see after action.
+      ax-tool live-speech --languages en-US,cs-CZ [--rate 16000] [--pause-ms 130] [--end-ms 450] [--verbose]
+                      Speech on stdin (16-bit mono PCM) to JSON lines on stdout: ready, start, partial, pause, final, error.
+                      On-device (macOS 26 or later). pause is a quick guess after a short silence, final is the careful text.
       ax-tool preflight --app <name> [--depth <n>] [--wanted g1,g2]  Discover everything (see above)
                         --wanted groups: screens,frontmost,windows,elements,browser,plan
                         (elements truncated 15/role; --wanted elements:<Role> = full one role)
@@ -177,6 +180,7 @@ if command == "live-vision" {
     cmdLiveVision()
     exit(0)
 }
+if command == "live-speech" { cmdLiveSpeech() }
 if command == "live-choice" {
     cmdLiveChoice()
     exit(0)
