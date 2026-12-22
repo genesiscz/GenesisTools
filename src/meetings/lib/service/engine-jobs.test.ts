@@ -8,7 +8,7 @@ import { ui } from "@genesiscz/utils/cli/ui";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { Command } from "commander";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
@@ -655,6 +655,39 @@ describe("one run", () => {
             "The voices in the recording were not heard (missing local speech models), so the names there come without the sound.",
         ]);
         expect(unheardNotes([])).toEqual([]);
+    });
+
+    test("listens once more when a time limit stopped the sound, and counts what both runs left open", async () => {
+        const range = (id: string, status: "suggested" | "rejected") =>
+            meetingItemSchema.parse({
+                id,
+                kind: "speaker-range",
+                label: "Speaker 1",
+                fromSec: 0,
+                toSec: 0,
+                speaker: "Alice Example",
+                status,
+                rules: [],
+                suggestedAt: new Date(START).toISOString(),
+            });
+        let runs = 0;
+        const { result, heard } = await guess(async ({ store, record, mode }) => {
+            runs++;
+            const items = runs === 1 ? [range("i1", "suggested")] : [range("i1", "rejected"), range("i2", "suggested")];
+            await store.update(record.id, { command: "fixture", change: "guesses" }, (saved) => {
+                saved.items = items;
+            });
+            return {
+                ...answer(mode),
+                fresh: items.slice(-1),
+                words: { witness: "model", calls: [`call-${runs}`] },
+                unheard: runs === 1 ? [{ side: "call", reason: "deadline" }] : [],
+            };
+        });
+        expect(runs).toBe(2);
+        expect(heard).toContain("The sound took too long on a busy Mac. The engine listens once more.");
+        expect(result).toMatchObject({ guesses: 1, questions: 0, calls: ["call-1", "call-2"] });
+        expect((result as { notes: string[] }).notes.join(" ")).not.toContain("were not heard");
     });
 
     test("says whose saved voices it compared, and how many people that gave", async () => {
