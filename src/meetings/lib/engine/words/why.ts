@@ -15,7 +15,7 @@ interface Told {
 const FACT_WORDS: Record<WitnessId, (fact: Told) => string> = {
     "one-speaker": ({ person, long }) =>
         `The call marked ${person}${long} while this voice spoke, and nearly nobody else.`,
-    "mostly-one-speaker": ({ person, long }) => `The call mostly marked ${person} while this voice spoke${long}.`,
+    "mostly-one-speaker": ({ person, long }) => `The call mostly marked ${person}${long} while this voice spoke.`,
     alone: ({ person, self, long }) =>
         `This is the only voice at your microphone${long}${self ? "" : `, and only ${person} sat there`}.`,
     "call-of-two": ({ person }) => `Only you and ${person} were in the call, and this is the only voice of the call.`,

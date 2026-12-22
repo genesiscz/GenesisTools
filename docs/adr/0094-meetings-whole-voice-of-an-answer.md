@@ -113,3 +113,5 @@ of 4 December is private and is in no number. Ear truth is a line that a person 
   longest clean part. In seven meetings that start with an empty library the setting then saves one question more (20
   against 21), so it stays off.
 - Samples that an earlier backfill saved stay in the library. The guard refuses new ones, and it removes none.
+- Since [0125](0125-meetings-witnesses-name-and-teach.md) a voice that the facts of its meeting name for sure teaches in the
+  same way, by its own setting.
