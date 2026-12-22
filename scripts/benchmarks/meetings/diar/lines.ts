@@ -3,7 +3,7 @@
  * one person together and those of two people apart. The arithmetic moved here from `room-pairs.ts`, which imports
  * it back.
  */
-import type { LineScore, SpeakerTurn } from "./types";
+import type { LineScore, Span, SpeakerTurn } from "./types";
 
 export interface Stretch {
     from: number;
@@ -42,20 +42,29 @@ export function saidWithin(
 
 /** The group covering more than half of the stretch (else null), and the length any group covers. */
 export function coverOf(stretch: Stretch, turns: readonly GroupedStretch[]): { group: string | null; covered: number } {
-    const length = stretch.to - stretch.from;
-    const cover = new Map<string, number>();
-    const covered: Array<[number, number]> = [];
-    for (const turn of turns) {
-        const from = Math.max(turn.from, stretch.from);
-        const to = Math.min(turn.to, stretch.to);
-        if (to > from) {
-            cover.set(turn.group, (cover.get(turn.group) ?? 0) + to - from);
-            covered.push([from, to]);
-        }
-    }
+    return coverAll([stretch], turns);
+}
 
-    const [best, size] = [...cover.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
-    return { group: best && size > length / 2 ? best : null, covered: unionLength(covered) };
+/** `coverOf` over all the stretches together. The turns of one group may overlap: its cover is their union. */
+function coverAll(
+    stretches: readonly Stretch[],
+    turns: readonly GroupedStretch[]
+): { group: string | null; covered: number } {
+    const length = unionLength(stretches.map(({ from, to }) => [from, to]));
+    const inside = stretches.flatMap((stretch) =>
+        turns.flatMap((turn) => {
+            const from = Math.max(turn.from, stretch.from);
+            const to = Math.min(turn.to, stretch.to);
+            return to > from ? [{ group: turn.group, span: [from, to] as [number, number] }] : [];
+        })
+    );
+    const [best] = [...Map.groupBy(inside, (part) => part.group)]
+        .map(([group, parts]) => ({ group, size: unionLength(parts.map((part) => part.span)) }))
+        .sort((a, b) => b.size - a.size);
+    return {
+        group: best?.group && best.size > length / 2 ? best.group : null,
+        covered: unionLength(inside.map((part) => part.span)),
+    };
 }
 
 /**
@@ -77,6 +86,66 @@ export function lineOfClip(
         (span) => Math.min(span.toSec, clip.toSec) - Math.max(span.fromSec, clip.fromSec) >= share * length
     );
     return held.length === 1 ? held[0]!.index : undefined;
+}
+
+/**
+ * The lines of a page that asks for exactly these rows. A row's own times win over the candidate of the same number: the
+ * page plays the seconds that were asked for. A row without times needs a candidate line.
+ */
+export function askedLines<T extends { index: number; fromSec: number; toSec: number; micShare: number }>(
+    rows: ReadonlyArray<{ line: number; fromSec?: number; toSec?: number }>,
+    candidates: readonly T[]
+): Array<T | { index: number; fromSec: number; toSec: number; micShare: number }> {
+    return rows
+        .flatMap(({ line, fromSec, toSec }) =>
+            fromSec !== undefined && toSec !== undefined
+                ? { index: line, fromSec, toSec, micShare: 1 }
+                : (candidates.find((one) => one.index === line) ?? [])
+        )
+        .sort((a, b) => a.fromSec - b.fromSec);
+}
+
+/** The reference speaker with most of the speech of each line, and with most of the speech under each group's lines. */
+export function ownersOf(trial: {
+    lines: ReadonlyArray<Span & { index: number; group: string }>;
+    reference: readonly SpeakerTurn[];
+}): { lines: Map<number, string>; groups: Map<string, string> } {
+    const reference = [...trial.reference].sort((a, b) => a.start - b.start);
+    const longest = Math.max(0, ...reference.map((turn) => turn.end - turn.start));
+    const lines = new Map<number, string>();
+    const perGroup = new Map<string, Map<string, number>>();
+    const most = (seconds: ReadonlyMap<string, number>) => [...seconds].sort((a, b) => b[1] - a[1])[0]?.[0];
+    for (const line of trial.lines) {
+        let low = 0;
+        let high = reference.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (reference[middle]!.start < line.start - longest) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        const over = new Map<string, number>();
+        const inGroup = perGroup.get(line.group) ?? new Map<string, number>();
+        for (let i = low; i < reference.length && reference[i]!.start < line.end; i++) {
+            const { start, end, speaker } = reference[i]!;
+            const seconds = Math.min(end, line.end) - Math.max(start, line.start);
+            if (seconds > 0) {
+                over.set(speaker, (over.get(speaker) ?? 0) + seconds);
+                inGroup.set(speaker, (inGroup.get(speaker) ?? 0) + seconds);
+            }
+        }
+
+        const owner = most(over);
+        if (owner !== undefined) {
+            lines.set(line.index, owner);
+            perGroup.set(line.group, inGroup);
+        }
+    }
+
+    return { lines, groups: new Map([...perGroup].map(([group, seconds]) => [group, most(seconds)!])) };
 }
 
 /** Average-linkage agglomerative clustering on a similarity matrix, merging while the best link is >= cutoff. */
@@ -158,23 +227,6 @@ export interface TruthSpan {
 export const LINE_TIMES = ["segments", "span"] as const;
 export type LineTime = (typeof LINE_TIMES)[number];
 
-/** The group covering more than half of all the stretches together, else null. */
-function groupOver(stretches: readonly Stretch[], turns: readonly GroupedStretch[]): string | null {
-    const length = unionLength(stretches.map(({ from, to }) => [from, to]));
-    const inside = stretches.flatMap((stretch) =>
-        turns.flatMap((turn) => {
-            const from = Math.max(turn.from, stretch.from);
-            const to = Math.min(turn.to, stretch.to);
-            return to > from ? [{ group: turn.group, span: [from, to] as [number, number] }] : [];
-        })
-    );
-    const cover = [...Map.groupBy(inside, (part) => part.group)].map(([group, parts]) => ({
-        group,
-        size: unionLength(parts.map((part) => part.span)),
-    }));
-    return cover.find(({ size }) => size > length / 2)?.group ?? null;
-}
-
 /**
  * A line belongs to the hypothesis speaker that covers more than half of its time (`LineTime`); an uncovered line is a group of its own
  * in the pair count. `groups` counts the distinct hypothesis speakers the truth lines fall into. A precision or recall
@@ -191,8 +243,7 @@ export function scoreLines(input: {
     const turns = input.turns.map((turn) => ({ from: turn.start, to: turn.end, group: turn.speaker }));
     const saidOf = (line: TruthSpan) => (input.time === "span" ? undefined : line.said);
     const groupOf = input.lines.map((line) => {
-        const said = saidOf(line);
-        return said ? groupOver(said, turns) : coverOf({ from: line.fromSec, to: line.toSec }, turns).group;
+        return coverAll(saidOf(line) ?? [{ from: line.fromSec, to: line.toSec }], turns).group;
     });
     const names = new Map<string, number>();
     const clusterOf = new Map<number, number>();

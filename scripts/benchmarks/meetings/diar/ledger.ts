@@ -93,13 +93,7 @@ export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omi
 }
 
 function rowsByLine(rows: readonly LineTruth[]): Map<string, LineTruth[]> {
-    const byLine = new Map<string, LineTruth[]>();
-    for (const row of rows) {
-        const key = `${row.meeting}#${row.line}`;
-        byLine.set(key, [...(byLine.get(key) ?? []), row]);
-    }
-
-    return byLine;
+    return Map.groupBy(rows, (row) => `${row.meeting}#${row.line}`);
 }
 
 /**
@@ -147,6 +141,26 @@ export function truthOf(truth: TruthLedger, meeting: string): Map<number, Person
     }
 
     return lines;
+}
+
+/**
+ * The person of each line, for every meeting the ledger holds a row of. A meeting whose rows are all refused (conflicts,
+ * several people, somebody unnamed) has an empty entry: it was judged, so nobody may take its truth from the record.
+ */
+export function peopleByLine(truth: TruthLedger): Map<string, Map<number, string>> {
+    const meetings = new Set(truth.lines.map((row) => row.meeting));
+    return new Map(
+        [...meetings].map((meeting) => [
+            meeting,
+            new Map([...truthOf(truth, meeting)].map(([line, { person }]) => [line, person])),
+        ])
+    );
+}
+
+/** One key per source meeting. Two providers may use one id, and a record without a source is only itself. */
+export function sourceKeyOf(record: MeetingRecord): string {
+    const ref = sourceRefOf(record);
+    return ref ? `source:${ref.sourceId}:${ref.sourceMeetingId}` : `record:${record.id}`;
 }
 
 function kindOf(row: LineTruth): PersonTruth {
@@ -405,19 +419,20 @@ async function build(): Promise<void> {
 
     // One source meeting counts once: keep the record a person worked in (the most decided lines).
     const recordTruth = new Map([...opened.values()].map((one) => [one.record.id, recordRows(one, canonical)]));
-    const bySource = new Map<string, string[]>();
-    for (const one of opened.values()) {
-        const source = sourceRefOf(one.record)?.sourceMeetingId ?? one.record.id;
-        bySource.set(source, [...(bySource.get(source) ?? []), one.record.id]);
-    }
+    const bySource = Map.groupBy(
+        [...opened.values()].map((one) => one.record),
+        sourceKeyOf
+    );
 
     const duplicates: Array<{ kept: string; others: string[] }> = [];
     const rows: LineTruth[] = [];
     let droppedCopyRows = 0;
-    for (const ids of bySource.values()) {
-        const ranked = ids.toSorted(
-            (a, b) => (recordTruth.get(b)?.length ?? 0) - (recordTruth.get(a)?.length ?? 0) || a.localeCompare(b)
-        );
+    for (const records of bySource.values()) {
+        const ranked = records
+            .map((record) => record.id)
+            .sort(
+                (a, b) => (recordTruth.get(b)?.length ?? 0) - (recordTruth.get(a)?.length ?? 0) || a.localeCompare(b)
+            );
         const [kept, ...others] = ranked as [string, ...string[]];
         rows.push(...(recordTruth.get(kept) ?? []));
         droppedCopyRows += others.reduce((sum, id) => sum + (recordTruth.get(id)?.length ?? 0), 0);

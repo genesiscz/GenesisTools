@@ -56,3 +56,15 @@ export function corpusOf(id: string | undefined): Corpus {
 
     return corpus;
 }
+
+/** The corpus of a DER. The own meetings hold only the lines somebody named, so silence there is no reference. */
+export function derCorpusOf(id: string | undefined): Corpus {
+    const corpus = corpusOf(id);
+    if (corpus.id === ownCorpus.id) {
+        throw new Error(
+            "The own corpus has truth on single lines only, so it has no DER: score it with `run.ts lines`."
+        );
+    }
+
+    return corpus;
+}

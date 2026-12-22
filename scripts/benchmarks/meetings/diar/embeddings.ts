@@ -16,7 +16,7 @@
  *
  * The first `--model` is the control. In each of `--rounds` subsamples a meeting keeps about 80 % of its lines (a
  * line stays when the SHA-256 of the round and its number falls under 80 %), and every model's AUC on the kept lines
- * is compared with the control's: the report gives the share of rounds a model wins and the 5th and 95th percentile of
+ * is compared with the control's, on the clips that every model could embed (`sharedClips`): the report gives the share of rounds a model wins and the 5th and 95th percentile of
  * the difference, so a difference smaller than the choice of lines shows as such.
  *
  * Every model embeds the same clip before the next clip starts, so a load from other processes falls on all models
@@ -27,6 +27,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createSpeakerEmbedder, type SpeakerEmbedder } from "@genesiscz/utils/ai/local/runtimes/sherpa";
+import { parseNonNegativeInt, parseNonNegativeNumber, parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -35,7 +36,7 @@ import { hypothesisDir, setBenchRoot } from "./corpus";
 import { TRUTH_PARTS } from "./ledger";
 import { ownCorpus, ownLinesByTruth } from "./own";
 import { parseRttm } from "./rttm";
-import { aucOf, cosineTable, eerOf, type PersonVector, pairScores, type Separation, separationOf } from "./separation";
+import { aucOf, eerOf, type PersonVector, pairScores, roundAucs, type Separation, separationOf } from "./separation";
 
 const RATE = 16000;
 
@@ -69,7 +70,7 @@ interface ModelRun {
     embedMs: number;
     audioSec: number;
     unavailable: number;
-    readonly meetings: Array<{ id: string; separation: Separation; against?: Against }>;
+    readonly meetings: Array<{ id: string; separation: Separation; sharedClips: number; against?: Against }>;
     readonly pooled: { same: number[]; different: number[] };
 }
 
@@ -131,9 +132,9 @@ if (!truthPart) {
     throw new Error(`--truth must be one of: ${TRUTH_PARTS.join(", ")}`);
 }
 
-const minSec = Number(args["min-sec"]);
-const threads = Number(args.threads);
-const rounds = Number(args.rounds);
+const minSec = parseNonNegativeNumber(args["min-sec"], "--min-sec");
+const threads = parsePositiveInt("--threads")(args.threads);
+const rounds = parseNonNegativeInt(args.rounds, "--rounds");
 const models: ModelRun[] = [];
 for (const file of files) {
     models.push({
@@ -184,7 +185,7 @@ for (const item of items) {
     }
 
     const vectors = new Map<ModelRun, PersonVector[]>(models.map((model) => [model, []]));
-    for (const clip of clips) {
+    for (const [number, clip] of clips.entries()) {
         for (const model of models) {
             const started = performance.now();
             const result = model.embedder.embed(clip.samples);
@@ -196,35 +197,21 @@ for (const item of items) {
             }
 
             model.dim = result.embedding.length;
-            vectors.get(model)!.push({ person: clip.person, line: clip.line, vector: result.embedding });
+            vectors.get(model)!.push({ person: clip.person, line: clip.line, clip: number, vector: result.embedding });
         }
     }
 
-    const roundAuc = new Map<ModelRun, Array<number | null>>();
-    for (const model of models) {
-        const held = vectors.get(model)!;
-        const cosine = cosineTable(held);
-        roundAuc.set(
-            model,
-            Array.from({ length: rounds }, (_, round) => {
-                const indices = held.flatMap((vector, i) => (kept(round, vector.line ?? i) ? [i] : []));
-                const scores = pairScores(held, { indices, cosine });
-                return aucOf(scores.same, scores.different);
-            })
-        );
-    }
-
-    const control = roundAuc.get(models[0]!)!;
-    for (const model of models) {
+    const compared = roundAucs({ vectors: models.map((model) => vectors.get(model)!), rounds, keeps: kept });
+    const control = compared.aucs[0]!;
+    for (const [n, model] of models.entries()) {
         const held = vectors.get(model)!;
         const separation = separationOf(held);
         const scores = pairScores(held);
         model.pooled.same.push(...scores.same);
         model.pooled.different.push(...scores.different);
-        const diffs = roundAuc
-            .get(model)!
-            .flatMap((auc, round) => (auc === null || control[round] === null ? [] : [auc - control[round]!]))
-            .sort((a, b) => a - b);
+        const diffs = compared.aucs[n]!.flatMap((auc, round) =>
+            auc === null || control[round] === null ? [] : [auc - control[round]!]
+        ).sort((a, b) => a - b);
         const against: Against | undefined = diffs.length
             ? {
                   rounds: diffs.length,
@@ -234,10 +221,10 @@ for (const item of items) {
                   p95: quantile(diffs, 0.95),
               }
             : undefined;
-        model.meetings.push({ id: item.id, separation, ...(against ? { against } : {}) });
+        model.meetings.push({ id: item.id, separation, sharedClips: compared.clips, ...(against ? { against } : {}) });
         const fixed = (value: number | null) => (value === null ? "-" : value.toFixed(3));
         out.log.info(
-            `${item.id} ${model.name}: AUC ${fixed(separation.auc)}, EER ${fixed(separation.eer)}, against control ${against ? `wins ${against.wins}/${against.rounds} diff ${against.meanDiff.toFixed(3)} [${against.p05.toFixed(3)}, ${against.p95.toFixed(3)}]` : "-"}, vectors ${SafeJSON.stringify(separation.vectors)}, within ${Object.entries(
+            `${item.id} ${model.name}: AUC ${fixed(separation.auc)}, EER ${fixed(separation.eer)}, against control ${against ? `wins ${against.wins}/${against.rounds} diff ${against.meanDiff.toFixed(3)} [${against.p05.toFixed(3)}, ${against.p95.toFixed(3)}]` : "-"} on ${compared.clips} shared clips, vectors ${SafeJSON.stringify(separation.vectors)}, within ${Object.entries(
                 separation.within
             )
                 .map(([person, value]) => `${person} ${fixed(value)}`)

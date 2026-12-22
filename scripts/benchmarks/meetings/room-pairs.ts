@@ -14,13 +14,18 @@
  *   bun scripts/benchmarks/meetings/room-pairs.ts measure --cache <dir> --meeting <id> --part <embed|global>
  *   bun scripts/benchmarks/meetings/room-pairs.ts score --cache <dir> --out <file.json> [--control <YYYY-MM-DD>]
  *
+ * A measurement names its lines by position, so it carries the digest of the preparation it read. `score` leaves out a
+ * meeting that was measured on another preparation, or of which a piece could not be read, and reports it as `unscored`
+ * with the reason.
+ *
  * The cache holds anonymous people (P1, P2 per meeting), anonymous labels, sample spans and pairwise scores. It never
  * holds a name, transcript text or a voice embedding.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
+import { parseNonNegativeInt, parseNonNegativeNumber } from "@genesiscz/utils/cli/parse";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { diarizers } from "../../../src/meetings/lib/engine/diarization/registry";
@@ -38,13 +43,22 @@ import {
     requireScratchHome,
     selectRoomMeetings,
 } from "./diar/own";
+import { bestCutoff } from "./diar/separation";
+import {
+    DIARIZER_PARTS,
+    type DiarizerPart,
+    type DiarizerRun,
+    type Loaded,
+    loadMeasured,
+    MIN_SPEECH_SEC,
+    type PreparedRoom,
+    preparationDigest,
+} from "./room-measurements";
 
-const MIN_SPEECH_SEC = 1;
 const RATE = 16000;
 const CUT_SAMPLES = 4 * RATE;
 const FIXED_CUTOFF = 0.5;
 const WINDOW_SAMPLES = 300 * RATE;
-const DIARIZER_PARTS = ["global"] as const;
 const PARTS = ["embed", ...DIARIZER_PARTS] as const;
 type Part = (typeof PARTS)[number];
 
@@ -63,7 +77,8 @@ const args = parseArgs({
 }).values;
 
 /** The room cutoff on the raw microphone share; the default is the by-channel plan's (`by-channel.ts` micMin). */
-const ROOM_MIN_SHARE = Number(args["room-min"]);
+const ROOM_MIN_SHARE = parseNonNegativeNumber(args["room-min"], "--room-min", { max: 1 });
+const BOOTSTRAPS = parseNonNegativeInt(args.boot, "--boot");
 
 function cacheDir(): string {
     if (!args.cache) {
@@ -78,7 +93,7 @@ function writeJson(file: string, value: unknown): void {
 }
 
 function readJson<T>(file: string): T {
-    return SafeJSON.parse(readFileSync(file, "utf8")) as T;
+    return SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as T;
 }
 
 async function prepare(): Promise<void> {
@@ -86,9 +101,15 @@ async function prepare(): Promise<void> {
     const dir = cacheDir();
     const { meetings, excluded } = await selectRoomMeetings({ roomMinShare: ROOM_MIN_SHARE });
     for (const meeting of meetings) {
-        writeJson(join(dir, `${meeting.id}.prepared.json`), meeting);
+        const prepared: PreparedRoom = { ...meeting, roomMinShare: ROOM_MIN_SHARE };
+        writeJson(join(dir, `${meeting.id}.prepared.json`), prepared);
     }
-    writeJson(join(dir, "manifest.json"), { meetings: meetings.map((m) => m.id), excluded });
+
+    writeJson(join(dir, "manifest.json"), {
+        roomMinShare: ROOM_MIN_SHARE,
+        meetings: meetings.map((m) => m.id),
+        excluded,
+    });
     out.info(
         `${meetings.length} meetings kept, ${excluded.length} excluded: ${meetings.map((m) => `${m.id} ${m.lines.length}`).join("; ")}`
     );
@@ -162,10 +183,10 @@ async function embed(
 }
 
 /** Per room line: the anonymous group covering more than half of it, and the seconds of detected speech in it. */
-async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: (typeof DIARIZER_PARTS)[number]) {
+async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: DiarizerPart) {
     const groups: Array<string | null> = prepared.lines.map(() => null);
     const speechSec: number[] = prepared.lines.map(() => 0);
-    const runs: Array<{ piece: number; kind: string; turns: number; groups: number; reason?: string }> = [];
+    const runs: DiarizerRun[] = [];
     for (const [pieceIndex, one] of decoded.entries()) {
         if (!one) {
             continue;
@@ -207,7 +228,7 @@ async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: (type
 
 /** One diarizer over a whole decoded piece: every bindable route groups the recording at once. */
 async function detectPiece(
-    id: (typeof DIARIZER_PARTS)[number],
+    id: DiarizerPart,
     pcm: Decoded["pcm"]
 ): Promise<
     | { kind: "ok"; turns: Array<{ fromSample: number; toSample: number; group: string }> }
@@ -233,7 +254,7 @@ async function measure(): Promise<void> {
     if (!args.meeting || !PARTS.includes(part)) {
         throw new Error(`--meeting <id> and --part <${PARTS.join("|")}> are required`);
     }
-    const prepared = readJson<Prepared>(join(dir, `${args.meeting}.prepared.json`));
+    const prepared = readJson<PreparedRoom>(join(dir, `${args.meeting}.prepared.json`));
     const start = performance.now();
     const decoded = await decodePieces(prepared);
     const decodeMs = performance.now() - start;
@@ -242,6 +263,7 @@ async function measure(): Promise<void> {
     const elapsedMs = performance.now() - start;
     writeJson(join(dir, `${args.meeting}.${part}.json`), {
         part,
+        preparation: preparationDigest(prepared),
         decodeMs,
         elapsedMs,
         rssMb: Math.round(process.memoryUsage().rss / 2 ** 20),
@@ -266,58 +288,6 @@ const BINARY_METHODS = ["provider", ...DIARIZER_PARTS] as const;
 const METHODS = [...BINARY_METHODS, ...EMBED_METHODS] as const;
 type Method = (typeof METHODS)[number];
 
-interface Loaded {
-    prepared: Prepared;
-    embed: {
-        elapsedMs: number;
-        decodeMs: number;
-        missing: Record<string, number>;
-        cosines: Record<string, Array<Array<number | null>>>;
-    };
-    diarized: Partial<
-        Record<
-            (typeof DIARIZER_PARTS)[number],
-            { groups: Array<string | null>; speechSec: number[]; runs: unknown[]; elapsedMs: number; unread?: number[] }
-        >
-    >;
-    usable: number[];
-    short: Set<number>;
-    avg3: Array<Array<number | null>>;
-}
-
-function load(dir: string, id: string): Loaded | undefined {
-    const file = (part: string) => join(dir, `${id}.${part}.json`);
-    if (!existsSync(file("embed")) || !existsSync(file("global"))) {
-        return undefined;
-    }
-    const prepared = readJson<Prepared>(file("prepared"));
-    const embed = readJson<Loaded["embed"]>(file("embed"));
-    const diarized: Loaded["diarized"] = {};
-    for (const part of DIARIZER_PARTS) {
-        // A route that refused a piece says nothing about its lines: leave the method out instead of scoring "split".
-        const one = existsSync(file(part))
-            ? readJson<NonNullable<Loaded["diarized"][typeof part]>>(file(part))
-            : undefined;
-        if (one && (one.runs as Array<{ kind: string }>).every((run) => run.kind === "ok")) {
-            diarized[part] = one;
-        }
-    }
-    const { early, middle, late } = embed.cosines as Record<string, Array<Array<number | null>>>;
-    const avg3 = early!.map((row, i) =>
-        row.map((value, j) => {
-            const three = [value, middle![i]![j], late![i]![j]];
-            return three.every((v) => v !== null) ? (three as number[]).reduce((a, b) => a + b, 0) / 3 : null;
-        })
-    );
-    // A line every embedding method could read; the others are reported and left out of every method alike.
-    const usable = prepared.lines
-        .map((_, i) => i)
-        .filter((i) => ["early", "middle", "late", "weMiddle"].every((key) => embed.cosines[key]![i]![i] !== null));
-    const speech = diarized.global!.speechSec;
-    const short = new Set(usable.filter((i) => speech[i]! < MIN_SPEECH_SEC));
-    return { prepared, embed, diarized, usable, short, avg3 };
-}
-
 function pairsOf(meeting: Loaded): Pair[] {
     const { prepared, embed, diarized, usable, short, avg3 } = meeting;
     const pairs: Pair[] = [];
@@ -335,9 +305,9 @@ function pairsOf(meeting: Loaded): Pair[] {
                 "wespeaker-middle": cos.weMiddle![i]![j]!,
             };
             for (const part of DIARIZER_PARTS) {
-                const groups = diarized[part]?.groups;
-                const unread = new Set(diarized[part]?.unread ?? []);
-                if (groups && !unread.has(i) && !unread.has(j)) {
+                const { groups, unread: refused } = diarized[part];
+                const unread = new Set(refused);
+                if (!unread.has(i) && !unread.has(j)) {
                     scores[part] = groups[i] !== null && groups[i] === groups[j] ? 1 : 0;
                 }
             }
@@ -402,22 +372,8 @@ function counts(pairs: readonly Pair[], predict: (p: Pair) => boolean) {
     };
 }
 
-/** The cutoff with the most correct pairs (the middle of the best run of cut points). */
-function bestCutoff(pairs: readonly Pair[], method: Method): number {
-    const values = [...new Set(pairs.map((p) => p.scores[method]!))].sort((a, b) => a - b);
-    const cuts = [values[0]! - 1e-6, ...values.slice(1).map((v, i) => (v + values[i]!) / 2), values.at(-1)! + 1e-6];
-    let best = -1;
-    let chosen: number[] = [];
-    for (const cut of cuts) {
-        const right = counts(pairs, (p) => p.scores[method]! >= cut).correct;
-        if (right > best) {
-            best = right;
-            chosen = [cut];
-        } else if (right === best) {
-            chosen.push(cut);
-        }
-    }
-    return chosen[Math.floor(chosen.length / 2)]!;
+function scoredPairs(pairs: readonly Pair[], method: Method) {
+    return pairs.map((pair) => ({ score: pair.scores[method]!, same: pair.same }));
 }
 
 function mulberry(seed: number): () => number {
@@ -515,7 +471,7 @@ function scorePanel(meetings: Loaded[], bucket: "main" | "short" | "window", tim
                     if (!held.length || !others.length) {
                         continue;
                     }
-                    const cut = bestCutoff(others, method);
+                    const cut = bestCutoff(scoredPairs(others, method));
                     cutoffs[id] = round(cut)!;
                     const one = counts(held, (p) => p.scores[method]! >= cut);
                     lomo.pairs += one.pairs;
@@ -543,7 +499,7 @@ function clustering(meetings: Loaded[], fitOn?: readonly Pair[]) {
         const truthPeople = new Set(items.map(personOf)).size;
         const others =
             fitOn ?? meetings.filter((m) => m.prepared.id !== id).flatMap((m) => mainPairs.get(m.prepared.id)!);
-        const cut = others.length ? bestCutoff(others, "cam-avg3") : FIXED_CUTOFF;
+        const cut = others.length ? bestCutoff(scoredPairs(others, "cam-avg3")) : FIXED_CUTOFF;
         const groups = cluster(items, (a, b) => meeting.avg3[a]![b]!, cut);
         const camOf = new Map(groups.flatMap((group, k) => group.map((i) => [i, k] as [number, number])));
         const result: Record<string, unknown> = {
@@ -552,10 +508,10 @@ function clustering(meetings: Loaded[], fitOn?: readonly Pair[]) {
             "cam-avg3": { cutoff: round(cut), clusters: groups.length, ...pairwiseF1(items, camOf, personOf) },
         };
         for (const part of DIARIZER_PARTS) {
-            const assigned = meeting.diarized[part]?.groups;
-            const unread = new Set(meeting.diarized[part]?.unread ?? []);
+            const { groups: assigned, unread: refused } = meeting.diarized[part];
+            const unread = new Set(refused);
             // Compare on the same lines only: a meeting with a refused window drops out of that route's clustering.
-            if (!assigned || items.some((i) => unread.has(i))) {
+            if (items.some((i) => unread.has(i))) {
                 continue;
             }
             const names = new Map<string, number>();
@@ -603,13 +559,19 @@ function score(): void {
     if (!args.out) {
         throw new Error("--out <file.json> is required");
     }
-    const manifest = readJson<{ meetings: string[]; excluded: Excluded[] }>(join(dir, "manifest.json"));
-    const loaded = manifest.meetings.map((id) => [id, load(dir, id)] as const);
-    const missing = loaded.filter(([, m]) => !m).map(([id]) => id);
-    const ready = loaded.flatMap(([, m]) => (m ? [m] : []));
+    const manifest = readJson<{ roomMinShare: number; meetings: string[]; excluded: Excluded[] }>(
+        join(dir, "manifest.json")
+    );
+    const loaded = manifest.meetings.map((id) => ({ id, ...loadMeasured(dir, id) }));
+    const unscored = loaded.flatMap((one) => ("reason" in one ? [{ id: one.id, reason: one.reason }] : []));
+    for (const { id, reason } of unscored) {
+        out.log.warn(`${id} is in no score: ${reason}`);
+    }
+
+    const ready = loaded.flatMap((one) => ("meeting" in one ? [one.meeting] : []));
     const control = ready.filter((m) => m.prepared.date === args.control);
     const held = ready.filter((m) => m.prepared.date !== args.control);
-    const times = Number(args.boot);
+    const times = BOOTSTRAPS;
     const describe = (m: Loaded) => ({
         id: m.prepared.id,
         date: m.prepared.date,
@@ -622,9 +584,9 @@ function score(): void {
         embedMs: Math.round(m.embed.elapsedMs),
         decodeMs: Math.round(m.embed.decodeMs),
         diarizerMs: Object.fromEntries(
-            Object.entries(m.diarized).map(([part, value]) => [part, Math.round(value!.elapsedMs)])
+            Object.entries(m.diarized).map(([part, value]) => [part, Math.round(value.elapsedMs)])
         ),
-        diarizerRuns: Object.fromEntries(Object.entries(m.diarized).map(([part, value]) => [part, value!.runs])),
+        diarizerRuns: Object.fromEntries(Object.entries(m.diarized).map(([part, value]) => [part, value.runs])),
     });
     const heldMain = held.flatMap((m) => pairsOf(m).filter((p) => !p.short));
     const heldShort = held.flatMap((m) => pairsOf(m).filter((p) => p.short));
@@ -642,7 +604,7 @@ function score(): void {
     const result = {
         generatedAt: new Date().toISOString(),
         settings: {
-            roomMinShare: ROOM_MIN_SHARE,
+            roomMinShare: manifest.roomMinShare,
             minPeople: MIN_PEOPLE,
             minLines: MIN_LINES,
             minSpeechSec: MIN_SPEECH_SEC,
@@ -651,13 +613,13 @@ function score(): void {
             bootstrap: times,
             control: args.control,
         },
-        missing,
+        unscored,
         excluded: manifest.excluded,
         heldOut: panel(held),
         control: panel(control, true),
     };
     writeJson(args.out, result);
-    out.info(`scored ${held.length} held-out and ${control.length} control meetings; missing ${missing.length}`);
+    out.info(`scored ${held.length} held-out and ${control.length} control meetings; unscored ${unscored.length}`);
 }
 
 if (phase === "prepare") {

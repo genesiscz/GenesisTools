@@ -10,6 +10,8 @@ export interface PersonVector {
     readonly person: string;
     /** The truth line the vector was cut from, when several vectors share one line. */
     readonly line?: number;
+    /** The clip the vector was cut from, the same number for every model. A line can give several clips. */
+    readonly clip?: number;
     readonly vector: readonly number[];
 }
 
@@ -104,6 +106,35 @@ export function eerOf(same: readonly number[], different: readonly number[]): nu
     return best.eer;
 }
 
+/**
+ * The cutoff with the most right pairs, when a score at or above it says "same person" (the middle one of the best cut
+ * points). One pass over the sorted scores: a meeting of 300 lines has about 45,000 pairs and as many cut points.
+ */
+export function bestCutoff(pairs: ReadonlyArray<{ score: number; same: boolean }>): number {
+    const sorted = pairs.toSorted((a, b) => a.score - b.score);
+    const values = [...new Set(sorted.map((pair) => pair.score))];
+    const cuts = [values[0]! - 1e-6, ...values.slice(1).map((v, i) => (v + values[i]!) / 2), values.at(-1)! + 1e-6];
+    let right = sorted.filter((pair) => pair.same).length;
+    let under = 0;
+    let best = -1;
+    let chosen: number[] = [];
+    for (const cut of cuts) {
+        while (under < sorted.length && sorted[under]!.score < cut) {
+            right += sorted[under]!.same ? -1 : 1;
+            under++;
+        }
+
+        if (right > best) {
+            best = right;
+            chosen = [cut];
+        } else if (right === best) {
+            chosen.push(cut);
+        }
+    }
+
+    return chosen[Math.floor(chosen.length / 2)]!;
+}
+
 /** The cosine of every pair of vectors, computed once; `(i, j)` reads it. */
 export function cosineTable(items: readonly PersonVector[]): (i: number, j: number) => number {
     const units = items.map((item) => {
@@ -150,6 +181,29 @@ export function pairScores(
     }
 
     return { same, different };
+}
+
+/**
+ * The AUC of every model in each subsample round, on the clips that every model could embed. A model that gives up on a
+ * hard clip would else be compared without it, and win for that alone. `keeps` says which lines a round holds.
+ */
+export function roundAucs(input: {
+    /** The vectors of each model, every one with its `clip`. */
+    vectors: ReadonlyArray<readonly PersonVector[]>;
+    rounds: number;
+    keeps: (round: number, line: number) => boolean;
+}): { clips: number; aucs: Array<Array<number | null>> } {
+    const clips = input.vectors.map((own) => new Set(own.map((vector) => vector.clip)));
+    const shared = input.vectors.map((own) => own.filter(({ clip }) => clips.every((held) => held.has(clip))));
+    const aucs = shared.map((own) => {
+        const cosine = cosineTable(own);
+        return Array.from({ length: input.rounds }, (_, round) => {
+            const indices = own.flatMap((vector, i) => (input.keeps(round, vector.line ?? i) ? [i] : []));
+            const scores = pairScores(own, { indices, cosine });
+            return aucOf(scores.same, scores.different);
+        });
+    });
+    return { clips: shared[0]?.length ?? 0, aucs };
 }
 
 export function separationOf(items: readonly PersonVector[]): Separation {
