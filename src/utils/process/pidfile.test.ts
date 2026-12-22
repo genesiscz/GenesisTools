@@ -135,6 +135,26 @@ describe("pidfile", () => {
         }
     });
 
+    test("a child read in the middle of its exec, when it has no command line, records no command either", async () => {
+        const child = Bun.spawn(["sleep", "30"], { env: process.env, stdout: "ignore", stderr: "ignore" });
+        const real = identity.readProcessCommand;
+        const read = spyOn(identity, "readProcessCommand").mockImplementation((pid) =>
+            pid === child.pid ? "[sleep]" : real(pid)
+        );
+
+        try {
+            const record = buildPidRecord(child.pid);
+            read.mockRestore();
+
+            expect(record.command).toBeNull();
+            expect(classifyPidRecord(record).status).toBe("unverified");
+        } finally {
+            read.mockRestore();
+            child.kill();
+            await child.exited;
+        }
+    });
+
     test("a record without a command is still foreign when its start time is another process's", () => {
         const startedAt = identity.processStartMs(process.pid);
 
@@ -330,6 +350,13 @@ describe("pidfile", () => {
         const owner = Bun.spawn(["sleep", "30"], { env: process.env, stdout: "ignore", stderr: "ignore" });
 
         try {
+            // The child has its own command line only after its exec, and only then its owner can be verified.
+            for (const until = Date.now() + 5_000; Date.now() < until; await Bun.sleep(5)) {
+                if (identity.readProcessCommand(owner.pid)?.startsWith("sleep")) {
+                    break;
+                }
+            }
+
             writePidFile(path, { pid: owner.pid });
             const before = readFileSync(path, "utf8");
 
