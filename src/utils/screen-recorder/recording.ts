@@ -1044,8 +1044,20 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             await changeLanes(lanes, (live) => live.mute?.(source, true));
         }
 
-        log.info({ id: this.config.live.id, source }, "audio muted");
-        return applyMute();
+        // A capture that started while the commands were out asked for the sound of before the mute. One that goes on in
+        // a process the mute reached is silent; any other records the source, so the captures restart without it.
+        const reached = new Set([...owners, ...lanes].map((one) => one.live));
+        const late = [...this.captures.running.values()].some(
+            (one) => one.audio && one.audioSources.includes(source) && !reached.has(one.live)
+        );
+        log.info({ id: this.config.live.id, source, late }, "audio muted");
+        const audio = applyMute();
+
+        if (late) {
+            this.captures.abortAll();
+        }
+
+        return audio;
     }
 
     override async setAudioInput(deviceId: string): Promise<AudioState> {
@@ -1074,15 +1086,15 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
 
         const owners = [...this.captures.running.values()].filter((one) => one.audio);
+        const lanes = this.captures.soundLanes("mic");
 
         // Muted before these captures started, the mic is in none of them: the unmute restarts them, and the new ones
-        // open this input, so nothing is sent or restarted now. A capture muted live still has its mic and switches.
-        if (this.sound.muted.mic && !owners.some((one) => one.audioSources.includes("mic"))) {
+        // open this input, so nothing is sent or restarted now. A capture muted live still has its mic and switches,
+        // also while it waits between two pieces.
+        if (this.sound.muted.mic && lanes.length === 0 && !owners.some((one) => one.audioSources.includes("mic"))) {
             log.info({ id: this.config.live.id, deviceId }, "microphone chosen while muted; used at the unmute");
             return applyInput();
         }
-
-        const lanes = this.captures.soundLanes("mic");
 
         if ((owners.length === 0 && lanes.length === 0) || !owners.every((one) => one.live?.setMic)) {
             // The captures restart, so those that record the sound again use the new microphone.

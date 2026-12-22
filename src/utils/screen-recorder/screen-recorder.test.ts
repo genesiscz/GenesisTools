@@ -75,6 +75,7 @@ import { PeekabooFrameRecorder, peekabooCaptureError } from "./peekaboo";
 import { type ScreenRect, type UnrecordableReason, unrecordableReason, type WindowFacts } from "./recordable-window";
 import { PieceCaptures, type SessionCapture } from "./session";
 import { LibraryRecording, startRecording } from "./start";
+import type { PieceTarget } from "./targets";
 import {
     CAPTURE_TIMEOUT_GRACE_MS,
     type CaptureBlocker,
@@ -886,6 +887,151 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         } finally {
             spawns.mockRestore();
         }
+    });
+
+    test("a microphone chosen while a muted capture waits between two pieces is the one its unmute records", async () => {
+        const root = mkdtempSync(join(tmpdir(), "long-capture-lane-mic-"));
+        const folder = join(root, "rec");
+        const recorder = new PathRecorder("--fixture-until-stop");
+        const processes = await import("./process");
+        const spawns = spyOn(processes, "runCaptureProcess");
+        const sent = spyOn(NativeLiveCapture.prototype as unknown as { send: (command: unknown) => void }, "send");
+        const piece = (n: number) =>
+            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
+
+        try {
+            const recording = await new PiecesSoundRecording({
+                recorder,
+                folder,
+                liveDir: join(root, "live"),
+                pieceSec: 0.5,
+                audio: { mic: true },
+            }).start();
+
+            try {
+                expect(await piece(1)).toBe(true);
+                await recording.muteAudio("mic", true);
+                await recording.pause();
+                expect(await piece(2)).toBe(true);
+                await Bun.sleep(100);
+                await recording.setAudioInput("built-in-mic");
+                await recording.muteAudio("mic", false);
+                await recording.resume();
+                expect(await piece(3)).toBe(true);
+            } finally {
+                await recording.stop();
+            }
+
+            const sound = sent.mock.calls.map(([command]) => SafeJSON.stringify(command));
+            expect(sound.filter((command) => /mute|mic/.test(command))).toEqual([
+                SafeJSON.stringify({ cmd: "mute", source: "mic" }),
+                SafeJSON.stringify({ cmd: "set-mic", deviceId: "built-in-mic" }),
+                SafeJSON.stringify({ cmd: "unmute", source: "mic" }),
+            ]);
+            // The next piece asks for that microphone, so it still fits the process.
+            expect(recorder.longs).toBe(1);
+        } finally {
+            sent.mockRestore();
+            spawns.mockRestore();
+        }
+    });
+
+    describe("an unmute that is answered after its capture changed hands", () => {
+        const target: PieceTarget = { displayId: 1, label: "left", target: { kind: "display", displayId: 1 } };
+
+        /** Pieces of 10 ms in one long capture whose `addSource` waits for `answer`. The microphone is muted. */
+        function muted(options: { fits?: boolean } = {}) {
+            const answer = Promise.withResolvers<void>();
+            const hooks: Array<CaptureHooks | undefined> = [];
+            const result = (): CaptureResult => ({ startedAtMs: 0, frames: [] });
+            const piece = { sec: 0.01 };
+            const captures = new PieceCaptures({
+                pieceDir: mkdtempSync(join(tmpdir(), "lane-sound-")),
+                capture: () => Promise.reject(new Error("only long captures in this test")),
+                long: async (request) => {
+                    const live: LiveCapture = {
+                        switchDisplay: async () => {},
+                        pause: () => {},
+                        resume: () => {},
+                        mute: async () => {},
+                        addSource: () => answer.promise,
+                    };
+                    let { outDir } = request;
+                    hooks.push(request.hooks);
+                    request.hooks?.onLive?.(live);
+                    return {
+                        pid: 1,
+                        live,
+                        exited: new Promise<void>(() => {}),
+                        get outDir() {
+                            return outDir;
+                        },
+                        attach: (next) => {
+                            hooks.push(next.hooks);
+                            next.hooks.onLive?.(live);
+                        },
+                        fits: () => options.fits !== false,
+                        rotate: async (next) => {
+                            outDir = next;
+                            return result();
+                        },
+                        stop: async () => result(),
+                    };
+                },
+                request: () => ({ activeFps: 1, idleFps: 1, thresholdPercent: 0, durationSec: piece.sec }),
+                audio: () => undefined,
+                audioOwnership: "single",
+                hooks: { onLevels: () => {} },
+            });
+            /** The next piece runs until the captures are aborted. */
+            const nextPiece = () => {
+                piece.sec = 60;
+                return captures.runPiece([target]);
+            };
+            return { captures, answer, hooks, nextPiece };
+        }
+
+        test("the waiting capture records the source, so a mute finds it", async () => {
+            const { captures, answer } = muted();
+            const first = captures.runPiece([target]);
+            await Bun.sleep(0);
+            const unmuted = captures.unmuteLive("mic", undefined);
+            await first;
+            expect(captures.soundLanes("mic")).toHaveLength(0);
+            answer.resolve();
+            expect(await unmuted).toBe(true);
+            expect(captures.soundLanes("mic")).toHaveLength(1);
+            await captures.close();
+        });
+
+        test("the piece that took the capture on records the source, and its levels reach the meter", async () => {
+            const { captures, answer, hooks, nextPiece } = muted();
+            const first = captures.runPiece([target]);
+            await Bun.sleep(0);
+            const unmuted = captures.unmuteLive("mic", undefined);
+            await first;
+            const next = nextPiece();
+            answer.resolve();
+            expect(await unmuted).toBe(true);
+            expect(captures.running.get(1)).toMatchObject({ audio: true, audioSources: ["mic"] });
+            expect(hooks.map((one) => typeof one?.onLevels)).toEqual(["function", "function"]);
+            captures.abortAll();
+            await next;
+        });
+
+        test("a new capture that started without the source meanwhile makes the caller restart", async () => {
+            const { captures, answer, nextPiece } = muted({ fits: false });
+            const first = captures.runPiece([target]);
+            await Bun.sleep(0);
+            const unmuted = captures.unmuteLive("mic", undefined);
+            await first;
+            const next = nextPiece();
+            answer.resolve();
+            expect(await unmuted).toBe(false);
+            expect(captures.running.get(1)).toMatchObject({ audio: false, audioSources: [] });
+            captures.abortAll();
+            await next;
+        });
     });
 
     test("the new piece's first frame, sent after the piece event, reaches the piece that attaches next", async () => {
@@ -2142,6 +2288,8 @@ describe("characterization: what a library recording asks its recorder for", () 
         muteFails = false;
         /** Only an unmute fails, on every capture. */
         unmuteFails = false;
+        /** The live mute command waits for this before it answers. */
+        muteGate?: Promise<void>;
         /** The live mute command of this display's capture throws. */
         muteFailsOn?: number;
         /** The device list throws. */
@@ -2259,6 +2407,8 @@ describe("characterization: what a library recording asks its recorder for", () 
                     ...(this.script.liveAudio
                         ? {
                               mute: async (source: string, muted: boolean) => {
+                                  await this.muteGate;
+
                                   if (
                                       this.muteFails ||
                                       this.muteFailsOn === displayId ||
@@ -2525,6 +2675,29 @@ describe("characterization: what a library recording asks its recorder for", () 
         expect(recorder.requests.slice(2).map((request) => request.audio)).toEqual([
             { sources: ["mic"] },
             { sources: ["mic"] },
+        ]);
+    });
+
+    test("sound: a capture that started while a mute was out restarts without the source", async () => {
+        const recorder = new ScriptRecorder({ audio: true, liveAudio: true });
+        const recording = await start(recorder, { displays: "main", audio: { mic: true } });
+        await recorder.waitFor(1);
+
+        const gate = Promise.withResolvers<void>();
+        recorder.muteGate = gate.promise;
+        const muting = recording.muteAudio("mic", true);
+        await Bun.sleep(0);
+        recorder.finishAll();
+        await recorder.waitFor(2);
+        gate.resolve();
+        expect(await muting).toMatchObject({ muted: { mic: true } });
+        await recorder.waitFor(3);
+        await recording.stop();
+
+        expect(recorder.requests.map((request) => request.audio)).toEqual([
+            { sources: ["mic"] },
+            { sources: ["mic"] },
+            undefined,
         ]);
     });
 

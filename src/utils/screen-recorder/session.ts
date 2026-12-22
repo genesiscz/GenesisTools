@@ -231,8 +231,9 @@ export class PieceCaptures {
     /**
      * An unmute without a restart. Each capture that records the sound (or, while none does, each that would at its
      * start) takes the source live: `mute` when it was muted live, `addSource` when it was started without it. The
-     * lanes that hold the sound take it too, so the next piece still fits them. False when one of them cannot, or one
-     * refused: the caller then restarts the captures, so each new one starts with the source.
+     * lanes that hold the sound take it too, so the next piece still fits them. False when one of them cannot, when one
+     * refused, or when all of them ended meanwhile: the caller then restarts the captures, so each new one starts with
+     * the source.
      */
     async unmuteLive(source: AudioSource, micDeviceId: string | undefined): Promise<boolean> {
         const running = [...this.running.values()];
@@ -264,7 +265,15 @@ export class PieceCaptures {
             return false;
         }
 
-        for (const { sound } of targets) {
+        // A long capture can have changed hands while the command was out: its piece rotated it into a lane, or the next
+        // piece took it on. Whoever holds the process now records the source, so a later mute must find it there.
+        const asked = new Set(targets.map(({ live }) => live));
+        const holding = [
+            ...[...this.running.values()].map((one) => ({ live: one.live, sound: one })),
+            ...[...this.lanes].map((lane) => ({ live: lane.long.live, sound: lane })),
+        ].filter(({ live }) => asked.has(live));
+
+        for (const { sound } of holding) {
             sound.audio = true;
 
             if (!sound.audioSources.includes(source)) {
@@ -272,7 +281,7 @@ export class PieceCaptures {
             }
         }
 
-        return true;
+        return holding.length > 0;
     }
 
     /**
@@ -409,7 +418,9 @@ export class PieceCaptures {
     /** The events of one capture, as the session's hooks take them. */
     private hooksFor(entry: SessionCapture): CaptureHooks {
         return {
-            onLevels: entry.audio ? this.options.hooks.onLevels : undefined,
+            // Also for a capture that starts without sound: an unmute can add a source to it, and only a recorder that
+            // was asked for the levels at its start meters that source.
+            onLevels: this.options.hooks.onLevels,
             onFrame: (frame) => this.options.hooks.onFrame?.(entry, frame),
             onLive: (channel) => {
                 entry.live = channel;
