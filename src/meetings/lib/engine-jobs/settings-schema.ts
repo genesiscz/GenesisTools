@@ -3,6 +3,7 @@ import { settingsReportSchema } from "../settings/report-schema";
 
 export const ENGINE_SETTING_KEYS = [
     "engine.afterRecording",
+    "sources.recorder.words.afterRecording",
     "engine.afterAnswers",
     "engine.onBattery",
     "engine.afterFinish",

@@ -73,9 +73,19 @@ enum EngineJSON {
            "value":"off","from":"default","saved":{},"fallback":"off",
            "choices":[{"id":"off","title":"Do nothing","description":"A summary is made only when you ask for it."},
                       {"id":"summary","title":"Make a summary",
-                       "description":"It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."}]}]}
+                       "description":"It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."}]}\(project ? "" : ",\(ownWords)")]}
         """
     }
+
+    /// One value for every meeting, so a project's page has no row for it.
+    static let ownWords = """
+    {"key":"sources.recorder.words.afterRecording","title":"A meeting that no other app wrote down",
+     "description":"What happens when only your own recording has the meeting.",
+     "value":"when-missing","from":"default","saved":{},"fallback":"when-missing",
+     "choices":[{"id":"when-missing","title":"Write it down from my own recording",
+                 "description":"It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."},
+                {"id":"off","title":"Do nothing","description":"The recording has no words and no guesses until you ask for them."}]}
+    """
 
     static func modelsSettings(project: Bool = false) -> String {
         """

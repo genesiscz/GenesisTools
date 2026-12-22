@@ -227,6 +227,7 @@ describe("the setting", () => {
                     saved: { project: "off" },
                     fallback: "guess",
                 },
+                { key: "sources.recorder.words.afterRecording", value: "when-missing", from: "default", saved: {} },
                 { key: "engine.afterAnswers", value: "guess", from: "default", saved: {} },
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
                 { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
@@ -234,6 +235,7 @@ describe("the setting", () => {
         });
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
             ["guess", "off"],
+            ["when-missing", "off"],
             ["guess", "off"],
             ["wait", "run"],
             ["off", "summary"],
@@ -256,7 +258,7 @@ describe("the setting", () => {
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
         expect(() => parseEngineSettingKey("battery")).toThrow(
-            "engine.afterRecording, engine.afterAnswers, engine.onBattery, engine.afterFinish"
+            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.onBattery, engine.afterFinish"
         );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
@@ -269,7 +271,36 @@ describe("the setting", () => {
             "No project nope"
         );
         await expect(engineSettings({ config: store, record: {}, project: "work" })).rejects.toThrow("not both");
-        expect((await engineSettings({ config: store })).settings[2]).toMatchObject({ value: "wait", from: "default" });
+        expect((await engineSettings({ config: store })).settings[3]).toMatchObject({ value: "wait", from: "default" });
+    });
+
+    test("the words of our own recording are one value for every meeting, saved and cleared at the same door", async () => {
+        const store = new MeetingsConfigStore();
+        await store.update((raw) => {
+            raw.projects = { orchard: {} };
+        });
+        const key = parseEngineSettingKey("ownWords");
+        const rowOf = (report: Awaited<ReturnType<typeof engineSettings>>) =>
+            report.settings.find((row) => row.key === "sources.recorder.words.afterRecording");
+
+        expect(rowOf(await engineSettings({ config: store }))).toMatchObject({
+            value: "when-missing",
+            from: "default",
+        });
+        expect(rowOf(await setEngineSetting({ config: store, key, value: "off" }))).toMatchObject({
+            value: "off",
+            from: "global",
+            saved: { global: "off" },
+            fallback: "when-missing",
+        });
+        expect((await store.read()).sources.recorder.words?.afterRecording).toBe("off");
+        // A meeting shows what runs for it; a project's page offers only what a project can save.
+        expect(rowOf(await engineSettings({ config: store, record: { project: "orchard" } }))?.value).toBe("off");
+        expect(rowOf(await engineSettings({ config: store, project: "orchard" }))).toBeUndefined();
+        await expect(setEngineSetting({ config: store, key, value: "off", project: "orchard" })).rejects.toThrow(
+            "one value for every meeting"
+        );
+        expect(rowOf(await setEngineSetting({ config: store, key, clear: true }))?.from).toBe("default");
     });
 });
 

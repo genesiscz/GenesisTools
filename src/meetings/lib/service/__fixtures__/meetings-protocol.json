@@ -9098,6 +9098,27 @@
               ]
             },
             {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
+                }
+              ]
+            },
+            {
               "key": "engine.afterAnswers",
               "title": "After your answers",
               "description": "What the engine does by itself after you say who speaks.",
@@ -9199,6 +9220,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
                 }
               ]
             },
@@ -9306,6 +9348,27 @@
                   "id": "off",
                   "title": "Do nothing",
                   "description": "The engine works on a meeting only when you ask for it."
+                }
+              ]
+            },
+            {
+              "key": "sources.recorder.words.afterRecording",
+              "title": "A meeting that no other app wrote down",
+              "description": "What happens when only your own recording has the meeting.",
+              "value": "when-missing",
+              "from": "default",
+              "saved": {},
+              "fallback": "when-missing",
+              "choices": [
+                {
+                  "id": "when-missing",
+                  "title": "Write it down from my own recording",
+                  "description": "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac."
+                },
+                {
+                  "id": "off",
+                  "title": "Do nothing",
+                  "description": "The recording has no words and no guesses until you ask for them."
                 }
               ]
             },

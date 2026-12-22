@@ -2320,7 +2320,7 @@ export const jobsSettings = defineMethod({
     result: engineSettingsReportSchema,
     resultName:
         "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
-    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level. A project leaves out sources.recorder.words.afterRecording, which is one value for every meeting.",
     effect: "read",
 });
 export const jobsSet = defineMethod({
@@ -2335,7 +2335,7 @@ export const jobsSet = defineMethod({
         .strict(),
     result: engineSettingsReportSchema,
     resultName: "{ project?, settings }",
-    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
+    doc: "Save one setting on a project, or on the global level without one (sources.recorder.words.afterRecording has only that one); clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
     effect: "reversible",
 });
 export const JOBS_METHODS = [jobsList, jobsShow, jobsLog, jobsStart, jobsCancel, jobsSettings, jobsSet] as const;

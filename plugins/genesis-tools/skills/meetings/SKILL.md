@@ -32,7 +32,8 @@ hold all the words, without case or accents, with names and terms corrected. Nar
 `tools meetings transcribe <meeting>` (REPL: `meetings.transcribe({ meeting })`) writes our own recorder's sound down with
 a local model, for a recording that no other source has. Read the preview first: `--dry-run`, or
 `meetings.transcribePreview({ meeting })`. It takes minutes, and a stopped run goes on where it was. After a recording the
-engine's job does this by itself, so check `tools meetings jobs --meeting <meeting>` before you start one.
+engine's job does this by itself, so check `tools meetings jobs --meeting <meeting>` before you start one. The user turns
+that off with `tools meetings jobs set ownWords off`, or in Settings → Meetings → Engine.
 
 - 🛑 `--provider <name>` of a cloud provider sends the sound to a server and can cost money. Use it only when the user
   names the provider.

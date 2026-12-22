@@ -11,10 +11,16 @@ import {
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
 import {
+    OWN_WORDS_AFTER_RECORDING_DEFAULT,
+    type OwnWordsAfterRecording,
+    resolveOwnWordsAfterRecording,
+} from "../own-recording/setting";
+import {
     choiceRows,
     chooseSetting,
     type Resolved,
     refuseUnknownProject,
+    type SavedLevels,
     type SettingWords,
     shownLevels,
 } from "../settings/levels";
@@ -88,24 +94,72 @@ export function resolveEngineRun(input: {
     return resolved;
 }
 
+/** One setting of the report: its words, and where its value is saved, read and resolved. */
+interface EngineSetting extends SettingWords {
+    /** What a person may type in place of the whole key. */
+    readonly name: string;
+    readonly choices: Readonly<Record<string, SettingWords>>;
+    readonly fallback: string;
+    /** Where a level saves it; undefined for a project when every meeting has the same value. */
+    path(project: string | undefined): readonly string[] | undefined;
+    saved(config: MeetingsConfig, project: string | undefined): SavedLevels;
+    resolve(config: MeetingsConfig, project: string | undefined): Resolved<string>;
+}
+
+/** A key of `global.engine` that a project can override. */
+function engineSetting<N extends keyof ResolvedEngineRun>(
+    name: N,
+    words: SettingWords & { choices: Record<ResolvedEngineRun[N]["value"], SettingWords> }
+): EngineSetting {
+    return {
+        ...words,
+        name,
+        fallback: ENGINE_RUN_DEFAULTS[name],
+        path: (project) => [...(project ? ["projects", project] : ["global"]), "engine", name],
+        saved: (config, project) => ({
+            project: project ? config.projects[project]?.engine?.[name] : undefined,
+            global: config.global.engine[name],
+        }),
+        resolve: (config, project) => resolveEngineRun({ record: { project }, config })[name],
+    };
+}
+
 /** What each choice means to a person; every door shows these words, and Swift holds none of them. */
-const SETTINGS = {
-    "engine.afterRecording": {
+const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
+    "engine.afterRecording": engineSetting("afterRecording", {
         title: "After a recording",
         description: "What the engine does by itself when a recording ends.",
-        name: "afterRecording",
         choices: {
             guess: {
                 title: "Make guesses",
                 description: "It writes suggestions for speakers and misheard terms. It applies none of them.",
             },
             off: { title: "Do nothing", description: "The engine works on a meeting only when you ask for it." },
-        } satisfies Record<AfterRecording, SettingWords>,
+        },
+    }),
+    "sources.recorder.words.afterRecording": {
+        name: "ownWords",
+        title: "A meeting that no other app wrote down",
+        description: "What happens when only your own recording has the meeting.",
+        choices: {
+            "when-missing": {
+                title: "Write it down from my own recording",
+                description:
+                    "It waits 30 minutes for another app first. The model runs on this Mac: it is free, and no sound leaves the Mac.",
+            },
+            off: {
+                title: "Do nothing",
+                description: "The recording has no words and no guesses until you ask for them.",
+            },
+        } satisfies Record<OwnWordsAfterRecording, SettingWords>,
+        fallback: OWN_WORDS_AFTER_RECORDING_DEFAULT,
+        path: (project) => (project ? undefined : ["sources", "recorder", "words", "afterRecording"]),
+        saved: (config) => ({ global: config.sources.recorder.words?.afterRecording }),
+        resolve: resolveOwnWordsAfterRecording,
     },
-    "engine.afterAnswers": {
+    "engine.afterAnswers": engineSetting("afterAnswers", {
         title: "After your answers",
         description: "What the engine does by itself after you say who speaks.",
-        name: "afterAnswers",
         choices: {
             guess: {
                 title: "Guess the other lines again",
@@ -113,21 +167,19 @@ const SETTINGS = {
                     "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model.",
             },
             off: { title: "Do nothing", description: "The other lines keep their guess until you ask for a run." },
-        } satisfies Record<AfterAnswers, SettingWords>,
-    },
-    "engine.onBattery": {
+        },
+    }),
+    "engine.onBattery": engineSetting("onBattery", {
         title: "On battery",
         description: "Whether that work waits for the power adapter. Work you start yourself never waits.",
-        name: "onBattery",
         choices: {
             wait: { title: "Wait for power", description: "The work starts when the Mac is on the power adapter." },
             run: { title: "Work on battery too", description: "The work starts at once and uses the battery." },
-        } satisfies Record<OnBattery, SettingWords>,
-    },
-    "engine.afterFinish": {
+        },
+    }),
+    "engine.afterFinish": engineSetting("afterFinish", {
         title: "After an automatic finish",
         description: "What happens by itself when a meeting is finished in automatic mode.",
-        name: "afterFinish",
         choices: {
             off: { title: "Do nothing", description: "A summary is made only when you ask for it." },
             summary: {
@@ -135,12 +187,9 @@ const SETTINGS = {
                 description:
                     "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions.",
             },
-        } satisfies Record<AfterFinish, SettingWords>,
-    },
-} as const satisfies Record<
-    EngineSettingKey,
-    SettingWords & { name: keyof ResolvedEngineRun; choices: Record<string, SettingWords> }
->;
+        },
+    }),
+};
 
 /**
  * `meetings jobs settings` for every door: each setting with its words, the value that runs, where it came from, what
@@ -161,26 +210,30 @@ export async function engineSettings(options: {
     const config = await options.config.read();
     refuseUnknownProject(config, options.project);
     const project = record ? record.project : options.project;
-    const resolved = resolveEngineRun({ record: { project }, config });
-    const settings = ENGINE_SETTING_KEYS.map((key): EngineSettingRow => {
-        const { name, choices, title, description } = SETTINGS[key];
-        return {
-            key,
-            title,
-            description,
-            ...resolved[name],
-            saved: shownLevels({
-                project: project ? config.projects[project]?.engine?.[name] : undefined,
-                global: config.global.engine[name],
-            }),
-            fallback: ENGINE_RUN_DEFAULTS[name],
-            choices: choiceRows(choices),
-        };
+    const settings = ENGINE_SETTING_KEYS.flatMap((key): EngineSettingRow[] => {
+        const setting = SETTINGS[key];
+
+        // A project's own page offers only what a project can save; a meeting shows everything that runs for it.
+        if (options.project !== undefined && !setting.path(project)) {
+            return [];
+        }
+
+        return [
+            {
+                key,
+                title: setting.title,
+                description: setting.description,
+                ...setting.resolve(config, project),
+                saved: shownLevels(setting.saved(config, project)),
+                fallback: setting.fallback,
+                choices: choiceRows(setting.choices),
+            },
+        ];
     });
     return { ...(project ? { project } : {}), settings };
 }
 
-/** A key as a person types it: whole (`engine.onBattery`) or its last word (`onBattery`). */
+/** A key as a person types it: whole (`engine.onBattery`) or its short name (`onBattery`). */
 export function parseEngineSettingKey(given: string): EngineSettingKey {
     const key = ENGINE_SETTING_KEYS.find((known) => known === given || SETTINGS[known].name === given);
 
@@ -204,7 +257,7 @@ export async function setEngineSetting(options: {
 }): Promise<EngineSettingsReport> {
     const { config, key, project, clear } = options;
     const value = options.value?.trim();
-    const { choices, name } = SETTINGS[key];
+    const { choices, path: pathOf } = SETTINGS[key];
     const known = Object.keys(choices).join(", ");
 
     if (Boolean(value) === Boolean(clear)) {
@@ -216,9 +269,13 @@ export async function setEngineSetting(options: {
     }
 
     refuseUnknownProject(await config.read(), project);
-    const path = SafeJSON.stringify([...(project ? ["projects", project] : ["global"]), "engine", name], {
-        strict: true,
-    });
+    const keys = pathOf(project);
+
+    if (!keys) {
+        throw new Error(`${key} is one value for every meeting. Save it without a project.`);
+    }
+
+    const path = SafeJSON.stringify(keys, { strict: true });
     await applyConfigEdits(config, [value ? { path, value } : { path, unset: true }]);
     log.debug({ key, project, value }, "saved an engine setting");
     return engineSettings({ config, ...(project ? { project } : {}) });

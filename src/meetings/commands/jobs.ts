@@ -329,7 +329,7 @@ export function registerJobsCommand(program: Command): void {
         .action(cancel);
     jobs.command("settings")
         .description(
-            "What the engine does after a recording, after your answers, on battery and after a finish, and which level says so"
+            "What the engine does after a recording, when no other app wrote it down, after your answers, on battery and after a finish, and which level says so"
         )
         .option("--project <name>", "the settings the meetings of this project run with")
         .option("--json", "print { project?, settings } as JSON")
@@ -337,7 +337,7 @@ export function registerJobsCommand(program: Command): void {
     jobs.command("set")
         .argument(
             "<key>",
-            "engine.afterRecording (guess, off), engine.afterAnswers (guess, off), engine.onBattery (wait, run) or engine.afterFinish (off, summary)"
+            "engine.afterRecording (guess, off), sources.recorder.words.afterRecording or ownWords (when-missing, off; for every project), engine.afterAnswers (guess, off), engine.onBattery (wait, run) or engine.afterFinish (off, summary)"
         )
         .argument("[value]", "the value to save")
         .description("Save one of these settings for every project, or for one")
