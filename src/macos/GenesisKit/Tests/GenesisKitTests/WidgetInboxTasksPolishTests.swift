@@ -2490,6 +2490,47 @@ final class WidgetStagingTests: XCTestCase {
         XCTAssertEqual(model.stagedToSend.map(\.sourceId), [card.sourceId], "the newer stage waits for its own Send")
     }
 
+    /// Another surface writes its own draft while the send runs: the card shows that draft as staged, not the old send.
+    func testAnotherSurfacesDraftDuringASendShowsAsStagedNotSending() async throws {
+        let model = StagingFixture.model()
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.decisions.now = { 0 }
+        model.receive([try snapshot(draftOption: nil)])
+        model.select(key)
+        let card = try XCTUnwrap(model.cards.first)
+        stageHere(model, card.sourceId, "a", item: WidgetModel.inboxItem(card), note: "first")
+        await model.decisionWritesEnded()
+        model.sendingDecisionIDs.insert(card.sourceId)
+        model.sendingStages[card.sourceId] = WidgetSendingStage(version: model.decisions.lastVersion(card.sourceId),
+                                                                option: "a", note: "first", sessionId: "fixture-staged",
+                                                                startedAt: 0)
+        model.receive([try snapshot(draftOption: "b", draft: "elsewhere")])
+        XCTAssertNil(model.decisions.pending[card.sourceId], "the other draft overtook the landed pick")
+        XCTAssertFalse(model.sendTookNewest(card.sourceId), "the running send did not take the other draft")
+        XCTAssertEqual(model.stagePhase(card.sourceId, draftedAt: nil), .staged(since: nil, unsent: nil))
+    }
+
+    /// The send's own write bumps the row's time and keeps its draft: the card still shows the send.
+    func testTheSendsOwnWriteKeepsTheCardSending() async throws {
+        let model = StagingFixture.model()
+        defer { model.stop() }
+        model.actionRunner = { _ in ["ok": true] }
+        model.decisions.now = { 0 }
+        model.receive([try snapshot(draftOption: nil)])
+        model.select(key)
+        let card = try XCTUnwrap(model.cards.first)
+        stageHere(model, card.sourceId, "a", item: WidgetModel.inboxItem(card), note: "first")
+        await model.decisionWritesEnded()
+        model.sendingDecisionIDs.insert(card.sourceId)
+        model.sendingStages[card.sourceId] = WidgetSendingStage(version: model.decisions.lastVersion(card.sourceId),
+                                                                option: "a", note: "first", sessionId: "fixture-staged",
+                                                                startedAt: 0)
+        model.receive([try snapshot(draftOption: "a", draft: "first")])
+        XCTAssertTrue(model.sendTookNewest(card.sourceId))
+        XCTAssertEqual(model.stagePhase(card.sourceId, draftedAt: nil), .sending)
+    }
+
     func testLeavingRightAfterAPickAsksAboutIt() throws {
         let model = StagingFixture.model()
         defer { model.stop() }
