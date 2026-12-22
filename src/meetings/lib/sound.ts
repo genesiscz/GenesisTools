@@ -763,11 +763,40 @@ function steppedClock({ first, steps }: ClockSteps, timelineZeroMs: number): Sou
     };
 }
 
+/** The recordings of a joined meeting, each with its own tracks, sound and start; undefined for a single recording. */
+function joinedRecordings(inputs: SoundInputs): Array<{ from?: string; inputs: SoundInputs }> | undefined {
+    const { source, clock, rows, timelineZeroMs, ...rest } = inputs;
+    const starts = (clock?.later ?? [])
+        .filter((entry) => entry.lostFrom === undefined)
+        .toSorted((a, b) => Date.parse(a.from) - Date.parse(b.from));
+
+    if (!source?.pieces || starts.length === 0 || source.pieces.length !== starts.length + 1) {
+        return undefined;
+    }
+
+    const { pieces, ...whole } = source;
+    return pieces.map(({ path, zeroSec, durationSec, layout }, index) => {
+        const from = starts[index - 1]?.from;
+        const fromMs = from ? Date.parse(from) : Number.NEGATIVE_INFINITY;
+        const toMs = Date.parse(starts[index]?.from ?? "") || Number.POSITIVE_INFINITY;
+        return {
+            ...(from ? { from } : {}),
+            inputs: {
+                ...rest,
+                timelineZeroMs: timelineZeroMs + zeroSec * 1000,
+                rows: rows.filter((row) => fromMs <= audioRowZeroMs(row) && audioRowZeroMs(row) < toMs),
+                source: { ...whole, path, durationSec, ...(layout && layout !== "unknown" ? { layout } : {}) },
+            },
+        };
+    });
+}
+
 /**
  * Measures where our tracks lie against the source channel of the same seat: up to `maxPieces` pieces per source by
  * their loudness, then the whole recording by its sound (`findClockSteps`), which wins where the two disagree. Where
  * the clock jumps inside the recording, the clock holds a correction for each side of the step (`later` with
- * `lostFrom`). Reads only; `saveSoundClock` keeps the result. Undefined without source sound or ffmpeg.
+ * `lostFrom`). Each recording of a joined meeting is measured by itself. Reads only; `saveSoundClock` keeps the
+ * result. Undefined without source sound or ffmpeg.
  */
 export async function measureSoundClock(
     inputs: SoundInputs,
@@ -777,6 +806,31 @@ export async function measureSoundClock(
 
     if (!source) {
         return undefined;
+    }
+
+    const recordings = joinedRecordings(inputs);
+
+    if (recordings) {
+        const pieces: PieceClock[] = [];
+        const clocks: Array<{ from?: string; clock: SoundClock }> = [];
+
+        for (const { from, inputs: own } of recordings) {
+            const one = await measureSoundClock(own, options);
+            pieces.push(...(one?.pieces ?? []));
+            clocks.push({ ...(from ? { from } : {}), clock: one?.clock ?? { version: 1, sources: {} } });
+        }
+
+        return {
+            clock: {
+                version: 1,
+                sources: clocks[0]!.clock.sources,
+                later: clocks.flatMap(({ from, clock }) => [
+                    ...(from ? [{ from, sources: clock.sources }] : []),
+                    ...(clock.later ?? []),
+                ]),
+            },
+            pieces,
+        };
     }
 
     const channels = sourceChannels(source.layout);

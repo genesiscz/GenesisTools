@@ -1595,6 +1595,63 @@ test.skipIf(missingDecoder)(
     20_000
 );
 
+test.skipIf(missingDecoder)(
+    `each recording of a joined meeting is compared with its own sound${decoderPrerequisite}`,
+    async () => {
+        const files = new TemporaryArtifacts({ prefix: "sound-joined", maxFiles: 1 });
+
+        try {
+            const folder = files.allocateDirectory();
+            mkdirSync(join(folder, "audio"));
+            const heard = evenVoice(80);
+            const cut = (fromSec: number, toSec: number) => heard.slice(fromSec * DECODE_RATE, toSec * DECODE_RATE);
+            const at = (sec: number) => new Date(sec * 1000).toISOString();
+            const row = (name: string, sec: number): AudioRow => ({
+                file: `audio/${name}.wav`,
+                source: "mic",
+                at: at(sec),
+                durationMs: 30_000,
+                mutedSpans: [],
+            });
+            const piece = (name: string, zeroSec: number) => ({
+                path: join(folder, `${name}.wav`),
+                zeroSec,
+                durationSec: 40,
+            });
+            const call = noise(40 * DECODE_RATE, 5);
+            await Promise.all([
+                writePcm16(join(folder, "first.wav"), [cut(0, 40), call]),
+                writePcm16(join(folder, "second.wav"), [cut(40, 80), call]),
+                writePcm16(join(folder, "audio/one.wav"), [cut(4, 34)]),
+                writePcm16(join(folder, "audio/two.wav"), [cut(48.5, 78.5)]),
+            ]);
+            const measured = await measureSoundClock({
+                folder,
+                timelineZeroMs: 0,
+                tracks: "best",
+                rows: [row("one", 5), row("two", 110)],
+                clock: { version: 1, sources: {}, later: [{ from: at(110), sources: {} }] },
+                source: {
+                    path: join(folder, "first.wav"),
+                    source: "wisprflow",
+                    layout: "left-mic",
+                    durationSec: 140,
+                    pieces: [piece("first", 0), piece("second", 100)],
+                },
+            });
+            const placed = (sec: number) => ({ mic: { correctionSec: expect.closeTo(sec, 2), pieces: 1, clear: 1 } });
+            expect(measured?.clock).toEqual({
+                version: 1,
+                sources: placed(-1),
+                later: [{ from: at(110), sources: placed(-1.5) }],
+            });
+        } finally {
+            files.dispose();
+        }
+    },
+    20_000
+);
+
 describe("every time of our recorder after a hole that the source closed", () => {
     const start = Date.parse("2026-11-03T12:00:00.000Z");
     const at = (sec: number) => new Date(start + sec * 1000).toISOString();

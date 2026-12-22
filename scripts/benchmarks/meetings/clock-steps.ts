@@ -217,11 +217,10 @@ async function measure(record: MeetingRecord, copies: number): Promise<Recording
     }
 
     const minutes = await savedMinutes(record.id, inputs, inputs.source);
-    // The recordings of a join have a clock each, and a new measurement would put one in their place.
-    const measured = inputs.clock?.later ? undefined : await measureSoundClock(inputs);
+    const measured = await measureSoundClock(inputs);
     const clock = measured?.clock ?? inputs.clock;
     const saved = errorsOf(inputs, inputs.clock, minutes);
-    const renewed = errorsOf(inputs, clock?.later ? clock : (inputs.clock ?? clock), minutes);
+    const renewed = errorsOf(inputs, clock, minutes);
     const lines = new TranscriptLines((await opened.meeting()).transcript);
     const linesOff = { half: 0, two: 0 };
 

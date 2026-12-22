@@ -32,7 +32,7 @@ describe("planning a joined record's sound move", () => {
         expect(() => planJoinSound({ store, keptId: "first", parts })).toThrow("nothing was moved");
     });
 
-    it("keeps the step inside a later recording's clock", () => {
+    it("keeps the step and the earlier clock of a later recording", () => {
         const store = new MeetingStore(new Storage(`meetings-join-steps-${process.pid}`));
         const sources = (correctionSec: number) => ({ mic: { correctionSec, pieces: 3, clear: 3 } });
         const step = {
@@ -42,7 +42,8 @@ describe("planning a joined record's sound move", () => {
         };
         mkdirSync(store.folder("first"), { recursive: true });
         saveSoundClock(store.folder("first"), { version: 1, sources: sources(0.1) });
-        saveSoundClock(store.folder("second"), { version: 1, sources: sources(0.2), later: [step] });
+        const cut = { samples: ["vs_second"], sources: sources(0.7) };
+        saveSoundClock(store.folder("second"), { version: 1, sources: sources(0.2), later: [step], earlier: [cut] });
 
         const plan = planJoinSound({ store, keptId: "first", parts: [part("first", 0), part("second", 60_000)] });
         applyJoinSound(plan, { backup: join(store.root, "backup"), keptId: "first" });
@@ -51,6 +52,14 @@ describe("planning a joined record's sound move", () => {
             version: 1,
             sources: sources(0.1),
             later: [{ from: "1970-01-01T00:01:00.000Z", sources: sources(0.2) }, step],
+            // A voice sample of the second recording still finds the clock that cut it.
+            earlier: [
+                {
+                    samples: ["vs_second"],
+                    sources: {},
+                    later: [{ from: "1970-01-01T00:01:00.000Z", sources: sources(0.7) }],
+                },
+            ],
         });
     });
 });

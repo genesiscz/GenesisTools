@@ -294,6 +294,18 @@ export function applyJoinSound(
         }
     }
 
+    // A sample keeps the clock that cut it. That of a later recording holds from the start of that recording on.
+    const earlier = [
+        ...(keptClock?.earlier ?? []),
+        ...plan.later.flatMap((one) =>
+            (one.clock?.earlier ?? []).map(({ samples, sources, later }) => ({
+                samples,
+                sources: {},
+                later: [{ from: one.from, sources }, ...(later ?? [])],
+            }))
+        ),
+    ];
+
     if (keptClock || plan.later.some((one) => one.clock)) {
         saveSoundClock(keptFolder, {
             version: 1,
@@ -306,6 +318,7 @@ export function applyJoinSound(
                     ...(one.clock?.later ?? []),
                 ]),
             ],
+            ...(earlier.length > 0 ? { earlier } : {}),
         });
     }
 

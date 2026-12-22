@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
-import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { joinAliases, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
@@ -43,11 +43,21 @@ export const soundRecheckSchema = z.object({
 export type SoundRecheck = z.infer<typeof soundRecheckSchema>;
 type Found = SoundRecheck["meetings"][number];
 
+/** The clock of each recording, before its first step: a joined meeting has several. */
+function recordingClocks(clock: SoundClock | undefined): Array<Pick<SoundClock, "sources">> {
+    return [clock ?? { sources: {} }, ...(clock?.later ?? []).filter((entry) => entry.lostFrom === undefined)];
+}
+
 function movedTracks(before: SoundClock | undefined, after: SoundClock): Found["moved"] {
+    const was = recordingClocks(before);
     return Object.fromEntries(
         AUDIO_SOURCES.flatMap((source) => {
-            const was = (before && measuredCorrection(before, source)) ?? 0;
-            const by = (measuredCorrection(after, source) ?? 0) - was;
+            const moves = recordingClocks(after).map(
+                (now, index) =>
+                    (measuredCorrection(now, source) ?? 0) -
+                    (measuredCorrection(was[index] ?? { sources: {} }, source) ?? 0)
+            );
+            const by = moves.reduce((most, move) => (Math.abs(move) > Math.abs(most) ? move : most), 0);
             return Math.abs(by) > SAME_PLACE_SEC ? [[source, by]] : [];
         })
     );
@@ -65,24 +75,27 @@ async function recheckOne(
         return undefined;
     }
 
-    if (before?.later?.length) {
-        return { reason: "it is joined from several recordings, and each has a clock of its own" };
+    const inputs = await readSoundInputs(OpenedMeeting.of(store, record));
+
+    if (before?.later?.length && inputs.source && inputs.source.pieces?.length !== before.later.length + 1) {
+        return { reason: "it is joined from several recordings, and not every one has its source's sound" };
     }
 
-    const measured = await measureSoundClock(await readSoundInputs(OpenedMeeting.of(store, record)));
+    const measured = await measureSoundClock(inputs);
     return measured
         ? { ...(before ? { before } : {}), clock: measured.clock, moved: movedTracks(before, measured.clock) }
         : { reason: "its source keeps no sound to compare with" };
 }
 
 /** Every voice sample that was ever cut from our own tracks of a meeting, also one that a correction took away. */
-function ownTrackSamples(meeting: string): string[] {
+function ownTrackSamples(record: MeetingRecord): string[] {
     const { library } = readVoiceLibrary();
+    const meetings = new Set([record.id, ...joinAliases(record).keys()]);
     const all = [
         ...library.samples,
         ...library.receipts.flatMap((one) => (one.kind === "correct" ? [...one.before, ...one.after] : [])),
     ];
-    const own = all.filter((one) => one.meeting === meeting && (one.track === "mic-raw" || one.track === "system"));
+    const own = all.filter((one) => meetings.has(one.meeting) && (one.track === "mic-raw" || one.track === "system"));
     return [...new Set(own.map(({ id }) => id))].sort();
 }
 
@@ -158,7 +171,11 @@ export async function recheckSoundClocks(options: {
             copyFileSync(saved, join(backup, meeting, basename(saved)));
         }
 
-        const replaced = { samples: ownTrackSamples(meeting), sources: before?.sources ?? {} };
+        const replaced = {
+            samples: ownTrackSamples(byId.get(meeting)!),
+            sources: before?.sources ?? {},
+            ...(before?.later ? { later: before.later } : {}),
+        };
         found.clock = { ...clock, earlier: [...(before?.earlier ?? []), replaced] };
         saveSoundClock(folder, found.clock);
         await replaceStays(store, byId.get(meeting)!, found);

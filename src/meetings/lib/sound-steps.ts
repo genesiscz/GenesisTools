@@ -124,18 +124,25 @@ class StepFinder {
         return this.found.get(index);
     }
 
-    private async match(index: number): Promise<Measured | undefined> {
+    /** The places where a piece can start; undefined when it is too short, or outside the source's sound. */
+    private placesOf(index: number): { fromStep: number; toStep: number } | undefined {
         const piece = this.pieces[index]!;
-
         // Half of the piece has to lie inside the source's sound. Our recorder can run for hours after the call.
         const half = piece.durationSec / 2;
         const fromStep = toSteps(Math.max(piece.stampSec - this.reachSec, -half));
         const toStep = toSteps(Math.min(piece.stampSec + MARGIN_SEC, this.search.sourceEndSec - half));
+        return piece.durationSec < MIN_PIECE_SEC || toStep < fromStep ? undefined : { fromStep, toStep };
+    }
 
-        if (piece.durationSec < MIN_PIECE_SEC || toStep < fromStep) {
+    private async match(index: number): Promise<Measured | undefined> {
+        const piece = this.pieces[index]!;
+        const places = this.placesOf(index);
+
+        if (!places) {
             return undefined;
         }
 
+        const { fromStep, toStep } = places;
         const shape = await this.search.shapeOf(piece);
         const reference = shape && (await this.search.referenceOf(piece.source, fromStep, toStep + shape.steps));
 
@@ -205,8 +212,8 @@ class StepFinder {
                 clear.push(...(measured ? [measured.correctionSec] : []));
             }
 
-            const rest =
-                clear.length > 0 ? [] : spread(own.filter((index) => !chosen.has(index))).slice(0, MORE_PIECES);
+            const untried = own.filter((index) => !chosen.has(index) && this.placesOf(index));
+            const rest = clear.length > 0 ? [] : spread(untried).slice(0, MORE_PIECES);
 
             for (const index of rest) {
                 chosen.add(index);
