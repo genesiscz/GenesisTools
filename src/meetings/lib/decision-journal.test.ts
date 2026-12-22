@@ -91,6 +91,7 @@ import {
 import { lineSpeakerFacts } from "./look";
 import { meetingFieldsChange } from "./meeting-fields";
 import { planMoment } from "./moment";
+import { parseLineName } from "./moment-schema";
 import { OpenedMeeting } from "./opened-meeting";
 import { personStays, presenceOf, rosterPresence, stayLeaveSource } from "./person-stays";
 import type { QuestionItem } from "./questions";
@@ -5772,6 +5773,65 @@ describe("speaker assignments (assign)", () => {
         expect(shown(fx.record())[2]).toEqual(SEVERAL);
         await fx.decide({ kind: "assign", person: "Dana Example", lines: [{ atSec: 30, line: 2 }] });
         expect(shown(fx.record())[2]).toBe("Dana Example");
+    });
+
+    test("a person gets one of two lines that start together only when the caller says which one", async () => {
+        const lines: TranscriptEntry[] = [
+            { startSec: 10, speaker: "S1", text: "We start." },
+            { startSec: 10.3, speaker: "S1", text: "With the harbor and all of its boats." },
+            { startSec: 20, speaker: "S1", text: "And then?" },
+            { startSec: 20, speaker: "S1", text: "Then we stop." },
+            { startSec: 40, speaker: "S1", text: "Fine." },
+        ];
+        const fx = await fixture([]);
+        const journal = new DecisionJournal({
+            store: fx.store,
+            ledger: () => undefined,
+            split: { transcript: async () => lines },
+            now: () => new Date(now),
+        });
+        const give = (action: object) =>
+            journal.apply({
+                meeting: fx.meeting.id,
+                action: decisionActionSchema.parse({ kind: "assign", person: "Dana Example", ...action }),
+                actor: person,
+            });
+        const names = () => shown(fx.store.read(fx.meeting.id)!, lines);
+        const none = ["S1", "S1", "S1", "S1", "S1"];
+
+        // The address of the line.
+        const second = await give({ lines: [{ atSec: 10.3, line: 1 }] });
+        expect(names()).toEqual(none.with(1, "Dana Example"));
+        expect(second.entry?.assignments).toMatchObject([{ after: { fromSec: 10.3, transcriptLine: 1 } }]);
+        await journal.revert({ meeting: fx.meeting.id, token: second.entry!.token, actor: person });
+
+        // A stretch of one moment at the exact start of one of them, as the window sends it.
+        const exact = await give({ stretches: [{ label: "S1", fromSec: 10, toSec: 10 }] });
+        expect(names()).toEqual(none.with(0, "Dana Example"));
+        await journal.revert({ meeting: fx.meeting.id, token: exact.entry!.token, actor: person });
+
+        // A time alone fits both, so nothing is saved and both are named.
+        const both =
+            '2 lines start within half a second of 00:20, name one of them: 00:20#2 S1 "And then?", 00:20#3 S1 "Then we stop."';
+        for (const action of [
+            { lines: [{ atSec: 20 }] },
+            { stretches: [{ label: "S1", fromSec: 20, toSec: 20 }] },
+            { stretches: [{ fromSec: 20, toSec: 20 }] },
+        ]) {
+            const refused = await give(action);
+            expect(refused.entry).toBeUndefined();
+            expect(refused.skipped.map((skip) => skip.reason)).toEqual([both]);
+        }
+
+        // A line with no neighbour keeps no address, so an older build reads it.
+        const alone = await give({ lines: [{ atSec: 40 }] });
+        expect(alone.entry?.assignments?.[0]?.after).not.toHaveProperty("transcriptLine");
+        expect(parseLineName("0:20#3")).toEqual({ atSec: 20, line: 3 });
+        expect([parseLineName("1:02:03"), parseLineName("soon"), parseLineName("0:20#x")]).toEqual([
+            { atSec: 3723 },
+            undefined,
+            undefined,
+        ]);
     });
 
     test("of two lines of one label in one second, only the line that was heard says several voices", async () => {

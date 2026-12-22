@@ -309,7 +309,8 @@ export const speakerAssignmentSchema = z.union([
         person: z.string().trim().min(1),
         email: z.string().trim().min(1).optional(),
         several: z.never().optional(),
-        transcriptLine: z.never().optional(),
+        /** The source line index of one line whose neighbour of the same label starts within half a second. */
+        transcriptLine: z.number().int().nonnegative().optional(),
     }),
     /** One line that several people speak, and nobody said who (ADR 0115). `transcriptLine`: its source line index. */
     assignmentBase.extend({

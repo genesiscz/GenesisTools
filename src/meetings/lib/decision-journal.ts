@@ -110,6 +110,7 @@ import {
     assignmentConflicts,
     assignmentsOf,
     assignmentText,
+    assignNamesMoment,
     assignNeedsTranscript,
     putAssignments,
     renameJoinsWarning,
@@ -1202,9 +1203,17 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
     },
     assign: {
         prepare: async (record, action, inputs) => {
-            // A stretch with its label needs no transcript; a stretch of every voice, or a line by its start, does.
+            // A stretch with its label needs no transcript; a stretch of every voice, or a line by its start, does. A
+            // stretch of one moment reads it when it can, because two lines can fit.
             if (!assignNeedsTranscript(action)) {
-                return {};
+                return assignNamesMoment(action) && inputs
+                    ? {
+                          transcript: await inputs.transcript(record).catch((error: unknown) => {
+                              log.debug({ error, meeting: record.id }, "an assignment of one moment without its line");
+                              return undefined;
+                          }),
+                      }
+                    : {};
             }
 
             if (!inputs) {

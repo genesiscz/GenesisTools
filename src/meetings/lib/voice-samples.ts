@@ -266,6 +266,7 @@ export function assignedVoiceTargets(entry: JournalEntry): VoiceTarget[] {
                     fromSec: after.fromSec,
                     endSec: after.toSec,
                     labels: [after.label],
+                    ...(after.transcriptLine === undefined ? {} : { line: after.transcriptLine }),
                     labelOnly: true,
                 },
             },

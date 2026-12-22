@@ -530,7 +530,7 @@ export const assignLines = defineMethod({
     params: z
         .object({
             person: z.string().min(1),
-            /** The start time of each line, "12:34" or "1:02:03". */
+            /** The start time of each line, "12:34" or "1:02:03", with the line's index when two start together: "12:34#41". */
             lines: z.array(z.string().min(1)).min(1),
             reason: z.string().min(1).optional(),
         })
@@ -540,7 +540,7 @@ export const assignLines = defineMethod({
     resultName: "{ entry?, skipped, warnings? }",
     effect: "reversible",
     doc:
-        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). `entry.token` undoes it with items.reopen. CLI twin: ' +
+        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). When two lines start within half a second, `skipped` names both, and "12:34#41" (time and line index) picks one. `entry.token` undoes it with items.reopen. CLI twin: ' +
         toolCommand("meetings people assign") +
         " <meeting> <person> --line <time> [--reason <text>] --json.",
 });

@@ -31,6 +31,16 @@ export const meetingTimeRangeSchema = z
     .strict()
     .refine(({ from, to }) => to >= from, { message: "to must be at or after from" });
 
+/**
+ * A line as a person types it: its start time, and its index when two lines start together ("12:34", "12:34#41", as
+ * `look` prints it). Undefined when it names no time.
+ */
+export function parseLineName(value: string): { atSec: number; line?: number } | undefined {
+    const [, time, line] = /^([^#]+?)(?:#(\d+))?$/.exec(value.trim()) ?? [];
+    const atSec = time === undefined ? undefined : parseClock(time);
+    return atSec === undefined ? undefined : { atSec, ...(line === undefined ? {} : { line: Number(line) }) };
+}
+
 /** A point in a transcript line: the line's start (its address), its index as a hint, and how far into its text. */
 export const linePointSchema = z.object({
     /** When the line starts on the transcript clock; it finds the line again when indexes differ. */

@@ -256,7 +256,7 @@ function claimsOf(record: MeetingRecord, heard: HeardVoices): Map<string, string
 
     for (const one of record.speakers.assignments ?? []) {
         if (one.person) {
-            claim(one.person, { ...one, labels: [one.label] });
+            claim(one.person, { ...one, labels: [one.label], line: one.transcriptLine });
         }
     }
 

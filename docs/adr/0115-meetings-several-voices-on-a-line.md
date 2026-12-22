@@ -25,6 +25,11 @@ the parts of a line to people, and it needs to know who they are and where the v
    that is a part of the line, or that a person heard as one voice
    ([0113](0113-meetings-a-person-who-heard-the-sample.md)), still counts.
 
+6. **An assignment to a person keeps the line's address too, when the line has a near neighbour** (added 2026-12-22): one
+   line of the same label that starts within half a second. Without the address that neighbour took the name as well. A
+   time that fits two such lines is refused with both names (`12:34#41`), unless it is the exact start of one of them.
+   Every other line is kept without an address, so an older build still reads the record.
+
 A worked example with invented people. Alice confirmed a line as Bob in November. In December she hears Bob and Cyril
 on it and says so. The line now shows `several voices`. The next guess run can still find Bob there, and the line does
 not change. Later she splits it: the first half is Bob, the second is Cyril, and both names show.

@@ -4,12 +4,13 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import { type LineVoice, lineVoices, voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
-import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { callMutes, type MutedCallLines } from "./call-mutes";
 import { personKey, personPresent } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
+import { assignmentCovers } from "./speaker-assign";
 import { channelFor, isStrongCallForNaming } from "./speaker-eligibility";
 import type { LineSpeakers } from "./speaker-evidence";
 import { needsSpeakerReview } from "./speaker-scores";
@@ -197,11 +198,8 @@ export function qualityLines(record: MeetingRecord, entries: readonly Transcript
         const at = entry.startSec;
         const assigned =
             at !== undefined &&
-            record.speakers.assignments?.some(
-                (assignment) =>
-                    assignment.label === entry.speaker &&
-                    at >= assignment.fromSec - LINE_AT_TOLERANCE_SEC &&
-                    at <= assignment.toSec + LINE_AT_TOLERANCE_SEC
+            record.speakers.assignments?.some((assignment) =>
+                assignmentCovers(assignment, { label: entry.speaker, atSec: at, index })
             );
         return {
             index,

@@ -15,6 +15,7 @@ import { matchPreview } from "@app/meetings/lib/match-preview";
 import { projectLabels, setMeetingFields } from "@app/meetings/lib/meeting-fields";
 import { listModelCalls, readModelCall } from "@app/meetings/lib/models/call-log";
 import { modelSettings, setModelSetting, settingsProject } from "@app/meetings/lib/models/settings";
+import { parseLineName } from "@app/meetings/lib/moment-schema";
 import { captureBlockersRead, quitCaptureBlockersNow } from "@app/meetings/lib/never-capture";
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { outputSchemaText } from "@app/meetings/lib/output-types";
@@ -678,12 +679,12 @@ export class MeetingsToolset extends ReplToolset {
             given: { lines: readonly string[]; reason?: string }
         ) => {
             const lines = given.lines.map((value) => {
-                const atSec = parseClock(value);
-                if (atSec === undefined) {
-                    throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
+                const name = parseLineName(value);
+                if (name === undefined) {
+                    throw new Error(`a line is named by its start time, "12:34" or "12:34#41" (got "${value}")`);
                 }
 
-                return { atSec };
+                return name;
             });
             return withMeetingsClient((client) =>
                 client.call("decision.apply", {
