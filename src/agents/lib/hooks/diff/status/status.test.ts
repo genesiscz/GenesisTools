@@ -283,7 +283,9 @@ describe("the status seam", () => {
         const firsts = new Set<string>();
         const recorder = memoryRecorder();
 
-        for (let index = 0; index < 12; index++) {
+        // The order comes from a hash that also holds the random repository path: 12 calls missed one of the three arms
+        // in about one run of 40, 48 calls in about one of 100 million.
+        for (let index = 0; index < 48; index++) {
             reads.length = 0;
             await prepareStatus({
                 phase: "pre",

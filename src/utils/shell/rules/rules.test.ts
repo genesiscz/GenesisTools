@@ -273,13 +273,17 @@ describe("detectShellViolations: the array", () => {
         // CPU time, not wall time: on 2026-09-16 the same call measured 85 ms and
         // 2.7 s in consecutive runs on a machine with a load average of 256. The
         // scheduler is not what this test measures.
-        const started = process.cpuUsage();
-        const result = detectShellViolations(lines.join("\n"));
-        const used = process.cpuUsage(started);
-        const cpuMs = (used.user + used.system) / 1000;
+        // The lowest of three scans counts: the first one also pays for the compiler, and a shared CI runner measured
+        // 464 ms for it. A rule that got slow with the length of the script is slow in all three.
+        const scans = [0, 1, 2].map(() => {
+            const started = process.cpuUsage();
+            const result = detectShellViolations(lines.join("\n"));
+            const used = process.cpuUsage(started);
+            expect(result.map((v) => v.ruleId)).toEqual(["exit-code-after-pipeline"]);
+            return (used.user + used.system) / 1000;
+        });
 
-        expect(result.map((v) => v.ruleId)).toEqual(["exit-code-after-pipeline"]);
-        expect(cpuMs).toBeLessThan(400);
+        expect(Math.min(...scans)).toBeLessThan(400);
     });
 });
 

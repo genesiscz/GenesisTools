@@ -1107,25 +1107,28 @@ describe("the mixing desk", () => {
         expect(() => excerpt(score, { from: 3, to: 4 })).toThrow("inside the 2.0 s");
     });
 
-    test("the analyser hears a tone in its own band and calls a missing low end by name", async () => {
-        const dir = await mkdtemp(join(tmpdir(), "music-analyze-"));
+    test.skipIf(!Bun.which("ffmpeg"))(
+        "the analyser hears a tone in its own band and calls a missing low end by name",
+        async () => {
+            const dir = await mkdtemp(join(tmpdir(), "music-analyze-"));
 
-        try {
-            const wav = join(dir, "tone.wav");
-            await writeFloatWav(wav, tone(1000, 2, 0.5));
-            const report = await analyzeTrack({ file: wav });
-            const short = bandLevels(tone(1000, 0.2, 0.5));
-            expect(Math.max(...short.level)).toBeGreaterThan(-3);
-            const loudest = report.bands.reduce((best, band) => (band.db > best.db ? band : best));
-            expect(loudest.hz).toBeGreaterThan(890);
-            expect(loudest.hz).toBeLessThan(1130);
-            expect(report.notes.join("\n")).toMatch(/50 Hz stands \d+ dB under/);
-            await writeFloatWav(wav, stereo(RATE));
-            expect((await analyzeTrack({ file: wav })).passage.lufs).toBeNull();
-        } finally {
-            await rm(dir, { recursive: true, force: true });
+            try {
+                const wav = join(dir, "tone.wav");
+                await writeFloatWav(wav, tone(1000, 2, 0.5));
+                const report = await analyzeTrack({ file: wav });
+                const short = bandLevels(tone(1000, 0.2, 0.5));
+                expect(Math.max(...short.level)).toBeGreaterThan(-3);
+                const loudest = report.bands.reduce((best, band) => (band.db > best.db ? band : best));
+                expect(loudest.hz).toBeGreaterThan(890);
+                expect(loudest.hz).toBeLessThan(1130);
+                expect(report.notes.join("\n")).toMatch(/50 Hz stands \d+ dB under/);
+                await writeFloatWav(wav, stereo(RATE));
+                expect((await analyzeTrack({ file: wav })).passage.lufs).toBeNull();
+            } finally {
+                await rm(dir, { recursive: true, force: true });
+            }
         }
-    });
+    );
 });
 
 describe("theory", () => {
