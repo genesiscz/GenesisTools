@@ -39,6 +39,21 @@ these two minutes now count Bob. Everywhere else the readings of our recorder ar
 - **The list:** the evidence of the rules, the finish (from this Mac only), and the revision that tells the window to read
   again.
 
+## Autostart
+
+- **Each source has its own switch, and the watcher asks every source that is on.** The first one that sees a meeting
+  starts the recording. The others that see it are kept with it (`also` in `watch-auto.json`), so one call gives one
+  recording, and it ends when no source sees it. Only a provider can tell two calls in one app apart, so a provider that
+  is at another meeting ends the recording.
+- **A provider that comes later is linked to the running recording**, and tried again at each look until that works.
+- **A muted call is a call.** Our own detection starts from the microphone, and an app may give it back while the user is
+  muted. So a call ended when no known app uses the microphone and its window is gone, both for two looks. A window that
+  nobody read is unknown, and then the microphone decides alone after 60 s. The rule is in `own-recording/live-call.ts`.
+- **A failed read is no end.** A read that failed counts as the last read that answered. When none ever answered, the
+  window is unknown: without the Accessibility grant such a row comes every minute, and the recording would never stop.
+- **Our own source has nothing to refresh.** Its files are the recording (`inRecordFolder`), so an ended call leaves no
+  state. The next call of the same app process can have the same id, and it must start again.
+
 ## Rejected
 
 - **A list in each rule.** About 30 places read the segments and the speaking marks. Each one would need the order, the

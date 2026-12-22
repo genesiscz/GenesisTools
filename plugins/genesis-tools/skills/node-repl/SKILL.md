@@ -35,6 +35,7 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 
 | REPL call (await the result) | CLI command |
 | --- | --- |
+| `meetings.autostart("on", "recorder")` | `tools meetings autostart on --source recorder` (record each call in Teams or Google Meet; `meetings.autostart()` only reads) |
 | `meetings.callWindow()` | `tools meetings call-window --json` (who speaks and who is muted in the running call now) |
 | `meetings.lineEligibility({ meeting, line: 3 })` | `tools meetings evidence <meeting> --line-eligibility 3 --json` (fourth transcript line) |
 | `meetings.measure({ meeting })` | `bun scripts/benchmarks/meetings/room-call.ts --reference "$bundle/reference.json" --holdout "$bundle/holdout.json" --baseline "$bundle/baseline.json" --candidate "$bundle/candidate.json" --out "$report"` |

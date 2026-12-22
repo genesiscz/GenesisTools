@@ -75,6 +75,7 @@ import {
  */
 
 import { meetingSeatsSchema } from "@genesiscz/utils/meetings/seats";
+import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { byChannelOptionsSchema } from "../by-channel";
 
 export const byChannel = defineMethod({
@@ -836,11 +837,14 @@ export const watchOnceMethod = defineMethod({
 });
 export const autostartMethod = defineMethod({
     name: "autostart",
-    params: z.object({ mode: z.enum(["on", "off", "status"]).optional() }).strict(),
-    positional: ["mode"],
+    params: z
+        .object({ mode: z.enum(["on", "off", "status"]).optional(), source: z.enum(MEETING_SOURCE_IDS).optional() })
+        .strict(),
+    positional: ["mode", "source"],
     result: z.unknown(),
+    resultName: "{ enabled, sources: { id, label, enabled }[], running, lastFailure? }",
     effect: "reversible",
-    doc: `Read or change ${toolCommand("meetings", "autostart")}. Returns enabled, running and the last failed or partial start with its time and delivery receipts.`,
+    doc: `Read or change what starts a recording by itself: meetings.autostart("on", "recorder") (CLI twin: ${toolCommand("meetings", "autostart")} on|off|status [--source <id>]). source "wisprflow" (the default) follows Wispr Flow's meetings; "recorder" follows a call in Teams or Google Meet by our own detection. Returns enabled (any source), each source with on or off, running and the last failed or partial start with its time and delivery receipts.`,
 });
 export const callWindow = defineMethod({
     name: "callWindow",

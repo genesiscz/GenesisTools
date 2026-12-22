@@ -313,7 +313,7 @@ const sourceBaseShape = {
     /** Per project, the source's folders that put a meeting in it (`sources.wisprflow.match.work.folders`). */
     match: z.record(projectNameSchema, z.object({ folders: strings })).default({}),
     suggest: z.object({ ignore: strings }).prefault({}),
-    /** Start a screen recording when the source starts recording a meeting. Off by default. */
+    /** Start a recording when the source sees a meeting run. Off by default. */
     autoRecord: z
         .object({
             enabled: z.boolean().default(false),
@@ -332,7 +332,7 @@ const sourceBaseShape = {
         .prefault({}),
 };
 
-/** Wispr Flow's block. Only Wispr has a live recording to follow so far, so it holds no keys beyond the shared ones. */
+/** Wispr Flow's block. */
 const wisprflowSourceSchema = z.object({
     ...sourceBaseShape,
     /** Preserve completed local source audio independently of screen capture. */
@@ -1574,10 +1574,10 @@ export class MeetingsConfigStore {
         });
     }
 
-    /** Turns Wispr Flow's autostart on or off, keeping its other settings. */
-    async setAutoRecord(enabled: boolean): Promise<MeetingsConfig> {
+    /** Turns one source's autostart on or off, keeping its other settings. */
+    async setAutoRecord(enabled: boolean, source: MeetingSourceId = "wisprflow"): Promise<MeetingsConfig> {
         return this.update((raw) => {
-            objectAt(objectAt(objectAt(raw, "sources"), "wisprflow"), "autoRecord").enabled = enabled;
+            objectAt(objectAt(objectAt(raw, "sources"), source), "autoRecord").enabled = enabled;
         });
     }
 

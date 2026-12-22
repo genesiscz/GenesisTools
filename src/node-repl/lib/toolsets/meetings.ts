@@ -424,8 +424,10 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 recordStart: (input: z.input<typeof recordStart.params> = {}) =>
                     startMeetingRecording({ ...recordStart.params.parse(input), yes: true }, store),
-                autostart: (mode?: z.input<typeof autostartMethod.params>["mode"]) =>
-                    recordingAutostart(autostartMethod.params.parse({ mode }).mode, store),
+                autostart: (
+                    mode?: z.input<typeof autostartMethod.params>["mode"],
+                    source?: z.input<typeof autostartMethod.params>["source"]
+                ) => recordingAutostart({ ...autostartMethod.params.parse({ mode, source }), store }),
                 list: (input: z.input<typeof list.params> = {}) => {
                     const { project } = list.params.parse(input);
                     return store

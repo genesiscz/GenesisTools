@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -9,9 +9,15 @@ import {
     type CallTree,
     callReadingSchema,
 } from "@genesiscz/utils/meetings/call-reading";
+import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
+import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { googleMeetObserver } from "../platforms/google-meet";
 import { teamsObserver } from "../platforms/teams-observer";
+import { recorderFiles } from "../recorder-shared";
+import { writeAuto } from "../watch-auto";
 import {
     type AudioInput,
     CallWindowError,
@@ -23,6 +29,7 @@ import {
     type WindowTreeRequest,
 } from "./call-window";
 import { readCallWindow, TreeMask } from "./call-window-report";
+import { type FollowedCall, followedCall, liveCall } from "./live-call";
 import { CallWindowReader } from "./observe";
 import { appendCallReading, CALL_READINGS_FILE, readOwnReadings } from "./readings";
 
@@ -207,6 +214,7 @@ class ScriptedWindow implements CallWindowPort {
 }
 
 const START = Date.parse("2026-12-22T09:00:00.000Z");
+let stores = 0;
 
 /** A reader on a hand-driven clock: `at(second)` makes the reading of that second. */
 function scripted(steps: Array<WindowTree | Error>) {
@@ -407,6 +415,138 @@ describe("the saved readings", () => {
         expect(read.speaking[1]).toMatchObject({ speakingUnknown: true, reason: "no-marker" });
         // Who is muted was still read.
         expect(read.speaking[2]).toMatchObject({ speakingUnknown: true, muted: ["Bob Example"] });
+    });
+});
+
+describe("the running call, for the autostart", () => {
+    const browser: AudioInput = { pid: 21, appPid: 20, appBundleId: "com.brave.Browser" };
+    const meetPage = { ...windowTree([{ role: "AXWindow" }]), url: "https://meet.google.com/abc-defg-hij" };
+    const followed: FollowedCall = {
+        id: "teams-7",
+        startedAt: new Date(START).toISOString(),
+        platform: "teams",
+        pid: 7,
+        sight: "unread",
+        mayLook: true,
+    };
+    const look = (port: ScriptedWindow, call?: FollowedCall) => liveCall({ port, now: START + 60_000, followed: call });
+    const microphone = (inputs: AudioInput[], steps: Array<WindowTree | Error> = [quiet]) => {
+        const port = new ScriptedWindow(steps);
+        port.inputsNow = inputs;
+        return port;
+    };
+
+    test("an app that uses the microphone is a call, and no window is read for it", async () => {
+        const port = microphone([input]);
+        const at = new Date(START + 60_000).toISOString();
+        expect(await look(port)).toEqual({ sourceMeetingId: "teams-7", title: "", startedAt: at, liveChangedAt: at });
+        expect(await look(microphone([]))).toBeNull();
+        expect(port.asked).toEqual([]);
+    });
+
+    test("a browser is a call only at the address of one, and one that cannot be read hides no other call", async () => {
+        const denied = new CallWindowError("Accessibility is not granted", "no-permission");
+        expect((await look(microphone([browser], [meetPage])))?.sourceMeetingId).toBe("google-meet-20");
+        expect(await look(microphone([browser], [windowTree([])]))).toBeNull();
+        expect(await look(microphone([browser], [denied]))).toBeNull();
+        expect((await look(microphone([browser, input], [denied])))?.sourceMeetingId).toBe("teams-7");
+    });
+
+    test("without ax-tool there is no call to start, and a call that runs does not end", async () => {
+        const port = microphone([]);
+        port.inputs = async () => {
+            throw new Error("ax-tool is not there");
+        };
+        expect(await look(port)).toBeNull();
+        const running = await look(port, followed);
+        expect(running).toMatchObject({ sourceMeetingId: "teams-7", startedAt: followed.startedAt });
+        expect(running?.unseen).toBeUndefined();
+    });
+
+    test("a call keeps its id while its app uses the microphone, also beside another call", async () => {
+        const meet: FollowedCall = { ...followed, id: "google-meet-20", platform: "google-meet", pid: 20 };
+        const port = microphone([input, browser]);
+        expect((await look(port, meet))?.sourceMeetingId).toBe("google-meet-20");
+        expect(port.asked).toEqual([]);
+        // The call is over and another one runs: that is another meeting, at once.
+        expect((await look(microphone([browser], [meetPage]), { ...followed, sight: "gone" }))?.sourceMeetingId).toBe(
+            "google-meet-20"
+        );
+    });
+
+    test("with no reader beside it, a muted call is looked for in the window of its app, never in a browser", async () => {
+        const visible = microphone([]);
+        expect((await look(visible, followed))?.unseen).toBeUndefined();
+        expect(visible.asked).toEqual([{ pid: 7 }]);
+        const left = microphone([], [windowTree([{ role: "AXWindow" }])]);
+        expect((await look(left, followed))?.unseen).toEqual({ endsAfterMs: 15_000 });
+        const quit = microphone([], [new CallWindowError("no running app with pid 7", "no-process")]);
+        expect((await look(quit, followed))?.unseen).toEqual({ endsAfterMs: 15_000 });
+        const web = microphone([], [meetPage]);
+        const meet: FollowedCall = { ...followed, id: "google-meet-20", platform: "google-meet", pid: 20 };
+        expect((await look(web, meet))?.unseen).toEqual({ endsAfterMs: 60_000 });
+        expect(web.asked).toEqual([]);
+    });
+
+    const row = (second: number, over: Partial<CallReading>): CallReading => ({
+        version: 1,
+        at: START + second * 1000,
+        platform: "teams",
+        reader: "accessibility",
+        speaking: null,
+        muted: null,
+        people: null,
+        ...over,
+    });
+    const people = { speaking: [], muted: ["Alice"], people: ["Alice", "Bob"] };
+    const seen = undefined;
+    const goneSoon = { endsAfterMs: 15_000 };
+    const microphoneOnly = { endsAfterMs: 60_000 };
+
+    test.each([
+        ["muted with a visible window", [row(50, people)], {}, seen],
+        ["muted with a covered window", [row(50, { reason: "covered" })], {}, seen],
+        ["muted with a minimized window", [row(50, { reason: "hidden" })], {}, seen],
+        ["the window is gone", [row(40, people), row(50, { reason: "no-window" })], {}, goneSoon],
+        ["the reader ended the call", [row(40, people), row(50, {})], {}, goneSoon],
+        ["a failed read after a good one", [row(40, people), row(50, { reason: "read-failed" })], {}, seen],
+        ["no read ever answered", [row(50, { reason: "read-failed" })], {}, microphoneOnly],
+        ["the last row is old", [row(-30, people)], {}, microphoneOnly],
+        ["no reading at all", [], {}, microphoneOnly],
+        ["the reader is off", [row(50, people)], { observe: false }, microphoneOnly],
+        ["the recording is paused", [row(40, people), row(50, {})], { paused: true }, microphoneOnly],
+    ])("%s", async (_, rows, options: { observe?: boolean; paused?: boolean }, unseen) => {
+        stores += 1;
+        const store = new MeetingStore(new Storage(`meetings-live-call-${stores}`));
+        const config = new MeetingsConfigStore(store.storage);
+        await config.update((raw) => {
+            raw.sources = { recorder: { observe: { enabled: options.observe ?? true } } };
+        });
+        const files = recorderFiles(store);
+        mkdirSync(store.folder("m1"), { recursive: true });
+        const state = { meetingId: "m1", pid: 1, startedAt: "", display: 1, frames: 0, bytes: 0 };
+        writeFileSync(files.state, SafeJSON.stringify({ ...state, paused: options.paused }));
+        writeAuto(store, {
+            sourceId: "recorder",
+            sourceMeetingId: "teams-7",
+            meetingId: "m1",
+            startedAt: followed.startedAt,
+        });
+
+        for (const reading of rows) {
+            appendCallReading(store.folder("m1"), reading);
+        }
+
+        writePidFile(files.pid);
+
+        try {
+            const call = await followedCall(store, START + 60_000);
+            // The window of the app does not answer here, so only the rows and the microphone say anything.
+            const port = microphone([], [new Error("the app hangs")]);
+            expect((await look(port, call))?.unseen).toEqual(unseen);
+        } finally {
+            clearPidFile(files.pid);
+        }
     });
 });
 

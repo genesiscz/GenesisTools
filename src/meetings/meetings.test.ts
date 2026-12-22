@@ -82,6 +82,7 @@ import { registerRecordCommands } from "./commands/record";
 import { claimWatcher } from "./commands/watch";
 import { buildQuestion } from "./lib/assign";
 import { CallTimeline } from "./lib/call-timeline";
+import { setConfigValue } from "./lib/config-edit";
 import { suggestDictionary } from "./lib/dictionary-suggest";
 import { captionSegments } from "./lib/editor-project";
 import { extractMeetingContext } from "./lib/engine/context/observations";
@@ -180,6 +181,7 @@ import {
     watchOnce,
 } from "./lib/watch";
 import { readAuto, writeAuto } from "./lib/watch-auto";
+import type { WatchedSource } from "./lib/watch-looks";
 import { ensureWatcher, recordingAutostart, runWatcher, watcherPidPath } from "./lib/watcher";
 
 function line(speaker: string, startSec: number, text: string, speakerId?: number): TranscriptEntry {
@@ -1889,6 +1891,11 @@ describe("watchOnce", () => {
         startedAt: "2026-11-02T15:00:00.000Z",
         liveChangedAt: "2026-11-02T15:09:55.000Z",
     };
+    const wispr = (over: Partial<WatchedSource["settings"]> = {}): WatchedSource => ({
+        id: "wisprflow",
+        label: "Wispr Flow",
+        settings: { ...settings, ...over },
+    });
     let stores = 0;
 
     function harness(over: Partial<WatchDeps> = {}) {
@@ -1897,6 +1904,7 @@ describe("watchOnce", () => {
         const notes: string[] = [];
         const posted: WatchNote[] = [];
         const refreshed: string[] = [];
+        const linked: string[] = [];
         let running = false;
         const deps: Partial<WatchDeps> = {
             grantCard: async () => {},
@@ -1919,8 +1927,10 @@ describe("watchOnce", () => {
                 refreshed.push(`${meetingId} ${sourceRef}`);
                 return record;
             },
-            source: async () => ({ id: "wisprflow", label: "Wispr Flow" }),
-            settings: async () => settings,
+            sources: async () => [wispr()],
+            link: async (meetingId, sourceRef) => {
+                linked.push(`${meetingId} ${sourceRef}`);
+            },
             liveRecording: async () => live,
             recorder: () =>
                 running
@@ -1948,11 +1958,12 @@ describe("watchOnce", () => {
             notes,
             posted,
             refreshed,
+            linked,
         };
     }
 
     test("unlinked completed provider audio gets a record and verified archive within a minute without capture", async () => {
-        const h = harness({ settings: async () => ({ ...settings, enabled: false }) });
+        const h = harness({ sources: async () => [] });
         h.deps.archiveAudio = () => archiveAvailableSourceAudio(h.store);
         const original = join(h.store.root, "unlinked.ogg");
         mkdirSync(h.store.root, { recursive: true });
@@ -2068,7 +2079,7 @@ describe("watchOnce", () => {
     });
 
     test("completed linked audio is preserved on the next tick even with capture autostart off", async () => {
-        const h = harness({ settings: async () => ({ ...settings, enabled: false }) });
+        const h = harness({ sources: async () => [] });
         h.deps.archiveAudio = () => archiveAvailableSourceAudio(h.store);
         const linked = await h.store.create(
             {
@@ -2248,10 +2259,7 @@ describe("watchOnce", () => {
         };
         let recording: NonNullable<ReturnType<WatchDeps["recording"]>> = { status: "recording" };
         const h = harness({
-            settings: async () => ({ ...settings, enabled: false }),
-            source: async () => {
-                throw new Error("disabled recovery must not query the source");
-            },
+            sources: async () => [],
             liveRecording: async () => {
                 throw new Error("disabled recovery must not query the source");
             },
@@ -2275,10 +2283,7 @@ describe("watchOnce", () => {
             const state = { meetingId, pid: 999_999, startedAt: live.startedAt, display: 1, frames: 4, bytes: 10 };
             const ended: string[] = [];
             const h = harness({
-                settings: async () => ({ ...settings, enabled: false }),
-                source: async () => {
-                    throw new Error("disabled recovery must not query the source");
-                },
+                sources: async () => [],
                 liveRecording: async () => {
                     throw new Error("disabled recovery must not query the source");
                 },
@@ -2303,7 +2308,7 @@ describe("watchOnce", () => {
 
     test("expiring a manual orphan closes and persists its recording and focused-display intervals", async () => {
         const h = harness({
-            settings: async () => ({ ...settings, enabled: false }),
+            sources: async () => [],
             liveRecording: async () => null,
             lastActivityAt: () => now - 20 * 60_000,
         });
@@ -2338,10 +2343,7 @@ describe("watchOnce", () => {
 
     test("a static screen's recorder state heartbeat keeps recovery recent, and watcher ownership follows the persisted run", async () => {
         const h = harness({
-            settings: async () => ({ ...settings, enabled: false }),
-            source: async () => {
-                throw new Error("disabled recovery must not query the source");
-            },
+            sources: async () => [],
             liveRecording: async () => {
                 throw new Error("disabled recovery must not query the source");
             },
@@ -2389,7 +2391,7 @@ describe("watchOnce", () => {
     });
 
     test("off: nothing happens", async () => {
-        const h = harness({ settings: async () => ({ ...settings, enabled: false }) });
+        const h = harness({ sources: async () => [] });
 
         expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("disabled");
         expect(h.runs).toEqual([]);
@@ -2398,7 +2400,7 @@ describe("watchOnce", () => {
     test("disabling autostart stops only its owned recording and retries a failed stop", async () => {
         const h = harness();
         await watchOnce(h.store, { deps: h.deps, now });
-        h.deps.settings = async () => ({ ...settings, enabled: false });
+        h.deps.sources = async () => [];
         h.deps.liveRecording = async () => {
             throw new Error("disabled mode must not query the source");
         };
@@ -2412,7 +2414,7 @@ describe("watchOnce", () => {
         expect(h.runs).toHaveLength(2);
 
         const manual = harness({
-            settings: async () => ({ ...settings, enabled: false }),
+            sources: async () => [],
             recorder: () => ({
                 running: true,
                 state: { meetingId: "manual", pid: 1, startedAt: "", display: 1, frames: 0, bytes: 0 },
@@ -2483,10 +2485,10 @@ describe("watchOnce", () => {
             )[0]?.seconds
         ).toBe(60);
         recording.spans.push({ from: to, to: new Date(now).toISOString(), stopReason: "paused", pauseCause: "window" });
-        h.deps.settings = async () => ({ ...settings, pauseReminderSec: 0 });
+        h.deps.sources = async () => [wispr({ pauseReminderSec: 0 })];
         await once(now + 180000);
         expect(h.notes).toHaveLength(1);
-        h.deps.settings = async () => settings;
+        h.deps.sources = async () => [wispr()];
         await once(now + 180000);
         expect(h.notes).toHaveLength(2);
     });
@@ -2554,7 +2556,7 @@ describe("watchOnce", () => {
             state: { meetingId: "m1", pid: 1, startedAt: "new-run", display: 1, frames: 0, bytes: 0 },
         });
         expect(await watchOnce(h.store, { deps: h.deps, now: now + 200_000 })).toBe("busy");
-        h.deps.settings = async () => ({ ...settings, enabled: false });
+        h.deps.sources = async () => [];
         expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("disabled");
         expect(h.runs).toHaveLength(1);
     });
@@ -2636,7 +2638,7 @@ describe("watchOnce", () => {
             let enabled = true;
             let granted = false;
             const h = harness({
-                settings: async () => ({ ...settings, enabled }),
+                sources: async () => (enabled ? [wispr()] : []),
                 liveRecording: async () => null,
                 grants: () => {
                     reads++;
@@ -2681,12 +2683,16 @@ describe("watchOnce", () => {
             throw new Error("watcher spawn must be refused");
         });
         try {
-            await expect(recordingAutostart("on", store)).rejects.toThrow("configured meetings store");
-            await expect(recordingAutostart("off", store)).rejects.toThrow("configured meetings store");
+            await expect(recordingAutostart({ mode: "on", store })).rejects.toThrow("configured meetings store");
+            await expect(recordingAutostart({ mode: "off", store })).rejects.toThrow("configured meetings store");
             expect(existsSync(store.storage.getConfigPath())).toBe(false);
             expect(spawn).not.toHaveBeenCalled();
-            expect(await recordingAutostart("status", store)).toEqual({
+            expect(await recordingAutostart({ store })).toEqual({
                 enabled: false,
+                sources: [
+                    { id: "wisprflow", label: "Wispr Flow", enabled: false },
+                    { id: "recorder", label: "Our own recording", enabled: false },
+                ],
                 running: false,
                 lastFailure: undefined,
             });
@@ -2764,7 +2770,7 @@ describe("watchOnce", () => {
             }),
         ]);
         const reopened = new MeetingStore(h.store.storage);
-        expect((await recordingAutostart("status", reopened)).lastFailure).toMatchObject({
+        expect((await recordingAutostart({ store: reopened })).lastFailure).toMatchObject({
             meeting: "Planning",
             at: new Date(now).toISOString(),
             inboxId: "receipt",
@@ -2775,7 +2781,7 @@ describe("watchOnce", () => {
         expect(messages[0]).toContain("Planning: Screen Recording permission failed");
         expect(messages[0]).toContain("tools macos permissions ui");
         expect(banners).toBe(2);
-        expect((await recordingAutostart("status", reopened)).lastFailure?.confirmed).toBe(true);
+        expect((await recordingAutostart({ store: reopened })).lastFailure?.confirmed).toBe(true);
     });
 
     test("a lost inbox receipt is recovered without a duplicate and the autostart command prints the failure", async () => {
@@ -2861,6 +2867,224 @@ describe("watchOnce", () => {
         expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("failed");
         expect(h.notes).toEqual(["Meeting not recorded"]);
         expect(await watchOnce(h.store, { deps: h.deps, now: now + 15_000 })).toBe("idle");
+    });
+
+    test("autostart --source turns on one source, and a setting written by hand starts the watcher too", async () => {
+        const home = mkdtempSync(join(tmpdir(), "autostart-source-"));
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            const { registerWatchCommands } = await import("./commands/watch");
+            const store = new MeetingStore();
+            const cli = new Command();
+            registerWatchCommands(cli);
+            const said = spyOn(ui, "ok").mockImplementation(() => {});
+            const spawn = spyOn(await import("@genesiscz/utils/cli"), "spawnToolDetached").mockImplementation(() => {
+                writePidFile(watcherPidPath(store));
+                return process.pid;
+            });
+            const on = async () => {
+                const { sources } = await new MeetingsConfigStore().read();
+                return [sources.wisprflow.autoRecord.enabled, sources.recorder.autoRecord.enabled];
+            };
+
+            try {
+                await cli.parseAsync(["autostart", "on", "--source", "recorder"], { from: "user" });
+                expect(await on()).toEqual([false, true]);
+                expect(spawn.mock.calls).toEqual([[["meetings", "watch"]]]);
+                expect(said.mock.calls.at(-1)?.[0]).toBe(
+                    "Recording starts with: Wispr Flow (wisprflow) off, Our own recording (recorder) on. Watcher: running."
+                );
+                await cli.parseAsync(["autostart", "on"], { from: "user" });
+                expect(await on()).toEqual([true, true]);
+                await cli.parseAsync(["autostart", "off", "--source", "recorder"], { from: "user" });
+                expect(await on()).toEqual([true, false]);
+
+                clearPidFile(watcherPidPath(store));
+                await setConfigValue(new MeetingsConfigStore(), "sources", {
+                    wisprflow: { preserveAudio: false },
+                    recorder: {},
+                });
+                expect(spawn).toHaveBeenCalledTimes(1);
+                await setConfigValue(new MeetingsConfigStore(), "sources.recorder.autoRecord.enabled", true);
+                expect(spawn).toHaveBeenCalledTimes(2);
+            } finally {
+                spawn.mockRestore();
+                said.mockRestore();
+                clearPidFile(watcherPidPath(store));
+            }
+        });
+    });
+
+    describe("our own detection of a call", () => {
+        const ourOwn: WatchedSource = { id: "recorder", label: "Our own recording", settings };
+        type Seen = Awaited<ReturnType<WatchDeps["liveRecording"]>>;
+
+        /** Both sources on (or only ours), each with what it sees; `at` makes the look of that second. */
+        function calls(options: { wispr?: boolean } = {}) {
+            const seen: Record<"wisprflow" | "recorder", Seen | Error> = { wisprflow: null, recorder: null };
+            const h = harness({ sources: async () => [...(options.wispr ? [wispr()] : []), ourOwn] });
+            let second = 0;
+            h.deps.liveRecording = async (id) => {
+                const look = seen[id];
+
+                if (look instanceof Error) {
+                    throw look;
+                }
+
+                return look && { ...look, liveChangedAt: new Date(now + second * 1000).toISOString() };
+            };
+            return {
+                ...h,
+                seen,
+                starts: () => h.runs.filter((run) => run[2] === "start"),
+                at: (sec: number) => {
+                    second = sec;
+                    return watchOnce(h.store, { deps: h.deps, now: now + sec * 1000 });
+                },
+            };
+        }
+
+        const call = { sourceMeetingId: "teams-7", title: "", startedAt: live.startedAt, liveChangedAt: "" };
+        const unseen = (endsAfterMs: number) => ({ ...call, unseen: { endsAfterMs } });
+
+        test("a call starts a recording that the calendar names, and the next call of the same app is a new one", async () => {
+            const h = calls();
+            h.seen.recorder = call;
+            expect(await h.at(0)).toBe("started");
+            expect(h.runs).toEqual([["meetings", "record", "start", "--yes", "--from-watcher"]]);
+            expect(h.posted[0]?.subtitle).toMatch(/^Call since \d\d:\d\d$/);
+            expect(await h.at(15)).toBe("recording");
+
+            h.seen.recorder = null;
+            expect(await h.at(30)).toBe("stopped");
+            expect(readAuto(h.store)).toBeUndefined();
+            expect(h.refreshed).toEqual([]);
+
+            h.seen.recorder = call;
+            expect(await h.at(45)).toBe("started");
+            expect(h.starts()).toHaveLength(2);
+        });
+
+        test("a call that is not seen ends at the second such look, and a short gap starts the count again", async () => {
+            const h = calls();
+            h.seen.recorder = call;
+            await h.at(0);
+            h.seen.recorder = unseen(WATCH_INTERVAL_MS);
+            expect(await h.at(15)).toBe("recording");
+            h.seen.recorder = call;
+            expect(await h.at(30)).toBe("recording");
+            h.seen.recorder = unseen(WATCH_INTERVAL_MS);
+            expect(await h.at(45)).toBe("recording");
+            expect(await h.at(60)).toBe("stopped");
+        });
+
+        test("with only the microphone to decide, the recording waits a minute", async () => {
+            const h = calls();
+            h.seen.recorder = call;
+            await h.at(0);
+            h.seen.recorder = unseen(60_000);
+            expect([await h.at(15), await h.at(30), await h.at(45), await h.at(60)]).toEqual(
+                Array(4).fill("recording")
+            );
+            expect(await h.at(75)).toBe("stopped");
+        });
+
+        test("a stop by hand stays through a muted while, and the next call is recorded", async () => {
+            const h = calls();
+            h.deps.recording = () => ({ status: "stopped", stopReason: "requested" });
+            h.seen.recorder = call;
+            await h.at(0);
+            await h.deps.run?.(["meetings", "record", "stop"]);
+            expect(await h.at(15)).toBe("idle");
+            h.seen.recorder = unseen(60_000);
+            expect(await h.at(30)).toBe("idle");
+            h.seen.recorder = call;
+            expect(await h.at(45)).toBe("idle");
+            h.seen.recorder = null;
+            expect(await h.at(60)).toBe("idle");
+            h.seen.recorder = call;
+            expect(await h.at(75)).toBe("started");
+            expect(h.starts()).toHaveLength(2);
+        });
+
+        test("a start that failed is tried once a call, and its alert says how to start by hand", async () => {
+            const h = calls();
+            h.deps.run = async (args) => {
+                h.runs.push(args);
+                return { success: false, exitCode: 1, stderr: "the disk is full" };
+            };
+            h.seen.recorder = call;
+            expect(await h.at(0)).toBe("failed");
+            expect(await h.at(15)).toBe("idle");
+            expect((await recordingAutostart({ store: h.store })).lastFailure?.fix).toBe("tools meetings record start");
+            h.seen.recorder = null;
+            await h.at(30);
+            h.seen.recorder = call;
+            expect(await h.at(45)).toBe("failed");
+            expect(h.starts()).toHaveLength(2);
+        });
+
+        test("Wispr Flow's meeting that appears later is linked to our recording, and one call gives one recording", async () => {
+            const h = calls({ wispr: true });
+            h.seen.recorder = call;
+            expect(await h.at(0)).toBe("started");
+            h.seen.wisprflow = live;
+            expect(await h.at(30)).toBe("recording");
+            expect(await h.at(45)).toBe("recording");
+            expect(h.linked).toEqual(["m1 wisprflow:w1"]);
+
+            // Wispr Flow ends its meeting first: our call still runs, so nothing stops and nothing starts.
+            h.seen.wisprflow = null;
+            expect(await h.at(60)).toBe("recording");
+            h.seen.recorder = null;
+            expect(await h.at(75)).toBe("stopped");
+            expect(h.starts()).toHaveLength(1);
+            expect(h.refreshed).toEqual(["m1 wisprflow:w1"]);
+            expect(readAuto(h.store)).toMatchObject({ sourceId: "wisprflow", sourceMeetingId: "w1" });
+        });
+
+        test("a recording that Wispr Flow started covers the call that we see too, also after a stop by hand", async () => {
+            const h = calls({ wispr: true });
+            h.deps.recording = () => ({ status: "stopped", stopReason: "requested" });
+            h.seen.wisprflow = live;
+            expect(await h.at(0)).toBe("started");
+            h.seen.recorder = call;
+            expect(await h.at(15)).toBe("recording");
+            await h.deps.run?.(["meetings", "record", "stop"]);
+            h.seen.wisprflow = null;
+            expect(await h.at(30)).toBe("idle");
+            expect(h.starts()).toHaveLength(1);
+            expect(h.linked).toEqual([]);
+        });
+
+        test("Wispr Flow's next meeting is a new recording although the app of the call is the same", async () => {
+            const h = calls({ wispr: true });
+            h.seen.wisprflow = live;
+            h.seen.recorder = call;
+            await h.at(0);
+            h.seen.wisprflow = { ...live, sourceMeetingId: "w2" };
+            expect(await h.at(15)).toBe("stopped");
+            expect(await h.at(30)).toBe("started");
+            expect(h.starts().at(-1)).toContain("wisprflow:w2");
+        });
+
+        test("a failed link is tried again, and a source that cannot be read ends nothing", async () => {
+            const h = calls({ wispr: true });
+            const link = h.deps.link!;
+            h.seen.recorder = call;
+            await h.at(0);
+            h.seen.wisprflow = live;
+            h.deps.link = async () => {
+                throw new Error("the transcript is not there yet");
+            };
+            expect(await h.at(15)).toBe("recording");
+            h.deps.link = link;
+            await h.at(30);
+            await h.at(45);
+            expect(h.linked).toEqual(["m1 wisprflow:w1"]);
+            h.seen.wisprflow = new Error("the database is locked");
+            h.seen.recorder = null;
+            expect(await h.at(60)).toBe("recording");
+        });
     });
 });
 

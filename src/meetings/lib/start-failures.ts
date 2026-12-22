@@ -26,7 +26,10 @@ const failureSchema = z.object({
 });
 const historySchema = z.object({ latest: z.string().optional(), failures: z.array(failureSchema) });
 type Failure = z.infer<typeof failureSchema>;
-export type StartProblem = Pick<Failure, "key" | "meeting" | "problem" | "partial">;
+export type StartProblem = Pick<Failure, "key" | "meeting" | "problem" | "partial"> & {
+    /** What `record start` takes to start it again, when the key does not name a meeting. */
+    startArgs?: string[];
+};
 
 function history(store: MeetingStore) {
     return jsonDocument<z.infer<typeof historySchema>>({
@@ -98,14 +101,14 @@ export async function deliverStartFailures(
         join(store.root, "start-failures.delivery.lock"),
         async () => {
             if (problem) {
-                const incident = problem;
+                const { startArgs, ...incident } = problem;
                 const fix = /grant|permission|access|microphone|system audio/i.test(incident.problem)
                     ? toolCommand("macos", "permissions", "ui")
                     : toolCommand(
                           "meetings",
                           "record",
                           "start",
-                          ...(incident.key.includes(":") ? ["--source", incident.key] : ["--meeting", incident.key])
+                          ...(startArgs ?? [incident.key.includes(":") ? "--source" : "--meeting", incident.key])
                       );
                 await doc.mutate((state) => {
                     const old = state.failures.find((row) => row.key === incident.key);

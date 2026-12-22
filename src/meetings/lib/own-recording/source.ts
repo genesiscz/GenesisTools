@@ -8,8 +8,10 @@ import type { MeetingEvidence, TranscriptSource } from "@genesiscz/utils/meeting
 import { CallTimeline } from "../call-timeline";
 import { MEETING_PLATFORMS } from "../platforms";
 import { meetingSound, readAudioRows, readSoundClock } from "../sound";
+import { NativeCallWindow } from "./call-window";
 import { readOwnChannels } from "./channels";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
+import { followedCall, liveCall } from "./live-call";
 import { CALL_READINGS_FILE, readOwnReadings } from "./readings";
 import { readOwnWords } from "./words";
 
@@ -70,8 +72,16 @@ export function ownRecordingSource(store: MeetingStore): TranscriptSource {
             // Most recordings have neither file yet, and reading the record costs a third of an evidence read.
             return made.length > 0 ? ownEvidence({ folder, record: recordOf(id), made }) : null;
         },
-        // Nothing here sees a running call yet, so no recording starts by itself from this source.
-        liveRecording: async () => null,
+        liveRecording: async () => {
+            const now = Date.now();
+            const port = new NativeCallWindow();
+
+            try {
+                return await liveCall({ port, now, followed: await followedCall(store, now) });
+            } finally {
+                port.close();
+            }
+        },
         calendarEntries: async () => ({ ok: false, from: "recorder", reason: "Our own recording has no calendar." }),
         folders: async () => [],
         // A recording belongs to its record from the start, so there is never one to link.

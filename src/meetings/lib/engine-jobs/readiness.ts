@@ -3,15 +3,10 @@ import { readPowerState } from "@genesiscz/utils/macos/power";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
-import {
-    type LiveRecording,
-    MEETING_SOURCE_IDS,
-    type MeetingSourceId,
-    type TranscriptSource,
-} from "@genesiscz/utils/meetings/sources";
+import type { LiveRecording, MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
 import { readRecorderState } from "../recorder-shared";
-import { type LinkedSource, linkedSource, meetingSource } from "../sources";
+import { type LinkedSource, linkedSource, meetingSource, providerSourceIds } from "../sources";
 import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode } from "./job";
 import { resolveEngineRun } from "./setting";
 
@@ -35,8 +30,9 @@ export interface EngineJobFacts {
 
 type OpenSource = (id: MeetingSourceId) => Promise<TranscriptSource>;
 
+/** Our own recordings are read from the recorder itself; a call that nobody records holds no job. */
 async function sourceRecords(config: MeetingsConfig, open: OpenSource): Promise<boolean> {
-    for (const id of MEETING_SOURCE_IDS) {
+    for (const id of providerSourceIds()) {
         let live: LiveRecording | null = null;
 
         try {
