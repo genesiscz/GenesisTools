@@ -1037,8 +1037,9 @@ decided item.
 
 The answer of a speaker question teaches the sound of its line. When a second voice or a silent edge is in the line, the
 sample is cut from the longest clean part of the voice that leads the line, 1.5 seconds or more, and `voices` plays and
-lists the seconds of that part. Such a sample helps guesses only and never applies a name. When nobody clearly leads
-the line, or the clean part belongs to another voice, the answer teaches nothing. The decision is in
+lists the seconds of that part. The other side of the recording must be silent in that part, and it may speak in the
+rest of the line. Such a sample helps guesses only and never applies a name. When nobody clearly leads the line, or the
+clean part belongs to another voice, the answer teaches nothing. The decision is in
 `docs/adr/0100-meetings-sample-from-the-clean-part.md`.
 
 A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without

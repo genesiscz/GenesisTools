@@ -37,7 +37,11 @@ kept the old ones. The reader then looked at another item, or at none.
    through it, and it stays in the guess tier (`joined-away`). The part with fewer items can also be the earlier one,
    whose id the joined record keeps, so the map is read for that id too. For a record from before the map, the loader
    rebuilds it from the backup of the join. Without the backup nothing is guessed: the sample stays out.
-7. **The automatic mode uses `dominant-stretch`.** This replaces decision 4 of 0077 and decision 7 of 0091. Both of
+7. **The other side must be silent in the part, not in the whole line.** A line that starts while the call still speaks
+   was refused as a whole, also when its clean part comes after the call ended. The channel proof now asks for a part
+   what it asks for a whole line, on the seconds of the part: is the other side silent there, and can the recording
+   tell? A whole line keeps the old question, byte for byte. A line of the other side (an echo) stays refused.
+8. **The automatic mode uses `dominant-stretch`.** This replaces decision 4 of 0077 and decision 7 of 0091. Both of
    their reasons are gone: the sample is cut from the part, and the real answers teach no wrong sample on ear truth.
 
 **No migration of the voice library is needed.** Its schema does not change. An older build compares the stretch with a
@@ -93,7 +97,27 @@ those of the replay `merged-1f19be016a` (seven meetings, 6,238 heard lines), and
    (`finish.ts run --record blind --sample <sampler>`, then `finish.ts score --labels p18-control,p18-stretch --gate`,
    exit 0). No shown name of the 7,103 lines and no question differs. Both runs read 115 right and 6 wrong of 121 lines
    on ear truth, and both ask 23 questions. The clean windows go from 58 to 1,730. Of the 23 asked lines, 5 offer a
-   sample and 1 did before. Result 1 on the hearings of this replay gives the same output, line for line.
+   sample and 1 did before. Result 1 on the hearings of this replay gives the same output, line for line. The replay
+   `merged-1f19be016a` asked 19, and the four more are no effect of this change: the scratch store of these two runs held
+   only the seven meetings, and the word witness ([0088](0088-meetings-words-witness-and-agreement.md)) learns how a person speaks from
+   every other meeting. On a full copy of the store the two meetings with the extra questions ask as many as before. The
+   benchmark now refuses to compare two replays whose stores differ this way.
+6. **The other side is asked about the part** (decision 7), on the Mac at `0271bba335`, on a full copy of the store, blind
+   replay `merged-3c8d3c4169` against `merged-1f19be016a`; the scripts are in `experiments/2026-12-22-part-side`. Both ask
+   19 questions, both read 115 right and 6 wrong of 121 lines on ear truth, and the gate holds.
+
+   | | before decision 7 | after |
+   |---|---|---|
+   | offered lines | 1,730 | 2,517 |
+   | offered lines on ear truth: right, wrong, not judged | 58, 1, 1 | 71, 1, 2 |
+   | answers whose line gives a proof, of 70 | 24 | 30 |
+   | samples of the real answers | 22 | 27 |
+   | other answers about the voice: right, wrong, not judged | 20, 0, 2 | 24, 0, 3 |
+   | people with a sample | 9 | 11 |
+
+   The one wrong line is the same one. By the ears on other lines of its voice, 18 of the 27 samples are right, 8 are not
+   judged and 1 is contradicted. That one is right after all: the contradicting line has both sides speaking at once, 14
+   answers name the same person as this one, and the sample is nearest to that person's voice in other meetings.
 
 ## Rejected
 
@@ -108,8 +132,8 @@ those of the replay `merged-1f19be016a` (seven meetings, 6,238 heard lines), and
 
 - An answer from before this change is not taught again from a part. An item without the key teaches its whole line for
   guesses, as before, and an item with `false` teaches nothing until it is asked and answered again.
-- A line where the other side speaks at the same time still teaches nothing. That is the largest group of asked lines
-  without a sample.
+- A line in which the other side speaks through every clean part still teaches nothing. With 24 of the 70 answers that is
+  the largest group of asked lines without a sample.
 - The one joined recording that exists today gains nothing. Four of its five moved samples already found their question,
   because its numbers did not change, and the fifth has no question. Its backup is gone, so the loader has nothing to
   read.
