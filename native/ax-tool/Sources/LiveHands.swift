@@ -34,7 +34,8 @@ private struct MenuTarget {
 }
 
 extension LiveNotifications {
-    /// Reads only the menus on the path, never the whole bar, and presses the item without opening a menu.
+    /// Reads only the menus on the path and presses the item without opening a menu. The whole bar is read only for
+    /// one title that names no menu.
     func menu(_ argv: [String], launch: Double, gate: SyntheticInputGate) -> [String: Any] {
         guard let request = MenuRequest(argv) else {
             return refusal(TapChanged(message: "menu needs --path <JSON list of 1 to 6 titles> [--press true]"))
@@ -63,6 +64,7 @@ extension LiveNotifications {
         let source = menuReadSource()
         var titles: [String] = []
         var level: [AXUIElement]
+        var inBar = false
         if let open = openContextMenu(pid, source: source) {
             level = try source.children(of: open)
         } else {
@@ -73,6 +75,7 @@ extension LiveNotifications {
             }
             // The first menu is the system's: Shut Down and Log Out live there, and no app needs it.
             level = Array(try source.children(of: bar as! AXUIElement).dropFirst())
+            inBar = true
         }
         for (depth, wanted) in path.enumerated() {
             let names = level.map { source.attribute($0, "AXTitle") as? String ?? "" }
@@ -84,6 +87,14 @@ extension LiveNotifications {
             case .several(let count):
                 throw MenuMissing(message: "\(count) menu items are named \"\(wanted)\"", choices: names.filter { !$0.isEmpty })
             case .missing:
+                if inBar && path.count == 1 {
+                    let items = try menuItems(named: wanted, below: level, expired: source.expired)
+                    if items.count == 1 { return items[0] }
+                    if items.count > 1 {
+                        throw MenuMissing(message: "\(items.count) menu items are named \"\(wanted)\"",
+                                          choices: items.map { $0.titles.joined(separator: " > ") })
+                    }
+                }
                 let place = titles.last.map { "the menu \"\($0)\"" } ?? "the menu bar"
                 throw MenuMissing(message: "\(place) has no \"\(wanted)\"", choices: names.filter { !$0.isEmpty })
             }
@@ -97,6 +108,34 @@ extension LiveNotifications {
             level = try source.children(of: menu)
         }
         throw TapChanged(message: "the menu path is empty")
+    }
+
+    /// Every item of this name in the menus of the bar. One call reads the title, the state and the submenu of an
+    /// item, because a large app has a thousand of them.
+    private func menuItems(named wanted: String, below bar: [AXUIElement], expired: () -> Bool) throws -> [MenuTarget] {
+        let wanted = comparableTitle(wanted)
+        let attributes = ["AXTitle", "AXEnabled", "AXChildren", "AXRole"] as CFArray
+        var found: [MenuTarget] = []
+        func search(_ element: AXUIElement, _ above: [String]) throws {
+            if expired() { throw TapChanged(message: "the menus took too long to read") }
+            var raw: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(element, attributes, [], &raw) == .success,
+                  let values = raw as? [Any], values.count == 4 else { return }
+            let children = values[2] as? [AXUIElement] ?? []
+            if values[3] as? String == "AXMenu" {
+                for child in children { try search(child, above) }
+                return
+            }
+            guard let title = values[0] as? String, !title.isEmpty, above.count < 6 else { return }
+            let titles = above + [title]
+            if above.count > 0 && children.isEmpty && comparableTitle(title) == wanted {
+                found.append(MenuTarget(element: element, titles: titles, enabled: (values[1] as? NSNumber)?.boolValue != false,
+                                        opensMenu: false))
+            }
+            for child in children { try search(child, titles) }
+        }
+        for menu in bar { try search(menu, []) }
+        return found
     }
 
     /// Waits for a text in this window and presses a control the moment it is there. The caller chose both before

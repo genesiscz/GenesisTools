@@ -27,8 +27,8 @@ test("right-click fallback errors reach the outer focus-restoration handler befo
     expect(pointerTail).toContain("throw WindowEventError.unavailable");
     expect(pointerTail).not.toContain("workflowFailure(");
     expect(pointerTail).toMatch(/catch\s*\{\s*(?:\/\/[^\n]*\n\s*)*throw error\s*\}\s*$/);
-    expect(source.slice(nextAction)).toContain(
-        "workflowFailure(error, extras: contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:])"
+    expect(source.slice(nextAction)).toMatch(
+        /workflowRefuse\(error, extras: takeoverExtras\.merging\(\s*contextMenuAction \? secondaryClickFrontGuard\(before: activeBefore, target: pid\) : \[:\]\)/
     );
 });
 
