@@ -230,8 +230,8 @@ describe("pre-flight of the new fields", () => {
                 {
                     file: "pre/r.ts",
                     ops: [
+                        { find: "r = 1", replace: "r = 3" },
                         { kind: "rewrite", content: "export const r = 2;\n", expectSha256 },
-                        { find: "r = 2", replace: "r = 3" },
                     ],
                 },
             ],
@@ -239,7 +239,9 @@ describe("pre-flight of the new fields", () => {
             cwd: dir,
         });
         expect(rewrite.error.code).toBe(2);
-        expect(rewrite.error.message).toContain("a rewrite is the only op of its file, and this edit has 2 ops");
+        expect(rewrite.error.message).toContain(
+            "a rewrite is the first op of its file, and this edit has an op above one"
+        );
 
         const control = await failed({
             edits: [literal("pre/r.ts", "= 1", "= 2")],

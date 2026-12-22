@@ -66,9 +66,11 @@ usage: bun cli.ts [--dry] [--diff [none|stat|full]] [--verify "<cmd>"] [--verify
                                          # file back, also after a crash or a kill; exit 0 when it ended as expected
        bun cli.ts --prove <file|->       # {"test","without":["file"],"against":"HEAD"} JSON: the test must fail with
                                          # the old content of those files and pass with the new one
-       bun cli.ts --conflicts [--json]   # the open merge conflicts under --cwd: an id, both sides, the symbol around it
+       bun cli.ts --conflicts [--only <id,id>]   # the open merge conflicts under --cwd: an id, both sides, the symbol
+                                         # around it; --only gives those blocks uncut
        bun cli.ts --resolve <file|->     # {"<id>":"ours"|"theirs"|"ours-then-theirs"|"theirs-then-ours"|{"text":"…"}}
-                                         # writes the answers as one run, names each line that was lost, stages nothing
+                                         # writes the answers as one run, names each line that was lost, stages nothing.
+                                         # {"resolve":{…},"edits":[…]} also edits lines outside the blocks, after them
        bun cli.ts --api [query]          # every exported function/type with its docs; query narrows
        bun cli.ts --help
 
@@ -168,6 +170,7 @@ const VALUE_FLAGS = [
     "--expect",
     "--prove",
     "--resolve",
+    "--only",
     "--undo",
 ];
 // A --find pattern may start with "--" itself (a search for "--dry" is a fair question), so it takes the next
@@ -340,6 +343,10 @@ if (value("--temporarily") !== undefined && besideTemporarily.length > 0) {
     await refuse(
         `--temporarily puts every file back, so ${besideTemporarily.join(" and ")} cannot stand beside it. Nothing was done.`
     );
+}
+
+if (value("--only") !== undefined && !flag("--conflicts")) {
+    await refuse("--only names the blocks that --conflicts shows, so it needs it. Nothing was done.");
 }
 
 const doors = DOORS.filter((name) => values.has(name) || flags.has(name));
@@ -636,7 +643,10 @@ const undoDoor = async (id: string): Promise<never> => {
 
 const conflictsDoor = async (): Promise<never> => {
     try {
-        return await answerWith(0, { v: 1, ok: true, ...listConflicts({ cwd }) });
+        const only = value("--only")
+            ?.split(",")
+            .map((id) => id.trim());
+        return await answerWith(0, { v: 1, ok: true, ...listConflicts({ cwd, only }) });
     } catch (err) {
         return refuse(`--conflicts: ${errorText(err)}`);
     }
@@ -735,13 +745,34 @@ const withRetry = (
     return { ...report, retry: { file, door: input.door, next } };
 };
 
-const choicesFrom = (value: unknown): Record<string, ConflictChoice> => {
-    if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length === 0) {
+interface Answers {
+    resolve: Record<string, ConflictChoice>;
+    /** Edits of lines outside the blocks, applied after the answers. */
+    edits: FileEdit[];
+}
+
+/** `{ "<id>": <choice> }`, or `{ resolve: { … }, edits: [ … ] }` as a tool call writes it. */
+const answersFrom = (value: unknown): Answers => {
+    const isObject = (one: unknown): one is Record<string, unknown> =>
+        typeof one === "object" && one !== null && !Array.isArray(one);
+    const wrapped = isObject(value) && "resolve" in value;
+    const { resolve, edits, ...rest } = wrapped ? value : { resolve: value };
+    if (!isObject(resolve) || Object.keys(resolve).length === 0) {
         throw new FableReplaceError('--resolve takes {"<conflict id>": <choice>}; --conflicts lists the ids', 2);
     }
 
+    if (Object.keys(rest).length > 0) {
+        throw new FableReplaceError(
+            `--resolve does not know ${Object.keys(rest).join(", ")} beside resolve and edits`,
+            2
+        );
+    }
+
     // resolveConflicts refuses an unknown id and an unknown choice by name.
-    return value as Record<string, ConflictChoice>;
+    return {
+        resolve: resolve as Record<string, ConflictChoice>,
+        edits: edits === undefined ? [] : editsFromJson(edits),
+    };
 };
 
 /** A spec, FileEdit[] JSON, rename-module JSON or the answers to conflicts, run through run(); in --json mode the report is the answer. */
@@ -806,11 +837,9 @@ const runDoor = async (): Promise<void> => {
             // Two flat items of one file are two steps of one edit.
             edits = mergeFileEdits(editsFromJson(parseJsonInput(text, door)), { cwd });
         } else if (door === "resolve") {
-            const { edits: answers, ...rest } = resolveConflicts({
-                cwd,
-                resolve: choicesFrom(parseJsonInput(text, door)),
-            });
-            edits = answers;
+            const answers = answersFrom(parseJsonInput(text, door));
+            const { edits: resolved, ...rest } = resolveConflicts({ cwd, resolve: answers.resolve });
+            edits = mergeFileEdits([...resolved, ...answers.edits], { cwd });
             conflicts = rest;
         } else if (door === "rename-module") {
             const params = renameModuleParamsFromJson(parseJsonInput(text, door));
@@ -956,6 +985,15 @@ const runDoor = async (): Promise<void> => {
     entry.verify = journalVerify(report.verify);
     if (jsonMode) {
         await writeJson({ ...reportToJson({ report, dryRun, warnings: specWarnings }), conflicts });
+        return;
+    }
+
+    for (const { id, side, lines } of conflicts?.lost ?? []) {
+        console.log(`LOST ${id} (${side}):\n${lines.join("\n")}`);
+    }
+
+    for (const { id, lines } of conflicts?.joined ?? []) {
+        console.log(`JOINED ${id}, written once more between the two sides:\n${lines.join("\n")}`);
     }
 };
 

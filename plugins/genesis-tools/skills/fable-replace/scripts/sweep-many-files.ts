@@ -574,8 +574,8 @@ const validateEdit = (edit: FileEdit): string | null => {
         }
     }
     const ops = edit.ops ?? [];
-    if (ops.length > 1 && ops.some((op) => op.kind === "rewrite")) {
-        return `a rewrite is the only op of its file, and this edit has ${ops.length} ops: the rewrite replaces the whole content, so another op would edit text it discards. Put the change into the rewrite's content.`;
+    if (ops.some((op, index) => op.kind === "rewrite" && index > 0)) {
+        return "a rewrite is the first op of its file, and this edit has an op above one: the rewrite replaces the whole content, so it would discard what that op did. Put the change into the rewrite's content.";
     }
     if (edit.gitMove === true && edit.renameTo === undefined) {
         return "gitMove: true without renameTo: there is no rename to stage";

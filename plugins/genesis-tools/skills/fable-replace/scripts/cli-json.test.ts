@@ -565,13 +565,23 @@ describe("the requests around an edit", () => {
         const [conflict] = list.conflicts as { id: string; file: string }[];
         expect(conflict.file).toBe("value.ts");
 
-        const { status, answer } = await ask(["--resolve", "-", "--report", "short"], { [conflict.id]: "theirs" });
-        expect(status).toBe(0);
+        const { answer: shown } = await ask(["--conflicts", "--only", conflict.id]);
+        expect(shown.conflicts).toEqual(list.conflicts);
+
+        const unknown = await ask(["--resolve", "-"], { resolve: { [conflict.id]: "theirs" }, edit: [] });
+        expect(unknown.status).toBe(2);
+        expect(String(unknown.answer.error)).toContain("does not know edit");
+
+        // The shape of a tool call: the answers, and an edit that sees the resolved text.
+        const edits = [{ file: "value.ts", append: "export const more = 1;\n" }];
+        const input = { resolve: { [conflict.id]: "theirs" }, edits };
+        const { status, answer } = await ask(["--resolve", "-", "--report", "short"], input);
+        expect({ status, error: answer.error }).toEqual({ status: 0, error: undefined });
         expect(answer).toMatchObject({
             ok: true,
             lost: [{ id: conflict.id, side: "ours", lines: ["export const value = 10;"] }],
         });
-        expect(read("around/value.ts")).toBe("export const value = 20;\n");
+        expect(read("around/value.ts")).toBe("export const value = 20;\nexport const more = 1;\n");
         expect(await git("diff", "--diff-filter=U", "--name-only", "--exit-code")).not.toBe(0);
     });
 
@@ -580,6 +590,7 @@ describe("the requests around an edit", () => {
             ["--edits", "-", "--expect", "fail"],
             ["--edits", "-", "--temporarily", "true", "--dry"],
             ["--conflicts", "--undo", "x"],
+            ["--edits", "-", "--only", "c1-0000"],
             ["--edits", "-", "--check", "slow"],
             ["--edits", "-", "--report", "long"],
         ];

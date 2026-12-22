@@ -139,7 +139,7 @@ export interface AppendOp {
 /**
  * Replace the whole file with `content`, guarded by the hash of what is on disk now. The caller
  * never sends the old text back as a needle; a stale hash is a MISS whose reason names the
- * current hash, so the caller re-reads and retries. A rewrite is the only op of its file.
+ * current hash, so the caller re-reads and retries. A rewrite is the first op of its file.
  */
 export interface RewriteOp {
     kind: "rewrite";
@@ -445,8 +445,15 @@ export interface RunReportJson {
      * stdin is saved 1:1 in the session scratch folder; input from a file is that file. `next` is the command to run.
      */
     retry?: { file: string; door: "spec" | "edits" | "rename-module" | "resolve"; next: string };
-    /** Of a run that answered merge conflicts: the lines of a side that no answer kept, and the ids still open. */
-    conflicts?: { lost: { id: string; side: "ours" | "theirs"; lines: string[] }[]; open: string[] };
+    /**
+     * Of a run that answered merge conflicts: the lines of a side that no answer kept, the closing lines written once
+     * more between two sides that share them, and the ids still open.
+     */
+    conflicts?: {
+        lost: { id: string; side: "ours" | "theirs"; lines: string[] }[];
+        joined: { id: string; lines: string[] }[];
+        open: string[];
+    };
     /**
      * The thrown message: a refusal before any report exists (code 2), or the reason beside a report
      * run() threw (a stale prose mention after a green sweep, exit 3, has no other trace here).

@@ -40,6 +40,8 @@ export interface ShortAnswer {
     pasted?: { file: string; mode: string; from: string; lines: string; sha256: string }[];
     /** Of answered merge conflicts: the lines that no answer kept, and the ids still open. */
     lost?: { id: string; side: "ours" | "theirs"; lines: string[] }[];
+    /** Closing lines written once more between two sides that share them. */
+    joined?: { id: string; lines: string[] }[];
     open?: string[];
     /** Hand this back as `undo` to take the whole run back. */
     undo?: string;
@@ -165,6 +167,7 @@ export const shortAnswer = (report: RunReportJson): ShortAnswer => {
         sha256: present(sha256),
         pasted: pasted.length > 0 ? pasted : undefined,
         lost: report.conflicts?.lost.length ? report.conflicts.lost : undefined,
+        joined: report.conflicts?.joined.length ? report.conflicts.joined : undefined,
         open: report.conflicts?.open.length ? report.conflicts.open : undefined,
         undo: report.backupDir === undefined ? undefined : undoId(report.backupDir),
         retry: report.retry?.file,

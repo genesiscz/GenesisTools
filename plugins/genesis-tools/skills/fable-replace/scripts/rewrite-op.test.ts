@@ -150,15 +150,22 @@ describe("the rewrite op in applyOps", () => {
         expect(malformed.reason).toContain(`current sha256 ${sha256(OLD)}: expectSha256 must be 64 hex characters`);
     });
 
-    test("a rewrite beside another op misses and keeps the content, so no op's work is dropped", () => {
+    test("a rewrite under another op misses and keeps the content, and an op under a rewrite edits what it wrote", () => {
         const { content, results } = applyOps(OLD, [
             { find: "alpha", replace: "delta" },
             { kind: "rewrite", content: NEW, expectSha256: sha256(OLD) },
         ]);
 
         expect(results[1].status).toBe("MISS");
-        expect(results[1].reason).toContain("a rewrite is the only op of its file");
+        expect(results[1].reason).toContain("a rewrite is the first op of its file");
         expect(content).toBe(OLD.replace("alpha", "delta"));
+
+        const below = applyOps(OLD, [
+            { kind: "rewrite", content: "one\ntwo\n", expectSha256: sha256(OLD) },
+            { find: "two", replace: "three" },
+        ]);
+        expect(below.results.map(({ status }) => status)).toEqual(["OK", "OK"]);
+        expect(below.content).toBe("one\nthree\n");
     });
 });
 
