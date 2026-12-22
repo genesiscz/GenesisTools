@@ -25,7 +25,8 @@ the judge. Past runs and their mistakes are in [references/history.md](reference
 
 Do all of these before the first dispatch, in this order:
 
-1. Invoke `genesis-tools:agents-talk` and, for a Codex or Grok worker, `genesis-tools:handoff-to`. Invoke
+1. Invoke `genesis-tools:agents-talk` and, for a Codex or Grok worker in Claude Code,
+   `genesis-tools:handoff-to` (in T3 Code use `delegate_task` instead, references/external-workers.md). Invoke
    `fable-judge` when you judge (step 6). These skills own their mechanics.
 2. 🛑 **Disk alarm:** `bun .claude/skills/babysit/scripts/df-watch.ts --below-gb 5 --for 720` with Bash `run_in_background`. It exits when free space
    drops below 5 GB, and with exit 124 when its 720 minutes end: start it again on exit 124. On low space run
@@ -90,7 +91,10 @@ numbers, `post` and the stop point with AskUserQuestion, and wait. A session the
    count and `--dedicated-review`, and briefs and judging use that text). Count the fix rounds of the PR; a
    follow-up PR starts again at round 1.
    - 🛑 **The user's number of rounds is absolute** and beats the numbers below ("1 review round, max one more if
-     security, critical or high"). After the last one, brief no worker: list the new findings and leave them open.
+     security, critical or high"). After the last one, brief no worker: list the new findings, leave them open and ask
+     before another round.
+   - Without a number from the user: one review round per PR, and one more only while a security, Critical or High
+     finding is open.
    - Rounds 1 and 2 fix every valid finding. No deferral; a file a valid fix needs is in scope. A rejection needs a
      cited file:line.
    - Round 3 and later fix every valid Critical, High and Major. A Medium or Low is fixed only when it is cheap (about

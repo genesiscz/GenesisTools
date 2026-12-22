@@ -11,8 +11,8 @@ import { declaredReviewClass } from "@app/github/lib/review-threads";
  * --bodies prints the text (first 1200 characters) under each line. --ack takes the id a line ends with, after you
  * read and settled it: the line stays, but it no longer counts. Exit 1 while a line counts or a PR was not read.
  *
- * Two kinds of thread are listed and do not count. A bot's thread that WE resolved without a reply is the review
- * loop's design: the round summary carries the answer. An open thread with our answer as its last word is a deferral
+ * Two kinds of thread are listed and do not count. A bot's thread that WE resolved without a reply, and that nobody
+ * commented on since its opening, is the review loop's design: the round summary carries the answer. An open thread with our answer as its last word is a deferral
  * or a refusal, unless it declares a severity that blocks a merge.
  */
 import { mapPool } from "@genesiscz/utils/async";
@@ -122,8 +122,10 @@ export function auditPr(
             report(`open ${label} thread by ${by.login}, answered by us`, opening.body);
         } else if (!thread.resolved) {
             lines.push(`  = open with our answer: ${by.login} ${where}: ${firstLine(opening.body)}`);
-        } else if (!answered && thread.resolvedBy === pr.me && by.bot) {
+        } else if (!answered && thread.resolvedBy === pr.me && by.bot && thread.comments.length === 1) {
             silent++;
+        } else if (!answered && thread.resolvedBy === pr.me && by.bot) {
+            report(`${last.author.login} commented on a thread we resolved without a reply`, last.body);
         } else if (!answered && by.login !== pr.me) {
             report(`thread by ${by.login} resolved by ${thread.resolvedBy ?? "?"} without an answer`, opening.body);
         } else if (waits && thread.resolvedBy !== last.author.login) {

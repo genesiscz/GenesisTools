@@ -29,13 +29,14 @@ import {
     ciOf,
     type Gh,
     ghUntil,
+    hiddenFailures,
     mergeBlockers,
     readPr,
     readRecentReviewers,
     reviewersOf,
     settled,
 } from "./review-state";
-import { readRounds, roundLine } from "./round-ready";
+import { readRounds, roundLine, waitForRounds } from "./round-ready";
 import { DEADLINE_EXIT, launch, loadRun, parsePrArgs, runPaths } from "./run";
 import { trySwiftSlot } from "./swift-slot";
 import { parseSwiftTargets, typecheckPackage } from "./swift-typecheck";
@@ -5204,7 +5205,7 @@ describe("one review state", () => {
         ...say(login, time, more.body ?? "review text", `R-${login}-${time}`),
         state,
         commit: { oid: more.head ?? "h2" },
-        comments: { nodes: more.body === "" ? [{ replyTo: { id: "C0" } }] : [] },
+        comments: page<{ replyTo: { id: string } | null }>(more.body === "" ? [{ replyTo: { id: "C0" } }] : []),
     });
     const thread = (comments: ReturnType<typeof say>[], resolvedBy?: string) => ({
         id: `T${++ids}`,
@@ -5213,7 +5214,7 @@ describe("one review state", () => {
         isResolved: resolvedBy !== undefined,
         resolvedBy: resolvedBy ? { login: resolvedBy } : null,
         opening: { nodes: comments.slice(0, 1) },
-        latest: { nodes: comments },
+        latest: { nodes: comments, pageInfo: { hasPreviousPage: false } },
     });
     const check = (slug: string, conclusion: string | null, title = "") => ({
         status: conclusion ? "COMPLETED" : "IN_PROGRESS",
@@ -5308,6 +5309,118 @@ describe("one review state", () => {
             expect(round).toMatchObject({ ready: false });
             expect(round?.line).toStartWith("#7 ERR ");
         }
+    });
+
+    /** A PR read of `raw`, then `pages` for the node queries, one page per cursor. */
+    const nodeGh = (
+        raw: ReturnType<typeof rawPr>,
+        pages: Array<ReturnType<typeof page>>
+    ): { gh: Gh; queries: string[] } => {
+        const queries: string[] = [];
+        const left = [...pages];
+        const gh: Gh = async (args) => {
+            const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+
+            if (!query.includes("node(id:$id)")) {
+                return reply(raw);
+            }
+
+            queries.push(query);
+            return SafeJSON.stringify({ data: { node: { page: left.shift() } } });
+        };
+        return { gh, queries };
+    };
+
+    test("a thread with more comments than the first read gets every one, the opening first", async () => {
+        const all = [1, 2, 3, 4].map((n) => say("bob", "10:00", `comment ${n}`, `C-${n}`));
+        const cut = thread([all[0], all[3]]);
+        cut.latest = { nodes: [all[3]], pageInfo: { hasPreviousPage: true } };
+        const { gh, queries } = nodeGh(rawPr({ threads: [cut] }), [page(all.slice(0, 2), "c1"), page(all.slice(2))]);
+        const pr = await readPr({ repo: "fixture/repo", pr: 7, gh });
+
+        expect(pr.threads[0]?.comments.map(({ id }) => id)).toEqual(["C-1", "C-2", "C-3", "C-4"]);
+        expect(queries).toHaveLength(2);
+    });
+
+    test("a failed step named after the first page of annotations still denies a green job", async () => {
+        const annotation = (message: string, annotationLevel = "FAILURE") => ({
+            annotationLevel,
+            message,
+            path: ".github",
+        });
+        const job = {
+            ...check("github-actions", "SUCCESS"),
+            id: "CR-1",
+            name: "test (linux)",
+            annotations: page([annotation("a notice", "WARNING")], "c1"),
+        };
+        const { gh } = nodeGh(rawPr({ checks: [job] }), [page([annotation("Process completed with exit code 1.")])]);
+        const pr = await readPr({ repo: "fixture/repo", pr: 7, gh });
+
+        expect(hiddenFailures(pr)).toEqual(["test (linux)"]);
+    });
+
+    test("a review that opens a thread after its first comment, a reply, is a review", async () => {
+        const mixed = {
+            ...review("rabbit-bot", "11:00", "COMMENTED", { body: "" }),
+            comments: page<{ replyTo: { id: string } | null }>([{ replyTo: { id: "C0" } }], "c1"),
+        };
+        const { gh } = nodeGh(rawPr({ reviews: [mixed] }), [page([{ replyTo: null }])]);
+        const pr = await readPr({ repo: "fixture/repo", pr: 7, gh });
+
+        expect(pr.reviews[0]?.real).toBe(true);
+    });
+
+    test("a bot whose recent reviews have only inline findings is expected, one that only replied is not", async () => {
+        const entry = (id: string, login: string) => ({
+            id,
+            author: author(login),
+            state: "COMMENTED",
+            body: "",
+            submittedAt: RECENT,
+        });
+        const nodes = [entry("R-inline", "rabbit-bot"), entry("R-reply", "eve-bot")];
+        const comments = [
+            { id: "R-inline", comments: page([{ replyTo: null }]) },
+            { id: "R-reply", comments: page([{ replyTo: { id: "C0" } }]) },
+        ];
+        const gh: Gh = async (args) =>
+            args.some((arg) => arg.includes("pullRequests("))
+                ? SafeJSON.stringify({ data: { repository: { pullRequests: { nodes: [{ reviews: { nodes } }] } } } })
+                : SafeJSON.stringify({ data: { nodes: comments } });
+
+        const recent = await readRecentReviewers({ repo: "fixture/repo", gh, now: NOW });
+
+        expect([...recent]).toEqual([["rabbit-bot", RECENT]]);
+    });
+
+    test("a bot that reviewed the head and reviews it again is still at work", async () => {
+        const { reviewers } = await read(
+            { reviews: [review("rabbit-bot", "11:00")], checks: [check("rabbit-bot", null)] },
+            { "rabbit-bot": RECENT }
+        );
+
+        expect(reviewers[0]).toMatchObject({ head: "running" });
+        expect(settled(reviewers)).toBe(false);
+    });
+
+    test("--wait waits the whole time it was given, also when that is under 30 s", async () => {
+        let clock = 0;
+        const budgets: number[] = [];
+        const rounds = await waitForRounds({
+            minutes: 0.25,
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+            read: async (readDeadline) => {
+                budgets.push(readDeadline - clock);
+                return [{ pr: "7", line: `read at ${clock}`, ready: false }];
+            },
+        });
+
+        expect(rounds[0]?.line).toBe("read at 15000");
+        expect(budgets).toEqual([30_000, 30_000]);
     });
 
     test("a hung GitHub read is killed at the shared deadline, and no read starts after it", async () => {
@@ -5470,6 +5583,7 @@ describe("one review state", () => {
             [thread([opening(), ours, theirs], "rabbit-bot[bot]"), 0, ""],
             [thread([opening()], "rabbit-bot[bot]"), 1, "without an answer"],
             [thread([opening()], "alice"), 0, ""],
+            [thread([opening(), say("bob", "12:00", "why not?")], "alice"), 1, "bob commented on a thread we resolved"],
             [thread([opening("bob")], "alice"), 1, "thread by bob resolved by alice without an answer"],
             [thread([opening(), ours]), 0, "open with our answer: rabbit-bot"],
             [thread([say("rabbit-bot", "09:00", MAJOR), ours]), 1, "open high thread by rabbit-bot, answered by us"],
@@ -5795,6 +5909,67 @@ describe("the lean lead: briefs, review base, stacks and worktrees", () => {
         expect(behindUnified({ cwd: dir, branch: "unified", refs: ["pr"] })).toEqual([]);
     });
 
+    test("a version that only a merged side branch held does not count as held by the integration branch", () => {
+        const dir = scratch("babysit-side-branch-");
+        const commit = repository(dir);
+        commit("a.txt", "one\n");
+        git(dir, "branch", "pr");
+        git(dir, "branch", "unified");
+        git(dir, "branch", "side");
+        git(dir, "switch", "-q", "pr");
+        commit("a.txt", "two\n");
+        git(dir, "switch", "-q", "side");
+        commit("a.txt", "two\n", "the same content on a side branch");
+        git(dir, "switch", "-q", "unified");
+        commit("other.txt", "unified\n");
+        // The merge keeps neither side's version, so unified never held the fix.
+        git(dir, "merge", "-q", "--no-commit", "--no-ff", "side");
+        fs.writeFileSync(join(dir, "a.txt"), "one\nunified\n");
+        git(dir, "add", "a.txt");
+        git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "merge side by hand");
+
+        expect(behindUnified({ cwd: dir, branch: "unified", refs: ["pr"] })[0]?.conflicted).toEqual(["a.txt"]);
+    });
+
+    test("the same content with another file mode does not count as held", () => {
+        const dir = scratch("babysit-mode-");
+        const commit = repository(dir);
+        commit("a.sh", "one\n");
+        git(dir, "branch", "pr");
+        git(dir, "branch", "unified");
+        git(dir, "switch", "-q", "pr");
+        git(dir, "update-index", "--chmod=+x", "a.sh");
+        fs.chmodSync(join(dir, "a.sh"), 0o755);
+        commit("a.sh", "two\n");
+        git(dir, "switch", "-q", "unified");
+        commit("a.sh", "two\n", "the content without the mode");
+        commit("a.sh", "three\n", "later work");
+
+        const [behind] = behindUnified({ cwd: dir, branch: "unified", refs: ["pr"] });
+
+        expect(behind?.lacking).toEqual(["a.sh"]);
+    });
+
+    test("a file name outside ASCII is judged and named like any other", () => {
+        const dir = scratch("babysit-names-");
+        const commit = repository(dir);
+        commit("příklad.txt", "one\n");
+        commit("další.txt", "one\n");
+        git(dir, "branch", "pr");
+        git(dir, "branch", "unified");
+        git(dir, "switch", "-q", "pr");
+        commit("příklad.txt", "two\n");
+        commit("další.txt", "two\n");
+        git(dir, "switch", "-q", "unified");
+        commit("příklad.txt", "two\n", "the same change");
+        commit("příklad.txt", "three\n", "later work");
+
+        const [behind] = behindUnified({ cwd: dir, branch: "unified", refs: ["pr"] });
+
+        expect(behind?.lacking).toEqual(["další.txt"]);
+        expect(behind?.conflicted).toEqual([]);
+    });
+
     test("the worktree estimate keeps the worktree mode with 11 GB free and ten workers", () => {
         const result = script("mode.ts", ["--free-gb", "11", "--workers", "10", "--json"]);
         expect(SafeJSON.parse(result.out)).toMatchObject({ mode: "worktree" });
@@ -5987,6 +6162,56 @@ describe("one round as one transaction", () => {
         }
     });
 
+    test("a reply file of the wrong shape or of another round stops with its problem and pushes nothing", () => {
+        for (const [bad, problem] of [
+            ["null", "the top level is not an object"],
+            [SafeJSON.stringify(replyFile([null])), "items[0]: expected an object"],
+            [SafeJSON.stringify({ ...replyFile([item("PRRT_1")]), round: 2 }), "round 2, not #1 round 1"],
+        ]) {
+            const round = fixture();
+            fs.writeFileSync(join(round.dir, "replies.json"), bad);
+            const result = round.integrate();
+            expect(result.code, result.out).toBe(2);
+            expect(result.out).toContain(problem);
+            expect(round.pushes()).toEqual([]);
+        }
+    });
+
+    test("Swift test files are reported as not run, with their command, and never reach bun test", () => {
+        const round = fixture();
+        round.commit("pkg/Package.swift", "// package\n");
+        round.commit("pkg/Tests/XTests/FooTests.swift", "// swift test\n");
+        const result = round.integrate();
+        expect(result.code, result.out).toBe(0);
+        expect(result.out).toContain("$ bun scripts/test.ts src/a.test.ts → exit 0");
+        expect(result.out).toContain("1 Swift test file(s) NOT run here:");
+        expect(result.out).toContain("pkg/Tests/XTests/FooTests.swift");
+        expect(result.out).toContain("swift-slot.ts -- swift test --package-path pkg");
+    });
+
+    test("a rerun never pushes a head its round did not judge", () => {
+        const round = fixture();
+        const move = (sha: string) =>
+            Bun.spawnSync(["git", "-C", round.wt, "update-ref", "refs/remotes/origin/pr-head", sha], {
+                env: env.getProcessEnv(),
+            });
+        expect(round.integrate().code).toBe(0);
+        // somebody else pushes on top of the judged head, and the worker commits on top of that
+        move(round.commit("src/b.ts", "export const b = 1;\n"));
+        round.commit("src/a.ts", "export const a = 3;\n");
+        const again = round.integrate();
+        expect(again.code, again.out).toBe(0);
+        expect(again.out).toContain("nothing more is pushed");
+        expect(round.pushes()).toHaveLength(1);
+
+        // the judged head is gone from the remote
+        move(round.base);
+        const gone = round.integrate();
+        expect(gone.code, gone.out).toBe(1);
+        expect(gone.out).toContain("no longer holds it");
+        expect(round.pushes()).toHaveLength(1);
+    });
+
     test("a reply file that marks a deferral with the old flag is still accepted", () => {
         const round = fixture();
         const old = item("PRRT_1", { verdict: "belongs-elsewhere", deferred: true, reply: "waits for round 4" });
@@ -6095,7 +6320,10 @@ describe("one round as one transaction", () => {
                         path: "src/a.ts",
                         line: 1,
                         opener: { totalCount: all.length, nodes: [{ author: opener }] },
-                        recent: { nodes: all },
+                        recent: {
+                            pageInfo: { hasPreviousPage: false, startCursor: null },
+                            nodes: all.map((comment, index) => ({ id: `${id}-${index}`, ...comment })),
+                        },
                     };
                 });
                 return {
@@ -6182,7 +6410,7 @@ describe("one round as one transaction", () => {
             isResolved: false,
             resolvedBy: null,
             opening: { nodes: [comments[0]] },
-            latest: { nodes: [comments[0]] },
+            latest: { nodes: [comments[0]], pageInfo: { hasPreviousPage: false } },
         };
         const answer = SafeJSON.stringify(
             {
@@ -6276,5 +6504,89 @@ describe("one round as one transaction", () => {
         expect(input.threads).not.toContain("PRRT_2");
         expect(input.comments).toContain("please also rename it");
         expect(input.comments).not.toContain("Review fixes");
+    });
+});
+
+describe("review brief and judge pack inputs", () => {
+    test("the brief keeps each thread's finding and replies, and marks what it cuts", () => {
+        const say = (login: string, body: string) => ({
+            id: login,
+            author: { login, bot: false },
+            at: "2026-01-01T00:00:00Z",
+            body,
+        });
+        const text = reviewBrief({
+            pr: 498,
+            title: "t",
+            wt: "/w",
+            base: "master",
+            scratch: "/s",
+            postMerge: false,
+            swift: false,
+            threads: [
+                {
+                    id: "PRRT_x",
+                    path: "src/a.ts",
+                    line: 7,
+                    resolved: true,
+                    comments: [
+                        say("rabbit", "**Major**\n\n<details>\nfolded noise\n</details>\nThe lock is never released."),
+                        say("alice", `Declined: the caller releases it. ${"x".repeat(400)}`),
+                    ],
+                },
+            ],
+        });
+        expect(text).toContain("**Major** The lock is never released.");
+        expect(text).toContain("  - reply by alice: Declined: the caller releases it.");
+        expect(text).toContain("x [truncated]");
+        expect(text).not.toContain("folded noise");
+    });
+
+    test("the judge pack shows the resolution of every parent merge in the range", () => {
+        const dir = fs.mkdtempSync(join(tmpdir(), "babysit-two-merges-"));
+        const git = (...args: string[]) => {
+            const result = Bun.spawnSync(
+                ["git", "-c", "core.hooksPath=/dev/null", "-c", "rerere.enabled=false", "-C", dir, ...args],
+                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv() }
+            );
+            return { code: result.exitCode, out: result.stdout.toString().trim() };
+        };
+        const commit = (file: string, text: string) => {
+            fs.writeFileSync(join(dir, file), text);
+            git("add", "--", file);
+            git("commit", "-qm", `change ${file}`);
+        };
+        git("init", "-q", "-b", "child");
+        git("config", "user.name", "alice");
+        git("config", "user.email", "alice@example.com");
+        commit("one", "base\n");
+        commit("two", "base\n");
+        const start = git("rev-parse", "HEAD").out;
+        git("branch", "parent");
+
+        for (const file of ["one", "two"]) {
+            commit(file, "child\n");
+            git("checkout", "-q", "parent");
+            commit(file, "parent\n");
+            git("checkout", "-q", "child");
+            expect(git("merge", "-q", "--no-edit", "parent").code).not.toBe(0);
+            commit(file, `resolved-${file}\n`);
+        }
+
+        const run = (...args: string[]) =>
+            Bun.spawnSync([process.execPath, join(import.meta.dir, "judge-pack.ts"), "--wt", dir, ...args], {
+                stdout: "pipe",
+                stderr: "pipe",
+                env: env.getProcessEnv(),
+            });
+        const pack = run("--range", `${start}..HEAD`).stdout.toString();
+        expect(pack).toContain("+resolved-one");
+        expect(pack).toContain("+resolved-two");
+
+        const replies = join(dir, "replies.json");
+        fs.writeFileSync(replies, "null");
+        const bad = run("--range", "HEAD..HEAD", "--replies", replies);
+        expect(bad.exitCode).toBe(2);
+        expect(bad.stderr.toString()).toContain('an "items" array of objects');
     });
 });

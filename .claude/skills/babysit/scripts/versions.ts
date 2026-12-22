@@ -141,7 +141,8 @@ export function mustGit(args: string[], options: GitSpawn & { okCodes?: number[]
     const { okCodes = [0], ...spawn } = options;
     const result = spawnGit(args, spawn);
     if (!okCodes.includes(result.exitCode ?? -1)) {
-        throw new Error(`git ${args[0]}: ${result.stderr.toString().trim()}`);
+        const verb = args.find((arg, i) => arg !== "-c" && args[i - 1] !== "-c");
+        throw new Error(`git ${verb}: ${result.stderr.toString().trim()}`);
     }
 
     return result;

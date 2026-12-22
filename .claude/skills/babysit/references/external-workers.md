@@ -1,8 +1,9 @@
 # External workers: Codex, Grok, T3 Code, approvals, watching, independent review
 
 Open this file when a worker of the run is not a Claude subagent, when you watch workers, or when the user asks for an
-independent review. Load `genesis-tools:handoff-to` (worker choice, readiness gate, spawn flags) first; never
-hand-roll `grok -p` or `codex exec`.
+independent review. In Claude Code, load `genesis-tools:handoff-to` (worker choice, readiness gate, spawn flags)
+first. In T3 Code, do not use it: start workers with `delegate_task` (table below). Never hand-roll `grok -p` or
+`codex exec`.
 
 ## Spawn
 
