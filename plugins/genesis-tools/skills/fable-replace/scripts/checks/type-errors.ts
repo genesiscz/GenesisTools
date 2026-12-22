@@ -81,6 +81,7 @@ export const runInGroup = ({
             }
 
             try {
+                // pid-verified: negative pid = the process group of the child spawned above
                 process.kill(-child.pid, "SIGKILL");
             } catch {
                 // The group has ended already.
@@ -89,6 +90,7 @@ export const runInGroup = ({
         const onSignal = (signal: NodeJS.Signals): void => {
             killGroup();
             process.off(signal, onSignal);
+            // pid-verified: this process
             process.kill(process.pid, signal);
         };
         for (const signal of SIGNALS) {
