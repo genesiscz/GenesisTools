@@ -116,7 +116,7 @@ export const METHOD_NEEDS: Record<WorkMethodName, MethodNeeds> = {
     uiSet: member(),
     trigger: member("triggers"),
     untrigger: member("triggers"),
-    snooze: member(),
+    snooze: member("triggers"),
     unsnooze: member(),
     block: member(),
     unblock: member(),

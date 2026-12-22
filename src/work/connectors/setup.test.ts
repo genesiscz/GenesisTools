@@ -210,3 +210,63 @@ test("a host without MCP refuses the MCP way, and an unknown way is named", asyn
         "NO_CONNECTOR",
     ]);
 });
+
+test("a use refused for its settings leaves the saved transport as it was", async () => {
+    const set = await setWorkConfigValue({
+        path: "projects.Side.rules.connectors.tracker",
+        value: { enabled: false, settings: { mcp: { server: "desk-mcp" } } },
+    });
+    expect(set.ok).toBe(true);
+    const before = await Bun.file(workConfigPath()).text();
+
+    const refused = await callWork(
+        "connectorUse",
+        { connector: "tracker", project: "Side", way: "mcp", enabled: true },
+        session(macPort())
+    );
+    expect(codes(refused)).toEqual(["BAD_SETTINGS"]);
+    expect(await Bun.file(workConfigPath()).text()).toBe(before);
+});
+
+test("check and outside refuse a saved way the host cannot run, before anything opens it", async () => {
+    const noMcp = new Set<Capability>(CAPABILITIES.filter((capability) => capability !== "mcp"));
+    const port = connectorPort(db, projectRuleLoader({ project: "App" }), { has: noMcp });
+    const transport = "projects.App.rules.connectors.tracker.settings.transport";
+    expect((await setWorkConfigValue({ path: transport, value: "mcp" })).ok).toBe(true);
+
+    try {
+        expect(
+            codes(await callWork("connectorCheck", { connector: "tracker", project: "App" }, session(port)))
+        ).toEqual(["NO_CAPABILITY"]);
+
+        const added = await callWork("add", { type: "task", title: "mcp paired task" }, session(port));
+
+        if (!added.ok) {
+            throw new Error(codes(added).join(", "));
+        }
+
+        const id = SafeJSON.parse(SafeJSON.stringify(added.data, { strict: true }) ?? "{}", { strict: true }).items[0]
+            .id;
+        db.run(
+            "INSERT INTO pairings (item, connector, remote_key, born, origin, state, updated_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [id, "tracker", "8", "local", "{}", "in-sync", "2026-12-17T00:00:00.000Z"]
+        );
+        const routes = seen.length;
+        expect(await callWork("outside", { ref: id }, session(port))).toMatchObject({
+            ok: true,
+            data: {
+                pairings: [
+                    {
+                        connector: "tracker",
+                        remoteKey: "8",
+                        remote: null,
+                        problem: expect.stringContaining("needs mcp"),
+                    },
+                ],
+            },
+        });
+        expect(seen.length).toBe(routes);
+    } finally {
+        expect((await setWorkConfigValue({ path: transport, value: "api" })).ok).toBe(true);
+    }
+});

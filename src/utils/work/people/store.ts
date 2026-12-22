@@ -12,6 +12,7 @@ import {
     ACCESS_LEVELS,
     type Access,
     type AdmittedPerson,
+    handleKeyOf,
     type IdentityLink,
     type Person,
     type PersonId,
@@ -132,7 +133,10 @@ export function addPerson(db: Database, input: { handle: string; name: string; a
 
     return db
         .transaction(() => {
-            const taken = db.query<{ id: string }, [string]>("SELECT id FROM people WHERE handle = ?").get(handle);
+            const key = handleKeyOf(handle);
+            const taken = db
+                .query<{ id: string }, [string, string]>("SELECT id FROM people WHERE handle_key = ? OR handle = ?")
+                .get(key, handle);
 
             if (taken !== null) {
                 throw new PeopleError("HANDLE_TAKEN", `the handle "${handle}" is taken`);
@@ -140,8 +144,8 @@ export function addPerson(db: Database, input: { handle: string; name: string; a
 
             const id = newPersonId();
             db.query(
-                "INSERT INTO people (id, handle, name, access, created_ts, revoked_ts) VALUES (?, ?, ?, ?, ?, NULL)"
-            ).run(id, handle, name, access, input.now);
+                "INSERT INTO people (id, handle, handle_key, name, access, created_ts, revoked_ts) VALUES (?, ?, ?, ?, ?, ?, NULL)"
+            ).run(id, handle, key, name, access, input.now);
             const row = personRow(db, id);
 
             if (row === null) {

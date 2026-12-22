@@ -1,6 +1,7 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { openWorkDb } from "../store/db";
+import { WORK_MIGRATIONS } from "../store/schema";
 import {
     addPerson,
     admittedOf,
@@ -43,6 +44,41 @@ describe("people", () => {
         expect(setPerson(db, alice.id, { revoked: true, now: LATER })).toMatchObject({ revokedTs: LATER });
         expect(() => person("Alice")).toThrow(/taken/);
         expect(listPeople(db).map((p) => p.handle)).toEqual(["dana", "alice"]);
+    });
+
+    test("a handle is unique without case for any letter, not only ASCII", () => {
+        person("Écho");
+        expect(() => person("écho")).toThrow(/taken/);
+        expect(() =>
+            db.run(
+                "INSERT INTO people (id, handle, handle_key, name, access, created_ts) VALUES ('p_x', 'ÉCHO', 'écho', 'x', 'member', ?)",
+                [NOW]
+            )
+        ).toThrow();
+        expect(listPeople(db).map((p) => p.handle)).toEqual(["Écho"]);
+    });
+
+    test("the handle key migration keys the oldest of two handles that differ only in non-ASCII case", () => {
+        const old = new Database(":memory:");
+        const at = WORK_MIGRATIONS.findIndex((migration) => migration.id === "2026-12-work-people-handle-key");
+
+        for (const migration of WORK_MIGRATIONS.slice(0, at)) {
+            migration.apply(old, { tableName: "work" });
+        }
+
+        old.run("INSERT INTO people (id, handle, name, access, created_ts) VALUES ('p_a', 'Écho', 'a', 'admin', ?)", [
+            NOW,
+        ]);
+        old.run("INSERT INTO people (id, handle, name, access, created_ts) VALUES ('p_b', 'écho', 'b', 'member', ?)", [
+            LATER,
+        ]);
+        WORK_MIGRATIONS[at].apply(old, { tableName: "work" });
+        expect(old.query("SELECT id, handle_key FROM people ORDER BY id").all()).toEqual([
+            { id: "p_a", handle_key: "écho" },
+            { id: "p_b", handle_key: null },
+        ]);
+        expect(() => addPerson(old, { handle: "ÉCHO", name: "", access: "member", now: LATER })).toThrow(/taken/);
+        old.close();
     });
 
     test("a handle that is not one mention word, or a reserved name, is refused", () => {

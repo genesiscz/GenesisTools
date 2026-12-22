@@ -590,14 +590,13 @@ function checkFields({
     rules,
     type,
     values,
-    id,
-    recommend,
+    recommendFor,
 }: {
     rules: ResolvedRules;
     type: ItemType;
     values: Partial<Record<RuleField, unknown>>;
-    id: ItemId;
-    recommend: boolean;
+    /** The item a missing recommended field is said for; without it only the required fields are checked. */
+    recommendFor?: ItemId;
 }): { errors: Diagnostic[]; warnings: Diagnostic[]; next: NextAction[] } {
     const errors: Diagnostic[] = [];
     const warnings: Diagnostic[] = [];
@@ -617,9 +616,12 @@ function checkFields({
             errors.push(
                 errorDiagnostic("FIELD_REQUIRED", `${flagOf(field)} is required for a ${type}${measure}.`, field)
             );
-        } else if (rule.level === "recommended" && recommend) {
+        } else if (rule.level === "recommended" && recommendFor !== undefined) {
             warnings.push(warningDiagnostic("FIELD_RECOMMENDED", `${flagOf(field)} is recommended${measure}.`, field));
-            next.push({ do: `add ${flagOf(field)}`, call: { method: "edit", params: { ref: id, [field]: "<text>" } } });
+            next.push({
+                do: `add ${flagOf(field)}`,
+                call: { method: "edit", params: { ref: recommendFor, [field]: "<text>" } },
+            });
         }
     }
 
@@ -690,8 +692,7 @@ function decideSpot(cmd: Extract<WorkCommand, { verb: "spot" }>, view: StoreView
         rules,
         type: cmd.type,
         values: fieldValues({ title, ...(cmd.severity !== undefined ? { severity: cmd.severity } : {}) }, fields),
-        id,
-        recommend: true,
+        recommendFor: id,
     });
 
     if (checked.errors.length > 0) {
@@ -768,8 +769,6 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
             },
             payload.fields
         ),
-        id,
-        recommend: false,
     });
 
     if (checked.errors.length > 0) {
@@ -838,8 +837,6 @@ function typeChangeErrors(env: WriteEnv, item: Item, set: ItemPatch, title: stri
             },
             mergeFields(item.fields, set.fields)
         ),
-        id: item.id,
-        recommend: false,
     });
 
     return checked.errors.length > 0 ? checked.errors : null;
@@ -1028,6 +1025,38 @@ function decideEdit(cmd: Extract<WorkCommand, { verb: "edit" }>, view: StoreView
 }
 
 /** The changes that put an item under a parent, or take it out (`null`). A cycle through a parent or a handoff is refused. */
+/**
+ * The first of `targets` met on the walk up from `start` (itself included), through parents and through the handoffs
+ * that hold a node; null when the walk meets none. A new parent or a new handoff member found here would make a cycle.
+ */
+function firstAbove(view: StoreView, start: ItemId, targets: ReadonlySet<ItemId>): ItemId | null {
+    const queue: ItemId[] = [start];
+    const seen = new Set<string>();
+
+    for (let cursor = queue.pop(); cursor !== undefined; cursor = queue.pop()) {
+        if (targets.has(cursor)) {
+            return cursor;
+        }
+
+        if (seen.has(cursor)) {
+            continue;
+        }
+
+        seen.add(cursor);
+        const above = view.parentOf(cursor);
+
+        if (above !== null) {
+            queue.push(above);
+        }
+
+        for (const membership of view.memberships(cursor)) {
+            queue.push(membership.handoff);
+        }
+    }
+
+    return null;
+}
+
 function placeUnder(
     view: StoreView,
     env: WriteEnv,
@@ -1055,36 +1084,10 @@ function placeUnder(
         return { refused: fail("PARENT_CYCLE", "An item cannot be its own parent.", "parent") };
     }
 
-    // Walk up from the new parent, through parents and through the handoffs that hold a node: the item must not be
-    // above it.
-    const queue: ItemId[] = [parent.item.id];
-    const seen = new Set<string>();
-
-    for (let cursor = queue.pop(); cursor !== undefined; cursor = queue.pop()) {
-        if (cursor === item.id) {
-            return {
-                refused: fail(
-                    "PARENT_CYCLE",
-                    `${parent.item.id} is under ${item.id}; that would make a cycle.`,
-                    "parent"
-                ),
-            };
-        }
-
-        if (seen.has(cursor)) {
-            continue;
-        }
-
-        seen.add(cursor);
-        const above = view.parentOf(cursor);
-
-        if (above !== null) {
-            queue.push(above);
-        }
-
-        for (const membership of view.memberships(cursor)) {
-            queue.push(membership.handoff);
-        }
+    if (firstAbove(view, parent.item.id, new Set([item.id])) !== null) {
+        return {
+            refused: fail("PARENT_CYCLE", `${parent.item.id} is under ${item.id}; that would make a cycle.`, "parent"),
+        };
     }
 
     if (current === parent.item.id) {
@@ -1728,6 +1731,19 @@ function decideLog(cmd: Extract<WorkCommand, { verb: "log" }>, view: StoreView, 
 }
 
 /** The same writer: the owner (or the same person) on any surface, else the same keyed session and subagent. */
+/**
+ * Whether the actor may change a comment or a proof the author wrote. Its writer may. Besides it, a store without
+ * people has one owner, who may change any. In a store with people a human changes only what they or their own agents
+ * wrote: every member's browser is owner-kind there, so owner-kind alone is no right over another person's words.
+ */
+function mayChangeWords(author: Actor, actor: Actor): boolean {
+    if (identityOf(actor).ownerKind) {
+        return actor.person === undefined || author.person?.id === actor.person.id;
+    }
+
+    return sameAuthor(author, actor);
+}
+
 function sameAuthor(a: Actor, b: Actor): boolean {
     const left = identityOf(a);
     const right = identityOf(b);
@@ -1783,7 +1799,7 @@ function decideCommentEdit(
         }
     }
 
-    if (!identityOf(env.actor).ownerKind && !sameAuthor(comment.actor, env.actor)) {
+    if (!mayChangeWords(comment.actor, env.actor)) {
         return fail(
             "NOT_YOUR_COMMENT",
             `Comment ${cmd.comment} on ${id} is another writer's; only its writer or the owner may change it.`,
@@ -1848,7 +1864,7 @@ function decideProofEdit(cmd: Extract<WorkCommand, { verb: "proof-edit" }>, view
         return fail("NO_PROOF", `${id} has no proof to edit: nobody finished it in the store yet.`, "ref");
     }
 
-    if (!identityOf(env.actor).ownerKind && !sameAuthor(finish.actor, env.actor)) {
+    if (!mayChangeWords(finish.actor, env.actor)) {
         return fail(
             "NOT_YOUR_PROOF",
             `The proof of ${id} is another writer's; only the session that finished it or the owner may change it.`,
@@ -2223,6 +2239,12 @@ function decideAddMember(cmd: Extract<WorkCommand, { verb: "add-member" }>, view
         return { ok: true, changes: [], legacy: [], items: [handoff.id], diagnostics: [], next: [] };
     }
 
+    const above = firstAbove(view, handoff.id, new Set(items));
+
+    if (above !== null) {
+        return fail("PARENT_CYCLE", `${handoff.id} is under ${above}; that would make a cycle.`, "refs");
+    }
+
     if (env.handoffsInStore === true) {
         changes.push(...memberLinks(env, view, handoff.id, items));
         return { ok: true, changes, legacy: [], items: [handoff.id, ...items], diagnostics: [], next: [] };
@@ -2308,6 +2330,15 @@ function decideHandoff(cmd: Extract<WorkCommand, { verb: "handoff" }>, view: Sto
     }
 
     const project = projects.size === 1 ? [...projects][0] : env.project;
+    const required = checkFields({
+        rules: rulesFor(env, project),
+        type: "handoff",
+        values: fieldValues({ title, ...(cmd.body !== undefined ? { body: cmd.body } : {}) }, {}),
+    });
+
+    if (required.errors.length > 0) {
+        return { ok: false, diagnostics: required.errors, next: [] };
+    }
 
     if (env.handoffsInStore === true) {
         // A handoff kept in the store: its id has the handoff prefix, so a slot reference ("h_x:t1") names a member.
