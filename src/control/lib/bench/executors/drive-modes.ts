@@ -14,8 +14,8 @@ export function stepMode(id: string): DriveMode {
         name: "live.drive",
         able: new Set<Ability>(["click", "type", "scroll", "answer"]),
         model,
-        options: (_, schema) => ({
-            max_actions: 16,
+        options: (task, schema) => ({
+            max_actions: task.endless ? 50 : 16,
             // Without it a chat model gets the queue. A commit from before the queue refuses the key.
             ...(model.kind === "chat" && "pace" in schema.shape ? { pace: "step" as const } : {}),
         }),

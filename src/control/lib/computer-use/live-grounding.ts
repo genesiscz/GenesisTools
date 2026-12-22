@@ -4,7 +4,7 @@ import type { Drive } from "./live-contract";
 import { relevant, stems } from "./live-page";
 import { hideText } from "./live-privacy";
 import { asksToRepeat, goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
-import { describePatch, landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
+import { chaseArguments, describePatch, type Landmark, landmarks, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
 /** Actions that one prompt offers. A model reads a short list better and faster. */
@@ -14,7 +14,7 @@ type Target =
     | { op: "press"; row: ComputerElement }
     | { op: "set"; row: ComputerElement; value: string }
     | { op: "scroll"; row: ComputerElement; direction: "up" | "down" }
-    | { op: "point"; x: number; y: number; patch?: Patch };
+    | ({ op: "point"; x: number; y: number } & Partial<Landmark>);
 
 export type Grounded = Target & { description: string };
 type Decision = Grounded | { op: "wait" | "done" | "stop" } | { op: "answer"; answer: string };
@@ -171,6 +171,8 @@ export async function groundWindow(
             exact: undefined,
             tracked: undefined,
             track: () => undefined,
+            chase: () => undefined,
+            movable: false,
             decode(text: string): Decision {
                 const answer = /^ANSWER ([^\r\n]{1,1500})$/.exec(text.trim());
                 if (!answer) {
@@ -232,7 +234,7 @@ export async function groundWindow(
         }
         if (!found.length) {
             const objects = await landmarks(bytes, state.screenshot);
-            for (const { x, y, patch } of objects) {
+            for (const { x, y, patch, size } of objects) {
                 const horizontal = x < 1 / 3 ? "left" : x < 2 / 3 ? "center" : "right";
                 const vertical = y < 1 / 3 ? "top" : y < 2 / 3 ? "middle" : "bottom";
                 add({
@@ -240,6 +242,7 @@ export async function groundWindow(
                     x,
                     y,
                     patch,
+                    size,
                     description: `Click ${describePatch(patch)}, ${vertical} ${horizontal}, at ${position(x, y)}`,
                 });
             }
@@ -294,6 +297,15 @@ export async function groundWindow(
         }
         return target;
     }
+    /** How to follow the object of this answer, when it moved while the answer was on its way. */
+    function chase(answer: string | Grounded) {
+        const target = typeof answer === "string" ? targets.get(answer.trim()) : answer;
+        if (target?.op !== "point" || !target.patch || !target.size) {
+            return undefined;
+        }
+        const look = chaseArguments({ patch: target.patch, size: target.size });
+        return look && { target, look };
+    }
     const codes = [...targets.keys(), "DONE", ...(withoutWait ? [] : ["WAIT"]), "STOP"];
     if (plan.allow_points) {
         codes.push("POINT");
@@ -316,7 +328,9 @@ export async function groundWindow(
     if (tracked?.op === "point") {
         assertPoint(state, tracked.x, tracked.y);
     }
-    return { prompt, decode, codes, offered: targets.size, spoken, exact, tracked, track };
+    /** Every target is an object without a name, so a change of the pixels alone can be one that moves. */
+    const movable = targets.size > 0 && Array.from(targets.values()).every((t) => t.op === "point" && t.patch);
+    return { prompt, decode, chase, movable, codes, offered: targets.size, spoken, exact, tracked, track };
 }
 
 export function dispatchVisual(target: Grounded, state: ComputerState, computer: ComputerUse, budget: OperationBudget) {
