@@ -18,6 +18,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { claimedControlRun } from "./internal";
 import { stringifyJson } from "./json";
 import type { RunVerifyParams, VerifyControl, VerifyResult } from "./types";
 
@@ -47,14 +48,32 @@ export const TS_VERIFY_CONTROL: VerifyControl = {
 const clip = (line: string): string =>
     line.length <= MAX_LINE_CHARS ? line : `${line.slice(0, MAX_LINE_CHARS)}… (+${line.length - MAX_LINE_CHARS} chars)`;
 
-/** Head and tail around an omitted-lines marker; the whole output when it is short enough. */
+/** How bun, node, vitest, jest, mocha, TAP and XCTest report one test that passed. */
+const PASSED_TEST = /^\s*(?:\(pass\)\s|[\u2713\u2714\u221a]\s|ok \d+\b|PASS\s|Test Case .+ passed \()/;
+
+/**
+ * Head and tail around an omitted-lines marker; the whole output when it is short enough. Of a longer output the lines
+ * of passed tests go first, so they never push a failure into the omitted middle.
+ */
 export const trimOutput = ({ lines, head, tail }: { lines: string[]; head: number; tail: number }): string[] => {
     if (lines.length <= head + tail) {
         return lines.map(clip);
     }
 
-    const omitted = lines.length - head - tail;
-    return [...lines.slice(0, head).map(clip), `… ${omitted} line(s) omitted …`, ...lines.slice(-tail).map(clip)];
+    const telling = lines.filter((line) => !PASSED_TEST.test(line));
+    const passed = lines.length - telling.length;
+    const note = passed === 0 ? [] : [`… ${passed} line(s) of passed tests left out …`];
+    if (telling.length <= head + tail) {
+        return [...note, ...telling.map(clip)];
+    }
+
+    const omitted = telling.length - head - tail;
+    return [
+        ...note,
+        ...telling.slice(0, head).map(clip),
+        `… ${omitted} line(s) omitted …`,
+        ...telling.slice(-tail).map(clip),
+    ];
 };
 
 const REFUSALS = {
@@ -318,7 +337,7 @@ const removeProbe = (probePath: string): string | null => {
 export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlRun => {
     const { command, cwd, probeDir, control, timeoutMs = VERIFY_TIMEOUT_MS } = params;
     const refuse = (reason: string): VerifyControlRun => ({ state: "unknown", exitCode: null, outputTail: [], reason });
-    const owner = process.env.FABLE_REPLACE_CONTROL_OWNER;
+    const { owner, receipt } = claimedControlRun();
     const owned = owner !== undefined && /^[A-Za-z0-9-]+$/.test(owner);
     const probeName = owned ? control.probeName.replace(/(\.[^.]+)?$/, `-${owner}$1`) : control.probeName;
     const expectInOutput = owned && control.expectInOutput === control.probeName ? probeName : control.expectInOutput;
@@ -332,7 +351,6 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
 
     const probePath = path.join(path.resolve(cwd, probeDir), probeName);
     try {
-        const receipt = process.env.FABLE_REPLACE_CONTROL_RECEIPT;
         if (owned && receipt) {
             // The adapter names a path in a folder it just made. "wx": whatever is there already is not this run's file.
             fs.writeFileSync(receipt, stringifyJson({ probePath, probeContent: control.probeContent }), {

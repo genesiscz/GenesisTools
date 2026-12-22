@@ -561,10 +561,46 @@ describe("the requests around an edit", () => {
         const passed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], edit);
         expect(passed).toMatchObject({ status: 0, answer: { ok: true, exitCode: 0, restored: 1 } });
 
+        const unchecked = await ask(
+            ["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`, "--check", "none"],
+            edit
+        );
+        expect(unchecked).toMatchObject({ status: 0, answer: { ok: true, restored: 1 } });
+        const checked = await ask(
+            ["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`, "--check", "full"],
+            edit
+        );
+        expect(checked).toMatchObject({ status: 2, answer: { ok: false } });
+
         const wrong = { ...edit, replace: "value = 3" };
         const failed = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" check.ts`], wrong);
         expect(failed).toMatchObject({ status: 1, answer: { ok: false, exitCode: 1, expected: "pass" } });
         expect(read("around/value.ts")).toBe("export const value = 1;\n");
+    });
+
+    test("a command never sees the variables that the MCP tool gave this process", async () => {
+        put(
+            "around/env-check.ts",
+            "process.exit(process.env.FABLE_REPLACE_CONTROL_RECEIPT || process.env.FABLE_REPLACE_CONTROL_OWNER ? 3 : 0);\n"
+        );
+        env.FABLE_REPLACE_CONTROL_RECEIPT = path.join(base, "probe.json");
+        env.FABLE_REPLACE_CONTROL_OWNER = "owner";
+        try {
+            const edit = { file: "value.ts", find: "value = 1", replace: "value = 2" };
+            const run = await ask(["--edits", "-", "--temporarily", `"${process.execPath}" env-check.ts`], edit);
+            expect(run).toMatchObject({ status: 0, answer: { ok: true, exitCode: 0 } });
+        } finally {
+            delete env.FABLE_REPLACE_CONTROL_RECEIPT;
+            delete env.FABLE_REPLACE_CONTROL_OWNER;
+        }
+    });
+
+    test("--prove shows what the test printed when it fails with the change too", async () => {
+        put("around/value.ts", "export const value = 2;\n");
+        put("around/always-fails.ts", 'console.error("Expected: 5"); process.exit(1);\n');
+        const input = { test: `"${process.execPath}" always-fails.ts`, without: ["value.ts"] };
+        const { answer } = await ask(["--prove", "-"], input);
+        expect(answer).toMatchObject({ proven: false, with: { exitCode: 1, failure: ["Expected: 5"] } });
     });
 
     test("--prove runs the test against the committed content of a file and against the new one", async () => {

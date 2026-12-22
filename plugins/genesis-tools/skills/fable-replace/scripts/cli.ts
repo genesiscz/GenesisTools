@@ -36,7 +36,7 @@ import { printApi } from "./api";
 import { pruneScratch, removeEmptyDir, rollback, scratchDir } from "./backup-and-rollback";
 import type { CheckLevel } from "./checks/run-checks";
 import { type ConflictChoice, listConflicts, resolveConflicts } from "./conflicts";
-import { FableReplaceError } from "./internal";
+import { claimControlRun, FableReplaceError } from "./internal";
 import { appendJournal, estimateTokens, type JournalEntry, printHistory, printStats, readJournal } from "./journal";
 import { recon, reconParamsFromJson } from "./recon";
 import { renameModuleParamsFromJson, renameModuleSymbol } from "./rename-module";
@@ -208,6 +208,7 @@ const DIFF_LEVELS: readonly DiffLevel[] = ["none", "stat", "full"];
 const CHECK_LEVELS: readonly CheckLevel[] = ["none", "fast", "full"];
 const VERIFY_CONTROLS = new Map<string, VerifyControl>([["ts", TS_VERIFY_CONTROL]]);
 
+claimControlRun();
 const argv = process.argv.slice(2);
 // Inspect option positions before parsing, including malformed calls that still need a JSON refusal.
 const outputFlags: string[] = [];
@@ -339,7 +340,8 @@ if (expectValue !== undefined && value("--temporarily") === undefined) {
 }
 
 const besideTemporarily = ["--verify", "--dry", "--partial", "--check"].filter(
-    (name) => flags.has(name) || values.has(name)
+    // A temporary run checks nothing, so "--check none" asks for what it does anyway.
+    (name) => (flags.has(name) || values.has(name)) && !(name === "--check" && value(name) === "none")
 );
 if (value("--temporarily") !== undefined && besideTemporarily.length > 0) {
     await refuse(

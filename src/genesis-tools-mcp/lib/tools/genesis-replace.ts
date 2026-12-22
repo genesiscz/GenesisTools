@@ -864,11 +864,12 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "- conflicts: true lists the open merge conflicts (an array of ids: those, uncut); resolve: { <id>: 'ours' | " +
     "'theirs' | 'ours-then-theirs' | 'theirs-then-ours' | { text } } answers them and names the lines lost. edits " +
     "beside resolve change lines outside the blocks.\n" +
-    "- prove: { test, without: [<files>] } shows that a test fails without a change and passes with it. undo: " +
-    "<the undo id of an answer> takes a run back.\n" +
+    "- prove: { test, without: [<files>] } shows that a test fails without a change that is on disk and passes with " +
+    "it; it needs no edit. undo: <the undo id of an answer> takes a run back.\n" +
     "Before the write, check 'fast' (default) adds and drops the import lines the change needs, formats the files " +
     "and refuses broken JSON, YAML or TOML; 'full' also runs the type check and the linked tests after it. " +
-    "temporarily: <command> applies the edits, runs it and puts the files back.\n" +
+    "temporarily: <command> applies the edits, runs it and puts the files back. A command that can run longer than " +
+    "your client waits for a tool (often 2 minutes): use the CLI of the fable-replace skill in a shell.\n" +
     "Answer: wrote ['src/a.ts:12 +1 -1'], changes (what check did), warnings, types, tests, undo. A failure THROWS " +
     "in the REPL with that object in e.detail: exitCode 1 missed (nothing written), 2 refused, 3 written but a check " +
     "failed.";

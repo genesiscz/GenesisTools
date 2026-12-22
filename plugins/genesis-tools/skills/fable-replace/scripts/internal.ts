@@ -31,6 +31,24 @@ export class FableReplaceError extends Error {
     }
 }
 
+/** The run the MCP tool started: its name for the probe, and the file that tells the tool where the probe lies. */
+let controlRun: { owner?: string; receipt?: string } = {};
+
+/**
+ * Take the two variables out of the environment, before this process starts a command. A test of this module inherited
+ * them inside `prove` and `verify`, and failed there although it passes alone.
+ */
+export const claimControlRun = (): void => {
+    controlRun = {
+        owner: process.env.FABLE_REPLACE_CONTROL_OWNER,
+        receipt: process.env.FABLE_REPLACE_CONTROL_RECEIPT,
+    };
+    delete process.env.FABLE_REPLACE_CONTROL_OWNER;
+    delete process.env.FABLE_REPLACE_CONTROL_RECEIPT;
+};
+
+export const claimedControlRun = (): { owner?: string; receipt?: string } => controlRun;
+
 /** 1-based line numbers where `needle` (string or RegExp) matches, capped, for MISS reasons. */
 export const matchLines = ({
     content,

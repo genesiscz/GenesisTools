@@ -39,7 +39,8 @@ export interface TemporaryResult {
 export interface ProofResult {
     proven: boolean;
     without: { exitCode: number | null; failure: string[] };
-    with: { exitCode: number | null };
+    /** `failure`: what the test printed when it did not pass with the change either. */
+    with: { exitCode: number | null; failure?: string[] };
     reason: string;
 }
 
@@ -846,7 +847,10 @@ export const prove = async ({
     return {
         proven: reason === null,
         without: failed,
-        with: { exitCode: second.exitCode },
+        with: {
+            exitCode: second.exitCode,
+            ...(second.exitCode === 0 ? {} : { failure: shortOutput(second.lines) }),
+        },
         reason: `${reason ?? "it fails without the change and passes with it"} (${compared})`,
     };
 };
