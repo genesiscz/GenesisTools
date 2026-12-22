@@ -144,6 +144,8 @@ export class Reach {
     protected seenFrame?: VisionFrame;
     protected readonly frames = new WeakMap<Page, VisionFrame>();
     protected sinceSeen = 0;
+    /** Names of the controls that a step used. */
+    protected readonly used = new Set<string>();
     private unchecked = 0;
     private dirty = false;
     private sentAt = Number.NEGATIVE_INFINITY;
@@ -331,6 +333,7 @@ export class Reach {
                     continue;
                 }
                 await this.driver.onTarget?.(found.control, this.page);
+                this.used.add(found.control.name);
                 this.receipt.findMs = performance.now() - start;
                 return found.control;
             }
