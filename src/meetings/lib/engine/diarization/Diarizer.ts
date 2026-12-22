@@ -19,6 +19,15 @@ export interface TurnRequest {
     readonly signal?: AbortSignal;
 }
 
+/**
+ * How long the detector may work on one recorded track. The work grows with the track, so the limit does too: on a Mac
+ * at a load of 234 a track of 17 minutes took 28 s (1.7 s per recorded minute), and this gives 6 s per minute on top of
+ * four minutes for the start. It ends a stuck worker; a slow one must not lose the voices of a long meeting.
+ */
+export function detectLimitMs(trackSeconds: number): number {
+    return 240_000 + Math.ceil(trackSeconds) * 100;
+}
+
 /** One final voice of a whole-recording grouping: the mean of its local voices' unit vectors (the encoder of the
  * runtime's `embeddingDigest`), weighted by the exclusive speech each was cut from. Anonymous: it names nobody. */
 export interface TurnVoice {

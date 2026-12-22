@@ -6,7 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { z } from "zod";
 import type { VerifiedPcm } from "../signal/VerifiedPcm";
-import type { Detection, Diarizer, TurnRequest } from "./Diarizer";
+import { type Detection, type Diarizer, detectLimitMs, type TurnRequest } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
 import { frameModelDigest, groupingMethod, linksWindows, sampleLimit, segments, settings } from "./native-protocol";
 import { recordingGrid } from "./RecordingTurns";
@@ -119,7 +119,7 @@ export class SherpaDiarizer implements Diarizer {
             pcm.address.toSample - pcm.address.fromSample > sampleLimit(this.grouping) ||
             !Number.isSafeInteger(timeoutMs) ||
             timeoutMs <= 0 ||
-            timeoutMs > 300000
+            timeoutMs > Math.max(300_000, detectLimitMs(sampleLimit(this.grouping) / 16000))
         ) {
             return { kind: "unavailable", reason: "unsupported route, sandbox or budget" };
         }

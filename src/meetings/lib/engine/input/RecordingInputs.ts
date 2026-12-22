@@ -29,6 +29,7 @@ import { channelFor, energySideFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
+import { detectLimitMs } from "../diarization/Diarizer";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import { type LentVoice, lendsItsName } from "../identity/MainVoice";
 import { earNamedVoices } from "../learning/heard-voice";
@@ -425,7 +426,7 @@ export class RecordingInputs {
                         models,
                         lines: capture,
                         bounds: voiceBounds(inputs.record.seats, seat, mergeMatcher(this.request.opened.peopleMerges)),
-                        timeoutMs: 240000,
+                        timeoutMs: detectLimitMs(sampleCount / rate),
                         capture: this.request.capture,
                     },
                     signal,

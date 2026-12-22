@@ -353,6 +353,35 @@ test("the global binding needs the pinned model and never reports a missing inst
     ).toMatchObject({ kind: "unavailable" });
 });
 
+test("a longer track gets more time from the detector, and the native route takes the limit of its longest track", async () => {
+    const { detectLimitMs } = await import("./Diarizer");
+    const { sampleLimit } = await import("./native-protocol");
+    const { diarizers } = await import("./registry");
+    const { VerifiedPcm } = await import("../signal/VerifiedPcm");
+    const longest = detectLimitMs(sampleLimit("global") / rate);
+    // Measured at a load of 234: 28 s for 17 minutes. Two hours need about 200 s there, and get more than three times that.
+    expect(detectLimitMs(17 * 60)).toBeGreaterThan(3 * 28_000);
+    expect(detectLimitMs(2 * 60 * 60)).toBeGreaterThan(3 * 200_000);
+    const pcm = VerifiedPcm.create(new Float32Array(rate), {
+        pieceId: "row",
+        sourceRevision: "f".repeat(64),
+        track: "source-mic",
+        channel: 0,
+        decodeOrigin: "decode-0",
+        sampleRate: rate,
+        fromSample: 0,
+        clockMapId: "base",
+    });
+    const refusal = async (timeoutMs: number) => {
+        const found = await diarizers
+            .create("global")
+            .detect({ pcm, models: { segmentation: "missing", embedding: "missing" }, timeoutMs, lines: [] });
+        return found.kind === "ok" ? undefined : found.reason;
+    };
+    expect(await refusal(longest)).toContain("missing local models");
+    expect(await refusal(longest + 1)).toBe("unsupported route, sandbox or budget");
+});
+
 test("a recording capture cannot follow a changed model, clock, signal, channel or voice bound", async () => {
     const { RecordingCapture } = await import("./RecordingCapture");
     const { VerifiedPcm } = await import("../signal/VerifiedPcm");
