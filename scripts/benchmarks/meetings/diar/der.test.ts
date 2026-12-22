@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { LineClock } from "../../../../src/meetings/lib/sound-clock";
+import { asCallReadings, ownAloneRecord, ownLines, sidesOf } from "../own/arms";
+import { orderSentence, unnamedVoices, verdictOf } from "../own/compare";
 import { loadMeasured, type PreparedRoom, preparationDigest } from "../room-measurements";
 import { collectTruth } from "../truth";
 import { audioDigests, taughtBy } from "./cold";
@@ -1193,5 +1197,125 @@ describe("embedding separation", () => {
             different: [expect.any(Number), expect.any(Number)],
         });
         expect(separationOf(items).samePairs).toBe(2);
+    });
+});
+
+describe("the arms of our own recording", () => {
+    const zero = Date.parse("2026-01-01T10:00:00.000Z");
+    const readings = (speaking: SpeakingObservation[]) =>
+        asCallReadings({ speaking, people: ["Bob Stone"], platform: "teams", clock: new LineClock(zero) }).map(
+            (row) => [(row.at - zero) / 1000, row.speaking?.join() ?? null, row.reason]
+        );
+
+    it("hold a mark until the next one, with a sign of life each minute, and end it in a long silence", () => {
+        expect(
+            readings([
+                { tSec: 5, speaking: ["Bob Stone"], validUntilSec: 15 },
+                { tSec: 135, speaking: [], validUntilSec: 145 },
+                { tSec: 900, speaking: ["Bob Stone"], validUntilSec: 910 },
+            ])
+        ).toEqual([
+            [5, "Bob Stone", undefined],
+            [65, "Bob Stone", undefined],
+            [125, "Bob Stone", undefined],
+            [135, "", undefined],
+            [145, null, undefined],
+            [900, "Bob Stone", undefined],
+            [910, null, undefined],
+        ]);
+    });
+
+    it("keep a failed read as failed, with our word for the reason", () => {
+        const failed = { speaking: [], speakingUnknown: true };
+        expect(
+            readings([
+                { ...failed, tSec: 1, reason: "source_occluded", validUntilSec: 3 },
+                { ...failed, tSec: 3, reason: "never seen before", validUntilSec: 5 },
+            ])
+        ).toEqual([
+            [1, null, "covered"],
+            [3, null, "read-failed"],
+            [5, null, undefined],
+        ]);
+    });
+
+    it("label a line by the side of our speech, and a line without speech by the nearest one", () => {
+        const lines = [
+            { startSec: 0, speaker: "Bob Stone", text: "Hello." },
+            { startSec: 10, speaker: "Bob Stone", text: "Hi." },
+            { startSec: 40, speaker: "Bob Stone", text: "Bye." },
+        ];
+        const segments = [
+            { startSec: 0, endSec: 9, channel: "system" as const },
+            { startSec: 12, endSec: 20, channel: "mic" as const },
+            { startSec: 13, endSec: 14, channel: "system" as const },
+        ];
+        expect(sidesOf(lines.slice(0, 2), segments)).toEqual(["system", "mic"]);
+        expect(sidesOf([{ startSec: 40, speaker: "Bob Stone", text: "Bye." }], segments)).toEqual(["mic"]);
+        expect(ownLines(lines, segments).map((line) => line.speaker)).toEqual(["Speaker 2", "Speaker 1", "Speaker 1"]);
+    });
+
+    it("leave no person that only the other app saw, and keep what a person or the call report said", () => {
+        const record = meetingRecordSchema.parse({
+            ...{ id: "m", version: 1, title: "Weekly", start: "2026-01-01T10:00:00.000Z" },
+            ...{ createdBy: "new", createdAt: "2026-01-01T10:00:00.000Z", updatedAt: "2026-01-01T10:00:00.000Z" },
+            sources: { wisprflow: { meetingId: "w" } },
+            participants: [
+                { name: "Bob Stone", from: ["platform-roster"] },
+                { name: "Cyril Hill", from: ["user", "platform-roster"] },
+            ],
+            seats: { room: ["Alice Doe"], remote: [] },
+            evidence: { indicator: [{ tSec: 1, speaking: ["Bob Stone"] }] },
+        });
+        const audio = { sourceMeetingId: "m", path: "/x/two.ogg", sha256: "a".repeat(64), bytes: 1, savedAt: "2026" };
+        const alone = ownAloneRecord(record, { startedAt: "2026-01-01T10:00:02.000Z", audio });
+        expect(SafeJSON.stringify(alone)).not.toContain("Bob Stone");
+        expect(alone.participants).toMatchObject([{ name: "Cyril Hill", from: ["user"] }]);
+        expect(alone.sources).toEqual({ recorder: { meetingId: "m" } });
+        expect(alone.seats).toEqual(record.seats);
+        expect(alone.recording?.clock?.startedAt).toBe("2026-01-01T10:00:02.000Z");
+    });
+
+    it("score a line by what it shows: several names are not one, and a number is none", () => {
+        const line = (shown: string, more: Partial<LineResult> = {}): LineResult => ({
+            ...{ line: 0, from: 0, to: 1, name: shown, disposition: "guess", shown },
+            ...more,
+        });
+        const verdict = (shown: LineResult) =>
+            verdictOf({
+                line: shown,
+                person: "Bob Stone",
+                isPerson: (name) => name === "Alice Doe",
+                same: (a, b) => a === b,
+            });
+        expect(verdict(line("[Bob Stone: 80 %]"))).toBe("right");
+        expect(verdict(line("[Alice Doe: 80 %]"))).toBe("wrong");
+        expect(verdict(line("Speaker 2"))).toBe("none");
+        expect(verdict(line("Laptop", { disposition: "source" }))).toBe("none");
+        expect(verdict(line("[Bob Stone: 80 %]", { segments: ["[Bob Stone: 80 %]", "[Alice Doe: 60 %]"] }))).toBe(
+            "several"
+        );
+    });
+
+    it("count a long voice that shows no name on most of its lines", () => {
+        const heard = (line: number, group: string, seconds: number): HeardLine => ({
+            ...{ line, side: "call", kind: "single", verified: true, cleanWindow: false },
+            pieces: [[0, seconds * 16_000, "clean", group, ""]] as unknown as Piece[],
+        });
+        const dump: HearingDump = {
+            ...{ meeting: "m", sampler: "s", rate: 16_000 },
+            lines: [heard(0, "g1", 20), heard(1, "g1", 20), heard(2, "g2", 40), heard(3, "g3", 5)],
+        };
+        const shown = [null, null, "[Bob Stone: 80 %]", null].map(
+            (name, line): LineResult => ({ line, from: 0, to: 1, name, disposition: "guess", shown: name })
+        );
+        expect(unnamedVoices(dump, shown)).toEqual({ long: 2, unnamed: 1 });
+    });
+
+    it("change the default order only for 2 % of the lines", () => {
+        const today = { judged: 200, right: 150, wrong: 10 };
+        expect(orderSentence(today, { ...today, right: 153 })).toContain("under 2 %");
+        expect(orderSentence(today, { ...today, right: 156 })).toContain("should come first");
+        expect(orderSentence(today, { ...today, right: 156, wrong: 20 })).toContain("keep the other app first");
     });
 });

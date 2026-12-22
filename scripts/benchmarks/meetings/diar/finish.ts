@@ -4,6 +4,7 @@
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts run --scratch <dir>
  *       --arm <diarizer> --bench <BENCH> [--meeting <id,id>] [--library cold|as-is] [--label <name>] [--jobs 1]
  *       [--ledger <ledger.json>] [--record blind|bare|as-is] [--sample <sampler>] [--keep-replay]
+ *       [--evidence other-app|own-channels|own-readings|both|both-own-first] [--kept-voices]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts score --bench <BENCH>
  *       --labels <a,b> [--ledger <ledger.json>] [--gate] [--out <report.json>]
  *   GENESIS_TOOLS_HOME=<scratch home> bun scripts/benchmarks/meetings/diar/finish.ts rehearsal --bench <BENCH>
@@ -24,6 +25,11 @@
  * `--record bare` is the blind record of a recording that nobody described: it also has no project, seats, participants,
  * attendance, calendar and platform, and the source copy has no roster, no call display and no speaker names. Only the
  * user's own name stays, where the source knows it.
+ *
+ * `--evidence` (a blind run only) leaves in the replay what one arm of `../own/arms.ts` knows: the other app alone, our own
+ * recording alone, or both. It needs the meeting's own side, which `../own/compare.ts` prepares in the scratch store.
+ * `--kept-voices` gives the engine the detections that an earlier run saved for the same sound, so nothing listens again,
+ * and saves new ones of our tracks for the next arm. Without it a replay always listens itself.
  *
  * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
  * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
@@ -71,9 +77,12 @@ import { modes, substitute } from "../../../../src/meetings/lib/engine/modes";
 import { type SamplerId, samplers } from "../../../../src/meetings/lib/engine/sampling/registry";
 import { runFinishIntent } from "../../../../src/meetings/lib/finish-intent";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
+import { AUDIO_FOLDER, AUDIO_INDEX } from "../../../../src/meetings/lib/sound";
 import { readSourceCopy, type SourceCopyRef, saveSourceCopy } from "../../../../src/meetings/lib/source-copy";
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
+import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArm } from "../own/arms";
+import { keepOwnVoices, stageArm } from "../own/stage";
 import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import {
@@ -145,6 +154,8 @@ const { values: args } = parseArgs({
         ledger: { type: "string" },
         sample: { type: "string" },
         gate: { type: "boolean", default: false },
+        evidence: { type: "string" },
+        "kept-voices": { type: "boolean", default: false },
         "keep-replay": { type: "boolean", default: false },
     },
 });
@@ -252,6 +263,20 @@ function sample(): SamplerId | undefined {
     }
 
     return known;
+}
+
+/** `--evidence`: what the meeting knows in this run. Absent: the store as it is. */
+function evidenceArm(): EvidenceArm | undefined {
+    if (args.evidence === undefined) {
+        return undefined;
+    }
+
+    const known = EVIDENCE_ARM_IDS.find((id) => id === args.evidence);
+    if (!known || recordMode() !== "blind") {
+        throw new Error(`--evidence must be one of: ${EVIDENCE_ARM_IDS.join(", ")}, with --record blind`);
+    }
+
+    return EVIDENCE_ARMS[known];
 }
 
 function arm(): (typeof diarizers.ids)[number] {
@@ -364,6 +389,7 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
     }
 
     const asIs = recordMode() === "as-is";
+    const known = evidenceArm();
     const storeHome = join(replay, "store");
     const root = genesisToolsDirIn(storeHome, "meetings");
     const folder = join(root, meeting);
@@ -412,8 +438,16 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         }
     }
 
-    for (const file of asIs ? [] : MEETING_FILES) {
-        if (existsSync(join(sourceRoot, meeting, file))) {
+    // Without our recording the replay has no track of ours, and a recording of ours alone has no file of the other app.
+    const left = new Set(
+        known?.alone
+            ? ["source-audio", "source-copy", "energy.bin", "echo.json"]
+            : known && !known.channels
+              ? [AUDIO_INDEX]
+              : []
+    );
+    for (const file of asIs ? [] : [...MEETING_FILES, ...(known?.channels ? [AUDIO_FOLDER] : [])]) {
+        if (!left.has(file) && existsSync(join(sourceRoot, meeting, file))) {
             cloneInto(join(sourceRoot, meeting, file), join(folder, file));
         }
     }
@@ -421,7 +455,7 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
     const fromRoot = recordedRoot(original);
     for (const file of EVIDENCE_FILES) {
         const from = join(sourceRoot, meeting, "evidence", file);
-        if (!existsSync(from)) {
+        if (left.has(file) || !existsSync(from)) {
             continue;
         }
 
@@ -438,7 +472,17 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
         }
     }
 
-    const blind = asIs ? movedRecord(original, fromRoot, root) : blindRecord(original, fromRoot, root);
+    const moved = asIs ? movedRecord(original, fromRoot, root) : blindRecord(original, fromRoot, root);
+    const blind = known
+        ? stageArm({
+              arm: known,
+              record: moved,
+              from: join(sourceRoot, meeting),
+              to: folder,
+              keptVoices: args["kept-voices"],
+              clone: cloneInto,
+          })
+        : moved;
     const bare = recordMode() === "bare";
     writeJson(join(folder, "meeting.json"), bare ? meetingRecordSchema.parse(bareRecord(blind)) : blind);
     if (bare) {
@@ -512,6 +556,7 @@ async function run(): Promise<void> {
                     "--record",
                     recordMode(),
                     ...(args.sample ? ["--sample", args.sample] : []),
+                    ...(args.evidence ? ["--evidence", args.evidence] : []),
                     "--bench",
                     benchRoot(),
                 ],
@@ -550,6 +595,14 @@ async function run(): Promise<void> {
             }
 
             out.log.info(`${label} ${next.meeting}: exit ${code}`);
+            if (args["kept-voices"] && evidenceArm()?.alone) {
+                keepOwnVoices({
+                    from: genesisToolsDirIn(join(replay, "store"), "meetings", next.meeting),
+                    to: join(source.root, next.meeting),
+                    clone: cloneInto,
+                });
+            }
+
             out.log.info(`${label} ${next.meeting}: ${await stopReplayMetrics(replay)}`);
             const settled = await settleReplayCopy({
                 replay,
@@ -566,6 +619,7 @@ async function run(): Promise<void> {
         library: libraryMode(),
         record: recordMode(),
         ...(sample() ? { sample: sample() } : {}),
+        ...(args.evidence ? { evidence: args.evidence } : {}),
         commit: head,
         ranAt: new Date().toISOString(),
         wallMs: Math.round(performance.now() - started),
