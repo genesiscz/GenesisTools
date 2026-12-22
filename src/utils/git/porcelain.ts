@@ -365,7 +365,6 @@ export function parseLsTreeZ(text: string): TreeEntry[] {
     return entries;
 }
 
-/** path → blob sha for every blob of a tree listing. */
 /** path → "<mode> <blob>": a mode flip (chmod +x) with an unchanged blob is a different version of the file. */
 export function modedBlobMap(entries: TreeEntry[]): Map<string, string> {
     const map = new Map<string, string>();
@@ -379,6 +378,7 @@ export function modedBlobMap(entries: TreeEntry[]): Map<string, string> {
     return map;
 }
 
+/** path → blob sha for every blob of a tree listing. */
 export function blobMap(entries: TreeEntry[]): Map<string, string> {
     const map = new Map<string, string>();
 
