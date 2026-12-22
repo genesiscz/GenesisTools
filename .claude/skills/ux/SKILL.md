@@ -49,7 +49,8 @@ section of audit.md has the test for "specific".
 3. **Walk the checklist** for every view you touch: [references/checklist.md](references/checklist.md), with the
    passes of [references/audit.md](references/audit.md) over your own diff. Print only the sections of your surface:
    `awk '/^## /{p=0} /^## (Affordance|Keyboard|Feedback|Errors|Undo|Empty|Counts|Real time|Any surface|Web dashboards)/{p=1} p' .claude/skills/ux/references/checklist.md`.
-   That is the list for a web change; for a native one, leave `|Web dashboards` out.
+   That is the list for a web change. A native one needs every section but the last:
+   `awk '/^## /{p=!/^## Web dashboards/} p' .claude/skills/ux/references/checklist.md`.
    The checklist covers the views of the requested change. A defect you see in another view is not yours to fix
    in this change: file it with `tools work spot "<title>" --type bug --where <file:line> --user-sees "<what the
    user sees>"`, and go on. A wider audit is a request of its own.

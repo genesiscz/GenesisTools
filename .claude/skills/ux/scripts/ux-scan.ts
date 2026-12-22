@@ -17,7 +17,8 @@ function isGuardedBeforeWrite(lines: string[], at: number): boolean {
     const guard = /[gG]eneration|[tT]oken|[rR]evision|[sS]equence|[eE]poch|isCancelled|guard .*==/;
     const write = /^\s*(self\??\.)?(?!let\b|var\b|return\b)\w+\s*=\s*[^=\s]/;
     const next = lines.slice(at + 1, at + 9).find((line) => guard.test(line) || write.test(line));
-    return next !== undefined && guard.test(next);
+    // A state named tokenCount matches the guard words too, so a write is never the guard.
+    return next !== undefined && !write.test(next);
 }
 
 const CHECKS: Check[] = [
