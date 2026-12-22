@@ -67,6 +67,12 @@ again.
 
 A decision from before the journal has no state to go back to, so it stays.
 
+**An answer with fewer lines is the same answer.** The recheck shortens the list of lines in the answered question, and the
+rule that asks "did a person decide this?" compared the whole item. So the answer lost its person, and the voice samples
+that it had taught supported no guess any more: on the copy, 57 of 58 such samples, and the samples that one meeting
+could use fell from 130 to 65. The rule now leaves the list out of the comparison (`authority.ts`), and the same meeting
+can use 124.
+
 ## Rejected
 
 - **Play the whole stretch.** Some stretches last many minutes, and a person stops to listen.

@@ -99,6 +99,7 @@ export class RecordingProfiles {
             digest: learningMaterialDigest(sample, model),
             route: "verified",
             speech: "single",
+            ...(refusals.get(sample.id) === "heard" ? { heard: true } : {}),
         });
         const { refusal, heard: wasHeard } = proofRefusal({ store, record, guessFrom });
         const refusals = new Map<SampleId, ProofRefusal>();
@@ -292,8 +293,12 @@ const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "near-heard",
 ]);
 
-/** Doubts about whose voice a sample holds. A person who played the sample settles them. */
+/**
+ * Doubts about whose voice a sample holds. A person who played the sample settles them, also when the question that it
+ * came from is open again.
+ */
 const DOUBTS: ReadonlySet<ProofRefusal> = new Set([
+    "item-not-confirmed",
     "clean-window-false",
     "clean-window-other",
     "line-not-decided",
@@ -566,7 +571,9 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
         heard,
         refusal: (sample) => {
             const why = check(sample);
-            return why && DOUBTS.has(why) && heard(sample) ? "heard" : why;
+            // The owner's setting says whether a sample without a question may count, and a hearing does not change it.
+            const asked = !isPersonOrigin(sample.origin);
+            return why && asked && DOUBTS.has(why) && heard(sample) ? "heard" : why;
         },
     };
 }
