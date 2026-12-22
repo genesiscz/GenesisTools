@@ -267,6 +267,13 @@ export function nativeSegmentRecorder(options: NativeRecorderOptions = {}): Segm
             onControl,
         }): Promise<SegmentResult> {
             const capture = segmentCaptureSpec({ target, output, maxSeconds, options: withRates(options, rates) });
+            if (options.systemAudioScope === "app" && capture.audio?.includes("system") && !capture.systemAudioScope) {
+                log.warn(
+                    { target: target.kind },
+                    "This part records a display or a region, so it keeps the sound of every app; app-only sound works for a window or an app"
+                );
+            }
+
             let sessionDir: string | undefined;
             const displayWatch = new AbortController();
             try {
