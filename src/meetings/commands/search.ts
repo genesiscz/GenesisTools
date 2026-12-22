@@ -26,14 +26,15 @@ function print(result: MeetingSearchResult): void {
         if (hit.meeting !== meeting) {
             meeting = hit.meeting;
             const project = hit.project ? ` (${hit.project})` : "";
-            rows.push(`${rows.length ? "\n" : ""}${localTime(hit.start)}  ${hit.title}${project}  ${hit.meeting}`);
+            rows.push(...(rows.length ? [""] : []), `${localTime(hit.start)}  ${hit.title}${project}  ${hit.meeting}`);
         }
 
         rows.push(`  ${hit.at}  ${hit.speaker}: ${hit.text}`, `         ${hit.play}`);
     }
 
     if (rows.length) {
-        out.println(escapeTerminalControls(rows.join("\n")));
+        // Per row: a title or a line cannot break out of its own row, and the breaks between the rows stay.
+        out.println(rows.map(escapeTerminalControls).join("\n"));
     }
 
     const more = result.total > result.hits.length ? `, the newest ${result.hits.length} shown (--limit for more)` : "";
