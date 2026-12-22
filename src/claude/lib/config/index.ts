@@ -232,7 +232,15 @@ export async function lowQuotaSwitchSetting(): Promise<{ value: LowQuotaSwitch; 
         return { value: { ...DEFAULT_LOW_QUOTA_SWITCH }, source: "default" };
     }
 
-    const record = isRecord(saved) ? saved : {};
+    if (!isRecord(saved)) {
+        logger.warn(
+            { saved, file: storage.getConfigPath() },
+            "claude config launch.lowQuotaSwitch is not an object; using the defaults"
+        );
+        return { value: { ...DEFAULT_LOW_QUOTA_SWITCH }, source: "default" };
+    }
+
+    const record = saved;
     const value: LowQuotaSwitch = {
         enabled: typeof record.enabled === "boolean" ? record.enabled : DEFAULT_LOW_QUOTA_SWITCH.enabled,
         fiveHourLeftBelowPct: isPercent(record.fiveHourLeftBelowPct)
@@ -253,7 +261,11 @@ export async function lowQuotaSwitchSetting(): Promise<{ value: LowQuotaSwitch; 
         );
     }
 
-    return { value, source: "file" };
+    const anyFromFile =
+        typeof record.enabled === "boolean" ||
+        isPercent(record.fiveHourLeftBelowPct) ||
+        isPercent(record.weeklyLeftBelowPct);
+    return { value, source: anyFromFile ? "file" : "default" };
 }
 
 /** Saves the given keys of `launch.lowQuotaSwitch` through the locked read-modify-write; the other keys stay. */

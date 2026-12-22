@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { AccountUsage, UsageResponse } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/api";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { claudeConfigPath, lowQuotaSwitchSetting } from "../config";
 import { lowQuotaHit, switchRelaunch, withoutSessionArgs } from "./low-quota-switch";
 
 const NOW = new Date("2026-11-25T18:00:00Z");
@@ -17,6 +21,21 @@ function account(usage: Partial<UsageResponse>): AccountUsage {
         } as UsageResponse,
     };
 }
+
+describe("where the saved setting comes from", () => {
+    test("only a key that is valid in the file makes the file the source", async () => {
+        const saved = async (lowQuotaSwitch: unknown) => {
+            mkdirSync(dirname(claudeConfigPath()), { recursive: true });
+            writeFileSync(claudeConfigPath(), SafeJSON.stringify({ launch: { lowQuotaSwitch } }));
+            return (await lowQuotaSwitchSetting()).source;
+        };
+
+        expect(await saved({})).toBe("default");
+        expect(await saved("off")).toBe("default");
+        expect(await saved({ fiveHourLeftBelowPct: 400 })).toBe("default");
+        expect(await saved({ enabled: false })).toBe("file");
+    });
+});
 
 describe("when the question is asked", () => {
     test("a 5-hour window with 7% left is under 10%", () => {
