@@ -482,12 +482,7 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
         return record;
     });
 
-    if (request.dryRun) {
-        return joinLocked({ request, records, update: store.update.bind(store) });
-    }
-
-    // The refusals first, as a dry run on the sound each recording's source holds now: a join that is refused writes
-    // nothing, not even the kept source sound. The real run checks again with the kept sound.
+    // A dry run and the real run judge the sound each recording's source holds now, also before it is kept.
     const pendingSound = new Map<string, string>();
 
     for (const record of records) {
@@ -511,12 +506,18 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
         }
     }
 
-    await joinLocked({
+    // The refusals first, as a dry run: a join that is refused writes nothing, not even the kept source sound. The
+    // real run checks again with the kept sound.
+    const planned = await joinLocked({
         request: { ...request, dryRun: true },
         records,
         update: store.update.bind(store),
         pendingSound,
     });
+
+    if (request.dryRun) {
+        return planned;
+    }
 
     // Each recording's source sound is kept in its folder first, so the join moves files it owns.
     for (const record of records) {
@@ -555,7 +556,7 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
 
 /**
  * Puts each record's folder back as it was before the join wrote anything. What the failed join left is kept under
- * `failed/` in the backup, so nothing is lost either way.
+ * `failed/` in the backup, so nothing is lost either way. Returns the records that could not be put back.
  */
 function restoreFromBackup({
     store,
@@ -568,17 +569,28 @@ function restoreFromBackup({
     backup: string;
     /** Files the join wrote before the clone (the joined sound): they leave the restored folder too. */
     written: string[];
-}): void {
+}): string[] {
     mkdirSync(join(backup, "failed"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(backup, "restoring"), { recursive: true, mode: 0o700 });
+    const unrestored: string[] = [];
 
     for (const id of ids) {
         const folder = store.folder(id);
+        const staged = join(backup, "restoring", id);
 
-        if (existsSync(folder)) {
-            renameSync(folder, join(backup, "failed", id));
+        try {
+            // Cloned beside the backup first: a clone that fails (a full disk) leaves the folder where it is.
+            cloneTree(join(backup, "before", id), staged);
+
+            if (existsSync(folder)) {
+                renameSync(folder, join(backup, "failed", id));
+            }
+
+            renameSync(staged, folder);
+        } catch (error) {
+            unrestored.push(id);
+            log.error({ error, meeting: id, backup }, "join: a folder could not be put back from the backup");
         }
-
-        cloneTree(join(backup, "before", id), folder);
     }
 
     for (const path of written) {
@@ -587,7 +599,8 @@ function restoreFromBackup({
         }
     }
 
-    log.warn({ parts: ids, backup }, "join: failed after moving files; both folders were put back from the backup");
+    log.warn({ parts: ids, unrestored, backup }, "join: failed after moving files; the backup was put back");
+    return unrestored;
 }
 
 async function joinLocked({
@@ -988,7 +1001,17 @@ async function joinLocked({
                 }
             );
         } catch (err) {
-            restoreFromBackup({ store, ids: ids2, backup, written: joinedFile ? [joinedFile.path] : [] });
+            const written = joinedFile ? [joinedFile.path] : [];
+            const unrestored = restoreFromBackup({ store, ids: ids2, backup, written });
+
+            if (unrestored.length > 0) {
+                const copies = unrestored.map((id) => join(backup, "before", id)).join(", ");
+                throw new Error(
+                    `The join failed (${err instanceof Error ? err.message : String(err)}) and ${unrestored.join(", ")} could not be put back. The copies from before the join: ${copies}`,
+                    { cause: err }
+                );
+            }
+
             throw err;
         }
     })();
