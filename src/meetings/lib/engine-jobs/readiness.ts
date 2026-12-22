@@ -1,0 +1,149 @@
+import { logger } from "@genesiscz/utils/logger";
+import { readPowerState } from "@genesiscz/utils/macos/power";
+import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import { MeetingsStateError } from "@genesiscz/utils/meetings/conflict";
+import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import {
+    type LiveRecording,
+    MEETING_SOURCE_IDS,
+    type MeetingSourceId,
+    type TranscriptSource,
+} from "@genesiscz/utils/meetings/sources";
+import { listLiveRecordings } from "@genesiscz/utils/screen-recorder/live";
+import { readRecorderState } from "../recorder-shared";
+import { type LinkedSource, linkedSource, meetingSource } from "../sources";
+import { AUTOMATIC_TRIGGERS, type EngineJob, type EngineWaitCode } from "./job";
+import { resolveEngineRun } from "./setting";
+
+const { log } = logger.scoped("meetings-engine-jobs");
+
+/** A transcript that has lines but no end is taken as finished after this long. */
+const SETTLED_AFTER_MS = 10 * 60_000;
+/** A job whose transcript never comes ends after this long, so the list does not fill with jobs that cannot run. */
+export const TRANSCRIPT_WITHIN_MS = 48 * 60 * 60_000;
+
+/** What a transcript check found: lines and an end, lines that may still grow, or none. */
+export type TranscriptState = "ended" | "growing" | "none";
+
+/** The readings a job waits for. Tests inject them; none of them writes. */
+export interface EngineJobFacts {
+    /** Any recording on this Mac: a meeting, a movie, a control session, or one the transcript source makes. */
+    recording(): Promise<boolean>;
+    onBattery(): Promise<boolean>;
+    transcript(record: MeetingRecord): Promise<TranscriptState>;
+}
+
+type OpenSource = (id: MeetingSourceId) => Promise<TranscriptSource>;
+
+async function sourceRecords(config: MeetingsConfig, open: OpenSource): Promise<boolean> {
+    for (const id of MEETING_SOURCE_IDS) {
+        let live: LiveRecording | null = null;
+
+        try {
+            live = await (await open(id)).liveRecording();
+        } catch (error) {
+            log.debug({ error, source: id }, "the source's live recording does not read; it counts as none");
+        }
+
+        const withinMs = config.sources[id].autoRecord.liveWithinSec * 1000;
+
+        if (live && Date.now() - Date.parse(live.liveChangedAt) <= withinMs) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+export function engineJobFacts(options: {
+    store: MeetingStore;
+    config: () => Promise<MeetingsConfig>;
+    /** Tests pass fakes, so no reading touches this Mac's own source. */
+    linkedSource?: (record: MeetingRecord) => LinkedSource | undefined;
+    sources?: OpenSource;
+}): EngineJobFacts {
+    const { store } = options;
+
+    return {
+        recording: async () =>
+            listLiveRecordings().length > 0 ||
+            readRecorderState(store).running ||
+            (await sourceRecords(await options.config(), options.sources ?? meetingSource)),
+        // An unreadable power source (a desktop, a virtual machine) never holds a job back.
+        onBattery: async () => {
+            const power = await readPowerState();
+            return power !== null && power.source !== "ac";
+        },
+        transcript: async (record) => {
+            try {
+                const { source, sourceMeetingId } =
+                    options.linkedSource?.(record) ?? (await linkedSource(record, store, { saveCopy: false }));
+                const meeting = await source.load(sourceMeetingId);
+
+                if (meeting.transcript.length === 0) {
+                    return "none";
+                }
+
+                return meeting.end || record.end ? "ended" : "growing";
+            } catch (error) {
+                if (!(error instanceof MeetingsStateError)) {
+                    log.debug({ error, meeting: record.id }, "the transcript does not read yet");
+                }
+
+                return "none";
+            }
+        },
+    };
+}
+
+/** What a job may do now. */
+export type EngineJobReadiness =
+    | { kind: "ready" }
+    | { kind: "wait"; code: EngineWaitCode }
+    | { kind: "cancel"; text: string };
+
+/**
+ * The one rule for a job that has not started. The cheap checks come first, so a job behind a long recording never
+ * reads its transcript. A run a person or an agent asked for also starts on battery, because someone waits for it; it
+ * still waits for a recording.
+ */
+export async function jobReadiness(input: {
+    job: EngineJob;
+    store: MeetingStore;
+    config: MeetingsConfig;
+    facts: EngineJobFacts;
+    now: Date;
+}): Promise<EngineJobReadiness> {
+    const { job, store, config, facts, now } = input;
+    const record = store.read(job.meeting);
+
+    if (!record) {
+        return { kind: "cancel", text: "The meeting no longer exists." };
+    }
+
+    const automatic = AUTOMATIC_TRIGGERS.has(job.trigger);
+    const setting = resolveEngineRun({ record, config });
+
+    if (automatic && setting.afterRecording.value === "off") {
+        return { kind: "cancel", text: "The run after a recording was turned off in the settings." };
+    }
+
+    if (await facts.recording()) {
+        return { kind: "wait", code: "recording" };
+    }
+
+    if (automatic && setting.onBattery.value === "wait" && (await facts.onBattery())) {
+        return { kind: "wait", code: "battery" };
+    }
+
+    const transcript = await facts.transcript(record);
+    const ageMs = now.getTime() - Date.parse(job.queuedAt);
+
+    if (transcript === "ended" || (transcript === "growing" && ageMs >= SETTLED_AFTER_MS)) {
+        return { kind: "ready" };
+    }
+
+    return ageMs >= TRANSCRIPT_WITHIN_MS
+        ? { kind: "cancel", text: "No transcript came within 48 hours. Link one, then start the job again." }
+        : { kind: "wait", code: "transcript" };
+}

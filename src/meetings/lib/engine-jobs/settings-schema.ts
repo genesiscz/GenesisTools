@@ -1,0 +1,9 @@
+import type { z } from "zod";
+import { settingsReportSchema } from "../settings/report-schema";
+
+export const ENGINE_SETTING_KEYS = ["engine.afterRecording", "engine.onBattery"] as const;
+export type EngineSettingKey = (typeof ENGINE_SETTING_KEYS)[number];
+
+export const engineSettingsReportSchema = settingsReportSchema(ENGINE_SETTING_KEYS);
+export type EngineSettingsReport = z.infer<typeof engineSettingsReportSchema>;
+export type EngineSettingRow = EngineSettingsReport["settings"][number];

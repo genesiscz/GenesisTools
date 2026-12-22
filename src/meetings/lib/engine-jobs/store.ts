@@ -1,0 +1,315 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { buildPidRecord, classifyPidRecord, type PidRecord } from "@genesiscz/utils/process/pidfile";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { z } from "zod";
+import {
+    AUTOMATIC_TRIGGERS,
+    ENGINE_STEP_ORDER,
+    type EngineJob,
+    type EngineJobLine,
+    type EngineJobTrigger,
+    engineJobLineSchema,
+    engineJobSchema,
+    isActive,
+} from "./job";
+
+const { log } = logger.scoped("meetings-engine-jobs");
+
+/** Finished jobs kept for `jobs list`; an active job is never dropped. */
+const KEEP_FINISHED = 50;
+const LOCK_WAIT_MS = 10_000;
+
+export const CUT_OFF_TEXT = "The engine stopped before it finished, because its service ended. You can start it again.";
+
+const jobFileSchema = z.object({
+    version: z.literal(1),
+    job: engineJobSchema,
+    log: z.array(engineJobLineSchema),
+    /** The process that runs the job, so a reader sees that it died without asking the service. */
+    runner: z
+        .object({
+            pid: z.number().int(),
+            command: z.string().nullable(),
+            startedAt: z.number().nullable(),
+            writtenAt: z.number(),
+        })
+        .optional(),
+});
+type JobFile = z.output<typeof jobFileSchema>;
+
+/** `<genesis-tools>/meetings-cache/jobs/`: one `<id>.json` per job, its row and its log in one file. */
+export function engineJobsDir(): string {
+    return toolDataDir("meetings-cache", "jobs");
+}
+
+export interface EngineJobStoreOptions {
+    dir?: string;
+    now?: () => Date;
+    /** Whether the process that ran a job still runs it. */
+    alive?: (runner: PidRecord) => boolean;
+    /** Finished jobs kept (`KEEP_FINISHED`). */
+    keep?: number;
+    /** Names a new job; a test fixes it. */
+    id?: () => string;
+}
+
+export interface JobChange {
+    /** Changed keys; a key set to undefined goes away. */
+    set?: Partial<EngineJob>;
+    /** One line for the job's log. */
+    line?: string;
+}
+
+function runnerAlive(runner: PidRecord): boolean {
+    const { status } = classifyPidRecord(runner);
+    return status === "live" || status === "unverified";
+}
+
+/**
+ * The engine's queue on disk. Every process reads it without the service, and every change takes one lock, so a
+ * request of the recorder, a cancel of the CLI and the service's own steps never lose each other. A finished job
+ * never changes again. A read writes nothing: a running job whose process is gone reads as failed, and the next
+ * change saves it so.
+ */
+export class EngineJobStore {
+    readonly dir: string;
+    private readonly now: () => Date;
+    private readonly alive: (runner: PidRecord) => boolean;
+
+    private readonly keep: number;
+    private readonly newId: () => string;
+
+    constructor(options: EngineJobStoreOptions = {}) {
+        this.dir = options.dir ?? engineJobsDir();
+        this.now = options.now ?? (() => new Date());
+        this.alive = options.alive ?? runnerAlive;
+        this.keep = options.keep ?? KEEP_FINISHED;
+        this.newId = options.id ?? (() => `g${randomUUID().slice(0, 8)}`);
+    }
+
+    path(id: string): string {
+        return join(this.dir, `${id}.json`);
+    }
+
+    /** Newest first. */
+    list(filter: { meeting?: string; active?: boolean } = {}): EngineJob[] {
+        return this.files()
+            .map((file) => file.job)
+            .filter(
+                (job) =>
+                    (!filter.meeting || job.meeting === filter.meeting) &&
+                    (filter.active === undefined || isActive(job) === filter.active)
+            );
+    }
+
+    read(id: string): EngineJob | undefined {
+        return this.file(id)?.job;
+    }
+
+    /** The job a person means: its id, a unique start of it, or a meeting's newest job. */
+    resolve(ref: string): EngineJob | undefined {
+        const jobs = this.list();
+        const exact = jobs.find((job) => job.id === ref) ?? jobs.find((job) => job.meeting === ref);
+
+        if (exact) {
+            return exact;
+        }
+
+        const starts = jobs.filter((job) => job.id.startsWith(ref));
+        return starts.length === 1 ? starts[0] : undefined;
+    }
+
+    activeFor(meeting: string): EngineJob | undefined {
+        return this.list({ meeting, active: true })[0];
+    }
+
+    log(id: string, after = 0): EngineJobLine[] {
+        return (this.file(id)?.log ?? []).filter((line) => line.n > after);
+    }
+
+    /** A second request for a meeting joins its active job. One that a person or an agent asks for is no longer automatic. */
+    async request(input: {
+        meeting: string;
+        project?: string;
+        trigger: EngineJobTrigger;
+    }): Promise<{ job: EngineJob; joined: boolean }> {
+        return this.locked(() => {
+            const active = this.activeFor(input.meeting);
+
+            if (active) {
+                const upgrade = AUTOMATIC_TRIGGERS.has(active.trigger) && !AUTOMATIC_TRIGGERS.has(input.trigger);
+                const job = this.apply(active.id, {
+                    ...(upgrade ? { set: { trigger: input.trigger } } : {}),
+                    line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.`,
+                });
+                return { job: job ?? active, joined: true };
+            }
+
+            const at = this.now().toISOString();
+            const job: EngineJob = {
+                id: this.newId(),
+                kind: "guess",
+                meeting: input.meeting,
+                ...(input.project ? { project: input.project } : {}),
+                trigger: input.trigger,
+                state: "waiting",
+                progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
+                queuedAt: at,
+            };
+            this.write({ version: 1, job, log: [{ n: 1, at, text: `Asked for by ${ASKED_BY[input.trigger]}.` }] });
+            this.dropOld();
+            log.info({ job: job.id, meeting: job.meeting, trigger: job.trigger }, "engine job added");
+            return { job, joined: false };
+        });
+    }
+
+    /** Changes an active job and answers it. A finished or unknown one stays as it is: undefined. */
+    async change(id: string, change: JobChange): Promise<EngineJob | undefined> {
+        return this.locked(() => this.apply(id, change));
+    }
+
+    /** Ends an active job as cancelled. A job that ended before answers as it is; an unknown id is undefined. */
+    async cancel(id: string, text: string): Promise<EngineJob | undefined> {
+        return (
+            (await this.change(id, {
+                set: { state: "cancelled", waitsFor: undefined, error: text, endedAt: this.now().toISOString() },
+                line: text,
+            })) ?? this.read(id)
+        );
+    }
+
+    /** Saves every run whose process is gone as failed, and answers them. */
+    async settleCutOff(): Promise<EngineJob[]> {
+        if (!existsSync(this.dir)) {
+            return [];
+        }
+
+        return this.locked(() =>
+            this.ids().flatMap((id) => {
+                const raw = this.raw(id);
+                const file = raw && this.settled(raw);
+
+                if (!file || file === raw) {
+                    return [];
+                }
+
+                this.write(file);
+                return [file.job];
+            })
+        );
+    }
+
+    private async locked<T>(work: () => T): Promise<T> {
+        return withFileLock(join(this.dir, "queue.lock"), async () => work(), LOCK_WAIT_MS);
+    }
+
+    private apply(id: string, change: JobChange): EngineJob | undefined {
+        const raw = this.raw(id);
+        const file = raw && this.settled(raw);
+
+        if (!file) {
+            return undefined;
+        }
+
+        if (!isActive(file.job)) {
+            if (raw !== file) {
+                this.write(file);
+            }
+
+            return undefined;
+        }
+
+        const job = engineJobSchema.parse({ ...file.job, ...change.set });
+        const next: JobFile = {
+            version: 1,
+            job,
+            log: change.line ? [...file.log, this.line(file.log, change.line)] : file.log,
+            ...(job.state === "running" ? { runner: file.runner ?? buildPidRecord() } : {}),
+        };
+        this.write(next);
+        return job;
+    }
+
+    private line(lines: readonly EngineJobLine[], text: string): EngineJobLine {
+        return { n: (lines.at(-1)?.n ?? 0) + 1, at: this.now().toISOString(), text };
+    }
+
+    private write(file: JobFile): void {
+        atomicWriteFileSync(this.path(file.job.id), `${SafeJSON.stringify(file, { strict: true }, 2)}\n`);
+    }
+
+    private ids(): string[] {
+        return existsSync(this.dir)
+            ? readdirSync(this.dir)
+                  .filter((name) => name.endsWith(".json"))
+                  .map((name) => name.slice(0, -".json".length))
+            : [];
+    }
+
+    private files(): JobFile[] {
+        return this.ids()
+            .flatMap((id) => this.file(id) ?? [])
+            .sort((a, b) => b.job.queuedAt.localeCompare(a.job.queuedAt) || b.job.id.localeCompare(a.job.id));
+    }
+
+    private file(id: string): JobFile | undefined {
+        const raw = this.raw(id);
+        return raw && this.settled(raw);
+    }
+
+    private raw(id: string): JobFile | undefined {
+        if (!/^[\w-]+$/.test(id) || !existsSync(this.path(id))) {
+            return undefined;
+        }
+
+        try {
+            const parsed = jobFileSchema.safeParse(
+                SafeJSON.parse(readFileSync(this.path(id), "utf8"), { strict: true })
+            );
+
+            if (parsed.success) {
+                return parsed.data;
+            }
+
+            log.warn({ id, issues: parsed.error.issues }, "an engine job file has another shape; it is left out");
+        } catch (error) {
+            log.warn({ error, id }, "an engine job file does not read; it is left out");
+        }
+
+        return undefined;
+    }
+
+    /** The file as it is true now: a running job whose process is gone has failed. */
+    private settled(file: JobFile): JobFile {
+        const { runner } = file;
+
+        if (file.job.state !== "running" || (runner && this.alive(runner))) {
+            return file;
+        }
+
+        return {
+            version: 1,
+            job: { ...file.job, state: "failed", error: CUT_OFF_TEXT, endedAt: this.now().toISOString() },
+            log: [...file.log, this.line(file.log, CUT_OFF_TEXT)],
+        };
+    }
+
+    private dropOld(): void {
+        for (const job of this.list({ active: false }).slice(this.keep)) {
+            unlinkSync(this.path(job.id));
+        }
+    }
+}
+
+export const ASKED_BY: Record<EngineJobTrigger, string> = {
+    "recording-end": "the end of the recording",
+    "project-set": "the project the meeting got",
+    person: "a person",
+    agent: "an agent",
+};
