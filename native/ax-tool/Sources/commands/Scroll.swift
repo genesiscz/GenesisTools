@@ -138,7 +138,7 @@ func cmdScroll(appName: String) {
             event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             event.setIntegerValueField(.scrollWheelEventScrollPhase, value: ScrollMotion.phase(index: index, count: deltas.count))
             if factory != nil {
-                gatedOrExit { try inputGate.post { event.postToPid(pid) } }
+                gatedOrExit { try inputGate.post { event.markSynthetic().postToPid(pid) } }
             } else {
                 event.postRouted()
             }

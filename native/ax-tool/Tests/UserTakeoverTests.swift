@@ -75,6 +75,59 @@ final class UserTakeoverTests: XCTestCase {
         XCTAssertEqual(events, ["down", "up"])
     }
 
+    func testAnInterruptReleasesWhatIsHeldAtOnceAndNothingFollows() throws {
+        var events: [String] = []
+        let gate = SyntheticInputGate(tookOver: { false })
+        let key = try gate.press({ events.append("key down") }, release: { events.append("key up") })
+        try gate.press({ events.append("button down") }, release: { events.append("button up") })
+        gate.interrupt(.input)
+        XCTAssertEqual(events, ["key down", "button down", "button up", "key up"])
+        gate.release(key)
+        gate.deliver { events.append("drag step") }
+        XCTAssertNil(gate.pressVerified({ events.append("late down") }, release: { events.append("late up") }))
+        XCTAssertThrowsError(try gate.post { events.append("move") }) { error in
+            XCTAssertEqual((error as? UserTakeoverError)?.dispatched, true)
+            XCTAssertEqual((error as? UserTakeoverError)?.refusal, "user_takeover")
+        }
+        XCTAssertEqual(events.count, 4)
+    }
+
+    func testAnInterruptBeforeTheFirstEventSentNothing() {
+        let gate = SyntheticInputGate(tookOver: { false })
+        gate.interrupt(.stop)
+        gate.interrupt(.input)
+        XCTAssertThrowsError(try gate.check()) { error in
+            XCTAssertEqual((error as? UserTakeoverError)?.dispatched, false)
+            XCTAssertEqual((error as? UserTakeoverError)?.refusal, "user_stop", "a later click does not take the stop back")
+        }
+    }
+
+    func testAnInterruptFromAnotherThreadIsTheLastEventOfAStreamButItsRelease() throws {
+        let log = NSMutableArray()
+        let gate = SyntheticInputGate(tookOver: { false })
+        try gate.press({ log.add("down") }, release: { log.add("up") })
+        let posting = expectation(description: "the stream stops")
+        Thread.detachNewThread {
+            while (try? gate.post { log.add("step") }) != nil { usleep(50) }
+            posting.fulfill()
+        }
+        usleep(5000)
+        gate.interrupt(.input)
+        wait(for: [posting], timeout: 5)
+        XCTAssertEqual(log.lastObject as? String, "up")
+        XCTAssertEqual(log.filter { $0 as? String == "up" }.count, 1)
+    }
+
+    func testAReleaseCanEndSomewhereElseThanItBegan() throws {
+        var events: [String] = []
+        let gate = SyntheticInputGate(tookOver: { false })
+        let held = try XCTUnwrap(gate.pressVerified({ events.append("down") }, release: { events.append("up at start") }))
+        gate.release(held) { events.append("up at end") }
+        gate.release(held) { events.append("again") }
+        XCTAssertEqual(events, ["down", "up at end"])
+        XCTAssertEqual(gate.posted, 2)
+    }
+
     func testAReleaseIsNeverChecked() throws {
         var events: [String] = []
         var cornered = false

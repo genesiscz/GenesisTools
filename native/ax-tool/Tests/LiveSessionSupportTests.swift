@@ -62,4 +62,36 @@ final class LiveSessionSupportTests: XCTestCase {
         XCTAssertEqual(result.1["method"] as? String, "vision-ocr")
         XCTAssertNil(result.1["ocrReuse"])
     }
+
+    func testATapNamesWhatItDoesAndWhatItExpects() throws {
+        let press = try XCTUnwrap(TapRequest(["3", "--role", "AXButton", "--label", "Save", "--identifier", ""]))
+        XCTAssertEqual(press.index, 3)
+        XCTAssertEqual(press.effect, .perform("AXPress"))
+        XCTAssertEqual(TapRequest(["0", "--role", "AXSlider", "--ax-action", "AXIncrement"])?.effect, .perform("AXIncrement"))
+        XCTAssertEqual(TapRequest(["0", "--role", "AXTextField", "--value", ""])?.effect, .write(""))
+        XCTAssertEqual(TapRequest(["0", "--role", "AXTextField", "--value", "--label"])?.effect, .write("--label"))
+    }
+
+    func testATapWithDoubtfulArgumentsIsNoTap() {
+        for argv in [[], ["x", "--role", "AXButton"], ["-1", "--role", "AXButton"], ["1"], ["1", "--label", "Save"],
+                     ["1", "--role"], ["1", "--role", "AXButton", "--role", "AXLink"], ["1", "--role", "AXButton", "--force", "1"],
+                     ["1", "--role", "AXButton", "--value", "a", "--ax-action", "AXPress"]] {
+            XCTAssertNil(TapRequest(argv), "\(argv)")
+        }
+    }
+
+    func testATapIdentityUsesTheLabelTheCallerWasShown() throws {
+        func label(_ row: [String: Any]) -> String { TapIdentity(row: row).label }
+        XCTAssertEqual(label(["role": "AXButton", "AXTitle": "Save", "AXDescription": "Save it"]), "Save")
+        XCTAssertEqual(label(["role": "AXButton", "AXTitle": "", "AXDescription": "Save it"]), "Save it")
+        XCTAssertEqual(label(["role": "AXButton", "AXIdentifier": "save"]), "save")
+        XCTAssertEqual(label(["role": "AXStaticText", "AXValue": "3 rows"]), "3 rows")
+        XCTAssertEqual(label(["role": "AXTextField", "AXValue": "secret"]), "AXTextField")
+
+        let observed = TapIdentity(row: ["role": "AXButton", "AXTitle": "Save", "AXIdentifier": "save"])
+        XCTAssertTrue(try XCTUnwrap(TapRequest(["1", "--role", "AXButton", "--label", "Save"])).names(observed))
+        XCTAssertFalse(try XCTUnwrap(TapRequest(["1", "--role", "AXButton", "--label", "Delete"])).names(observed))
+        XCTAssertFalse(try XCTUnwrap(TapRequest(["1", "--role", "AXLink", "--label", "Save"])).names(observed))
+        XCTAssertFalse(try XCTUnwrap(TapRequest(["1", "--role", "AXButton", "--identifier", "other"])).names(observed))
+    }
 }
