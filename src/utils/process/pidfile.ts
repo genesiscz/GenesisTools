@@ -193,11 +193,15 @@ export function readPidRecord(path: string): PidRecord | null {
 /** Capture a pid together with the identity that makes it verifiable later. */
 export function buildPidRecord(pid: number = process.pid): PidRecord {
     const command = readProcessCommand(pid);
-    // Linux spawns by fork then exec, and until the exec the child shows this process's command line; the kernel read
-    // is fast enough to see that. A record naming us would read as foreign once the child execs, so it keeps only the
-    // start time, which the exec does not change. macOS starts children with posix_spawn, which has no such window.
-    const beforeExec = pid !== process.pid && command !== null && command === readProcessCommand(process.pid);
-    return { pid, command: beforeExec ? null : command, startedAt: processStartMs(pid), writtenAt: Date.now() };
+    // Linux spawns by fork then exec, and the kernel read is fast enough to see the child on its way: until the exec it
+    // shows this process's command line, and in the middle of it an empty one, which reads as `[sleep]` (4 of 10 reads
+    // right after a spawn, measured 2026-12-22). A record of either would read as foreign a moment later, so it keeps
+    // only the start time, which the exec does not change. macOS starts children with posix_spawn: no such window.
+    const duringExec =
+        pid !== process.pid &&
+        command !== null &&
+        (/^\[.*\]$/.test(command) || command === readProcessCommand(process.pid));
+    return { pid, command: duringExec ? null : command, startedAt: processStartMs(pid), writtenAt: Date.now() };
 }
 
 /** The on-disk form of a record. Paired with {@link buildPidRecord} for callers that own their write. */
