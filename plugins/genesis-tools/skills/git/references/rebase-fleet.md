@@ -44,7 +44,7 @@ config can half-fail and still exit 0; nothing looks wrong until tsc or tests bl
    `rebase-branch.md`, which resolves `<branch>@{push}` instead of assuming `origin`.
 2. **Is it still needed?** `tools git merged <branch> --base origin/<base>`: MERGED means the
    branch is done, not behind; report it and skip. UNMERGED with most files landed and mostly `+`
-   in `git cherry` means `oracle-merge.md`, not a replay. Then run `rebase-semantics.ts plan --run <run.json>`
+   in `git cherry` means `oracle-merge.md`, not a replay. Then run `rebase-semantics.ts plan --base origin/<base> --run <run.json>`
    once before the first move (it records every old tip) and read each branch's route: a branch with 2+
    commits and a net conflict goes tree-first (`oracle-merge.md`), not through steps 3-4.
 3. **Rebase:** `git -C <worktree-path> rebase origin/<base>`.
@@ -66,7 +66,7 @@ config can half-fail and still exit 0; nothing looks wrong until tsc or tests bl
    botched → `git reset --hard "$BACKUP"` and redo. The gate is blind to import-line
    correctness; tsc and tests are the real gate. Then run `rebase-semantics.ts verify --base
    origin/<base> --branch rebase/<id> --old "$BACKUP"`, then the gates it names
-   (`rebase-semantics.md`; a whole fleet: one `plan --run` before the first move).
+   (`rebase-semantics.md`; a whole fleet: one `plan --base origin/<base> --run <run.json>` before the first move).
 9. **Sidecars + index section** (templates below); parallel agents append via quoted heredoc.
 10. **Push: HELD** unless the user typed push. Report the new HEAD sha and the exact line:
     ```bash
