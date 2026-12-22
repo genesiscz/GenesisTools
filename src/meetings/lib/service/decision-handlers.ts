@@ -300,6 +300,7 @@ function splitInputsOf(store: MeetingStore, deps: MeetingsHandlerDeps): SplitInp
                 config: await (deps.config ?? (() => new MeetingsConfigStore().read()))(),
             }),
         micShare: async (record) => (await (await opened(record)).energy()).share,
+        segments: async (record) => (await (await opened(record)).evidence())?.segments ?? [],
         // An answer may name a person by the current name (a people merge, a participant's alias) and stores it.
         names: (record) => meetingNamer(record, new PeopleBook({ storage: store.storage }).read().merges),
     };

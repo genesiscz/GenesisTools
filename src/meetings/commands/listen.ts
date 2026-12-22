@@ -1299,6 +1299,7 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
                     (await (record.id === opened.record.id ? opened : OpenedMeeting.of(store, record)).meeting())
                         .transcript,
                 micShare: async () => (await opened.energy()).share,
+                segments: async () => (await opened.evidence())?.segments ?? [],
             },
         });
         // Ctrl-C outside a prompt (while a clip is cut) ends the process; the exit handler still closes the round.

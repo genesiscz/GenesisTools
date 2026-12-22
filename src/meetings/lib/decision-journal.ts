@@ -48,6 +48,7 @@ import {
 import { atomicWriteFileSync, readFileIfExistsSync } from "@genesiscz/utils/storage/atomic-file";
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { DictionaryEntry } from "@genesiscz/utils/transcribe/dictionary";
+import type { EvidenceSegment } from "@genesiscz/utils/transcribe/evidence";
 import { heardIn, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
@@ -151,6 +152,8 @@ export type MicShare = (fromSec: number, toSec: number) => number | undefined;
 export interface SplitInputs {
     transcript(record: MeetingRecord): Promise<TranscriptEntry[]>;
     micShare?(record: MeetingRecord): Promise<MicShare | undefined>;
+    /** What the recorder wrote down on each channel, for the word where the voices change over. */
+    segments?(record: MeetingRecord): Promise<readonly EvidenceSegment[]>;
     people?(record: MeetingRecord): Promise<string[]>;
     /** A person's name as the meeting shows it (`meetingNamer`): an answer may use it, and stores it. */
     names?(record: MeetingRecord): (name: string) => string;
@@ -222,6 +225,7 @@ interface Prepared {
     /** A person's name as the meeting shows it (`SplitInputs.names`). */
     name?: (name: string) => string;
     micShare?: MicShare;
+    segments?: readonly EvidenceSegment[];
     /** An `add`'s term fixes the screen near them spells otherwise, keyed by `termFixKey`. */
     screenWarnings?: Map<string, string>;
 }
@@ -1100,7 +1104,12 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             }
 
             const micShare = await inputs.micShare?.(record);
-            return { transcript: await inputs.transcript(record), ...(micShare ? { micShare } : {}) };
+            const segments = micShare && (await inputs.segments?.(record));
+            return {
+                transcript: await inputs.transcript(record),
+                ...(micShare ? { micShare } : {}),
+                ...(segments ? { segments } : {}),
+            };
         },
         mutate: (record, action, { now, prepared }) => {
             const { question, skip } = openQuestion(record, action.question);
@@ -1113,6 +1122,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 transcript: prepared.transcript,
                 now,
                 ...(prepared.micShare ? { micShare: prepared.micShare } : {}),
+                ...(prepared.segments ? { segments: prepared.segments } : {}),
             });
             return {
                 history: { command: "listen", change: `${question.id} split per line and voice` },

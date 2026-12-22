@@ -7066,6 +7066,29 @@ describe("w_ze1rnjjm: a question whose lines got a confirmed name since it was a
     });
 });
 
+test("several voices in one line cut it where the recorder's channels change over", async () => {
+    const [call, room] = [
+        "ano přesně takhle jsme to chtěli.",
+        "dobře tak já to potom pošlu všem kolegům do konce týdne",
+    ];
+    const fx = await fixture([question("i1", { about: "speaker", heard: undefined, fromSec: 0, toSec: 16 })]);
+    await new DecisionJournal({
+        store: fx.store,
+        now: () => new Date(now),
+        split: {
+            transcript: async () => [{ speaker: "Voice", startSec: 0, text: `${call} ${room}` }],
+            micShare: async () => (fromSec) => (fromSec >= 11 ? 0.95 : 0.05),
+            segments: async () => [
+                { channel: "system", startSec: 0, endSec: 10, text: call },
+                { channel: "mic", startSec: 11, endSec: 16, text: room },
+            ],
+        },
+    }).apply({ meeting: fx.meeting.id, actor: { kind: "cli" }, action: { kind: "split", question: "i1" } });
+
+    const parts = fx.store.read(fx.meeting.id)!.items.filter((item) => item.kind === "question" && item.id !== "i1");
+    expect(parts.map((part) => part.evidence?.lineTurn)).toMatchObject([{ fromWord: 0 }, { fromWord: 6 }]);
+});
+
 describe("w_3cqkmbbf: an answer to a speaker question without a line names what the person heard", () => {
     const lines: TranscriptEntry[] = [
         { speaker: "Voice", startSec: 0, text: "A long opening line." },
