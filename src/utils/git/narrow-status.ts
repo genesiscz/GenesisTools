@@ -204,7 +204,7 @@ export function admitWorktree(
     }
 
     if (before !== after) {
-        // The status read refreshed the index (or another writer did): the hash it was taken against is gone.
+        // Another writer changed the index during these reads: the hash the status was taken against is gone.
         return { admission: null, status };
     }
 
