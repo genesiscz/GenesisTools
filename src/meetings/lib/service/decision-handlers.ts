@@ -200,6 +200,44 @@ export function readJournal(
     return { meeting: record.id, entries };
 }
 
+/** The recheck of older answers and its Undo change many meetings, so each one tells its open windows to read again. */
+function changedByRecheck(context: MeetingsCallContext, meetings: readonly string[]): void {
+    for (const meeting of meetings) {
+        context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });
+    }
+}
+
+export async function recheckItems(
+    params: MeetingsParsedParams<"items.recheck">,
+    context: MeetingsCallContext,
+    store: MeetingStore,
+    deps: MeetingsHandlerDeps
+): Promise<MeetingsResult<"items.recheck">> {
+    const { recheckAnswers } = await import("../answer-recheck");
+    const { meeting, ...rest } = params;
+    const result = await recheckAnswers({
+        store,
+        ...rest,
+        ...(meeting === undefined ? {} : { meeting: recordOf(store, meeting).id }),
+        ...(deps.config ? { config: deps.config } : {}),
+        ...(deps.linkedSource ? { linkedSource: deps.linkedSource } : {}),
+        actor: actorOfCall(context),
+    });
+    changedByRecheck(context, result.token ? result.meetings.map((row) => row.meeting) : []);
+    return result;
+}
+
+export async function undoRecheckItems(
+    { token }: MeetingsParsedParams<"items.undoRecheck">,
+    context: MeetingsCallContext,
+    store: MeetingStore
+): Promise<MeetingsResult<"items.undoRecheck">> {
+    const { undoAnswerRecheck } = await import("../answer-recheck");
+    const result = await undoAnswerRecheck({ store, token, actor: actorOfCall(context) });
+    changedByRecheck(context, result.restored);
+    return result;
+}
+
 /**
  * Who decides on this call: the window or a listen round as their role says; a caller in an agent session (its hello
  * names the harness, or the service found one behind its process: `verifiedHello`) as that agent; a command without a harness in its hello as this process when it runs here (it

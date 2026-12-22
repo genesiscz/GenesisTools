@@ -4570,6 +4570,8 @@ async function captureExamples(): Promise<Example[]> {
         { from: { name: "Nobody Example" }, to: { name: "Alex Example" }, preview: true },
         "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo)."
     );
+    await ask(window, "items.recheck", { meeting: RETRO.id }, "without apply: read only; no old answer finds none.");
+    await ask(window, "items.undoRecheck", { token: "missing" });
     await ask(window, "voices.quality", { project: "Atlas" });
     await window.request(SUBSCRIBE, { events: ["voices.job"], project: "Rehearsal" });
     service.emit("voices.job", {

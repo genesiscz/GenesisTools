@@ -528,6 +528,8 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
 | Undo the applied correction. | `voices undo "$token" --json` | `meetings.voices.undo({ token })` |
 | Which names did agents confirm from samples that were corrected later? | `voices recheck --json`, then `voices recheck --apply --json` | `meetings.voices.recheck()`, then `meetings.voices.recheck({ apply: true })` |
+| Which lines did answers from before 2026-12-22 name outside the clip of their question? | `items recheck --json`, then `items recheck --apply --json` | `meetings.items.recheck()`, then `meetings.items.recheck({ apply: true })` |
+| Undo that recheck of answers. | `items recheck --undo "$token" --json` | `meetings.items.undoRecheck({ token })` |
 
 A correction also opens the names that agents confirmed from the voice alone while the person had the sample
 (`confirmed: true` in `affected`): they are suggestions again, and the next guess run decides them. So do not confirm a

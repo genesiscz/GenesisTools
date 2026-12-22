@@ -325,6 +325,7 @@ interface MeetingsHandle {
     thresholds(input?: unknown): Promise<unknown>;
     show(input: unknown): Promise<unknown>;
     voiceReadiness(input: unknown): Promise<unknown>;
+    items: Record<"recheck" | "undoRecheck", (input: unknown) => Promise<unknown>>;
     voices: ((input: unknown) => Promise<MeetingsResult<"voices.list">>) & VoiceDoors;
     lineEligibility(input: { meeting: string; line: number }): Promise<unknown>;
     join(input: { meetings: string[]; dryRun?: boolean }): Promise<unknown>;
@@ -572,6 +573,26 @@ describe("toolset method names", () => {
             }
             const samples = api.methods.find((method) => method.name === "voices.samples");
             expect(samples?.params.safeParse({ scope }).success).toBe(false);
+        } finally {
+            call.mockRestore();
+        }
+    });
+
+    test("the recheck of older answers and its undo name their CLI twin and call the service", async () => {
+        const api = new MeetingsToolset().api;
+        const { items } = await loadMeetings();
+        const call = spyOn(InProcessMeetingsClient.prototype, "call").mockRejectedValue(new Error("service refusal"));
+        try {
+            const cases = [
+                ["recheck", { apply: true }, () => items.recheck({ apply: true })],
+                ["undoRecheck", { token: "fixture" }, () => items.undoRecheck({ token: "fixture" })],
+            ] as const;
+            for (const [name, params, invoke] of cases) {
+                expect(describeMethod([api], `meetings.items.${name}`)).toContain("meetings items recheck");
+                call.mockClear();
+                await expect(invoke()).rejects.toThrow("service refusal");
+                expect(call.mock.calls).toEqual([[`items.${name}`, params]]);
+            }
         } finally {
             call.mockRestore();
         }

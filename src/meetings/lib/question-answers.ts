@@ -458,18 +458,27 @@ function playedContradiction(
 }
 
 /** A decided range and, of its lines, the runs that the clip played and the runs that it did not. */
-interface RangeRuns {
+export interface RangeRuns {
     range: RangeItem;
     runs: Array<{ heard: boolean; lines: number[] }>;
 }
 
-/** Cuts a range's lines where "the clip played it" changes. Lines of one second stay together: no time tells them apart. */
-function runsOf(range: RangeItem, lines: TranscriptLines, part: PlayedPart): RangeRuns {
+/**
+ * Cuts a range's lines where "the clip played it" changes. Lines of one second stay together: no time tells them apart.
+ * `keeps` names lines that count as played although the clip has them not.
+ */
+export function runsOf(options: {
+    range: RangeItem;
+    lines: TranscriptLines;
+    part: PlayedPart;
+    keeps?: (line: number) => boolean;
+}): RangeRuns {
+    const { range, lines, part, keeps } = options;
     const runs: RangeRuns["runs"] = [];
     const starts = Map.groupBy(linesOfRange(range, lines), (index) => lines.entries[index]?.startSec);
 
     for (const group of starts.values()) {
-        const heard = group.every((index) => playedEnough(part, lines.span(index) ?? range));
+        const heard = group.every((index) => keeps?.(index) || playedEnough(part, lines.span(index) ?? range));
         const last = runs.at(-1);
 
         if (last?.heard === heard) {
@@ -535,7 +544,7 @@ function keepPlayedLines(
 
     const lines = new TranscriptLines(options.transcript);
     const part = playedPart({ record, question, lines, longestSec: longestClipSec });
-    const cuts = ranges.map((range) => runsOf(range, lines, part));
+    const cuts = ranges.map((range) => runsOf({ range, lines, part }));
 
     const heard = cuts.flatMap(({ runs }) => runs.filter((run) => run.heard));
 
@@ -543,32 +552,66 @@ function keepPlayedLines(
         throw nothingPlayed(record, question, part);
     }
 
-    const count = heard.reduce((sum, run) => sum + Math.max(1, run.lines.length), 0);
-    const leaveOpen = (range: RangeItem) => {
+    cutToPlayed({
+        record,
+        question,
+        cuts,
+        lines,
+        heard: heard.reduce((sum, run) => sum + Math.max(1, run.lines.length), 0),
+        now: options.now,
+        ...(options.voice ? { voice: options.voice } : {}),
+        guessOf: (range) => range,
+    });
+}
+
+/**
+ * Leaves the ranges of a question only the lines that their cuts call heard. The first heard run stays in the range and
+ * every other run gets a range of its own; one that was not heard is open and leaves the question. `guessOf` gives a
+ * range as it is without the answer, or nothing when the answer made it. A new answer calls this before it names the
+ * ranges, and the recheck of older answers after. Mutates `record`.
+ */
+export function cutToPlayed(options: {
+    record: MeetingRecord;
+    question: QuestionItem;
+    cuts: readonly RangeRuns[];
+    lines: TranscriptLines;
+    /** How many lines the clip played: how sure `voice` is as a guess for the others. */
+    heard: number;
+    now: string;
+    /** Whose voice it is, when the question asks about a voice and the answer is one person. */
+    voice?: string;
+    guessOf: (range: RangeItem) => RangeItem | undefined;
+}): void {
+    const { record, question, lines, voice } = options;
+    const asOpen = (range: RangeItem): RangeItem => {
         range.evidence = { ...range.evidence, notPlayedBy: question.id };
 
-        if (options.voice && range.status === "suggested") {
-            const confidence = answeredShare(count, count);
+        if (voice && range.status === "suggested") {
+            const confidence = answeredShare(options.heard, options.heard);
             const scores = speakerScoresOf(range);
-            range.speaker = options.voice;
+            range.speaker = voice;
             range.confidence = confidence;
             range.evidence.propagatedFrom = question.id;
-            range.evidence.candidateScores = anchorScores(scores, options.voice, confidence, [
+            range.evidence.candidateScores = anchorScores(scores, voice, confidence, [
                 { kind: "answer", rule: MeetingRule.User },
             ]);
         }
+
+        return range;
     };
 
-    for (const { range, runs } of cuts) {
+    for (const { range, runs } of options.cuts) {
         const own = runs.findIndex((run) => run.heard);
 
-        if (own < 0) {
-            question.decides = question.decides.filter((id) => id !== range.id);
-            leaveOpen(range);
+        if (own >= 0 && runs.length === 1) {
             continue;
         }
 
-        if (runs.length === 1) {
+        const guess = structuredClone(options.guessOf(range));
+
+        if (own < 0) {
+            question.decides = question.decides.filter((id) => id !== range.id);
+            record.items.splice(record.items.indexOf(range), 1, ...(guess ? [asOpen(guess)] : []));
             continue;
         }
 
@@ -580,18 +623,22 @@ function keepPlayedLines(
                 continue;
             }
 
+            const from = run.heard ? whole : guess;
+
+            if (!from) {
+                continue;
+            }
+
             const rest: RangeItem = {
-                ...structuredClone(whole),
-                ...stretchOf(whole, run.lines, lines),
+                ...structuredClone(from),
+                ...stretchOf(from, run.lines, lines),
                 id: nextId("i", record.items),
                 suggestedAt: options.now,
             };
-            record.items.push(rest);
+            record.items.push(run.heard ? rest : asOpen(rest));
 
             if (run.heard) {
                 question.decides.push(rest.id);
-            } else {
-                leaveOpen(rest);
             }
         }
     }
