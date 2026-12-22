@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { evaluationSchema } from "@genesiscz/utils/ai/evaluation/evaluate";
 import type { EvaluationResponse, Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { untilAborted } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
@@ -1973,6 +1974,28 @@ test("generic sequence facade requires Jev opt-in and keeps one native session a
         "act",
     ]);
     expect(fixture.closed()).toBe(true);
+});
+test("a sequence that is cancelled while ax-tool is built ends at once, and starts no process", async () => {
+    const waits: AbortSignal[] = [];
+    const session = new NativeControlSession({
+        app: "Fixture",
+        binary: async ({ signal }: { signal?: AbortSignal } = {}) => {
+            waits.push(signal!);
+            return untilAborted(new Promise<string>(() => {}), signal);
+        },
+    });
+    const cancel = new AbortController();
+    const running = runNativeSequence({
+        input: { app: "Fixture", intent: "Visit every tab", role: "AXRadioButton", rootRole: "AXTabGroup", jev: true },
+        createSession: () => session,
+        signal: cancel.signal,
+    });
+    expect(waits).toHaveLength(1);
+    cancel.abort();
+    await expect(running).rejects.toThrow();
+    expect(waits[0].aborted).toBe(true);
+    await expect(session.request({ input: { op: "observe" } })).rejects.toThrow();
+    expect(waits).toHaveLength(1);
 });
 test("generic sequence refuses low confidence and never restores after uncertain delivery", async () => {
     const input = {

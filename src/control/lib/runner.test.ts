@@ -697,7 +697,7 @@ test("every entry point throws the refusal instead of folding it into an ok:fals
     expect(() => runAxWithBoundary({ args: ["guard-probe"], boundary: DEFAULT_AX_RUN_BOUNDARY })).toThrow(
         RealMachineInTestError
     );
-    expect(() => new NativeControlSession({ app: "Fixture" })).toThrow(RealMachineInTestError);
+    await expect(new NativeControlSession({ app: "Fixture" }).start()).rejects.toThrow(RealMachineInTestError);
     // The overlay draws on the real screen; it used to swallow every failure into `false`.
     expect(() => emitClickOverlay({ x: 100, y: 100 })).toThrow(RealMachineInTestError);
 });
