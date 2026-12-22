@@ -576,8 +576,8 @@ The `install` command and the plan copy run from git hooks, not from `init` itse
 
 - The post-checkout hook runs `tools git worktree init --hook` the first time a new linked worktree is checked out,
   whoever created it (`git worktree add`, Claude Code, Codex, a person). With `shareSource` it first swaps each
-  source file for a clone of the main checkout's file, and git then checks every one by content and writes back those
-  that differ. Then it runs `install` inside it. A failure of either leaves the worktree usable and prints a warning.
+  source file for a clone of the main checkout's file. It compares every clone with the file git wrote, and keeps
+  git's file when they differ. Then it runs `install` inside it. A failure of either leaves the worktree usable and prints a warning.
 - The post-commit hook runs `tools git worktree sync-plans --hook` in a linked worktree. It copies only when
   `plansSync` is `true`. A direct `sync-plans` call always copies.
 
