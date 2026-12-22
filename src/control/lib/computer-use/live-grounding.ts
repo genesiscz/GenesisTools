@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { Drive } from "./live-contract";
+import { goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
 import { landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
@@ -13,10 +14,6 @@ type Target =
 export type Grounded = Target & { description: string };
 type Decision = Grounded | { op: "wait" | "done" | "stop" } | { op: "answer"; answer: string };
 
-// A backstop for common high-impact controls. Titles are not a security boundary.
-// Only use autonomous input on windows whose contents and actions you trust.
-const sensitive =
-    /\b(send|submit|publish|post|buy|order|pay|purchase|delete|erase|remove|confirm|authorize|allow|install|quit|close|password|passcode|sign in|log in)\b/i;
 const nameOf = (row: ComputerElement) => (row.label || row.identifier || row.role).slice(0, 120);
 
 function position(x: number, y: number) {
@@ -34,7 +31,7 @@ function center(row: ComputerElement, { window }: ComputerState) {
 }
 
 function guarded(row: ComputerElement) {
-    return !row.enabled || row.truncated?.includes("label") || sensitive.test([row.label, row.identifier].join(" "));
+    return !row.enabled || row.truncated?.includes("label") || riskyText([row.label, row.identifier].join(" "));
 }
 
 function assertPoint(state: ComputerState, x: number, y: number) {
@@ -72,14 +69,7 @@ export function statusText(state: ComputerState) {
 }
 
 export function finishText(plan: Drive) {
-    if (plan.until || !plan.max_actions) {
-        return undefined;
-    }
-    const match =
-        /(?:^|[.!?]\s+)(?:finish|stop) when (?:"([^"\r\n]{1,120})"|([\p{L}\d][\p{L}\d -]{0,79})) (?:appears|is visible)\.?$/iu.exec(
-            plan.goal
-        );
-    return match?.[1] ?? match?.[2];
+    return plan.until || !plan.max_actions ? undefined : goalFinishText(plan.goal);
 }
 
 export async function groundWindow(
@@ -89,11 +79,7 @@ export async function groundWindow(
     history: string[],
     tracker?: Tracking
 ) {
-    if (
-        plan.max_actions === 0 ||
-        /^(what|which|where|why|who|how many|how much|is|are|does)\b/i.test(plan.goal) ||
-        plan.goal.endsWith("?")
-    ) {
+    if (plan.max_actions === 0 || isQuestion(plan.goal)) {
         return {
             prompt: plan.goal,
             codes: ["ANSWER"],
@@ -110,7 +96,7 @@ export async function groundWindow(
         };
     }
     const targets = new Map<string, Grounded>();
-    const literals = Array.from(plan.goal.matchAll(/"([^"\r\n]{1,256})"/g), (match) => match[1]).slice(0, 4);
+    const literals = goalLiterals(plan.goal);
     function add(target: Grounded) {
         if (targets.size < 64) {
             targets.set(`A${targets.size + 1}`, target);
@@ -142,7 +128,7 @@ export async function groundWindow(
 
     if (plan.allow_points && state.screenshot) {
         for (const region of state.visual?.regions ?? []) {
-            if (region.element_ref || sensitive.test(region.text) || region.confidence < 0.7) {
+            if (region.element_ref || riskyText(region.text) || region.confidence < 0.7) {
                 continue;
             }
             const { x, y, width, height } = region.source;
@@ -215,18 +201,11 @@ export async function groundWindow(
     }
     // An explicit first command with a unique, visible button needs no
     // visual interpretation. Later actions still depend on the resulting UI.
-    const literal =
-        !history.length && plan.max_actions > 0
-            ? /^(?:click|press|tap) ([\p{L}\d -]{1,80}?)(?:,? then (?:click|press|tap|keep clicking|keep tapping|repeatedly click) [\p{L}\d -]{1,80})?\.?$/iu.exec(
-                  plan.goal
-              )
-            : null;
+    const literal = history.length || !plan.max_actions ? undefined : goalFirstClick(plan.goal);
     const matches = literal
         ? state.elements.filter(
               (row) =>
-                  row.visible !== false &&
-                  row.role === "AXButton" &&
-                  row.label.toLowerCase() === literal[1].toLowerCase()
+                  row.visible !== false && row.role === "AXButton" && row.label.toLowerCase() === literal.toLowerCase()
           )
         : [];
     const exact =
