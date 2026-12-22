@@ -74,3 +74,29 @@ the Mac. Results 1 and 2 are at `4123f48c6c`; 3 to 5 ran on the code of the comm
 - A guess can replace a question about its line, so another question of the meeting takes that place in the budget.
 - A recording with an unknown channel layout is not checked, and a slide between two offsets is not corrected.
 - The words of the segments are a better judge of the channel than their times. The engine does not read them for that.
+
+## Note, 2026-12-22 17:19: a slide between two offsets is corrected too
+
+This replaces the last two sentences of decision 3 on a slide, and the consequence that a slide is not corrected.
+
+- **Why the clock slides.** The recorder counts the sound that reached its recognizer. When sound gets lost on the way,
+  every later segment is stamped too early by the length of what was lost. Its own running time shows this: it equals the
+  segment clock until the recognizer connects again, and there the clock jumps forward by 111 seconds. In the slide of
+  this recording the recognizer wrote down 81 % of the words, and 89 and 91 % before and after it. So the slide is a run
+  of small gaps and not a faster clock, and the offset only grows until the next connection.
+- **What is done.** Between two certain offsets, where the second is larger, each segment gets the mean of all the ways
+  to grow from the first to the second, weighted by how the segments agree with the sound. The slide needs the same
+  agreement, gain and number of segments as an offset. With shuffled channels 2 of 300 slides reach that agreement.
+  Fewer than 20 segments on the saved clock count as no certain offset. A segment too short to check moves with the ones
+  before it, so the end of the speech is right as well.
+- **Result** (`align2.ts`, on the commit that adds this note, on the Mac): of 1,365 stretches 43 are fixed (41 before),
+  0 are worse, 1 is still off (3 before). The same 69 of 81 recordings keep the same array. In the slide, 25 segments
+  with words to check were off by 36.9 seconds in the median; now by 2.6, at most 6.9. It is one slide in one recording.
+- **The stretch that is left is an error of the judge.** Its line has 39 words and the next line starts 100 seconds later,
+  so the judge spreads the words over the silence. The microphone is loud where the segments are, and silent where the
+  judge wants them. When a line's words may last 1 second each at most, no stretch is off and none is worse.
+- **Rejected: a linear move.** It leaves 8 of the 25 segments more than 8 seconds off, and its agreement is 67 % against
+  92 %.
+- **Not corrected:** sound that is lost just before a new connection. The offset there grows past 60 seconds and then
+  falls back, so only one end is certain. In the same recording that is about one minute, which keeps the offset of the
+  stretch around it.

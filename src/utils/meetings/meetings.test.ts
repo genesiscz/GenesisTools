@@ -1457,6 +1457,49 @@ describe("alignSegments", () => {
         expect(segments.slice(100)).toEqual(turns.slice(100));
     });
 
+    /** Each piece of sound that never reached the recorder's recognizer: 48 s in all, between 996 s and 1400 s. */
+    const lostPieces = [
+        [996, 1000],
+        [1052, 1060],
+        [1096, 1100],
+        [1168, 1180],
+        [1232, 1240],
+        [1292, 1300],
+        [1396, 1400],
+    ] as const;
+    const reached = turns.filter(({ startSec }) => !lostPieces.some(([from, to]) => startSec >= from && startSec < to));
+    /** The recorder counts only the sound that reached the recognizer. */
+    const losing = reached.map((turn) => {
+        const lost = lostPieces.reduce((sum, [from, to]) => (turn.startSec >= to ? sum + to - from : sum), 0);
+        return { ...turn, startSec: turn.startSec - lost, endSec: turn.endSec - lost };
+    });
+
+    test("while the recorder loses sound piece by piece, each segment moves by what was lost until then", () => {
+        const short = { startSec: 2399.5 - 48, endSec: 2399.9 - 48, channel: "mic" };
+        const { segments, shifts } = alignSegments([...losing, short], sound(), "left-mic");
+        expect(shifts).toMatchObject([{ channel: "both", shiftSec: 0 }, { channel: "both" }]);
+        expect(shifts[0]!.toShiftSec).toBe(shifts[1]!.shiftSec);
+        expect(Math.abs(shifts[1]!.shiftSec - 48)).toBeLessThanOrEqual(1);
+        const errors = reached.map((turn, i) => Math.abs(segments[i]!.startSec - turn.startSec));
+        expect(Math.max(...errors)).toBeLessThan(8);
+        const starts = segments.map((turn) => turn.startSec);
+        expect(starts).toEqual(starts.toSorted((a, b) => a - b));
+        // A segment too short to check moves with the ones before it, so the end of the speech is right too.
+        expect(Math.abs(segments.at(-1)!.endSec - 2399.9)).toBeLessThanOrEqual(1);
+    });
+
+    test("between two certain offsets, tags that no growing offset explains stay as saved", () => {
+        const wrong = losing.map((turn, i) =>
+            turn.startSec >= 1000 && turn.startSec < 1350
+                ? { ...turn, channel: (i * 7919) % 13 < 6 ? "mic" : "system" }
+                : turn
+        );
+        const { segments, shifts } = alignSegments(wrong, sound(), "left-mic");
+        expect(shifts).toHaveLength(1);
+        expect(shifts[0]!.toShiftSec).toBeUndefined();
+        expect(segments.slice(260, 330)).toEqual(wrong.slice(260, 330));
+    });
+
     test("without a certain offset the segments stay the same array", () => {
         const right = early(0, () => false);
         expect(alignSegments(right, sound(), "left-mic").segments).toBe(right);

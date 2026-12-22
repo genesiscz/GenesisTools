@@ -18,6 +18,8 @@ export interface SegmentClockShift {
     channel: ShiftedChannel;
     /** Seconds added to the segments: above 0 the recorder ran early. */
     shiftSec: number;
+    /** The recorder lost sound here piece by piece, so the seconds added grew from `shiftSec` to this. */
+    toShiftSec?: number;
     segments: number;
     /** The part of the moved segments whose own channel is the louder one, as saved and after the move. */
     agreementBefore: number;
@@ -54,6 +56,8 @@ const RETURN_COST = 3;
 const MIN_LEAD = 15;
 /** Offsets nearer than this describe the same peak. */
 const PEAK_SEC = 8;
+/** A slide begins before the segments stop to fit the old offset, and ends after they fit the new one. */
+const SLIDE_EDGE = 8;
 /** How a segment on the right clock agrees with the sound (measured 0.85 to 0.95), as log likelihoods. */
 const AGREES = Math.log(0.88);
 const DIFFERS = Math.log(0.12);
@@ -134,40 +138,190 @@ export function alignSegments<T extends ClockedSegment>(
         return saved;
     }
 
-    const path = bestPath(rows, offsets, verdict);
-    const shifts: SegmentClockShift[] = [];
-    for (let at = 0; at < rows.length; ) {
-        const own = path[at];
-        let to = at;
-        while (to < rows.length && sameOffset(own, path[to])) {
-            to++;
+    const stretches = stretchesOf(rows, bestPath(rows, offsets, verdict), verdict);
+    stretches.forEach((gap, i) => {
+        const [before, after] = [stretches[i - 1], stretches[i + 1]];
+        if (gap.offset || !before?.offset || !after?.offset) {
+            return;
         }
 
-        const stretch = rows.slice(at, to);
-        const found = own?.shiftSec ? certainOffset(stretch, verdict, own.channel) : undefined;
-        if (found && standsAlone(stretch, found, verdict)) {
-            shifts.push({ fromSec: stretch[0]!.startSec, toSec: stretch.at(-1)!.startSec, segments: 0, ...found });
+        const from = Math.max(before.from, gap.from - SLIDE_EDGE);
+        const to = Math.min(after.to, gap.to + SLIDE_EDGE);
+        gap.slide = slideBetween(rows.slice(from, to), before.offset, after.offset, verdict);
+        if (gap.slide) {
+            before.to = gap.from = from;
+            after.from = gap.to = to;
         }
+    });
 
-        at = to;
-    }
-
-    if (!shifts.length) {
+    const moves = stretches.map((stretch) => moveOf(rows, stretch, verdict));
+    if (!moves.some(Boolean)) {
         return saved;
     }
 
     const moved = segments.map((row) => {
-        const shift = shifts.find(
-            (one) => row.startSec >= one.fromSec && row.startSec <= one.toSec && onChannel(row, one.channel)
-        );
-        if (!shift) {
+        // A segment too short to check goes with the ones before it.
+        const at = stretches.findLastIndex(({ from }) => rows[from]!.startSec <= row.startSec);
+        const move = moves[Math.max(0, at)];
+        if (!move || !onChannel(row, move.shift.channel)) {
             return row;
         }
 
+        const { shift } = move;
+        const shiftSec = move.at(row.startSec);
         shift.segments++;
-        return { ...row, startSec: row.startSec + shift.shiftSec, endSec: row.endSec + shift.shiftSec };
+        shift.fromSec = Math.min(shift.fromSec, row.startSec);
+        shift.toSec = Math.max(shift.toSec, row.startSec);
+        return { ...row, startSec: row.startSec + shiftSec, endSec: row.endSec + shiftSec };
     });
-    return { segments: moved, shifts };
+    return { segments: moved, shifts: moves.flatMap((move) => (move ? [move.shift] : [])) };
+}
+
+/** Neighbouring segments, `to` excluded, on one certain offset. Without an offset the saved times stay, or slide. */
+interface Stretch {
+    from: number;
+    to: number;
+    offset?: Offset;
+    slide?: Slide;
+}
+
+/** The offset of each segment of a channel while it grows. */
+interface Slide extends Pick<SegmentClockShift, "channel" | "agreementBefore" | "agreementAfter"> {
+    fromShiftSec: number;
+    toShiftSec: number;
+    steps: { startSec: number; shiftSec: number }[];
+}
+
+interface Move {
+    shift: SegmentClockShift;
+    at: (startSec: number) => number;
+}
+
+function stretchesOf(
+    rows: readonly ClockedSegment[],
+    path: readonly (Offset | undefined)[],
+    verdict: VerdictOf
+): Stretch[] {
+    const stretches: Stretch[] = [];
+    for (let from = 0; from < rows.length; ) {
+        const own = path[from];
+        let to = from;
+        while (to < rows.length && sameOffset(own, path[to])) {
+            to++;
+        }
+
+        const stretch = rows.slice(from, to);
+        const found = own?.shiftSec ? certainOffset(stretch, verdict, own.channel) : undefined;
+        const certain = found && standsAlone(stretch, found, verdict) ? found : undefined;
+        // While the clock slides, a few segments also fit the saved times by chance.
+        const offset = own === SAVED && stretch.length >= MIN_MOVED ? SAVED : certain;
+        const last = stretches.at(-1);
+        if (last && !last.offset && !offset) {
+            last.to = to;
+        } else {
+            stretches.push({ from, to, offset });
+        }
+
+        from = to;
+    }
+
+    return stretches;
+}
+
+/**
+ * The offsets between two certain ones. The recorder counts the sound that reached its recognizer, so each piece that
+ * got lost makes it run earlier by the length of the piece, and the offset only grows. Of all the ways to grow from one
+ * end to the other, each weighs as much as its segments agree with the sound, and a segment gets the mean offset.
+ */
+function slideBetween(
+    rows: readonly ClockedSegment[],
+    before: Offset,
+    after: Offset,
+    verdict: VerdictOf
+): Slide | undefined {
+    const { channel } = before === SAVED ? after : before;
+    const grown = after.shiftSec - before.shiftSec;
+    if (grown < MIN_SHIFT_SEC || (after !== SAVED && after.channel !== channel)) {
+        return undefined;
+    }
+
+    const own = rows.filter((row) => onChannel(row, channel));
+    const tried = Array.from({ length: grown / SHIFT_STEP_SEC + 1 }, (_, i) => before.shiftSec + i * SHIFT_STEP_SEC);
+    const fits = own.map((row) => tried.map((shiftSec) => Math.exp(LIKELIHOOD[verdict(row, shiftSec)])));
+    const until = grownWeights(fits);
+    const since = grownWeights(fits.toReversed().map((fit) => fit.toReversed()))
+        .map((weights) => weights.toReversed())
+        .toReversed();
+    const steps = own.map(({ startSec }, i) => {
+        // Both weights hold the segment's own fit once.
+        const weights = tried.map((_, k) => (until[i]![k]! * since[i]![k]!) / fits[i]![k]!);
+        const total = weights.reduce((sum, weight) => sum + weight, 0);
+        return { startSec, shiftSec: tried.reduce((sum, shiftSec, k) => sum + shiftSec * weights[k]!, 0) / total };
+    });
+
+    const saved = fitOf(own, { channel, shiftSec: 0 }, verdict);
+    const heard = own.map((row, i) => verdict(row, steps[i]!.shiftSec)).filter((said) => said !== "quiet");
+    const share = heard.filter((said) => said === "agrees").length / heard.length;
+    return heard.length >= Math.max(MIN_MOVED, MIN_AGREEMENT * saved.heard) &&
+        share >= MIN_AGREEMENT &&
+        share - saved.share >= MIN_GAIN
+        ? {
+              channel,
+              fromShiftSec: before.shiftSec,
+              toShiftSec: after.shiftSec,
+              steps,
+              agreementBefore: saved.share,
+              agreementAfter: share,
+          }
+        : undefined;
+}
+
+/** For each segment and offset, the weight of every way to reach it without a step back, its own fit included. */
+function grownWeights(fits: readonly number[][]): number[][] {
+    let reached: number[] | undefined;
+    return fits.map((fit) => {
+        let sum = 0;
+        const weights = fit.map((own, k) => {
+            sum += reached?.[k] ?? 0;
+            return own * (reached ? sum : 1);
+        });
+        const top = Math.max(...weights);
+        reached = weights.map((weight) => weight / top);
+        return reached;
+    });
+}
+
+/** How a stretch moves its segments; undefined when they stay as saved. The counts are filled in by the move. */
+function moveOf(
+    rows: readonly ClockedSegment[],
+    { from, to, offset, slide }: Stretch,
+    verdict: VerdictOf
+): Move | undefined {
+    const none = { fromSec: Infinity, toSec: -Infinity, segments: 0 };
+    if (slide) {
+        const { steps, fromShiftSec, ...shift } = slide;
+        return {
+            shift: { ...none, ...shift, shiftSec: fromShiftSec },
+            at: (startSec) => (steps.findLast((step) => step.startSec <= startSec) ?? steps[0]!).shiftSec,
+        };
+    }
+
+    if (!offset?.shiftSec) {
+        return undefined;
+    }
+
+    const { channel, shiftSec } = offset;
+    const own = rows.slice(from, to);
+    return {
+        shift: {
+            ...none,
+            channel,
+            shiftSec,
+            agreementBefore: fitOf(own, { channel, shiftSec: 0 }, verdict).share,
+            agreementAfter: fitOf(own, offset, verdict).share,
+        },
+        at: () => shiftSec,
+    };
 }
 
 type CertainOffset = Omit<SegmentClockShift, "fromSec" | "toSec" | "segments">;
