@@ -310,7 +310,6 @@
     flex-direction: column;
     width: min(400px, calc(100vw - 56px));
     max-height: calc(100vh - 160px);
-    /* One surface, so the close button reads as the drawer's and not as part of the page under it. */
     padding: 6px;
     border: 1px solid hsl(var(--border));
     border-radius: 16px;
@@ -322,18 +321,10 @@
     display: none;
 }
 
-.yt-dock-close {
-    display: grid;
-    place-items: center;
-    align-self: flex-end;
-    min-width: 28px;
-    min-height: 28px;
-    margin-bottom: 4px;
-    border: 1px solid hsl(var(--border));
-    border-radius: 8px;
-    background: hsl(var(--card));
-    color: hsl(var(--foreground));
-    cursor: pointer;
+/* The drawer is the surface; the panel's card inside it draws no second frame. */
+.yt-dock-drawer > .bg-card {
+    border: 0;
+    box-shadow: none;
 }
 
 :host([data-placement="docked"]) {

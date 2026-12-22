@@ -4,10 +4,13 @@ import type { PlacementKind } from "@ext/placement";
 import { usePageNotice } from "@ext/placement-store";
 import { DEFAULT_API_BASE_URL } from "@ext/shared/storage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, X } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { Sparkles } from "lucide-react";
+import { createContext, type ReactNode, useCallback, useEffect } from "react";
 
 const START_COMMAND = "tools youtube server";
+
+/** Closes the docked drawer; null while the panel sits in the page. Each panel's header draws the button. */
+export const DrawerCloseContext = createContext<(() => void) | null>(null);
 
 export function useServerHealth() {
     return useQuery({ queryKey: ["health"], queryFn: () => send<unknown>({ type: "api:health" }), retry: false });
@@ -64,6 +67,7 @@ export function PanelShell({
     children: ReactNode;
 }) {
     const docked = placement === "docked";
+    const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
     useEffect(() => {
         if (!docked || !open) {
@@ -97,18 +101,7 @@ export function PanelShell({
                 </button>
             ) : null}
             <div className={docked ? "yt-dock-drawer" : "contents"} hidden={docked && !open}>
-                {docked ? (
-                    <button
-                        type="button"
-                        className="yt-dock-close"
-                        aria-label="Close the panel"
-                        title="Close"
-                        onClick={() => onOpenChange(false)}
-                    >
-                        <X className="size-4" aria-hidden />
-                    </button>
-                ) : null}
-                {children}
+                <DrawerCloseContext.Provider value={docked ? close : null}>{children}</DrawerCloseContext.Provider>
             </div>
         </>
     );
