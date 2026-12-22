@@ -193,6 +193,8 @@ describe("Swift candidates for answers and cut words", () => {
                 "    guard mine == generation else { return }",
                 "}",
             ].join("\n"),
+            "Named.swift":
+                "func load() async {\n    let answer = await client.fetch(query)\n    tokenCount = answer.tokenCount\n}\n",
             "Ignored.swift": "func send() async {\n    _ = try? await client.post(text)\n}\n",
         });
         const found = blockOf(output, "late-answer");
@@ -201,6 +203,7 @@ describe("Swift candidates for answers and cut words", () => {
         expect(found).not.toContain("Local.swift");
         expect(found).toContain("Guarded.swift:3");
         expect(found).toContain("Early.swift:2");
+        expect(found).toContain("Named.swift:2");
         expect(found).not.toContain("Held.swift");
         expect(found).not.toContain("Ignored.swift");
     });
