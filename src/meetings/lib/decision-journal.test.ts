@@ -1885,6 +1885,36 @@ describe("speaker answers and their project voice prints", () => {
             fx.restore();
         }
     });
+    test("a comment alone leaves the clip of an open question clean", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            speakerRange("i6", 10),
+            question("i7", {
+                about: "speaker",
+                heard: undefined,
+                fromSec: 10,
+                toSec: 10,
+                choices: ["Alice Example", "Bob Example"],
+                decides: ["i6"],
+                evidence: {
+                    labels: ["Voice"],
+                    cleanWindow: true,
+                    review: { rank: 1, consequential: true, inputChoices: ["Alice Example"] },
+                },
+            }),
+        ]);
+        try {
+            const { entry } = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                actor: person,
+                action: { kind: "answer", question: "i7", answer: "", comment: "Not sure." },
+            });
+            const saved = entry!.changes.find((row) => row.id === "i7")!.after;
+            expect(saved).toMatchObject({ status: "suggested", evidence: { cleanWindow: true } });
+        } finally {
+            fx.restore();
+        }
+    });
+
     test("a Listen replay of a known answer is not a second voice confirmation", async () => {
         const fx = await voiceAnswerFixture();
         try {

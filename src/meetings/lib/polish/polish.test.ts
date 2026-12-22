@@ -1155,6 +1155,16 @@ describe("authorless document", () => {
         expect(buildAutomaticPolished({ ...source, screenSpellingLines: [1] }).markdown).toBe(clean.markdown);
     });
 
+    test("a later refusal of something else keeps the promise", () => {
+        const text = "I will send the draft. I won't attend the call.";
+        const source = {
+            ...input,
+            transcript: { ...input.transcript, entries: [{ speaker: "Speaker 1", startSec: 8, text }] },
+        };
+        const claims = buildAutomaticPolished(source).claims;
+        expect(claims.map((c) => c.kind)).toContain("action");
+    });
+
     test("a retraction in the same source turn blocks the positive claim, even with no owner", () => {
         for (const text of [
             "I will send the draft. I changed my mind and will not send it.",

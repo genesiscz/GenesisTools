@@ -1273,6 +1273,12 @@ test("a listening reference is local to one addressed line and a grouped answer 
     });
     expect(read([excerpt(1), target]).listen).toHaveLength(1);
     expect(read([excerpt(0.25), target])).toMatchObject({ listen: [], grouped: [{ index: 0, answer: 0 }] });
+
+    // A played clip that also holds another line cannot show which voice the listener named.
+    const heard = (toSec: number) =>
+        read([{ ...answered, target: meetingItemSchema.parse({ ...question, clip: { fromSec: 0, toSec } }) }, target]);
+    expect(heard(1).listen).toHaveLength(1);
+    expect(heard(3).listen).toEqual([]);
     const several = meetingItemSchema.parse({ ...range, toSec: 2 });
     const grouped = read([answered, { ...target, target: several }]);
     expect(grouped.listen).toEqual([]);

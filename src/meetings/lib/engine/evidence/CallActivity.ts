@@ -13,13 +13,25 @@ export class CallActivity {
     protected readonly heard;
     protected readonly people;
     protected readonly cues;
-    constructor(
-        protected readonly record: MeetingRecord,
-        protected readonly speakers: LineSpeakers,
-        hearings: readonly Hearing[],
-        captions: readonly import("../context/ScreenActivity").ScreenSpeakerCue[] = [],
-        protected readonly alternatives: ReadonlyMap<number, Hearing> = new Map()
-    ) {
+    protected readonly record: MeetingRecord;
+    protected readonly speakers: LineSpeakers;
+    protected readonly alternatives: ReadonlyMap<number, Hearing>;
+    constructor({
+        record,
+        speakers,
+        hearings,
+        captions = [],
+        alternatives = new Map(),
+    }: {
+        record: MeetingRecord;
+        speakers: LineSpeakers;
+        hearings: readonly Hearing[];
+        captions?: readonly import("../context/ScreenActivity").ScreenSpeakerCue[];
+        alternatives?: ReadonlyMap<number, Hearing>;
+    }) {
+        this.record = record;
+        this.speakers = speakers;
+        this.alternatives = alternatives;
         this.cues = new Map(captions.map((cue) => [cue.index, cue]));
         this.heard = new Map(hearings.map((row) => [row.index, row]));
         this.people = record.participants.filter((p) => !p.self).map((p) => p.name);

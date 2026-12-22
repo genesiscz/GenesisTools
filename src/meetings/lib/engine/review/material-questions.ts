@@ -71,7 +71,12 @@ export function previouslyAskedReviewTargets(items: readonly MeetingItem[], reco
         if (record && review?.voice) {
             scope ??= voiceReviewScope(record);
         }
-        if (review?.voice && review.voice.scope === scope) {
+        // An answer from the other channel suggests no name to the peers, so they stay open to ask.
+        const correctedInput =
+            question.status === "confirmed" &&
+            review?.inputChoices !== undefined &&
+            !review.inputChoices.includes(question.answer ?? "");
+        if (review?.voice && review.voice.scope === scope && !correctedInput) {
             for (const peer of review.voice.related) {
                 const target = targets.get(peer.targetId);
                 if (
@@ -279,19 +284,9 @@ export function selectReviewQuestions(
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
     const selected = new Map<ReviewQueueEntry, number>();
-    for (const row of queue) {
-        const { question, evidence } = row;
-        if (represented?.has(row)) {
-            deferred.push({ reason: "priority", targetIds: question.decides });
-            continue;
-        }
-        if (
-            optionalPoint(row, byId.get(question.decides[0]!), options.context) &&
-            (!row.cluster || (byCluster.get(row.cluster)?.length ?? 0) <= 1)
-        ) {
-            deferred.push({ reason: "low-consequence", targetIds: question.decides });
-            continue;
-        }
+    const pendingRows = [...queue].sort(byRank);
+    /** Drops covered targets, moves the address to the remaining ones and judges and ranks on what is left. */
+    function narrow({ question, evidence }: ReviewQueueEntry) {
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === question.decides.length) {
             return false;
@@ -375,6 +370,14 @@ export function selectReviewQuestions(
             continue;
         }
         if (targetIds.length === 0) {
+            continue;
+        }
+
+        if (
+            optionalPoint(row, byId.get(targetIds[0]!), options.context) &&
+            (!row.cluster || (byCluster.get(row.cluster)?.length ?? 0) <= 1)
+        ) {
+            deferred.push({ reason: "low-consequence", targetIds });
             continue;
         }
 

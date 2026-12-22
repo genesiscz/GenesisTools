@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { untilAborted, withTimeout } from "@genesiscz/utils/async";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import type { compareExcerptSelection } from "../polish/excerpt-selector";
 import {
@@ -14,6 +15,8 @@ import {
     validateResult,
 } from "./contract";
 import type { WorkerBinding } from "./local";
+
+const { log } = logger.scoped("meetings-selection");
 
 export interface Selector {
     id: string;
@@ -54,14 +57,17 @@ async function release(selector: Selector, { deadlineMs, disposeMs }: { deadline
 
 // A provider can ignore cancellation while it is still opening. Detach only that
 // wait, before passing it any candidates. Dispose a late handle exactly once.
-async function openSelector(open: SelectionOptions["open"], signal: AbortSignal, deadlineMs: number) {
+async function openSelector(open: SelectionOptions["open"], signal: AbortSignal, disposeMs: number) {
     const pending = open(signal);
     try {
         return await untilAborted(pending, signal);
     } catch (error) {
         if (signal.aborted) {
             // The caller has already cancelled. Observe late open and disposal failures too.
-            void pending.then((late) => release(late, deadlineMs)).catch(() => undefined);
+            void pending
+                // The detached handle has no job left to wait for, so only the teardown bound applies.
+                .then((late) => release(late, { deadlineMs: Number.POSITIVE_INFINITY, disposeMs }))
+                .catch((late) => log.warn({ error: late }, "late selector open or disposal failed after cancellation"));
         }
         throw error;
     }
@@ -77,7 +83,7 @@ export function selectionWorker({ profile, approved, open, disposeMs = 5000 }: S
             }
             const { candidates } = choices.parse(parse(body));
             signal.throwIfAborted();
-            const selector = await openSelector(open, signal, deadlineMs);
+            const selector = await openSelector(open, signal, disposeMs);
             let selected: number[];
             let released = false;
             try {

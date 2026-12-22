@@ -959,6 +959,18 @@ test("a recurring call voice needs independent current anchors and a fresh compa
         const hearings = inputs.hearings!.map((h) => (h.index === 8 ? { ...h, ...patch } : h));
         expect(plan({ ...inputs, hearings }).rows[8]?.band).not.toBe("applied");
     }
+    // Rows the judge holds for a channel conflict anchor no recurring voice.
+    const heldLines = measuredLines.map((l) => (l.index < 8 ? { ...l, energyMicRaw: 0.9 } : l));
+    const heldHearings = inputs.hearings!.map((h) => (h.index < 8 ? { ...h, opposite: "speech" as const } : h));
+    expect(plan({ ...inputs, measuredLines: heldLines, hearings: heldHearings }).rows[8]?.band).not.toBe("applied");
+    const hinted = structuredClone(saved.proposed);
+    for (const item of hinted.items) {
+        if (item.kind === "speaker-range" && item.status === "suggested") {
+            item.evidence = { ...item.evidence, repeatedLabel: { rows: [] } };
+        }
+    }
+    const replanned = plan({ ...inputs, record: hinted, rules: ["speakers"] }).proposed.items;
+    expect(replanned.some((item) => item.kind === "speaker-range" && item.evidence?.repeatedLabel)).toBe(false);
 });
 
 test("contrasting room voices can restore an optional source guess, never a speaker decision", async () => {
@@ -1036,7 +1048,10 @@ test("contrasting room voices can restore an optional source guess, never a spea
         applySuggestionChanges(proposed, new MeetingEngine(mode).plan(input));
         return meetingRecordSchema.parse(SafeJSON.parse(SafeJSON.stringify(proposed)));
     };
-    const read = (saved: MeetingRecord, withSuggested = true, source = transcript) =>
+    const read = (
+        saved: MeetingRecord,
+        { withSuggested = true, source = transcript }: { withSuggested?: boolean; source?: typeof transcript } = {}
+    ) =>
         correctTranscript({
             transcript: source,
             record: saved,
@@ -1061,7 +1076,7 @@ test("contrasting room voices can restore an optional source guess, never a spea
         confidence: 0.65,
     });
     expect(out.speakers).toEqual(read(baseline).speakers);
-    expect(read(after, false)).toEqual(read(baseline, false));
+    expect(read(after, { withSuggested: false })).toEqual(read(baseline, { withSuggested: false }));
     expect(read(plan(data, modes["three-pass"]))).toEqual(out);
     expect(read(plan({ ...data, record: after }))).toEqual(out);
     const noGuess = (r: MeetingRecord) => expect(read(r).entries[changed]?.suggestedSpeaker).toBeUndefined();
@@ -1083,15 +1098,13 @@ test("contrasting room voices can restore an optional source guess, never a spea
         meeting: { ...data.meeting, transcript: revised },
         measuredLines: measuredLines.map((l, i) => (i === changed ? { ...l, text: promise } : l)),
     });
-    expect(read(consequential, true, revised).entries[changed]?.guess).not.toBe(true);
+    expect(read(consequential, { source: revised }).entries[changed]?.guess).not.toBe(true);
     noGuess(plan({ ...data, record: after, hearings: [] }));
     noGuess(plan({ ...data, record: after }, substitute(modes.automatic, { operation: "review", adapter: "focused" })));
     expect(
-        read(
-            after,
-            true,
-            transcript.map((r, i) => (i === changed ? { ...r, text: "Edited." } : r))
-        ).entries[changed]?.guess
+        read(after, {
+            source: transcript.map((r, i) => (i === changed ? { ...r, text: "Edited." } : r)),
+        }).entries[changed]?.guess
     ).not.toBe(true);
     for (const patch of [
         { verified: false },

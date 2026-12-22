@@ -19,13 +19,13 @@ program
 // Commander handles root help before reporting an unknown operand. A caller probing
 // a missing command must be able to distinguish that from successful command help.
 const requested = requestedCommandFromArgv(process.argv);
-if (
-    requested &&
-    requested !== "help" &&
-    process.argv.slice(2).some((arg) => arg === "--help" || arg === "-h") &&
-    !MEETINGS_REGISTRARS.some((entry) => entry.names.includes(requested))
-) {
-    program.error(`error: unknown command '${requested}'`, { code: "commander.unknownCommand" });
+const args = process.argv.slice(2);
+const helpAt = args.findIndex((arg) => arg === "--help" || arg === "-h");
+// The scan for a command stops at a help flag, so a name written after it is read here.
+const named = requested ?? args.slice(helpAt + 1).find((arg) => !arg.startsWith("-"));
+
+if (helpAt >= 0 && named && named !== "help" && !MEETINGS_REGISTRARS.some((entry) => entry.names.includes(named))) {
+    program.error(`error: unknown command '${named}'`, { code: "commander.unknownCommand" });
 }
 
 await runTool(program, {

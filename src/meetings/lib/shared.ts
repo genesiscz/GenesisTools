@@ -37,6 +37,7 @@ export function warnOriginal(
     ) {
         return;
     }
+
     ui.warn(
         `This writes to the original meeting. For an independent pass, use ${toolCommand("meetings duplicate", record.id, "--without-items")}.`
     );

@@ -19,6 +19,8 @@ export interface AttributionContext {
     heard?: ReadonlyMap<number, Hearing>;
     support?: ReadonlyMap<number, RecordingSupport>;
     labels?: ReadonlyMap<number, LineLabel>;
+    /** What the current pass measured on each line. A saved proposal is never trusted over it. */
+    findings?: ReadonlyMap<number, { confidence: number; echo?: boolean }>;
 }
 
 /** Whether `current` can stay in the range that ends with `previous`. */

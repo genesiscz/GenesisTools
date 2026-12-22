@@ -616,6 +616,8 @@ describe("toolset method names", () => {
     test("meetings.play plans a play from a time through the CLI's own core, names its CLI twin and starts no player", async () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.play")).toContain("meetings play");
+        expect(describeMethod([api], "meetings.play")).toContain("--save");
+        expect(describeMethod([api], "meetings.diff")).toContain("meetings diff");
         const { id } = await new MeetingStore().create(
             { title: "Play door", start: "2026-11-01T10:00:00Z", createdBy: "new" },
             { command: "test", change: "fixture" }

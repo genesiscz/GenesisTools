@@ -170,7 +170,12 @@ export async function localCompletionSource(
     const saved = savedMeetingSource(record, store);
     if (saved) {
         // The provider declares the physical layout. Reading the declaration opens no provider data.
-        const sourceLayout = (await meetingSource(saved.source.id).catch(() => undefined))?.sourceLayout;
+        const sourceLayout = (
+            await meetingSource(saved.source.id).catch((error) => {
+                log.debug({ error, sourceId: saved.source.id }, "source layout unavailable");
+                return undefined;
+            })
+        )?.sourceLayout;
         return { ...saved, source: { ...saved.source, sourceLayout } };
     }
     if (options.requireCopy) {

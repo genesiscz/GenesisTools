@@ -1031,8 +1031,11 @@ async function listen(ref: string, opts: ListenOptions): Promise<void> {
             return;
         }
         const note = [typed.comment, opts.comment].filter(Boolean).join("\n");
+
         if (typed.candidates?.length && !opts.json) {
             ui.info(`Several choices match. Give one in full: ${typed.candidates.join(", ")}`);
+        } else if (typed.comment && !opts.json) {
+            ui.info("No choice matches. The text is kept as a comment. Give new wording with --spelling <text>.");
         }
 
         // "--split-at-word 6": the sixth word starts the next voice, which is word index 5.

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
-import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { guardedSpeakerReview, guardSpeakerAttribution } from "./engine/evidence/attribution";
 import type { SpeakerFacts } from "./speaker-eligibility";
-import { LineSpeakers } from "./speaker-evidence";
+import { type EvidenceFinding, LineSpeakers } from "./speaker-evidence";
 
 // Load inside each case so that the orchestrator's base replay reports each missing eligibility check separately.
 const eligibility = () => import("./speaker-eligibility");
@@ -374,6 +374,8 @@ test("a recurring personal input needs corroboration and loses it on a shared mi
         )
     ).toBeUndefined();
     expect(supportForRecord(input).get(0)?.person).toBe(room);
+    const overSpeech = heard.map((h) => ({ ...h, opposite: "speech" as const }));
+    expect(supportForRecord({ ...input, heard: overSpeech }).size).toBe(0);
     const minor = {
         record,
         lines: rows.map((row) => (row.index === 0 ? { ...row, micShare: 0.84, energyMic: 0.96 } : row)),
@@ -440,4 +442,77 @@ test("a control captured as the recorder is never offered as a person on an old 
     });
     expect(result.choices).toEqual([room]);
     expect(result.excluded).toContainEqual({ person: status, reason: "The platform reported a call control." });
+});
+
+test("the current pass's echo and each line's own confidence hold a saved name a range mean would release", async () => {
+    const { CorroboratedAttribution } = await import("./engine/evidence/CorroboratedAttribution");
+    const now = "2026-03-01T10:00:00Z";
+    const record = meetingRecordSchema.parse({
+        id: "case",
+        title: "Example",
+        start: now,
+        createdAt: now,
+        createdBy: "new",
+        participants: [{ name: room, self: true, from: ["platform-roster"] }],
+    });
+    const line = {
+        index: 0,
+        startSec: 0,
+        endSec: 5,
+        label: "Voice",
+        text: "A full sentence.",
+        speaking: {},
+        micShare: 1,
+        energyMic: 0.98,
+        energyMicRaw: 0.99,
+    };
+    const speakers = new LineSpeakers({
+        record,
+        lines: [line],
+        selfName: room,
+        meeting: {
+            title: "Example",
+            start: now,
+            sourceMeetingId: "test",
+            speakers: [],
+            folders: [],
+            participants: record.participants,
+            transcript: [{ speaker: "Voice", startSec: 0, endSec: 5, text: line.text }],
+        },
+    });
+    class Recurring extends (await import("./engine/evidence/CallActivity")).CallActivity {
+        override evaluate(_line: LineEvidence, earlier?: EvidenceFinding): EvidenceFinding | undefined {
+            return earlier?.echo
+                ? undefined
+                : { speaker: room, activity: "recurring", confidence: 0.75, rules: [MeetingRule.Channel] };
+        }
+    }
+    const policy = new CorroboratedAttribution();
+    const context = {
+        speakers,
+        activity: new Recurring({ record, speakers, hearings: [] }),
+        support: new Map([
+            [0, { person: room, basis: "personal-input" as const, observation: { group: "g" } as never }],
+        ]),
+    };
+    const item = (evidence: Record<string, unknown>) => ({
+        kind: "speaker-range" as const,
+        status: "suggested" as const,
+        label: "Voice",
+        fromSec: 0,
+        toSec: 0,
+        speaker: room,
+        confidence: 0.95,
+        rules: [MeetingRule.Channel, MeetingRule.Energy],
+        evidence: { transcriptLine: 0, ...evidence },
+    });
+    const recurring = item({ callActivity: "recurring", reviewOnly: true });
+    expect(policy.judge(recurring, context).evidence?.reviewOnly).toBe(false);
+    const echoed = new Map([[0, { confidence: 0.75, echo: true }]]);
+    expect(policy.judge(recurring, { ...context, findings: echoed }).evidence?.reviewOnly).toBe(true);
+
+    const supported = item({ recordingSupport: "g" });
+    expect(policy.judge(supported, context).evidence?.reviewOnly).toBe(false);
+    const weak = new Map([[0, { confidence: 0.7 }]]);
+    expect(policy.judge(supported, { ...context, findings: weak }).evidence?.reviewOnly).toBe(true);
 });

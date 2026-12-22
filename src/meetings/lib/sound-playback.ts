@@ -432,7 +432,12 @@ export async function playbackRange(options: {
 
     const [first, ...next] = at ? soundRunOf(sound, at.track, { fromSec: options.fromSec, toSec: options.toSec }) : [];
 
-    if (!first || next.length === 0) {
+    // A run over several pieces must also reach the end: a track that stops inside the range would cut it short.
+    const reaches = sound.tracks
+        .filter((one) => one.kind === at?.track)
+        .some((one) => one.pieces.some((piece) => piece.zeroSec + piece.durationSec >= options.toSec - 0.001));
+
+    if (!first || next.length === 0 || !reaches) {
         throw new Error("No audible track covers this interval; choose a shorter interval or another --track.");
     }
 

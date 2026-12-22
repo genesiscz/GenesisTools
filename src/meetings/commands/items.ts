@@ -730,6 +730,7 @@ async function decide(
     if (status === "rejected" && !filteredNothing(filter, ids)) {
         warnOriginal(record, callerActor());
     }
+
     const flagOf = {
         speaker: " Confirm it with --speaker <name>.",
         proposed: " Confirm it with --proposed <text>.",
@@ -870,10 +871,12 @@ async function reopen(
         }
         return;
     }
+
     if (!opts.token && ids.length === 0) {
         fail(new Error("Name the items to reopen, or pass --token to undo a whole decision."));
         return;
     }
+
     const store = new MeetingStore();
     const record = requireMeeting(store, ref);
 

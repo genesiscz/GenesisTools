@@ -201,7 +201,7 @@ export class LineSpeakers {
      * attendance, mute, endpoint and seat boundaries on each hypothetical input. */
     correctionChoices(index: number, eligible: string[]): string[] {
         const line = this.rows.get(index);
-        if (!line || eligible.length > 1) {
+        if (!line) {
             return eligible;
         }
         const names = [...eligible];
@@ -1068,6 +1068,8 @@ export interface EvidenceInput {
     items?: readonly MeetingItem[];
     samePerson?: SamePerson;
     record: MeetingRecord;
+    /** Lines that share their label and second with another line, as `tiedSpeakerRows` finds them. */
+    ties?: ReadonlySet<number>;
 }
 
 /** One outcome per measured line, in the order used to build ranges for its label. */
@@ -1392,7 +1394,7 @@ export function independentIndicatorLines(evidence: SpeakerEvidence, applyAbove:
 }
 
 /** Group consecutive findings, preserving swap items first and the first-seen label order. */
-function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapStretch[] } {
+function rangesOf(evidence: EvaluatedEvidence, ties?: ReadonlySet<number>): { items: NewItem[]; swaps: SwapStretch[] } {
     const { swaps, rangeContext } = evidence;
     const items = [...evidence.swapItems];
     if (!rangeContext) {
@@ -1493,7 +1495,15 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
             // A voice finding and a channel finding stay apart, so a range's rules and voice evidence fit every line.
             const key = `${speakers.key(line.index)}|${finding.activity ?? ""}|${finding.screen ?? ""}|${finding.elimination ?? false}|${finding.speaker ?? ""}|${(finding.candidates ?? []).join(",")}|${finding.listen ? "listen" : ""}|${finding.rules.includes(MeetingRule.Voice) ? "voice" : ""}|${finding.conflict ? "conflict" : ""}`;
 
-            if (open && open.key === key && line.startSec - open.item.toSec < EVIDENCE_GAP_SEC) {
+            // Two rows of one label in one second have one address: each keeps its own range and judgment.
+            const tied = ties?.has(line.index) === true;
+            if (
+                open &&
+                open.key === key &&
+                !tied &&
+                !ties?.has(open.lines.at(-1)!.index) &&
+                line.startSec - open.item.toSec < EVIDENCE_GAP_SEC
+            ) {
                 open.item.toSec = line.startSec;
                 open.endSec = Math.max(open.endSec, line.endSec);
                 open.shares.push(finding.confidence);
@@ -1531,6 +1541,7 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                         channel: micFinding ? "mic" : "system",
                         ...(finding.screen ? { screenActivity: finding.screen } : {}),
                         ...(finding.screenConflict ? { labelConflict: true } : {}),
+                        ...(tied ? { transcriptLine: line.index } : {}),
                         ...(finding.activity
                             ? {
                                   callActivity: finding.activity,
@@ -1567,7 +1578,11 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
 }
 
 /** The channel and energy items, and the swapped stretches (R20) that the arrival rule must leave alone too. */
-export function evidenceItems(input: EvidenceInput): { items: NewItem[]; swaps: SwapStretch[] } {
+export function evidenceItems(input: EvidenceInput): {
+    items: NewItem[];
+    swaps: SwapStretch[];
+    findings: Map<number, { confidence: number; echo?: boolean }>;
+} {
     const evaluated = speakerEvidence(input);
     const { activity, speakers } = input;
     if (activity && speakers) {
@@ -1592,5 +1607,16 @@ export function evidenceItems(input: EvidenceInput): { items: NewItem[]; swaps: 
             });
         }
     }
-    return rangesOf(evaluated);
+    const findings = new Map<number, { confidence: number; echo?: boolean }>();
+    for (const { outcomes } of evaluated.labels) {
+        for (const outcome of outcomes) {
+            if (outcome.kind === "finding") {
+                findings.set(outcome.line.index, {
+                    confidence: outcome.finding.confidence,
+                    echo: outcome.finding.echo,
+                });
+            }
+        }
+    }
+    return { ...rangesOf(evaluated, input.ties), findings };
 }

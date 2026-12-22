@@ -21,7 +21,7 @@ import { lineTableTsv, readLineTable } from "../lib/line-table";
 import { OpenedMeeting } from "../lib/opened-meeting";
 import type { EvidenceOutput } from "../lib/output-types";
 import { compactEvidence } from "../lib/raw";
-import { rawEvidence, withDeviceFacts } from "../lib/raw-evidence";
+import { deviceShare, rawEvidence, withDeviceFacts } from "../lib/raw-evidence";
 import {
     DEFAULT_SCREEN_LINES,
     openScreenRecord,
@@ -273,7 +273,7 @@ async function evidence(
                                 device: {
                                     record,
                                     atSec: line.startSec,
-                                    micShare: Math.max(line.energyMic ?? 0, line.micShare ?? 0),
+                                    micShare: deviceShare(line.energyMic, line.energyMicRaw),
                                     liveName: line.liveName,
                                 },
                                 voice,

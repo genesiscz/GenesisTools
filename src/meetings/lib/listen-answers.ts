@@ -215,11 +215,13 @@ export function typedChoice(
     if (!value || question.choices.includes(value)) {
         return { answer: value };
     }
+
     const comment = (candidates: string[]): TypedChoice => ({
         answer: "",
         comment: value,
         ...(candidates.length ? { candidates } : {}),
     });
+
     if (question.about === "term") {
         const key = (word: string) =>
             foldText(word)
@@ -229,13 +231,16 @@ export function typedChoice(
         const choices = normalized ? [...new Set(question.choices.filter((word) => key(word) === normalized))] : [];
         return choices.length === 1 ? { answer: choices[0]! } : comment(choices);
     }
+
     if (question.about !== "speaker" || !/^[\p{L}\p{M}][\p{L}\p{M}'’-]+[.!?]?$/u.test(value)) {
         return { answer: value };
     }
+
     const wanted = personKey(value);
     if (!wanted || SELF_WORDS.has(wanted) || ANSWER_GLUE.has(wanted)) {
         return { answer: value };
     }
+
     const people = new Map<string, string>();
     for (const name of [
         ...question.choices,
@@ -249,6 +254,7 @@ export function typedChoice(
             }
         }
     }
+
     const matches = [...people.values()];
     return matches.length > 1 ? comment(matches) : { answer: matches[0] ?? value };
 }

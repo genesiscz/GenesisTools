@@ -19,7 +19,7 @@ export class FocusedReview extends ConsequentialReview {
         const report = super.schedule({
             ...request,
             ask(question, point) {
-                if (incidental(question, items, recording.heard)) {
+                if (incidental({ question, items, heard: recording.heard })) {
                     for (const id of question.decides) {
                         optional.add(id);
                     }
@@ -40,11 +40,15 @@ export class FocusedReview extends ConsequentialReview {
     }
 }
 
-function incidental(
-    question: NewQuestion,
-    items: ReadonlyMap<string, MeetingItem>,
-    heard: NonNullable<ReviewRequest["context"]["recording"]>["heard"]
-) {
+function incidental({
+    question,
+    items,
+    heard,
+}: {
+    question: NewQuestion;
+    items: ReadonlyMap<string, MeetingItem>;
+    heard: NonNullable<ReviewRequest["context"]["recording"]>["heard"];
+}) {
     const review = reviewEvidenceOf(question);
     const address = question.evidence?.transcriptLine;
     if (

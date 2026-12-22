@@ -637,7 +637,7 @@ export function correctTranscript(options: {
             // A linked reading can show a different name from the undecided range.
             // Never give it that range's confidence or promote it through a display threshold.
             const guess = guessed.get(rawEntry)?.normalize("NFC");
-            const suggested = proposal?.speaker && nameOf(proposal.speaker);
+            const suggested = proposal?.speaker && nameOf(proposal.speaker).normalize("NFC");
             const linkedGuess = guess !== undefined && guess !== suggested;
             const line: TranscriptEntry = {
                 ...entry,

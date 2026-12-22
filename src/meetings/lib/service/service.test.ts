@@ -5504,6 +5504,54 @@ describe("recoverable meeting finish", () => {
         expect(read()[0]?.band).toBe("confirmed");
     });
 
+    test("a valid blind reply is refused once the copied transcript changed under it", async () => {
+        using _guard = isolatedRoutes();
+        const { store, params, reopen, saved, transcript, editTranscript } = await fixture();
+        await store.update(params.ref, { command: "add", change: "material dispute" }, (record) => {
+            record.items.push({
+                id: "i2",
+                kind: "term",
+                atSec: 0,
+                heard: "notes",
+                proposed: "votes",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+            });
+            record.items.push({
+                id: "i1",
+                kind: "question",
+                status: "suggested",
+                rules: [],
+                suggestedAt: record.start,
+                question: "Which term?",
+                about: "term",
+                fromSec: 0,
+                toSec: 10,
+                heard: "notes",
+                choices: ["notes", "votes"],
+                decides: ["i2"],
+            });
+        });
+        const offered = await finishMeeting({ ...params, mode: "three-pass" }, { store });
+        const { packetId, sourceRevision, targets } = offered.packet!;
+        const before = saved();
+        // The record and the packet are unchanged; only the copied transcript moved.
+        const [first, ...rest] = transcript;
+        editTranscript([{ ...first!, text: `${first!.text} and more` }, ...rest]);
+        const review = {
+            packetId,
+            sourceRevision,
+            observations: targets.map(({ targetId }) => ({ targetId, answer: { kind: "unclear" as const } })),
+        };
+        const reply = { ref: params.ref, intent: crypto.randomUUID(), mode: "three-pass" as const, review };
+        expect(await finishMeeting(reply, { store: reopen() })).toMatchObject({
+            status: "conflict",
+            committed: false,
+        });
+        expect(saved()).toEqual(before);
+    });
+
     test("a blind reply cannot apply to edited input, and expert observations never teach a voice", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();
@@ -5711,7 +5759,7 @@ test("an aborted selector open releases the owner slot and disposes a late resul
             sha256: digest(body),
             spec: { kind: "select", format: "json", choices: 1 },
         });
-        expect(host.submit(owner, submission)).toMatchObject({ seq: 0 });
+        expect(host.submit({ owner, submission })).toMatchObject({ seq: 0 });
         expect(host.accept(owner, { submission, body })).toMatchObject({ seq: 1 });
         return submission.intent;
     }

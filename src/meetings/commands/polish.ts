@@ -3,16 +3,28 @@ import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { colorizeUnifiedDiff } from "@genesiscz/utils/diff";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { callerActor } from "../lib/decision-journal";
-import { finishParamsSchema } from "../lib/finish";
+import { FINISH_MODES, finishParamsSchema } from "../lib/finish";
 import { initPolished } from "../lib/polish/adopt";
 import { buildPolished, type PolishBuildResult, PolishedModuleUnlinkedError } from "../lib/polish/build";
 import { MEETINGS_FINISH_TIMEOUT_MS } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
-import { fail, warnOriginal } from "../lib/shared";
+import { fail, TOOL, warnOriginal } from "../lib/shared";
+
+const { log } = logger.scoped("meetings-polish");
+
+/** The record `finish` writes to, for `last`, a prefix and a source ref too. */
+function finishTarget(ref: string) {
+    try {
+        return new MeetingStore().resolve(ref);
+    } catch (error) {
+        log.debug({ error, ref }, "no single meeting for the original-meeting warning");
+        return undefined;
+    }
+}
 
 /** The diff lines `--check` prints; a first build over a hand-written file differs on thousands of lines. */
 const DIFF_LINES_SHOWN = 80;
@@ -97,26 +109,16 @@ export function registerPolishCommands(program: Command): void {
         .option("--mode [mode]", "automatic (default) or three-pass")
         .option("--review <file>", "blind observations as JSON, for three-pass mode")
         .option("--json", "print the full receipt, including any review packet")
-        .action(async (ref: string, opts: { intent: string; mode?: string; review?: string; json?: boolean }) => {
-            const review = opts.review
-                ? SafeJSON.parse(await Bun.file(opts.review).text(), { strict: true })
-                : undefined;
-            const params = finishParamsSchema.parse({
-                ref,
-                intent: opts.intent,
-                mode: opts.mode,
-                review,
-            });
-            const actor = callerActor();
-            if (actor.kind === "agent") {
-                warnOriginal(new MeetingStore().read(ref), actor);
-            }
-            await withInterrupt(async (signal) => {
-                const result = await withMeetingsClient((client) =>
-                    client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })
-                );
-                if (opts.json) {
-                    out.result(SafeJSON.stringify(result, { strict: true }, 2));
+        .action(
+            async (ref: string, opts: { intent: string; mode?: string | true; review?: string; json?: boolean }) => {
+                const mode = await pickEnumFlag({
+                    tool: TOOL,
+                    subcommand: ["finish", ref, "--intent", opts.intent],
+                    flag: "--mode",
+                    given: opts.mode,
+                    values: FINISH_MODES,
+                });
+                if (mode === null) {
                     return;
                 }
 
@@ -129,6 +131,11 @@ export function registerPolishCommands(program: Command): void {
                     mode,
                     review,
                 });
+                const actor = callerActor();
+                if (actor.kind === "agent") {
+                    warnOriginal(finishTarget(ref), actor);
+                }
+
                 await withInterrupt(async (signal) => {
                     const result = await withMeetingsClient((client) =>
                         client.call("meeting.finish", params, { signal, timeoutMs: MEETINGS_FINISH_TIMEOUT_MS })

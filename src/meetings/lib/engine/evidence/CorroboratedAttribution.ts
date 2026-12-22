@@ -183,6 +183,13 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 lines
             );
         }
+        // The activity is read again without the pass's finding, so the finding's echo is applied here: a saved
+        // positive must not return to automatic support on a line that now hears the call's own words.
+        const evaluate = (line: LineEvidence) =>
+            context.activity?.evaluate(
+                line,
+                context.findings?.get(line.index)?.echo ? { echo: true, rules: [], confidence: 0 } : undefined
+            );
         // A previous positive is neither independent nor current. Rebuild it on every plan.
         if (
             (evidence.callActivity === "paired" ||
@@ -192,7 +199,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
             !evidence.labelConflict &&
             lines.length &&
             lines.every((line) => {
-                const current = context.activity?.evaluate(line);
+                const current = evaluate(line);
                 const label = labels?.get(line.index);
                 return (
                     current !== undefined &&
@@ -213,7 +220,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
             (evidence.callActivity === "current" &&
                 (!lines.length ||
                     !lines.every((line) => {
-                        const current = context.activity?.evaluate(line);
+                        const current = evaluate(line);
                         return current?.activity === "current" && current.speaker === item.speaker;
                     })))
         ) {
@@ -265,8 +272,10 @@ export class CorroboratedAttribution extends GuardedAttribution {
                 const label = labels?.get(line.index);
                 const choices = speakers.eligibility.get(line.index)?.choices;
                 const current = context.support?.get(line.index);
+                // A range carries one mean confidence. A stronger neighbor never lifts a line over its own gate.
+                const confidence = Math.min(item.confidence ?? 0, context.findings?.get(line.index)?.confidence ?? 1);
                 return (
-                    (item.confidence ?? 0) >= (current?.basis === "continuation" ? 0.8 : 0.9) &&
+                    confidence >= (current?.basis === "continuation" ? 0.8 : 0.9) &&
                     choices?.length === 1 &&
                     sameName(choices[0]!, person) &&
                     label?.reason !== "not-the-seat-person" &&

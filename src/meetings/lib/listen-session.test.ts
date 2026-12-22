@@ -738,7 +738,7 @@ describe("optional review policy", () => {
             },
         });
         const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
-        const proposals = new ProposalReconciler(meeting.items, now);
+        const proposals = new ProposalReconciler({ existing: meeting.items, now });
         const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
         new ConsequentialReview().schedule({
             context,
@@ -753,6 +753,7 @@ describe("optional review policy", () => {
         const q = openQuestions(meeting)[0]!;
         expect(q.choices).toEqual([remote, local]);
         expect(speakers.choices([0])).toEqual([remote]);
+        expect(speakers.correctionChoices(0, [remote, "Dana Other"])).toEqual([remote, "Dana Other", local]);
         expect(q.evidence?.review).toMatchObject({ inputChoices: [remote] });
         const reloaded = structuredClone(meeting);
         refreshSpeakerQuestions(reloaded.items, context);
@@ -1084,6 +1085,27 @@ describe("optional review policy", () => {
         const changed = { ...target, speaker: "Bob Example" };
         expect(previouslyAskedReviewTargets([changed, prior]).has(target.id)).toBe(false);
         expect(previouslyAskedReviewTargets([changed, { ...prior, status: "suggested" }]).has(target.id)).toBe(true);
+
+        const { voiceReviewScope } = await import("./engine/review/RecurringReview");
+        const { reviewTargetVersion } = await import("./engine/review/RecurringReview");
+        const peer = { ...target, id: "i9", fromSec: 40, toSec: 40 };
+        const review = {
+            rank: 1,
+            consequential: true,
+            inputChoices: ["Alice Example"],
+            voice: {
+                scope: voiceReviewScope(history),
+                group: "c".repeat(64),
+                side: "call" as const,
+                related: [{ targetId: peer.id, index: 4, fromSec: 40, toSec: 45, version: reviewTargetVersion(peer) }],
+            },
+        };
+        const asked = { ...prior, status: "confirmed" as const, evidence: { ...prior.evidence, review } };
+        const covered = (answer: string) =>
+            previouslyAskedReviewTargets([target, peer, { ...asked, answer }], history).has(peer.id);
+        expect(covered("Alice Example")).toBe(true);
+        // An answer from the other channel names nobody for the peer, so it can be asked.
+        expect(covered("Bob Example")).toBe(false);
         const next = selectReviewQuestions([candidate(target.id, 10)], [changed]).questions[0]!;
         expect(questionKey(next)).not.toBe(questionKey(prior));
     });

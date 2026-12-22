@@ -12,6 +12,8 @@ turns one meeting into ONE polished file that a developer can trust, and keeps e
 The tools do the mechanics (`tools meetings`, with `tools wisprflow` for the export); `src/meetings/README.md` lists
 every command. The judgement lives here.
 
+Compare two copies of one saved source with `tools meetings diff <left> <right>` or `meetings.diff({ left, right })`.
+Cut an exact track range with `tools meetings play <id> --track <kind> --at <t> --to <t> --save` or `meetings.play({ meeting, track, atSec, toSec, save: true })`.
 Start capture with `tools meetings record start` or `meetings.recordStart({ meeting })` in the node REPL.
 `tools meetings autostart` and `meetings.autostart()` report the latest failed or partial start, its time and delivery.
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).

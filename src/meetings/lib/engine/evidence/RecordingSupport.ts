@@ -44,7 +44,7 @@ export function persistent(rows: readonly Hearing[]) {
     });
 }
 
-function cleanLocal(line: LineEvidence, minimumSegment = 0.95, minimumEnergy = 0.9) {
+function cleanLocal(line: LineEvidence, { minimumSegment = 0.95, minimumEnergy = 0.9 } = {}) {
     return (
         !line.tie &&
         !line.liveName &&
@@ -104,11 +104,14 @@ export function supportForRecord({ record, lines, heard }: SupportRequest) {
             row.kind === "single" &&
             row.group &&
             row.samples >= 12000 &&
-            cleanLocal(line, 0.8, 0.8)
+            cleanLocal(line, { minimumSegment: 0.8, minimumEnergy: 0.8 })
         );
     });
     // A continuation can consume an existing anchor but cannot become one.
-    const anchors = mic.filter((row) => row.samples >= 16000 && cleanLocal(source.get(row.index)!));
+    // Speech on the other input at the same time is never proof of who owns the microphone.
+    const anchors = mic.filter(
+        (row) => row.samples >= 16000 && row.opposite !== "speech" && cleanLocal(source.get(row.index)!)
+    );
     const groups = Map.groupBy(anchors, (row) => row.group!);
     const contenders = [...groups.values()].filter((rows) => rows[0]!.seconds >= 30 && persistent(rows));
     if (contenders.length !== 1) {

@@ -44,6 +44,7 @@ import {
     confirm,
     confirmRelayed,
     dictionaryTest,
+    diff,
     editorProject,
     editPerson,
     evidence as evidenceMethod,
@@ -102,6 +103,7 @@ import { localMeetingTranscript } from "@app/meetings/lib/sources";
 import { isSuggestRule, SUGGEST_RULES } from "@app/meetings/lib/suggest";
 import { previewSuggestions, runSuggest } from "@app/meetings/lib/suggest-run";
 import { readOrSetThresholds } from "@app/meetings/lib/thresholds";
+import { compareMeetings } from "@app/meetings/lib/transcript-comparison";
 import { correctTranscript, outcomeText } from "@app/meetings/lib/transcript-corrections";
 import { voiceReadiness as readVoiceReadiness } from "@app/meetings/lib/voice-readiness";
 import { watchOnce } from "@app/meetings/lib/watch";
@@ -223,8 +225,8 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 // The CLI's own core: tools meetings play <meeting> <time> [--to --track] [--no-start].
                 play: async (input: z.input<typeof play.params>) => {
-                    const { meeting, track, start, ...rest } = play.params.parse(input);
-                    const [{ playMeetingSound }, { TRACK_KINDS }] = await Promise.all([
+                    const { meeting, track, start, clip, save, title, quote, ...rest } = play.params.parse(input);
+                    const [{ playMeetingSound, trackClip }, { TRACK_KINDS }] = await Promise.all([
                         import("@app/meetings/lib/sound-playback"),
                         import("@app/meetings/lib/sound"),
                     ]);
@@ -232,6 +234,24 @@ export class MeetingsToolset extends ReplToolset {
 
                     if (track !== undefined && !kind) {
                         throw new Error(`track needs ${TRACK_KINDS.join(", ")}.`);
+                    }
+
+                    if ((clip || save) && kind && rest.toSec !== undefined) {
+                        const record = recordOf(store, meeting);
+                        const result = await trackClip({
+                            store,
+                            record,
+                            track: kind,
+                            fromSec: rest.atSec,
+                            toSec: rest.toSec,
+                            planOnly: start === false,
+                        });
+                        if (!save || !result.cut) {
+                            return result;
+                        }
+
+                        const { persistClip } = await import("@app/meetings/lib/saved-clip");
+                        return persistClip({ store, record, clip: result, title, quote });
                     }
 
                     return playMeetingSound({
@@ -242,6 +262,13 @@ export class MeetingsToolset extends ReplToolset {
                         start: start !== false,
                     });
                 },
+                // The CLI's own core: tools meetings diff <left> <right> [--reference].
+                diff: async (input: z.input<typeof diff.params>) =>
+                    compareMeetings({
+                        store,
+                        config: await new MeetingsConfigStore().read(),
+                        ...diff.params.parse(input),
+                    }),
                 lineEligibility: async ({ meeting, line }: z.input<typeof lineEligibility.params>) =>
                     lineEligibilityFor(OpenedMeeting.of(store, recordOf(store, meeting)), line),
                 // The CLI's own core: tools meetings listen --confirm-relayed, the same window and the same check.

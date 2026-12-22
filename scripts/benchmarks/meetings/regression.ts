@@ -484,7 +484,12 @@ async function main() {
         }
         case "references": {
             const { historicalReferences } = await import("./whole-references");
-            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")), values.history);
+            const grades = historicalReferences({
+                folder: realpathSync(need("case")),
+                journalFile: resolve(need("journal")),
+                // `stageCase` refuses a path that is not its own real path, a symlink included, so only resolve it.
+                history: values.history === undefined ? undefined : resolve(values.history),
+            });
             writeReceipt(need("out"), grades);
             return {
                 input: grades.input,

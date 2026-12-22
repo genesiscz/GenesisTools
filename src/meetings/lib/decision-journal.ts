@@ -988,7 +988,8 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
             const review = question.about === "speaker" ? reviewEvidenceOf(question) : undefined;
             const correctedInput =
                 review?.inputChoices !== undefined && !review.inputChoices.includes(question.answer ?? action.answer);
-            if (question.evidence && correctedInput) {
+            // A comment leaves the question open: nothing was corrected yet, so the clip stays usable.
+            if (question.status === "confirmed" && question.evidence && correctedInput) {
                 // Correcting the transcript contradicts the selected physical sample.
                 question.evidence.cleanWindow = false;
             }

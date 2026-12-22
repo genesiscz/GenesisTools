@@ -305,7 +305,10 @@ async function duplicateLocked(request: DuplicateRequest): Promise<DuplicateResu
         "recordedBy",
         "labels",
     ];
-    const kept = request.withoutItems ? keptFields.filter((key) => copy[key] !== undefined) : undefined;
+    // The schema fills absent lists and maps with empty ones: an empty field was not carried over.
+    const holds = (value: unknown) =>
+        value !== undefined && (typeof value !== "object" || value === null || Object.keys(value).length > 0);
+    const kept = request.withoutItems ? keptFields.filter((key) => holds(copy[key])) : undefined;
     return {
         from: original.id,
         id: copy.id,
