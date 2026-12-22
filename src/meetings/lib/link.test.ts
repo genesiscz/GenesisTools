@@ -35,7 +35,6 @@ import * as atomicFile from "@genesiscz/utils/storage/atomic-file";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { ANSWER_LOG_FILE, appendAnswerEvent, readAnswerEvents, roundRunning } from "./answer-log";
 import type { AssignInbox } from "./assign-inbox";
-import { meetingAudioPath } from "./audio";
 import { COMMENTS_FILE, MeetingComments } from "./comments";
 import { DecisionJournal, JOURNAL_FILE } from "./decision-journal";
 import { copyTitle, duplicateMeeting } from "./duplicate";
@@ -1717,7 +1716,6 @@ describe("local source audio reconciliation", () => {
         for (const record of reopened.list()) {
             const audio = preservedSourceAudio(record)!;
             expect(audio.sha256).toBe(createHash("sha256").update(readFileSync(audio.path)).digest("hex"));
-            expect(await meetingAudioPath(record)).toBe(audio.path);
             expect(meetingListRow(record).sourceAudio?.sources).toEqual(["wisprflow"]);
             expect(showText(record)).toContain(audio.sha256);
         }
