@@ -264,6 +264,8 @@ export interface RunWatchOptions extends Omit<SelectOptions, "now"> {
     untilMs: number;
     signal: AbortSignal;
     write: (events: WatchEvent[], meta: { origin: WatchOrigin; originChanged: boolean }) => void;
+    /** Where the sessions come from; a test gives its own rows. */
+    readSource?: typeof readWatchSource;
 }
 
 /**
@@ -302,7 +304,7 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         if (scanned && now - scanned.at < 15_000 && options.prefer !== "widget-roster") {
             source = scanned.source;
         } else {
-            source = await readWatchSource({ prefer: options.prefer });
+            source = await (options.readSource ?? readWatchSource)({ prefer: options.prefer });
             if (source.origin === "scan") {
                 scanned = { at: now, source };
             }
@@ -324,6 +326,13 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         state = diff.state;
         fresh = false;
         await Promise.all([withScreenDialogs(diff.events, dialogs), withPrompts(diff.events)]);
+
+        // Stopped while this tick read: its reader may be gone, so nothing is written. The checkpoint on disk still
+        // holds the state before this tick, and the next watch finds the same changes again.
+        if (options.signal.aborted) {
+            return;
+        }
+
         const snapshot = diff.events.filter((event) => event.kind === "snapshot");
         queue.push(...diff.events.filter((event) => event.kind !== "snapshot"));
 
@@ -340,6 +349,12 @@ export async function runWatch(options: RunWatchOptions): Promise<void> {
         // The backlog drains before the roster is read again, so a busy tick never grows it.
         while (queue.length > 0 && !options.signal.aborted && !expired()) {
             await Bun.sleep(Math.min(1_000, options.tickMs));
+
+            // Stopped during the wait: the last save still holds this batch, so the next watch writes it.
+            if (options.signal.aborted) {
+                return;
+            }
+
             options.write(queue.splice(0, options.batch), { origin: source.origin, originChanged: false });
             save();
         }

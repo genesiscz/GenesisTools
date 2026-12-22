@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentParent, AgentsTree } from "@app/hub/lib/agents/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { AgentSessionRow } from "../agent-session-rows";
@@ -10,7 +10,7 @@ import { watchRunSettings } from "./args";
 import { eventLine, renderEvent } from "./format";
 import type { WatchSource } from "./source";
 import { emptyWatchState, type WatchAgentView, type WatchEvent, type WatchSessionView } from "./types";
-import { diffTick, loadWatchState, promptOpensTurn, watchStatePath } from "./watch";
+import { diffTick, loadWatchState, promptOpensTurn, runWatch, watchStatePath } from "./watch";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const MIN = 60_000;
@@ -408,6 +408,67 @@ describe("turns, exits and checkpoints", () => {
         const loaded = loadWatchState(file);
         expect(loaded.fresh).toBe(false);
         expect(loaded.state.pending).toEqual([good]);
+    });
+
+    test("a watch that is stopped between two flushes leaves the batch it did not write in its checkpoint", async () => {
+        const path = watchStatePath("stopped-between-flushes");
+        const events = ["s1", "s2", "s3"].map(
+            (id): WatchEvent => ({ kind: "ended", at: 1, tag: id, session: view(id) })
+        );
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+            path,
+            SafeJSON.stringify({ version: 1, nextTag: 4, sessions: {}, pending: events }, { strict: true })
+        );
+
+        const stop = new AbortController();
+        const told: string[] = [];
+        await runWatch({
+            stateId: "stopped-between-flushes",
+            batch: 1,
+            tickMs: 40,
+            prefer: "scan",
+            untilMs: 0,
+            sinceMs: 20 * MIN,
+            signal: stop.signal,
+            readSource: async () => source([]),
+            write: (written) => {
+                told.push(...written.map((event) => event.tag));
+                setTimeout(() => stop.abort(), 5);
+            },
+        });
+
+        expect(told).toEqual(["s1"]);
+        expect(loadWatchState(path).state.pending?.map((event) => event.tag)).toEqual(["s2", "s3"]);
+    });
+
+    test("a watch that is stopped while it reads the roster tells nothing and leaves its checkpoint alone", async () => {
+        const path = watchStatePath("stopped-while-reading");
+        const pending: WatchEvent[] = [{ kind: "ended", at: 1, tag: "s1", session: view("s1") }];
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, SafeJSON.stringify({ version: 1, nextTag: 2, sessions: {}, pending }, { strict: true }));
+
+        const stop = new AbortController();
+        const told: string[] = [];
+        await runWatch({
+            stateId: "stopped-while-reading",
+            batch: 1,
+            tickMs: 40,
+            prefer: "scan",
+            untilMs: 0,
+            sinceMs: 20 * MIN,
+            signal: stop.signal,
+            readSource: async () => {
+                stop.abort();
+                return source([row("aaaaaa01", 1)]);
+            },
+            write: (written) => {
+                told.push(...written.map((event) => event.tag));
+            },
+        });
+
+        expect(told).toEqual([]);
+        expect(loadWatchState(path).state).toMatchObject({ nextTag: 2, sessions: {}, pending });
     });
 
     test("--until and --state-id refuse a value they cannot read instead of running without an end", () => {
