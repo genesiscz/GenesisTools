@@ -34,6 +34,18 @@ const rowSchema = z
     })
     .passthrough();
 export const observedElementSchema = rowSchema;
+export const observedWindowsSchema = z.array(
+    z.object({
+        windowId: z.number().int().positive(),
+        title: z.string(),
+        /** A tooltip, a hover card or another popup, not a place to work. */
+        secondary: z.boolean(),
+        modal: z.boolean(),
+        width: z.number(),
+        height: z.number(),
+    })
+);
+export type ObservedWindow = z.infer<typeof observedWindowsSchema>[number];
 export const observationSchema = z
     .object({
         ok: z.literal(true),
@@ -46,6 +58,8 @@ export const observationSchema = z
         snapshot: z.string().min(1),
         observationRecovery: z.object({ retries: z.number().int().min(1).max(2) }).optional(),
         window: z.object({ id: z.number().int().positive(), title: z.string() }).passthrough(),
+        /** Every window of the app, front to back. Only a live session says it. */
+        windows: observedWindowsSchema.optional(),
         scope: z.enum(["window", "chrome", "query"]).default("window"),
         // ax-tool's own cap (`observedElementLimit` in HierarchySource.swift). At 2000 a diff page with 93 files, which
         // ax-tool observes whole, was refused here, so every action of a recording plan on it failed (2026-10-26).

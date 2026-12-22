@@ -93,6 +93,11 @@ export const driveSchema = z
             .enum(["auto", "always", "never"])
             .default("auto")
             .describe("queue: when the model gets a picture and not only names and text"),
+        apps: z
+            .array(appSchema)
+            .max(8)
+            .default([])
+            .describe("queue: other apps this run may go to, by name. Their windows go to the model too"),
     })
     .strict();
 type DriveInput = z.output<typeof driveSchema>;
@@ -227,6 +232,8 @@ export const predictionSchema = z
         }
     });
 
+/** The window of a change that was not made in the first one. Undo works only there. */
+const where = z.string().min(1).max(700).optional();
 /** What one step changed, in names, so another session can take it back. */
 const changeSchema = z.discriminatedUnion("kind", [
     z
@@ -236,6 +243,7 @@ const changeSchema = z.discriminatedUnion("kind", [
             nth: z.number().int().positive().optional(),
             before: z.string().max(16_000),
             after: z.string().max(16_000),
+            where,
         })
         .strict(),
     z
@@ -244,6 +252,7 @@ const changeSchema = z.discriminatedUnion("kind", [
             name: z.string().min(1).max(500),
             nth: z.number().int().positive().optional(),
             before: z.boolean(),
+            where,
         })
         .strict(),
     /** A step without a safe opposite. It is named, so nobody believes that it was taken back. */

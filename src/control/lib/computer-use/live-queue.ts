@@ -11,7 +11,7 @@ import { pagePrompt } from "./live-page";
 import type { LivePlanner, PlanReceipt } from "./live-planner";
 import { hidePicture } from "./live-privacy";
 import { foldText, isQuestion } from "./live-risk";
-import { type ScriptLine, ScriptReader } from "./live-script";
+import { type ScriptLine, ScriptReader, type ScriptStep } from "./live-script";
 import type { VisionFrame } from "./live-vision";
 
 const prof = profiler.scope("control-live");
@@ -19,6 +19,8 @@ const prof = profiler.scope("control-live");
 const STALL_LIMIT = 3;
 /** Time for the model to end a reply after its last line. */
 const LAST_WORDS_MS = 300;
+/** A question changes nothing. */
+const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "look", "stop"]);
 
 export interface QueueDriver extends HandsDriver {
     planner: LivePlanner;
@@ -66,7 +68,7 @@ function reason(error: unknown) {
  * planner gets the reason and the new window.
  */
 export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
-    const { planner, budget, computer, steering } = driver;
+    const { planner, budget, steering } = driver;
     /** The goal grows when the user steers. The hands read it too: they type only text of the goal. */
     const brief = { ...plan };
     const start = performance.now();
@@ -81,6 +83,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     const hands = new Hands(brief, {
         ...driver,
         satisfied: (state) => (finish ? statusText(state).includes(finish) : driver.satisfied(state)),
+        attend: obey,
     });
     const done = () => steps.filter((step) => step.held === undefined).map((step) => step.line);
     const life = new AbortController();
@@ -104,8 +107,8 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         if (!step) {
             throw new Halt("hold", `This is not a step: ${line.slice(0, 200)}`);
         }
-        if (question && step.op !== "answer" && step.op !== "stop" && step.op !== "look") {
-            throw new Halt("hold", "This is a question. Only an answer is allowed.");
+        if (question && !answering.has(step.op)) {
+            throw new Halt("hold", "This is a question. Only an answer is allowed, and show.");
         }
         switch (step.op) {
             case "stop":
@@ -184,9 +187,19 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         await ready;
         const page = await hands.observe(picture);
         const open: { frame?: VisionFrame; hidden?: number } = picture
-            ? await hidePicture(await frameFor(page.state, computer), page.state)
+            ? await hidePicture(await frameFor(page.state, driver.place().computer), page.state)
             : {};
-        const prompt = pagePrompt({ goal: brief.goal, page, done: done(), problem, question, picture });
+        const { kept } = hands;
+        const prompt = pagePrompt({
+            goal: brief.goal,
+            page,
+            done: done(),
+            problem,
+            question,
+            picture,
+            apps: plan.apps,
+            kept,
+        });
         budget.take("request");
         hands.show();
         const index = rounds.length;
@@ -321,6 +334,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         pace: plan.pace,
         completed: done().length,
         changes: hands.changes,
+        ...(hands.shown.length ? { shown: hands.shown } : {}),
         check,
         steps,
         rounds,

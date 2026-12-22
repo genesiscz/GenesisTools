@@ -19,6 +19,7 @@ import {
     elementLabel,
     hasAncestorRole,
     type Observation,
+    type ObservedWindow,
     observationSchema,
     primaryWebArea,
     sameScope,
@@ -139,6 +140,8 @@ export interface ComputerState {
     bundleId?: string;
     pid: number;
     window: Snapshot["window"];
+    /** Every window of the app, front to back. Only a live session knows them. */
+    windows?: ObservedWindow[];
     scope: string;
     document: { url: string; title: string; ref: string } | null;
     text: string;
@@ -434,6 +437,8 @@ export class ComputerUse {
     private readonly native: NativeBridge;
     private readonly menus: NativeMenuSession;
     private readonly liveSessions = new Map<string, LiveSession>();
+    /** Every app that a live session works in. One session can have several. */
+    private readonly liveApps = new Set<string>();
     private readonly liveProvider?: ChoiceProvider;
     private readonly liveVision?: VisionFactory;
     private readonly livePlanner?: PlannerFactory;
@@ -461,7 +466,8 @@ export class ComputerUse {
                 }
                 // Closing invalidates refs and screenshot artifacts. Never publish dead handles.
                 const { state, ...report } = result;
-                return { ...report, window: state.window, changes: state.changeCounts, timings: live.timings };
+                // A queue reports its own changes, and undo needs them.
+                return { changes: state.changeCounts, ...report, window: state.window, timings: live.timings };
             } finally {
                 live.close();
             }
@@ -470,20 +476,24 @@ export class ComputerUse {
 
     live(input: z.input<typeof liveOptions>) {
         const options = liveOptions.parse(input);
-        if (this.liveSessions.has(options.app) || this.liveSessions.size >= 8) {
-            throw new Error("Close the existing live session before opening another");
-        }
-        const bridge = this.liveFactory?.(options.app) ?? new LiveBridge(options.app);
-        const child = new ComputerUse({
-            native: bridge,
-            evaluate: this.evaluate,
-            artifactDirectory: this.artifactDirectory,
-        });
         const session = new LiveSession(
             options,
-            child,
-            bridge,
-            () => this.liveSessions.delete(options.app),
+            {
+                open: (app) => {
+                    if (this.liveApps.has(app) || this.liveApps.size >= 8) {
+                        throw new Error("Close the existing live session before opening another");
+                    }
+                    this.liveApps.add(app);
+                    const bridge = this.liveFactory?.(app) ?? new LiveBridge(app);
+                    const { evaluate, artifactDirectory } = this;
+                    return { bridge, computer: new ComputerUse({ native: bridge, evaluate, artifactDirectory }) };
+                },
+                start: (app, { signal }) => this.startApp(app, signal),
+                release: (app) => {
+                    this.liveApps.delete(app);
+                    this.liveSessions.delete(app);
+                },
+            },
             this.evaluate,
             this.liveProvider,
             this.liveApple,
@@ -708,6 +718,7 @@ export class ComputerUse {
             bundleId: snapshot.bundleId,
             pid: snapshot.pid,
             window: snapshot.window,
+            windows: snapshot.windows,
             scope: snapshot.scope,
             document,
             text,
@@ -994,6 +1005,24 @@ export class ComputerUse {
                 frontmost: app.frontmost === true,
                 hidden: app.hidden === true,
             }));
+    }
+    /** Starts an app by its name without bringing it to the front. Does nothing when it runs. */
+    private async startApp(app: string, signal: AbortSignal) {
+        if (/^\d+$/.test(app)) {
+            // A process number names a running app.
+            return;
+        }
+        const wanted = app.toLowerCase();
+        const listed = await this.list_apps({ installed: true, include_background: true, signal });
+        const found = (Array.isArray(listed) ? [] : listed.apps).find(
+            ({ id, displayName }) => displayName.toLowerCase() === wanted || id.toLowerCase() === wanted
+        );
+        if (!found) {
+            throw new ComputerUseError("APP_NOT_FOUND", `There is no app named ${app} on this Mac.`);
+        }
+        if (!found.isRunning) {
+            await this.launch_app({ path: found.path, activate: false, signal });
+        }
     }
     async press_sequence(input: ComputerCall<"press_sequence">) {
         const { options, signal } = parseCall("press_sequence", input);

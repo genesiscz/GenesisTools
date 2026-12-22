@@ -11,8 +11,23 @@ import { setCursorFeedbackEnabled } from "../lib/runner";
  * The hands of the live queue on the real native side, without a model: a script takes its place and writes at the
  * pace of one. Starts only the bench fixture, in the background.
  */
+const CASES = [
+    "presses",
+    "strict",
+    "form",
+    "confirm",
+    "wrong-name",
+    "menu",
+    "dialog",
+    "late-window",
+    "drag",
+    "when",
+    "show",
+    "copy",
+] as const;
 const help = `Usage: bun src/control/scripts/queue-smoke.ts [--only <case>] [--runs <n>]
-Cases: presses, strict, form, confirm, wrong-name. Prints one JSON line for each run. Uses no model and no account.`;
+Cases: ${CASES.join(", ")}.
+Prints one JSON line for each run. Uses no model and no account.`;
 const LINE_MS = 30;
 
 function scripted(replies: string[][]): LivePlanner {
@@ -40,10 +55,19 @@ interface Case {
     goal: string;
     replies: string[][];
     strict?: boolean;
+    picture?: "always";
     check(result: QueueResult, state: unknown): void;
 }
 const pressed = (state: unknown) => SafeJSON.stringify(state).match(/"title":"[^"]+"/g)?.length ?? 0;
-const cases: Record<string, Case> = {
+/** The step ran, and the fixture says that it worked. */
+function passes(wanted: Record<string, unknown>): Case["check"] {
+    return (result, state) => {
+        assert.equal(result.ok, true, result.ok ? "" : result.error);
+        assert.equal(result.metrics.requests, 1);
+        assert.partialDeepStrictEqual(state, { state: wanted });
+    };
+}
+const cases: Record<(typeof CASES)[number], Case> = {
     presses: {
         scene: "numbers",
         goal: "Press 1 to 9 and then Clear",
@@ -102,6 +126,57 @@ const cases: Record<string, Case> = {
             assert.equal(pressed(state), 0);
         },
     },
+    menu: {
+        scene: "menu",
+        goal: "Choose Duplicate in the Item menu",
+        replies: [['menu "Item > Duplicate"', "done"]],
+        check: passes({ chosen: ["Duplicate"] }),
+    },
+    dialog: {
+        scene: "dialog",
+        goal: "Make a new version and keep both",
+        replies: [['click "New version"', 'click "Keep both"', "done"]],
+        check: passes({ opened: 1, choice: "Keep both" }),
+    },
+    "late-window": {
+        scene: "late-window",
+        goal: "Open the report and mark it as read",
+        replies: [['click "Open report"', 'window "Report"', 'click "Mark as read"', "done"]],
+        check: passes({ opens: 1, read: 1 }),
+    },
+    drag: {
+        scene: "drag",
+        goal: "Drag the blue box into the gray tray",
+        // The box and the tray are only pictures, so the script does what a model does after `look`.
+        replies: [["drag point 164 540 to point 845 540", "done"]],
+        picture: "always",
+        check: passes({ inTray: true }),
+    },
+    when: {
+        scene: "export",
+        goal: "Export and show it in the list the moment it is ready",
+        replies: [['click "Export"', 'when "Exported" click "Show in list"', "done"]],
+        check(result, state) {
+            passes({ exports: 1, shown: 1 })(result, state);
+            assert.ok((result.steps[1].reactMs ?? 1000) < 300, `reacted in ${result.steps[1].reactMs} ms`);
+        },
+    },
+    show: {
+        scene: "settings",
+        goal: "Where is dark mode?",
+        replies: [['show "Dark mode"', 'answer "It is this switch"']],
+        check(result, state) {
+            passes({ on: [] })(result, state);
+            assert.equal(result.metrics.actions, 0);
+            assert.equal(result.shown?.[0]?.name, "Dark mode");
+        },
+    },
+    copy: {
+        scene: "draft",
+        goal: 'Set the subject to "Friday lunch" and use the same text as the message',
+        replies: [['type "Friday lunch" in "Subject"', 'copy "Subject"', 'paste in "Message"', "done"]],
+        check: passes({ subject: "Friday lunch", body: "Friday lunch" }),
+    },
 };
 
 function option(name: string) {
@@ -116,13 +191,13 @@ if (Bun.argv.includes("--help")) {
 
 const only = option("--only");
 const runs = Number(option("--runs") ?? 1);
-if (only && !cases[only]) {
+if (only && !CASES.some((name) => name === only)) {
     throw new Error(`Unknown case ${only}.\n${help}`);
 }
 
 setCursorFeedbackEnabled(false);
 let failed = 0;
-for (const [name, { scene, goal, replies, strict, check }] of Object.entries(cases)) {
+for (const [name, { scene, goal, replies, strict, picture = "never", check }] of Object.entries(cases)) {
     if (only && only !== name) {
         continue;
     }
@@ -135,7 +210,7 @@ for (const [name, { scene, goal, replies, strict, check }] of Object.entries(cas
                     const result = await live.drive({
                         goal,
                         model: { kind: "session", model: "script", share_window: true },
-                        picture: "never",
+                        picture,
                         confirm: "refuse",
                         strict,
                     });
@@ -164,6 +239,7 @@ for (const [name, { scene, goal, replies, strict, check }] of Object.entries(cas
                             via: step.via,
                             findMs: Math.round(step.findMs ?? 0),
                             sendMs: Math.round(step.sendMs ?? 0),
+                            ...(step.reactMs === undefined ? {} : { reactMs: Math.round(step.reactMs) }),
                             totalMs: Math.round(step.endMs - step.startMs),
                             held: step.held,
                         })),

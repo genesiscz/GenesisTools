@@ -37,9 +37,12 @@ export const plannerSystem = `You control one window of a Mac by writing steps. 
 ${scriptGuide}
 Rules:
 Use only names from the CONTROLS list, or names that a step before it will surely bring up. Copy a name exactly.
+A line of VISIBLE TEXT is a name too when no control has it: you can click, double click, right click, drag, copy and show it.
+When a step opens a window or a dialog, the steps after it work there by themselves. When it closes, they work in the window before it.
 Write as many steps as you can foresee. When a later step depends on something you cannot know yet, end your list after the last step you are sure of: you get the new window and continue.
 Write expect after a step only when the next step needs its result, or as proof at the end.
 Write look when the thing you need has no name in the list: you get a picture of the window.
+Use menu for a command that has no control. A wrong path does no harm: you get the names that exist.
 Type only text that the goal contains.
 A step that sends, buys, deletes, signs or cannot be undone is allowed when the goal asks for it. The user is asked before it runs. You may write the question yourself, as in: confirm "Send this to Alice?" click "Send"
 Never write a password, a code or another secret. Write stop when the window asks for one.

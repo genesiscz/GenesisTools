@@ -21,6 +21,7 @@ const plan: QueuePlan = {
     confirm: "ask",
     takeover: "resume",
     picture: "never",
+    apps: [],
 };
 
 /**
@@ -37,17 +38,21 @@ export async function undoChanges(changes: Change[], driver: HandsDriver) {
         if (change.kind === "other") {
             return { state: "kept", reason: "This step has no safe opposite." };
         }
+        if (change.where) {
+            return {
+                state: "kept",
+                reason: `This was in another window: ${change.where}. Undo works in the first one.`,
+            };
+        }
         const target = { name: change.name, nth: change.nth };
         const look = async () => {
-            const found = findControl(await hands.observe(), target, (control) =>
-                change.kind === "text" ? control.editable : switchedOn(control) !== undefined
-            );
+            const found = findControl(await hands.observe(), target, {
+                fits: (control) => (change.kind === "text" ? control.editable : switchedOn(control) !== undefined),
+            });
             if (!("control" in found)) {
                 return { problem: found.problem };
             }
-            return {
-                value: change.kind === "text" ? String(found.control.row.value ?? "") : switchedOn(found.control),
-            };
+            return { value: change.kind === "text" ? hands.whole(found.control) : switchedOn(found.control) };
         };
         const now = await look();
         if ("problem" in now) {

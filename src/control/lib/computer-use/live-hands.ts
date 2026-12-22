@@ -1,67 +1,25 @@
-import { abortableSleep } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { OperationBudget } from "@genesiscz/utils/operation-budget";
-import type { LiveBridge } from "./live-bridge";
-import type { ConfirmAdapter } from "./live-confirm";
-import type { Change, QueuePlan } from "./live-contract";
-import { windowObserver } from "./live-drive";
+import { z } from "zod";
+import type { Change } from "./live-contract";
 import { assertPoint } from "./live-grounding";
-import { type Control, findControl, type Page, readPage, showsText } from "./live-page";
-import { foldText, riskyKey, secretText } from "./live-risk";
-import type { ActionStep, ControlName, ScriptStep } from "./live-script";
-import type { ComputerState, ComputerUse } from "./session";
+import { type Control, showsText, type Wanted } from "./live-page";
+import { secretField } from "./live-privacy";
+import { Halt, Reach, type Sent, type StepReceipt } from "./live-reach";
+import { foldText, isTrash, riskyKey, riskyText, secretText } from "./live-risk";
+import type { ActionStep, ControlName, ScriptStep, Spot } from "./live-script";
 
-export const PATIENCE = {
-    /** A control that the last steps should have brought up. */
-    findMs: 1500,
-    /** The same, when nothing was sent since the planner read the window. */
-    findStillMs: 300,
-    expectMs: 4000,
-    quietMs: 1500,
-    takeoverMs: 120_000,
-    confirmMs: 60_000,
-    /** Presses that may be under way before the window is read again. */
-    lag: 2,
-};
+export { Halt, type HandsDriver, type StepReceipt } from "./live-reach";
 
-/**
- * Why the hands put a step down. `hold`: what happened is known, so the planner may write new steps. `stop`: the run
- * ends. `reached`: the condition the caller named is true.
- */
-export class Halt extends Error {
-    constructor(
-        readonly kind: "hold" | "stop" | "reached",
-        message: string,
-        /** The action that waits for a yes, when nobody could be asked. */
-        readonly needs?: string
-    ) {
-        super(message);
-    }
-}
+type Step<Op extends ScriptStep["op"]> = Extract<ScriptStep, { op: Op }>;
+/** The steps that the queue does not handle itself. */
+type Handled = Exclude<ScriptStep, { op: "look" | "done" | "answer" | "stop" }>;
 
-export interface HandsDriver {
-    computer: ComputerUse;
-    bridge: LiveBridge;
-    budget: OperationBudget;
-    confirm: ConfirmAdapter;
-    /** A checked observation. Throws when the window shows a login or a modal. */
-    observe(picture: boolean): Promise<ComputerState>;
-    accept(state: ComputerState): ComputerState;
-    satisfied(state: ComputerState): boolean;
-    patience?: Partial<typeof PATIENCE>;
-}
-export interface StepReceipt {
-    via?: "tap" | "act" | "check";
-    effect: "none" | "not_started" | "dispatched" | "unknown";
-    findMs?: number;
-    sendMs?: number;
-}
-const STOPPED_BY_USER = "The user pressed Esc twice. Only the user starts the work again.";
-type Sent = { ok: true } | { ok: false; reason: string; user?: true };
-type Handled = ActionStep | Extract<ScriptStep, { op: "expect" | "confirm" }>;
-
+/** The longest text that a field takes and that a change can carry. */
+const TEXT_LIMIT = 16_000;
 const say = (text: string) => SafeJSON.stringify(text);
 const numbered = ({ name, nth, count }: Control) => ({ name, ...(count > 1 ? { nth } : {}) });
+const anything: Wanted = { fits: () => true, things: true };
+const nothing = async () => undefined;
 
 /** On or off, or nothing for a control that has no such state. */
 export function switchedOn({ kind, row }: Control): boolean | undefined {
@@ -78,88 +36,67 @@ export function switchedOn({ kind, row }: Control): boolean | undefined {
     return undefined;
 }
 
-function nameStep(step: ActionStep) {
+function nameSpot(spot: ControlName | Spot) {
+    return "name" in spot ? say(spot.name) : `the place ${spot.x} ${spot.y}`;
+}
+
+function nameStep(step: ActionStep): string {
     switch (step.op) {
         case "click":
-            return `Click ${say(step.target.name)}`;
+            return `${step.how === "double" ? "Double click" : step.how === "right" ? "Right click" : "Click"} ${say(step.target.name)}`;
         case "type":
             return `Type ${say(step.text)} in ${say(step.target.name)}`;
+        case "paste":
+            return `Paste the kept text in ${say(step.target.name)}`;
         case "key":
             return `Press ${step.key}`;
         case "scroll":
             return `Scroll ${step.direction}`;
         case "point":
             return "Click a place in the picture";
+        case "menu":
+            return `Choose ${say(step.path.join(" > "))} in the menu`;
+        case "drag":
+            return `Drag ${nameSpot(step.from)} to ${nameSpot(step.to)}`;
     }
 }
 
-/**
- * Runs named steps in one window. A harmless press is checked on its own element and goes at once, and the window is
- * read again after two of them. A step that cannot be undone waits for all checks, for a yes, and for a full check of
- * the window. No step is sent twice unless the native side says that it never started.
- */
-export class Hands {
-    private current?: Page;
-    /** What the planner read. Its numbers (#2) and its points mean something only against this page. */
-    private seen?: Page;
-    private sinceSeen = 0;
-    private unchecked = 0;
-    private dirty = false;
-    private receipt: StepReceipt = { effect: "none" };
+function middle({ bounds: b }: Control["row"]) {
+    return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+/** Runs named steps, one after the other. `Reach` finds the controls and guards every input. */
+export class Hands extends Reach {
     /** The changes of this run, oldest first. */
     readonly changes: Change[] = [];
-    private readonly patience: typeof PATIENCE;
-    private readonly observer: ReturnType<typeof windowObserver>;
+    /** What `show` pointed at. */
+    readonly shown: Array<{ name: string; bounds?: Control["row"]["bounds"] }> = [];
+    /** The text that `copy` keeps. It never goes to the clipboard or to the planner. */
+    private keeping?: { name: string; text: string };
+    private home?: { pid: number; window: number };
 
-    constructor(
-        private readonly plan: QueuePlan,
-        private readonly driver: HandsDriver
-    ) {
-        this.patience = { ...PATIENCE, ...driver.patience };
-        this.observer = windowObserver(driver.bridge, driver.budget);
-    }
-
-    get page(): Page {
-        if (!this.current) {
-            throw new Error("Observe the window first");
-        }
-
-        return this.current;
-    }
-
-    /** The planner is about to read the current page. */
-    show() {
-        this.seen = this.page;
-        this.sinceSeen = 0;
-    }
-
-    async observe(picture = false) {
-        return this.take(await this.driver.observe(picture));
-    }
-
-    /** Read again only when something was sent since the last look. */
-    async settle() {
-        return this.dirty ? this.observe() : this.page;
-    }
-
-    private take(state: ComputerState) {
-        this.current = readPage(state);
-        this.dirty = false;
-        this.unchecked = 0;
-        if (this.driver.satisfied(state)) {
-            throw new Halt("reached", "The condition is true");
-        }
-
-        return this.current;
+    get kept() {
+        return this.keeping && { name: this.keeping.name, length: this.keeping.text.length };
     }
 
     /** Throws a Halt when the step cannot go on. The receipt says what was sent, also after a throw. */
     async run(step: Handled, receipt: StepReceipt) {
         this.receipt = receipt;
+        this.home ??= { pid: this.page.state.pid, window: this.page.state.window.id };
         switch (step.op) {
             case "expect":
                 receipt.via = "check";
                 return this.expect(step.text);
+            case "when":
+                return this.when(step);
+            case "copy":
+                return this.copy(step);
+            case "show":
+                return this.pointOut(step);
+            case "window":
+                return this.window(step.title);
+            case "open":
+                return this.open(step.app);
             case "confirm":
                 return this.act(step.step, step.question);
             default:
@@ -172,284 +109,98 @@ export class Hands {
             case "click":
                 return this.click(step, question);
             case "type":
-                return this.type(step, question);
+                if (!this.plan.compose && !foldText(this.plan.goal).includes(foldText(step.text))) {
+                    throw new Halt("hold", `Only text from the goal may be typed, and ${say(step.text)} is not in it.`);
+                }
+
+                return this.fill(step, step.text, question);
+            case "paste":
+                if (!this.keeping) {
+                    throw new Halt("hold", "No text is kept. Write copy first.");
+                }
+
+                return this.fill(step, this.keeping.text, question);
             case "key":
                 return this.key(step, question);
             case "scroll":
                 return this.scroll(step, question);
             case "point":
                 return this.point(step, question);
+            case "menu":
+                return this.menu(step, question);
+            case "drag":
+                return this.drag(step, question);
         }
     }
 
-    private async find(target: ControlName, fits: (control: Control) => boolean): Promise<Control> {
-        const start = performance.now();
-        if (this.unchecked >= this.patience.lag) {
-            await this.observe();
-        }
-        const limit = this.sinceSeen === 0 ? this.patience.findStillMs : this.patience.findMs;
-        let looked = false;
-        for (;;) {
-            const found = findControl(this.page, target, fits, this.seen);
-            if ("control" in found) {
-                this.receipt.findMs = performance.now() - start;
-                return found.control;
-            }
-            if (this.dirty) {
-                await this.observe();
-                continue;
-            }
-            const left = start + limit - performance.now();
-            if (found.missing && left > 0) {
-                await this.observer.wake(Math.min(200, left));
-                await this.observe();
-                continue;
-            }
-            if (found.missing && !looked) {
-                // The words may be there for the eye only.
-                looked = true;
-                await this.observe(true);
-                continue;
-            }
-
-            this.receipt.findMs = performance.now() - start;
-            throw new Halt("hold", found.problem);
-        }
-    }
-
-    /** Find, send, and find again when the native side sent nothing. */
-    private async deliver(find: () => Promise<Control | undefined>, send: (control?: Control) => Promise<Sent>) {
-        for (let attempt = 1, counted = false; ; ) {
-            const control = await find();
-            if (!counted) {
-                this.driver.budget.take("action");
-                counted = true;
-            }
-            const start = performance.now();
-            const sent = await send(control);
-            this.receipt.sendMs = performance.now() - start;
-            if (sent.ok) {
-                this.receipt.effect = "dispatched";
-                this.sinceSeen++;
-                return;
-            }
-            this.receipt.effect = "not_started";
-            if (sent.user) {
-                await this.untilUserLeaves();
-            } else if (attempt++ === 3) {
-                throw new Halt("hold", `Nothing was sent: ${sent.reason}`);
-            }
-            await this.observe();
-        }
-    }
-
-    private async tap(control: Control, value?: string): Promise<Sent & { value?: string }> {
-        const { row } = control;
-        const { bridge, budget } = this.driver;
-        this.receipt.via = "tap";
-        this.receipt.effect = "unknown";
-        const result = await bridge.run({
-            args: [
-                "tap",
-                String(row.index),
-                "--role",
-                row.role,
-                ...(row.truncated?.includes("label") ? [] : ["--label", row.label]),
-                ...(row.identifier ? ["--identifier", row.identifier] : []),
-                ...(value === undefined ? [] : ["--value", value]),
-            ],
-            signal: budget.signal,
-            timeoutMs: budget.remaining(),
-        });
-        if (result.ok) {
-            this.dirty = true;
-            this.unchecked++;
-            return { ok: true, ...(typeof result.value === "string" ? { value: result.value } : {}) };
-        }
-
-        return this.refused(result.refusal, result.dispatchState, result.error);
-    }
-
-    /** One action through the full check: the window must be exactly as observed. */
-    private async strict(run: (common: StrictCall) => ReturnType<ComputerUse["click"]>): Promise<Sent> {
-        const { state } = await this.settle();
-        const { budget } = this.driver;
-        this.receipt.via = "act";
-        this.receipt.effect = "unknown";
-        const result = await run({
-            app: state.app,
-            window_id: state.window.id,
-            signal: budget.signal,
-            timeout_ms: budget.remaining(),
-        });
-        if (result.ok) {
-            this.dirty = true;
-            if (result.state) {
-                this.receipt.effect = "dispatched";
-                this.take(this.driver.accept(result.state));
-            }
-
-            return { ok: true };
-        }
-
-        return this.refused(
-            result.refusal,
-            result.action.effect === "not_started" ? "not_started" : "uncertain",
-            result.error
+    /** A change of another window is named with its place, because undo works only in the first one. */
+    private changed(change: Change) {
+        const { state } = this.page;
+        const elsewhere = this.home && (this.home.pid !== state.pid || this.home.window !== state.window.id);
+        this.changes.push(
+            elsewhere && change.kind !== "other"
+                ? { ...change, where: `${say(state.window.title.slice(0, 200))} of ${state.appName ?? state.app}` }
+                : change
         );
     }
 
-    private async refused(refusal: unknown, dispatchState: unknown, error = "the app gave no reason"): Promise<Sent> {
-        if (refusal === "user_stop") {
-            throw new Halt("stop", STOPPED_BY_USER);
-        }
-        if (dispatchState === "not_started") {
-            this.receipt.effect = "not_started";
-            return { ok: false, reason: error, ...(refusal === "user_takeover" ? { user: true as const } : {}) };
-        }
-        this.dirty = true;
-        if (refusal === "user_takeover") {
-            await this.untilUserLeaves();
-            await this.observe();
-            throw new Halt("hold", "The user took over while this step was sent. It may have run, so look first.");
-        }
-
-        throw new Halt("stop", `Nobody knows if this step ran: ${error}`);
-    }
-
-    /** The clock stands still while the user works in the window. */
-    private async untilUserLeaves() {
-        const { bridge, budget } = this.driver;
-        if (this.plan.takeover === "stop") {
-            throw new Halt("stop", "The user took over.");
-        }
-        const wait = budget.hold();
-        try {
-            const end = performance.now() + this.patience.takeoverMs;
-            for (;;) {
-                const left = Math.floor(end - performance.now());
-                if (left <= 0) {
-                    throw new Halt("stop", "The user is still working in this window.");
-                }
-                const longest = Math.min(10_000, left);
-                const result = await bridge.run({
-                    args: ["quiet", String(this.patience.quietMs), String(longest)],
-                    signal: budget.signal,
-                    timeoutMs: longest + 2000,
-                });
-                if (result.stopped === true) {
-                    throw new Halt("stop", STOPPED_BY_USER);
-                }
-                if (!result.ok) {
-                    throw new Error(result.error ?? "Could not see if the user is done");
-                }
-                if (result.quiet === true) {
-                    return;
-                }
-                await abortableSleep(1, budget.signal);
-            }
-        } finally {
-            wait.release();
-        }
-    }
-
-    /** A person says yes to the real control, not to the sentence the model wrote about it. */
-    private async permission(action: string, control: Control | undefined, question?: string) {
-        const { budget, confirm } = this.driver;
-        const { app } = this.page.state;
-        if (this.plan.confirm === "refuse") {
-            throw new Halt("stop", `${action} needs a yes from the user.`, action);
-        }
-        const wait = budget.hold();
-        try {
-            const { answer, reason } = await confirm.ask({
-                app,
-                question: question?.slice(0, 300) || `${action}?`,
-                steps: [{ label: action, bounds: control?.row.bounds }],
-                timeoutMs: this.patience.confirmMs,
-                signal: budget.signal,
-            });
-            if (answer !== "yes") {
-                const why = {
-                    user: `The user said no to: ${action}.`,
-                    timeout: `Nobody answered in time: ${action}.`,
-                    no_screen: `Nobody can be asked on this Mac now: ${action}.`,
-                    cancelled: "The run was cancelled.",
-                }[reason];
-                throw new Halt("stop", why, reason === "user" ? undefined : action);
-            }
-        } finally {
-            wait.release();
-        }
-    }
-
-    /** All checks first, then the question, then one strict action on the same control. */
-    private async final(
-        action: string,
-        find: () => Promise<Control | undefined>,
-        send: (control?: Control) => Promise<Sent>,
-        question?: string
-    ) {
-        await this.settle();
-        const asked = await find();
-        await this.permission(action, asked, question);
-        const same = async () => {
-            await this.observe(asked?.region !== undefined);
-            const now = await find();
-            if (
-                now?.row.role !== asked?.row.role ||
-                now?.row.label !== asked?.row.label ||
-                now?.row.identifier !== asked?.row.identifier ||
-                now?.count !== asked?.count
-            ) {
-                throw new Halt("hold", `${action}: the control changed while the user decided.`);
-            }
-
-            return now;
-        };
-        await this.deliver(same, send);
-    }
-
-    private async click(step: Extract<ActionStep, { op: "click" }>, question?: string) {
-        const find = () => this.find(step.target, (control) => control.pressable);
-        const { computer } = this.driver;
+    private async click(step: Step<"click">, question?: string) {
+        const { how } = step;
+        // A right click only opens a menu. The choice in it is the step that counts.
+        const harmful = (control: Control) => control.risky && how !== "right";
+        const find = () =>
+            this.find(step.target, { fits: (control) => how !== undefined || control.pressable, things: true });
         const press = (control?: Control) =>
             this.strict((common) =>
-                computer.click({
+                this.computer.click({
                     ...common,
                     background: true,
+                    ...(how === "double" ? { click_count: 2 } : {}),
+                    ...(how === "right" ? { mouse_button: "right" } : {}),
                     ...(control?.region ? { region_ref: control.region } : { element_ref: control?.row.ref }),
                 })
             );
         const first = await find();
-        const before = switchedOn(first);
+        const before = how ? undefined : switchedOn(first);
         const change: Change =
             before === undefined
                 ? { kind: "other", step: nameStep(step) }
                 : { kind: "toggle", ...numbered(first), before };
-        if (first.risky || question) {
+        if (harmful(first) || question) {
             await this.final(nameStep(step), find, press, question);
-            this.changes.push(change);
+            this.changed(change);
             return;
         }
 
         await this.deliver(find, async (control) => {
-            if (!control || control.risky) {
+            if (!control || harmful(control)) {
                 // The page changed under the name since the first look.
                 throw new Halt("hold", `${nameStep(step)}: the control changed.`);
             }
-
-            return control.region || this.plan.strict ? press(control) : this.tap(control);
+            // An open menu answers a press only when it closes, and the full action knows that.
+            const full = how || control.region || !control.pressable || control.kind === "menu" || this.plan.strict;
+            return full ? press(control) : this.tap(control);
         });
-        this.changes.push(change);
+        this.changed(change);
     }
 
-    private async type(step: Extract<ActionStep, { op: "type" }>, question?: string) {
-        if (!this.plan.compose && !foldText(this.plan.goal).includes(foldText(step.text))) {
-            throw new Halt("hold", `Only text from the goal may be typed, and ${say(step.text)} is not in it.`);
+    /** The whole value of a control. An observation cuts a long one. */
+    whole({ row }: Control): string | undefined {
+        if (!row.truncated?.includes("value")) {
+            return String(row.value ?? "");
         }
+        const [full] = this.computer.get_elements({
+            app: this.page.state.app,
+            offset: row.index,
+            limit: 1,
+            text_limit: TEXT_LIMIT,
+        }).elements;
+        return full?.ref === row.ref && !full.truncated?.includes("value") ? String(full.value ?? "") : undefined;
+    }
+
+    private async fill(step: Step<"type" | "paste">, text: string, question?: string) {
         const find = async () => {
-            const control = await this.find(step.target, (candidate) => candidate.editable);
+            const control = await this.find(step.target, { fits: (candidate) => candidate.editable });
             if (secretText(`${control.row.label} ${control.row.identifier ?? ""}`)) {
                 throw new Halt("stop", `${say(control.name)} asks for a secret. The user types it.`, nameStep(step));
             }
@@ -461,7 +212,8 @@ export class Hands {
             await this.permission(nameStep(step), await find(), question);
         }
         const first = await find();
-        if (first.row.value === step.text) {
+        const before = this.whole(first);
+        if (before === text) {
             return;
         }
         let written: string | undefined;
@@ -471,48 +223,47 @@ export class Hands {
             }
             if (this.plan.strict) {
                 return this.strict((common) =>
-                    this.driver.computer.set_value({ ...common, element_ref: control.row.ref, value: step.text })
+                    this.computer.set_value({ ...common, element_ref: control.row.ref, value: text })
                 );
             }
-            const sent = await this.tap(control, step.text);
-            written = sent.value;
+            const sent = await this.tap(control, text);
+            written = sent.ok ? sent.value : undefined;
             return sent;
         });
         if (written === undefined) {
             await this.settle();
-            written = String((await find()).row.value ?? "");
+            written = this.whole(await find()) ?? "";
         }
-        this.changes.push({
-            kind: "text",
-            ...numbered(first),
-            before: String(first.row.value ?? ""),
-            after: written,
-        });
-        if (written !== step.text && !(step.text.trim() && Number(written) === Number(step.text))) {
+        this.changed(
+            before === undefined || written.length > TEXT_LIMIT
+                ? // Half of the old text is worse than none, so this one is not offered to undo.
+                  { kind: "other", step: nameStep(step).slice(0, 1000) }
+                : { kind: "text", ...numbered(first), before, after: written }
+        );
+        if (written !== text && !(text.trim() && Number(written) === Number(text))) {
             throw new Halt("hold", `The field ${say(step.target.name)} now says ${say(written.slice(0, 200))}.`);
         }
     }
 
-    private async key(step: Extract<ActionStep, { op: "key" }>, question?: string) {
+    private async key(step: Step<"key">, question?: string) {
         const { elements } = (await this.settle()).state;
         const focused = elements.find((row) => row.focused);
         const send = () =>
-            this.strict((common) => this.driver.computer.press_key({ ...common, key: step.key, activate: false }));
-        const nothing = async () => undefined;
+            this.strict((common) => this.computer.press_key({ ...common, key: step.key, activate: false }));
         if (question || riskyKey(step.key, focused && `${focused.label} ${focused.identifier ?? ""}`)) {
             const place = focused?.label ? ` in ${say(focused.label.slice(0, 80))}` : "";
             await this.final(`${nameStep(step)}${place}`, nothing, send, question);
         } else {
             await this.deliver(nothing, send);
         }
-        this.changes.push({ kind: "other", step: nameStep(step) });
+        this.changed({ kind: "other", step: nameStep(step) });
     }
 
-    private async scroll(step: Extract<ActionStep, { op: "scroll" }>, question?: string) {
+    private async scroll(step: Step<"scroll">, question?: string) {
         const area = ({ row }: Control) => (row.bounds ? row.bounds.width * row.bounds.height : 0);
         const find = async () => {
             if (step.target) {
-                return this.find(step.target, (control) => control.scrollable);
+                return this.find(step.target, { fits: (control) => control.scrollable });
             }
             const [largest] = (await this.settle()).controls
                 .filter((control) => control.scrollable)
@@ -525,7 +276,7 @@ export class Hands {
         };
         const send = (control?: Control) =>
             this.strict((common) =>
-                this.driver.computer.scroll({
+                this.computer.scroll({
                     ...common,
                     element_ref: control?.row.ref,
                     direction: step.direction,
@@ -535,22 +286,27 @@ export class Hands {
         return question ? this.final(nameStep(step), find, send, question) : this.deliver(find, send);
     }
 
-    /** A place means something only in the picture the planner saw. */
-    private async point(step: Extract<ActionStep, { op: "point" }>, question?: string) {
+    /** A place means something only in the picture the planner saw. Returns it on the screen and in the picture. */
+    private async spot({ x: thousandthX, y: thousandthY }: Spot) {
         const { state } = this.page;
-        const { screenshot } = state;
+        const { screenshot, window } = state;
         if (!this.plan.allow_points) {
             throw new Halt("hold", "Points are turned off for this run. Use a name.");
         }
         if (!screenshot || this.seen !== this.page || this.sinceSeen > 0 || !(await this.observer.current())) {
             throw new Halt("hold", "The window is not the one in your picture any more.");
         }
-        const [x, y] = [step.x / 1000, step.y / 1000];
-        const covered = this.page.controls.find(({ row, risky }) => {
-            const b = row.bounds;
-            const px = state.window.x + x * state.window.width;
-            const py = state.window.y + y * state.window.height;
-            return risky && b && px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + b.height;
+        const [x, y] = [thousandthX / 1000, thousandthY / 1000];
+        const screen = { x: window.x + x * window.width, y: window.y + y * window.height };
+        const covered = this.page.controls.find(({ row: { bounds: b }, risky }) => {
+            return (
+                risky &&
+                b &&
+                screen.x >= b.x &&
+                screen.x < b.x + b.width &&
+                screen.y >= b.y &&
+                screen.y < b.y + b.height
+            );
         });
         if (covered) {
             throw new Halt("hold", `That place is ${say(covered.name)}. Click it by its name.`);
@@ -560,29 +316,105 @@ export class Hands {
         } catch (error) {
             throw new Halt("hold", error instanceof Error ? error.message : "That place cannot be clicked.");
         }
+
+        return { screen, image: { x: x * screenshot.width, y: y * screenshot.height } };
+    }
+
+    private async point(step: Step<"point">, question?: string) {
+        const { image } = await this.spot(step);
         if (question) {
             await this.permission(nameStep(step), undefined, question);
             if (!(await this.observer.current())) {
                 throw new Halt("hold", "The window changed while the user decided.");
             }
         }
+        await this.once(() =>
+            this.strict((common) =>
+                this.computer.click({ ...common, ...image, coordinate_space: "image", background: true })
+            )
+        );
+        this.changed({ kind: "other", step: `${nameStep(step)} (${step.x} ${step.y})` });
+    }
+
+    /** Input by place is never tried again: the place may belong to something else by then. */
+    private async once(send: () => Promise<Sent>) {
         this.driver.budget.take("action");
         const start = performance.now();
-        const sent = await this.strict((common) =>
-            this.driver.computer.click({
-                ...common,
-                x: x * screenshot.width,
-                y: y * screenshot.height,
-                coordinate_space: "image",
-                background: true,
-            })
-        );
+        const sent = await send();
         this.receipt.sendMs = performance.now() - start;
         if (!sent.ok) {
             throw new Halt("hold", `Nothing was sent: ${sent.reason}`);
         }
         this.sinceSeen++;
-        this.changes.push({ kind: "other", step: `${nameStep(step)} (${step.x} ${step.y})` });
+    }
+
+    private async menuItem(path: string[]) {
+        const start = performance.now();
+        for (;;) {
+            const reply = await this.call(["menu", "--path", SafeJSON.stringify(path)]);
+            const { data } = z.object({ path: z.array(z.string()).min(1), enabled: z.boolean() }).safeParse(reply);
+            if (reply.ok && data?.enabled) {
+                this.receipt.findMs = performance.now() - start;
+                return data.path;
+            }
+            const choices = z.array(z.string()).safeParse(reply.choices).data ?? [];
+            const problem = data
+                ? `${say(data.path.join(" > "))} is off now.`
+                : `In the menus: ${reply.error ?? "nothing found"}.${choices.length ? ` There is: ${choices.map(say).join(", ")}.` : ""}`;
+            if (performance.now() - start >= this.findLimit) {
+                throw new Halt("hold", problem);
+            }
+            await this.pause(150);
+        }
+    }
+
+    private async menu(step: Step<"menu">, question?: string) {
+        await this.keepUp();
+        const titles = await this.menuItem(step.path);
+        const named = nameStep({ op: "menu", path: titles });
+        const send = () => this.direct("menu", ["menu", "--path", SafeJSON.stringify(titles), "--press", "true"]);
+        await (question || titles.some(riskyText)
+            ? this.final(named, nothing, send, question)
+            : this.deliver(nothing, send));
+        this.changed({ kind: "other", step: named });
+    }
+
+    private async drag(step: Step<"drag">, question?: string) {
+        const end = async (spot: ControlName | Spot) => {
+            if (!("name" in spot)) {
+                return { ...(await this.spot(spot)).screen, risky: false };
+            }
+            const control = await this.find(spot, anything);
+            const place = middle(control.row);
+            if (!place) {
+                throw new Halt("hold", `${say(control.name)} has no place on the screen.`);
+            }
+
+            return { ...place, risky: control.risky || isTrash(control.name) };
+        };
+        await this.settle();
+        const ends = async () => ({ from: await end(step.from), to: await end(step.to) });
+        const asked = await ends();
+        if (question || asked.to.risky) {
+            await this.permission(nameStep(step), undefined, question);
+            // Both ends are found again below, and a place in the picture is refused when the window changed.
+            await this.observe();
+        }
+        const { from, to } = await ends();
+        await this.once(() =>
+            this.strict((common) =>
+                this.computer.drag({
+                    ...common,
+                    from_x: from.x,
+                    from_y: from.y,
+                    to_x: to.x,
+                    to_y: to.y,
+                    coordinate_space: "screen",
+                    background: true,
+                })
+            )
+        );
+        this.changed({ kind: "other", step: nameStep(step) });
     }
 
     private async expect(text: string) {
@@ -598,10 +430,137 @@ export class Hands {
             if (spent >= limit) {
                 throw new Halt("hold", `${say(text)} did not appear.`);
             }
-            await this.observer.wake(Math.min(250, limit - spent));
+            await this.pause(Math.min(250, limit - spent));
             // Late in the wait, read the words of the picture too: a canvas has no other text.
             await this.observe(spent > limit / 2);
         }
+    }
+
+    /** The native side watches for the text and presses at once. Text and control are both chosen before the event. */
+    private async when({ text, target }: Step<"when">) {
+        if (riskyText(target.name)) {
+            throw new Halt(
+                "hold",
+                `${say(target.name)} needs a yes from the user, so it cannot be pressed at once. Write expect, and then click.`
+            );
+        }
+        if (target.nth) {
+            throw new Halt("hold", "when needs a name that only one control has. A number is not possible there.");
+        }
+        await this.settle();
+        const { budget } = this.driver;
+        const { receipt } = this;
+        const end = performance.now() + Math.min(this.patience.whenMs, budget.remaining() - 500);
+        receipt.via = "react";
+        budget.take("action");
+        for (;;) {
+            this.driver.attend?.();
+            const left = Math.floor(end - performance.now());
+            if (left <= 0) {
+                receipt.effect = "none";
+                throw new Halt("hold", `${say(text)} did not appear, or ${say(target.name)} did not.`);
+            }
+            receipt.effect = "unknown";
+            const slice = Math.min(1000, left);
+            const reply = await this.call(
+                ["react", String(slice), "--when", text, "--label", target.name],
+                slice + 4000
+            );
+            if (!reply.ok) {
+                const { user, reason } = await this.refused(reply.refusal, reply.dispatchState, reply.error);
+                if (!user) {
+                    throw new Halt("hold", `Nothing was sent: ${reason}`);
+                }
+                await this.untilUserLeaves();
+                continue;
+            }
+            if (reply.fired === true) {
+                this.sent(reply.opened === "dialog");
+                this.sinceSeen++;
+                receipt.reactMs = typeof reply.reactMs === "number" ? reply.reactMs : undefined;
+                this.changed({ kind: "other", step: `Click ${say(target.name)}` });
+                return;
+            }
+        }
+    }
+
+    private async copy({ target }: Step<"copy">) {
+        await this.settle();
+        const control = await this.find(target, anything);
+        if (secretField(control.row)) {
+            throw new Halt("hold", `${say(control.name)} holds a secret. Only the user copies it.`);
+        }
+        const value = this.whole(control);
+        if (value === undefined) {
+            throw new Halt("hold", `The text of ${say(control.name)} is too long to keep.`);
+        }
+        const text = value || (control.editable ? "" : control.row.label);
+        if (!text.trim()) {
+            throw new Halt("hold", `${say(control.name)} is empty.`);
+        }
+        this.keeping = { name: control.name, text };
+    }
+
+    /** The user presses it. The hands only point. */
+    private async pointOut({ target }: Step<"show">) {
+        const control = await this.find(target, anything);
+        if (!control.region) {
+            const reply = await this.call(["show", String(control.row.index)]);
+            if (!reply.ok) {
+                throw new Halt("hold", `${say(control.name)} cannot be shown: ${reply.error ?? "no reason"}`);
+            }
+        }
+        this.shown.push({ name: control.name, bounds: control.row.bounds });
+    }
+
+    private async window(title: string) {
+        const wanted = foldText(title);
+        await this.settle();
+        // The planner knows that a window comes, so it gets more time than a name that may be wrong.
+        const limit =
+            performance.now() +
+            (this.sinceSeen === 0
+                ? this.patience.findStillMs
+                : Math.min(this.patience.expectMs, this.driver.budget.remaining() / 2));
+        for (;;) {
+            const here = this.page.state.window.id;
+            const windows = (this.page.state.windows ?? []).filter((window) => !window.secondary);
+            const same = windows.filter((window) => foldText(window.title) === wanted);
+            const alike = same.length ? same : windows.filter((window) => foldText(window.title).includes(wanted));
+            const others = alike.filter((window) => window.windowId !== here);
+            const isHere = others.length < alike.length;
+            const late = performance.now() >= limit;
+            // "Reports" is open while "Report" comes, so a title that is only alike counts here at the end of the wait.
+            if (isHere && (same.length || late)) {
+                return;
+            }
+            if (others.length > 1) {
+                throw new Halt("hold", `${others.length} windows are named ${say(title)}.`);
+            }
+            if (others.length === 1) {
+                this.turnTo(others[0].windowId);
+                await this.settle();
+                return;
+            }
+            if (late) {
+                const titles = windows.flatMap((window) => (window.title ? [say(window.title)] : []));
+                throw new Halt("hold", `There is no window ${say(title)}. There is: ${titles.join(", ") || "one"}.`);
+            }
+            await this.pause(150);
+            await this.observe();
+        }
+    }
+
+    private async open(app: string) {
+        await this.settle();
+        const problem = this.driver.enter
+            ? await this.driver.enter(app)
+            : "This run works in one app. The caller names the others.";
+        if (problem) {
+            throw new Halt("hold", problem);
+        }
+        this.moved(true);
+        await this.settle();
     }
 
     /**
@@ -617,9 +576,8 @@ export class Hands {
             if (left <= 0) {
                 return;
             }
-            await this.observer.wake(Math.min(250, left));
+            await this.pause(Math.min(250, left));
             await this.observe();
         }
     }
 }
-type StrictCall = { app: string; window_id: number; signal: AbortSignal; timeout_ms: number };
