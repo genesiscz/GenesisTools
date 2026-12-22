@@ -9,6 +9,7 @@ import { waitForPath } from "@genesiscz/utils/fs/watcher";
 import { optIn } from "@genesiscz/utils/test/skip";
 import { analyzeTrack } from "./analyze";
 import { recordBreak } from "./breakbeat";
+import { grid } from "./compose";
 import { applyChain, applyTrim, peakOf } from "./devices";
 import { DRUM_NAMES, playDrum } from "./drums";
 import { Curve, RATE, type Stereo, stereo } from "./dsp";
@@ -813,6 +814,38 @@ describe("sounds that a program makes", () => {
         ).rejects.toThrow("Unknown groove nope; choose rush");
     }, 30_000);
 
+    test("a syllable at the very start still has its vowel", async () => {
+        const source = sourceSchema.parse({ kind: "singer", words: ["F AO"], layers: 1 });
+
+        if (source.kind !== "singer") {
+            throw new Error("not a singer source");
+        }
+
+        const at = async (seconds: number) => {
+            const notes = [{ at: seconds, duration: 0.08, midi: 57, velocity: 110 }];
+            const { left } = await sing({ source, notes, samples: RATE, seed: 2 });
+            const from = Math.round(seconds * RATE);
+            return energy(left, from, from + RATE / 5);
+        };
+        // The F alone holds about a tenth of the energy of the syllable.
+        expect(await at(0)).toBeGreaterThan((await at(0.5)) * 0.4);
+    });
+
+    test("a long rim keeps its tail, and a filter rings out after its note", async () => {
+        const notes = [{ at: 0, duration: 0.2, midi: 60, velocity: 110 }];
+        const rim = playDrum({ source: drumSource("rim", { decay: 8, vary: 0 }), notes, samples: RATE, seed: 1 });
+        expect(energy(rim.left, RATE * 0.2, RATE * 0.4)).toBeGreaterThan(0.01);
+
+        const patch = resolvePatch({
+            oscillators: [{ wave: "saw" }],
+            envelope: { attack: 0.001, decay: 0.01, sustain: 1, release: 0.002 },
+            filter: { type: "lowpass", cutoff: 80, q: 8 },
+        });
+        const { left } = await renderSynth({ patch, notes, samples: RATE * 2, seed: 1 });
+        const end = left.findLastIndex((sample) => sample !== 0);
+        expect(Math.abs(left[end])).toBeLessThan(1e-4);
+    });
+
     test("a singer needs a vowel to hold, and names the sounds they know", async () => {
         const perform = (words: string[]) => {
             const source = sourceSchema.parse({ kind: "singer", words });
@@ -914,6 +947,42 @@ describe("the mixing desk", () => {
         expect(ducked.after).toBeGreaterThan(plain.after * 0.3);
     });
 
+    test("a dry drive changes nothing, and the loudness range counts a quiet half", async () => {
+        const buffer = tone(300, 0.2, 0.4);
+        const before = buffer.left.slice();
+        await applyEffects({
+            buffer,
+            effects: { drive: { amount: 12, mix: 0 } },
+            lanes: new Map(),
+            triggers: () => [],
+        });
+        expect(buffer.left).toEqual(before);
+
+        const halves = tone(997, 30, 10 ** (-10 / 20));
+        halves.left.fill(0, RATE * 15);
+        halves.right.fill(0, RATE * 15);
+        const quiet = tone(997, 15, 10 ** (-28 / 20));
+        halves.left.set(quiet.left, RATE * 15);
+        halves.right.set(quiet.right, RATE * 15);
+        expect(loudness(halves).range).toBeCloseTo(18, 0);
+    });
+
+    test("a master chain needs the stem mixer, and a duck may name a part that never plays", () => {
+        expect(needsStems(minimal)).toBe(false);
+        expect(needsStems(scoreSchema.parse({ ...minimal, master: { chain: [{ kind: "clip", over: 3 }] } }))).toBe(
+            true
+        );
+
+        const track = grid(120, ["kick", "sub"]);
+        track.put("sub", 0, 0, 4, 36, 100);
+        const source = drumSource("kick.punch");
+        const parts = track.parts({
+            kick: { source },
+            sub: { source, effects: { duck: { by: ["kick"], depth: 1, release: 100 } } },
+        });
+        expect(scoreSchema.safeParse({ ...minimal, parts }).success).toBe(true);
+    });
+
     test("a bus takes its parts, sets one level for them, and one thread or four make the same sound", async () => {
         const render = (threads: number) => mixScore({ score: drums, folder: "/", soundfont: "", threads });
         const one = await render(1);
@@ -959,10 +1028,14 @@ describe("the mixing desk", () => {
             const wav = join(dir, "tone.wav");
             await writeFloatWav(wav, tone(1000, 2, 0.5));
             const report = await analyzeTrack({ file: wav });
+            const short = bandLevels(tone(1000, 0.2, 0.5));
+            expect(Math.max(...short.level)).toBeGreaterThan(-3);
             const loudest = report.bands.reduce((best, band) => (band.db > best.db ? band : best));
             expect(loudest.hz).toBeGreaterThan(890);
             expect(loudest.hz).toBeLessThan(1130);
             expect(report.notes.join("\n")).toMatch(/50 Hz stands \d+ dB under/);
+            await writeFloatWav(wav, stereo(RATE));
+            expect((await analyzeTrack({ file: wav })).passage.lufs).toBeNull();
         } finally {
             await rm(dir, { recursive: true, force: true });
         }

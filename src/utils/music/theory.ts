@@ -41,7 +41,10 @@ export class Key {
         return this.root + this.steps[degree - turn * size] + 12 * (turn + octave);
     }
 
-    /** The note `degree` steps of the scale over the root that is closest to `midi`. */
+    /**
+     * The note `degree` steps of the scale over a root, where the root is the one closest to `midi`. All degrees count
+     * from that one root, so a tune keeps its shape: degree 7 lies an octave over degree 0 and never folds onto it.
+     */
     near(midi: number, degree: number): number {
         const octave = Math.round((midi - this.root) / 12);
         return this.note(degree, octave);

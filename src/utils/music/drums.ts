@@ -120,7 +120,7 @@ function rush(
         rand: () => number;
     }
 ): void {
-    const filters = [0, 1].map(() => {
+    const [left, right] = [0, 1].map(() => {
         const pair = { high: new Svf(), low: new Svf() };
         pair.high.set(options.low, Math.SQRT1_2);
         pair.low.set(Math.min(20000, options.high), Math.SQRT1_2);
@@ -143,15 +143,12 @@ function rush(
             Math.min(1, n / attack) *
             (body * (1 - burst) + burst * Math.exp((-46 * t) / options.decay));
         const shared = options.rand() * 2 - 1;
-        const sides = [
-            shared * (1 - width) + (options.rand() * 2 - 1) * width,
-            shared * (1 - width) + (options.rand() * 2 - 1) * width,
-        ];
-        filters.forEach((pair, side) => {
-            pair.high.tick(sides[side]);
-            pair.low.tick(pair.high.high);
-            out[side === 0 ? "left" : "right"][start + n] += pair.low.low * level;
-        });
+        left.high.tick(shared * (1 - width) + (options.rand() * 2 - 1) * width);
+        left.low.tick(left.high.high);
+        out.left[start + n] += left.low.low * level;
+        right.high.tick(shared * (1 - width) + (options.rand() * 2 - 1) * width);
+        right.low.tick(right.high.high);
+        out.right[start + n] += right.low.low * level;
     }
 }
 
@@ -513,7 +510,7 @@ function skin(options: { pitch: number; decay: number; slap: number; bend: numbe
 }
 
 const rim: Voice = (hit) => {
-    const out = canvas(0.16);
+    const out = canvas(0.16 * Math.max(1, hit.decay));
     modes(out, {
         base: 510 * hit.tune,
         ratios: [1, 3.31, 4.12, 5.27, 7.1],

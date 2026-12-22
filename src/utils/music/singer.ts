@@ -136,11 +136,14 @@ function phrase(notes: Note[], words: string[]): Segment[] {
         const end = note.at + note.duration;
         // A short note squeezes its consonants, so that a vowel is always heard.
         const squeeze = Math.min(1, (note.duration * 0.45) / Math.max(0.001, codaTime));
-        let at = Math.max(0, note.at - onset.reduce((sum, sound) => sum + (sound.length ?? 0), 0));
+        const onsetTime = onset.reduce((sum, sound) => sum + (sound.length ?? 0), 0);
+        // At the start of a score there may be no room before the note. Then the onset takes at most a part of it.
+        const press = Math.min(1, (note.at + note.duration * 0.3) / Math.max(0.001, onsetTime));
+        let at = Math.max(0, note.at - onsetTime);
 
         for (const sound of onset) {
-            segments.push({ from: at, to: at + (sound.length ?? 0), sound });
-            at += sound.length ?? 0;
+            segments.push({ from: at, to: at + (sound.length ?? 0) * press, sound });
+            at += (sound.length ?? 0) * press;
         }
 
         const vowelEnd = end - codaTime * squeeze;

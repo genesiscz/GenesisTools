@@ -10,7 +10,7 @@ export { withMusicSignal } from "./process";
 export { renderScore } from "./render";
 export { installSamples, listSampleSets, resolveSample, sampleNames } from "./samples";
 export { builtinScore, TRACK_KEYS } from "./scores";
-export { composeSong, type SongLength, STYLE_NAMES, STYLES } from "./song";
+export { composeSong, SONG_LENGTHS, type SongLength, STYLE_NAMES, STYLES } from "./song";
 export { installSoundfont, PINNED_SOUNDFONT, soundfontPaths, verifySoundfont } from "./soundfont";
 export { mixScore, needsStems, resolvePatch } from "./stems";
 export { CHOSEN_TAP, TAPS, tapAudio, tapAudition } from "./taps";

@@ -7,7 +7,7 @@ import { jungle } from "./styles/jungle";
 import { liquid } from "./styles/liquid";
 import { neuro } from "./styles/neuro";
 
-export type { SongLength } from "./sketch";
+export { SONG_LENGTHS, type SongLength } from "./sketch";
 export type { Style } from "./style";
 
 export const STYLES = { liquid, neuro, "jump-up": jumpUp, jungle } satisfies Record<string, Style>;

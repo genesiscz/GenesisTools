@@ -93,7 +93,8 @@ export function loudness(buffer: Stereo): Loudness {
     const blocks = [...windows(hops, 4).slice(3)];
     const integrated = toLufs(gatedMean(blocks, 10));
     const three = windows(hops, 30);
-    const floor = toLufs(gatedMean([...three.slice(29)], 0)) - 20;
+    // Without a relative gate this is the plain mean of what passes the absolute gate, as EBU Tech 3342 asks.
+    const floor = toLufs(gatedMean([...three.slice(29)], Number.POSITIVE_INFINITY)) - 20;
     const spread = [...three.slice(29)].map(toLufs).filter((value) => value > ABSOLUTE_GATE && value > floor);
     spread.sort((a, b) => a - b);
     const at = (share: number) => spread[Math.round((spread.length - 1) * share)] ?? 0;

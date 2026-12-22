@@ -6,6 +6,9 @@ import { runStemJob, type StemJob } from "./stem";
 /** A stem of a five-minute song holds about 115 MB, so more threads cost memory and little time is left to win. */
 const MOST_THREADS = 8;
 
+/** The longest wait for one stem. A stem of an hour takes a few minutes, so past this the thread hangs. */
+const STEM_DEADLINE_MS = 900_000;
+
 export const defaultThreads = () => Math.max(1, Math.min(MOST_THREADS, availableParallelism() - 2));
 
 interface Answer {
@@ -17,7 +20,7 @@ interface Answer {
 export class StemPool {
     private readonly idle: Worker[] = [];
     private readonly all: Worker[] = [];
-    private readonly waiting: ((worker: Worker) => void)[] = [];
+    private readonly waiting: { resolve: (worker: Worker) => void; reject: (error: Error) => void }[] = [];
 
     constructor(private readonly threads: number) {}
 
@@ -34,14 +37,15 @@ export class StemPool {
             return worker;
         }
 
-        return new Promise((resolve) => this.waiting.push(resolve));
+        // Each thread answers or runs into its deadline, and then this one gets its turn or the pool closes.
+        return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
     }
 
     private giveBack(worker: Worker): void {
         const next = this.waiting.shift();
 
         if (next) {
-            next(worker);
+            next.resolve(worker);
         } else {
             this.idle.push(worker);
         }
@@ -56,34 +60,41 @@ export class StemPool {
 
         const signal = musicSignal();
         const worker = await this.borrow();
-        signal?.throwIfAborted();
+        const abort = Promise.withResolvers<never>();
+        const onAbort = () => abort.reject(signal?.reason);
+        const deadline = setTimeout(
+            () => abort.reject(new Error(`A stem thread gave no answer in ${STEM_DEADLINE_MS / 60_000} minutes`)),
+            STEM_DEADLINE_MS
+        );
+        signal?.addEventListener("abort", onAbort, { once: true });
 
         try {
-            return await new Promise<Stereo>((resolve, reject) => {
-                const abort = () => reject(signal?.reason);
-                signal?.addEventListener("abort", abort, { once: true });
+            signal?.throwIfAborted();
+            const answer = new Promise<Stereo>((resolve, reject) => {
                 worker.onmessage = (event: MessageEvent<Answer>) => {
-                    signal?.removeEventListener("abort", abort);
-
                     if (event.data.buffer) {
                         resolve(event.data.buffer);
                     } else {
                         reject(new Error(event.data.error ?? "A stem thread answered nothing"));
                     }
                 };
-                worker.onerror = (event) => {
-                    signal?.removeEventListener("abort", abort);
-                    reject(new Error(`A stem thread failed: ${event.message}`));
-                };
+                worker.onerror = (event) => reject(new Error(`A stem thread failed: ${event.message}`));
                 worker.postMessage(job, job.kind === "bus" ? [job.buffer.left.buffer, job.buffer.right.buffer] : []);
             });
+            return await Promise.race([answer, abort.promise]);
         } finally {
+            clearTimeout(deadline);
+            signal?.removeEventListener("abort", onAbort);
             this.giveBack(worker);
         }
     }
 
-    /** Ends every thread, also one that is in the middle of a stem. */
+    /** Ends every thread, also one that is in the middle of a stem. A job that still waits for a thread fails. */
     close(): void {
+        for (const { reject } of this.waiting.splice(0)) {
+            reject(new Error("The stem threads are closed"));
+        }
+
         for (const worker of this.all) {
             worker.terminate();
         }

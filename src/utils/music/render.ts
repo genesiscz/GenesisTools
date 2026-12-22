@@ -20,6 +20,8 @@ export { fluidSynthArgs } from "./fluidsynth";
 /** Room the limiter leaves under the ceiling at first. A lossy encoder lifts the peaks of limited audio. */
 const LIMITER_MARGIN_DB = 1.2;
 const LIMITER_ATTEMPTS = 5;
+/** How far under its level in the mix every exported stem lies. */
+const STEM_HEADROOM_DB = 12;
 /** Loudness the clipper and the limiter may take away. Past it the bass tears, so a guarded master ships quieter. */
 export const MAX_LIMITER_LOSS_DB = 3;
 /** How far the low end may stand over the rest of a guarded mix, in dB. */
@@ -183,7 +185,10 @@ async function limitToTarget(options: {
     return found;
 }
 
-/** Saves each stem that goes by. A DAW lines the files up by itself, because they all start at zero. */
+/**
+ * Saves each stem that goes by. A DAW lines the files up by itself, because they all start at zero. FLAC holds no peak
+ * over full scale and a stem before the master can have one, so all stems ship lower by the same amount.
+ */
 async function stemWriter(
     folder: string,
     scratch: string
@@ -196,8 +201,14 @@ async function stemWriter(
 
     let count = 0;
     return async ({ name, kind, buffer }) => {
-        if (peakOf(buffer) === 0) {
+        const peak = peakOf(buffer);
+
+        if (peak === 0) {
             return;
+        }
+
+        if (peak > gain(STEM_HEADROOM_DB)) {
+            throw new Error(`The stem of ${name} peaks over +${STEM_HEADROOM_DB} dB; lower its gain or give it a trim`);
         }
 
         const raw = join(scratch, "stem.wav");
@@ -210,6 +221,8 @@ async function stemWriter(
             "-nostdin",
             "-i",
             raw,
+            "-af",
+            `volume=-${STEM_HEADROOM_DB}dB`,
             "-sample_fmt",
             "s32",
             join(folder, `${label}.flac`),
@@ -273,7 +286,7 @@ export async function renderScore(options: {
         const samples = Math.round(score.seconds * RATE);
         let mix: Stereo | undefined;
 
-        if (needsStems(score)) {
+        if (needsStems(score) || options.stems) {
             mix = await mixScore({
                 score,
                 folder,

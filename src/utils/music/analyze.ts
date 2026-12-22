@@ -114,6 +114,7 @@ function report(options: { file: string; buffer: Stereo; target: number[]; refer
         against: Number((level[i] - target[i]).toFixed(1)),
         side: Number(side[i].toFixed(1)),
     }));
+    const { lufs } = loudness(passage);
     return {
         file: resolve(options.file),
         seconds: Number(seconds.toFixed(2)),
@@ -122,7 +123,7 @@ function report(options: { file: string; buffer: Stereo; target: number[]; refer
         passage: {
             from,
             seconds: hops / 10,
-            lufs: Number((loudness(passage).lufs ?? -99).toFixed(1)),
+            lufs: lufs === null ? null : Number(lufs.toFixed(1)),
             crestDb: Number(crestDb.toFixed(1)),
         },
         reference: options.reference,

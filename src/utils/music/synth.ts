@@ -149,6 +149,9 @@ class OscState {
     }
 }
 
+/** 100 dB under full scale: a voice that is quieter than this has ended. */
+const SILENCE = 1e-5;
+
 async function renderVoice(options: {
     patch: Patch;
     events: VoiceEvent[];
@@ -187,6 +190,8 @@ async function renderVoice(options: {
     let lfoLevel = 1;
     let fmNow = 1;
     let tableNow = 0;
+    // The loudest sample since the last control tick: a filter still rings after its envelope is done.
+    let ringing = 0;
 
     // A free-running LFO runs on score time: its phase at the onset is its rate, with the lfoRate lane, summed from 0.
     const rateLane = lanes.get("lfoRate");
@@ -247,7 +252,10 @@ async function renderVoice(options: {
         }
 
         if ((n - start) % CONTROL === 0) {
-            if (!open && amp.done && oscs.every((osc) => osc.envelope?.done ?? true)) {
+            const quiet = ringing < SILENCE;
+            ringing = 0;
+
+            if (!open && quiet && amp.done && oscs.every((osc) => osc.envelope?.done ?? true)) {
                 if (next >= events.length) {
                     break;
                 }
@@ -467,6 +475,7 @@ async function renderVoice(options: {
 
         out.left[n] += left * level;
         out.right[n] += right * level;
+        ringing = Math.max(ringing, Math.abs(left), Math.abs(right));
     }
 }
 
