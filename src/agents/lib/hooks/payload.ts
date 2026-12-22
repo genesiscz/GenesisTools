@@ -184,6 +184,10 @@ const NARROW_KEYS = new Set([
     "expectSha256",
     "insertAfter",
     "insertBefore",
+    "text",
+    "append",
+    "at",
+    "expected",
 ]);
 
 /** What a genesis_replace call writes, when its input says so. */

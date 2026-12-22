@@ -83,7 +83,10 @@ describe("genesis_replace with a fake spawner", () => {
         expect(call.argv[0]).toBe(process.execPath);
         expect(call.argv[1]).toBe(FABLE_REPLACE_CLI_PATH);
         expect(existsSync(call.argv[1])).toBe(true);
-        expect(call.argv.slice(2)).toEqual(["--edits", "-", "--json", "--cwd", CWD, "--dry", "--diff", "stat"]);
+        expect(call.argv.slice(2)).toEqual([
+            ...["--edits", "-", "--json", "--cwd", CWD, "--dry", "--diff", "stat"],
+            ...["--report", "short"],
+        ]);
         expect(SafeJSON.parse(call.stdin ?? "", { strict: true })).toEqual(EDITS);
         expect(call.cwd).toBe(CWD);
         expect(call.timeoutMs).toBe(16 * 60_000);
@@ -213,13 +216,31 @@ describe("genesis_replace with a fake spawner", () => {
             [{ cwd: "repo", edits: EDITS }, "cwd must be an absolute path"],
             [{ edits: EDITS }, "cwd is required"],
             [{ cwd: join(CWD, "no-such-folder-for-genesis-replace"), edits: EDITS }, "does not exist"],
-            [{ cwd: CWD }, "pass exactly one of edits, spec, renameModule, editsFile, specFile or renameModuleFile"],
+            [
+                { cwd: CWD },
+                "pass one edit (file with find and replace, insertAfter, insertBefore or append) or exactly one of",
+            ],
             [{ cwd: CWD, edits: EDITS, spec: "@@ a.ts" }, "(got edits and spec)"],
             [{ cwd: CWD, edits: [] }, "edits must be a non-empty array"],
             [{ cwd: CWD, edits: EDITS, dry: true }, 'unknown argument "dry"'],
             [{ cwd: CWD, edits: EDITS, diff: "huge" }, "diff must be one of none, stat, full"],
             [{ cwd: CWD, edits: EDITS, verifyControl: "swift" }, "verifyControl must be one of ts"],
             [{ cwd: CWD, renameModule: "Foo" }, "renameModule must be an object"],
+            [
+                { cwd: CWD, edits: EDITS, file: "a.ts", find: "x", replace: "y" },
+                "file, find, replace stand beside edits",
+            ],
+            [{ cwd: CWD, spec: "@@ a.ts", file: "a.ts", append: "x" }, "(got edits and spec)"],
+            [{ cwd: CWD, conflicts: "yes" }, "conflicts takes true"],
+            [{ cwd: CWD, resolve: ["ours"] }, "resolve must be an object"],
+            [{ cwd: CWD, undo: "--rollback" }, "undo must be the undo id"],
+            [
+                { cwd: CWD, edits: EDITS, temporarily: { command: "true", expects: "fail" } },
+                'unknown argument "expects"',
+            ],
+            [{ cwd: CWD, edits: EDITS, temporarily: { expect: "fail" } }, "temporarily needs a command"],
+            [{ cwd: CWD, edits: EDITS, check: "slow" }, "check must be one of none, fast, full"],
+            [{ cwd: CWD, edits: EDITS, report: "long" }, "report must be one of short, full"],
         ];
 
         for (const [args, message] of refusals) {
@@ -278,7 +299,7 @@ describe("genesis_replace with a fake spawner", () => {
             { spawn }
         );
 
-        expect(calls[0].argv.slice(2)).toEqual(["--json", "--cwd", CWD, "--diff", "full"]);
+        expect(calls[0].argv.slice(2)).toEqual(["--json", "--cwd", CWD, "--diff", "full", "--report", "short"]);
         expect(calls[0].stdin).toBe(spec);
         expect(calls[1].argv.slice(2)).toEqual([
             "--rename-module",
@@ -288,12 +309,91 @@ describe("genesis_replace with a fake spawner", () => {
             CWD,
             "--diff",
             "stat",
+            "--report",
+            "short",
             "--verify",
             "tsc-rs --noEmit -p tsconfig.json",
             "--verify-control",
             "ts",
         ]);
         expect(SafeJSON.parse(calls[1].stdin ?? "", { strict: true })).toEqual(rename);
+    });
+
+    test("a call with a file is one edit, and its unknown keys reach the engine, which names the right one", async () => {
+        const { calls, spawn } = fakeSpawner({
+            stdout: SafeJSON.stringify({ v: 1, ok: true, wrote: ["a.ts:1 +1 -1"] }),
+        });
+        const edit = { file: "a.ts", find: "oldName", replace: "newName", expect: 2 };
+        const answer = answerOf(
+            await handleGenesisReplace({ cwd: CWD, ...edit, check: "none", dryRun: true }, { spawn })
+        );
+
+        expect(answer.structuredContent).toEqual({ v: 1, ok: true, wrote: ["a.ts:1 +1 -1"] });
+        expect(SafeJSON.parse(calls[0].stdin ?? "", { strict: true })).toEqual(edit);
+        expect(calls[0].argv).toContain("--dry");
+        expect(calls[0].argv.slice(-2)).toEqual(["--check", "none"]);
+
+        await handleGenesisReplace({ cwd: CWD, file: "a.ts", old_string: "x", new_string: "y" }, { spawn });
+        expect(SafeJSON.parse(calls[1].stdin ?? "", { strict: true })).toEqual({
+            file: "a.ts",
+            old_string: "x",
+            new_string: "y",
+        });
+    });
+
+    test("the doors around an edit reach the CLI, each with its input on stdin", async () => {
+        const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify({ v: 1, ok: true }) });
+        const prove = { test: "bun test a.test.ts", without: ["a.ts"] };
+        await handleGenesisReplace({ cwd: CWD, conflicts: true }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, resolve: { "a.ts#1": "ours" } }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, prove }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, undo: "cli-1-abc" }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, edits: EDITS, temporarily: "bun test" }, { spawn });
+        await handleGenesisReplace(
+            { cwd: CWD, edits: EDITS, temporarily: { command: "bun test", expect: "fail" } },
+            { spawn }
+        );
+
+        expect(calls.map(({ argv }) => argv.slice(2, 4))).toEqual([
+            ["--conflicts", "--json"],
+            ["--resolve", "-"],
+            ["--prove", "-"],
+            ["--undo", "cli-1-abc"],
+            ["--edits", "-"],
+            ["--edits", "-"],
+        ]);
+        expect(calls.slice(0, 3).map(({ stdin }) => stdin)).toEqual([
+            undefined,
+            SafeJSON.stringify({ "a.ts#1": "ours" }),
+            SafeJSON.stringify(prove),
+        ]);
+        expect(calls[4].argv.slice(-2)).toEqual(["--temporarily", "bun test"]);
+        expect(calls[5].argv.slice(-4)).toEqual(["--temporarily", "bun test", "--expect", "fail"]);
+    });
+
+    test("a short failure keeps its reasons in its fields, and the summary says only what to do next", async () => {
+        const failed = async (report: Record<string, unknown>, args: Record<string, unknown> = { edits: EDITS }) => {
+            const { spawn } = fakeSpawner({ exitCode: 1, stdout: SafeJSON.stringify({ v: 1, ok: false, ...report }) });
+            return detailOf(await handleGenesisReplace({ cwd: CWD, ...args }, { spawn }));
+        };
+        const missed = ['a.ts: "oldName": needle not found'];
+        const miss = await failed({ exitCode: 1, missed, retry: "/tmp/retry/edits.json" });
+        expect(miss.missed).toEqual(missed);
+        expect(String(miss.summary)).toContain("send { editsFile } in place of edits, with every other key as it was");
+        expect(String(miss.summary)).not.toContain("needle not found");
+
+        const fromFile = await failed(
+            { exitCode: 1, missed, retry: "/tmp/retry/edits.json" },
+            { editsFile: "/tmp/retry/edits.json" }
+        );
+        expect(String(fromFile.summary)).toContain("Change only what failed in /tmp/retry/edits.json");
+
+        const red = await failed({ exitCode: 3, wrote: ["a.ts:1 +1 -1"], undo: "cli-1-abc" });
+        expect(String(red.summary)).toContain('{ cwd, undo: "cli-1-abc" }');
+        expect(String(red.summary)).toContain("Never send the same edits again");
+
+        const refused = await failed({ exitCode: 2, error: "bad edits" });
+        expect(refused).toMatchObject({ error: "bad edits", summary: "genesis_replace: FAILED, exit 2." });
     });
 
     test("editsFile and specFile send the path and no stdin; a run that wrote nothing names the next call", async () => {
@@ -507,8 +607,6 @@ describe("the default spawner", () => {
     });
 });
 
-/** The CLI's JSON door lands with package P3; until then this case has nothing to call. */
-
 describe("genesis_replace with the real CLI", () => {
     test("one call writes a fixture, genesis_replace_find counts it, and a MISS and a red verify answer their report", async () => {
         const base = mkdtempSync(join(tmpdir(), "genesis-replace-"));
@@ -524,7 +622,7 @@ describe("genesis_replace with the real CLI", () => {
                 file,
                 ops: [{ find: "oldName", replace: "newName" }],
             }));
-            const written = answerOf(await handleGenesisReplace({ cwd: repo, edits }));
+            const written = answerOf(await handleGenesisReplace({ cwd: repo, edits, report: "full" }));
             expect(written.isError).toBe(false);
             expect(written.structuredContent).toMatchObject({ v: 1, ok: true, exitCode: 0 });
             expect(readFileSync(join(repo, "b.ts"), "utf8")).toBe('export const newName = "b.ts";\n');
@@ -534,19 +632,49 @@ describe("genesis_replace with the real CLI", () => {
 
             // "e" occurs three times in "export const newName", so a one-letter replacement found by chance is no earlier run.
             const missEdits = [{ file: "a.ts", ops: [{ find: "nope-not-there", replace: "e" }] }];
-            const miss = detailOf(await handleGenesisReplace({ cwd: repo, edits: missEdits }));
+            const miss = detailOf(await handleGenesisReplace({ cwd: repo, edits: missEdits, report: "full" }));
             expect(miss).toMatchObject({ ok: false, exitCode: 1, written: [], files: [{ file: "a.ts" }] });
             expect("backupDir" in miss).toBe(false);
             expect(String(miss.summary)).toContain("needle not found");
             expect(String(miss.summary)).not.toContain("REPLACEMENT");
 
             const redEdits = [{ file: "c.ts", ops: [{ find: "newName", replace: "laterName" }] }];
-            const red = detailOf(await handleGenesisReplace({ cwd: repo, edits: redEdits, verify: "false" }));
+            const red = detailOf(
+                await handleGenesisReplace({ cwd: repo, edits: redEdits, verify: "false", report: "full" })
+            );
             expect(red).toMatchObject({ ok: false, exitCode: 3, written: ["c.ts"], verify: { status: "fail" } });
             expect(existsSync(join(String(red.backupDir), "fable-replace-manifest.json"))).toBe(true);
             expect(String(red.summary)).toContain(`'--rollback' '${String(red.backupDir)}'`);
         } finally {
             env.testing.unset("FABLE_REPLACE_SCRATCH_ROOT");
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("one flat edit answers in under 300 characters, a wrong key names the right one, and undo takes it back", async () => {
+        const base = mkdtempSync(join(tmpdir(), "genesis-replace-flat-"));
+        const repo = join(base, "repo");
+        mkdirSync(repo);
+        env.testing.set("FABLE_REPLACE_SCRATCH_ROOT", join(base, "scratch"));
+        env.testing.set("FABLE_REPLACE_HOME", join(base, "home"));
+        try {
+            const old = "export const one = 1;\nexport const two = 2;\n";
+            writeFileSync(join(repo, "a.ts"), old);
+            const edit = { cwd: repo, file: "a.ts", find: "two = 2", replace: "two = 3" };
+            const landed = answerOf(await handleGenesisReplace(edit));
+            expect(landed.structuredContent).toMatchObject({ ok: true, wrote: ["a.ts:2 +1 -1"] });
+            expect(landed.text.length).toBeLessThan(300);
+
+            const wrong = detailOf(await handleGenesisReplace({ ...edit, find: undefined, old_string: "two" }));
+            expect(wrong).toMatchObject({ exitCode: 2 });
+            expect(String(wrong.error)).toContain('did you mean "find"');
+
+            const undo = (landed.structuredContent as Record<string, unknown>).undo;
+            expect(answerOf(await handleGenesisReplace({ cwd: repo, undo })).isError).toBe(false);
+            expect(readFileSync(join(repo, "a.ts"), "utf8")).toBe(old);
+        } finally {
+            env.testing.unset("FABLE_REPLACE_SCRATCH_ROOT");
+            env.testing.unset("FABLE_REPLACE_HOME");
             rmSync(base, { recursive: true, force: true });
         }
     });
