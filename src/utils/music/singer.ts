@@ -119,8 +119,8 @@ function parse(word: string): Sound[] {
 /** Lay the syllable out in time: the vowel lands on the note, its consonants stand before it and at its end. */
 function phrase(notes: Note[], words: string[]): Segment[] {
     const segments: Segment[] = [];
-
-    notes.forEach((note, index) => {
+    const length = (sounds: Sound[]) => sounds.reduce((sum, sound) => sum + (sound.length ?? 0), 0);
+    const syllables = notes.map((_, index) => {
         const sounds = parse(words[index % words.length]);
         const first = sounds.findIndex(isVowel);
 
@@ -128,18 +128,28 @@ function phrase(notes: Note[], words: string[]): Segment[] {
             throw new Error(`The syllable "${words[index % words.length]}" has no vowel to sing`);
         }
 
+        return { sounds, first, onsetTime: length(sounds.slice(0, first)) };
+    });
+    let cursor = 0;
+
+    notes.forEach((note, index) => {
+        const { sounds, first, onsetTime } = syllables[index];
         const last = sounds.findLastIndex(isVowel);
         const onset = sounds.slice(0, first);
         const core = sounds.slice(first, last + 1);
         const coda = sounds.slice(last + 1);
-        const codaTime = coda.reduce((sum, sound) => sum + (sound.length ?? 0), 0);
-        const end = note.at + note.duration;
+        const codaTime = length(coda);
+        const next = notes[index + 1];
+        const span = next ? Math.min(note.duration, next.at - note.at) : note.duration;
+        // The consonants of the next syllable stand before its beat, so this one makes room and still ends its word.
+        const room = next ? next.at - syllables[index + 1].onsetTime : Number.POSITIVE_INFINITY;
+        const end = Math.min(note.at + span, Math.max(note.at + span * 0.5, room));
         // A short note squeezes its consonants, so that a vowel is always heard.
-        const squeeze = Math.min(1, (note.duration * 0.45) / Math.max(0.001, codaTime));
-        const onsetTime = onset.reduce((sum, sound) => sum + (sound.length ?? 0), 0);
-        // At the start of a score there may be no room before the note. Then the onset takes at most a part of it.
-        const press = Math.min(1, (note.at + note.duration * 0.3) / Math.max(0.001, onsetTime));
-        let at = Math.max(0, note.at - onsetTime);
+        const squeeze = Math.min(1, ((end - note.at) * 0.45) / Math.max(0.001, codaTime));
+        // Where there is no room before the note, the onset takes at most a part of it.
+        let at = Math.max(cursor, note.at - onsetTime);
+        const press = Math.min(1, (note.at + (end - note.at) * 0.3 - at) / Math.max(0.001, onsetTime));
+        cursor = end;
 
         for (const sound of onset) {
             segments.push({ from: at, to: at + (sound.length ?? 0) * press, sound });

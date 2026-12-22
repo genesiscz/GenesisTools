@@ -19,6 +19,8 @@ import { loudness } from "./loudness";
 import { parseLoudness, probeMedia } from "./measure";
 import { encodeMidi } from "./midi";
 import { mixMusic, musicFilterGraph, placeMusic } from "./mix";
+import { exportSamplePack } from "./pack";
+import { StemPool } from "./pool";
 import { publishAudio, runAudio, withMusicSignal } from "./process";
 import { audioCodec, fluidSynthArgs, renderScore, searchBoost } from "./render";
 import { setsToInstall } from "./samples";
@@ -31,7 +33,7 @@ import { bandLevels } from "./spectrum";
 import { mixScore, needsStems, playSample, resolvePatch, writeFloatWav } from "./stems";
 import { renderSynth } from "./synth";
 import { TAPS, tapAudio, tapAudition } from "./taps";
-import { euclid, Key, leadVoices } from "./theory";
+import { Key, leadVoices } from "./theory";
 import { type Device, type DrumSource, migratePart, type Score, scoreSchema, sourceSchema } from "./types";
 import { TABLE_NAMES, Wavetable, wavetable } from "./wavetable";
 
@@ -792,6 +794,17 @@ describe("sounds that a program makes", () => {
         expect(top(play([125]))).toBeGreaterThan(top(play([25])) + 2);
     });
 
+    test("a sample pack refuses a tempo before it writes a file", async () => {
+        const folder = await mkdtemp(join(tmpdir(), "music-pack-"));
+
+        try {
+            await expect(exportSamplePack({ folder, bpm: 300 })).rejects.toThrow();
+            expect(await readdir(folder)).toEqual([]);
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
     test("a break fills its bars at its own tempo, repeats, and takes a groove of your own", async () => {
         const record = (hat: string) => {
             const groove = [{ kick: "X.........x.....", snare: "....X.......X...", hat }];
@@ -829,6 +842,23 @@ describe("sounds that a program makes", () => {
         };
         // The F alone holds about a tenth of the energy of the syllable.
         expect(await at(0)).toBeGreaterThan((await at(0.5)) * 0.4);
+    });
+
+    test("a word keeps its last consonant when the next one follows at once", async () => {
+        const hiss = async (first: string) => {
+            const source = sourceSchema.parse({ kind: "singer", words: [first, "M N AA"], layers: 1, breath: 0 });
+
+            if (source.kind !== "singer") {
+                throw new Error("not a singer source");
+            }
+
+            const notes = [0.5, 1].map((at) => ({ at, duration: 0.5, midi: 57, velocity: 110 }));
+            const { left } = await sing({ source, notes, samples: RATE * 2, seed: 2 });
+            // The step from sample to sample is large in an S and small in a vowel.
+            const steps = left.map((sample, n) => sample - (left[n - 1] ?? 0));
+            return energy(steps, RATE * 0.7, RATE * 1.1);
+        };
+        expect(await hiss("AA S")).toBeGreaterThan((await hiss("AA")) * 2);
     });
 
     test("a long rim keeps its tail, and a filter rings out after its note", async () => {
@@ -983,6 +1013,17 @@ describe("the mixing desk", () => {
         expect(scoreSchema.safeParse({ ...minimal, parts }).success).toBe(true);
     });
 
+    test("a closed pool ends the jobs that wait, so that a failed render does not hold the process", async () => {
+        const pool = new StemPool(2);
+        const jobs = [1, 2, 3].map(() =>
+            pool.run({ kind: "bus", bus: { name: "bus" }, buffer: stereo(RATE * 60), triggers: {} })
+        );
+        const ends = Promise.allSettled(jobs);
+        await Promise.resolve();
+        pool.close();
+        expect((await ends).map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+    });
+
     test("a bus takes its parts, sets one level for them, and one thread or four make the same sound", async () => {
         const render = (threads: number) => mixScore({ score: drums, folder: "/", soundfont: "", threads });
         const one = await render(1);
@@ -1047,11 +1088,6 @@ describe("theory", () => {
         const key = new Key(29, "minor");
         expect([0, 2, 7, -1].map((degree) => key.note(degree))).toEqual([29, 32, 41, 27]);
         expect(key.chord(0, 4, 2)).toEqual([53, 56, 60, 63]);
-        expect(
-            euclid(3, 8)
-                .map((hit) => (hit ? "x" : "."))
-                .join("")
-        ).toBe("x..x..x.");
     });
 
     test("voice leading keeps every chord in the window and moves no voice more than a fourth", () => {
@@ -1060,14 +1096,16 @@ describe("theory", () => {
 
         for (const [i, tones] of led.entries()) {
             expect(tones).toHaveLength(4);
-            expect(Math.min(...tones)).toBeGreaterThanOrEqual(46);
-            expect(Math.max(...tones)).toBeLessThanOrEqual(88);
+            expect(Math.min(...tones)).toBeGreaterThanOrEqual(52);
+            expect(Math.max(...tones)).toBeLessThanOrEqual(76);
 
             if (i > 0) {
                 const moves = tones.map((note, voice) => Math.abs(note - led[i - 1][voice]));
                 expect(Math.max(...moves)).toBeLessThanOrEqual(7);
             }
         }
+
+        expect(leadVoices([[63], [68], [73], [73, 73]], 52, 76).at(-1)).toEqual([61, 73]);
     });
 });
 

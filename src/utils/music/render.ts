@@ -3,7 +3,7 @@ import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { applyChain, peakOf } from "./devices";
-import { gain, RATE, type Stereo } from "./dsp";
+import { gain, RATE, type Stereo, stereo } from "./dsp";
 import { filterPass, scale } from "./effects";
 import { fluidSynthArgs } from "./fluidsynth";
 import { loudness } from "./loudness";
@@ -147,7 +147,9 @@ async function limitToTarget(options: {
     const { mix } = options;
     const ceiling = gain(options.ceilingDb);
     const clipAt = ceiling * gain(options.clipDb);
-    let last: { boostDb: number; copy: Stereo } | undefined;
+    // One buffer for every try: a copy of an hour of sound holds 1.4 GB.
+    const work = stereo(mix.left.length);
+    let held: number | undefined;
     const measure = (buffer: Stereo) => {
         const { lufs } = loudness(buffer);
 
@@ -159,13 +161,14 @@ async function limitToTarget(options: {
     };
     const limited = async (boostDb: number) => {
         await musicCheckpoint();
-        const copy = { left: mix.left.slice(), right: mix.right.slice() };
-        scale(copy, gain(boostDb) / clipAt);
-        softClip(copy, 0.6);
-        scale(copy, clipAt);
-        limit(copy, ceiling);
-        last = { boostDb, copy };
-        return measure(copy);
+        work.left.set(mix.left);
+        work.right.set(mix.right);
+        scale(work, gain(boostDb) / clipAt);
+        softClip(work, 0.6);
+        scale(work, clipAt);
+        limit(work, ceiling);
+        held = boostDb;
+        return measure(work);
     };
     const found = await searchBoost({
         beforeLufs: measure(mix),
@@ -174,14 +177,11 @@ async function limitToTarget(options: {
         limited,
     });
 
-    if (last?.boostDb !== found.boostDb) {
+    if (held !== found.boostDb) {
         await limited(found.boostDb);
     }
 
-    if (last) {
-        await writeFloatWav(options.file, last.copy);
-    }
-
+    await writeFloatWav(options.file, work);
     return found;
 }
 
@@ -200,7 +200,7 @@ async function stemWriter(
     }
 
     let count = 0;
-    return async ({ name, kind, buffer }) => {
+    return async ({ name, kind, bus, buffer }) => {
         const peak = peakOf(buffer);
 
         if (peak === 0) {
@@ -212,7 +212,9 @@ async function stemWriter(
         }
 
         const raw = join(scratch, "stem.wav");
-        const label = `${String(++count).padStart(2, "0")}-${kind === "bus" ? "bus-" : ""}${name.replace(/[^\w.-]+/g, "-")}`;
+        const plain = (text: string) => text.replace(/[^\w.-]+/g, "-");
+        const place = kind === "bus" ? `bus-${plain(name)}` : `${plain(name)}${bus ? `-to-${plain(bus)}` : ""}`;
+        const label = `${String(++count).padStart(2, "0")}-${place}`;
         await writeFloatWav(raw, buffer);
         await runAudio([
             "ffmpeg",

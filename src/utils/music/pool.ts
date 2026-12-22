@@ -11,6 +11,8 @@ const STEM_DEADLINE_MS = 900_000;
 
 export const defaultThreads = () => Math.max(1, Math.min(MOST_THREADS, availableParallelism() - 2));
 
+const CLOSED = "The stem threads are closed";
+
 interface Answer {
     buffer?: Stereo;
     error?: string;
@@ -21,6 +23,10 @@ export class StemPool {
     private readonly idle: Worker[] = [];
     private readonly all: Worker[] = [];
     private readonly waiting: { resolve: (worker: Worker) => void; reject: (error: Error) => void }[] = [];
+
+    /** Ends each job that waits for its answer. */
+    private readonly running = new Set<(error: Error) => void>();
+    private closed = false;
 
     constructor(private readonly threads: number) {}
 
@@ -59,8 +65,14 @@ export class StemPool {
         }
 
         const signal = musicSignal();
-        const worker = await this.borrow();
+        const worker = this.closed ? undefined : await this.borrow();
+
+        if (!worker || this.closed) {
+            throw new Error(CLOSED);
+        }
+
         const abort = Promise.withResolvers<never>();
+        this.running.add(abort.reject);
         const onAbort = () => abort.reject(signal?.reason);
         const deadline = setTimeout(
             () => abort.reject(new Error(`A stem thread gave no answer in ${STEM_DEADLINE_MS / 60_000} minutes`)),
@@ -84,15 +96,21 @@ export class StemPool {
             return await Promise.race([answer, abort.promise]);
         } finally {
             clearTimeout(deadline);
+            this.running.delete(abort.reject);
             signal?.removeEventListener("abort", onAbort);
             this.giveBack(worker);
         }
     }
 
-    /** Ends every thread, also one that is in the middle of a stem. A job that still waits for a thread fails. */
+    /**
+     * Ends every thread, also one that is in the middle of a stem. Every job without an answer fails now: its deadline
+     * would keep the process alive.
+     */
     close(): void {
-        for (const { reject } of this.waiting.splice(0)) {
-            reject(new Error("The stem threads are closed"));
+        this.closed = true;
+
+        for (const reject of [...this.waiting.splice(0).map((job) => job.reject), ...this.running]) {
+            reject(new Error(CLOSED));
         }
 
         for (const worker of this.all) {
