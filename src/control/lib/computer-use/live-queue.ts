@@ -53,6 +53,8 @@ export interface RoundTrace {
     hidden?: number;
     promptChars: number;
     sentBytes?: number;
+    /** The model stayed silent, so the same question went out a second time. */
+    secondRequest?: boolean;
     /** Lines the model wrote after the step that failed. None of them ran. */
     dropped: number;
     held?: string;
@@ -339,6 +341,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
             .then(
                 (receipt) => {
                     trace.sentBytes = receipt.sentBytes;
+                    trace.secondRequest = receipt.secondRequest;
                     write(known ?? reader.end());
                 },
                 (error: unknown) => {
