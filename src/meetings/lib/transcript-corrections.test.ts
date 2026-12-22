@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfig, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { type MeetingItem, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
@@ -15,6 +15,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import { prepareFindings } from "./add-findings";
 import { guardSpeakerAttribution } from "./engine/evidence/attribution";
+import { transcriptMarkdown as exportedMarkdown } from "./export";
 import { findingItems, findingSchema } from "./findings";
 import { lineSpeakerFacts } from "./look";
 import { speakerRows } from "./polish/rows";
@@ -147,7 +148,12 @@ describe("the corrections pipeline", () => {
                 dictionary: false,
             });
             expect(result.entries).toEqual([
-                { startSec: 0, text: "One two three", speaker: withLater ? "Later Example" : "Earlier Example" },
+                {
+                    startSec: 0,
+                    text: "One two three",
+                    speaker: withLater ? "Later Example" : "Earlier Example",
+                    authority: "provider",
+                },
             ]);
         }
     });
@@ -928,7 +934,7 @@ describe("question-owned transcript uncertainty", () => {
             expect(transcriptMarkdown(groupTurns(entries), false)).toContain(guess);
             expect(SafeJSON.parse(SafeJSON.stringify(entries))).toEqual(entries);
             expect(source[0]).toEqual(line("Voice", 5, "Raw words."));
-            expect(entries[1]).toEqual(source[1]!);
+            expect(entries[1]).toEqual({ ...source[1]!, authority: "provider" });
             answerQuestion(record, "i2", { answer: "A Example", now: "2026-11-03T10:00:00.000Z" });
             const dir = await mkdtemp(join(tmpdir(), "uncertainty-answer-"));
             const stored = `${dir}/record.json`;
@@ -2095,4 +2101,53 @@ test("a deferred guarded guess cannot borrow certainty from the same provider na
     expect(read(held, false).entries[2]?.band).toBe("open");
     expect(read({ ...held, status: "confirmed" }, true).entries[2]).toMatchObject({ speaker: name, band: "confirmed" });
     expect(read({ ...held, status: "rejected" }, true).entries[2]?.band).toBeUndefined();
+});
+
+test("a name no person confirmed is marked in the note and says who stands behind it in JSON", () => {
+    const by = (actor: Record<string, unknown>) => ({ token: "t", previous: { status: "suggested" }, actor });
+    const agent = { kind: "agent", harness: "codex", session: null };
+    const range = (id: string, label: string, atSec: number, speaker: string, actor: Record<string, unknown>) =>
+        item({ id, kind: "speaker-range", label, fromSec: atSec, toSec: atSec, speaker, decision: by(actor) });
+    const record = meetingRecordSchema.parse({
+        ...base,
+        items: [
+            range("i1", "Speaker 5", 0, "Ada Example", { kind: "window" }),
+            range("i2", "Speaker 2", 30, "Ben Example", agent),
+        ],
+        speakers: {
+            labels: {},
+            assignments: [
+                { id: "a1", label: "Carol Example", fromSec: 10, toSec: 10, person: "Dee Example", at: base.createdAt },
+            ],
+        },
+    });
+    const render = (input: { items?: MeetingItem[]; settings?: MeetingsConfig }) =>
+        exportedMarkdown({
+            record: input.items ? { ...record, items: input.items, speakers: { labels: {} } } : record,
+            transcript,
+            config: input.settings ?? config,
+            deciders: { assignments: new Map([[base.createdAt, "agent"]]), renames: new Map() },
+            frontmatter: true,
+            timestamps: false,
+            playLinks: false,
+        });
+    const { markdown, applied } = render({});
+    expect(applied.entries.map((entry) => entry.authority)).toEqual(["direct", "agent", "provider", "agent"]);
+    expect(markdown).toContain("**Ada Example:**");
+    expect(markdown).toContain("**Dee Example°:**");
+    expect(markdown).toContain("**Carol Example°:**");
+    expect(markdown).toContain("**Ben Example°:**");
+    expect(markdown.match(/no person confirmed it/g)).toHaveLength(1);
+
+    const everyNameConfirmed = [
+        range("i1", "Speaker 5", 0, "Ada Example", { kind: "window" }),
+        range("i2", "Speaker 2", 30, "Ben Example", { kind: "listen" }),
+        range("i3", "Carol Example", 10, "Carol Example", { kind: "cli" }),
+        range("i4", "Carol Example", 20, "Carol Example", { kind: "request", request: "r1" }),
+    ];
+    const off = meetingsConfigSchema.parse({ version: 8, global: { export: { markUnconfirmed: false } } });
+    const confirmed = render({ items: everyNameConfirmed }).markdown;
+    expect(confirmed).toBe(render({ items: everyNameConfirmed, settings: off }).markdown);
+    expect(confirmed).not.toContain("°");
+    expect(render({ settings: off }).markdown).not.toContain("°");
 });

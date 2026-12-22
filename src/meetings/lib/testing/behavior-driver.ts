@@ -79,7 +79,8 @@ export async function observeCall({
                     ? "unknown"
                     : (band ?? "source"),
             authority:
-                actor === "agent"
+                entry.authority ??
+                (actor === "agent"
                     ? "agent"
                     : isPersonActor(actor)
                       ? "direct"
@@ -87,7 +88,7 @@ export async function observeCall({
                         ? "derived"
                         : band
                           ? "automatic"
-                          : "provider",
+                          : "provider"),
             choices: range?.kind === "speaker-range" ? (range.candidates ?? []) : [],
             score: entry.confidence ?? null,
             polishName: rows[line]?.name ?? null,

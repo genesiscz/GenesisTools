@@ -1006,6 +1006,11 @@ const storedConfigSchema = z
                          * overwrites the edits.
                          */
                         ifEdited: z.enum(EXPORT_IF_EDITED).default("beside"),
+                        /**
+                         * Whether a transcript's Markdown and text forms mark a name no person confirmed (the source's
+                         * own label, an agent's confirmation) with `°`, and explain the mark once.
+                         */
+                        markUnconfirmed: z.boolean().default(true),
                     })
                     .prefault({}),
             })

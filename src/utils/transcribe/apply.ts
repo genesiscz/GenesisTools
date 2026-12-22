@@ -97,6 +97,13 @@ function writtenMark(mark: TranscriptMark, notes: DictionaryNotes): string {
 }
 
 /** A complete unclear mark supplied as the final reading, on the configured language's label. */
+const ANONYMOUS_SPEAKER = /^(?:speaker|unknown|mluvčí|rečník|hovoriaci|neznámý|neznámy)(?:[\s_:-]*\d+)?$/iu;
+
+/** A source's label for nobody in particular (`Speaker 5`): not a name. */
+export function isAnonymousSpeaker(label: string): boolean {
+    return ANONYMOUS_SPEAKER.test(label);
+}
+
 export function isUnclearMarker(text: string, label: string): boolean {
     return text.startsWith(`[${label}:`) && text.endsWith("]");
 }

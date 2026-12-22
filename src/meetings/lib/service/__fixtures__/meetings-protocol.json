@@ -795,6 +795,7 @@
               "speakerId": 1,
               "speaker": "Dana Example",
               "text": "Let us start with the checkout.",
+              "authority": "provider",
               "endSec": 9,
               "indicator": {
                 "names": []
@@ -806,6 +807,7 @@
               "speakerId": 2,
               "speaker": "Alex Example",
               "text": "The button moved to the right.",
+              "authority": "derived",
               "endSec": 14,
               "indicator": {
                 "names": []
@@ -853,6 +855,7 @@
               "speakerId": 1,
               "speaker": "Dana Example",
               "text": "Let us start with the checkout.",
+              "authority": "provider",
               "endSec": 9,
               "indicator": {
                 "names": []
@@ -864,6 +867,7 @@
               "speakerId": 2,
               "speaker": "Alex Example",
               "text": "The button moved to the right.",
+              "authority": "derived",
               "endSec": 14,
               "indicator": {
                 "names": []
@@ -886,6 +890,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -897,6 +902,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -913,6 +919,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -924,6 +931,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -940,6 +948,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -951,6 +960,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -967,6 +977,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -978,6 +989,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -994,6 +1006,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -1005,6 +1018,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -1021,6 +1035,7 @@
                   "speakerId": 1,
                   "speaker": "Dana Example",
                   "text": "Let us start with the checkout.",
+                  "authority": "provider",
                   "endSec": 9,
                   "indicator": {
                     "names": []
@@ -1032,6 +1047,7 @@
                   "speakerId": 2,
                   "speaker": "Alex Example",
                   "text": "The button moved to the right.",
+                  "authority": "derived",
                   "endSec": 14,
                   "indicator": {
                     "names": []
@@ -1068,6 +1084,7 @@
               "speakerId": 1,
               "speaker": "Dana Example",
               "text": "Let us start with the checkout.",
+              "authority": "provider",
               "endSec": 9,
               "indicator": {
                 "names": []
@@ -1079,6 +1096,7 @@
               "speakerId": 2,
               "speaker": "Alex Example",
               "text": "The button moved to the right.",
+              "authority": "derived",
               "endSec": 14,
               "indicator": {
                 "names": []

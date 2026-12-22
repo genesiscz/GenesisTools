@@ -112,7 +112,7 @@ import {
     revertAssignments,
 } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
-import { decisionLedger, ledgerEntryFor, lineOf } from "./transcript-corrections";
+import { decisionLedger, ledgerEntryFor, lineOf, type NameDeciders, renameKey } from "./transcript-corrections";
 import { publishVoiceChanges, transitionAnsweredVoiceSamples, type VoicePrintChange } from "./voice-samples";
 
 const { log } = logger.scoped("meetings-journal");
@@ -2266,6 +2266,33 @@ export class DecisionJournal {
         appendLines(this.path(request.meeting), [SafeJSON.stringify(entry, { jsonl: true })], { mode: 0o600 });
         log.debug({ meeting: entry.meeting, action: entry.action.kind, token: entry.token }, "note journaled");
         return entry;
+    }
+
+    /** Who made the assignments and renames a record holds; reads nothing when it holds neither. */
+    nameDeciders(record: Pick<MeetingRecord, "id" | "speakers">): NameDeciders {
+        const assignments = new Map<string, DecisionActor["kind"]>();
+        const renames = new Map<string, DecisionActor["kind"]>();
+        const wanted = record.speakers.assignments?.length || Object.keys(record.speakers.labels).length;
+        for (const entry of wanted ? this.entries(record.id).toReversed() : []) {
+            // An Undo puts back what an earlier decision made; that decision stays the one behind it.
+            if (entry.action.kind === "revert") {
+                continue;
+            }
+
+            for (const { after } of entry.assignments ?? []) {
+                if (after && !assignments.has(after.at)) {
+                    assignments.set(after.at, entry.actor.kind);
+                }
+            }
+
+            for (const { label, after } of entry.labels) {
+                if (after !== undefined && !renames.has(renameKey(label, after))) {
+                    renames.set(renameKey(label, after), entry.actor.kind);
+                }
+            }
+        }
+
+        return { assignments, renames };
     }
 
     /** A meeting's entries, newest first; `item`: only those that changed it. */

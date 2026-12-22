@@ -172,6 +172,8 @@ export const transcriptLineSchema = z.object({
     voiceGroup: z.string().optional(),
     guess: z.boolean().optional(),
     band: z.enum(["confirmed", "applied", "guess", "open"]).optional(),
+    /** Who stands behind the name shown; `agent` and `provider` are the names the documents mark as unconfirmed. */
+    authority: z.enum(["direct", "agent", "derived", "automatic", "provider"]).optional(),
     /** An open speaker question: the label it is about and the answers on offer (the window draws "Who is this?"). */
     unclear: z.object({ label: z.string(), readings: z.array(z.string()) }).optional(),
     /** The voices a confirmed answer heard together on this line. */

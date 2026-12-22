@@ -27,6 +27,7 @@ import {
 import { type AssignDeps, type AssignView, skipReason, viewProposals } from "./assign";
 import { captureCost } from "./capture-cost";
 import { configValueAt, parseConfigPath } from "./config-edit";
+import { DecisionJournal } from "./decision-journal";
 import { transcriptMarkdown } from "./export";
 import { localSpeechDbPath } from "./local-speech";
 import { type MatchDraft, matchDraftSchema } from "./match-preview";
@@ -356,7 +357,11 @@ export async function correctedTranscriptRead(options: {
     linked?: LinkedSource;
     /** The caller's opened meeting, so a read that also enriches the lines loads the source once. */
     opened?: OpenedMeeting;
-}): Promise<{ markdown?: ReturnType<typeof transcriptMarkdown>; applied: CorrectedTranscript }> {
+}): Promise<{
+    markdown?: ReturnType<typeof transcriptMarkdown>;
+    applied: CorrectedTranscript;
+    config: MeetingsConfig;
+}> {
     const { store, record, format, flags, linked } = options;
     const opened = options.opened ?? OpenedMeeting.of(store, record, linked);
     const meeting = await opened.meeting();
@@ -370,6 +375,7 @@ export async function correctedTranscriptRead(options: {
         }
         config.global.suggest.applyAbove = threshold;
     }
+    const deciders = new DecisionJournal({ store }).nameDeciders(record);
     const markdown =
         format === "md"
             ? transcriptMarkdown({
@@ -380,6 +386,7 @@ export async function correctedTranscriptRead(options: {
                   ...(flags.applyAbove !== undefined ? { applyAbove: flags.applyAbove } : {}),
                   ...(flags.dictionary !== undefined ? { dictionary: flags.dictionary } : {}),
                   merges,
+                  deciders,
                   frontmatter: flags.frontmatter !== false,
                   timestamps: flags.timestamps === true,
                   playLinks: flags.playLinks === true,
@@ -387,8 +394,8 @@ export async function correctedTranscriptRead(options: {
             : undefined;
     const applied =
         markdown?.applied ??
-        correctTranscript({ ...flags, record, transcript: meeting.transcript, config, format, merges });
-    return { ...(markdown ? { markdown } : {}), applied };
+        correctTranscript({ ...flags, record, transcript: meeting.transcript, config, format, merges, deciders });
+    return { ...(markdown ? { markdown } : {}), applied, config };
 }
 
 /** `meetings transcript <id> --format json`: the corrected lines. */

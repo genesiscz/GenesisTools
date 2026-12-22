@@ -411,6 +411,10 @@ saved dBFS, microphone share, device names, mute state and calibration are avail
 
 `transcript <meeting> --with-suggested --apply-above 70` keeps lower-confidence voices as percentage marks.
 `transcript <meeting> --probe-thresholds 50,60,70,80` compares applied and open counts without changing the record.
+`°` after a name (md, txt, an export, the polished file's transcript) means no person confirmed it: only the source's
+own label or an agent stands behind it. The JSON forms and `lines()` say who in `authority` (`direct`, `agent`,
+`derived`, `automatic`, `provider`). Never write such a name down as settled. `global.export.markUnconfirmed false`
+turns the mark off.
 With `--with-suggested`, proposed terms apply at 70% confidence by default (`term.applyAbove`).
 Term and speaker thresholds are global settings in Settings → Meetings. Open Thresholds from a meeting to preview
 which proposals change there before saving a setting for all meetings. In the CLI, `tools meetings thresholds <meeting>`

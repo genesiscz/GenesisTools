@@ -69,6 +69,7 @@ import { printSpeakerStats } from "../lib/speakers-view";
 import { isSuggestRule, SUGGEST_RULES } from "../lib/suggest";
 import { runSuggest } from "../lib/suggest-run";
 import { correctTranscript, outcomeText } from "../lib/transcript-corrections";
+import { markUnconfirmed, UNCONFIRMED_LEGEND } from "../lib/transcript-document";
 import { voiceReadiness } from "../lib/voice-readiness";
 import { correctedTranscriptRead, speakerStatsRead, windowJson } from "../lib/window-reads";
 import { DEFAULT_WORD_CHECK, WORD_CHECKS } from "../lib/word-check";
@@ -1057,7 +1058,11 @@ async function transcript(
         }
         const { applyAbove, ...flags } = opts;
         const threshold = applyAbove === undefined ? undefined : Number(applyAbove) / 100;
-        const { markdown, applied } = await correctedTranscriptRead({
+        const {
+            markdown,
+            applied,
+            config: read,
+        } = await correctedTranscriptRead({
             store,
             record,
             format,
@@ -1090,9 +1095,12 @@ async function transcript(
             return;
         }
 
-        out.print(
-            `${[record.title, localTime(record.start), "", ...transcriptTextLines(turnsWithGaps(groupTurns(applied.entries), joinGaps(record)), opts.timestamps === true)].join("\n").trimEnd()}\n`
-        );
+        const { entries, unconfirmed } = read.global.export.markUnconfirmed
+            ? markUnconfirmed(applied.entries)
+            : { entries: applied.entries, unconfirmed: [] };
+        const head = [record.title, localTime(record.start), ...(unconfirmed.length ? [UNCONFIRMED_LEGEND] : []), ""];
+        const turns = turnsWithGaps(groupTurns(entries), joinGaps(record));
+        out.print(`${[...head, ...transcriptTextLines(turns, opts.timestamps === true)].join("\n").trimEnd()}\n`);
     } catch (err) {
         fail(err);
     }

@@ -823,6 +823,7 @@ export class MeetingsToolset extends ReplToolset {
                     transcript: meeting.transcript,
                     config,
                     format: "json",
+                    deciders: new DecisionJournal({ store }).nameDeciders(record),
                 });
                 return {
                     lines: applied.entries.map((entry) => ({
@@ -832,6 +833,7 @@ export class MeetingsToolset extends ReplToolset {
                         ...(entry.confidence !== undefined && { confidence: entry.confidence }),
                         ...(entry.guess !== undefined && { guess: entry.guess }),
                         ...(entry.band && { band: entry.band }),
+                        ...(entry.authority && { authority: entry.authority }),
                         ...(entry.suggestedSpeaker && { suggestedSpeaker: entry.suggestedSpeaker }),
                         ...(entry.speakerReviewOnly && { speakerReviewOnly: true }),
                         ...(entry.nameSource && { nameSource: entry.nameSource, nameScore: entry.nameScore }),

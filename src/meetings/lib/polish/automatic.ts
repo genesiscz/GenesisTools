@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isPersonActor, type MeetingItem, type MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { escapeTerminalControls, truncateText } from "@genesiscz/utils/string";
+import { isAnonymousSpeaker } from "@genesiscz/utils/transcribe/apply";
 import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { importanceOf } from "@genesiscz/utils/transcribe/importance";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
@@ -103,7 +104,6 @@ export function automaticCorrectionRecord(record: MeetingRecord): { record: Meet
 }
 
 const SUMMARY_EXCERPTS = 6;
-const ANONYMOUS = /^(?:speaker|unknown|mluvčí|rečník|hovoriaci|neznámý|neznámy)(?:[\s_:-]*\d+)?$/iu;
 
 function nonnegative(value: number | undefined): number | null {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
@@ -152,7 +152,7 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
             !entry.voices?.length &&
             label.length > 0 &&
             !label.startsWith("[") &&
-            !ANONYMOUS.test(label);
+            !isAnonymousSpeaker(label);
         // A provider can give a roster name to a different participant. An applied
         // proposal can label the transcript but cannot assign the person's work.
         const known = readable && human && entry.nameSource !== "voice";
@@ -168,7 +168,7 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
                 endSec: startSec !== null && endSec !== null && endSec >= startSec ? endSec : null,
             },
             text: entry.text,
-            speaker: known || supported ? label : ANONYMOUS.test(label) ? label : "Unknown speaker",
+            speaker: known || supported ? label : isAnonymousSpeaker(label) ? label : "Unknown speaker",
             ...(supported ? { supported: true } : {}),
             owner: known ? label : null,
         };

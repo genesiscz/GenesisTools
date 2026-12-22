@@ -13,7 +13,12 @@ import {
     strongestRange,
     weakestFirst,
 } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import {
+    type DecisionActor,
+    isPersonActor,
+    type MeetingItem,
+    type MeetingRecord,
+} from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
     applyCorrections,
@@ -21,6 +26,7 @@ import {
     type CorrectionsApplied,
     guessMarker,
     heardLineAt,
+    isAnonymousSpeaker,
     isUnclearMarker,
     joinLine,
     type TranscriptCorrections,
@@ -29,7 +35,7 @@ import {
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
-import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
+import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
 import { relatedReadings } from "./engine/review/RecurringReview";
@@ -483,6 +489,32 @@ export interface CorrectedTranscript extends Omit<CorrectionsApplied, "named" | 
     unattributed: Array<{ name: string; lines: number }>;
 }
 
+type ActorKind = DecisionActor["kind"];
+
+/** Who made each line assignment and each label rename, as the decision journal says (`DecisionJournal.nameDeciders`). */
+export interface NameDeciders {
+    /** By the assignment's `at`: the assignments of one instant are one act. */
+    assignments: ReadonlyMap<string, ActorKind>;
+    /** By `renameKey`. */
+    renames: ReadonlyMap<string, ActorKind>;
+}
+
+export function renameKey(label: string, name: string): string {
+    return SafeJSON.stringify([label, name], { strict: true });
+}
+
+function authorityOf(actor: ActorKind | undefined): NameAuthority {
+    if (actor === "agent") {
+        return "agent";
+    }
+
+    if (actor === "rule") {
+        return "automatic";
+    }
+
+    return isPersonActor(actor) ? "direct" : "derived";
+}
+
 /**
  * The corrections pipeline: the record's decided items (with `withSuggested`, the suggested ones at or above
  * `global.suggest.applyAbove`; with `include`, these items whatever their confidence), the dictionary, and the open
@@ -502,6 +534,8 @@ export function correctTranscript(options: {
     include?: string[];
     /** The people book's merges: every name a line shows goes through them (`meetingNamer`). */
     merges?: readonly PeopleMerge[];
+    /** Without it an assigned or renamed line reads as `derived`: nobody is known to have said it. */
+    deciders?: NameDeciders;
 }): CorrectedTranscript {
     const { record, transcript, config } = options;
     const nameOf = meetingNamer(record, options.merges);
@@ -540,6 +574,8 @@ export function correctTranscript(options: {
     const attributed = new Set<TranscriptEntry>();
     // The corrected lines shown as a guess, with the person guessed.
     const guessedAs = new Map<TranscriptEntry, string>();
+    // Who stands behind the name of each line a decision or a rename gave; the others show the source's own label.
+    const namedBy = new Map<TranscriptEntry, NameAuthority>();
     const repeated = options.withSuggested ? repeatedLabelScores(record, transcript) : undefined;
     const applied = {
         ...corrected,
@@ -563,6 +599,7 @@ export function correctTranscript(options: {
                     );
                     for (const piece of pieces) {
                         attributed.add(piece);
+                        namedBy.set(piece, authorityOf(finding.decision?.actor?.kind));
                     }
 
                     return pieces;
@@ -578,16 +615,20 @@ export function correctTranscript(options: {
             );
             const proposal = strongestRange(proposals);
             const confidence = proposal?.confidence;
-            const assigned = record.speakers.assignments?.some((assignment) =>
-                covers(
-                    {
-                        ...assignment,
-                        fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
-                        toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
-                    },
-                    { atSec, sourceIndex }
+            const assignment = record.speakers.assignments
+                ?.filter((assignment) =>
+                    covers(
+                        {
+                            ...assignment,
+                            fromSec: assignment.fromSec - LINE_AT_TOLERANCE_SEC,
+                            toSec: assignment.toSec + LINE_AT_TOLERANCE_SEC,
+                        },
+                        { atSec, sourceIndex }
+                    )
                 )
-            );
+                .sort((a, b) => a.at.localeCompare(b.at))
+                .at(-1);
+            const assigned = assignment !== undefined;
             // A reviewed point may overlap an earlier, higher-scoring automatic range.
             // Keep the hold on the exact address even when that other range wins the normal ranking.
             const dispute = proposals.find(
@@ -771,6 +812,21 @@ export function correctTranscript(options: {
                 attributed.add(line);
             }
 
+            const sourceLabel = sourceIndex === undefined ? undefined : transcript[sourceIndex].speaker;
+            const renamed =
+                sourceLabel !== undefined && Object.hasOwn(record.speakers.labels, sourceLabel)
+                    ? record.speakers.labels[sourceLabel]
+                    : undefined;
+            if (assignment) {
+                namedBy.set(line, authorityOf(options.deciders?.assignments.get(assignment.at)));
+            } else if (band === "confirmed") {
+                namedBy.set(line, authorityOf(proposal?.decision?.actor?.kind));
+            } else if (band === "applied") {
+                namedBy.set(line, "automatic");
+            } else if (sourceLabel !== undefined && renamed && nameOf(renamed) === line.speaker) {
+                namedBy.set(line, authorityOf(options.deciders?.renames.get(renameKey(sourceLabel, renamed))));
+            }
+
             if (guess !== undefined) {
                 guessedAs.set(line, guess);
             }
@@ -816,6 +872,10 @@ export function correctTranscript(options: {
         if (guess !== undefined) {
             counts.guesses.set(guess, (counts.guesses.get(guess) ?? 0) + 1);
             continue;
+        }
+
+        if (!entry.speaker.startsWith("[") && !isAnonymousSpeaker(entry.speaker)) {
+            entry.authority = namedBy.get(entry) ?? "provider";
         }
 
         const isPerson = attributed.has(entry) || !sourceLabels.has(entry.speaker) || people.has(entry.speaker);
