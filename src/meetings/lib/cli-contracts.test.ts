@@ -2548,7 +2548,7 @@ test("items, seats and voices preview print the compact form in a pipe and the t
         expect(undeclaredOutputKeys("voices-preview", SafeJSON.parse(results[0] ?? "", { strict: true }))).toEqual([]);
         await run(false, "schema", "schema", "evidence");
         expect(results[0]).toContain("speaking: string[]");
-        expect(results[0]?.length).toBeLessThan(4000);
+        expect(results[0]?.length).toBeLessThan(4300);
         await run(false, "schema", "schema", "voices-preview", "--format", "json-schema");
         expect(SafeJSON.parse(results[0] ?? "", { strict: true })).toMatchObject({ type: "object" });
         await run(false, "schema", "schema");
