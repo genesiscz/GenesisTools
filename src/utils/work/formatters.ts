@@ -192,7 +192,7 @@ export function rowLine(row: ItemRow): string {
 function pairingLines(row: RowPairings): string[] {
     return (row.pairings ?? []).map(
         (pairing) =>
-            `    ${pairing.connector} ${pairing.remoteKey}  ${pairing.state}${pairing.note ? `: ${clipOneLine(escapeTerminalControls(pairing.note), 160)}` : ""}`
+            `    ${escapeTerminalControls(pairing.connector)} ${escapeTerminalControls(pairing.remoteKey)}  ${pairing.state}${pairing.note ? `: ${clipOneLine(escapeTerminalControls(pairing.note), 160)}` : ""}`
     );
 }
 
@@ -728,7 +728,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         }),
         pair: defineFormatter<WorkResults["pair"]>({
             text: (d) => [
-                `${d.pairing.item}  ${d.pairing.connector}  ${d.pairing.remoteKey}`,
+                `${d.pairing.item}  ${escapeTerminalControls(d.pairing.connector)}  ${escapeTerminalControls(d.pairing.remoteKey)}`,
                 `push: ${d.push.pushed} pushed, ${d.push.held} held, ${d.push.failed} failed`,
             ],
         }),

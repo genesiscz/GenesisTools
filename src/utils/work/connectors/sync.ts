@@ -882,7 +882,7 @@ export async function previewSync(deps: SyncDeps, options: SyncOptions = {}): Pr
     report.cursor = highWater;
     let after = "";
     const changed =
-        "EXISTS (SELECT 1 FROM changes c WHERE c.item = i.id AND c.seq > ? AND c.seq <= ? AND json_extract(c.origin, '$.via') <> 'connector')";
+        "EXISTS (SELECT 1 FROM changes c WHERE c.item = i.id AND c.seq > ? AND c.seq <= ? AND json_extract(c.origin, '$.via') <> 'connector' AND c.kind <> 'ranked')";
     for (;;) {
         const candidates = db
             .query<{ item: ItemId; touched: number }, [number, number, string, number, number, number, string, number]>(
@@ -941,7 +941,7 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
                 page.filter((id) =>
                     db
                         .query(
-                            "SELECT 1 FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector' LIMIT 1"
+                            "SELECT 1 FROM changes WHERE item = ? AND seq > ? AND json_extract(origin, '$.via') <> 'connector' AND kind <> 'ranked' LIMIT 1"
                         )
                         .get(id, cursor)
                 )
