@@ -79,6 +79,8 @@ struct EngineModelCall: Decodable, Equatable, Identifiable {
     struct Outcome: Decodable, Equatable {
         let state: String
         var named: Int?
+        /// The points of a summary; a call that names voices has `named`.
+        var points: Int?
         var dropped: Int?
         var code: String?
         var text: String?
@@ -117,9 +119,9 @@ struct EngineModelCall: Decodable, Equatable, Identifiable {
     var outcomeText: String {
         switch outcome.state {
         case "ok":
-            let named = Plural.count(outcome.named ?? 0, "name")
-            guard let dropped = outcome.dropped, dropped > 0 else { return named }
-            return "\(named), \(dropped) dropped"
+            let got = outcome.points.map { Plural.count($0, "point") } ?? Plural.count(outcome.named ?? 0, "name")
+            guard let dropped = outcome.dropped, dropped > 0 else { return got }
+            return "\(got), \(dropped) dropped"
         case "started": return "Started, and no answer was saved"
         default: return outcome.text ?? outcome.code ?? outcome.state
         }

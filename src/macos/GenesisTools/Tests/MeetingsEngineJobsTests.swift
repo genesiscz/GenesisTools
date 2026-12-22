@@ -176,6 +176,8 @@ final class MeetingsEngineJobsTests: XCTestCase {
         let call = try EngineJSON.decode(EngineModelCall.self, text)
         XCTAssertEqual(call.outcomeText, "It waits for a quiet hour.")
         XCTAssertEqual(call.runsText, "phone")
+        let summary = text.replacingOccurrences(of: #""postponed","text":"It waits for a quiet hour.""#, with: #""ok","points":4,"dropped":1"#)
+        XCTAssertEqual(try EngineJSON.decode(EngineModelCall.self, summary).outcomeText, "4 points, 1 dropped")
     }
 
     func testASettingOfANewerServiceDecodesWithItsUnknownValue() throws {
