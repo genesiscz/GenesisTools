@@ -200,6 +200,32 @@ export function safeFileName(name: string): string {
     return result.trim() || "video";
 }
 
-export function outputName(meta: YoutubeMeta): string {
-    return `${safeFileName(`${meta.channel} - ${meta.title}`)} [${meta.id}].mp4`;
+/**
+ * What sets a capture apart from a default one: `720p`, `from-now` or `720p-from-now`; empty for the default. It is
+ * part of the result's and the parts folder's name, so a run never takes the file or the parts of another choice.
+ * Refuses a quality that `formatSelector` refuses.
+ */
+export function captureLabel({
+    quality,
+    fromStart,
+    liveStatus,
+}: {
+    quality: string;
+    /** As asked: it changes nothing for a video that is no live stream and no replay of one. */
+    fromStart: boolean;
+    liveStatus: YoutubeLiveStatus;
+}): string {
+    formatSelector({ kind: "video", quality });
+    const height = quality === "best" ? "" : `${quality}p`;
+    const start = !fromStart && canStartFromBeginning(liveStatus) ? "from-now" : "";
+    return [height, start].filter(Boolean).join("-");
+}
+
+export function outputName(meta: YoutubeMeta, label = ""): string {
+    const suffix = label ? `.${label}` : "";
+    return `${safeFileName(`${meta.channel} - ${meta.title}`)} [${meta.id}]${suffix}.mp4`;
+}
+
+export function partsName(meta: YoutubeMeta, label = ""): string {
+    return label ? `${meta.id}.${label}.parts` : `${meta.id}.parts`;
 }

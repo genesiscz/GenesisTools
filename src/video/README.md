@@ -424,7 +424,9 @@ on air, whose newest fragment is asked for before it exists; there yt-dlp skips 
 after it is a hole in the middle: the file is still joined (a broadcast cannot be fetched again), but the parts stay,
 a warning names the fragments, and `--json` carries them in `holes` with the folder in `keptParts`.
 `--quality 720` takes the best video not taller than 720 and fails when the video has none that low. Run the same
-command again to resume; a finished file is not downloaded again. `--max-hours` (default 12) stops a stream that
+command again to resume; a finished file is not downloaded again. A choice that is not the default is part of both
+names (`… [<id>].720p.mp4` and `<id>.720p.parts`; `from-now` for `--no-from-start` on a live stream or its replay;
+`720p-from-now` for both), so a run with other options downloads its own file. `--max-hours` (default 12) stops a stream that
 never ends. `--progress-every <seconds>` (default 1) sets how often the progress line updates; it updates in place. Needs `yt-dlp` and `ffmpeg`; when one is missing, the command stops at once and prints the `brew install` line
 for it. When YouTube changes its player, run `yt-dlp -U` first.
 

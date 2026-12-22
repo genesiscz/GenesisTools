@@ -62,7 +62,7 @@ export function registerYoutubeCommands(program: Command): void {
     youtube
         .command("download <url>")
         .description(
-            "Download a YouTube video, a live stream or the replay of one. Video and audio download at the same time, then are joined without re-encoding. A live stream is taken from its start and followed until it ends. Run it again with the same --out-dir to resume."
+            "Download a YouTube video, a live stream or the replay of one. Video and audio download at the same time, then are joined without re-encoding. A live stream is taken from its start and followed until it ends. Run it again with the same --out-dir and options to resume. Another --quality, or --no-from-start on a live stream or its replay, gets a file of its own."
         )
         .option("--out-dir <dir>", "Folder for the result (default: ~/Downloads/yt-<id>)")
         .option("--quality <value>", "best (default) or a height such as 720", "best")

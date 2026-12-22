@@ -9,12 +9,14 @@ import { discardParts } from "../../stream/download";
 import {
     buildYtDlpArgs,
     canStartFromBeginning,
+    captureLabel,
     FragmentTally,
     finishedTrackFile,
     META_PRINT,
     outputName,
     parseMeta,
     parseProgress,
+    partsName,
     type TrackKind,
     type TrackProgress,
     type YoutubeMeta,
@@ -209,8 +211,9 @@ export async function downloadYoutube({
     const outDir = resolve(
         (options.outDir ?? join(homedir(), "Downloads", `yt-${meta.id}`)).replace(/^~(?=\/|$)/, homedir())
     );
-    const final = join(outDir, outputName(meta));
-    const partsDir = join(outDir, `${meta.id}.parts`);
+    const label = captureLabel({ quality: options.quality, fromStart: options.fromStart, liveStatus: meta.liveStatus });
+    const final = join(outDir, outputName(meta, label));
+    const partsDir = join(outDir, partsName(meta, label));
     onEvent({ kind: "started", meta, fromStart, file: final });
 
     if (existsSync(final) && statSync(final).size > 0) {
