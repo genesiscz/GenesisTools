@@ -295,6 +295,34 @@ function tokens(name: string): string[] {
 }
 
 const renameMemo = new WeakMap<Analysis, Map<string, Map<string, string>>>();
+
+/** Renames git detects between two commits, old path to new path, read once per run and pair. */
+function renamesBetween(a: Analysis, from: string, to: string): Map<string, string> {
+    let pairs = renameMemo.get(a);
+
+    if (!pairs) {
+        pairs = new Map();
+        renameMemo.set(a, pairs);
+    }
+
+    let renames = pairs.get(`${from}\0${to}`);
+
+    if (!renames) {
+        renames = new Map();
+        const parts = git(a.cwd, ["diff", "-M", "--name-status", "-z", from, to]).stdout.split("\0");
+
+        for (let i = 0; i < parts.length; i++) {
+            if (parts[i]!.startsWith("R")) {
+                renames.set(parts[i + 1]!, parts[i + 2]!);
+                i += 2;
+            }
+        }
+
+        pairs.set(`${from}\0${to}`, renames);
+    }
+
+    return renames;
+}
 const declMemo = new WeakMap<Analysis, Map<string, string>>();
 const successorMemo = new WeakMap<Analysis, Map<string, string[]>>();
 
@@ -356,30 +384,7 @@ function movedToUncached(a: Analysis, side: "T" | "B", path: string | null, name
     const found: string[] = [];
 
     if (path) {
-        let sides = renameMemo.get(a);
-
-        if (!sides) {
-            sides = new Map();
-            renameMemo.set(a, sides);
-        }
-
-        let renames = sides.get(side);
-
-        if (!renames) {
-            renames = new Map();
-            const parts = git(a.cwd, ["diff", "-M", "--name-status", "-z", a.quad.O, a.quad[side]]).stdout.split("\0");
-
-            for (let i = 0; i < parts.length; i++) {
-                if (parts[i]!.startsWith("R")) {
-                    renames.set(parts[i + 1]!, parts[i + 2]!);
-                    i += 2;
-                }
-            }
-
-            sides.set(side, renames);
-        }
-
-        const target = renames.get(path);
+        const target = renamesBetween(a, a.quad.O, a.quad[side]).get(path);
 
         if (target) {
             found.push(target);
@@ -434,11 +439,14 @@ function successorsUncached(a: Analysis, side: "T" | "B", name: string): string[
 }
 
 /** What keeps a STALE_TEST row open: a row R re-reads, R's lines that still need `unit`, or null (R cannot tell). */
-export type StaleCause = Finding | { unit: string; lines: (text: string) => number[] } | null;
+/** The lines of a file's text at R that a row is still about; `path` is where that text is in R. */
+type RLines = (text: string, path: string) => number[];
+
+export type StaleCause = Finding | { unit: string; lines: RLines } | null;
 
 const staleCauses = new WeakMap<Finding, StaleCause[]>();
 /** The R reading of each row `siteFromR` re-read. */
-const rLines = new WeakMap<Finding, (text: string) => number[]>();
+const rLines = new WeakMap<Finding, RLines>();
 
 export function staleTest(a: Analysis, path: string, why: string, cause: StaleCause = null): void {
     const f = a.add({
@@ -470,14 +478,14 @@ export function staleFromR(a: Analysis): void {
             continue;
         }
 
-        const known = needs as Array<{ unit: string; lines: (text: string) => number[] }>;
-        siteFromR(a, f, `needs ${[...new Set(known.map((n) => n.unit))].join(", ")}`, (text) =>
-            known.flatMap((n) => n.lines(text))
+        const known = needs as Array<{ unit: string; lines: RLines }>;
+        siteFromR(a, f, `needs ${[...new Set(known.map((n) => n.unit))].join(", ")}`, (text, path) =>
+            known.flatMap((n) => n.lines(text, path))
         );
     }
 }
 
-function needOf(cause: StaleCause): { unit: string; lines: (text: string) => number[] } | null {
+function needOf(cause: StaleCause): { unit: string; lines: RLines } | null {
     if (cause === null) {
         return null;
     }
@@ -496,30 +504,56 @@ function linesWhere(text: string, test: (line: string) => boolean): number[] {
     return text.split("\n").flatMap((line, i) => (codeOfLine(line).trim() && test(line) ? [i + 1] : []));
 }
 
+/** A relative or aliased specifier of `text` that names nothing from `path` in R. */
+function hasBrokenImport(a: Analysis, path: string, text: string): boolean {
+    const adapter = adapterFor(path)!;
+
+    return adapter.refs(text).some((ref) => adapter.resolve(ref.spec, path, a.views.R).kind === "missing");
+}
+
 /**
  * Rule 3 for a row found on B's lines: verify reads the site from R. `lines` returns R's lines that
- * still need what the row is about; with none left, R settled it (tier 3).
+ * still need what the row is about; with none left, R settled it (tier 3). A file R renamed is read at
+ * its new path, and its row keeps its tier when that reading cannot tell.
  */
-export function siteFromR(a: Analysis, f: Finding, need: string, lines: (text: string) => number[]): void {
+export function siteFromR(a: Analysis, f: Finding, need: string, lines: RLines): void {
     if (a.quad.mode !== "verify") {
         return;
     }
 
     rLines.set(f, lines);
-    const text = a.text("R", f.path);
-    const at = text === null ? [] : [...new Set(lines(text))].sort((x, y) => x - y);
+    let path = f.path;
+    let text = a.text("R", path);
+    const renamed = text === null ? renamesBetween(a, a.quad.M, a.quad.R).get(path) : undefined;
+
+    if (renamed) {
+        // Another adapter cannot answer what this one asked.
+        if (adapterFor(renamed) !== adapterFor(path)) {
+            return;
+        }
+
+        path = renamed;
+        text = a.text("R", path);
+    }
+
+    const at = text === null ? [] : [...new Set(lines(text, path))].sort((x, y) => x - y);
 
     if (at.length === 0) {
+        // The move can leave an import that no longer resolves, so "no line needs it" proves nothing.
+        if (renamed && text !== null && hasBrokenImport(a, path, text)) {
+            return;
+        }
+
         f.tier = 3;
         f.settledBy = `settled by R (${a.quad.R.slice(0, 10)}): ${
-            text === null ? `${f.path} is gone in R` : `no line of ${f.path} in R ${need}`
+            text === null ? `${path} is gone in R` : `no line of ${path} in R ${need}`
         }`;
 
         return;
     }
 
     const all = text!.split("\n");
-    f.sites = at.map((line) => ({ path: f.path, line, text: all[line - 1]!.trim() }));
+    f.sites = at.map((line) => ({ path, line, text: all[line - 1]!.trim() }));
     f.uses = at.length;
 }
 
@@ -618,17 +652,17 @@ function moduleGone(a: Analysis, scope: string[]): void {
         f.settledBy = f.settledBy.replace("<id>", f.id);
         f.sites.sort((x, y) => (x.line ?? 0) - (y.line ?? 0));
         const adapter = adapterFor(f.path)!;
-        const stillGone = (spec: string): boolean => {
-            const atO = adapter.resolve(spec, f.path, a.views.O);
-
-            return (
-                atO.kind === "file" &&
-                atO.path === f.unit &&
-                adapter.resolve(spec, f.path, a.views.R).kind === "missing"
-            );
-        };
-        siteFromR(a, f, `names ${f.unit}`, (text) =>
-            [...specLines(adapter, text)].filter(([, specs]) => specs.some(stillGone)).map(([line]) => line)
+        // A moved file can keep the specifier it had (read it from the old path) or rewrite it for the new one.
+        const stillGone = (spec: string, path: string): boolean =>
+            adapter.resolve(spec, path, a.views.R).kind === "missing" &&
+            [f.path, path].some((from) => {
+                const atO = adapter.resolve(spec, from, a.views.O);
+                return atO.kind === "file" && atO.path === f.unit;
+            });
+        siteFromR(a, f, `names ${f.unit}`, (text, path) =>
+            [...specLines(adapter, text)]
+                .filter(([, specs]) => specs.some((spec) => stillGone(spec, path)))
+                .map(([line]) => line)
         );
     }
 }
@@ -770,17 +804,17 @@ function names(a: Analysis, scope: string[]): void {
     const importsAtR = importsAt(a, "R");
 
     for (const [f, c] of removedUses) {
-        siteFromR(a, f, `uses ${c.unit.key} with an import of ${c.file}`, (text) => {
+        siteFromR(a, f, `uses ${c.unit.key} with an import of ${c.file}`, (text, path) => {
             const rUnits = a.unitsOf(shaOf(a.trees.R.get(c.file)), c.file, adapterFor(c.file)!.units);
             const restored = !!rUnits && !["gone", "renamed"].includes(changeKind(c.unit, rUnits) ?? "");
 
-            if (!importsName(importsAtR(f.path), c.file, c.unit.parent ?? c.unit.name) || restored) {
+            if (!importsName(importsAtR(path), c.file, c.unit.parent ?? c.unit.name) || restored) {
                 return [];
             }
 
             // Read once per file, and only from the imports of the changed unit's own file.
             const aliases = importAliases(text, (spec) => {
-                const target = adapterFor(f.path)?.resolve(spec, f.path, a.views.R);
+                const target = adapterFor(path)?.resolve(spec, path, a.views.R);
                 return target?.kind === "file" && target.path === c.file;
             });
             return linesWhere(text, (line) => usesUnit(codeOfLine(line), c, aliases));
