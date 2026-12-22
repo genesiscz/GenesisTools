@@ -5483,10 +5483,13 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
         ids.has(record.id) ? transcript : []
     );
     const output = spyOn(out, "result").mockImplementation(() => {});
-    const search = async (...argv: string[]) => {
+    const run = async (...argv: string[]) => {
         const program = new Command().exitOverride();
         await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "search" });
-        await program.parseAsync(["search", ...argv, "--json"], { from: "user" });
+        await program.parseAsync(["search", ...argv], { from: "user" });
+    };
+    const search = async (...argv: string[]) => {
+        await run(...argv, "--json");
         return meetingSearchResultSchema.parse(SafeJSON.parse(String(output.mock.calls.at(-1)![0]), { strict: true }));
     };
     const of = (result: MeetingSearchResult) => result.hits.map((hit) => [hit.meeting, hit.at, hit.speaker]);
@@ -5500,6 +5503,12 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
         expect(both.total).toBe(2);
         expect(both.skippedCopies).toBeGreaterThanOrEqual(1);
         expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);
+        // A reader gets a row of its own for each heading, line and play command.
+        const printed = spyOn(out, "println").mockImplementation(() => {});
+        await run("patek", "plati");
+        const [shown] = printed.mock.calls.map(([text]) => String(text));
+        printed.mockRestore();
+        expect(shown!.split("\n")[1]).toBe("  00:12  Speaker 2: Pátek platí.");
         expect((await search("patek", "plati", "--copies")).total).toBe(3);
         expect((await search("blenwick")).total).toBe(0);
         // The original lies in another project, so the copy is the only place where this project holds the words.
