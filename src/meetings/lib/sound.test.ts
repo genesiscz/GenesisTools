@@ -46,10 +46,12 @@ import { showText } from "./show-text";
 import * as soundModule from "./sound";
 import {
     type AudioRow,
+    appendAudioRow,
     measureSoundClock,
     meetingSound,
     readAudioRows,
     readSoundClock,
+    type SoundClock,
     type SoundInputs,
     type SoundSlice,
     saveSoundClock,
@@ -57,6 +59,7 @@ import {
 } from "./sound";
 import { alignPiece, alignReferenceFromSec, joinShapes, soundShape } from "./sound-align";
 import * as soundLoss from "./sound-loss";
+import { recheckSoundClocks } from "./sound-recheck";
 import { findClockSteps, type StampedPiece } from "./sound-steps";
 import {
     comparePcm,
@@ -1413,6 +1416,72 @@ describe("a source that stopped and went on", () => {
             expect(readSoundClock(folder)).toEqual(inputs.clock);
         });
     });
+});
+
+test("the recheck saves a clock only for a recording with a step, and only when asked", async () => {
+    const store = new MeetingStore(new Storage(`meetings-sound-recheck-${process.pid}`));
+    const old: SoundClock = { version: 1, sources: { mic: { correctionSec: 0.1, pieces: 2, clear: 1 } } };
+    const stepped: SoundClock = {
+        ...old,
+        later: [{ lostFrom: "2026-11-03T12:05:00.000Z", from: "2026-11-03T12:05:20.000Z", sources: old.sources }],
+    };
+    const records = ["2026-11-03_12-00-stopped", "2026-11-04_12-00-whole", "2026-11-05_12-00-no-sound"].map((id) => {
+        const record = meetingRecordSchema.parse({
+            version: 1,
+            id,
+            title: id,
+            project: "general",
+            labels: [],
+            start: "2026-11-03T12:00:00.000Z",
+            createdAt: "2026-11-03T12:00:00.000Z",
+            createdBy: "record",
+            participants: [],
+            items: [],
+            history: [],
+        });
+        mkdirSync(store.folder(id), { recursive: true });
+        saveSoundClock(store.folder(id), old);
+        return record;
+    });
+
+    for (const { id } of records.slice(0, 2)) {
+        appendAudioRow(store.folder(id), {
+            file: "audio/mic.m4a",
+            source: "mic",
+            at: "2026-11-03T12:00:00.000Z",
+            durationMs: 60_000,
+            mutedSpans: [],
+        });
+    }
+
+    const inputs = spyOn(soundModule, "readSoundInputs").mockImplementation(async (opened) => ({
+        folder: store.folder(opened.record.id),
+        timelineZeroMs: 0,
+        rows: [],
+        tracks: "best",
+    }));
+    const measure = spyOn(soundModule, "measureSoundClock").mockImplementation(async ({ folder }) => ({
+        clock: folder.endsWith("stopped") ? stepped : { ...old, sources: {} },
+        pieces: [],
+    }));
+
+    try {
+        const found = [{ meeting: records[0]!.id, before: old, clock: stepped }];
+        const preview = await recheckSoundClocks({ store, records });
+        expect(preview).toEqual({ checked: 2, meetings: found, skipped: [], applied: false });
+        expect(readSoundClock(store.folder(records[0]!.id))).toEqual(old);
+
+        const applied = await recheckSoundClocks({ store, records, apply: true });
+        expect(applied).toMatchObject({ meetings: found, applied: true });
+        expect(readSoundClock(store.folder(records[0]!.id))).toEqual(stepped);
+        expect(readSoundClock(store.folder(records[1]!.id))).toEqual(old);
+        const kept = readFileSync(join(applied.backup!, records[0]!.id, "sound-clock.json"), "utf8");
+        expect(SafeJSON.parse(kept)).toEqual(old);
+        expect((await recheckSoundClocks({ store, records })).checked).toBe(1);
+    } finally {
+        inputs.mockRestore();
+        measure.mockRestore();
+    }
 });
 
 test("the same-input check rejects one changed PCM sample", () => {

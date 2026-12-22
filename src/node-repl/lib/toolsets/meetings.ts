@@ -41,6 +41,7 @@ import {
     assignAsk,
     assignLines,
     audioApply,
+    audioClock,
     audioPlan,
     autostartMethod,
     type backfillVoices,
@@ -116,6 +117,7 @@ import {
 } from "@app/meetings/lib/service/toolset-api";
 import { locateMeeting } from "@app/meetings/lib/shared";
 import { showJson } from "@app/meetings/lib/show-json";
+import { recheckSoundClocks } from "@app/meetings/lib/sound-recheck";
 import { applyLocalSourceAudio, planLocalSourceAudio } from "@app/meetings/lib/source-audio-backfill";
 import { localMeetingTranscript } from "@app/meetings/lib/sources";
 import { isSuggestRule, SUGGEST_RULES } from "@app/meetings/lib/suggest";
@@ -421,6 +423,14 @@ export class MeetingsToolset extends ReplToolset {
                     },
                     apply: async (plan: z.input<typeof audioApply.params>["plan"]) =>
                         applyLocalSourceAudio({ plan: audioApply.params.parse({ plan }).plan, store }),
+                    clock: async (input: z.input<typeof audioClock.params> = {}) => {
+                        const { meeting, apply } = audioClock.params.parse(input);
+                        return recheckSoundClocks({
+                            store,
+                            records: meeting ? [recordOf(store, meeting)] : store.list(),
+                            ...(apply ? { apply } : {}),
+                        });
+                    },
                 },
                 recordStart: (input: z.input<typeof recordStart.params> = {}) =>
                     startMeetingRecording({ ...recordStart.params.parse(input), yes: true }, store),

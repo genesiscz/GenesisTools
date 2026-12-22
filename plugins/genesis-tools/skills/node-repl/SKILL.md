@@ -54,6 +54,7 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 | `meetings.voices.recheck()`, `meetings.voices.recheck({ apply: true })` | `tools meetings voices recheck --json`, with `--apply` to write |
 | `meetings.items.recheck({ meeting })`, `meetings.items.recheck({ apply: true })` | `tools meetings items recheck [<meeting>] --json`, with `--apply` to write |
 | `meetings.items.undoRecheck({ token })` | `tools meetings items recheck --undo <token> --json` |
+| `meetings.audio.clock({ meeting })`, `meetings.audio.clock({ meeting, apply: true })` | `tools meetings audio clock [<meeting>] --json`, with `--apply` to write |
 
 For `measure`, `bundle` is the meeting record's adjacent `room-call/` folder. The REPL returns the comparison of
 held-out speaker predictions directly. The script takes a new output path in `report` and writes the same JSON there.

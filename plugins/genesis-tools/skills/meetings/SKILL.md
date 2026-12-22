@@ -598,6 +598,11 @@ after `global.capture.retentionDays` (365 days; the screen text in `ocr.jsonl` s
 that many days after the meeting's newest capture file. While it is unset, the `tools rm` cleanup presets also keep the
 recorded sound. Set it when recordings must not stay on disk.
 
+When a source ends a meeting and goes on with it later, its transcript closes the hole and our own tracks do not. A
+recording measured before 2026-12-22 then plays our microphone at the wrong seconds after it. `audio clock [<meeting>]
+--json` (REPL `meetings.audio.clock({ meeting })`) finds such recordings, and `--apply` (`apply: true`) saves the repaired
+clock after a backup. A recording without a hole is never changed.
+
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP with
 `global.capture.frameCompression.maxKb` (400 KB) as the size target (a frame larger even at the lowest quality stays that
 larger WebP) at their own size in pixels, and the rows of `frames.jsonl` and

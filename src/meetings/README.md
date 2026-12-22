@@ -502,6 +502,22 @@ The plan reconciles every local provider file, the legacy `meetings-audio-archiv
 
 The shared service exposes `sourceAudio.plan` and `sourceAudio.apply({ plan })`. The REPL exposes `meetings.audio.plan()` and `meetings.audio.apply(plan)` through the same implementation. Apply is an explicit write operation. Plan performs local reads only.
 
+### Our own tracks after the source stopped and went on
+
+The Meetings recorder keeps the microphone and the call beside the source's sound, and each recording measures how far
+its tracks are from the transcript. When a source ends a meeting and goes on with it later, its transcript closes the
+hole and our tracks do not. The clock then has a correction for each side of the hole, and our sound from the hole has
+no place on the transcript: playback, clips and voice samples take the source's own sound there. A recording measured
+before 2026-12-22 has one correction only. This finds and repairs it:
+
+```bash
+./tools meetings audio clock <meeting>          # compare one recording; every recording without a meeting
+./tools meetings audio clock <meeting> --apply  # save the clocks that have a hole, after a backup of the old ones
+```
+
+A recording without a hole keeps the clock it has. The REPL has `meetings.audio.clock({ meeting, apply })`. Why and how:
+[ADR 0120](../../docs/adr/0120-meetings-the-clock-of-our-tracks-has-steps.md).
+
 ## The meeting record
 
 One folder per meeting, `~/.genesis-tools/meetings/<YYYY-MM-DD_HH-MM>-<title>/meeting.json`. A meeting is named by its

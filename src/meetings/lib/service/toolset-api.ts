@@ -27,6 +27,7 @@ import { DEFAULT_SPAN_GAP_SEC } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { callWindowOptionsSchema } from "../own-recording/call-window-report";
+import { soundRecheckSchema } from "../sound-recheck";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     itemsRecheck,
@@ -795,6 +796,14 @@ export const audioApply = defineMethod({
     effect: "reversible",
     doc: "Explicitly preserve a revalidated audio plan. Leaves originals untouched.",
 });
+export const audioClock = defineMethod({
+    name: "audio.clock",
+    params: z.object({ meeting: z.string().min(1).optional(), apply: z.boolean().optional() }).strict(),
+    result: soundRecheckSchema,
+    resultName: "{ checked, meetings: { meeting, before?, clock }[], skipped, applied, backup? }",
+    effect: "reversible",
+    doc: `Compares our own tracks with the sound of the source and returns the recordings whose source stopped and went on, each with its saved clock (before) and the measured one (clock: a correction before and after each step). Our tracks play the wrong seconds after such a hole until the clock is saved. Writes only with apply: true, after a backup of the old clock. Without a meeting it reads every recording, a few seconds each. CLI twin: ${toolCommand("meetings", "audio", "clock")} [<meeting>] [--apply] --json.`,
+});
 
 export const configGet = defineMethod({
     name: "config.get",
@@ -1428,6 +1437,7 @@ export const meetingsToolsetApi = defineApi({
         configGet,
         audioPlan,
         audioApply,
+        audioClock,
         configSet,
         captureCostMethod,
         captureBlockersMethod,
