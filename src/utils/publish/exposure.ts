@@ -14,7 +14,10 @@ export function proxySnippet(input: {
     const { server, proxy } = input;
     const { host, port } = server.listen;
     const backend = listenOrigin(host, port);
-    const hostname = new URL(server.publicOrigin).hostname;
+    const origin = new URL(server.publicOrigin);
+    const { hostname } = origin;
+    // A Caddy site without a scheme is HTTPS, so an HTTP origin keeps its scheme; `host` keeps a custom port.
+    const caddySite = origin.protocol === "https:" ? origin.host : origin.origin;
 
     switch (proxy) {
         case "apache":
@@ -31,7 +34,7 @@ location / {
     proxy_pass ${backend};
 }`;
         case "caddy":
-            return `${hostname} {
+            return `${caddySite} {
     reverse_proxy ${backend}
 }`;
         default:
