@@ -458,8 +458,10 @@ The 13 tools:
 
 - `get_build_status`: `building`, `result`, `timestamp`, `duration`, `url`.
 - `trigger_build`: POSTs `buildWithParameters` when `parameters` (an object) is given or the job has parameters (the
-  job's defaults then apply), else `build`. It fails when Jenkins names no queue item. It returns `queueUrl` and
-  `buildNumber` (it follows the queue item for up to 15 seconds; `state` is `started`, `queued` or `accepted`).
+  job's defaults then apply), else `build`. It fails when Jenkins answers neither 201 nor a queue item. It returns
+  `queueUrl` and `buildNumber` (it follows the queue item for up to 15 seconds; `state` is `started`, `queued` or
+  `accepted`). A 201 that names no queue item gives `accepted` with `queueUrl` and `buildNumber` null: the build
+  cannot be followed.
 - `get_build_log`: `{path, sizeBytes, lineCount, nodeStatus?, truncated}`. `grep` adds `matches` (`L<n>: <text>`, at
   most 200). `nodeId` fetches one node.
 - `list_jobs`: the jobs of `folderPath` (default the root). `limit`.
