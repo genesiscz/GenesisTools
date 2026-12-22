@@ -106,6 +106,8 @@ export const faceTimePlatform: MeetingPlatform = {
     label: "FaceTime",
     capabilities: { attendance: "whole-call", speaking: false },
     sourceNames: ["facetime"],
+    // The call window marks no speaker in its accessibility tree.
+    observer: null,
 
     async attendance(target): Promise<PlatformAttendance | null> {
         const startSec = Date.parse(target.start) / 1000;

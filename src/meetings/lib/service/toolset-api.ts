@@ -26,6 +26,7 @@ import { dictionaryEntrySchema } from "@genesiscz/utils/transcribe/dictionary";
 import { DEFAULT_SPAN_GAP_SEC } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
+import { callWindowOptionsSchema } from "../own-recording/call-window-report";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
     jobsCancel,
@@ -839,6 +840,15 @@ export const autostartMethod = defineMethod({
     effect: "reversible",
     doc: `Read or change ${toolCommand("meetings", "autostart")}. Returns enabled, running and the last failed or partial start with its time and delivery receipts.`,
 });
+export const callWindow = defineMethod({
+    name: "callWindow",
+    params: callWindowOptionsSchema,
+    result: z.unknown(),
+    resultName:
+        "{ platform, app?, pid?, microphone, readings: { atSec, facts: { speaking, muted, people, reason? } | null }[], windows, nodes?, ms?, cut?, changedClasses, dump? }",
+    effect: "read",
+    doc: `Who speaks, who is muted and who is in the running call, as its window shows it now: meetings.callWindow(). platform null: no app of a known call platform uses the microphone; facts null: the app shows no call. speaking null is not nobody: reason says why it was not read. {seconds} reads once a second and returns each change; {dump: "/abs/file.json"} writes the window's shape with private words replaced; {pid} reads that app. CLI twin: ${toolCommand("meetings", "call-window")} [--seconds <n>] [--dump <file>].`,
+});
 export const captureCostMethod = defineMethod({
     name: "captureCost",
     params: z.object({}).strict(),
@@ -1407,6 +1417,7 @@ export const meetingsToolsetApi = defineApi({
         framesCompressMethod,
         recordStart,
         autostartMethod,
+        callWindow,
         watchOnceMethod,
         assignSweepMethod,
     ],

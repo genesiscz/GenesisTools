@@ -37,6 +37,9 @@ import { channelForSeat, observeChannels } from "./engine/signal/channel";
 import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
+import type { CallWindowPort } from "./own-recording/call-window";
+import { CallWindowReader } from "./own-recording/observe";
+import { CALL_READINGS_FILE } from "./own-recording/readings";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
 import { showText } from "./show-text";
@@ -550,6 +553,77 @@ describe("the recorder keeps the meeting's sound", () => {
             expect(rows[1]?.mic).toMatchObject({ sampled: false, dbfs: null });
         }
     );
+    test("the call window is read beside the recording, from its start to its stop", async () => {
+        const store = new MeetingStore(new Storage("meetings-call-window"));
+        const meeting = await store.create(
+            { title: "Orchard planning", start: new Date().toISOString(), createdBy: "record" },
+            { command: "test", change: "fixture" }
+        );
+        const liveDir = mkdtempSync(join(tmpdir(), "call-window-live-"));
+        let reader: CallWindowReader | undefined;
+        let closed = 0;
+        const port: CallWindowPort = {
+            inputs: async () => [{ pid: 8, appPid: 7, appBundleId: "com.microsoft.teams2" }],
+            tree: async () => ({
+                bundleId: "com.microsoft.teams2",
+                pid: 7,
+                complete: true,
+                windows: [
+                    {
+                        role: "AXWindow",
+                        children: [
+                            { role: "AXButton", id: "hangup-button" },
+                            { role: "AXMenuItem", label: "Bob Example, muted" },
+                        ],
+                    },
+                ],
+                windowIds: [1],
+                windowStates: ["visible"],
+                nodes: 3,
+                ms: 1,
+            }),
+            close: () => {
+                closed += 1;
+            },
+        };
+        class CallRecorder extends GrantRecorder {
+            override async capture(): Promise<CaptureResult> {
+                await reader?.tick();
+                await callRecorder({
+                    id: meetingLiveId(meeting.id),
+                    method: "stop",
+                    params: { wait: false },
+                    dir: liveDir,
+                });
+                return { startedAtMs: Date.now(), frames: [], endedEarly: "stopped" };
+            }
+        }
+        await runRecorder({
+            store,
+            meetingId: meeting.id,
+            display: "main",
+            capture: meetingsConfigSchema.parse({}).global.capture,
+            callWindow: (run) => {
+                reader = new CallWindowReader({ ...run, port, everyMs: 60_000 });
+                return reader;
+            },
+            deps: {
+                recorder: new CallRecorder(async () => undefined),
+                liveDir,
+                startOcr: () => {},
+                notify: async () => {},
+            },
+        });
+        const rows = readFileSync(join(store.folder(meeting.id), CALL_READINGS_FILE), "utf8")
+            .trim()
+            .split("\n");
+        expect(rows.map((row) => SafeJSON.parse(row, { strict: true }))).toMatchObject([
+            { platform: "teams", speaking: [], muted: ["Bob Example"], people: ["Bob Example"] },
+            // The stop ends the last row.
+            { platform: "teams", speaking: null, muted: null, people: null },
+        ]);
+        expect(closed).toBe(1);
+    });
     test("without a screen grant the native session keeps both sidecars and never opens a frame capture", async () => {
         const store = new MeetingStore(new Storage("meetings-sound-only"));
         const meeting = await store.create(

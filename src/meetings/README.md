@@ -99,6 +99,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --timeline [--all] [--json]` | Every frame in time order with the OCR lines that changed since the display's earlier frame, in frame pixels |
 | `screen <meeting> --timeline --frame <file> [--json]` | One frame of that timeline (its file as the timeline names it), with its changed lines and every line |
 | `record cost [--json]` | The CPU each capture choice costs: 368.6 ms per kept frame (the meetings-ocr bench) and the newest recording's frame rate; then the never-capture windows read now (no recording needed), what they cost the screen and what `capture.recorders.native.neverCapture.action` does about them |
+| `call-window [--seconds <n>] [--dump <file>] [--pid <n>] [--json]` | Who speaks, who is muted and who is in the running call, as its window shows it now, and why when that cannot be read. It saves nothing. `--seconds` reads once a second and prints each change and the class names that came and went. `--dump` writes the shape of the window with names and other private words replaced, for a test |
 | `record blockers [--quit] [--json]` | The apps that keep a never-capture window on a display (name, bundle id, displays, whether the allow list holds it). `--quit` quits the allow-listed ones now and prints what it quit and what stayed; an app outside `capture.recorders.native.neverCapture.quitApps` is never quit. Exits 1 when the recorder cannot list them, or when `--quit` leaves an allow-listed app running |
 | `finish <meeting> [--intent <id>] [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
 | `polish build <file.polished.ts> [--check] [--dry-run] [--force] [--json]` | The polished meeting file: writes `<name>.polished.md` from the authored `export default defineMeetingsPolished({ … })` in the `.ts` and the live records of its parts (each part's corrected transcript with suggestions applied, speaker and term diffs with confidence and evidence, lines per person by band, open questions as `Q<n>`). `[[<token>:MM:SS]]` in authored text plays that part's record. Its fixed phrases come from `languages.<code>.render.polished` of the meeting's language (the file's `language`, default `global.language`); the file's own `phrases` win. The markdown is stamped: a build refuses to overwrite a hand edit (`--force` overwrites), `--check` reports clean, stale, hand-edited or missing and exits 1 unless clean. Never writes the `.ts` or a record. A file outside this repository imports `@genesiscz/utils/meetings/polished` after `tools link install`. REPL: `meetings.polish.build(file, force?)`, `meetings.polish.check(file)` |
@@ -708,6 +709,26 @@ error stops it with `"error"`; both always write the stop and post "Screen recor
 episode, for recordings a person started too, and the recorder process (`record run`) then exits 1. A recording
 without a frame says so in its warning. `show` prints
 the recording's state, frames per display, spans and warning.
+
+### Who speaks, read from the call window
+
+While a recording runs, a reader beside it looks at the call's window once a second and writes `call-readings.jsonl`
+in the meeting folder: who is marked as speaking, who is muted and who is in the call, with the names as the app shows
+them. It writes a row on each change, and one a minute without a change. It knows Microsoft Teams (the app) and Google
+Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class names of that app (`lib/platforms/`).
+
+- It only reads the accessibility tree (`ax-tool call-tree`, the Accessibility grant of GenesisTools.app). It takes no
+  focus, clicks nothing, opens no panel and writes nothing to the call app.
+- It finds the call by the app that uses a microphone (`ax-tool audio-inputs`, no grant). A browser also needs a page
+  at the address of a call.
+- "Nobody speaks" is an empty list. A reading that could not be made is `null` with its reason: `no-window`, `covered`
+  (other windows hide all of it, and the page stops drawing then), `hidden` (minimized or on another Space),
+  `read-failed`, `partial-tree` (the window shows a call and not who speaks), `no-marker` (the call is heard for a
+  minute and nobody is marked, so the app uses a mark that this version does not know; the day log then names the
+  class names that changed). `null` without a reason is a pause or the end of the recording.
+- A read never holds up the capture. After three failures in a row it tries again every 10 s.
+
+`tools meetings call-window` shows the same reading now; in the node REPL it is `meetings.callWindow()`.
 
 ### Autostart
 

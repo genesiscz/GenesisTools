@@ -31,6 +31,7 @@ import {
     neverCaptureCostLines,
     quitCaptureBlockersNow,
 } from "../lib/never-capture";
+import { CallWindowReader, OBSERVE_DEFAULTS } from "../lib/own-recording/observe";
 import {
     parseAudioSources,
     parseDisplayPolicy,
@@ -427,6 +428,8 @@ async function runCommand(
     try {
         const config = await new MeetingsConfigStore().read();
         const display = opts.display === undefined ? undefined : parseDisplayPolicy(opts.display);
+        // The defaults of `sources.recorder.observe`, which the config does not hold yet.
+        const observe = OBSERVE_DEFAULTS;
         await runRecorder({
             store,
             meetingId: id,
@@ -435,6 +438,9 @@ async function runCommand(
             capture: config.global.capture,
             minSeparation: config.global.speakerLabels.channels.minSeparation,
             ocrLanguages: languageSettings(config).ocr,
+            ...(observe.enabled
+                ? { callWindow: (run) => new CallWindowReader({ ...run, everyMs: observe.everyMs }) }
+                : {}),
             ...(opts.audio ? { audio: parseAudioSources(opts.audio) ?? [] } : {}),
         });
     } catch (err) {

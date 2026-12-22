@@ -499,6 +499,7 @@ describe("toolset method names", () => {
         expect(describeMethod([api], "meetings.captureBlockers")).toContain("meetings record blockers");
         expect(describeMethod([api], "meetings.quitCaptureBlockers")).toContain("meetings record blockers --quit");
         expect(describeMethod([api], "meetings.captureCost")).toContain("meetings record cost");
+        expect(describeMethod([api], "meetings.callWindow")).toContain("meetings call-window");
         expect(api.methods.find((method) => method.name === "captureBlockers")?.effect).toBe("read");
         expect(api.methods.find((method) => method.name === "quitCaptureBlockers")?.effect).toBe("reversible");
     });

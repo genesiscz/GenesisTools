@@ -1,0 +1,319 @@
+import { errorText } from "@app/meetings/lib/recorder-shared";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import type { CallFacts, CallNode } from "@genesiscz/utils/meetings/call-reading";
+import { placedNodes } from "../platforms/call-nodes";
+import {
+    type CallApp,
+    CallWindowError,
+    type CallWindowPort,
+    callFactsOf,
+    callWindowIds,
+    NativeCallWindow,
+    runningCall,
+    type WindowTree,
+} from "./call-window";
+import { appendCallReading, LIFE_SIGN_MS } from "./readings";
+
+const { log } = logger.scoped("meetings-call-window");
+
+/** `sources.recorder.observe`: whether a recording reads the call window, and how often. */
+export interface ObserveSettings {
+    enabled: boolean;
+    everyMs: number;
+}
+export const OBSERVE_DEFAULTS: ObserveSettings = { enabled: true, everyMs: 1000 };
+
+/** After this many failed reads in a row, one read in `SLOW_MS`. */
+const MAX_FAILURES = 3;
+const SLOW_MS = 10_000;
+/** How often a recording with no call yet looks for one, and how often all windows of the app are read again. */
+const SEARCH_MS = 5_000;
+const ALL_WINDOWS_MS = 15_000;
+/** A call window that is gone this long is a call that ended: the search starts again. */
+const CALL_GONE_MS = 30_000;
+/** People on the screen, this long without a mark, and this much sound of the call in it: the mark is not known. */
+const UNMARKED_MS = 60_000;
+const UNMARKED_SPEECH_MS = 10_000;
+/** -40 dBFS over one level block. The call's sound is digital silence while nobody speaks. */
+const SPEECH_RMS = 0.01;
+const LEVEL_BLOCK_MS = 100;
+
+const UNREAD = { speaking: null, muted: null, people: null };
+
+export interface CallWindowReaderOptions {
+    folder: string;
+    everyMs?: number;
+    port?: CallWindowPort;
+    /** Something the user must hear, once: the missing Accessibility grant. */
+    onNote?: (text: string) => void;
+    now?: () => number;
+}
+
+/** Counts which class names come and go between readings. A new speaker mark is one of the most frequent. */
+export class ClassChanges {
+    private last?: Set<string>;
+    private readonly counts = new Map<string, number>();
+
+    note(windows: readonly CallNode[]): void {
+        const classes = new Set(placedNodes(windows).flatMap(({ node }) => node.classes ?? []));
+
+        if (this.last) {
+            for (const name of classes.symmetricDifference(this.last)) {
+                this.counts.set(name, (this.counts.get(name) ?? 0) + 1);
+            }
+        }
+
+        this.last = classes;
+    }
+
+    top(limit = 20): Array<{ className: string; changes: number }> {
+        return [...this.counts]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, limit)
+            .map(([className, changes]) => ({ className, changes }));
+    }
+}
+
+/**
+ * Reads the call window beside a recording and appends what it shows to `call-readings.jsonl`: a row on each change,
+ * and one a minute as a sign of life. It never touches the capture: a failed or late read costs that reading only, and
+ * the reason is stored. It only reads: no focus, no click, no write to the call app.
+ */
+export class CallWindowReader {
+    private readonly port: CallWindowPort;
+    private readonly now: () => number;
+    private readonly everyMs: number;
+    private timer?: ReturnType<typeof setInterval>;
+    /** Changes at a pause and at the stop: an answer that arrives after one is dropped. */
+    private run = 0;
+    private reading = false;
+    private active = false;
+    private call?: CallApp;
+    /** The platform of the rows: the last call's, so its end is written after the call is gone. */
+    private platform?: CallApp["platform"];
+    private windowIds?: number[];
+    private allWindowsAt = 0;
+    private goneSince?: number;
+    private failures = 0;
+    private nextAt = 0;
+    private noted = false;
+    private last?: { key: string; at: number };
+    private unmarked?: { since: number; speechMs: number; classes: ClassChanges; logged: boolean };
+
+    constructor(private readonly options: CallWindowReaderOptions) {
+        this.port = options.port ?? new NativeCallWindow({ pinned: true });
+        this.now = options.now ?? Date.now;
+        this.everyMs = Math.max(250, options.everyMs ?? OBSERVE_DEFAULTS.everyMs);
+    }
+
+    start(): void {
+        this.active = true;
+        this.timer = setInterval(() => void this.tick(), this.everyMs);
+        this.timer.unref();
+    }
+
+    pause(): void {
+        this.active = false;
+        this.endRun();
+    }
+
+    resume(): void {
+        this.active = true;
+    }
+
+    stop(): void {
+        clearInterval(this.timer);
+        this.pause();
+        this.port.close();
+    }
+
+    /** One 100 ms block of the call's sound, so silence on the screen can be checked against it. */
+    noteCallLevel(rms: number | null): void {
+        if (this.unmarked && rms !== null && rms >= SPEECH_RMS) {
+            this.unmarked.speechMs += LEVEL_BLOCK_MS;
+        }
+    }
+
+    /** One reading, when it is time for one. A read still running lets this one pass. */
+    async tick(): Promise<void> {
+        if (!this.active || this.reading || this.now() < this.nextAt) {
+            return;
+        }
+
+        const run = this.run;
+        const at = this.now();
+        this.reading = true;
+
+        try {
+            const facts = await this.read(at);
+
+            if (facts && run === this.run) {
+                this.save(at, facts);
+            }
+        } catch (error) {
+            this.failed(error);
+            this.windowIds = undefined;
+
+            if (run === this.run) {
+                const gone = error instanceof CallWindowError && error.code === "no-process";
+                this.save(at, { ...UNREAD, reason: gone ? "no-window" : "read-failed" });
+            }
+        } finally {
+            this.reading = false;
+        }
+    }
+
+    private async read(at: number): Promise<CallFacts | undefined> {
+        if (!this.call) {
+            this.call = await runningCall(this.port);
+
+            if (!this.call) {
+                this.failures = 0;
+                this.nextAt = at + SEARCH_MS;
+                return undefined;
+            }
+
+            log.info({ platform: this.call.platform, bundleId: this.call.bundleId }, "reading the call window");
+        }
+
+        const { observer, pid } = this.call;
+        const all = !this.windowIds || at - this.allWindowsAt >= ALL_WINDOWS_MS;
+        const tree = await this.port.tree({
+            pid,
+            url: observer.url,
+            // The answer must be there before the next reading is due.
+            timeoutMs: Math.floor(this.everyMs * 0.8),
+            ...(all ? {} : { windowIds: this.windowIds }),
+        });
+
+        if (all) {
+            const found = callWindowIds(observer, tree);
+            this.windowIds = found.length > 0 ? found : undefined;
+            this.allWindowsAt = at;
+        }
+
+        if (tree.cut === "time") {
+            this.failed(new Error(`the call window was not read in ${tree.ms} ms (${tree.nodes} nodes)`));
+        } else {
+            this.failures = 0;
+        }
+
+        const facts = callFactsOf(observer, tree);
+
+        if (facts) {
+            this.goneSince = undefined;
+            return this.checked(facts, tree, at);
+        }
+
+        this.windowIds = undefined;
+        this.unmarked = undefined;
+        this.goneSince ??= at;
+
+        if (at - this.goneSince >= CALL_GONE_MS) {
+            this.call = undefined;
+            this.goneSince = undefined;
+            this.endRun();
+            return undefined;
+        }
+
+        return { ...UNREAD, reason: tree.complete ? "no-window" : "partial-tree" };
+    }
+
+    /** "Nobody speaks" while the call is heard for a minute: the app marks its speaker in a way this reader does not know. */
+    private checked(facts: CallFacts, tree: WindowTree, at: number): CallFacts {
+        if (facts.speaking?.length !== 0 || !facts.people?.length) {
+            this.unmarked = undefined;
+            return facts;
+        }
+
+        this.unmarked ??= { since: at, speechMs: 0, classes: new ClassChanges(), logged: false };
+        this.unmarked.classes.note(tree.windows);
+
+        if (at - this.unmarked.since < UNMARKED_MS || this.unmarked.speechMs < UNMARKED_SPEECH_MS) {
+            return facts;
+        }
+
+        if (!this.unmarked.logged) {
+            this.unmarked.logged = true;
+            log.warn(
+                { platform: this.call?.platform, changed: this.unmarked.classes.top() },
+                "the call is heard and no person is marked as speaking; one of these class names may be the new mark"
+            );
+        }
+
+        return { ...facts, speaking: null, reason: "no-marker" };
+    }
+
+    private failed(error: unknown): void {
+        this.failures += 1;
+        this.unmarked = undefined;
+
+        if (error instanceof CallWindowError && error.code === "no-process") {
+            this.call = undefined;
+        }
+
+        if (error instanceof CallWindowError && error.code === "no-permission" && !this.noted) {
+            this.noted = true;
+            this.options.onNote?.(`Who speaks is not read from the call window: ${error.message}`);
+        }
+
+        if (this.failures === MAX_FAILURES) {
+            log.warn({ error }, "the call window cannot be read; trying again every 10 s");
+        } else {
+            log.debug({ error: errorText(error), failures: this.failures }, "a reading of the call window failed");
+        }
+
+        if (this.failures >= MAX_FAILURES) {
+            this.nextAt = this.now() + SLOW_MS;
+        }
+    }
+
+    /** The last row holds until here and not longer. */
+    private endRun(): void {
+        this.run += 1;
+        this.unmarked = undefined;
+
+        if (this.last) {
+            this.save(this.now(), UNREAD);
+        }
+
+        this.last = undefined;
+    }
+
+    private save(at: number, facts: CallFacts): void {
+        this.platform = this.call?.platform ?? this.platform;
+
+        if (!this.platform) {
+            return;
+        }
+
+        // The app orders its tiles by who spoke last, so the order says nothing and would make a row each time.
+        const sorted = (names: string[] | null) => (names ? [...names].sort() : null);
+        const { reason } = facts;
+        const row = {
+            speaking: sorted(facts.speaking),
+            muted: sorted(facts.muted),
+            people: sorted(facts.people),
+            ...(reason ? { reason } : {}),
+        };
+        const key = SafeJSON.stringify(row);
+
+        if (this.last && this.last.key === key && at - this.last.at < LIFE_SIGN_MS) {
+            return;
+        }
+
+        try {
+            appendCallReading(this.options.folder, {
+                version: 1,
+                at,
+                platform: this.platform,
+                reader: "accessibility",
+                ...row,
+            });
+            this.last = { key, at };
+        } catch (error) {
+            log.warn({ error, folder: this.options.folder }, "a reading of the call window could not be saved");
+        }
+    }
+}

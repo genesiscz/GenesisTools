@@ -19,6 +19,7 @@ import { captureBlockersRead, quitCaptureBlockersNow } from "@app/meetings/lib/n
 import { OpenedMeeting } from "@app/meetings/lib/opened-meeting";
 import { outputSchemaText } from "@app/meetings/lib/output-types";
 import { meetingsOverview } from "@app/meetings/lib/overview";
+import { readCallWindow } from "@app/meetings/lib/own-recording/call-window-report";
 import { confirmVoiceSample } from "@app/meetings/lib/person-door";
 import { rawEvidence } from "@app/meetings/lib/raw-evidence";
 import { startMeetingRecording } from "@app/meetings/lib/record-start";
@@ -43,6 +44,7 @@ import {
     audioPlan,
     autostartMethod,
     type backfillVoices,
+    callWindow,
     commentRead,
     commentWithdraw,
     configGet,
@@ -518,6 +520,8 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 watchOnce: () => watchOnce(store),
                 captureCost: () => captureCostRead({ store }),
+                callWindow: (input: z.input<typeof callWindow.params> = {}) =>
+                    readCallWindow(callWindow.params.parse(input)),
                 captureBlockers: () => captureBlockersRead(),
                 quitCaptureBlockers: () => quitCaptureBlockersNow(),
                 frames: {

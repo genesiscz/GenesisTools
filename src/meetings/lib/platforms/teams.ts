@@ -14,6 +14,7 @@ import {
 } from "@genesiscz/utils/meetings/platform";
 import type { Presence } from "@genesiscz/utils/transcribe/speakers";
 import { z } from "zod";
+import { teamsObserver } from "./teams-observer";
 
 const { log } = logger.scoped("meetings-teams");
 
@@ -169,6 +170,7 @@ export const teamsPlatform: MeetingPlatform = {
     label: "Microsoft Teams",
     capabilities: { attendance: "per-person", speaking: true },
     sourceNames: ["teams"],
+    observer: teamsObserver,
 
     attendanceSelection: "id",
 
