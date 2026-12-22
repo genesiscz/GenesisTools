@@ -264,7 +264,8 @@ The tool cannot lock out concurrent desktop changes, so read the errors and refr
   walks.
 - A list or table with more than 40 rows is read by its visible rows only, because an app makes the view of every row
   that is asked about. Its row carries `childrenOmitted`, such as `4027 of 4042 rows were not read; scroll the list to
-  bring them into view`. Scroll the list to reach the others, or search all rows with `--query`.
+  bring them into view`. Scroll the list to reach the others, or search all rows with `--query`, which takes about
+  6 ms for each row (400 rows: 2.3 s).
 - `--depth N` takes 1 to 50, or `auto` for 50. A tree deeper than the depth fails by default, and the error
   suggests `--depth auto` and `--truncate`. `--truncate` returns the tree cut at the depth: the result carries
   `truncated: true` and `truncatedAt` (the rows whose children were left out). The token remembers the cut, so `act`
