@@ -43,7 +43,7 @@ import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
-import { voiceGuessSource, wholeVoiceTeachers } from "./engine/learning/guess-sources";
+import { resolveVoiceWitnesses, voiceGuessSource, wholeVoiceTeachers } from "./engine/learning/guess-sources";
 import { samePerson } from "./engine/learning/heard-voice";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
 import { type HeardVoices, keepHeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
@@ -879,7 +879,7 @@ async function nameHeardVoices(options: {
                 library: () => (options.learning ? undefined : tiers.everybody()?.voiceLibrary()),
                 profiles: tiers.profiles,
                 witnesses: {
-                    use: config.meetings.voices.witnesses,
+                    use: resolveVoiceWitnesses(config).value,
                     hearings: inputs.hearings ?? [],
                     marks: evidence?.speaking ?? [],
                     mutedCarrySec: evidence?.mutedCarrySec,

@@ -926,6 +926,7 @@ describe("toolset method names", () => {
                 { key: "engine.otherMeetings", value: "guess", from: "default" },
                 { value: "run", from: "global" },
                 { value: "off", from: "default" },
+                { key: "meetings.voices.witnesses", value: "teach", from: "default" },
             ],
         });
         await meetings.jobs.set({ key: "engine.onBattery", clear: true });

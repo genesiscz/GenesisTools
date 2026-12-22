@@ -1024,8 +1024,8 @@ const storedConfigSchema = z
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
                         /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
                         wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
-                        /** What the facts of a meeting may do with its voices. See `VOICE_WITNESS_USES`. */
-                        witnesses: z.enum(VOICE_WITNESS_USES).default("teach"),
+                        /** What the facts of a meeting may do with its voices, `teach` when unset. See `VOICE_WITNESS_USES`. */
+                        witnesses: z.enum(VOICE_WITNESS_USES).optional(),
                     })
                     .prefault({}),
             })

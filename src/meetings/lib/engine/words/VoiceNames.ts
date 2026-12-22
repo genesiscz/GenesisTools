@@ -4,7 +4,7 @@ import type { ModelScope } from "../../models/types";
 import type { LineLabel } from "../../speaker-labels/types";
 import type { VoiceGroups } from "../../voice-names";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
-import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
+import { FACT_BASES, type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
 import type { Said } from "../identity/witnesses/verdict";
 import { type JoinedName, joinWitnesses, soundName } from "./agreement";
@@ -57,15 +57,6 @@ export interface NameVoicesInput {
     readonly model: () => WordsWitness;
 }
 
-/** The bases of a name that only a fact of the meeting gives, without a saved voice. */
-const FACT_BASES: ReadonlySet<GroupName["basis"]> = new Set([
-    "call",
-    "alone",
-    "call-of-two",
-    "owner-label",
-    "transcript",
-    "left-over",
-]);
 /** Witnesses that name a voice after the microphone rule left it without a name. */
 const AFTER_MICROPHONE: ReadonlySet<GroupName["basis"]> = new Set(["everybody", "transcript", "owner-label"]);
 
@@ -181,7 +172,6 @@ export async function nameVoices(
         const candidates = [own?.person, said.get(voice)?.person];
         const first =
             own?.witnessed === true &&
-            own.basis !== undefined &&
             FACT_BASES.has(own.basis) &&
             name.agreement === "voice-only" &&
             input.sampled?.(own.person!) === false;

@@ -1,12 +1,15 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatCount } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { formatClock, localTime } from "@genesiscz/utils/transcribe/render";
+import { voiceReports } from "./engine/words/report";
+import { factSentences, peopleOfFacts } from "./engine/words/why";
 import { microphoneSentences } from "./recorded-microphones";
 import { recordingSummary } from "./screen";
 import { TOOL } from "./shared";
@@ -94,6 +97,19 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
     }
 
     const blocks: Block[] = [{ ul: facts }];
+    const voices = voiceReports(record).filter((voice) => peopleOfFacts(voice).length > 0);
+
+    if (voices.length > 0) {
+        blocks.push(
+            { h2: "Voices that a fact of the meeting names" },
+            {
+                ul: voices.map(({ person, shownAs, confidence, lines, facts: said = [] }) => {
+                    const sure = person && confidence !== undefined ? `, ${Math.round(confidence * 100)} %` : "";
+                    return `${person ?? shownAs ?? "nobody"} (${formatCount(lines, "line")}${sure}): ${factSentences(said).join(" ")}`;
+                }),
+            }
+        );
+    }
 
     if (record.context.length > 0) {
         blocks.push(

@@ -8,6 +8,7 @@ export const ENGINE_SETTING_KEYS = [
     "engine.otherMeetings",
     "engine.onBattery",
     "engine.afterFinish",
+    "meetings.voices.witnesses",
 ] as const;
 export type EngineSettingKey = (typeof ENGINE_SETTING_KEYS)[number];
 

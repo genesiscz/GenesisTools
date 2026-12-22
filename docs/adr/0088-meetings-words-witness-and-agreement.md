@@ -59,7 +59,7 @@ percentage.
 12. **The question tells what the transcript calls the voice.** Two witnesses name nobody, and the source still writes one
    name on at least 80 % of the lines that it names, and on half of all lines of the voice: the question says so and
    offers that person first.
-13. **The source's name is a witness of last resort** (`identity/TranscriptGroupNames.ts`). A voice that no print, no
+13. **The source's name is a witness of last resort** (`identity/witnesses/transcript.ts`). A voice that no print, no
     display and no saved voice names takes the name that the source wrote on its lines, as a guess, when all of this
     holds: 5 lines or more; 80 % of its lines that hold any name; half of all its lines; and 70 % of all lines on which
     the source writes that name belong to this one voice. The last condition is the strong one: a source that gives one

@@ -22,6 +22,7 @@ import type { DecisionAction } from "../decision-actions";
 import { DecisionJournal } from "../decision-journal";
 import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
 import { notCompared } from "../engine/input/RecordingInputs";
+import { wholeVoiceTeachers } from "../engine/learning/guess-sources";
 import { MODE_DEFAULTS } from "../engine/modes/resolve";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, withJob, withoutEngineJob } from "../engine-jobs/gate";
@@ -246,6 +247,7 @@ describe("the setting", () => {
                 { key: "engine.otherMeetings", value: "guess", from: "default", saved: {} },
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
                 { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
+                { key: "meetings.voices.witnesses", value: "teach", from: "default", saved: {}, fallback: "teach" },
             ],
         });
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
@@ -255,6 +257,7 @@ describe("the setting", () => {
             ["guess", "off"],
             ["wait", "run"],
             ["off", "summary"],
+            ["teach", "name", "off"],
         ]);
         expect((await engineSettings({ config: store })).settings[0]).toMatchObject({
             value: "guess",
@@ -274,7 +277,7 @@ describe("the setting", () => {
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
         expect(() => parseEngineSettingKey("battery")).toThrow(
-            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.otherMeetings, engine.onBattery, engine.afterFinish"
+            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.otherMeetings, engine.onBattery, engine.afterFinish, meetings.voices.witnesses"
         );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
@@ -288,6 +291,24 @@ describe("the setting", () => {
         );
         await expect(engineSettings({ config: store, record: {}, project: "work" })).rejects.toThrow("not both");
         expect((await engineSettings({ config: store })).settings[4]).toMatchObject({ value: "wait", from: "default" });
+    });
+
+    test("what the facts of a meeting may do is one value for every meeting, and the engine reads the saved one", async () => {
+        const store = new MeetingsConfigStore();
+        await store.update((raw) => {
+            raw.projects = { orchard: {} };
+        });
+        const key = parseEngineSettingKey("witnesses");
+        const teachers = async () => wholeVoiceTeachers(await store.read(), "orchard").facts;
+        expect(await teachers()).toBe(true);
+        const saved = await setEngineSetting({ config: store, key, value: "name" });
+        expect(saved.settings.at(-1)).toMatchObject({ key, value: "name", from: "global", saved: { global: "name" } });
+        expect(await teachers()).toBe(false);
+        await expect(setEngineSetting({ config: store, key, value: "off", project: "orchard" })).rejects.toThrow(
+            "one value for every meeting"
+        );
+        const cleared = await setEngineSetting({ config: store, key, clear: true });
+        expect(cleared.settings.at(-1)).toMatchObject({ value: "teach", from: "default", saved: {} });
     });
 
     test("the words of our own recording are one value for every meeting, saved and cleared at the same door", async () => {

@@ -8,9 +8,11 @@ import {
     ENGINE_OTHER_MEETINGS,
     type MeetingsConfig,
     type MeetingsConfigStore,
+    type VoiceWitnessUse,
 } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
+import { resolveVoiceWitnesses, VOICE_WITNESSES_DEFAULT } from "../engine/learning/guess-sources";
 import {
     OWN_WORDS_AFTER_RECORDING_DEFAULT,
     type OwnWordsAfterRecording,
@@ -232,6 +234,31 @@ const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
             },
         },
     }),
+    "meetings.voices.witnesses": {
+        name: "witnesses",
+        title: "Names from the facts of a meeting",
+        description:
+            "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+        choices: {
+            teach: {
+                title: "Name voices, and know them in other meetings",
+                description:
+                    "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it.",
+            },
+            name: {
+                title: "Name voices in the same meeting",
+                description: "Other meetings learn a voice only from your answers.",
+            },
+            off: {
+                title: "Do not use them",
+                description: "Names come from saved voices, the words and your answers.",
+            },
+        } satisfies Record<VoiceWitnessUse, SettingWords>,
+        fallback: VOICE_WITNESSES_DEFAULT,
+        path: (project) => (project ? undefined : ["meetings", "voices", "witnesses"]),
+        saved: (config) => ({ global: config.meetings.voices.witnesses }),
+        resolve: resolveVoiceWitnesses,
+    },
 };
 
 /**

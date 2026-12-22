@@ -15,6 +15,7 @@ import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
+import { factSentences, namedByFacts, peopleOfFacts } from "../words/why";
 
 /**
  * A voice with less speech than this asks nothing: it shows its guess or its number. In seven meetings the shortest
@@ -37,7 +38,8 @@ export function ownedByVoice(item: MeetingItem, context: QuestionContext): boole
 }
 
 const isOpen = (voice: NamedVoice) => voice.name.agreement !== "agreed" && !soundIsSure(voice);
-const needsAnswer = (voice: NamedVoice) => isOpen(voice) && voice.seconds >= ASK_MIN_SECONDS;
+const needsAnswer = (voice: NamedVoice) =>
+    (isOpen(voice) || voice.firstSample === true) && voice.seconds >= ASK_MIN_SECONDS;
 /** A voice that is not sure and too short to ask about. */
 const staysWeak = (voice: NamedVoice) => isOpen(voice) && !needsAnswer(voice);
 
@@ -80,11 +82,12 @@ const TRANSCRIPT_NAME_SHARE = { named: 0.8, all: 0.5 };
 function transcriptName(voice: NamedVoice, indices: readonly number[], context: QuestionContext) {
     // `Speaker 4` on some of the lines is the source that does not know, not a second name.
     const named = indices.filter((index) => !isAnonymousSpeaker(context.transcript[index]?.speaker ?? "unknown"));
-    const names = Map.groupBy(named, (index) => context.transcript[index]!.speaker);
-    const [top] = [...names].sort((a, b) => b[1].length - a[1].length);
+    const byLabel = Map.groupBy(named, (index) => context.transcript[index]!.speaker);
+    const [top] = [...byLabel].sort((a, b) => b[1].length - a[1].length);
     const person = top && context.voiceNames?.people.find((name) => sameName(name, top[0]));
     const { sound, words } = voice.finding;
-    const told = person && [sound?.person, words?.person].some((name) => name !== undefined && sameName(name, person));
+    const names = [sound?.person, words?.person, ...peopleOfFacts(voice.finding)];
+    const told = person && names.some((name) => name !== undefined && sameName(name, person));
 
     if (!top || !person || told) {
         return undefined;
@@ -104,10 +107,16 @@ function textOf(
     voice: NamedVoice,
     lines: number,
     microphone: MicrophoneVoice["voice"] | undefined,
-    transcript: TranscriptName | undefined
+    transcript: TranscriptName | undefined,
+    self: string | undefined
 ): string {
-    const { words, shownAs } = voice.finding;
-    const heard = soundText(voice.finding, microphone);
+    const { words, shownAs, sound, facts = [] } = voice.finding;
+    const proposed = peopleOfFacts(voice.finding);
+    // The name comes from the facts, or they name two people: then the sound itself has nothing to add.
+    const factsOnly = proposed.length > 0 && (!sound || namedByFacts(voice.finding) || sound.basis === "channel");
+    const heard = [...(factsOnly ? [] : [soundText(voice.finding, microphone)]), ...factSentences(facts, self)].join(
+        " "
+    );
     // A name that only the owner's microphone gives is not something the words say.
     const pointed = words?.reasons.some((reason) => reason.rule !== "owner-microphone") ? words.person : undefined;
     const said = pointed ? `The words point to ${pointed}.` : "The words do not say who it is.";
@@ -115,13 +124,27 @@ function textOf(
     const called = transcript
         ? ` The transcript calls it ${transcript.person} on ${transcript.lines === lines ? "all of them" : `${transcript.lines} of them`}.`
         : "";
+    const [person] = proposed;
+    const proposes =
+        person !== undefined &&
+        proposed.length === 1 &&
+        factsOnly &&
+        !pointed &&
+        sound &&
+        sameName(sound.person, person);
+    if (proposes) {
+        const isSelf = self !== undefined && sameName(person, self);
+        return `One voice speaks ${spoken}. ${heard}${called} Is it ${isSelf ? "you" : person}?`;
+    }
+
     return `${shownAs ?? "One voice"} speaks ${spoken}. ${heard} ${said}${called} Who is it?`;
 }
 
 /** The people of the question: the candidates first, then everybody else who may be in the meeting. */
 function choicesOf(voice: NamedVoice, transcript: TranscriptName | undefined, people: readonly string[]): string[] {
     const { sound, words } = voice.finding;
-    const names = [voice.name.person, sound?.person, words?.person, transcript?.person, ...people];
+    const facts = peopleOfFacts(voice.finding);
+    const names = [voice.name.person, sound?.person, ...facts, words?.person, transcript?.person, ...people];
     return names.filter(
         (name, at): name is string =>
             name !== undefined && names.findIndex((other) => other !== undefined && sameName(other, name)) === at
@@ -196,6 +219,13 @@ function questionAbout(
         typeof range.evidence?.transcriptLine === "number" ? [range.evidence.transcriptLine] : []
     );
     const asked = soundToAsk(indices, context);
+
+    // The name stands already, and only the first saved sample of the person is missing: a clip that teaches none is
+    // not worth a question.
+    if (!isOpen(voice) && !asked?.sample) {
+        return undefined;
+    }
+
     const transcript = transcriptName(voice, indices, context);
     const ends = ranges.map((range) => Number(range.evidence?.endSec ?? range.toSec));
     return {
@@ -209,7 +239,8 @@ function questionAbout(
             voice,
             ranges.length,
             context.speakers?.microphone?.voices.get(voice.voice)?.voice,
-            transcript
+            transcript,
+            context.voiceNames?.self
         ),
         choices: choicesOf(voice, transcript, context.voiceNames?.people ?? []),
         decides: ranges.map((range) => range.id),
@@ -348,7 +379,8 @@ export function settleLineQuestions(items: readonly MeetingItem[], context: Ques
 /**
  * One question for each voice that the sound and the words do not agree on and the sound does not name for sure, the
  * voice with the most speech first. It decides every line of the voice. An agreed voice and a voice with
- * little speech ask nothing.
+ * little speech ask nothing. After them comes a voice that the facts of the meeting name for sure and whose person has
+ * no saved sample yet: one answer gives the first one.
  */
 export function wholeVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {
     // An open question still asks; a skipped or answered one was a decision about the voice.
@@ -359,6 +391,6 @@ export function wholeVoiceQuestions(items: readonly MeetingItem[], context: Ques
     );
     return [...(context.voiceNames?.voices.values() ?? [])]
         .filter((voice) => needsAnswer(voice) && !asked.has(voice.voice))
-        .sort((a, b) => b.seconds - a.seconds)
+        .sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.seconds - a.seconds)
         .flatMap((voice) => questionAbout(voice, items, context) ?? []);
 }

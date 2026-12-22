@@ -313,11 +313,11 @@
               "title": "Design review",
               "start": "2026-11-03T09:00:00.000Z",
               "project": "Atlas",
+              "speaker": "Alex Example",
+              "text": "The button moved to the right.",
               "fromSec": 9,
               "toSec": 14,
               "at": "00:09",
-              "speaker": "Alex Example",
-              "text": "The button moved to the right.",
               "play": "tools meetings play 2026-11-03-1000-design-review --at 00:09 --to 00:14"
             }
           ],
@@ -9318,6 +9318,32 @@
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and know them in other meetings",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
+                }
+              ]
             }
           ]
         }
@@ -9467,6 +9493,32 @@
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and know them in other meetings",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
+                }
+              ]
             }
           ]
         }
@@ -9612,6 +9664,32 @@
                   "id": "summary",
                   "title": "Make a summary",
                   "description": "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions."
+                }
+              ]
+            },
+            {
+              "key": "meetings.voices.witnesses",
+              "title": "Names from the facts of a meeting",
+              "description": "Who the call marks as the speaker, who was muted or away, and who sat at your microphone say who a voice is.",
+              "value": "teach",
+              "from": "default",
+              "saved": {},
+              "fallback": "teach",
+              "choices": [
+                {
+                  "id": "teach",
+                  "title": "Name voices, and know them in other meetings",
+                  "description": "Such a voice also helps to guess in later meetings. It is never saved as a voice sample, and your answer replaces it."
+                },
+                {
+                  "id": "name",
+                  "title": "Name voices in the same meeting",
+                  "description": "Other meetings learn a voice only from your answers."
+                },
+                {
+                  "id": "off",
+                  "title": "Do not use them",
+                  "description": "Names come from saved voices, the words and your answers."
                 }
               ]
             }

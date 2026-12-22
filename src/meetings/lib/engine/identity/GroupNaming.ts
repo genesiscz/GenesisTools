@@ -53,6 +53,16 @@ export const GROUP_BASES = [
 ] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
+/** The bases of a name that only a fact of the meeting gives, without a saved voice. */
+export const FACT_BASES: ReadonlySet<GroupBasis | undefined> = new Set([
+    "call",
+    "alone",
+    "call-of-two",
+    "owner-label",
+    "transcript",
+    "left-over",
+]);
+
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */
 export type GroupBand = "sure" | "check";
 

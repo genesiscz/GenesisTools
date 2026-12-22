@@ -99,6 +99,7 @@ minutes after the end, with other lines and other speakers. Do not decide lines 
 | `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
 | `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
 | `jobs set engine.otherMeetings off` | `meetings.jobs.set({ key: "engine.otherMeetings", value: "off" })` |
+| `jobs set witnesses name` (facts of a meeting name its voices, and teach no other meeting) | `meetings.jobs.set({ key: "meetings.voices.witnesses", value: "name" })` |
 | `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
@@ -148,12 +149,19 @@ with `tools meetings models set <key> <value> [--project <name>]` (`--clear` rem
 ## Why a voice has its name
 
 In `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses: the sound
-(its prints, or who the call showed speaking) and the words (who is called by name and answers, the verbs a person uses
+(its prints, and the facts of the meeting: whom the call marked, who was muted or away, who sat at the microphone) and
+the words (who is called by name and answers, the verbs a person uses
 about themselves, how the person talks in confirmed lines of other meetings). Nothing here applies a name.
 
 - `tools meetings evidence <meeting> --raw` lists them as `voices`, and `await meetings.open(id).lines({ withSuggested:
   true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
   what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
+- `facts` in a row are what the meeting itself knows: `witness`, `person`, `says` (`is` or `is-not`) and `seconds`.
+  `sound.witnessed` means that they name the voice for sure. `tools meetings show <meeting>` prints them as sentences,
+  and so does the reason of each line (`rows <meeting> --json`, `await meetings.open(id).items.rows()`). A voice named this way
+  still asks once when the person has no saved sample. Never answer that question yourself: the answer teaches a voice.
+- `meetings.voices.witnesses` (`teach`, the default, `name` or `off`) is the owner's decision. Read it with
+  `tools meetings jobs settings --json` or `await meetings.jobs.settings()`, and never change it unasked.
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
   answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A
   voice with too little speech asks nothing. Read the quoted lines before you answer such a question yourself, and never

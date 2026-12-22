@@ -1,6 +1,14 @@
-import type { MeetingsConfig, VoiceGuessSource } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingsConfig,
+    VOICE_WITNESS_USES,
+    type VoiceGuessSource,
+    type VoiceWitnessUse,
+} from "@genesiscz/utils/meetings/config";
 import type { Origin, SampleSource } from "@genesiscz/utils/meetings/voice-library";
-import { savedSetting } from "../../settings/levels";
+import { chooseSetting, type Resolved, savedSetting } from "../../settings/levels";
+
+/** In the blind replay no judged line got a wrong name by it, and fewer voices asked (ADR 0125). */
+export const VOICE_WITNESSES_DEFAULT: VoiceWitnessUse = "teach";
 
 /** The sample origins a person saved without an answered question. Neither can prove a confirmed item. */
 export type PersonOrigin = Extract<Origin, "enrol" | "assign">;
@@ -28,6 +36,15 @@ export function wholeVoicesTeach(
     return savedSetting({ project: own, global: config.meetings.voices.wholeVoices }).value === "answers";
 }
 
+/** What the facts of a meeting may do with its voices (`meetings.voices.witnesses`): one value for every project. */
+export function resolveVoiceWitnesses(config: Pick<MeetingsConfig, "meetings">): Resolved<VoiceWitnessUse> {
+    return chooseSetting(
+        "meetings.voices.witnesses",
+        { global: config.meetings.voices.witnesses },
+        { values: VOICE_WITNESS_USES, fallback: VOICE_WITNESSES_DEFAULT, whenUnknown: "off" }
+    );
+}
+
 /** Which whole voices of a meeting help to guess in the others: those an answer names, and those its own facts name. */
 export interface WholeVoiceTeachers {
     readonly answers: boolean;
@@ -39,7 +56,7 @@ export function wholeVoiceTeachers(
     config: Pick<MeetingsConfig, "meetings" | "projects">,
     project: string | undefined
 ): WholeVoiceTeachers {
-    return { answers: wholeVoicesTeach(config, project), facts: config.meetings.voices.witnesses === "teach" };
+    return { answers: wholeVoicesTeach(config, project), facts: resolveVoiceWitnesses(config).value === "teach" };
 }
 
 /** The line key of a whole voice that only the facts of its meeting name (`wholeVoicesOf`). */
