@@ -396,7 +396,10 @@ function withFlatEdit(args: Record<string, unknown>): Record<string, unknown> {
 
 /** The door flag and the stdin payload of the one door the call names. */
 function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: string } {
-    const given = REPLACE_DOORS.filter((door) => args[door] !== undefined);
+    // Edits beside the answers to conflicts change lines outside the blocks: one run of the resolve door.
+    const given = REPLACE_DOORS.filter(
+        (door) => args[door] !== undefined && !(door === "edits" && args.resolve !== undefined)
+    );
     if (given.length !== 1) {
         const got = given.length > 0 ? ` (got ${given.join(" and ")})` : "";
         throw new Error(
@@ -415,6 +418,14 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
         }
 
         return { flags: [FILE_DOORS[fileDoor], file] };
+    }
+
+    if (args.resolve !== undefined) {
+        if (!isJsonObject(args.resolve)) {
+            throw new Error("genesis_replace: resolve must be an object. Nothing was run.");
+        }
+
+        return { flags: ["--resolve", "-"], stdin: SafeJSON.stringify({ resolve: args.resolve, edits: args.edits }) };
     }
 
     if (args.edits !== undefined) {
@@ -436,21 +447,26 @@ function replaceDoor(args: Record<string, unknown>): { flags: string[]; stdin?: 
     }
 
     if (args.conflicts !== undefined) {
-        if (args.conflicts !== true) {
-            throw new Error("genesis_replace: conflicts takes true. Nothing was run.");
+        if (args.conflicts === true) {
+            return { flags: ["--conflicts"] };
         }
 
-        return { flags: ["--conflicts"] };
+        const ids = Array.isArray(args.conflicts) ? args.conflicts : [];
+        if (ids.length === 0 || !ids.every((id) => typeof id === "string" && /^c\d+-[0-9a-f]+$/.test(id))) {
+            throw new Error(
+                "genesis_replace: conflicts takes true, or an array of conflict ids to see uncut. Nothing was run."
+            );
+        }
+
+        return { flags: ["--conflicts", "--only", ids.join(",")] };
     }
 
-    for (const door of ["resolve", "prove"] as const) {
-        if (args[door] !== undefined) {
-            if (!isJsonObject(args[door])) {
-                throw new Error(`genesis_replace: ${door} must be an object. Nothing was run.`);
-            }
-
-            return { flags: [`--${door}`, "-"], stdin: SafeJSON.stringify(args[door]) };
+    if (args.prove !== undefined) {
+        if (!isJsonObject(args.prove)) {
+            throw new Error("genesis_replace: prove must be an object. Nothing was run.");
         }
+
+        return { flags: ["--prove", "-"], stdin: SafeJSON.stringify(args.prove) };
     }
 
     if (args.undo !== undefined) {
@@ -844,8 +860,9 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "dry run answers.\n" +
     "- spec (FRSPEC text of the fable-replace skill: moves and copies of blocks), renameModule (a symbol, its file " +
     "and its imports), or editsFile / specFile / renameModuleFile (the saved input a failed run names in retry).\n" +
-    "- conflicts: true lists the open merge conflicts; resolve: { <id>: 'ours' | 'theirs' | 'ours-then-theirs' | " +
-    "'theirs-then-ours' | { text } } answers them and names the lines lost.\n" +
+    "- conflicts: true lists the open merge conflicts (an array of ids: those, uncut); resolve: { <id>: 'ours' | " +
+    "'theirs' | 'ours-then-theirs' | 'theirs-then-ours' | { text } } answers them and names the lines lost. edits " +
+    "beside resolve change lines outside the blocks.\n" +
     "- prove: { test, without: [<files>] } shows that a test fails without a change and passes with it. undo: " +
     "<the undo id of an answer> takes a run back.\n" +
     "Before the write, check 'fast' (default) adds and drops the import lines the change needs, formats the files " +
@@ -885,7 +902,7 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
         editsFile: { type: "string", description: "absolute path of saved edits" },
         specFile: { type: "string", description: "absolute path of a saved spec" },
         renameModuleFile: { type: "string", description: "absolute path of a saved renameModule" },
-        conflicts: { type: "boolean", description: "true: list the open merge conflicts under cwd" },
+        conflicts: { description: "true: list the open merge conflicts under cwd; an array of ids: those, uncut" },
         resolve: { type: "object", description: "an answer per conflict id" },
         prove: {
             type: "object",

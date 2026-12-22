@@ -256,6 +256,11 @@ const readRun = ({ run, files, timeoutMs }: { run: GroupRun; files: number; time
         return none(`the test script could not run (exit ${run.exitCode}): ${tail}`);
     }
 
+    // A shell or a runner gives 128 + n for a child that signal n ended (139: a crash): no test gave that verdict.
+    if (run.exitCode > 128) {
+        return none(`the tests were ended by signal ${run.exitCode - 128}: ${tail}`);
+    }
+
     if (run.truncated) {
         return none("the output of the tests was too long to read");
     }

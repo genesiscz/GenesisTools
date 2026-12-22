@@ -345,7 +345,7 @@ describe("genesis_replace with a fake spawner", () => {
         const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify({ v: 1, ok: true }) });
         const prove = { test: "bun test a.test.ts", without: ["a.ts"] };
         await handleGenesisReplace({ cwd: CWD, conflicts: true }, { spawn });
-        await handleGenesisReplace({ cwd: CWD, resolve: { "a.ts#1": "ours" } }, { spawn });
+        await handleGenesisReplace({ cwd: CWD, resolve: { "c1-0a1b": "ours" }, edits: EDITS }, { spawn });
         await handleGenesisReplace({ cwd: CWD, prove }, { spawn });
         await handleGenesisReplace({ cwd: CWD, undo: "cli-1-abc" }, { spawn });
         await handleGenesisReplace({ cwd: CWD, edits: EDITS, temporarily: "bun test" }, { spawn });
@@ -364,7 +364,7 @@ describe("genesis_replace with a fake spawner", () => {
         ]);
         expect(calls.slice(0, 3).map(({ stdin }) => stdin)).toEqual([
             undefined,
-            SafeJSON.stringify({ "a.ts#1": "ours" }),
+            SafeJSON.stringify({ resolve: { "c1-0a1b": "ours" }, edits: EDITS }),
             SafeJSON.stringify(prove),
         ]);
         expect(calls[4].argv.slice(-2)).toEqual(["--temporarily", "bun test"]);

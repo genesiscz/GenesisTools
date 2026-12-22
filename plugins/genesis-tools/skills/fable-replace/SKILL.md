@@ -90,9 +90,11 @@ A miss means that your picture of the file is old. Read the lines it names, then
   back, also after a crash. `temporarily: { command, expect: "fail" }` when the command must fail.
 - **Prove a test:** `{ prove: { test: "<command>", without: ["src/a.ts"] } }` runs the test with the committed content of
   those files (it must fail) and with the current one (it must pass).
-- **Merge conflicts:** `{ conflicts: true }` lists each block with an id, both sides and the symbol around it. Answer with
-  `{ resolve: { "<id>": "ours" | "theirs" | "ours-then-theirs" | "theirs-then-ours" | { text } } }`. The answer names every
-  line that no side kept in `lost`: read them. It stages nothing. In a rebase, "ours" is the branch you rebase onto.
+- **Merge conflicts:** `{ conflicts: true }` lists each block with an id, both sides and the symbol around it; an array of
+  ids instead of `true` shows those uncut. Answer with
+  `{ resolve: { "<id>": "ours" | "theirs" | "ours-then-theirs" | "theirs-then-ours" | { text } } }`, and put `edits` beside
+  `resolve` for a line outside the blocks (a declaration that is now there twice). The answer names every line that no side
+  kept in `lost`: read them. It stages nothing. In a rebase, "ours" is the branch you rebase onto.
 - **Recon:** `genesis_replace_find` (`cwd`, `pattern`, `regex`, `flags`, `roots`, `exts`) counts where a text occurs and marks
   the files that declare it.
 - **Rename a module:** `{ renameModule: { file, symbol, to, roots } }` renames the symbol, its file and its imports.

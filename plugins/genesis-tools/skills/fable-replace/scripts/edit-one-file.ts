@@ -638,12 +638,12 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
  * Replace the whole content, guarded by its sha256 (utf8 bytes). The content is the file before any op, because a
- * rewrite is the only op of its file. Every MISS reason starts with "current sha256 <hex>" and carries the hash as
+ * rewrite is the first op of its file; the ops below it edit its content. Every MISS reason starts with "current sha256 <hex>" and carries the hash as
  * currentSha256, so the caller re-reads and retries with that hash instead of sending the old text back as a needle.
  * Without expectSha256 the op is a preview: the runner refuses it on a real run, so only a dry run gets here, and its
  * report hands the caller the file's hash as sha256Before.
  */
-const applyRewrite = (content: string, op: RewriteOp, otherOps: number): AppliedOp => {
+const applyRewrite = (content: string, op: RewriteOp, opsAbove: number): AppliedOp => {
     const desc = opDesc(op);
     const current = createHash("sha256").update(content, "utf8").digest("hex");
     const miss = (why: string): AppliedOp => ({
@@ -656,9 +656,9 @@ const applyRewrite = (content: string, op: RewriteOp, otherOps: number): Applied
             lines: [],
         },
     });
-    // The runner refuses this before planning; a direct applyOps caller would otherwise lose the other ops' work.
-    if (otherOps > 0) {
-        return miss(`a rewrite is the only op of its file, and this file has ${otherOps} other op(s)`);
+    // The runner refuses this before planning; a direct applyOps caller would otherwise lose the work of the ops above.
+    if (opsAbove > 0) {
+        return miss(`a rewrite is the first op of its file, and this one has ${opsAbove} op(s) above it`);
     }
 
     if (op.expectSha256 === undefined) {
@@ -794,7 +794,7 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                 outcome = applyFuzzy(current, op);
                 break;
             case "rewrite":
-                outcome = applyRewrite(current, op, ops.length - 1);
+                outcome = applyRewrite(current, op, results.length);
                 break;
             default: {
                 // The script door: a misspelled kind is not a literal op.

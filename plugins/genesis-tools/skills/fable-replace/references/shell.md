@@ -59,7 +59,7 @@ FRSPEC
 | `<<< delete symbol=<name>` / `doc=<name>` (empty body) | remove a declaration with its doc comment and attributes, or only the doc comment above it |
 | `<<< block` (from `===` to `===` replacement) | replace the region between two anchors; empty replacement deletes it |
 | `<<< create` (content) | create a new file; refuses to overwrite an existing one |
-| `<<< rewrite sha256=<hex>` (content) | replace the whole file when its sha256 (`shasum -a 256 <file>`) still matches; the only op of its file |
+| `<<< rewrite sha256=<hex>` (content) | replace the whole file when its sha256 (`shasum -a 256 <file>`) still matches; the first op of its file |
 | `<<< move to=<path> symbol=<name>` | cut that declaration (doc comment included) out of this file and paste it into `<path>`; body empty |
 | `<<< move to=<path> lines=<first>-<last>` | same, for a block that is not one declaration |
 | `<<< move … at=after` / `at=before` (body is the anchor) | place it against an anchor in the target instead of appending |

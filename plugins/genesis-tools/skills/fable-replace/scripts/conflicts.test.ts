@@ -165,6 +165,13 @@ describe("listing", () => {
         expect(shown.length).toBeLessThan(62);
         expect(c.ours).toContain("40 lines cut");
         expect([shown[0], shown.at(-1)]).toEqual(["o0", "o99"]);
+
+        const [whole] = listConflicts({ cwd: r.dir, only: [c.id] }).conflicts;
+        expect(whole.ours.split("\n")).toHaveLength(100);
+        expect(whole.id).toBe(c.id);
+        expect(() => listConflicts({ cwd: r.dir, only: ["c9-0000"] })).toThrow(
+            `no open conflict c9-0000; open: ${c.id}`
+        );
     });
 
     test("a cwd below the root: paths are relative to it, and the whole repository is listed", () => {
@@ -384,6 +391,56 @@ describe("resolving", () => {
             expect(r.read("a.txt")).toBe(expected);
             expect(r.git("diff", "--name-only", "--diff-filter=U", "--exit-code")).not.toBe(0);
         }
+    });
+
+    // git puts the last lines of both added tests under the block, once.
+    const added = (...names: string[]): string =>
+        lines(
+            'describe("all", () => {',
+            '    test("first", () => {',
+            "        one();",
+            "    });",
+            ...names.flatMap((name) => [
+                "",
+                `    test("${name} {[(", () => {`,
+                `        // ${name}: }}`,
+                `        ${name}();`,
+                "    });",
+            ]),
+            "});"
+        );
+
+    test("two added functions that share their closing lines both get them", async () => {
+        const r = merged({ "a.test.ts": added() }, { "a.test.ts": added("ours") }, { "a.test.ts": added("theirs") });
+        const [c] = listConflicts({ cwd: r.dir }).conflicts;
+        expect(c.kind).toBe("both-insert");
+        expect(c.ours.split("\n").at(-1)).toBe("        ours();");
+
+        const plan = resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours-then-theirs" } });
+        expect(plan.joined).toEqual([{ id: c.id, lines: ["    });"] }]);
+        await write(r.dir, plan.edits);
+        expect(r.read("a.test.ts")).toBe(added("ours", "theirs"));
+    });
+
+    test("lines go between two sides only when they close what both sides open", () => {
+        const joinedOf = (file: string, base: string, ours: string, theirs: string) => {
+            const r = merged({ [file]: base }, { [file]: ours }, { [file]: theirs });
+            const [c] = listConflicts({ cwd: r.dir }).conflicts;
+            return resolveConflicts({ cwd: r.dir, resolve: { [c.id]: "ours-then-theirs" } }).joined;
+        };
+        // Whole statements, a file that is no code, and one side that opens more than the other.
+        expect(
+            joinedOf("a.ts", lines("a();", "z();"), lines("a();", "o();", "z();"), lines("a();", "t();", "z();"))
+        ).toEqual([]);
+        expect(joinedOf("a.txt", added(), added("ours"), added("theirs"))).toEqual([]);
+        expect(
+            joinedOf(
+                "a.ts",
+                lines("a();", "});"),
+                lines("a();", "o(() => {", "  x();", "});"),
+                lines("a();", "t(() => { if (y) {", "  x();", "});")
+            )
+        ).toEqual([]);
     });
 
     test("lost names every dropped line of a side", () => {

@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { dominantEol, FableReplaceError } from "./internal";
 import { blockEnd } from "./move-blocks";
+import { maskNonCode } from "./move-imports-ts";
 import { looksGenerated, simpleDiff } from "./sweep-many-files";
 import type { FileEdit } from "./types";
 
@@ -37,6 +38,12 @@ export interface ConflictList {
 }
 
 export type ConflictChoice = "ours" | "theirs" | "ours-then-theirs" | "theirs-then-ours" | { text: string };
+
+/** Closing lines that a choice wrote once more, because both sides share the ones under the block. */
+interface JoinedLines {
+    id: string;
+    lines: string[];
+}
 
 interface LostLines {
     id: string;
@@ -91,6 +98,8 @@ const MAX_BUFFER = 256 * 1024 * 1024;
 const STAGE_MARKER_SIZE = 37;
 const DEFAULT_MARKER_SIZE = 7;
 const SHOWN_LINES = 60;
+/** More closing lines than this under a block are not the end of what the block holds. */
+const MAX_SHARED_END = 4;
 const BOM = "\uFEFF";
 
 const LOCKFILES = new Set([
@@ -426,9 +435,10 @@ const cutMiddle = (lines: string[]): string => {
     return [...lines.slice(0, half), cut, ...lines.slice(-half)].join("\n");
 };
 
-const shownSide = (base: string[] | null, side: string[]): string => {
+const shownSide = (base: string[] | null, side: string[], uncut: boolean): string => {
+    const shown = (lines: string[]): string => (uncut ? lines.join("\n") : cutMiddle(lines));
     if (base === null || base.length === 0) {
-        return cutMiddle(side);
+        return shown(side);
     }
 
     const diff = simpleDiff({
@@ -436,7 +446,7 @@ const shownSide = (base: string[] | null, side: string[]): string => {
         after: side.join("\n"),
         maxLines: Number.MAX_SAFE_INTEGER,
     });
-    return cutMiddle(diff.split("\n"));
+    return shown(diff.split("\n"));
 };
 
 const kindOf = (base: string[] | null, ours: string[], theirs: string[]): Conflict["kind"] => {
@@ -608,7 +618,7 @@ const operationOf = (root: string, stash: boolean): Pick<ConflictList, "operatio
     return { operation: null, ours: "ours is the current side", theirs: "theirs is the incoming side" };
 };
 
-const scan = (cwd: string): Scan => {
+const scan = (cwd: string, uncut = false): Scan => {
     if (!fs.existsSync(cwd)) {
         throw unknownState(`there is no folder ${cwd}`);
     }
@@ -712,8 +722,8 @@ const scan = (cwd: string): Scan => {
                 file,
                 line: region.start + 1,
                 kind: kindOf(region.base, sideOurs, sideTheirs),
-                ours: shownSide(region.base, sideOurs),
-                theirs: shownSide(region.base, sideTheirs),
+                ours: shownSide(region.base, sideOurs, uncut),
+                theirs: shownSide(region.base, sideTheirs, uncut),
                 base: region.base?.length === 0 ? "" : null,
             };
             if (names[i] !== undefined) {
@@ -732,7 +742,21 @@ const scan = (cwd: string): Scan => {
     return { list, blocks, files };
 };
 
-export const listConflicts = ({ cwd }: { cwd: string }): ConflictList => scan(cwd).list;
+/** Every open conflict, a long side cut in its middle; with `only`, just those ids and both sides uncut. */
+export const listConflicts = ({ cwd, only }: { cwd: string; only?: string[] }): ConflictList => {
+    const { list } = scan(cwd, only !== undefined);
+    if (only === undefined) {
+        return list;
+    }
+
+    const missing = only.filter((id) => !list.conflicts.some((conflict) => conflict.id === id));
+    if (missing.length > 0) {
+        const open = list.conflicts.map((conflict) => conflict.id).join(", ");
+        throw new FableReplaceError(`no open conflict ${missing.join(", ")}; open: ${open || "none"}`, 2);
+    }
+
+    return { ...list, conflicts: list.conflicts.filter((conflict) => only.includes(conflict.id)) };
+};
 
 const CHOICES: readonly string[] = ["ours", "theirs", "ours-then-theirs", "theirs-then-ours"];
 
@@ -740,8 +764,47 @@ const isChoice = (value: unknown): value is ConflictChoice =>
     (typeof value === "string" && CHOICES.includes(value)) ||
     (typeof value === "object" && value !== null && "text" in value && typeof value.text === "string");
 
+/** How many brackets the lines leave open; null when they close one that they did not open. */
+const openBrackets = (lines: string[]): number | null => {
+    let depth = 0;
+    for (const char of maskNonCode(lines.map(bare).join("\n"))) {
+        if ("([{".includes(char)) {
+            depth++;
+        } else if (")]}".includes(char)) {
+            depth--;
+        }
+
+        if (depth < 0) {
+            return null;
+        }
+    }
+
+    return depth;
+};
+
+/**
+ * What stands between the two sides when one goes above the other. When both add a function that ends in the same
+ * lines (`});`), git leaves those lines under the block, once: the side above needs them too.
+ */
+const sharedEnd = (region: Region, lines: string[]): string[] => {
+    const open = openBrackets(region.ours);
+    if (region.base?.length !== 0 || open === null || open === 0 || open !== openBrackets(region.theirs)) {
+        return [];
+    }
+
+    const below = lines.slice(region.end + 1, region.end + 1 + MAX_SHARED_END);
+    const last = below.findIndex((_, i) => openBrackets([...region.ours, ...below.slice(0, i + 1)]) === 0);
+    const shared = below.slice(0, last + 1);
+    if (last === -1 || !shared.every((line) => /^\s*[)\]}]+[;,]?\s*$/.test(line))) {
+        return [];
+    }
+
+    const above = region.start > 0 ? lines[region.start - 1] : undefined;
+    return above !== undefined && bare(above).trim() === "" ? [...shared, above] : shared;
+};
+
 /** The lines a choice puts in place of the block. */
-const answerLines = (region: Region, choice: ConflictChoice, eol: string): string[] => {
+const answerLines = (region: Region, choice: ConflictChoice, eol: string, between: string[]): string[] => {
     if (choice === "ours") {
         return region.ours;
     }
@@ -751,11 +814,11 @@ const answerLines = (region: Region, choice: ConflictChoice, eol: string): strin
     }
 
     if (choice === "ours-then-theirs") {
-        return [...region.ours, ...region.theirs];
+        return [...region.ours, ...between, ...region.theirs];
     }
 
     if (choice === "theirs-then-ours") {
-        return [...region.theirs, ...region.ours];
+        return [...region.theirs, ...between, ...region.ours];
     }
 
     const text = choice.text.replace(/\r\n/g, "\n");
@@ -808,7 +871,7 @@ export const resolveConflicts = ({
 }: {
     cwd: string;
     resolve: Record<string, ConflictChoice>;
-}): { edits: FileEdit[]; lost: LostLines[]; open: string[] } => {
+}): { edits: FileEdit[]; lost: LostLines[]; joined: JoinedLines[]; open: string[] } => {
     const { blocks, files } = scan(cwd);
     const openIds = blocks.map((block) => block.conflict.id);
     const listed = blocks.map((b) => `${b.conflict.id} (${b.conflict.file}:${b.conflict.line})`).join(", ");
@@ -833,6 +896,7 @@ export const resolveConflicts = ({
 
     const edits: FileEdit[] = [];
     const lost: LostLines[] = [];
+    const joined: JoinedLines[] = [];
     for (const open of files.values()) {
         const answered = blocks.filter((b) => b.abs === open.abs && resolve[b.conflict.id] !== undefined);
         if (answered.length === 0) {
@@ -846,7 +910,13 @@ export const resolveConflicts = ({
         // Bottom up, so the line numbers of the blocks above stay right.
         for (const { region, conflict } of [...answered].reverse()) {
             const choice = resolve[conflict.id];
-            let answer = answerLines(region, choice, eol);
+            const both = choice === "ours-then-theirs" || choice === "theirs-then-ours";
+            const between = both && SCRIPT_FILE.test(open.file) ? sharedEnd(region, lines) : [];
+            if (between.length > 0) {
+                joined.push({ id: conflict.id, lines: between.map(bare).filter((line) => line.trim() !== "") });
+            }
+
+            let answer = answerLines(region, choice, eol, between);
             lost.push(...lostLines(conflict.id, region, answer));
             if (region.start === 0) {
                 bom = startsWithBom(open, choice);
@@ -877,5 +947,6 @@ export const resolveConflicts = ({
     }
 
     lost.sort((a, b) => openIds.indexOf(a.id) - openIds.indexOf(b.id));
-    return { edits, lost, open: openIds.filter((id) => resolve[id] === undefined) };
+    joined.sort((a, b) => openIds.indexOf(a.id) - openIds.indexOf(b.id));
+    return { edits, lost, joined, open: openIds.filter((id) => resolve[id] === undefined) };
 };
