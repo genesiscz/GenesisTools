@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
-import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
+import { AudioDecodeStalledError, toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
 import {
@@ -404,7 +404,10 @@ export class RecordingInputs {
                 this.report.energyHearings = [];
                 this.report.tracks = [];
                 this.lose({
-                    reason: `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`,
+                    reason:
+                        error instanceof AudioDecodeStalledError
+                            ? "deadline"
+                            : `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`,
                 });
                 return;
             }

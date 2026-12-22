@@ -1,15 +1,35 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    AudioDecodeStalledError,
     convertFileToMonoMp3,
     convertToWhisperWav,
     monoMp3Args,
     toFloat32Audio,
+    toFloat32AudioTrack,
     toFloat32AudioWindow,
 } from "./converter";
 import { splitAudioFile } from "./split";
+
+test("a whole track has no limit on its time, and a decoder that gives no more sound is stopped", async () => {
+    const child = Bun.spawn(
+        [process.execPath, "-e", 'process.stdout.write(Buffer.from("0000803e", "hex")); setInterval(() => {}, 1000);'],
+        { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env }
+    );
+    const spawn = spyOn(Bun, "spawn").mockReturnValue(child);
+    try {
+        await expect(
+            toFloat32AudioTrack("fixture.wav", { channel: 0, maxSec: 7200, stallMs: 100 })
+        ).rejects.toBeInstanceOf(AudioDecodeStalledError);
+        expect(spawn.mock.calls[0]?.[1]).not.toHaveProperty("timeout");
+        expect(child.signalCode).toBe("SIGKILL");
+    } finally {
+        spawn.mockRestore();
+        child.kill("SIGKILL");
+    }
+});
 
 describe("audio converter", () => {
     test("parses a generated WAV buffer correctly", async () => {
