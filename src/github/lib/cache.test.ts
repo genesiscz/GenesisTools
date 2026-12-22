@@ -350,6 +350,28 @@ describe("github cache database", () => {
         await expect(searchCachedIssues("save", "semantic", { advanced: true }, deps)).rejects.toThrow("keyword");
     });
 
+    test("a document the embedder refuses keeps its keyword hit, and all refused fails the semantic search", async () => {
+        const repo = getOrCreateRepo("acme", "widgets");
+        upsertIssue(issueFields(repo.id, { title: "Save failure" }));
+        const embedder = {
+            dimensions: 2,
+            isAvailable: async () => true,
+            embed: async (value: string) => {
+                if (value.startsWith("Save failure")) {
+                    throw new Error("embedding refused");
+                }
+
+                return { dimensions: 2, vector: new Float32Array([1, 0]) };
+            },
+        };
+        const deps = { cachePath: join(dir, "cache.db"), embedder };
+
+        expect(await searchCachedIssues("failure", "hybrid", {}, deps)).toEqual([
+            expect.objectContaining({ number: 12 }),
+        ]);
+        await expect(searchCachedIssues("failure", "semantic", {}, deps)).rejects.toThrow("embedding refused");
+    });
+
     test("local ranking filters by cached comment reactions before embedding", async () => {
         const repo = getOrCreateRepo("acme", "widgets");
         const qualifying = upsertIssue(issueFields(repo.id, { number: 1, title: "Save failure" }));

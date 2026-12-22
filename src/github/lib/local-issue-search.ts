@@ -189,13 +189,25 @@ export async function searchCachedIssues(
         }
 
         const queryVector = query.vector;
+        let rejected = 0;
+        let lastError: unknown;
         for (const [id, issue] of byId) {
             await engine.insert({ id, title: issue.title, body: issue.body });
-            // One unusable document vector must not discard the rest: that issue stays reachable by the keyword arm.
-            const document = await embed(`${issue.title}\n${issue.body}`);
-            if (document.usable) {
-                vectors.store(id, document.vector);
+            // One unusable or refused document must not discard the rest: that issue stays reachable by the keyword arm.
+            try {
+                const document = await embed(`${issue.title}\n${issue.body}`);
+                if (document.usable) {
+                    vectors.store(id, document.vector);
+                }
+            } catch (error) {
+                rejected += 1;
+                lastError = error;
+                logger.warn({ error, repo: issue.repo, number: issue.number }, "Could not embed a cached issue");
             }
+        }
+        // With no keyword arm, an embedder that refused every document would read as "nothing matches".
+        if (mode === "semantic" && rejected === byId.size) {
+            throw lastError;
         }
         const hits =
             mode === "semantic"
