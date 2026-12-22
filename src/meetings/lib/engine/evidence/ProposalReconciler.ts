@@ -11,6 +11,7 @@ import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
 import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
+import { SOURCE_NAME_RETIREMENT } from "./SourceNames";
 import type { FusionSettings } from "./SpeakerAgreement";
 
 /** Two items say the same thing: the same kind on the same label, time or word. */
@@ -133,7 +134,7 @@ function automated(item: MeetingItem) {
 }
 
 /** `evidence.retired` of a range that comes back when a later run finds it again. */
-const REVIVED: ReadonlySet<unknown> = new Set(["speaker-eligibility", CHANNEL_CUT_RETIREMENT]);
+const REVIVED: ReadonlySet<unknown> = new Set(["speaker-eligibility", CHANNEL_CUT_RETIREMENT, SOURCE_NAME_RETIREMENT]);
 
 /** One draft owns the existing addresses, new proposals and the IDs of their review targets.
  * Decisions remain addressable even when an automatic finding is withdrawn. */

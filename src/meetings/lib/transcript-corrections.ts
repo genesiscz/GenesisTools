@@ -40,6 +40,7 @@ import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { NameAuthority, TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
 import { microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import { sourceDoubtLine } from "./engine/evidence/SourceNames";
 import { contradictionOf } from "./engine/review/contradiction";
 import { relatedReadings } from "./engine/review/RecurringReview";
 import { repeatedLabelScores } from "./engine/review/RepeatedLabelReview";
@@ -130,7 +131,8 @@ function unclearPassages(
         if (item.status !== "suggested" || asked.has(item.id)) {
             return [];
         }
-        const held = guardedSpeakerReview(item);
+        // A guess about a source name doubts that name, also when the two are the same.
+        const held = guardedSpeakerReview(item) || sourceDoubtLine(item) !== undefined;
         if (!held && (!opts.applied || (item.speaker && !unaskedLow(item)))) {
             return [];
         }

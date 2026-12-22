@@ -37,6 +37,7 @@ import { ProposalReconciler } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
 import { assignments } from "./engine/evidence/registry";
 import { type MicrophoneGroup, microphoneVoiceOf, SharedMicrophone } from "./engine/evidence/SharedMicrophone";
+import { sourceDoubts } from "./engine/evidence/SourceNames";
 import type { FusionSettings } from "./engine/evidence/SpeakerAgreement";
 import type { UnheardSound } from "./engine/input/RecordingInputs";
 import type { Hearing } from "./engine/input/RecordingObservations";
@@ -793,25 +794,38 @@ function buildSuggestions(
     }
 
     if (options.labels?.length && (options.rules.includes("speakers") || options.rules.includes("evidence"))) {
+        const eligible = options.labels.filter((label) => {
+            const choices = speakers.eligibility.get(label.index)?.choices;
+            return (
+                !choices ||
+                !label.person ||
+                choices.some((name) => sameName(name, label.person!)) ||
+                speakers.takesVoiceName(label.index, label.person, label.witnesses)
+            );
+        });
         found.splice(
             0,
             found.length,
             ...labeledItems({
                 agreement: assignment.agreement,
-                labels: options.labels.filter((label) => {
-                    const choices = speakers.eligibility.get(label.index)?.choices;
-                    return (
-                        !choices ||
-                        !label.person ||
-                        choices.some((name) => sameName(name, label.person!)) ||
-                        speakers.takesVoiceName(label.index, label.person, label.witnesses)
-                    );
-                }),
+                labels: eligible,
                 found,
                 record,
                 meeting: options.meeting,
                 applyAbove: options.applyAbove,
                 fusion: options.fusion,
+                sourceDoubts:
+                    options.voiceNames &&
+                    sourceDoubts({
+                        record,
+                        lines: sourceLines,
+                        people: [...record.participants, ...options.meeting.participants].map((person) => person.name),
+                        labels: eligible,
+                        voices: options.voiceNames,
+                        microphone: options.microphoneGroups ?? [],
+                        sideOf: (index) => speakers.eligibility.get(index)?.channel.side,
+                        applyAbove: options.applyAbove ?? DEFAULT_APPLY_ABOVE,
+                    }),
             })
         );
     }

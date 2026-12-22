@@ -19,6 +19,7 @@ import { voiceTurnAsks } from "../../voice-turn-retirement";
 import { hearsEvery } from "../../voice-turns";
 import { CHANNEL_CUT_RETIREMENT, CHANNEL_PLACEMENT, channelCutLine, retireStaleCuts } from "../identity/ChannelCuts";
 import { confidentVoiceName, ownVoiceName, statedNames } from "./ProposalReconciler";
+import { retireStaleDoubts, type SourceDoubt, sourceDoubtLine } from "./SourceNames";
 import { type FusionSettings, type LegacyAgreement, ledRival } from "./SpeakerAgreement";
 
 /** The people of a line's voice segments, each once, in the order they first speak. */
@@ -100,11 +101,18 @@ export function labeledItems(options: {
     meeting: SourceMeeting;
     applyAbove?: number;
     fusion?: Partial<FusionSettings>;
+    /** The lines whose source name is only a guess (`sourceDoubts`). Without it a source name always stands. */
+    sourceDoubts?: ReadonlyMap<number, SourceDoubt>;
 }): NewItem[] {
     const fuses = (options.fusion?.mode ?? DEFAULT_SPEAKER_FUSION) === "independent";
     const voiceMargin = options.fusion?.voiceMargin ?? DEFAULT_FUSION_VOICE_MARGIN;
     const { record, meeting } = options;
     retireStaleCuts(record.items, options.labels);
+    const doubts = options.sourceDoubts;
+    if (doubts) {
+        retireStaleDoubts(record.items, doubts);
+    }
+
     const spans = new TranscriptLines(meeting.transcript);
     const proposed = new Map<number, NewItem>();
     const strangers = new Map<number, { owner: string; stretch: number }>();
@@ -142,7 +150,9 @@ export function labeledItems(options: {
     // A source label that names a participant, with no other range or label item over its line, is the line's name.
     const open = [...options.found, ...record.items].filter(
         (item): item is Extract<NewItem, { kind: "speaker-range" | "label" }> =>
-            (item.kind === "speaker-range" || item.kind === "label") && item.status !== "rejected"
+            (item.kind === "speaker-range" || item.kind === "label") &&
+            item.status !== "rejected" &&
+            sourceDoubtLine(item) === undefined
     );
     const sourceNames = (speaker: string, at: number) =>
         people.some((name) => sameName(name, speaker)) &&
@@ -248,10 +258,12 @@ export function labeledItems(options: {
             continue;
         }
 
-        // A voice group's guess fills only a line nothing names: never a line its source label names. A cut between the
-        // channels that hears the source's person says where that person stops.
+        // A voice group's guess fills a line nothing names. A name of the source gives way only to the voice of
+        // somebody else. A cut between the channels that hears the source's person says where that person stops.
         const says = proven && voices && hearsEvery(voices, entry.speaker);
-        if ((label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at) && !says) {
+        const doubt = doubts?.get(label.index);
+        const named = (label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at);
+        if (named && !says && doubt?.reason !== "other-voice") {
             continue;
         }
 
@@ -333,6 +345,7 @@ export function labeledItems(options: {
                 ...(label.learning && label.labeler === "voice" ? { learning: label.learning } : {}),
                 ...(seatAgreement ? { agreeing: seatAgreement } : {}),
                 ...(label.reviewOnly && !label.voiceSupport ? { reviewOnly: true, listen: true } : {}),
+                ...(named && doubt ? { sourceDoubt: doubt.reason } : {}),
                 ...(label.reason === "exclusion"
                     ? {
                           reviewOnly: true,
@@ -486,6 +499,39 @@ export function labeledItems(options: {
         }
 
         proposed.set(label.index, item);
+    }
+
+    for (const [index, { reason, person, confidence }] of doubts ?? []) {
+        const entry = meeting.transcript[index];
+        const at = entry?.startSec;
+        if (
+            reason === "other-voice" ||
+            !entry ||
+            at === undefined ||
+            proposed.has(index) ||
+            settled(entry.speaker, at, index) ||
+            statedAt(entry.speaker, at, index).length > 0 ||
+            !sourceNames(entry.speaker, at)
+        ) {
+            continue;
+        }
+
+        proposed.set(index, {
+            kind: "speaker-range",
+            status: "suggested",
+            label: entry.speaker,
+            fromSec: at,
+            toSec: at,
+            speaker: person,
+            confidence,
+            rules: [MeetingRule.LocalVoice],
+            evidence: {
+                transcriptLine: index,
+                endSec: spans.end(index),
+                reviewOnly: true,
+                sourceDoubt: reason,
+            },
+        });
     }
 
     const independent = [...proposed].filter(

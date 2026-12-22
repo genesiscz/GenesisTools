@@ -12,6 +12,7 @@ import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check
 import { MutedCallLines } from "./call-mutes";
 import { taughtSpellings } from "./dictionary-suggest";
 import { labeledItems } from "./engine/evidence/label-proposals";
+import { SOURCE_NAME_RETIREMENT, sourceDoubts } from "./engine/evidence/SourceNames";
 import { LegacyAgreement } from "./engine/evidence/SpeakerAgreement";
 import { channelCutLabels, type HeardPart, undoneCuts } from "./engine/identity/ChannelCuts";
 import { selectReviewQuestions } from "./engine/review/material-questions";
@@ -3037,4 +3038,183 @@ test.each([
         now: at,
     });
     expect(fresh.flatMap((item) => (item.kind === "term" ? [item.proposed] : []))).toEqual(proposed);
+});
+
+describe("a name that the source program wrote is one witness", () => {
+    const now = "2026-11-01T09:00:00Z";
+    const [alice, bob] = ["Alice Example", "Bob Example"];
+    const texts = [
+        "We ship the release on Friday morning.",
+        "Then I test the release on Thursday.",
+        "And we tell the team on Wednesday.",
+        "The customer gets a mail about it.",
+    ];
+    const meeting: SourceMeeting = {
+        title: "Planning",
+        sourceMeetingId: "source-names",
+        start: now,
+        participants: [],
+        speakers: [],
+        folders: [],
+        transcript: texts.map((text, index) => ({ speaker: alice, startSec: index * 10, text })),
+    };
+    const planned = (room: string[], extra: object = {}) =>
+        meetingRecordSchema.parse({
+            id: "source-names",
+            title: "Planning",
+            start: now,
+            createdAt: now,
+            createdBy: "new",
+            participants: [{ name: alice }, { name: bob }],
+            ...(room.length ? { seats: { room: room.map((name) => ({ name })), call: [] } } : {}),
+            ...extra,
+        });
+    const heard = (index: number, person: string, score: number): LineLabel => ({
+        index,
+        labeler: "voice",
+        seat: "mic",
+        reason: "named",
+        person,
+        score,
+        reviewOnly: true,
+        band: "check",
+        voiceGroup: person === alice ? "a" : "b",
+        witnesses: { state: "voice-only", people: "voices" },
+    });
+    // Line 0 is the voice of somebody else, line 1 is a clear line of the named person, line 2 a weak one, and nothing
+    // is known about the voice of line 3.
+    const labels = [heard(0, bob, 0.6), heard(1, alice, 0.9), heard(2, alice, 0.4)];
+    const lines = new Map([
+        [0, "b"],
+        [1, "a"],
+        [2, "a"],
+    ]);
+    const reasons = (record: MeetingRecord, extra: Partial<Parameters<typeof sourceDoubts>[0]> = {}) =>
+        [
+            ...sourceDoubts({
+                record,
+                lines: meeting.transcript.map((line, index) => ({
+                    index,
+                    label: line.speaker,
+                    startSec: line.startSec ?? 0,
+                })),
+                people: [alice, bob],
+                labels,
+                voices: { voices: new Map(), lines },
+                microphone: [],
+                sideOf: () => "mic",
+                applyAbove: 0.7,
+                ...extra,
+            }),
+        ].map(([index, doubt]) => [index, doubt.reason, doubt.person, doubt.confidence]);
+
+    test("several people at the microphone: only a clear voice of the same person keeps the name plain", () => {
+        expect(reasons(planned([alice, bob]))).toEqual([
+            [0, "other-voice", bob, 0.6],
+            [2, "weak-voice", alice, 0.4],
+            [3, "no-voice", alice, 0.5],
+        ]);
+        // The far side of the call is not the shared microphone.
+        expect(reasons(planned([alice, bob]), { sideOf: () => "call" })).toEqual([[0, "other-voice", bob, 0.6]]);
+    });
+
+    test("one person at the microphone: only the voice of somebody else speaks against the name", () => {
+        expect(reasons(planned([alice]))).toEqual([[0, "other-voice", bob, 0.6]]);
+    });
+
+    test("without seats, a second lasting voice that only the microphone names keeps no name plain", () => {
+        const named = [heard(0, alice, 0.9), heard(1, alice, 0.9)];
+        const several = [
+            { group: "a", seconds: 900, owner: 0.9 },
+            { group: "b", seconds: 200, owner: 0.7 },
+        ];
+        const both = {
+            labels: named,
+            lines: meeting.transcript
+                .slice(0, 2)
+                .map((line, index) => ({ index, label: line.speaker, startSec: index * 10 })),
+        };
+        expect(reasons(planned([]), { ...both, microphone: several })).toEqual([[0, "no-voice", alice, 0.5]]);
+        // A few seconds of another sound are no second person.
+        const short = [several[0]!, { ...several[1]!, seconds: 20 }];
+        expect(reasons(planned([]), { ...both, microphone: short })).toEqual([]);
+    });
+
+    test("a label that a person named, or that names nobody of the meeting, is left alone", () => {
+        expect(reasons(planned([alice, bob], { speakers: { labels: { [alice]: alice } } }))).toEqual([]);
+        expect(reasons(planned([alice, bob]), { people: [bob] })).toEqual([]);
+    });
+
+    const run = (current: MeetingRecord, extra: Partial<SuggestInputs> = {}) => {
+        const next = structuredClone(current);
+        applySuggestionChanges(
+            next,
+            planSuggestions({
+                record: next,
+                meeting,
+                labels,
+                voiceNames: { voices: new Map(), lines, people: [alice, bob] },
+                dictionary: { abbrExpansion: "every", entries: [] },
+                sourceWords: [],
+                rules: ["speakers"],
+                now,
+                ...extra,
+            })
+        );
+        return next;
+    };
+    const shown = (record: MeetingRecord) =>
+        correctTranscript({
+            record,
+            transcript: meeting.transcript,
+            config: meetingsConfigSchema.parse({ version: MEETINGS_CONFIG_VERSION }),
+            format: "txt",
+            withSuggested: true,
+        }).entries.map((line) => line.speaker);
+
+    test("the transcript shows the guess, and a name that a person confirmed stays plain", () => {
+        const guesses = ["[Bob Example: 60 %]", alice, "[Alice Example: 40 %]", "[Alice Example: 50 %]"];
+        const first = run(planned([alice, bob]));
+        expect(shown(first)).toEqual(guesses);
+        // The next run finds its own guesses again and adds none.
+        const second = run(first);
+        expect(shown(second)).toEqual(guesses);
+        expect(second.items.length).toBe(first.items.length);
+        // Before the engine reads the voices, the source's names stand.
+        expect(shown(run(planned([alice, bob]), { voiceNames: undefined }))).toEqual([alice, alice, alice, alice]);
+
+        const assigned = planned([alice, bob], {
+            speakers: {
+                assignments: [0, 10, 20, 30].map((at, index) => ({
+                    id: `a${index + 1}`,
+                    label: alice,
+                    fromSec: at,
+                    toSec: at,
+                    person: alice,
+                    at: now,
+                })),
+            },
+        });
+        expect(shown(run(assigned))).toEqual([alice, alice, alice, alice]);
+    });
+
+    test("a guess that a later run does not make goes away, and comes back under its own id", () => {
+        const first = run(planned([alice, bob]));
+        const ids = first.items.filter((item) => item.evidence?.sourceDoubt).map((item) => item.id);
+        expect(ids).toHaveLength(3);
+        const clear = [heard(0, alice, 0.9), heard(1, alice, 0.9), heard(2, alice, 0.9), heard(3, alice, 0.9)];
+        const second = run(first, { labels: clear });
+        expect(shown(second)).toEqual([alice, alice, alice, alice]);
+        expect(
+            second.items.filter((item) => ids.includes(item.id)).map((item) => [item.status, item.evidence?.retired])
+        ).toEqual(ids.map(() => ["rejected", SOURCE_NAME_RETIREMENT]));
+        const third = run(second);
+        expect(shown(third)).toEqual(shown(first));
+        expect(
+            third.items
+                .filter((item) => item.evidence?.sourceDoubt && item.status === "suggested")
+                .map((item) => item.id)
+                .toSorted()
+        ).toEqual(ids.toSorted());
+    });
 });
