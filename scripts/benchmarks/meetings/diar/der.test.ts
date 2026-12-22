@@ -278,10 +278,20 @@ describe("truth by origin", () => {
             ],
             speakers: { labels: {} },
         };
+        const copied = meetingItemSchema.parse({
+            ...item("i4", 20, "Alice Example", "1"),
+            status: "suggested",
+            decision: undefined,
+            rules: ["user"],
+            evidence: { propagatedFrom: "i1" },
+        });
+        record.items.push(copied);
         const lines = new TranscriptLines(entries);
         const found = collectTruth({ record, lines, relayed: new Set() }).truth;
         expect(found.get(0)).toMatchObject({ speaker: "Alice Example", answer: "1", answerLines: 2 });
         expect(found.get(1)).toMatchObject({ speaker: "Bob Example", answer: "2", answerLines: 1 });
+        // Nobody decided the line that a copied answer names.
+        expect(found.has(2)).toBe(false);
     });
 });
 

@@ -59,7 +59,9 @@ export function collectTruth(options: {
             continue;
         }
 
-        if (!(item.status === "confirmed" && person) && !answered) {
+        // An answer that was copied to a look-alike line: nobody decided that line.
+        const copied = item.status === "suggested" && item.evidence?.propagatedFrom !== undefined;
+        if (!(item.status === "confirmed" && person) && (!answered || copied)) {
             continue;
         }
 
