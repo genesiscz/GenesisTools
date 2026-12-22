@@ -78,6 +78,28 @@ function nameStep(step: ActionStep): string {
     }
 }
 
+/** The step in words for a person who does it by hand. */
+export function tellStep(step: Handled): string {
+    switch (step.op) {
+        case "expect":
+            return `Check that ${say(step.text)} is there`;
+        case "when":
+            return `Wait for ${say(step.text)}, then click ${say(step.target.name)}`;
+        case "copy":
+            return `Copy the text of ${say(step.target.name)}`;
+        case "show":
+            return `Look at ${say(step.target.name)}`;
+        case "window":
+            return `Go to the window ${say(step.title)}`;
+        case "open":
+            return `Open ${step.app}`;
+        case "confirm":
+            return nameStep(step.step);
+        default:
+            return nameStep(step);
+    }
+}
+
 function middle({ bounds: b }: Control["row"]) {
     return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
@@ -526,7 +548,11 @@ export class Hands extends Reach {
             }
             const spent = performance.now() - start;
             if (spent >= limit) {
-                throw new Halt("hold", `${say(text)} did not appear.`);
+                const isGiven = foldText(this.plan.goal).includes(foldText(text));
+                throw new Halt(
+                    "hold",
+                    `${say(text)} did not appear.${isGiven ? "" : " The goal does not name this text, so the steps before it may be right. Write done when nothing else is left."}`
+                );
             }
             await this.pause(Math.min(250, limit - spent));
             // Late in the wait, read the words of the picture too: a canvas has no other text.

@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { evaluationProviderSchema } from "@genesiscz/utils/ai/evaluation/types";
 import { z } from "zod";
 import { type Check, checkSchema } from "./live-check";
@@ -103,11 +104,19 @@ export const driveSchema = z
             .max(4)
             .default([])
             .describe("queue: what the user asked before this goal, oldest first. The goal may refer to it"),
+        guide: z
+            .string()
+            .max(1000)
+            .refine(isAbsolute, "The folder of a guide needs a full path")
+            .optional()
+            .describe(
+                "queue: write the steps that ran as guide.md with a marked picture for each control, into this new or empty folder"
+            ),
         instant: z
             .boolean()
             .default(true)
             .describe(
-                "Run a goal that names one plain command (scroll down, next tab, click Save, a menu item, in English or Czech) at once and without a model. Not used when until is set"
+                "Run a goal that names one plain command (scroll down, next tab, click Save, a menu item, in English or Czech) at once and without a model. Not used when until or guide is set"
             ),
     })
     .strict();
@@ -153,6 +162,9 @@ export function readDrive(input: z.input<typeof driveSchema>): StepPlan | QueueP
         }
 
         return { ...plan, pace, model, max_actions: plan.max_actions ?? 20 };
+    }
+    if (plan.guide) {
+        throw new Error('A guide is written from a list of steps. Use pace: "queue", with a chat or session model.');
     }
     if (model.kind === "session") {
         throw new Error('A session model writes lists of steps. Use pace: "queue", or a chat model.');

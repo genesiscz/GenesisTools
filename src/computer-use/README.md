@@ -274,6 +274,9 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
 - **A proof outside the window**: `until` also takes a check in code: `{kind: "file", ...}`, `{kind: "http", ...}`,
   `{kind: "page", ...}`, or `{kind: "command", ...}`, which needs `allow_command: true`. The words of the model never
   count as this proof.
+- **A guide for a person**: `guide: "/full/path/to/a/new/folder"` writes the steps that ran as `guide.md`, in words, with
+  a picture for each control and a red mark around it. Passwords, tokens and card numbers are blacked out there too.
+  The folder must be new or empty. `result.guide` holds the path. Each picture adds about 0.2 s to its step.
 - **What stays private**: values of password fields, tokens and card numbers are removed from the text and blacked out
   in the picture. The windows of the apps in `control.privateApps` go to no model outside this Mac. The default list
   has the password managers. `live.preview(goal, {picture: true})` returns exactly what a model would get.
