@@ -2,7 +2,7 @@
  * Merge conflicts of a repository, listed and resolved block by block. The unmerged paths and both sides come from the
  * three git stages; the working file only says which blocks are still open and where they sit, so a block that somebody
  * answered or edited by hand is never overwritten. resolveConflicts only plans FileEdits: the engine writes them, with
- * its backup and undo, and nothing here runs \`git add\`.
+ * its backup and undo, and nothing here runs `git add`.
  */
 
 import { spawnSync } from "node:child_process";
@@ -242,9 +242,9 @@ const runsOf = (hay: string[], needle: string[]): number[] => {
 };
 
 /**
- * Whether the working lines around the block agree with where \`part\` sits in \`side\`. A line removed from the edge of a
+ * Whether the working lines around the block agree with where `part` sits in `side`. A line removed from the edge of a
  * side leaves it a run of the stage, but then the line next to the marker is not the one the stage has there.
- * \`before\` and \`after\` are null at the file's edge and undefined beside another block.
+ * `before` and `after` are null at the file's edge and undefined beside another block.
  */
 const fitsAt = ({
     side,
