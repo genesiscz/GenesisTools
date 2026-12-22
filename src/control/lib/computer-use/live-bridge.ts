@@ -35,19 +35,11 @@ export function windowGone(details: unknown) {
     return gone.success ? (gone.data.windows ?? []) : undefined;
 }
 
-/**
- * Native processes that were closed and still end. macOS serves the captures of one process of ours at a time: a new
- * one that starts beside one that is still going away loses its first screenshots.
- */
-const leaving = new Set<Promise<void>>();
-const LEAVE_LIMIT_MS = 1500;
-
 type StartLiveTransport = (signal?: AbortSignal) => Promise<JsonLineTransport>;
 
 async function startLiveProcess(app: string, signal?: AbortSignal): Promise<JsonLineTransport> {
     // Asynchronous, so a missing or stale binary never blocks the calling server while it builds.
     const binary = await ensureBinaryAsync({ signal, trigger: "live-session" });
-    await Promise.race([Promise.all(leaving), Bun.sleep(LEAVE_LIMIT_MS)]);
     return new JsonLineProcess({ command: axCommandLine(binary, ["live-session", "--app", app]) });
 }
 
@@ -133,11 +125,6 @@ export class LiveBridge implements NativeBridge {
         if (!this.closed) {
             this.closed = true;
             this.transport?.close();
-            const ended = this.transport?.ended;
-            if (ended) {
-                leaving.add(ended);
-                void ended.then(() => leaving.delete(ended));
-            }
         }
     }
 }

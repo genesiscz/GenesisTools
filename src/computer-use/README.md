@@ -787,6 +787,11 @@ outlive the current state.
   The MCP server and the REPL server each create their own instance, so each owns its state. One instance runs one
   native operation at a time; a second concurrent call fails with `BUSY`. `tools control`, `tools jev control` and
   `tools computer-use` share the same control core.
+- **Several clients at once.** Two agents can each drive a background window at the same time while you type in a third
+  one (`bun src/control/scripts/two-clients-smoke.ts --runs 10 --picture always` measures it). Each native process that
+  takes pictures beside another one continues in its own copy of `ax-tool`, because macOS serves one capture client for
+  each program path. Keep one session open for many looks: macOS reports each process that starts or ends to Control
+  Center, and it takes no picture during that report (0.2 to 0.35 s each).
 - **Grants belong to GenesisTools.app.** Each native spawn goes through the installed GenesisTools.app launcher when
   there is one, so Accessibility and Screen Recording are granted once to the app, not to each terminal. Native
   permission errors include the responsible process's PID, bundle ID and executable path.
