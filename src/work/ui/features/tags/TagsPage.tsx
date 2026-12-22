@@ -523,10 +523,16 @@ function RenameDialog({
                     await restore(client, before, project, [row.name, target]);
 
                     if (!reply.data.merged && !sameKey) {
-                        await writeWork(client, "tagDelete", {
-                            params: project === EVERY ? { name: target } : { name: target, project },
-                            call: callOf(project),
-                        });
+                        const params = project === EVERY ? { name: target } : { name: target, project };
+                        const left = unwrapWork(
+                            "tagDelete",
+                            await callWork("tagDelete", params, { ...callOf(project), dryRun: true })
+                        );
+
+                        // An item tagged with the new name since the rename keeps it, so the tag stays too.
+                        if (left.items === 0) {
+                            await writeWork(client, "tagDelete", { params, call: callOf(project) });
+                        }
                     }
                 },
                 redo: async () => {
