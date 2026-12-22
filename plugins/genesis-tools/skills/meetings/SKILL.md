@@ -218,7 +218,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
      chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
      Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample
      from each assigned line that a finish run hears as one whole voice; an agent's assignment never gives one.
-     `voices --json` names the decision and item that taught each sample in `samples[].decision`.
+     `voices --json` (`await meetings.voices.list({ scope })`) names the decision and item that taught each sample in
+     `samples[].decision`. `soundsLike` and `otherLine` mark a sample that supports no name. `nearHeard` is the number
+     of samples a person played that decided it: those of `soundsLike`, or else those of its own person.
    - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
      `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
      owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and

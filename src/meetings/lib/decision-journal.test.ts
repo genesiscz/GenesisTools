@@ -41,6 +41,7 @@ import {
     insertVoiceSample,
     predictionPrints,
     readVoiceLibrary,
+    type SampleId,
     sourceForVoicePrint,
     voiceLineKeys,
 } from "@genesiscz/utils/meetings/voice-library";
@@ -111,6 +112,7 @@ import { MEETINGS_PROTOCOL, meetingsMethod } from "./service/api";
 import { InProcessMeetingsClient, type MeetingsClient, SocketMeetingsClient } from "./service/client";
 import { startMeetingsService } from "./service/service";
 import type { MeetingVoiceJobs } from "./service/voice-jobs";
+import { saveSourceCopy } from "./source-copy";
 import { assignmentReach } from "./speaker-assign";
 import { LineSpeakers } from "./speaker-evidence";
 import * as voiceLabeler from "./speaker-labels/voice";
@@ -822,6 +824,147 @@ describe("speaker answers and their project voice prints", () => {
 
             await journal.revert({ meeting: fx.meeting.id, token: said.entry!.token, actor: person });
             expect(fx.store.read(fx.meeting.id)?.speakers).not.toHaveProperty("assignments");
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("a line of another label between the decided lines of an answer is not one that it decided", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            const marked = async () =>
+                (await listProjectVoices({ store: fx.store, project: fx.project })).people.flatMap((row) =>
+                    row.samples.flatMap((one) => (one.otherLine ? [one.fromSec] : []))
+                );
+            // Without a copy of the source only the seconds of the range can answer.
+            expect(read()?.guess?.eligible).toBe(2);
+            const ref = { sourceId: "fixture", sourceMeetingId: "planning" };
+            await fx.store.update(fx.meeting.id, { command: "test", change: "source" }, (draft) => {
+                draft.sources.fixture = { meetingId: ref.sourceMeetingId };
+            });
+            const said = await fx.opened.meeting();
+            const copy = (labels: string[]) =>
+                saveSourceCopy(fx.store.folder(fx.meeting.id), "meeting", ref, {
+                    ...said,
+                    transcript: said.transcript.map((line, index) => ({ ...line, speaker: labels[index] ?? "Voice" })),
+                });
+            copy(["Voice", "Voice"]);
+            expect(read()?.guess?.eligible).toBe(2);
+            expect(await marked()).toEqual([]);
+            copy(["Voice", "Another"]);
+            expect(read()?.guess?.eligible).toBe(1);
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, "line-not-decided": 1 });
+            expect(await marked()).toEqual([5]);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    interface HeardCase {
+        name: string;
+        alice: number[];
+        bob: number[];
+        heard: number;
+        marks: Array<{ at: number; soundsLike?: string; otherLine?: true; nearHeard?: number }>;
+        guesses: number;
+        exclusions: Record<string, number>;
+    }
+
+    // The fixture hears [1, 0] on both lines that name Alice. Her answer decided the first line alone.
+    test.each<HeardCase>([
+        {
+            name: "near her own heard samples it is trusted, also of a line that no answer decided",
+            alice: [1, 0.1],
+            bob: [0, 1],
+            heard: 2,
+            marks: [
+                { at: 0, nearHeard: 2 },
+                { at: 5, nearHeard: 2 },
+            ],
+            guesses: 6,
+            exclusions: { "clean-window-absent": 1, "near-heard": 1, "hand-enrolled": 4 },
+        },
+        {
+            name: "near the heard samples of another person it is doubted, and two of them are enough",
+            alice: [0, 1],
+            bob: [1, 0.1],
+            heard: 2,
+            marks: [
+                { at: 0, soundsLike: "Bob Example", nearHeard: 2 },
+                { at: 5, soundsLike: "Bob Example", nearHeard: 2, otherLine: true },
+            ],
+            guesses: 4,
+            exclusions: { "sounds-like-another": 2, "hand-enrolled": 4 },
+        },
+        {
+            name: "with one heard sample of her the other checks decide",
+            alice: [0, 1],
+            bob: [1, 0.1],
+            heard: 1,
+            marks: [{ at: 0 }, { at: 5, otherLine: true }],
+            guesses: 5,
+            exclusions: { "clean-window-absent": 1, "line-not-decided": 1, "hand-enrolled": 4 },
+        },
+    ])("a sample that nobody heard: $name", async ({ alice, bob, heard, marks, guesses, exclusions }) => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            await decideFirstLine(fx);
+            const enrolled = (name: string, fromSec: number, embedding: number[]) => {
+                const print = spokenAt(fx.meeting.id, fromSec, embedding);
+                const added = insertVoiceSample({
+                    project: fx.project,
+                    owner: { name },
+                    print,
+                    model: "fixture-model",
+                    origin: "enrol",
+                    acquiredBy: "manual",
+                    source: sourceForVoicePrint(print),
+                });
+                return added.status === "added" ? [added.id] : [];
+            };
+            const hear = (name: string, atSec: number, samples: SampleId[]) =>
+                fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    action: {
+                        kind: "assign",
+                        person: name,
+                        stretches: [{ label: "Voice", fromSec: atSec, toSec: atSec }],
+                        samples,
+                    },
+                    actor: person,
+                });
+            await hear(
+                "Alice Example",
+                10,
+                [100, 110].flatMap((at) => enrolled("Alice Example", at, alice)).slice(0, heard)
+            );
+            await hear(
+                "Bob Example",
+                15,
+                [200, 210].flatMap((at) => enrolled("Bob Example", at, bob))
+            );
+
+            const { people } = await listProjectVoices({ store: fx.store, project: fx.project });
+            const listed: HeardCase["marks"] = people.flatMap((row) =>
+                row.samples.flatMap(({ origin, fromSec: at, soundsLike, otherLine, nearHeard }) =>
+                    origin === "answer" ? [{ at, soundsLike, otherLine, nearHeard }] : []
+                )
+            );
+            expect(listed).toEqual(marks);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = RecordingProfiles.read(fx.store, next, "verified", "enrolments");
+            expect(read?.exclusions).toEqual(exclusions);
+            // A name that is applied never rests on this comparison.
+            expect(read?.view.library.samples).toEqual([]);
+            expect(read?.guess?.eligible).toBe(guesses);
         } finally {
             fx.restore();
         }

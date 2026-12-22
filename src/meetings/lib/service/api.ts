@@ -1781,6 +1781,8 @@ const voiceSampleRowSchema = z.object({
     otherLine: z.literal(true).optional(),
     /** A person heard several voices on the sample's line, so it is not used for names. */
     severalVoices: z.literal(true).optional(),
+    /** How many samples that a person played it was compared with: those of `soundsLike`, else those of its own person. */
+    nearHeard: z.number().int().positive().optional(),
     /** A person played it and named its owner. */
     heard: z.literal(true).optional(),
     sample: z.number().int().positive(),
@@ -1846,7 +1848,7 @@ export const voicesList = defineMethod({
             })
         ),
     }),
-    doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. Saves nothing.",
+    doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. soundsLike and otherLine mark a sample that supports no name; nearHeard counts the samples a person played that decided it. Saves nothing.",
     effect: "read",
 });
 export const voicesPreview = defineMethod({
