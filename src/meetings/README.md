@@ -258,7 +258,9 @@ In the mode `automatic`, each anonymous voice of the recording gets one guess fo
   a person talks in at least 40 confirmed lines of other meetings.
 
 `agreed` (both say the same person) shows the name with its percentage and asks nothing. `voice-only`, `words-only`,
-`conflict` and `neither` ask one question for the whole voice. A voice nobody can name shows as `[Person 1]`. Every name
+`conflict` and `neither` ask one question for the whole voice. A voice that only the source
+names takes that name as a guess, when the source writes it on this one voice and on hardly any other. A voice nobody can
+name shows as `[Person 1]`. Every name
 here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
 else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
 

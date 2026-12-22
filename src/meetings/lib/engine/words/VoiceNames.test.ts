@@ -20,6 +20,7 @@ import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
+import { nameGroupsByTranscript, transcriptPerson } from "../identity/TranscriptGroupNames";
 import type { Hearing } from "../input/RecordingObservations";
 import { MeetingEngine } from "../MeetingEngine";
 import { contradictionOf } from "../review/contradiction";
@@ -129,6 +130,41 @@ describe("the call's display", () => {
         expect(withCallNames([sound("a", TOMAS)], call)).toEqual([sound("a", TOMAS)]);
         expect(withCallNames([sound("a", ALICE)], call)[0]!.confidence).toBe(0.85);
         expect(withCallNames([], call)).toEqual(call);
+    });
+});
+
+describe("the source's own names", () => {
+    const { groups } = talk([...Array(8).fill(["C1", "Ano."]), ...Array(8).fill(["R1", "Ne."])]);
+    const named = (labels: string[], open = ["C1", "R1"], renamed: Record<string, string> = {}) =>
+        nameGroupsByTranscript({
+            groups,
+            transcript: labels.map((speaker) => ({ speaker })),
+            open: new Set(open),
+            personOf: transcriptPerson({
+                labels: renamed,
+                selfName: OWNER,
+                excluded: () => false,
+                personName: (who) => who,
+            }),
+        }).map(({ group, person }) => [group, person]);
+    const lines = (...parts: Array<[string, number]>) => parts.flatMap(([label, count]) => Array(count).fill(label));
+
+    test("one name on most lines of a voice names it, and a numbered speaker is no other name", () => {
+        expect(named(lines([ALICE, 8], ["Speaker 2", 8]))).toEqual([["C1", ALICE]]);
+        expect(named(lines([ALICE, 5], ["Speaker 4", 3], ["Speaker 2", 8]))).toEqual([["C1", ALICE]]);
+        expect(named(lines([ALICE, 6], [TOMAS, 2], ["Speaker 2", 8]))).toEqual([]);
+        expect(named(lines([ALICE, 4], ["Speaker 2", 12]))).toEqual([]);
+        expect(named(lines([ALICE, 8], ["Speaker 2", 8]), ["R1"])).toEqual([]);
+    });
+
+    test("a name that the source writes on two voices names neither", () => {
+        expect(named(lines([ALICE, 16]))).toEqual([]);
+        expect(named(lines([ALICE, 10], ["Speaker 2", 6]))).toEqual([["C1", ALICE]]);
+    });
+
+    test("the owner's name and the draft's Me name nobody, and a renamed label is the person", () => {
+        expect(named(lines([OWNER, 8], ["Me", 8]))).toEqual([]);
+        expect(named(lines(["Ali", 8], ["Speaker 2", 8]), undefined, { Ali: ALICE })).toEqual([["C1", ALICE]]);
     });
 });
 
@@ -516,7 +552,10 @@ describe("saved voices without a project", () => {
     const voices = new Map(
         [...groups.voices].map(([id, voice]) => [id, { ...voice, vector: vectors[id]!, seconds: ASK_MIN_SECONDS }])
     );
-    const heard = async (record: Record<string, unknown> = {}) => {
+    const heard = async (
+        record: Record<string, unknown> = {},
+        options: { transcript?: SourceMeeting["transcript"]; groups?: VoiceGroups; view?: VoiceLibrarySnapshot } = {}
+    ) => {
         const { names, search } = await nameMeetingVoices({
             witness: "rules",
             opened: OpenedMeeting.of(
@@ -538,12 +577,12 @@ describe("saved voices without a project", () => {
                 participants: [],
                 speakers: [],
                 folders: [],
-                transcript,
+                transcript: options.transcript ?? transcript,
             },
             config: meetingsConfigSchema.parse({
                 projects: { shop: { match: { people: [{ name: TOMAS, pairedBy: [{ kind: "manual", at: START }] }] } } },
             }),
-            groups: { ...groups, voices },
+            groups: options.groups ?? { ...groups, voices },
             sound: [],
             microphone: new Map([
                 ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
@@ -552,7 +591,7 @@ describe("saved voices without a project", () => {
             measured: [],
             calls: [],
             selfName: OWNER,
-            library: () => library,
+            library: () => options.view ?? library,
         });
         const people: Record<string, string | undefined> = Object.fromEntries(
             [...names.voices].map(([id, { name: one }]) => [id, one.person])
@@ -567,6 +606,33 @@ describe("saved voices without a project", () => {
         expect([...names.people].sort()).toEqual([ALICE, OWNER].sort());
         // The people paired with a project do not hide a voice of somebody else.
         expect((await heard({ project: "shop" })).people.C1).toBe(ALICE);
+    });
+
+    test("another voice at a microphone without seats takes the name of its saved voice, or the source's name", async () => {
+        const second = structuredClone(library);
+        second.library.samples.push(sample(TOMAS, 2, [0.1, 0, 1]));
+        const apart = { ...groups, voices: new Map(voices).set("R2", { ...voices.get("R2")!, vector: [0.1, 0, 1] }) };
+        expect((await heard({}, { groups: apart, view: second })).people.R2).toBe(TOMAS);
+
+        const spoken = talk([...Array(6).fill(["R2", "Uvidíme."]), ["R1", "Dobře."], ["C1", "Možná."]]);
+        const talked = {
+            ...spoken.groups,
+            voices: new Map(
+                [...spoken.groups.voices].map(([id, voice]) => [
+                    id,
+                    { ...voices.get(id)!, ...voice, vector: vectors[id]! },
+                ])
+            ),
+        };
+        const called = spoken.transcript.map((entry, index) =>
+            index < 6 ? { ...entry, speaker: "Anna Nová" } : entry
+        );
+        const { names } = await heard({}, { groups: talked, transcript: called });
+        expect(names.voices.get("R2")).toMatchObject({
+            name: { person: "Anna Nová", agreement: "voice-only" },
+            finding: { sound: { person: "Anna Nová", basis: "transcript" } },
+        });
+        expect(names.people).toContain("Anna Nová");
     });
 
     test("somebody seen in the meeting closes the list, and a project with such a list is left to the voice pass", async () => {

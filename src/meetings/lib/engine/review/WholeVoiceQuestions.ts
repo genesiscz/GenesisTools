@@ -51,11 +51,17 @@ function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice
               : "The voice sounds like nobody we know.";
     }
 
-    return sound.basis === "call"
-        ? `The call showed ${sound.person} speaking.`
-        : sound.basis === "channel"
-          ? "It is the only voice left at your microphone."
-          : `The voice sounds like ${sound.person}.`;
+    if (sound.basis === "call") {
+        return `The call showed ${sound.person} speaking.`;
+    }
+
+    if (sound.basis === "channel") {
+        return "It is the only voice left at your microphone.";
+    }
+
+    return sound.basis === "transcript"
+        ? `The transcript calls it ${sound.person}.`
+        : `The voice sounds like ${sound.person}.`;
 }
 
 /** The transcript's own name of a voice, on how many of its lines. */

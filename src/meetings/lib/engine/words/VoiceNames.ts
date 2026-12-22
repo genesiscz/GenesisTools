@@ -48,7 +48,13 @@ export interface NameVoicesInput {
     readonly model: () => WordsWitness;
 }
 
-/** The sound's name of a voice at a microphone without seats is the one the microphone rule gives. */
+/** Witnesses that name a voice after the microphone rule left it without a name. */
+const AFTER_MICROPHONE: ReadonlySet<GroupName["basis"]> = new Set(["everybody", "transcript"]);
+
+/**
+ * The sound's name of a voice at a microphone without seats is the one the microphone rule gives. A voice it leaves
+ * open keeps the name of a witness that was asked after it.
+ */
 function withMicrophoneNames(
     sound: readonly GroupName[],
     microphone: ReadonlyMap<string, MicrophoneVoice> | undefined
@@ -58,7 +64,10 @@ function withMicrophoneNames(
     }
 
     return [
-        ...sound.filter(({ group }) => !microphone.has(group)),
+        ...sound.filter(({ group, basis }) => {
+            const voice = microphone.get(group);
+            return !voice || (!voice.name && AFTER_MICROPHONE.has(basis));
+        }),
         ...[...microphone].flatMap(([group, { name }]): GroupName[] =>
             name ? [{ group, cosine: 0, normalised: 0, lead: 0, outcome: "guess", ...name }] : []
         ),

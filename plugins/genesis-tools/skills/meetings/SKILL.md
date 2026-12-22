@@ -152,6 +152,7 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
   <meeting> --item Q3`, or the window. `rows` and `await meetings.open(id).items.rows()` list it like any question.
 - `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
+- A witness `transcript` on a voice means that only the source wrote this name. It is a guess, and the voice still asks.
 - `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
   asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
 - A line that a room person and a call person share comes as two guesses (`voices`, `segments` and

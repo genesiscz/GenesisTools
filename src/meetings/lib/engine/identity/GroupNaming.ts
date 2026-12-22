@@ -36,7 +36,15 @@ export interface GroupName {
     readonly basis?: GroupBasis;
 }
 
-export const GROUP_BASES = ["elimination", "any-seat", "answered", "call", "channel", "everybody"] as const;
+export const GROUP_BASES = [
+    "elimination",
+    "any-seat",
+    "answered",
+    "call",
+    "channel",
+    "everybody",
+    "transcript",
+] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */

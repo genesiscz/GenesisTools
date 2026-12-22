@@ -11,6 +11,7 @@ import type { VoiceGroups } from "../../voice-names";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { nameGroupsByLibrary } from "../identity/LibraryNames";
+import { nameGroupsByTranscript, transcriptPerson } from "../identity/TranscriptGroupNames";
 import { modelWitness } from "./model";
 import { wordProfiles } from "./ProfileCache";
 import { type PossiblePeople, possiblePeople, speechOutputNames } from "./people";
@@ -18,6 +19,20 @@ import { type NameVoicesInput, nameVoices } from "./VoiceNames";
 
 /** Who was in the meeting is written down: nobody else in the library competes for its voices. */
 const LISTED: ReadonlySet<PossiblePeople["from"]> = new Set(["seats", "attendance"]);
+
+/** The voices that neither the sound nor the microphone rule names. */
+function openVoices(groups: VoiceGroups, sound: readonly GroupName[], microphone: NameVoicesInput["microphone"]) {
+    const named = new Set(sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
+    return [...groups.voices].flatMap(([group, voice]) =>
+        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
+    );
+}
+
+/** One name for each voice, a later one instead of an open earlier one. */
+function joinSound(first: readonly GroupName[], later: readonly GroupName[]): GroupName[] {
+    const taken = new Set(later.map((name) => name.group));
+    return [...first.filter((name) => !taken.has(name.group)), ...later];
+}
 
 /**
  * The names all saved voices give the voices that nobody named yet. In a project with a list of its people the voice
@@ -39,12 +54,8 @@ function namesByLibrary(options: {
         return { names: [] };
     }
 
-    const named = new Set(options.sound.flatMap((name) => (name.outcome === "unknown" ? [] : [name.group])));
-    const open = [...options.groups.voices].flatMap(([group, voice]) =>
-        named.has(group) || microphone?.get(group)?.name ? [] : [{ ...voice, group }]
-    );
     const names = nameGroupsByLibrary({
-        groups: open,
+        groups: openVoices(options.groups, options.sound, microphone),
         view: library,
         ...(listed ? { listed: people.people.map((person) => person.name) } : {}),
         personName: options.personName,
@@ -127,9 +138,20 @@ export async function nameMeetingVoices(options: {
         excluded,
         personName,
     });
-    const taken = new Set(saved.map((name) => name.group));
-    const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
-    const people = peopleWith(saved.flatMap((name) => name.person ?? []));
+    const matched = joinSound(heard, saved);
+    const called = nameGroupsByTranscript({
+        groups: options.groups,
+        transcript: meeting.transcript,
+        open: new Set(openVoices(options.groups, matched, options.microphone).map(({ group }) => group)),
+        personOf: transcriptPerson({
+            labels: record.speakers.labels,
+            selfName: options.selfName,
+            excluded,
+            personName,
+        }),
+    });
+    const sound = joinSound(matched, called);
+    const people = peopleWith([...saved, ...called].flatMap((name) => name.person ?? []));
     const profileOf = options.profiles?.() ?? wordProfiles({ store, record });
     const result = await nameVoices({
         witness: options.witness,
