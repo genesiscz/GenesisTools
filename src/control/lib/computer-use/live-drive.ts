@@ -3,6 +3,7 @@ import { untilAborted } from "@genesiscz/utils/async";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { profiler } from "@genesiscz/utils/profile";
+import { z } from "zod";
 import type { LiveBridge } from "./live-bridge";
 import { type CheckResult, runCheck } from "./live-check";
 import type { DriveHooks, StepPlan } from "./live-contract";
@@ -16,9 +17,15 @@ const prof = profiler.scope("control-live");
 
 /** How long a still window may stay still before the model is asked again. */
 const PATIENCE = { waitMs: 1500, actionMs: 4000 };
+/** How long the native side may look for an object that moves. It waits for two frames, and an object can hide. */
+const CHASE_MS = 300;
+/** An app needs a moment to take a clicked object away. Until then the picture still shows it near the click. */
+const AFTER_CHASE_MS = 400;
 /** A repaint is over when no frame arrived for this long. At 30 frames per second a frame takes 33 ms. */
 const QUIET_MS = 60;
 const SETTLE_LIMIT_MS = 400;
+/** Two looks tell a repaint from an object that moves all the time. */
+const SETTLE_MOVING_MS = 130;
 
 export interface Driver extends DriveHooks {
     computer: ComputerUse;
@@ -48,6 +55,8 @@ interface Turn {
     stale?: boolean;
     /** What was different when an answer came too late: the tree, only the pixels, or nothing but the time. */
     changed?: string;
+    /** The object had moved, and the native side clicked it in the newest frame. */
+    chased?: boolean;
     source?: "literal" | "vision" | "tracking";
     interrupted?: boolean;
     /** Places blacked out in the picture that left this Mac. */
@@ -109,8 +118,8 @@ export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
     }
 
     /** Wait for the end of a repaint, so the model does not study a picture that is already old. */
-    async function settle() {
-        const end = performance.now() + SETTLE_LIMIT_MS;
+    async function settle(limitMs = SETTLE_LIMIT_MS) {
+        const end = performance.now() + limitMs;
         let seen = await wake(1);
         while (performance.now() < end) {
             const next = await wake(QUIET_MS);
@@ -150,8 +159,18 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
         ...metrics(),
     });
     const observer = windowObserver(bridge, budget);
+    async function chase(look: string[]) {
+        const result = await observer.call(["chase", String(CHASE_MS), ...look]);
+        const isUnsent = result.dispatchState === "not_started" && result.refusal === "tap_changed";
+        if (!result.ok && !isUnsent) {
+            throw new Error(result.error ?? "The click on the moving object is uncertain. Inspect before continuing.");
+        }
+        const place = z.object({ x: z.number(), y: z.number() }).safeParse(result).data;
+        return result.ok && place ? place : undefined;
+    }
     let still: Still | undefined;
     let tracker: Tracking | undefined;
+    let chasedAt = Number.NEGATIVE_INFINITY;
     let interruptions = 0;
     let started = false;
     let unsettled = true;
@@ -201,11 +220,13 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             turn.groundingMs = performance.now() - start - turn.captureMs;
             prof.record("capture", turn.captureMs);
             prof.record("grounding", turn.groundingMs);
-            if (tracker && !view.offered && !note) {
+            const isJustClicked = !view.tracked && performance.now() - chasedAt < AFTER_CHASE_MS;
+            if (tracker && !note && (!view.offered || isJustClicked)) {
                 // The target of a repeated click is gone for a moment. Nobody can find it before it is back.
                 turn.source = "tracking";
                 turn.op = "wait";
-                still = { hash: frame.pngHash, until: performance.now() + patience.actionMs, after: "action" };
+                const until = view.offered ? chasedAt + AFTER_CHASE_MS : performance.now() + patience.actionMs;
+                still = { hash: frame.pngHash, until, after: "action" };
                 continue;
             }
             let command: string | undefined;
@@ -217,8 +238,9 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 if (unsettled) {
                     unsettled = false;
                     const settling = performance.now();
-                    await observer.settle();
-                    const fresh = await observer.current();
+                    await observer.settle(view.movable ? SETTLE_MOVING_MS : undefined);
+                    const change = await observer.change();
+                    const fresh = !change || (change === "pixels" && view.movable);
                     turn.settleMs = performance.now() - settling;
                     prof.record("settle", turn.settleMs);
                     if (!fresh) {
@@ -259,6 +281,10 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                     if (!watch.ok) {
                         throw new Error("Live vision observer failed");
                     }
+                    if (watch.changed === "pixels" && view.movable) {
+                        // An object that moves is still the object of the answer.
+                        break;
+                    }
                     if (watch.current === false) {
                         cancel.abort();
                         turn.stale = true;
@@ -277,12 +303,18 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 turn.inferenceMs = result.inferenceMs;
                 command = result.command;
             }
+            let moved: ReturnType<typeof view.chase>;
             if (turn.source !== "literal") {
                 const check = performance.now();
                 turn.changed = await observer.change();
                 turn.validationMs = performance.now() - check;
                 prof.record("validation", turn.validationMs);
-                if (turn.changed) {
+                if (turn.changed === "pixels") {
+                    started ||= await driver.startFrames();
+                    moved = started ? view.chase(decision ?? command ?? "") : undefined;
+                    decision = moved?.target ?? decision;
+                }
+                if (turn.changed && !moved) {
                     turn.stale = true;
                     unsettled = true;
                     continue;
@@ -339,6 +371,25 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 driver.onProgress?.({ kind: "step", step: decision.description });
                 const before = performance.now();
                 turn.effect = "unknown";
+                if (moved) {
+                    const place = await chase(moved.look);
+                    turn.actionMs = performance.now() - before;
+                    prof.record("chase", turn.actionMs);
+                    turn.elapsedMs = performance.now() - start;
+                    turn.effect = place ? "dispatched" : "not_started";
+                    if (!place) {
+                        turn.stale = true;
+                        tried.delete(decision.description);
+                        continue;
+                    }
+                    turn.chased = true;
+                    chasedAt = performance.now();
+                    tracker =
+                        tracker && view.tracked ? { ...tracker, ...place } : view.track({ ...moved.target, ...place });
+                    history.push(decision.description);
+                    interruptions = 0;
+                    continue;
+                }
                 const result = await dispatchVisual(decision, state, computer, budget);
                 turn.actionMs = performance.now() - before;
                 prof.record("dispatch", turn.actionMs);
