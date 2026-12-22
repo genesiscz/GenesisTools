@@ -437,7 +437,7 @@ async function runDownload(provider: ClipProvider, inputs: string[], flags: Down
 }
 
 /** Rows for the provider's clip files already in `dir`, each clip read again from the site. */
-async function rowsFromFiles({
+export async function rowsFromFiles({
     provider,
     dir,
     jobs,
@@ -453,6 +453,8 @@ async function rowsFromFiles({
         (name) => provider.clipIdFromFileName(name) !== null && regularFileBytes(join(dir, name)) > 0
     );
     const rows: ClipDownloadRow[] = [];
+    // Several files can hold one clip in different qualities: they share one request.
+    const requests = new Map<string, Promise<Clip>>();
     await mapPool({
         items: files,
         jobs,
@@ -461,7 +463,9 @@ async function rowsFromFiles({
             const id = provider.clipIdFromFileName(name) ?? "";
 
             try {
-                const clip = await provider.fetchClip(id, signal);
+                const request = requests.get(id) ?? provider.fetchClip(id, signal);
+                requests.set(id, request);
+                const clip = await request;
                 rows.push({
                     clip,
                     output: join(dir, name),
