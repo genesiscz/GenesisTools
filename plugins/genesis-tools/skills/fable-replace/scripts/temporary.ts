@@ -77,6 +77,8 @@ interface PendingRecord {
     /** The command of the run, the leader of its own process group. It can outlive a killed owner. */
     command?: CommandProcess;
     files: PendingFile[];
+    /** Files that no other run may take while this record lives. They are never written or restored from here. */
+    claimed?: string[];
     /** Folders the run had to make, the deepest first. */
     dirs: string[];
 }
@@ -98,8 +100,6 @@ const OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 /** After the command ends, a process it left behind may hold the pipes open. */
 const DRAIN_MS = 500;
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-/** How long a killed command of a dead run has to leave the process table. */
-const COMMAND_STOP_MS = 2_000;
 /** A list of all processes can hang on a loaded machine. */
 const PROCESS_LIST_MS = 10_000;
 
@@ -213,17 +213,10 @@ const stopCommand = (record: PendingRecord): string | null => {
     }
 
     killGroup(pid);
-    const deadline = Date.now() + COMMAND_STOP_MS;
-    while (groupAlive(pid) !== false) {
-        if (Date.now() > deadline) {
-            return `the command of the dead run did not stop (process group ${pid})`;
-        }
-
-        // lint-rules-ignore: one bounded wait at a start that recovers from a killed run; the engine is synchronous here
-        Bun.sleepSync(20);
-    }
-
-    return null;
+    // One look and no wait: a command that is still listed keeps its files until a later start finds it gone.
+    return groupAlive(pid) === false
+        ? null
+        : `the command of the dead run was killed and is still listed (process group ${pid}); a later start puts the file back`;
 };
 
 const saveRecord = (recordPath: string, record: PendingRecord): void => {
@@ -367,8 +360,8 @@ export const restorePending = (): Restored => {
             if (!ownerAlive(record)) {
                 dead.push({ recordPath, record });
             } else if (!record.claim) {
-                for (const entry of record.files) {
-                    held.add(entry.file);
+                for (const file of [...record.files.map((entry) => entry.file), ...(record.claimed ?? [])]) {
+                    held.add(file);
                 }
             }
         } catch (err) {
@@ -462,8 +455,15 @@ const runCommand = ({
         };
         child.stdout?.on("data", keep(stdout));
         child.stderr?.on("data", keep(stderr));
+        // A command that recovery cannot find must not run on: it is stopped, and the answer waits for its end.
+        let unrecorded: string | undefined;
         if (child.pid !== undefined) {
-            onStart?.(child.pid);
+            try {
+                onStart?.(child.pid);
+            } catch (err) {
+                unrecorded = `the command was stopped, because it could not be recorded for recovery: ${String(err)}`;
+                killGroup(child.pid);
+            }
         }
 
         let timedOut = false;
@@ -492,15 +492,15 @@ const runCommand = ({
             child.stderr?.destroy();
             const text = stripVTControlCharacters(`${Buffer.concat(stdout)}${Buffer.concat(stderr)}`);
             const lines = text === "" ? [] : text.replace(/\n$/, "").split("\n");
-            let unknown: string | undefined;
-            if (timedOut || code === null) {
+            let unknown = unrecorded;
+            if (unknown === undefined && (timedOut || code === null)) {
                 const ms = Date.now() - started;
                 unknown = verifyUnknownReason({ timedOut, buffered: false, signal, ms, error });
-            } else if (code === 126 || code === 127) {
+            } else if (unknown === undefined && (code === 126 || code === 127)) {
                 unknown = `the command could not be started (exit ${code})`;
             }
 
-            resolve({ exitCode: timedOut ? null : code, lines, unknown });
+            resolve({ exitCode: timedOut || unrecorded !== undefined ? null : code, lines, unknown });
         };
         child.on("error", (err) => settle({ code: null, signal: null, error: err.message }));
         child.on("close", (code, signal) => settle({ code, signal }));
@@ -571,7 +571,7 @@ const claimFiles = (files: string[]): { recordPath: string; record: PendingRecor
     return { recordPath, record };
 };
 
-const writeRecord = (recordPath: string, changes: Change[]): PendingRecord => {
+const writeRecord = (recordPath: string, changes: Change[], claimed: string[]): PendingRecord => {
     const backupDir = backupDirOf(recordPath);
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const dirs = new Set<string>();
@@ -596,7 +596,11 @@ const writeRecord = (recordPath: string, changes: Change[]): PendingRecord => {
             mode: before === null ? null : fs.statSync(change.abs).mode & 0o7777,
         };
     });
-    const record: PendingRecord = { ...newRecord(files), dirs: [...dirs].sort((a, b) => b.length - a.length) };
+    const record: PendingRecord = {
+        ...newRecord(files),
+        claimed: claimed.map(realPath),
+        dirs: [...dirs].sort((a, b) => b.length - a.length),
+    };
     saveRecord(recordPath, record);
     return record;
 };
@@ -617,10 +621,11 @@ const refuseSharedFiles = (ownPath: string, own: PendingRecord): void => {
             continue;
         }
 
-        const shared = other?.files.find((entry) => mine.has(entry.file));
+        const theirs = [...(other?.files.map((entry) => entry.file) ?? []), ...(other?.claimed ?? [])];
+        const shared = theirs.find((file) => mine.has(file));
         if (other !== null && shared !== undefined && (ownerAlive(other) || commandState(other) !== "gone")) {
             throw new FableReplaceError(
-                `another temporary run (pid ${other.pid}) already holds ${shared.file}. Nothing was written.`,
+                `another temporary run (pid ${other.pid}) already holds ${shared}. Nothing was written.`,
                 2
             );
         }
@@ -634,14 +639,17 @@ const runSwapped = async ({
     changes,
     command,
     timeoutMs,
+    claimed = [],
 }: {
     recordPath: string;
     cwd: string;
     changes: Change[];
+    /** Files the command reads and this run does not change. */
+    claimed?: string[];
     command: string;
     timeoutMs: number;
 }): Promise<{ run: CommandRun; restored: string[]; blocked: BlockedFile[] }> => {
-    const record = writeRecord(recordPath, changes);
+    const record = writeRecord(recordPath, changes, claimed);
 
     let commandPid: number | undefined;
     let back: Restored | undefined;
@@ -1026,7 +1034,14 @@ export const prove = async ({
 
     const changes = old.changes.filter((change) => hashOf(change.content) !== hashOf(readOrNull(change.abs)));
     const limit = (): number => timeLeft(deadline, timeoutMs);
-    const first = await runSwapped({ recordPath, cwd, changes, command: test, timeoutMs: limit() });
+    const first = await runSwapped({
+        recordPath,
+        cwd,
+        changes,
+        claimed: files,
+        command: test,
+        timeoutMs: limit(),
+    });
     const failed = { exitCode: first.run.exitCode, failure: shortOutput(first.run.lines) };
     if (first.blocked.length > 0) {
         const held = first.blocked.map((b) => `${b.file}: ${b.reason}`).join("; ");
