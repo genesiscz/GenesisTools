@@ -187,6 +187,12 @@ describe("the config file", () => {
         expect(second.ok && second.raw).toEqual(first.ok ? first.raw : {});
     });
 
+    test("a version that is not a whole number is refused, never migrated as version 1", () => {
+        expect(migrateWorkConfig({ version: "3" })).toMatchObject({ ok: false });
+        expect(migrateWorkConfig({ version: 1.5 })).toMatchObject({ ok: false });
+        expect(migrateWorkConfig({})).toMatchObject({ ok: true });
+    });
+
     test("a second migration run changes nothing", () => {
         const chain: WorkConfigMigration[] = [
             { from: 1, to: 2, id: "rename", describe: "x", run: (raw) => ({ ...raw, renamed: true }) },
