@@ -90,15 +90,6 @@ export interface ConfirmStats {
     refreshedIds: number[];
 }
 
-/**
- * Probes, within budget, the missing listings of one source (target classes first, then the never probed and the
- * longest unprobed, then the longest missing). Every asked listing records the attempt, an unknown answer too, so an
- * inconclusive listing does not take the whole budget run after run. A
- * bulkProbe source spends what is left of the budget on active target-class listings (the longest unprobed first), so a
- * disappearing Pro is known within a few runs. The budget bounds every id asked.
- * gone writes removed or delisted; alive returns the listing to active and applies the observed fields; unknown
- * changes nothing. A probe that throws changes nothing.
- */
 /** Two passes of one source in one run, as one entry: the counts add up, the first error stays. */
 export function mergeConfirmStats(a: ConfirmStats, b: ConfirmStats): ConfirmStats {
     return {
@@ -113,6 +104,15 @@ export function mergeConfirmStats(a: ConfirmStats, b: ConfirmStats): ConfirmStat
     };
 }
 
+/**
+ * Probes, within budget, the missing listings of one source (target classes first, then the never probed and the
+ * longest unprobed, then the longest missing). Every asked listing records the attempt, an unknown answer too, so an
+ * inconclusive listing does not take the whole budget run after run. A
+ * bulkProbe source spends what is left of the budget on active target-class listings (the longest unprobed first), so a
+ * disappearing Pro is known within a few runs. The budget bounds every id asked.
+ * gone writes removed or delisted; alive returns the listing to active and applies the observed fields; unknown
+ * changes nothing. A probe that throws changes nothing.
+ */
 export async function confirmMissing(
     input: {
         sql: Sql;
@@ -126,6 +126,8 @@ export async function confirmMissing(
         controlId: string | null;
         /** `missing`: only missing listings; `active`: only a bulkProbe source's active fill; absent: both. */
         phase?: "missing" | "active";
+        /** The active fill leaves out a listing probed at or after this time: this run asked it already. */
+        notProbedSince?: string;
     },
     ctx: StepContext
 ): Promise<ConfirmStats> {
@@ -159,15 +161,17 @@ export async function confirmMissing(
     const ids = new Set(missing);
 
     if (input.phase !== "missing" && source.facts.bulkProbe && input.targets.length > 0 && ids.size < budget) {
+        const since = input.notProbedSince ?? null;
         const active = sql
             .query<{ source_id: string }, SQLQueryBindings[]>(
                 `SELECT l.source_id FROM listings l
                  JOIN listing_class lc ON lc.listing_id = l.id AND lc.profile = ?
                  WHERE l.source = ? AND l.state = 'active' AND lc.class IN (${targetMarks})
+                 AND (? IS NULL OR l.last_probed_at IS NULL OR l.last_probed_at < ?)
                  ORDER BY l.last_probed_at IS NOT NULL, l.last_probed_at ASC, l.id ASC
                  LIMIT ?`
             )
-            .all(input.profile, source.id, ...input.targets, budget - ids.size);
+            .all(input.profile, source.id, ...input.targets, since, since, budget - ids.size);
 
         for (const row of active) {
             ids.add(row.source_id);
