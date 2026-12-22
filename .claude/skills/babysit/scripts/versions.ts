@@ -71,7 +71,7 @@ export async function newExecutablesStall(timeoutMs = 5_000): Promise<boolean> {
  * (`scripts/git/install-hooks.ts`). An install or a checkout on a branch with the older `prepare` sets it back to
  * `.githooks`, git then executes each worktree's new hook copy directly, and a stuck syspolicyd froze every such
  * first run (2026-10-14: commits from three sessions hung at their pre-commit hook). Before a commit or a push this
- * puts the config hooks back with the repo's own installer, which Martin allowed the babysit to run.
+ * puts the config hooks back with the repo's own installer, which the user allowed the babysit to run.
  */
 export function ensureConfigHooks(main: string): string {
     const listed = Bun.spawnSync(["git", "hook", "list", "pre-commit"], {

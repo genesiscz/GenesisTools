@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Reclaim disk from /tmp and $TMPDIR only, safely enough to run unattended next to live agent sessions.
- * (Martin, 2026-10-14: "a SAFE bun script ... which removes anything from the /tmp/ or $TMPDIR/ that can reclaim
+ * (the user, 2026-10-14: "a SAFE bun script ... which removes anything from the /tmp/ or $TMPDIR/ that can reclaim
  * your space - just dont forget about the live sessions"; first run freed 10.1 GB.)
  *
  * Two phases. A dry run (the default) lists the candidates and writes a plan file. `--apply --plan <file>` removes

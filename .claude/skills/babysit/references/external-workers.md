@@ -6,7 +6,7 @@ hand-roll `grok -p` or `codex exec`.
 
 ## Spawn
 
-**Where this session runs decides how it starts a worker** (Martin, 2026-11-05):
+**Where this session runs decides how it starts a worker** (2026-11-05):
 
 | Host | Start a worker with | Never |
 |---|---|---|
@@ -34,7 +34,7 @@ How each backend commits (measured 2026-10-14 with probe workers in linked workt
   to HEAD during the turn. Independently verify those commits with `git log` when judging the worker.
 - Codex's sandbox keeps every `.git` path read-only, even one passed as `--writable-root`, so `git add` and
   `git commit` fail with `index.lock: Operation not permitted` in every mode. Under `--write ask` each one becomes an
-  escalation that the approval driver (step 5) accepts when it matches the brief. The brief therefore tells a Codex
+  escalation that the approval driver accepts when it matches the brief. The brief therefore tells a Codex
   worker to run `git add -- <paths>` and `git commit` as two separate commands, never chained with `&&`.
 
 ## Watch while they work
@@ -112,7 +112,7 @@ file> --dedicated-review`); after a merge they go to a follow-up PR from master 
 Never count a reply-only round, or a label, as a fix round: on 2026-10-14 the report said "#500 merged after 3
 rounds" when GitHub showed two round summaries.
 
-**In T3 Code, or for any worker without the review harness, add `--delegate` to the same command** (Martin,
+**In T3 Code, or for any worker without the review harness, add `--delegate` to the same command** (the user,
 2026-11-05): `review-brief.ts --run <dir> --pr <N> --wt <worktree> --delegate [--effort high|xhigh]`. The brief then
 carries what `--mode review` gives a Codex worker: the diff manifest, one `git diff <merge base>...<head> -- <path>`
 per file with its line counts, and the tier's review contract from `src/utils/worker/contract.ts` (high: every hunk,

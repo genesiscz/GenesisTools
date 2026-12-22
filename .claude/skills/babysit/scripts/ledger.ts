@@ -3,7 +3,7 @@
  * The babysit run ledger: one JSONL event per line, appended as the run goes, rendered to Markdown on demand.
  * Everything a reader needs to audit a run sits in it: every prompt a worker got (spawn and steer, full text),
  * each worker turn's final message, the judge's verdict and findings, corrections, pushes and posts.
- * (Martin, 2026-10-14: "all the steers, the agent's final messages, the prompts / inputs / judge rounds".)
+ * (the user, 2026-10-14: "all the steers, the agent's final messages, the prompts / inputs / judge rounds".)
  *
  *   bun ledger.ts append --run <dir> --kind <kind> [--pr N] [--round N] [--worker name] [--model m]
  *                        [--text "…" | --file <path>] [--meta '{"k":"v"}'] [--at <ISO time>]
