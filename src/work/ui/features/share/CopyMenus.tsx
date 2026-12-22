@@ -30,7 +30,7 @@ import {
 } from "@ui/vitrinka/atoms/dropdown-menu";
 import { Check, Copy, Share2 } from "lucide-react";
 import { toast } from "sonner";
-import { copyText, downloadText, useCopied } from "./clipboard";
+import { downloadText, useCopied } from "./clipboard";
 
 function here(): string {
     return window.location.href;
@@ -138,7 +138,7 @@ export function ViewShareMenu({ nodes, columns, titles, scope }: ViewShareMenuPr
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     disabled={rows.length === 0}
-                    onSelect={() => void copyText(csv(), `Copied ${csvWrote} as CSV`)}
+                    onSelect={() => void copy("csv", csv(), `Copied ${csvWrote} as CSV`)}
                 >
                     Copy as CSV
                 </DropdownMenuItem>

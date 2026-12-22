@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@ui/arc/input/input";
 import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { reasonsOf } from "./run";
 import { BUILT_IN_TEMPLATES, isBuiltIn, newTemplateId, type WorkTemplate } from "./templates";
 import { useTemplates } from "./use-templates";
@@ -33,15 +33,19 @@ export function TemplatesSettings() {
     const savedIds = new Set(saved.map((template) => template.id));
     const shown = [...saved, ...BUILT_IN_TEMPLATES.filter((template) => !savedIds.has(template.id))];
 
-    const write = async (next: WorkTemplate[], label: string): Promise<void> => {
+    const saving = useRef(false);
+
+    const write = async (next: WorkTemplate[], label: string): Promise<boolean> => {
         const before = saved;
         setFailure(undefined);
 
         try {
             await save(next);
             pushUndo({ label, undo: () => save(before) });
+            return true;
         } catch (error) {
             setFailure(reasonsOf(error));
+            return false;
         }
     };
 
@@ -129,8 +133,20 @@ export function TemplatesSettings() {
                         const list = saved.some((entry) => entry.id === id)
                             ? saved.map((entry) => (entry.id === id ? stored : entry))
                             : [...saved, stored];
-                        setEditing(undefined);
-                        void write(list, `Template "${stored.name}" saved`);
+
+                        if (saving.current) {
+                            return;
+                        }
+
+                        // The editor keeps the draft until the store took it.
+                        saving.current = true;
+                        void write(list, `Template "${stored.name}" saved`).then((saved) => {
+                            saving.current = false;
+
+                            if (saved) {
+                                setEditing(undefined);
+                            }
+                        });
                     }}
                 />
             )}

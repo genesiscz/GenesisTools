@@ -423,9 +423,9 @@ function WorkerBlock({
         setFailure(null);
         setDone(null);
 
-        try {
-            let released = 0;
+        let released = 0;
 
+        try {
             for (const claim of claims) {
                 const reply = await release.mutateAsync({
                     params: { ref: claim.ref },
@@ -439,6 +439,11 @@ function WorkerBlock({
 
             setDone(releaseNote(released, claims.length));
         } catch (error) {
+            // The releases before the refusal are done, and the claims after it were not tried.
+            if (released > 0) {
+                setDone(releaseNote(released, claims.length));
+            }
+
             setFailure(refusalWords(error));
         }
     };
