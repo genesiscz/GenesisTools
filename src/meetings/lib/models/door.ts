@@ -1,4 +1,8 @@
+import { catalogKeysFor } from "@genesiscz/utils/ai/catalog/keys";
+import { effectivePricing } from "@genesiscz/utils/ai/catalog/pricing-rules";
+import { byId } from "@genesiscz/utils/ai/catalog/static";
 import type { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { estimateLlmCallCostUsd } from "@genesiscz/utils/ai/llm-cost";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -9,25 +13,15 @@ import {
     type Failure,
     type Fault,
     type Job,
-    kindLimits,
     type Profile,
     type Result,
-    type VoiceNamesRequest,
     validateResult,
-    voiceNamesRequest,
 } from "../compute/contract";
 import { localCompute } from "../compute/local";
-import {
-    namedVoices,
-    nameVoicesJob,
-    nameVoicesProfile,
-    nameVoicesWorker,
-    voiceNamesSystem,
-} from "../compute/voice-naming";
-import { type AccountAskOptions, accessRefusal, accountAsk, type CallFacts } from "./account-ask";
+import { type AccountAskOptions, accessRefusal, accountAsk, type CallFacts, firstTarget } from "./account-ask";
 import { type ModelCall, newCallId, writeModelCall } from "./call-log";
 import { changeCommand, type ResolvedModels, resolveModels } from "./settings";
-import type { ModelOutcome, ModelRefusal, ModelRunner, ModelScope, ModelTask } from "./types";
+import type { ModelOutcome, ModelRefusal, ModelRunner, ModelScope, ModelTask, TaskPlan, TaskText } from "./types";
 
 const { log } = logger.scoped("meetings-models");
 
@@ -52,7 +46,7 @@ type Refusal = { code: ModelRefusal; text: string };
 
 /** What a fault of the compute layer means to the caller, when the call itself left no better reason. */
 const FAULT_REFUSALS = {
-    invalid: { code: "bad-answer", text: "The model's answer does not fit the voices and names it was given." },
+    invalid: { code: "bad-answer", text: "The model's answer does not fit what the task asked for." },
     unauthenticated: { code: "failed", text: "The server does not accept this Mac's sign-in." },
     missing: { code: "failed", text: "The server does not know this call any more." },
     conflict: { code: "failed", text: "The meeting or the call changed while it ran, so its answer was not used." },
@@ -86,31 +80,30 @@ function settingsRefusal(settings: ResolvedModels, server: ModelPlace | undefine
     return undefined;
 }
 
-function jobOf(request: VoiceNamesRequest, profile: Profile): Job | Refusal {
-    const checked = voiceNamesRequest.safeParse(request);
-
-    if (!checked.success) {
-        const issue = checked.error.issues[0];
-        return { code: "failed", text: `The task is not valid (${issue?.path.join(".")}): ${issue?.message}` };
+/** What the question itself refuses: nothing to ask, or a text too long for its kind. */
+function taskRefusal(text: TaskText, plan: TaskPlan<unknown>): Refusal | undefined {
+    if (plan.problem) {
+        return { code: "failed", text: plan.problem };
     }
 
-    if (request.voices.length === 0 || request.people.length === 0) {
-        return { code: "failed", text: "The task names no voice or no person, so there is nothing to ask." };
-    }
+    const bytes = Buffer.byteLength(text.system) + Buffer.byteLength(text.prompt);
+    return bytes > plan.maxBytes ? tooLong(bytes, plan.maxBytes) : undefined;
+}
 
-    const max = kindLimits["name-voices"].bytes;
-    const bytes = Buffer.byteLength(request.system) + Buffer.byteLength(request.prompt);
+function jobOf(text: TaskText, plan: TaskPlan<unknown>, profile: Profile): Job | Refusal {
+    const refused = taskRefusal(text, plan);
 
-    if (bytes > max) {
-        return tooLong(bytes, max);
+    if (refused) {
+        return refused;
     }
 
     try {
-        return nameVoicesJob(request, profile.id);
+        return plan.job(profile.id);
     } catch (error) {
         // JSON escapes can push a text over the limit that is under it as plain bytes.
+        const bytes = Buffer.byteLength(text.system) + Buffer.byteLength(text.prompt);
         log.debug({ error, bytes }, "the model task does not fit the contract");
-        return tooLong(bytes, max);
+        return tooLong(bytes, plan.maxBytes);
     }
 }
 
@@ -132,18 +125,16 @@ class LoggedRunner implements ModelRunner {
         const store = this.deps.store ?? new MeetingStore();
         const facts: CallFacts = { sent: false };
         const project = scope.project ?? settings.project;
-        const request: VoiceNamesRequest = {
+        const text: TaskText = {
             system: task.system,
             prompt: task.prompt,
-            voices: [...task.voices],
-            people: [...task.people],
             maxOutputTokens: task.maxOutputTokens,
         };
+        const plan = task.plan(text);
         const now = new Date();
         const first: ModelCall = {
             id: newCallId(now),
             at: now.toISOString(),
-            task: task.kind,
             meeting: scope.meeting,
             ...(project ? { project } : {}),
             ...(scope.job ? { job: scope.job } : {}),
@@ -151,12 +142,9 @@ class LoggedRunner implements ModelRunner {
             access: settings.access.value,
             log: settings.log.value,
             sent: false,
-            voices: request.voices.length,
-            people: request.people.length,
+            ...plan.facts,
             outcome: { state: "started" },
-            ...(settings.log.value === "full"
-                ? { texts: { system: voiceNamesSystem(request), prompt: request.prompt } }
-                : {}),
+            ...(settings.log.value === "full" ? { texts: { system: plan.system, prompt: text.prompt } } : {}),
         };
 
         if (!store.read(scope.meeting)) {
@@ -178,24 +166,23 @@ class LoggedRunner implements ModelRunner {
             };
         }
 
-        const answered = await this.answer(request, scope, facts);
-        const checked = "refusal" in answered ? answered : checkedAnswer(task, answered);
+        const answered = await this.answer({ text, plan, scope, facts });
         const { answer, account, model, tokens, costUsd, sent } = facts;
-        const outcome: ModelCall["outcome"] =
-            "refusal" in checked
-                ? { state: "refused", ...checked.refusal }
-                : { state: "ok", named: checked.named, dropped: checked.dropped };
+        const { outcome: _started, ...begun } = first;
+        const ended: ModelCall =
+            "refusal" in answered
+                ? { ...first, outcome: { state: "refused", ...answered.refusal } }
+                : { ...begun, ...answered.log };
 
         try {
             writeModelCall(store, {
-                ...first,
+                ...ended,
                 ...(account ? { account } : {}),
                 ...(model ? { model } : {}),
                 ...(tokens ? { tokens } : {}),
                 ...(costUsd === undefined ? {} : { costUsd }),
                 sent,
                 ms: Math.round(performance.now() - started),
-                outcome,
                 ...(first.texts ? { texts: { ...first.texts, ...(answer === undefined ? {} : { answer }) } } : {}),
             });
         } catch (error) {
@@ -208,24 +195,26 @@ class LoggedRunner implements ModelRunner {
             };
         }
 
-        return "refusal" in checked
-            ? { ok: false, ...checked.refusal, call: first.id }
-            : { ok: true, value: checked.value, call: first.id };
+        return "refusal" in answered
+            ? { ok: false, ...answered.refusal, call: first.id }
+            : { ok: true, value: answered.value, call: first.id };
     }
 
-    private async answer(
-        request: VoiceNamesRequest,
-        scope: ModelScope,
-        facts: CallFacts
-    ): Promise<{ refusal: Refusal } | ReturnType<typeof namedVoices>> {
+    private async answer<T>(input: {
+        text: TaskText;
+        plan: TaskPlan<T>;
+        scope: ModelScope;
+        facts: CallFacts;
+    }): Promise<{ refusal: Refusal } | NonNullable<ReturnType<TaskPlan<T>["read"]>>> {
+        const { text, plan, scope, facts } = input;
         const refused = settingsRefusal(this.settings, this.deps.server, this.id);
 
         if (refused) {
             return { refusal: refused };
         }
 
-        const place = this.id === "server" && this.deps.server ? this.deps.server : this.here(facts);
-        const job = jobOf(request, place.profile);
+        const place = this.id === "server" && this.deps.server ? this.deps.server : this.here(plan, facts);
+        const job = jobOf(text, plan, place.profile);
 
         if ("code" in job) {
             return { refusal: job };
@@ -235,7 +224,7 @@ class LoggedRunner implements ModelRunner {
         facts.sent = this.id === "server";
         const raw: Result | Failure = await place.compute.run(job, {
             signal: scope.signal,
-            deadlineMs: Date.now() + kindLimits["name-voices"].lifetime,
+            deadlineMs: Date.now() + plan.lifetimeMs,
             onProgress: (seq) => log.debug({ seq, meeting: scope.meeting }, "model call moved on"),
         });
 
@@ -246,22 +235,22 @@ class LoggedRunner implements ModelRunner {
 
         const result = validateResult({ raw, submission: job.submission, profile: place.profile });
 
-        if (result?.output.kind !== "name-voices") {
+        const read = result && plan.read(result.output);
+
+        if (!read) {
             return { refusal: FAULT_REFUSALS.invalid };
         }
 
-        const names = namedVoices(result.output, request);
-
         if (this.id === "server") {
-            facts.answer = SafeJSON.stringify(names, { strict: true });
+            facts.answer = SafeJSON.stringify(read.value, { strict: true });
         }
 
-        return names;
+        return read;
     }
 
-    private here(facts: CallFacts): ModelPlace {
+    private here(plan: TaskPlan<unknown>, facts: CallFacts): ModelPlace {
         const { settings, deps } = this;
-        const profile = nameVoicesProfile([settings.account.value, settings.name.value ?? null]);
+        const profile = plan.profile([settings.account.value, settings.name.value ?? null]);
         const accessNow = async () =>
             resolveModels({
                 config: await (deps.config ?? new MeetingsConfigStore()).read(),
@@ -270,27 +259,10 @@ class LoggedRunner implements ModelRunner {
         return {
             profile,
             compute: localCompute({
-                worker: nameVoicesWorker({ profile, ask: accountAsk({ ...deps, settings, accessNow, facts }) }),
+                worker: plan.worker({ profile, ask: accountAsk({ ...deps, settings, accessNow, facts }) }),
             }),
         };
     }
-}
-
-function checkedAnswer<T>(
-    task: ModelTask<T>,
-    answered: ReturnType<typeof namedVoices>
-): { refusal: Refusal } | { value: T; named: number; dropped: number } {
-    const value = task.answer.safeParse(answered);
-
-    if (!value.success) {
-        return { refusal: { code: "bad-answer", text: "The model's answer does not fit what the task asked for." } };
-    }
-
-    return {
-        value: value.data,
-        named: answered.names.filter((name) => name.person !== undefined).length,
-        dropped: answered.dropped,
-    };
 }
 
 /** Where a call can run. Both rows are the same runner, so a server changes where the worker sits and nothing else. */
@@ -308,4 +280,71 @@ export async function askModel<T>(
     const config = await (deps.config ?? new MeetingsConfigStore()).read();
     const settings = resolveModels({ config, ...(scope.project ? { project: scope.project } : {}) });
     return modelRunners[settings.runs.value](settings, deps).run(task, scope);
+}
+
+/**
+ * The input a preview counts: high on purpose, since a person agrees to a price by it. A real call of 30 short lines
+ * took 1.9 characters per token with its answer schema, and four per token had shown half of that.
+ */
+const CHARS_PER_TOKEN = 2;
+const SCHEMA_TOKENS = 500;
+
+/** What a call would send and cost at most, before it is made. */
+export interface ModelCallPreview {
+    runs: ModelRuns;
+    /** Absent for a server, which picks its own, and when the call would be refused. */
+    account?: { id: string; name: string; provider: string; billing: string };
+    model?: string;
+    tokens: { inputMax: number; answerMax: number };
+    /** The list price of these tokens. Absent for a model with no known price. */
+    maxListPriceUsd?: number;
+    /** Why the call would not be made as the settings are now. */
+    refusal?: { code: ModelRefusal; text: string };
+}
+
+function listPrice(provider: string, model: string, tokens: ModelCallPreview["tokens"]): number | undefined {
+    const pricing = catalogKeysFor(provider)
+        .map((key) => byId(model, key)?.pricing)
+        .find((found) => found !== undefined);
+    const usd = estimateLlmCallCostUsd({
+        pricing: pricing && effectivePricing(pricing, { at: new Date(), contextTokens: tokens.inputMax }),
+        inputTokens: tokens.inputMax,
+        outputTokens: tokens.answerMax,
+    });
+    return usd ?? undefined;
+}
+
+/** The answer of `askModel`'s settings and accounts for this task, without the call: no credential, no log file. */
+export async function previewModel(
+    task: ModelTask<unknown>,
+    scope: Pick<ModelScope, "project">,
+    deps: ModelDoorDeps = {}
+): Promise<ModelCallPreview> {
+    const config = await (deps.config ?? new MeetingsConfigStore()).read();
+    const settings = resolveModels({ config, ...(scope.project ? { project: scope.project } : {}) });
+    const plan = task.plan({ system: task.system, prompt: task.prompt, maxOutputTokens: task.maxOutputTokens });
+    const chars = plan.system.length + task.prompt.length;
+    const tokens = { inputMax: SCHEMA_TOKENS + Math.ceil(chars / CHARS_PER_TOKEN), answerMax: task.maxOutputTokens };
+    const runs = settings.runs.value;
+    const refusal = settingsRefusal(settings, deps.server, runs) ?? taskRefusal(task, plan);
+
+    if (refusal || runs === "server") {
+        return { runs, tokens, ...(refusal ? { refusal } : {}) };
+    }
+
+    const first = await firstTarget({ ...deps, settings });
+
+    if ("refusal" in first) {
+        return { runs, tokens, refusal: first.refusal };
+    }
+
+    const { account, model } = first.target;
+    const price = listPrice(account.provider, model.id, tokens);
+    return {
+        runs,
+        account: { id: account.id, name: account.name, provider: account.provider, billing: account.billing.mode },
+        model: model.id,
+        tokens,
+        ...(price === undefined ? {} : { maxListPriceUsd: price }),
+    };
 }

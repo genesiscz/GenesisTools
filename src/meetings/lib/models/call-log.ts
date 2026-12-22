@@ -16,18 +16,16 @@ const { log } = logger.scoped("meetings-models");
 export const MODEL_CALLS_FOLDER = "model-calls";
 
 const count = z.number().int().nonnegative();
-const outcomeSchema = z.discriminatedUnion("state", [
-    /** Written before anything is sent. A file that stays here belongs to a process that ended in the middle. */
-    z.object({ state: z.literal("started") }),
-    z.object({ state: z.literal("ok"), named: count, dropped: count }),
-    z.object({ state: z.literal("refused"), code: z.enum(MODEL_REFUSALS), text: z.string() }),
-]);
+/** Written before anything is sent. A file that stays here belongs to a process that ended in the middle. */
+const startedSchema = z.object({ state: z.literal("started") });
+const refusedSchema = z.object({ state: z.literal("refused"), code: z.enum(MODEL_REFUSALS), text: z.string() });
+const namedSchema = z.object({ state: z.literal("ok"), named: count, dropped: count });
+const summarizedSchema = z.object({ state: z.literal("ok"), points: count, dropped: count });
 
 const factsShape = {
     id: z.string(),
     /** When the call began, ISO. */
     at: z.string(),
-    task: z.literal("name-voices"),
     meeting: z.string(),
     project: z.string().optional(),
     /** The engine job that asked. */
@@ -40,20 +38,43 @@ const factsShape = {
     model: z.string().optional(),
     /** Whether the text left this process. */
     sent: z.boolean(),
-    voices: count,
-    people: count,
     tokens: z.object({ input: count, output: count, cacheRead: count, cacheWrite: count }).optional(),
     /** The provider's charge or the list price. A subscription bills none of it. */
     costUsd: z.number().optional(),
     ms: count.optional(),
-    outcome: outcomeSchema,
 };
-export const modelCallFactsSchema = z.object(factsShape);
-export const modelCallSchema = z.object({
+/** Each task counts what it sent and what it got in its own words. */
+const nameVoicesCall = z.object({
     ...factsShape,
+    task: z.literal("name-voices"),
+    voices: count,
+    people: count,
+    outcome: z.discriminatedUnion("state", [startedSchema, namedSchema, refusedSchema]),
+});
+const summarizeCall = z.object({
+    ...factsShape,
+    task: z.literal("summarize"),
+    /** The lines of the transcript, and the names an ask could get as its owner. */
+    lines: count,
+    owners: count,
+    outcome: z.discriminatedUnion("state", [startedSchema, summarizedSchema, refusedSchema]),
+});
+const textsShape = {
     /** The whole system text, prompt and raw answer (or the provider's error). Absent with `models.log` off. */
     texts: z.object({ system: z.string(), prompt: z.string(), answer: z.string().optional() }).optional(),
-});
+};
+export const modelCallFactsSchema = z.discriminatedUnion("task", [nameVoicesCall, summarizeCall]);
+export const modelCallSchema = z.discriminatedUnion("task", [
+    nameVoicesCall.extend(textsShape),
+    summarizeCall.extend(textsShape),
+]);
+export type TaskFacts =
+    | Pick<z.infer<typeof nameVoicesCall>, "task" | "voices" | "people">
+    | Pick<z.infer<typeof summarizeCall>, "task" | "lines" | "owners">;
+/** What the task alone knows of a call that got an answer. */
+export type AnsweredTask =
+    | (Extract<TaskFacts, { task: "name-voices" }> & { outcome: z.infer<typeof namedSchema> })
+    | (Extract<TaskFacts, { task: "summarize" }> & { outcome: z.infer<typeof summarizedSchema> });
 export type ModelCallFacts = z.infer<typeof modelCallFactsSchema>;
 export type ModelCall = z.infer<typeof modelCallSchema>;
 

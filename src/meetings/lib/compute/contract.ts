@@ -17,6 +17,9 @@ export const limits = {
     voices: 64,
     people: 128,
     citedLines: 64,
+    points: 64,
+    pointChars: 400,
+    pointLines: 12,
     answerTokens: 16_384,
 } as const;
 export const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -37,6 +40,12 @@ const spec = z.discriminatedUnion("kind", [
         voices: count.min(1).max(limits.voices),
         people: count.min(1).max(limits.people),
     }),
+    z.strictObject({
+        kind: z.literal("summarize"),
+        format: z.literal("json"),
+        lines: count.min(1),
+        owners: count.max(limits.people),
+    }),
 ]);
 export type Kind = z.infer<typeof spec>["kind"];
 /** What each kind may send and how long it may run. A meeting's whole transcript needs more of both than an excerpt. */
@@ -44,6 +53,7 @@ export const kindLimits = {
     turns: { bytes: limits.audio, lifetime: limits.lifetime },
     select: { bytes: limits.text, lifetime: limits.lifetime },
     "name-voices": { bytes: 524_288, lifetime: 180_000 },
+    summarize: { bytes: 524_288, lifetime: 180_000 },
 } as const satisfies Record<Kind, { bytes: number; lifetime: number }>;
 export const submissionSchema = z
     .strictObject({
@@ -93,6 +103,26 @@ const voiceName = z.strictObject({
     lines: z.array(count).max(limits.citedLines),
 });
 export type WireVoiceName = z.infer<typeof voiceName>;
+/** The transcript as numbered lines, 1 to `lines`, and the closed list of names an ask may give as its owner. */
+export const summaryRequest = z
+    .strictObject({
+        system: z.string().min(1),
+        prompt: z.string().min(1),
+        lines: count.min(1),
+        owners: z.array(z.string().trim().min(1).max(200)).max(limits.people),
+        maxOutputTokens: count.min(1).max(limits.answerTokens),
+    })
+    .refine(({ owners }) => new Set(owners).size === owners.length, { message: "A name stands in the list once" });
+export type SummaryRequest = z.infer<typeof summaryRequest>;
+export const SUMMARY_SECTIONS = ["decision", "ask", "question"] as const;
+/** `owner` is a position in the request's list and `lines` are line numbers of its prompt. Only an ask has an owner. */
+const summaryPoint = z.strictObject({
+    section: z.enum(SUMMARY_SECTIONS),
+    text: z.string().min(1).max(limits.pointChars),
+    owner: count.optional(),
+    lines: z.array(count.min(1)).min(1).max(limits.pointLines),
+});
+export type WireSummaryPoint = z.infer<typeof summaryPoint>;
 export const resultSchema = z.strictObject({
     v: z.literal(1),
     intent,
@@ -115,6 +145,12 @@ export const resultSchema = z.strictObject({
             kind: z.literal("name-voices"),
             names: z.array(voiceName).max(limits.voices),
             /** Entries of the raw answer that named a voice or a person outside the lists, or a voice twice. */
+            dropped: count,
+        }),
+        z.strictObject({
+            kind: z.literal("summarize"),
+            points: z.array(summaryPoint).max(limits.points),
+            /** Points of the raw answer that had no text, cited no line or a line that does not exist, or were too many. */
             dropped: count,
         }),
     ]),
@@ -214,9 +250,9 @@ export function audioJob(pcm: VerifiedPcm, profile: string): Job {
     };
 }
 
-function readVoiceNamesRequest(body: Uint8Array): VoiceNamesRequest | undefined {
+function readRequest<T>(schema: z.ZodType<T>, body: Uint8Array): T | undefined {
     try {
-        return voiceNamesRequest.safeParse(parse(body)).data;
+        return schema.safeParse(parse(body)).data;
     } catch {
         return undefined;
     }
@@ -237,8 +273,12 @@ export function validateJob({ submission, body }: { submission: unknown; body: U
         return new Float32Array(Uint8Array.from(body).buffer).every(Number.isFinite);
     }
     if (spec.kind === "name-voices") {
-        const request = readVoiceNamesRequest(body);
+        const request = readRequest(voiceNamesRequest, body);
         return request?.voices.length === spec.voices && request.people.length === spec.people;
+    }
+    if (spec.kind === "summarize") {
+        const request = readRequest(summaryRequest, body);
+        return request?.lines === spec.lines && request.owners.length === spec.owners;
     }
     try {
         const result = choices.parse(parse(body));
@@ -292,6 +332,16 @@ export function validateResult({
             new Set(output.names.map((name) => name.voice)).size === output.names.length &&
             output.names.every(
                 ({ voice, person }) => voice < spec.voices && (person === undefined || person < spec.people)
+            )
+            ? r
+            : undefined;
+    }
+    if (spec.kind === "summarize") {
+        return output.kind === "summarize" &&
+            output.points.every(
+                ({ section, owner, lines }) =>
+                    lines.every((line) => line <= spec.lines) &&
+                    (owner === undefined || (section === "ask" && owner < spec.owners))
             )
             ? r
             : undefined;

@@ -1,6 +1,8 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    ENGINE_AFTER_ANSWERS,
+    ENGINE_AFTER_FINISH,
     ENGINE_AFTER_RECORDING,
     ENGINE_ON_BATTERY,
     type MeetingsConfig,
@@ -26,11 +28,15 @@ import {
 const { log } = logger.scoped("meetings-engine-jobs");
 
 type AfterRecording = (typeof ENGINE_AFTER_RECORDING)[number];
+type AfterAnswers = (typeof ENGINE_AFTER_ANSWERS)[number];
 type OnBattery = (typeof ENGINE_ON_BATTERY)[number];
+type AfterFinish = (typeof ENGINE_AFTER_FINISH)[number];
 
 export interface ResolvedEngineRun {
     readonly afterRecording: Resolved<AfterRecording>;
+    readonly afterAnswers: Resolved<AfterAnswers>;
     readonly onBattery: Resolved<OnBattery>;
+    readonly afterFinish: Resolved<AfterFinish>;
 }
 
 interface EngineConfig {
@@ -38,14 +44,15 @@ interface EngineConfig {
     readonly projects: MeetingsConfig["projects"];
 }
 
-/**
- * `afterRecording` is `off` as long as no service runs the queue: a job would wait for ever and join every later request
- * for its meeting. The change that registers the runner in the service makes it `guess`.
- */
-export const ENGINE_RUN_DEFAULTS = { afterRecording: "off", onBattery: "wait" } as const;
+export const ENGINE_RUN_DEFAULTS = {
+    afterRecording: "guess",
+    afterAnswers: "guess",
+    onBattery: "wait",
+    afterFinish: "off",
+} as const;
 
 /**
- * The one rule for the engine's run after a recording, used by the end of a recording, the service and every command:
+ * The one rule for what the engine does by itself, used by the end of a recording, the service and every command:
  * the meeting's project, else `global.engine`, else `ENGINE_RUN_DEFAULTS`. Each key resolves on its own.
  */
 export function resolveEngineRun(input: {
@@ -61,13 +68,23 @@ export function resolveEngineRun(input: {
             { project: project?.afterRecording, global: global.afterRecording },
             { values: ENGINE_AFTER_RECORDING, fallback: ENGINE_RUN_DEFAULTS.afterRecording, whenUnknown: "off" }
         ),
+        afterAnswers: chooseSetting(
+            "engine.afterAnswers",
+            { project: project?.afterAnswers, global: global.afterAnswers },
+            { values: ENGINE_AFTER_ANSWERS, fallback: ENGINE_RUN_DEFAULTS.afterAnswers, whenUnknown: "off" }
+        ),
         onBattery: chooseSetting(
             "engine.onBattery",
             { project: project?.onBattery, global: global.onBattery },
             { values: ENGINE_ON_BATTERY, fallback: ENGINE_RUN_DEFAULTS.onBattery, whenUnknown: "wait" }
         ),
+        afterFinish: chooseSetting(
+            "engine.afterFinish",
+            { project: project?.afterFinish, global: global.afterFinish },
+            { values: ENGINE_AFTER_FINISH, fallback: ENGINE_RUN_DEFAULTS.afterFinish, whenUnknown: "off" }
+        ),
     };
-    log.debug({ project: record.project, resolved }, "engine run after a recording resolved");
+    log.debug({ project: record.project, resolved }, "engine settings resolved");
     return resolved;
 }
 
@@ -85,6 +102,19 @@ const SETTINGS = {
             off: { title: "Do nothing", description: "The engine works on a meeting only when you ask for it." },
         } satisfies Record<AfterRecording, SettingWords>,
     },
+    "engine.afterAnswers": {
+        title: "After your answers",
+        description: "What the engine does by itself after you say who speaks.",
+        name: "afterAnswers",
+        choices: {
+            guess: {
+                title: "Guess the other lines again",
+                description:
+                    "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model.",
+            },
+            off: { title: "Do nothing", description: "The other lines keep their guess until you ask for a run." },
+        } satisfies Record<AfterAnswers, SettingWords>,
+    },
     "engine.onBattery": {
         title: "On battery",
         description: "Whether that work waits for the power adapter. Work you start yourself never waits.",
@@ -93,6 +123,19 @@ const SETTINGS = {
             wait: { title: "Wait for power", description: "The work starts when the Mac is on the power adapter." },
             run: { title: "Work on battery too", description: "The work starts at once and uses the battery." },
         } satisfies Record<OnBattery, SettingWords>,
+    },
+    "engine.afterFinish": {
+        title: "After an automatic finish",
+        description: "What happens by itself when a meeting is finished in automatic mode.",
+        name: "afterFinish",
+        choices: {
+            off: { title: "Do nothing", description: "A summary is made only when you ask for it." },
+            summary: {
+                title: "Make a summary",
+                description:
+                    "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions.",
+            },
+        } satisfies Record<AfterFinish, SettingWords>,
     },
 } as const satisfies Record<
     EngineSettingKey,

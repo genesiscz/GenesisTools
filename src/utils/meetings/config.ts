@@ -110,15 +110,18 @@ const modelsSchema = z.object({
 export const ENGINE_AFTER_RECORDING = ["guess", "off"] as const;
 /** Whether that run waits for the power adapter (`wait`) or also runs on battery (`run`). */
 export const ENGINE_ON_BATTERY = ["wait", "run"] as const;
+/** What the engine does by itself after `finish` in automatic mode: `summary` asks a model for one, `off` does nothing. */
+export const ENGINE_AFTER_FINISH = ["off", "summary"] as const;
 
 /**
- * The engine's own run after a recording. `global.engine` and `projects.<name>.engine` hold the same keys, every one
+ * What the engine does by itself. `global.engine` and `projects.<name>.engine` hold the same keys, every one
  * optional: `resolveEngineRun` (src/meetings/lib/engine-jobs/setting.ts) holds the defaults and the order. Saved as
  * text, because an enum here would refuse the whole config over a value a newer build wrote.
  */
 const engineRunSchema = z.object({
     afterRecording: z.string().trim().min(1).optional(),
     onBattery: z.string().trim().min(1).optional(),
+    afterFinish: z.string().trim().min(1).optional(),
 });
 
 /**

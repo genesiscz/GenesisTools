@@ -69,6 +69,7 @@ import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../rev
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
+import { summaryMadeSchema, summaryPreviewSchema, summaryReadSchema } from "../summary-schema";
 import { thresholdsResultSchema, thresholdValuesSchema } from "../threshold-schema";
 import { learntVoiceSchema } from "../voice-quality";
 import { wordTimingModelIdSchema } from "../word-timing-worker";
@@ -228,6 +229,35 @@ export const meetingsSearch = defineMethod({
     resultName: "{ hits, total, searched, withoutTranscript, skippedCopies, unreadable }",
     doc: "Find the lines of every meeting that hold all the words, names and terms corrected; each hit has its meeting, time, speaker, text and the command that plays it. CLI twin: meetings search.",
     effect: "read",
+});
+
+export const meetingSummaryRead = defineMethod({
+    name: "meeting.summary",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: summaryReadSchema,
+    resultName: "{ meeting, title, state, note?, summary? }",
+    doc: "The saved summary of one meeting: decisions, asks with their owner and open questions, each with the transcript lines that show it. state says whether the transcript still reads as it did (current), changed since (older), or cannot be read now (unknown); none is no summary yet. It asks no model. CLI twin: meetings summary.",
+    effect: "read",
+});
+
+export const meetingSummaryPreview = defineMethod({
+    name: "meeting.summary.preview",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: summaryPreviewSchema,
+    resultName: "{ meeting, title, lines, runs, account?, model?, tokens, maxListPriceUsd?, replaces?, refusal? }",
+    doc: "What a new summary would send and cost: the lines, the account and model of the meetings model settings, estimated tokens, the highest list price, the summary it would replace, and why the call would be refused. It asks no model. CLI twin: meetings summary --make, before it asks.",
+    effect: "read",
+    mcp: { openWorld: true },
+});
+
+export const meetingSummaryMake = defineMethod({
+    name: "meeting.summary.make",
+    params: z.object({ meeting: meetingRef, replace: z.boolean().optional() }).strict(),
+    result: summaryMadeSchema,
+    resultName: "{ made: true, summary } | { made: false, code, text, call? }",
+    doc: "Send the meeting's transcript to the model that the meetings model settings allow, and save its summary. Call it only when the user asked for a summary. Without replace: true a saved summary stays and nothing is sent. A refusal is a value with its code. CLI twin: meetings summary --make.",
+    effect: "destructive",
+    mcp: { openWorld: true },
 });
 
 export const listenPrepare = defineMethod({
@@ -2209,6 +2239,9 @@ export const meetingsApi = defineApi({
         hello,
         list,
         meetingsSearch,
+        meetingSummaryRead,
+        meetingSummaryPreview,
+        meetingSummaryMake,
         show,
         listenPrepare,
         voiceEnrol,

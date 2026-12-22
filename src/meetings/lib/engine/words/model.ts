@@ -1,6 +1,6 @@
 import type { ModelDoorDeps } from "../../models/door";
 import { askModel } from "../../models/door";
-import { nameVoicesTask } from "../../models/types";
+import { nameVoicesTask } from "../../models/tasks";
 import type { WordsInput, WordsLine, WordsWitness } from "./types";
 
 /** The lines kept before and after each line of an open voice: who was called, and who answered. */

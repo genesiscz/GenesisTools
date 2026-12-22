@@ -173,6 +173,7 @@ export function registerPolishCommands(program: Command): void {
                             `Mode: ${await finishModeText(params, result)}.`,
                             ...(result.document ? [result.document.path] : []),
                             ...result.reasons,
+                            ...(result.summary ? [result.summary.text] : []),
                             ...(result.packet ? ["Rerun with --json to read the blind review packet."] : []),
                         ].join("\n")
                     );

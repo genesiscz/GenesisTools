@@ -48,6 +48,7 @@ import { duplicateMeeting } from "./duplicate";
 import { FRAME_INDEX_FILE } from "./frame-index";
 import { joinedCopyRef } from "./joined-source";
 import { meetingListRow, selectMeetings } from "./list-rows";
+import * as doorModule from "./models/door";
 import { momentCacheDir, planMoment } from "./moment";
 import { OpenedMeeting } from "./opened-meeting";
 import { MEETING_OUTPUT_NAMES, undeclaredOutputKeys } from "./output-types";
@@ -69,6 +70,8 @@ import * as sourcesModule from "./sources";
 import { linkedSource } from "./sources";
 import * as labelsModule from "./speaker-labels";
 import * as suggestRun from "./suggest-run";
+import { SUMMARY_FILE } from "./summary";
+import { type MeetingSummary, summaryReadSchema } from "./summary-schema";
 import { compareRoute, isolatedRoutes, publicCall } from "./testing/public-drivers";
 import { makeCall, ordinary } from "./testing/scenarios";
 import * as voicesModule from "./voices";
@@ -5537,6 +5540,76 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
     } finally {
         source.mockRestore();
         output.mockRestore();
+        process.exitCode = 0;
+    }
+});
+
+test("summary shows the saved one with its guesses marked, and --make sends nothing before a yes", async () => {
+    const { store, record } = await makeCall({ scenario: ordinary, store: new MeetingStore() });
+    const cited = { line: 1, startSec: 10, at: "00:10", speaker: "Speaker 2", text: "We should review the draft." };
+    const saved: MeetingSummary = {
+        version: 1,
+        meeting: record.id,
+        madeAt: "2026-02-02T11:00:00.000Z",
+        transcript: { revision: "0".repeat(64), lines: 2 },
+        call: "20260202T110000-a1b2c3",
+        decisions: [],
+        asks: [{ text: "Review the draft.", owner: { name: "Robin Vale", guess: true }, lines: [cited] }],
+        questions: [],
+        dropped: 2,
+    };
+    const result = spyOn(out, "result").mockImplementation(() => {});
+    const line = spyOn(out, "println").mockImplementation(() => {});
+    const said = ["info", "warn", "err", "dim"].map((name) =>
+        spyOn(ui, name as "info" | "warn" | "err" | "dim").mockImplementation(() => {})
+    );
+    const preview = spyOn(doorModule, "previewModel").mockResolvedValue({
+        runs: "here",
+        account: { id: "acc_work", name: "work", provider: "anthropic-sub", billing: "subscription" },
+        model: "small-model",
+        tokens: { inputMax: 900, answerMax: 8192 },
+        maxListPriceUsd: 0.0042,
+    });
+    const asked = spyOn(doorModule, "askModel").mockResolvedValue({ ok: false, code: "limit", text: "No room left." });
+    const tty = spyOn(await import("@genesiscz/utils/cli"), "isInteractive").mockReturnValue(false);
+    const run = async (...argv: string[]) => {
+        for (const spy of [result, line, ...said]) {
+            spy.mockClear();
+        }
+
+        process.exitCode = 0;
+        const program = new Command().exitOverride();
+        await registerRequestedTrees({ program, registrars: MEETINGS_REGISTRARS, requested: "summary" });
+        await program.parseAsync(["summary", record.id, ...argv], { from: "user" });
+        return [line, ...said].flatMap((spy) => spy.mock.calls.map((call) => String(call[0]))).join("\n");
+    };
+
+    try {
+        expect(await run()).toContain(`tools meetings summary ${record.id} --make`);
+        const held = await run("--make");
+        expect(held).toContain('Sends 2 lines of "Planning" to work (anthropic-sub, subscription), model small-model.');
+        expect(held).toContain("at most about $0.0042 at list price, paid by the subscription");
+        expect(held).toContain(`Nothing was sent. To send it: tools meetings summary ${record.id} --make --yes`);
+        expect(process.exitCode).toBe(1);
+        expect(asked).not.toHaveBeenCalled();
+        expect(await run("--make", "--yes")).toContain("No room left.");
+        expect(process.exitCode).toBe(1);
+        expect(asked).toHaveBeenCalledTimes(1);
+
+        writeFileSync(join(store.folder(record.id), SUMMARY_FILE), SafeJSON.stringify(saved, { strict: true }));
+        const text = await run();
+        expect(text).toContain("  - [Robin Vale]: Review the draft.\n      00:10  line 1  Speaker 2: We should review");
+        expect(text).toContain("Made from an older version of the transcript.");
+        expect(text).toContain("Left out: 2 of the model's points");
+        await run("--json");
+        const json = summaryReadSchema.parse(SafeJSON.parse(String(result.mock.calls[0]![0]), { strict: true }));
+        expect(json).toMatchObject({ meeting: record.id, state: "older", summary: saved });
+        expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+        for (const spy of [result, line, ...said, preview, asked, tty]) {
+            spy.mockRestore();
+        }
+
         process.exitCode = 0;
     }
 });

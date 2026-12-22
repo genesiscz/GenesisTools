@@ -16,6 +16,7 @@ export const JOB_GATES: Record<string, JobGate> = {
     items: { kind: "reads", list: true },
     rows: { kind: "reads" },
     transcript: { kind: "reads" },
+    summary: { kind: "reads" },
     "speakers stats": { kind: "reads" },
     export: { kind: "reads" },
     overview: { kind: "reads", find: "any-job" },

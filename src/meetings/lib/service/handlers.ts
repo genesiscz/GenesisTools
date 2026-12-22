@@ -24,8 +24,10 @@ import type { cutClip, cutTone, probeAudio } from "../audio";
 import { voiceReports } from "../engine/words/report";
 import { JobRunningError, refuseWhileJobRuns } from "../engine-jobs/gate";
 import { requestAfterRecording } from "../engine-jobs/request";
+import { resolveEngineRun } from "../engine-jobs/setting";
 import { meetingListRow, selectMeetings } from "../list-rows";
 import { listModelCalls, readModelCall } from "../models/call-log";
+import type { ModelDoorDeps } from "../models/door";
 import { OpenedMeeting } from "../opened-meeting";
 import { projectRequired } from "../project";
 import type { SuggestionReads } from "../project-suggestions";
@@ -110,6 +112,8 @@ export interface MeetingsHandlerDeps {
     freeCores?: () => Promise<VoiceFreeCores>;
     /** Local audio adapters with their live lookup; tests supply isolated ones and never read this Mac's provider. */
     localSourceAudio?: LocalSourceAudioAccess;
+    /** The AI accounts and the model call of a summary; tests give fakes and reach no provider. */
+    models?: Pick<ModelDoorDeps, "accounts" | "snapshots" | "call">;
     /** Optional isolated cache/inference dependencies for word-timing generation tests. */
     wordTimings?: Pick<WordTimingGenerateDeps, "cache" | "modelFiles" | "infer">;
     /** The meetings store (a test passes a scratch one). */
@@ -325,6 +329,14 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         return { store, linkedSource: deps.linkedSource };
     };
 
+    const summaryInput = async (store: MeetingStore, record: MeetingRecord) => ({
+        store,
+        record,
+        linked: deps.linkedSource?.(record),
+        config: await (deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read()),
+        models: { ...deps.models, ...(deps.configStore ? { config: deps.configStore() } : {}) },
+    });
+
     return {
         hello: (params, context) => context.hello(params),
         "meetings.list": (params) => {
@@ -334,6 +346,29 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "meetings.search": async (params) => {
             const { searchMeetings } = await import("../search");
             return searchMeetings(storeOf(), params, deps.linkedSource);
+        },
+        "meeting.summary": async ({ meeting }) => {
+            const store = storeOf();
+            const { readSummary } = await import("../summary");
+            return readSummary(await summaryInput(store, recordOf(store, meeting)));
+        },
+        "meeting.summary.preview": async ({ meeting }) => {
+            const store = storeOf();
+            const { previewSummary } = await import("../summary");
+            return previewSummary(await summaryInput(store, recordOf(store, meeting)));
+        },
+        "meeting.summary.make": async ({ meeting, replace }, context) => {
+            const store = storeOf();
+            const record = recordOf(store, meeting);
+            // The engine's guesses change the transcript: a summary made now would be old in a minute.
+            refuseWhileJobRuns(store, record.id);
+            const { makeSummary } = await import("../summary");
+            context.progress?.({ label: "The model reads the transcript" });
+            return makeSummary({
+                ...(await summaryInput(store, record)),
+                ...(replace ? { replace } : {}),
+                ...(context.signal ? { signal: context.signal } : {}),
+            });
         },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
         "meeting.seats.suggest": async (params) => {
@@ -395,13 +430,31 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             const { finishMeeting } = await import("../finish");
             const store = storeOf();
             refuseWhileJobRuns(store, params.ref);
-            return finishMeeting(params, {
+            const finished = await finishMeeting(params, {
                 store,
                 config: () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read(),
                 signal: context.signal,
                 onCommit: (meeting) =>
                     context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
             });
+
+            if (finished.mode !== "automatic" || !finished.document) {
+                return finished;
+            }
+
+            const input = await summaryInput(store, recordOf(store, finished.ref));
+
+            if (resolveEngineRun(input).afterFinish.value === "off") {
+                return finished;
+            }
+
+            const { summaryAfterFinish } = await import("../summary");
+            context.progress?.({ label: "The model reads the transcript" });
+            const summary = await summaryAfterFinish({
+                ...input,
+                ...(context.signal ? { signal: context.signal } : {}),
+            });
+            return { ...finished, summary };
         },
         "meeting.listen.prepare": async (params, context) => {
             const store = storeOf();
