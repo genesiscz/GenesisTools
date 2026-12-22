@@ -1209,9 +1209,16 @@ function exactClock(seconds: number): string {
 function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
     const items = itemsNamed(record, question.decides);
     const { clip } = question;
-    return (question.evidence?.witnesses !== undefined || contradictionOf(question)) && clip
-        ? items.filter((item) => item.kind === "speaker-range" && item.fromSec === clip.fromSec)
-        : items;
+    if (!clip || (question.evidence?.witnesses === undefined && !contradictionOf(question))) {
+        return items;
+    }
+
+    // The clip can be a part of its line, so the line is the last one that starts before it.
+    const before = items.filter(
+        (item): item is RangeItem => item.kind === "speaker-range" && item.fromSec <= clip.fromSec
+    );
+    const startSec = Math.max(...before.map((item) => item.fromSec));
+    return before.filter((item) => item.fromSec === startSec);
 }
 
 /** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */

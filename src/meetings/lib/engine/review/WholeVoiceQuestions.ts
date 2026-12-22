@@ -2,6 +2,7 @@ import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewQuestion, QuestionContext, QuestionItem, RangeItem } from "../../questions";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
+import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
 
@@ -68,25 +69,39 @@ function choicesOf(voice: NamedVoice, people: readonly string[]): string[] {
     );
 }
 
-/** The line to hear: the longest one with this voice alone, else the longest one of the voice. */
-function clipOf(indices: readonly number[], context: QuestionContext): { fromSec: number; toSec: number } | undefined {
+interface AskedSound {
+    clip: { fromSec: number; toSec: number };
+    /** The proof of the voice sample that an answer teaches: the sound of the clip. `false`: the line gives none. */
+    sample: CleanWindow | false;
+}
+
+/**
+ * What to hear of a voice, and so what an answer about it teaches: its longest clean sample. A voice without one plays
+ * its longest line with this voice alone, else its longest line, and the answer teaches nothing.
+ */
+function soundToAsk(indices: readonly number[], context: QuestionContext): AskedSound | undefined {
     const spans = indices.flatMap((index) => {
         const entry = context.transcript[index];
+        if (entry?.startSec === undefined || entry.endSec === undefined || entry.endSec <= entry.startSec) {
+            return [];
+        }
+
         const heard = context.recording?.heard.get(index);
-        return entry?.startSec !== undefined && entry.endSec !== undefined && entry.endSec > entry.startSec
-            ? [
-                  {
-                      fromSec: entry.startSec,
-                      toSec: Math.min(entry.endSec, entry.startSec + CLIP_SECONDS),
-                      clean: heard?.verified === true && heard.kind === "single" && heard.opposite !== "speech",
-                  },
-              ]
-            : [];
+        const sample: AskedSound["sample"] = heard?.cleanWindow ?? false;
+        const alone = heard?.verified === true && heard.kind === "single" && heard.opposite !== "speech";
+        const { fromSec, toSec } =
+            typeof sample === "object" ? sample : { fromSec: entry.startSec, toSec: entry.endSec };
+        return [
+            {
+                clip: { fromSec, toSec: Math.min(toSec, fromSec + CLIP_SECONDS) },
+                sample,
+                rank: sample ? 2 : alone ? 1 : 0,
+                seconds: toSec - fromSec,
+            },
+        ];
     });
-    const [best] = spans.sort(
-        (a, b) => Number(b.clean) - Number(a.clean) || b.toSec - b.fromSec - (a.toSec - a.fromSec)
-    );
-    return best && { fromSec: best.fromSec, toSec: best.toSec };
+    const [best] = spans.sort((a, b) => b.rank - a.rank || b.seconds - a.seconds);
+    return best && { clip: best.clip, sample: best.sample };
 }
 
 /** The ranges an answer about the voice decides. A line another rule names by itself keeps its name. */
@@ -120,7 +135,7 @@ function questionAbout(
     const indices = ranges.flatMap((range) =>
         typeof range.evidence?.transcriptLine === "number" ? [range.evidence.transcriptLine] : []
     );
-    const clip = clipOf(indices, context);
+    const asked = soundToAsk(indices, context);
     const ends = ranges.map((range) => Number(range.evidence?.endSec ?? range.toSec));
     return {
         kind: "question",
@@ -134,9 +149,11 @@ function questionAbout(
         decides: ranges.map((range) => range.id),
         rules: ranges[0]!.rules,
         priority: 3,
-        ...(clip ? { clip } : {}),
+        ...(asked ? { clip: asked.clip } : {}),
         evidence: {
             reason: "voice-names",
+            // Its answer decides many lines and teaches one sound, the one that was heard.
+            cleanWindow: asked?.sample ?? false,
             voiceGroup: voice.voice,
             witnesses: voice.finding,
             reviewOnly: true,
@@ -144,7 +161,7 @@ function questionAbout(
             review: {
                 rank: 2 + voice.seconds / (voice.seconds + 60),
                 consequential: false,
-                ...(clip ? { representative: clip } : {}),
+                ...(asked ? { representative: asked.clip } : {}),
             },
         },
     };

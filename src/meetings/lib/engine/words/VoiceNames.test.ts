@@ -9,6 +9,7 @@ import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-libra
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { OpenedMeeting } from "../../opened-meeting";
+import { questionView } from "../../questions";
 import { reviewRow } from "../../review-rows";
 import { saveSourceCopy } from "../../source-copy";
 import { sourceRefOf } from "../../sources";
@@ -698,6 +699,38 @@ describe("suggestions from whole voices", () => {
         ]);
         expect(report[3]).toMatchObject({ firstLine: 3, question: about.id, sound: { person: TOMAS } });
         expect(report[2]!.words!.reasons).toContainEqual({ rule: "answers-a-call", lines: [0, 4, 8] });
+    });
+
+    test("a question about a voice plays its longest clean sample and teaches that sound alone", async () => {
+        const part = (fromSec: number, toSec: number) => ({ key: `part-${fromSec}`, fromSec, toSec, group: "C2" });
+        const hearings = [part(31, 33), part(62, 67.5)].map(
+            (cleanWindow, at): Hearing => ({
+                index: [3, 6][at]!,
+                fromSec: [30, 60][at]!,
+                toSec: [38, 68][at]!,
+                side: "call",
+                verified: true,
+                kind: "multiple",
+                digest: "line",
+                samples: 16_000,
+                main: { group: "C2", share: 0.9, seconds: 2 },
+                window: cleanWindow,
+                cleanWindow,
+                share: 1,
+                seconds: 2,
+            })
+        );
+        const about = ({ questions }: Awaited<ReturnType<typeof planned>>) =>
+            questions.find((question) => question.evidence?.voiceGroup === "C2")!;
+        const heard = await planned({ hearings });
+        expect(about(heard).clip).toEqual({ fromSec: 62, toSec: 67.5 });
+        expect(about(heard).evidence?.cleanWindow).toEqual(part(62, 67.5));
+        // The view shows the line that the clip is a part of.
+        const line = heard.items.find((item) => item.evidence?.transcriptLine === 6 && item.kind === "speaker-range");
+        const view = questionView(heard.record, about(heard), meeting.transcript, 240);
+        expect(view.review?.targets.map(({ targetId }) => targetId)).toEqual([line!.id]);
+        // Without a measured sample the answer names the voice and teaches nothing.
+        expect(about(await planned()).evidence?.cleanWindow).toBe(false);
     });
 
     test("a second run asks nothing twice, and closes a question the witnesses now agree on", async () => {
