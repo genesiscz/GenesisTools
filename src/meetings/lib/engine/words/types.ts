@@ -24,6 +24,11 @@ export interface WordsInput {
     /** Everybody who may be in the meeting. The order means nothing. */
     readonly people: readonly WordsPerson[];
     readonly lines: readonly WordsLine[];
+    /**
+     * Whose the voices at the microphone are, when no seat says who sits there: the owner's, another person's, or not
+     * known yet which of them is the owner's. Absent: the owner is the likely person of each of them.
+     */
+    readonly microphone?: ReadonlyMap<string, "owner" | "other" | "unknown">;
 }
 
 /** What the words say for a person. `owner-microphone` is the only rule the sound side uses too. */

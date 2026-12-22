@@ -12,6 +12,7 @@ import { sourceRefOf } from "../../sources";
 import { applySuggestionChanges, type SuggestInputs } from "../../suggest";
 import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
+import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
 import { MeetingEngine } from "../MeetingEngine";
@@ -23,7 +24,7 @@ import { possiblePeople, speechOutputNames } from "./people";
 import { PROFILE_MIN_LINES, profileFeatures, wordProfile } from "./profile";
 import { voiceReportSchema, voiceReports } from "./report";
 import type { WordsName, WordsPerson, WordsRule, WordsWitness } from "./types";
-import { type NameVoicesInput, nameVoices, type VoiceNames, voiceLabels } from "./VoiceNames";
+import { type NameVoicesInput, nameVoices, soundIsSure, type VoiceNames, voiceLabels } from "./VoiceNames";
 
 const OWNER = "Bob Vzorný";
 const ALICE = "Alice Příkladová";
@@ -324,6 +325,65 @@ describe("nameVoices", () => {
     });
 });
 
+describe("at a microphone without seats", () => {
+    const at = (rows: ReadonlyArray<readonly [string, string]>, microphone: NameVoicesInput["microphone"]) =>
+        name({ ...talk(rows), sound: [], microphone });
+    const owner = { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE };
+
+    test("the owner's voice is sure without the words, and no other voice there is the owner", async () => {
+        const quiet = [
+            ["R1", "Tak jo, začneme."],
+            ["R2", "Dobře."],
+        ] as const;
+        const { names } = await at(
+            quiet,
+            new Map([
+                ["R1", { voice: "owner", name: owner }],
+                ["R2", { voice: "other" }],
+            ])
+        );
+        expect(states(names)).toEqual({ R1: ["agreed", OWNER], R2: ["neither", undefined] });
+        // The only voice there has no match with a sample. The channel alone names it, and that asks nothing.
+        const alone = await at(
+            quiet.slice(0, 1),
+            new Map([["R1", { voice: "owner", name: { ...owner, basis: "channel" } }]])
+        );
+        expect(states(alone.names)).toEqual({ R1: ["voice-only", OWNER] });
+        expect(soundIsSure(alone.names.voices.get("R1")!)).toBe(true);
+    });
+
+    test("a verb form names nobody there, because somebody off the list may speak; answered calls do", async () => {
+        const microphone: NameVoicesInput["microphone"] = new Map([
+            ["R1", { voice: "owner", name: owner }],
+            ["R2", { voice: "other" }],
+        ]);
+        const verbs = await at(
+            [
+                ["R1", "Jak to vypadá?"],
+                ["R2", "Já jsem to včera psala a potom jsem volala."],
+            ],
+            microphone
+        );
+        expect(states(verbs.names).R2).toEqual(["neither", undefined]);
+        const calls = Array.from({ length: 4 }, () => [
+            ["R1", "Tomáši, jak to vypadá?"] as const,
+            ["R2", "Dodělal jsem to včera."] as const,
+        ]).flat();
+        expect(states((await at(calls, microphone)).names).R2).toEqual(["words-only", TOMAS]);
+    });
+
+    test("a model that gives the owner's name to another voice is not heard", async () => {
+        const { names } = await name({
+            ...talk([["R2", "Dobře."]]),
+            sound: [],
+            microphone: new Map([["R2", { voice: "other" }]]),
+            witness: "model",
+            model: () => ({ id: "model", name: async () => ({ names: [says("R2", OWNER, "model", 0.9)] }) }),
+        });
+        expect(states(names)).toEqual({ R2: ["neither", undefined] });
+    });
+});
+
 describe("the word profile", () => {
     const text = "já jsem to tak nějak udělal";
     const transcript = Array.from({ length: PROFILE_MIN_LINES + 5 }, (_, at) => ({
@@ -534,6 +594,34 @@ describe("suggestions from whole voices", () => {
         expect(shown.slice(0, 4)).toEqual(["[Person 1]", "[Person 2]", "[Person 1]", "[Person 3]"]);
         expect(questions).toHaveLength(4);
         expect(items.every((item) => item.kind !== "speaker-range" || item.speaker === undefined)).toBe(true);
+    });
+
+    test("a voice that loses its name in the next run keeps no guess of the run before, and can get it back", async () => {
+        const named = HEARD.map((one) => (one.group === "C3" ? sound("C3", ALICE, { confidence: 0.95 }) : one));
+        const guesses = ({ items }: Awaited<ReturnType<typeof planned>>) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && item.status === "suggested" && item.evidence?.voiceGroup === "C3"
+                    ? [item.speaker]
+                    : []
+            );
+        const first = await planned({ sound: named });
+        expect(guesses(first)).toEqual([ALICE, ALICE, ALICE, ALICE]);
+        const lost = await planned({ items: first.items });
+        expect(guesses(lost)).toEqual([undefined, undefined, undefined, undefined]);
+        // Its question says what this run heard, under the same id.
+        const about = ({ questions }: typeof lost) =>
+            questions.find((one) => one.evidence?.voiceGroup === "C3" && one.status === "suggested");
+        expect(about(lost)?.question).toContain("Person 1 speaks 4 lines. The voice sounds like nobody we know.");
+        const other = await planned({
+            items: lost.items,
+            sound: HEARD.map((one) => (one.group === "C3" ? sound("C3", TOMAS, { confidence: 0.6 }) : one)),
+        });
+        expect(guesses(other)).toEqual([TOMAS, TOMAS, TOMAS, TOMAS]);
+        expect(about(other)?.id).toBe(about(lost)!.id);
+        expect(about(other)?.question).toContain(`The voice sounds like ${TOMAS}.`);
+        const back = await planned({ items: other.items, sound: named });
+        expect(guesses(back)).toEqual([ALICE, ALICE, ALICE, ALICE]);
+        expect(about(back)).toBeUndefined();
     });
 
     test("only automatic names whole voices, so the other modes never reach the witnesses", () => {

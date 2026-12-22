@@ -8,7 +8,7 @@ import {
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
 import { answeredShare, groupAnchors } from "../identity/GroupAnchors";
-import { dotOf, poolVoice, unitOf } from "../identity/GroupNaming";
+import { dotOf, type GroupName, poolVoice, unitOf } from "../identity/GroupNaming";
 import { lendsItsName, mainVoiceConfidence } from "../identity/MainVoice";
 import type { GroupVoiceRow, Hearing } from "../input/RecordingObservations";
 import { majority, samePerson, type Vote, voteOf } from "../learning/heard-voice";
@@ -44,6 +44,13 @@ export interface NamedVoice {
     readonly confidence: number;
 }
 
+/** What the sound says of one whole voice at the microphone. */
+export interface MicrophoneVoice {
+    readonly voice: "owner" | "other" | "unknown";
+    /** Who it is and why: the owner, or the person an answer gives. */
+    readonly name?: Pick<GroupName, "confidence" | "basis"> & { readonly person: string };
+}
+
 /** A voice that a person must name, with the lines it speaks alone. */
 export interface UnnamedVoice {
     readonly group: string;
@@ -54,6 +61,11 @@ export interface UnnamedVoice {
 
 /** The owner on a microphone line that carries no clear voice, when several people use the microphone. */
 export const UNCLEAR_VOICE_MAX = 0.5;
+/**
+ * The owner's own voice at the owner's microphone. On the owner's recordings 76 of 77 ear-named lines that this rule
+ * leaves to the owner were the owner's (ADR 0090).
+ */
+export const OWNER_VOICE_CONFIDENCE = 0.95;
 /** Under this much speech a group is a few words, whatever the time between them (`supportForRecord` asks the same). */
 const LASTING_SECONDS = 30;
 /** A group id is a SHA-256. Its start tells the voices of one meeting apart (`HeardVoice.group`). */
@@ -98,6 +110,36 @@ export function microphoneGroups(input: {
     });
 }
 
+interface MicrophoneInput {
+    record: MeetingRecord;
+    hearings: readonly Hearing[];
+    groups: readonly MicrophoneGroup[];
+    transcript: readonly LineEvidence[];
+    selfName: string;
+    merges?: readonly PeopleMerge[];
+}
+
+/**
+ * What the sound says of each voice of the microphone while no seat says who sits there. One voice alone is the owner,
+ * as the channel says; of several, `SharedMicrophone` decides. Undefined with seats: they name the people there.
+ */
+export function microphoneVoices(input: MicrophoneInput): ReadonlyMap<string, MicrophoneVoice> | undefined {
+    if (seated(input.record)) {
+        return undefined;
+    }
+
+    const shared = SharedMicrophone.of(input);
+    const alone: MicrophoneVoice = {
+        voice: "owner",
+        name: { person: input.selfName, confidence: OWNER_VOICE_CONFIDENCE, basis: "channel" },
+    };
+    return new Map(input.groups.map(({ group }) => [group, shared?.voices.get(group) ?? alone]));
+}
+
+function seated({ seats }: MeetingRecord): boolean {
+    return Boolean(seats?.room.length || seats?.microphones?.length);
+}
+
 /**
  * Several people at one microphone that no seat describes. The channel says only that a line came from the
  * microphone, so without this rule every such line is the owner.
@@ -105,21 +147,15 @@ export function microphoneGroups(input: {
 export class SharedMicrophone {
     private constructor(
         private readonly lines: ReadonlyMap<number, MicrophoneLine>,
+        readonly voices: ReadonlyMap<string, MicrophoneVoice>,
         /** The voices nobody named, the one with the most speech first. */
         readonly unnamed: readonly UnnamedVoice[]
     ) {}
 
     /** Undefined when the seats say who is at the microphone, or when one voice at most lasts on it. */
-    static of(input: {
-        record: MeetingRecord;
-        hearings: readonly Hearing[];
-        groups: readonly MicrophoneGroup[];
-        transcript: readonly LineEvidence[];
-        selfName: string;
-        merges?: readonly PeopleMerge[];
-    }): SharedMicrophone | undefined {
-        const { record, groups, selfName } = input;
-        if (record.seats?.room.length || record.seats?.microphones?.length) {
+    static of(input: MicrophoneInput): SharedMicrophone | undefined {
+        const { groups, selfName } = input;
+        if (seated(input.record)) {
             return undefined;
         }
 
@@ -134,6 +170,7 @@ export class SharedMicrophone {
         const same = samePerson(input.merges ?? []);
         const answers = answeredVoices({ ...input, heard, same });
         const lines = new Map<number, MicrophoneLine>();
+        const all = new Map<string, MicrophoneVoice>();
         const open: UnnamedVoice[] = [];
         for (const [recording, voices] of Map.groupBy(lasting, (row) => row.recording)) {
             if (voices.length < 2) {
@@ -142,7 +179,12 @@ export class SharedMicrophone {
 
             const isOwner = (person: string) => same(person, selfName);
             const owned = ownersVoices(voices, answers, isOwner);
-            const here = new Set(groups.flatMap((row) => (row.recording === recording ? [row.group] : [])));
+            const own = groups.filter((row) => row.recording === recording);
+            const here = new Set(own.map((row) => row.group));
+            for (const row of own) {
+                all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
+            }
+
             for (const row of heard) {
                 const clear = row.group ?? (row.main && lendsItsName(row.main) ? row.main.group : undefined);
                 const group = clear ?? row.main?.group;
@@ -177,7 +219,7 @@ export class SharedMicrophone {
         }
 
         open.sort((a, b) => b.seconds - a.seconds || a.group.localeCompare(b.group));
-        return lines.size ? new SharedMicrophone(lines, open) : undefined;
+        return lines.size ? new SharedMicrophone(lines, all, open) : undefined;
     }
 
     at(index: number): MicrophoneLine | undefined {
@@ -189,6 +231,32 @@ export class SharedMicrophone {
         const voice = this.at(index)?.voice;
         return voice === "other" || voice === "unknown";
     }
+}
+
+function wholeVoice(
+    { group, owner }: MicrophoneGroup,
+    owned: ReadonlySet<string>,
+    answer: NamedVoice | undefined,
+    selfName: string
+): MicrophoneVoice {
+    if (answer) {
+        return { voice: owned.has(group) ? "owner" : "other", name: { ...answer, basis: "answered" } };
+    }
+
+    if (!owned.has(group)) {
+        return { voice: owned.size ? "other" : "unknown" };
+    }
+
+    // Without a match with the saved samples this voice is only the last one left at the owner's microphone.
+    const matched = owner !== undefined && owner >= groupAnchors.loneFloor;
+    return {
+        voice: "owner",
+        name: {
+            person: selfName,
+            confidence: OWNER_VOICE_CONFIDENCE,
+            ...(matched ? {} : { basis: "channel" }),
+        },
+    };
 }
 
 function lineOf(

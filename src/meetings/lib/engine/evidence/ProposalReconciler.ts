@@ -7,6 +7,7 @@ import type { NewItem } from "../../new-item";
 import { type NewQuestion, questionKey } from "../../questions";
 import { anchorScores, speakerScoresOf } from "../../speaker-scores";
 import { hearsEvery } from "../../voice-turns";
+import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
 import type { FusionSettings } from "./SpeakerAgreement";
@@ -250,8 +251,13 @@ export class ProposalReconciler {
         }
     }
 
+    /**
+     * The voice pass's own earlier name on the line, which the new one replaces in place, so the line keeps one entry
+     * and its id. A whole voice brings the name of each of its lines, or none, in every run.
+     */
     private replaceableVoice(item: NewItem, exact: MeetingItem | undefined, applyAbove: number) {
-        if (item.kind !== "speaker-range" || !confidentVoiceName(item, applyAbove)) {
+        const wholeVoice = voiceFindingOf(item.evidence) !== undefined;
+        if (item.kind !== "speaker-range" || !(wholeVoice || confidentVoiceName(item, applyAbove))) {
             return;
         }
         if (exact) {

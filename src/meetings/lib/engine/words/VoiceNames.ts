@@ -1,7 +1,9 @@
 import type { WordsWitnessName } from "@genesiscz/utils/meetings/config";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ModelScope } from "../../models/types";
 import type { LineLabel } from "../../speaker-labels/types";
 import type { VoiceGroups } from "../../voice-names";
+import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import { type GroupName, groupBand, SURE_CONFIDENCE } from "../identity/GroupNaming";
 import { mainVoiceConfidence } from "../identity/MainVoice";
 import { type JoinedName, joinWitnesses } from "./agreement";
@@ -35,9 +37,28 @@ export interface NameVoicesInput {
     readonly transcript: ReadonlyArray<{ readonly text: string }>;
     readonly groups: VoiceGroups;
     readonly sound: readonly GroupName[];
+    /** Whose each voice at the microphone is, while no seat says who sits there. */
+    readonly microphone?: ReadonlyMap<string, MicrophoneVoice>;
     readonly scope: ModelScope;
     /** Asked after the rules, and only when `witness` is `model`. */
     readonly model: () => WordsWitness;
+}
+
+/** The sound's name of a voice at a microphone without seats is the one the microphone rule gives. */
+function withMicrophoneNames(
+    sound: readonly GroupName[],
+    microphone: ReadonlyMap<string, MicrophoneVoice> | undefined
+): readonly GroupName[] {
+    if (!microphone) {
+        return sound;
+    }
+
+    return [
+        ...sound.filter(({ group }) => !microphone.has(group)),
+        ...[...microphone].flatMap(([group, { name }]): GroupName[] =>
+            name ? [{ group, cosine: 0, normalised: 0, lead: 0, outcome: "guess", ...name }] : []
+        ),
+    ];
 }
 
 /** The voices in the order they first speak, which gives an unnamed one its number (`Person 1`). */
@@ -52,7 +73,8 @@ function firstHeard(groups: VoiceGroups): string[] {
  * a voice nobody can name has a number instead of a blank.
  */
 export async function nameVoices(input: NameVoicesInput): Promise<{ names: VoiceNames; notes: string[] }> {
-    const { groups, sound, people } = input;
+    const { groups, people, microphone } = input;
+    const sound = withMicrophoneNames(input.sound, microphone);
     const words: WordsInput = {
         language: input.language,
         people: input.profiled,
@@ -61,12 +83,20 @@ export async function nameVoices(input: NameVoicesInput): Promise<{ names: Voice
             const side = (voice === undefined ? undefined : groups.voices.get(voice)?.seat) ?? "call";
             return { line, side, text, ...(voice === undefined ? {} : { voice }) };
         }),
+        ...(microphone ? { microphone: new Map([...microphone].map(([voice, heard]) => [voice, heard.voice])) } : {}),
     };
+    const isOwner = (name: string) => people.people.some((person) => person.self && sameName(person.name, name));
     const order = firstHeard(groups);
     const said = new Map<string, WordsName>();
     const by = new Map<string, WordsWitnessName>();
     const hear = (names: readonly WordsName[], witness: WordsWitnessName) => {
         for (const name of names) {
+            // The sound heard somebody else there, and a model does not know that.
+            const other = microphone?.get(name.voice)?.voice === "other";
+            if (other && name.person !== undefined && isOwner(name.person)) {
+                continue;
+            }
+
             said.set(name.voice, name);
             by.set(name.voice, witness);
         }

@@ -21,6 +21,7 @@ export async function nameMeetingVoices(options: {
     config: MeetingsConfig;
     groups: VoiceGroups;
     sound: readonly GroupName[];
+    microphone?: NameVoicesInput["microphone"];
     /** Who the call showed speaking on each line. */
     measured: readonly LineEvidence[];
     /** What this Mac spoke itself during the meeting. */
@@ -58,6 +59,7 @@ export async function nameMeetingVoices(options: {
         transcript: meeting.transcript,
         groups: options.groups,
         sound,
+        microphone: options.microphone,
         scope: {
             meeting: record.id,
             ...(record.project ? { project: record.project } : {}),

@@ -508,7 +508,10 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
         }
         const voice = microphoneVoiceOf(question);
         if (voice) {
-            if (!speakers.microphone?.unnamed.some(({ group }) => voiceId(group) === voice.group)) {
+            const open = speakers.microphone?.unnamed.some(
+                ({ group }) => voiceId(group) === voice.group && !context.voiceNames?.voices.has(group)
+            );
+            if (!open) {
                 question.status = "rejected";
                 question.evidence = { ...question.evidence, retired: "speaker-eligibility" };
             }
@@ -576,6 +579,7 @@ export function refreshSpeakerQuestions(items: MeetingItem[], context: QuestionC
 /**
  * The one question about the voices of a microphone that no seat describes (`SharedMicrophone`): one voice at a time,
  * the one with the most speech first, and never twice about the same voice. Its answer names every line of the voice.
+ * A voice that both witnesses looked at has its own question (`wholeVoiceQuestions`).
  */
 export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionContext): NewQuestion | undefined {
     const asked = items.filter(
@@ -588,6 +592,10 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
 
     const nameOf = confirmedNames(items);
     for (const voice of context.speakers?.microphone?.unnamed ?? []) {
+        if (context.voiceNames?.voices.has(voice.group)) {
+            continue;
+        }
+
         const group = voiceId(voice.group);
         const ranges = items.filter(
             (item): item is RangeItem =>
@@ -1183,7 +1191,6 @@ function exactClock(seconds: number): string {
     return `${formatClock(Math.floor(ms / 1000))}${suffix ? `.${String(suffix).padStart(3, "0")}` : ""}`;
 }
 
-/** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */
 /** The items a view lists. A question about a whole voice decides hundreds of lines and plays one: it lists that one. */
 function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingItem[] {
     const items = itemsNamed(record, question.decides);
@@ -1193,6 +1200,7 @@ function reviewedItems(record: MeetingRecord, question: QuestionItem): MeetingIt
         : items;
 }
 
+/** The one place that composes what a person sees of a question; the terminal and `items` only paint it. */
 export function questionView(
     record: MeetingRecord,
     question: QuestionItem,

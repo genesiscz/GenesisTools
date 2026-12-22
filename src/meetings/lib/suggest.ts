@@ -37,7 +37,6 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
 import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
-import { namedPastSeats } from "./engine/words/finding";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
 import { addQualityQuestions, longStretches, qualityLines, uncertainSharedCallRanges } from "./listen-quality";
@@ -780,8 +779,8 @@ function buildSuggestions(
                     return (
                         !choices ||
                         !label.person ||
-                        namedPastSeats(label.witnesses) ||
-                        choices.some((name) => sameName(name, label.person!))
+                        choices.some((name) => sameName(name, label.person!)) ||
+                        speakers.takesVoiceName(label.index, label.person, label.witnesses)
                     );
                 }),
                 found,
@@ -853,7 +852,7 @@ function buildSuggestions(
     };
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
-        refreshVoiceQuestions(record.items, context);
+        refreshVoiceQuestions(taken, context);
     }
     // A previous presentation hint must not survive a missing recording or a different review policy.
     if (options.rules.includes("evidence")) {

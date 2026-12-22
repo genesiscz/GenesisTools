@@ -29,12 +29,13 @@ export interface GroupName {
      * the only attendee without prints, given the only substantial group that no printed person took; `any-seat`
      * matched only with the person's prints from another seat (the engine path sets it); `answered` comes from lines
      * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
-     * its lines (`CallGroupNames`). Absent: that match.
+     * its lines (`CallGroupNames`); `channel` is the owner, as the only voice at the owner's microphone that nobody
+     * else has (`SharedMicrophone`). Absent: that match.
      */
     readonly basis?: GroupBasis;
 }
 
-export const GROUP_BASES = ["elimination", "any-seat", "answered", "call"] as const;
+export const GROUP_BASES = ["elimination", "any-seat", "answered", "call", "channel"] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */
@@ -46,10 +47,11 @@ export const SURE_CONFIDENCE = 0.8;
 /**
  * The band shown beside the number. A guess with a `basis` has no same-track match behind it (P6 measured guesses from
  * prints of any seat 69 % right on the owner's lines), so it is always `check`. A group named from a person's own
- * answers in this meeting has stronger evidence than prints, so its confidence decides.
+ * answers in this meeting has stronger evidence than prints, so its confidence decides. So does that of the only voice
+ * at the owner's microphone: every other rule gives such a line to the owner too.
  */
 export function groupBand(name: Pick<GroupName, "confidence" | "basis">): GroupBand {
-    const matched = name.basis === undefined || name.basis === "answered";
+    const matched = name.basis === undefined || name.basis === "answered" || name.basis === "channel";
     return matched && name.confidence >= SURE_CONFIDENCE ? "sure" : "check";
 }
 

@@ -29,7 +29,7 @@ import { contextEntryText } from "./context-file";
 import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
-import { microphoneGroups, microphoneVoiceOf } from "./engine/evidence/SharedMicrophone";
+import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
 import type { GroupName } from "./engine/identity/GroupNaming";
 import { RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
@@ -650,6 +650,17 @@ async function readSuggestInputs(
             onGroupNames: (names) => sound.push(...names),
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
+        inputs.hearings = recording.report.hearings;
+        const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
+        inputs.microphoneGroups =
+            selfName === undefined
+                ? undefined
+                : microphoneGroups({
+                      record,
+                      groups: recording.voiceGroups().voices.values(),
+                      selfName,
+                      view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
+                  });
         const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
         if (options.engine.wholeVoices && grouped.groups && enabled && words !== "off") {
             const named = await prof.measureAsync("speakers.words-witness", () =>
@@ -661,6 +672,17 @@ async function readSuggestInputs(
                     config,
                     groups: grouped.groups,
                     sound,
+                    microphone:
+                        selfName !== undefined && inputs.microphoneGroups
+                            ? microphoneVoices({
+                                  record,
+                                  hearings: inputs.hearings ?? [],
+                                  groups: inputs.microphoneGroups,
+                                  transcript: inputs.measuredLines ?? [],
+                                  selfName,
+                                  merges: opened.peopleMerges,
+                              })
+                            : undefined,
                     measured: inputs.measuredLines ?? [],
                     calls: inputs.localSpeech ?? [],
                     selfName: evidence?.selfName,
@@ -671,18 +693,7 @@ async function readSuggestInputs(
             inputs.labels = voiceLabels(inputs.labels, named.names, grouped.groups);
             warnings.push(...named.notes);
         }
-        inputs.hearings = recording.report.hearings;
         inputs.channelAlternatives = recording.alternatives;
-        const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
-        inputs.microphoneGroups =
-            selfName === undefined
-                ? undefined
-                : microphoneGroups({
-                      record,
-                      groups: recording.voiceGroups().voices.values(),
-                      selfName,
-                      view: options.learning ? profiles?.view : enabled ? readVoiceLibrary() : undefined,
-                  });
         recording.report.profiles = {
             policy: enabled ? (profiles?.support.policy ?? "no-project") : "disabled",
             eligible: profiles?.view.library.samples.length ?? 0,

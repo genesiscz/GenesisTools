@@ -21,6 +21,7 @@ import {
     voiceId,
 } from "./engine/evidence/SharedMicrophone";
 import type { Hearing } from "./engine/input/RecordingObservations";
+import { namedPastSeats, type VoiceFinding } from "./engine/words/finding";
 import type { NewItem } from "./new-item";
 import {
     type Eligibility,
@@ -169,6 +170,19 @@ export class LineSpeakers {
     /** What the voices say of a line that the microphone, and not the call, recorded. */
     microphoneLine(index: number): MicrophoneLine | undefined {
         return this.eligibility.get(index)?.channel.side === "call" ? undefined : this.microphone?.at(index);
+    }
+
+    /**
+     * Whether the name of a whole voice may stand on a line that the channel, the seats or the attendance do not offer
+     * it for. At a microphone without seats they offer the owner alone, and another voice there is never the owner.
+     */
+    takesVoiceName(index: number, name: string, finding: VoiceFinding | undefined): boolean {
+        if (!finding) {
+            return false;
+        }
+
+        const voice = this.microphoneLine(index)?.voice;
+        return voice === "other" ? !this.isOwner(name) : voice === "unknown" || namedPastSeats(finding);
     }
 
     /** The owner's highest confidence on the range, when no one clear voice speaks its first line. */

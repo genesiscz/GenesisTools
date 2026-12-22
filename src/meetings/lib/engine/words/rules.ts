@@ -92,6 +92,31 @@ function profileWeight(score: number | undefined, weights: RuleWeights): number 
     return Math.max(-weights.profileMost, Math.min(weights.profileMost, (score ?? 0) * weights.profile));
 }
 
+/** What the microphone says for the owner. Between several voices there it says nothing until one is the owner's. */
+function ownerSeat(
+    voice: string,
+    lines: ReadonlyArray<WordsInput["lines"][number]>,
+    { microphone }: WordsInput,
+    weights: RuleWeights
+): number {
+    const heard = microphone?.get(voice);
+    if (heard === "other") {
+        return Number.NEGATIVE_INFINITY;
+    }
+
+    const atMicrophone = lines.filter((line) => line.side === "mic").length * 2 > lines.length;
+    return !atMicrophone ? -weights.ownerSeat : heard === "unknown" ? 0 : weights.ownerSeat;
+}
+
+/**
+ * Another voice at a microphone that no seat describes can belong to somebody who is not on the list: the list says who
+ * joined the call, not who sat in the room. A verb form or a way of talking then only rules a person out.
+ */
+function listIsOpen(voice: string, { microphone }: WordsInput): boolean {
+    const heard = microphone?.get(voice);
+    return heard === "other" || heard === "unknown";
+}
+
 /** What the lines of one voice say for or against each person, without the other voices. */
 function ownScores(voice: string, input: WordsInput, { cues, talk }: Heard, weights: RuleWeights): number[] {
     const names = cues.names.filter((cue) => cue.voice === voice && cue.bearers.length === 1);
@@ -103,14 +128,14 @@ function ownScores(voice: string, input: WordsInput, { cues, talk }: Heard, weig
     }
 
     const lines = input.lines.filter((line) => line.voice === voice);
-    const atMicrophone = lines.filter((line) => line.side === "mic").length * 2 > lines.length;
+    const seat = ownerSeat(voice, lines, input, weights);
+    const talkMost = listIsOpen(voice, input) ? 0 : weights.profileMost;
     return input.people.map(({ name, self }, person) => {
         const gender = nameGender(name);
         const against = gender === "male" ? female : gender === "female" ? -female : 0;
-        const seat = atMicrophone ? weights.ownerSeat : -weights.ownerSeat;
         return (
             (self ? seat : 0) +
-            profileWeight(talk.get(voice)?.[person], weights) -
+            Math.min(talkMost, profileWeight(talk.get(voice)?.[person], weights)) -
             weights.callsOther * said(person, true) -
             weights.mentionsOther * said(person, false) -
             Math.min(weights.genderMost, Math.max(0, against))
@@ -128,6 +153,8 @@ class Assignments {
         private readonly own: number[][],
         answers: readonly Answers[],
         private readonly nobody: number,
+        /** What it costs each voice to belong to nobody on the list. */
+        private readonly nobodyCost: readonly number[],
         private readonly weights: RuleWeights
     ) {
         this.place = new Map(voices.map((voice, index) => [voice, index]));
@@ -140,7 +167,7 @@ class Assignments {
             const place = this.place.get(name)!;
             return place === voice ? person : picks[place]!;
         };
-        let sum = person === this.nobody ? -this.weights.nobody : this.own[voice]![person]!;
+        let sum = person === this.nobody ? -this.nobodyCost[voice]! : this.own[voice]![person]!;
         for (const { from, to, bearers, count } of this.answersAt[voice]!) {
             const caller = pickOf(from);
             const next = pickOf(to);
@@ -209,7 +236,8 @@ function sharesOf(voices: readonly string[], input: WordsInput, heard: Heard, we
     const own = voices.map((voice) => ownScores(voice, input, heard, weights));
     const nobody = input.people.length;
     const choices = Array.from({ length: nobody + 1 }, (_, person) => person);
-    const assignments = new Assignments(voices, own, answersOf(cues), nobody, weights);
+    const nobodyCost = voices.map((voice) => (listIsOpen(voice, input) ? 0 : weights.nobody));
+    const assignments = new Assignments(voices, own, answersOf(cues), nobody, nobodyCost, weights);
     let best = assignments.settle(voices.map(() => nobody));
     let bestTotal = assignments.total(best);
     let scores: number[][] = [];
@@ -273,7 +301,7 @@ function reasonsFor(options: {
         ...rows
             .filter((row) => row.lines.length > 0)
             .map((row) => ({ rule: row.rule, lines: [...new Set(row.lines)] })),
-        ...(profileWeight(talk.get(voice)?.[person], weights) > 0
+        ...(!listIsOpen(voice, input) && profileWeight(talk.get(voice)?.[person], weights) > 0
             ? [{ rule: "word-profile" as const, lines: [] }]
             : []),
     ];
@@ -320,9 +348,10 @@ export function nameByRules(input: WordsInput, weights: RuleWeights = ruleWeight
             return { voice, confidence, reasons: [] };
         }
 
-        const seated = input.people[person]!.self
-            ? input.lines.filter((line) => line.voice === voice && line.side === "mic").map((line) => line.line)
-            : [];
+        const seated =
+            input.people[person]!.self && input.microphone?.get(voice) !== "unknown"
+                ? input.lines.filter((line) => line.voice === voice && line.side === "mic").map((line) => line.line)
+                : [];
         return {
             voice,
             person: input.people[person]!.name,

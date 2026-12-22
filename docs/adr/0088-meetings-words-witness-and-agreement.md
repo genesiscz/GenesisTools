@@ -82,9 +82,9 @@ and some of those are wrong themselves, so the two are never added.
   went from 30 to 60 seconds. Neither moves a name or a question of these meetings.
 
 Without seats, on six recordings (`experiments/2026-12-22-p11/lead` of the meetings benchmarks: three that never had
-seats, three benchmark meetings with their seats taken away, all from saved voice groups). Joined without rule 8, the
+seats, three benchmark meetings with their seats taken away, all from saved voice groups, folder `seatless-2026-12-22`). Joined without rule 8, the
 owner's own voice asked who it is in 5 of 6, and the unnamed voice next to it asked twice. With the rule: no question
-about the owner, one for each other voice, 18 questions to 11. A verb form or a way of talking as a reason for a name
+about the owner, one for each other voice, 18 questions to 14. A verb form or a way of talking as a reason for a name
 gave 20 right and 15 wrong ear lines of other people, 13 of the wrong ones in one meeting where the list held a single
 other person. Without it: 8 right, 2 wrong, 25 open. Of 32 ear lines of other people at the microphone 1 shows the
 owner, as before.

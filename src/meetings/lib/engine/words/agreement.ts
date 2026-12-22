@@ -29,11 +29,14 @@ function independent(words: WordsName): boolean {
     return words.reasons.some((reason) => reason.rule !== "owner-microphone");
 }
 
+/** Names no print stands behind: the only person left, or the only voice at the owner's microphone. */
+const UNMATCHED: ReadonlySet<GroupName["basis"]> = new Set(["elimination", "channel"]);
+
 /** The owner's own voice at the owner's own microphone: a match with confirmed samples needs no words. */
 function ownerMatched(sound: GroupName, words: WordsName): boolean {
     return (
         words.reasons.some((reason) => reason.rule === "owner-microphone") &&
-        sound.basis !== "elimination" &&
+        !UNMATCHED.has(sound.basis) &&
         sound.person !== undefined &&
         words.person !== undefined &&
         sameName(sound.person, words.person)

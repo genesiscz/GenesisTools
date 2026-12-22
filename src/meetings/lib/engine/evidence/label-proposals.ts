@@ -338,7 +338,8 @@ export function labeledItems(options: {
         );
         const older = [
             ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at)),
-            ...stored,
+            // The name a whole voice gave the line in an earlier run is this finding, not a second one.
+            ...stored.filter((one) => label.witnesses === undefined || !ownVoiceName(one)),
         ];
 
         // A rerun keeps this line's item ID. Its confidence and voice support follow the current seat proposal.
