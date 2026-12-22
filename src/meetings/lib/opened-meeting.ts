@@ -5,7 +5,12 @@ import { ui } from "@genesiscz/utils/cli/ui";
 import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import { collectEcho } from "@genesiscz/utils/meetings/echo";
-import { type ChannelCalibration, channelEnergy, type SilentCallSpan } from "@genesiscz/utils/meetings/energy";
+import {
+    type ChannelCalibration,
+    type ChannelCalibrationOptions,
+    channelEnergy,
+    type SilentCallSpan,
+} from "@genesiscz/utils/meetings/energy";
 import { participantNamer, unifyParticipants } from "@genesiscz/utils/meetings/participant-names";
 import { type DeviceDecision, mappedRoomDevices, type RoomDevice } from "@genesiscz/utils/meetings/people";
 import { PeopleBook, type PeopleBookData, type PeopleMerge } from "@genesiscz/utils/meetings/people-book";
@@ -17,7 +22,7 @@ import {
     type MeetingRecord,
     MeetingStore,
 } from "@genesiscz/utils/meetings/record";
-import { wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
+import { renameSeats, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { ResolvedDictionary } from "@genesiscz/utils/transcribe/dictionary";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -28,7 +33,14 @@ import { type SummaryPoint, summaryPoints } from "@genesiscz/utils/transcribe/su
 import { loadPresence } from "./attendance";
 import { CallTimeline } from "./call-timeline";
 import { identifiedDepartures, matchedCallVoices } from "./departure";
-import { callSilentSpans, energyMicShareFor, type MicEnergy, previewShare, storeCalibration } from "./energy";
+import {
+    alignedEvidence,
+    callSilentSpans,
+    energyMicShareFor,
+    type MicEnergy,
+    previewShare,
+    storeCalibration,
+} from "./energy";
 import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
 import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
@@ -305,10 +317,13 @@ export class OpenedMeeting {
         return this.meetingOnce;
     }
 
-    /** The source's speaker evidence as it keeps it, every reading included. */
+    /**
+     * The source's speaker evidence, every reading included. Its segments are on the clock of the sound: where the
+     * saved energy proves that the recorder lost its clock, `segmentShifts` says what moved.
+     */
     sourceEvidence(): Promise<MeetingEvidence | null> {
-        this.evidenceOnce ??= this.linked().then(async ({ source, sourceMeetingId }) =>
-            withPreservedSourceAudio(
+        this.evidenceOnce ??= this.linked().then(async ({ source, sourceMeetingId }) => {
+            const evidence = withPreservedSourceAudio(
                 this.current,
                 await source.evidence(sourceMeetingId).catch((error: unknown) => {
                     if (!recordSourceAudio(this.current)) {
@@ -317,9 +332,18 @@ export class OpenedMeeting {
                     log.debug({ error, meeting: this.current.id }, "source evidence unavailable; using owned audio");
                     return null;
                 })
-            )
-        );
+            );
+            return evidence?.audioPath && evidence.segments.length
+                ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions())
+                : evidence;
+        });
         return this.evidenceOnce;
+    }
+
+    private async calibrationOptions(): Promise<ChannelCalibrationOptions> {
+        const { global } = await this.config();
+        const { source } = await this.linked();
+        return { minSeparation: global.speakerLabels.channels.minSeparation, sourceLayout: source.sourceLayout };
     }
 
     /** The evidence the rules may read: no speaking readings when the record's platform has no speaking indicator. */
@@ -569,12 +593,7 @@ export class OpenedMeeting {
             if (!evidence?.audioPath) {
                 return {};
             }
-            const { global } = await this.config();
-            const { source } = await this.linked();
-            return energyMicShareFor(this.store, this.current, evidence, {
-                minSeparation: global.speakerLabels.channels.minSeparation,
-                sourceLayout: source.sourceLayout,
-            });
+            return energyMicShareFor(this.store, this.current, evidence, await this.calibrationOptions());
         });
         return this.energyOnce;
     }
@@ -594,19 +613,11 @@ export class OpenedMeeting {
         if (!measured) {
             return;
         }
-        const { global } = await this.config();
-        const { source } = await this.linked();
-        const energy = await energyMicShareFor(
-            this.store,
-            this.current,
-            evidence,
-            {
-                minSeparation: global.speakerLabels.channels.minSeparation,
-                sourceLayout: source.sourceLayout,
-            },
-            measured
-        );
+        const options = await this.calibrationOptions();
+        const aligned = alignedEvidence(this.store, this.current, evidence, options, measured);
+        const energy = await energyMicShareFor(this.store, this.current, aligned, options, measured);
         signal?.throwIfAborted();
+        this.evidenceOnce = Promise.resolve(aligned);
         this.energyOnce = Promise.resolve(energy);
     }
 
@@ -841,6 +852,8 @@ export class OpenedMeeting {
 
         if (evidence?.audioPath) {
             await channelEnergy(evidence.audioPath, join(this.store.folder(this.current.id), "evidence", "energy.bin"));
+            // The segments are checked against the energy just written.
+            this.evidenceOnce = undefined;
             this.energyOnce = undefined;
         }
 
@@ -1030,10 +1043,7 @@ export class OpenedMeeting {
                 const personName = participantNamer(unified);
 
                 if (next.seats) {
-                    next.seats.room = next.seats.room.map((row) =>
-                        typeof row === "string" ? personName(row) : { ...row, name: personName(row.name) }
-                    );
-                    next.seats.remote = next.seats.remote.map((row) => ({ ...row, name: personName(row.name) }));
+                    next.seats = renameSeats(next.seats, personName);
                 }
             }
         );

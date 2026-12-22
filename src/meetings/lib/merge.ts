@@ -29,6 +29,7 @@ import type { DictionaryLevel } from "@genesiscz/utils/transcribe/dictionary";
 import { z } from "zod";
 import { type AssignInbox, decisionInbox } from "./assign-inbox";
 import { CallTimeline } from "./call-timeline";
+import { MODEL_CALLS_FOLDER } from "./models/call-log";
 import { readRecorderState } from "./recorder-shared";
 import { localStamp } from "./shared";
 import { sourceRefOf } from "./sources";
@@ -43,7 +44,7 @@ export const GENERATED_TITLE = /^Meeting \d{1,2}:\d{2}$/;
 
 /** Files a merge moves from one meeting folder into the other, each with its rows. */
 const ROW_FILES = ["frames.jsonl", "ocr.jsonl", "audio.jsonl"] as const;
-const MOVED_FOLDERS = ["frames", "audio"] as const;
+const MOVED_FOLDERS = ["frames", "audio", MODEL_CALLS_FOLDER] as const;
 /**
  * Files made from the frames (the editor project, the recorder's last state). They describe one record's frames only,
  * so the merged record would show a part of its recording; they go into the backup, and opening the editor or the next

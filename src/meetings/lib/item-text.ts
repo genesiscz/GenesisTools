@@ -13,38 +13,46 @@ function span(fromSec: number, toSec: number): string {
 /**
  * One line for an item. `width`: the column it must fit; a term's quote is shortened inside its quotes so the source
  * stays visible (`items` cuts the cell at 90 characters, which cut the source off a long quote). Other text is cut by
- * the caller.
+ * the caller. `name`: a person's name as the meeting shows it, so a row names a merged person as the transcript does.
  */
-export function itemWhat(item: MeetingItem, options: { width?: number } = {}): string {
+export function itemWhat(item: MeetingItem, options: { width?: number; name?: (name: string) => string } = {}): string {
+    const name = options.name ?? ((plain: string) => plain);
     if (item.kind === "removal") {
         return `${formatClock(item.fromSec)} remove local speech: ${item.heard}`;
     }
     if (item.kind === "speaker-range") {
-        const who = item.speaker ?? `? (${item.candidates?.join(", ") || "unknown"})`;
+        const who = item.speaker ? name(item.speaker) : `? (${item.candidates?.map(name).join(", ") || "unknown"})`;
+        const label = name(item.label);
         const score = item.evidence?.score;
         if (item.evidence?.reason === "exclusion" && typeof item.evidence.margin === "number") {
-            return `${item.label} ${span(item.fromSec, item.toSec)} → ${who} by exclusion (margin ${item.evidence.margin.toFixed(2)})`;
+            return `${label} ${span(item.fromSec, item.toSec)} → ${who} by exclusion (margin ${item.evidence.margin.toFixed(2)})`;
         }
         const voice = item.rules.includes(MeetingRule.VoiceEmbedding)
             ? ` by voice${typeof score === "number" ? ` ${score.toFixed(2)}` : ""}`
             : "";
-        return `${item.label} ${span(item.fromSec, item.toSec)} → ${who}${voice}`;
+        return `${label} ${span(item.fromSec, item.toSec)} → ${who}${voice}`;
     }
 
     if (item.kind === "join") {
-        return `${formatClock(item.atSec)} "${item.joined ?? ""}"${item.speaker ? ` → ${item.speaker}` : ""}`;
+        return `${formatClock(item.atSec)} "${item.joined ?? ""}"${item.speaker ? ` → ${name(item.speaker)}` : ""}`;
     }
 
     if (item.kind === "question") {
         const range = `${formatClock(item.fromSec)}–${formatClock(item.toSec)}`;
-        const said = item.answer ? `→ ${item.answer}` : item.choices.length > 0 ? `(${item.choices.join(" / ")})` : "";
+        // Only a speaker question's choices and answer are people; a term's are spellings.
+        const person = item.about === "speaker" ? name : (plain: string) => plain;
+        const said = item.answer
+            ? `→ ${person(item.answer)}`
+            : item.choices.length > 0
+              ? `(${[...new Set(item.choices.map(person))].join(" / ")})`
+              : "";
         return `${range} ${item.question} ${said}`.trim();
     }
 
     if (item.kind === "label") {
         const from = formatClock(item.fromSec);
         const to = formatClock(item.toSec);
-        return `The label "${item.label}" does not belong to one person (${from === to ? from : `${from} to ${to}`})`;
+        return `The label "${name(item.label)}" does not belong to one person (${from === to ? from : `${from} to ${to}`})`;
     }
 
     const occurrences = typeof item.evidence?.occurrences === "number" ? ` ×${item.evidence.occurrences}` : "";

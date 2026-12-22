@@ -155,7 +155,13 @@ export function contextFileRevision(options: {
     return revision;
 }
 
-/** One entry reader for quotes, term vocabulary and warnings. Legacy references retain their time-based fallback. */
+/** How far git looks for a NUL byte before it calls a file binary. */
+const BINARY_PROBE = 8000;
+
+/**
+ * One entry reader for quotes, term vocabulary and warnings. Legacy references retain their time-based fallback. A file
+ * that is no text (an attached sound clip or picture) stays a reference of the meeting, and nothing is read from it.
+ */
 export function contextEntryText(
     entry: MeetingContext,
     record: Pick<MeetingRecord, "start" | "end">
@@ -165,5 +171,10 @@ export function contextEntryText(
     }
 
     const revision = entry.file?.revision;
-    return revision ? { ...revision, from: "git" } : contextFileText(entry.ref, contextMoment(record));
+    const file: ContextFileText | undefined = revision
+        ? { ...revision, from: "git" }
+        : contextFileText(entry.ref, contextMoment(record));
+    return file?.text.slice(0, BINARY_PROBE).includes("\0")
+        ? { ...file, text: "", warning: `${entry.ref} is no text file; no term or quote is read from it` }
+        : file;
 }

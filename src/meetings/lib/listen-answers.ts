@@ -1,8 +1,9 @@
 import { foldText } from "@genesiscz/utils/meetings/people-directory";
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, speakerVoices } from "@genesiscz/utils/meetings/record";
 import { heardLineAt } from "@genesiscz/utils/transcribe/apply";
 import type { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
+import { contradictionOf } from "./engine/review/contradiction";
 import { storedPresentAt } from "./person-stays";
 
 export interface DecidedLine {
@@ -110,9 +111,13 @@ export function decidedLines(options: {
     transcript: TranscriptLines;
 }): DecidedLine[] {
     const { record, question, transcript } = options;
+    // A long range can hold other lines too: only the listed ones change.
+    const listed = contradictionOf(question) && new Set(contradictionOf(question)?.lines.map((line) => line.index));
     const targets = record.items.filter((item) => question.decides.includes(item.id));
     const lines = (targets.length ? targets : [question]).flatMap((item) => itemLines(item, transcript));
-    return [...new Map(lines.map((line) => [line.index, line])).values()].sort((a, b) => a.index - b.index);
+    return [...new Map(lines.map((line) => [line.index, line])).values()]
+        .filter((line) => !listed || listed.has(line.index))
+        .sort((a, b) => a.index - b.index);
 }
 
 export function personKey(text: string): string {
@@ -189,16 +194,19 @@ function nameTokens(name: string): string[] {
     return foldWords(name.replace(/\([^)]*\)/g, ""));
 }
 
+/** Every person the record names. A line that several people speak gives its voices, never their joined name. */
 export function recordPeople(record: MeetingRecord): string[] {
     return [
-        ...new Set([
-            ...record.participants.map((person) => person.name),
-            ...(record.attendance?.people.map((person) => person.name) ?? []),
-            ...Object.values(record.speakers.labels),
-            ...record.items.flatMap((item) =>
-                item.kind === "speaker-range" && item.status === "confirmed" && item.speaker ? [item.speaker] : []
-            ),
-        ]),
+        ...new Set(
+            [
+                ...record.participants.map((person) => person.name),
+                ...(record.attendance?.people.map((person) => person.name) ?? []),
+                ...Object.values(record.speakers.labels),
+                ...record.items.flatMap((item) =>
+                    item.kind === "speaker-range" && item.status === "confirmed" && item.speaker ? [item.speaker] : []
+                ),
+            ].flatMap(speakerVoices)
+        ),
     ];
 }
 

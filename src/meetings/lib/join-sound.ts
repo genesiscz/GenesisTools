@@ -21,6 +21,7 @@ import {
 } from "@genesiscz/utils/meetings/record";
 import { SOURCE_AUDIO_FOLDER } from "@genesiscz/utils/meetings/source-audio-paths";
 import { shellWord } from "@genesiscz/utils/shell/quote";
+import { KEPT_DETECTIONS_FILE } from "./engine/diarization/KeptDetections";
 import { isClaimFile } from "./merge";
 import {
     AUDIO_FOLDER,
@@ -46,7 +47,14 @@ import { sourceRefOf } from "./sources";
 const { log } = logger.scoped("meetings-join");
 
 /** Caches the readers build from the record's one source file: built again from the joined file. */
-const SOUND_CACHES = ["energy.bin", "echo.json", "voice-lines.json", "seat-voice-lines.json", "voice-frames.bin"];
+const SOUND_CACHES = [
+    "energy.bin",
+    "echo.json",
+    "voice-lines.json",
+    "seat-voice-lines.json",
+    "voice-frames.bin",
+    KEPT_DETECTIONS_FILE,
+];
 const LEVELS_FILE = join("evidence", "levels.jsonl");
 
 /** Puts the recordings into one file of the joined clock, each at its offset. Tests pass a fake; ffmpeg by default. */
