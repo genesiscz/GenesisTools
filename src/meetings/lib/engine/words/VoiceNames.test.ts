@@ -813,6 +813,50 @@ describe("suggestions from whole voices", () => {
         );
     });
 
+    test("an old question about one line closes when its voice answers it, and opens again when nothing does", async () => {
+        const first = await planned();
+        const at = (line: number) =>
+            first.items.find((item) => item.kind === "speaker-range" && item.evidence?.transcriptLine === line)!;
+        const about = (id: string, line: number, rule: string) => ({
+            id,
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            suggestedAt: START,
+            fromSec: line * 10,
+            toSec: line * 10 + 8,
+            question: "Who says this?",
+            choices: [ALICE, TOMAS],
+            decides: [at(line).id],
+            rules: [rule],
+        });
+        const old = [about("i901", 3, "E1"), about("i902", 6, "user"), about("i903", 0, "agent")];
+        const state = ({ items }: typeof first) =>
+            ["i901", "i902", "i903"].map((id) => {
+                const question = items.find((item) => item.id === id)!;
+                return [question.status, question.evidence?.retired];
+            });
+        const closed = ["rejected", "voice-decides"];
+        const open = ["suggested", undefined];
+        // C2 asks once for its two lines, and both witnesses name C1.
+        const second = await planned({ items: [...first.items, ...old] });
+        expect(state(second)).toEqual([closed, closed, closed]);
+        // A voice too short to ask keeps the question that somebody wrote; a rule never asked about such a line.
+        const voices = new Map(
+            [...groups.voices].map(([id, voice]) => [
+                id,
+                id === "C2" ? { ...voice, seconds: ASK_MIN_SECONDS - 1 } : voice,
+            ])
+        );
+        const short = await planned({ items: second.items, groups: { ...groups, voices } });
+        expect(state(short)).toEqual([closed, open, closed]);
+        // A decided name answers it for everybody.
+        const named = short.items.map((item) =>
+            item.id === at(6).id ? { ...item, status: "confirmed", speaker: ALICE } : item
+        );
+        expect(state(await planned({ items: named, groups: { ...groups, voices } }))).toEqual([closed, closed, closed]);
+    });
+
     test("with nobody on the list the transcript shows Person 1 and Person 2, and each asks once", async () => {
         const { record, items, questions } = await planned({
             sound: ["R1", "C1", "C2", "C3"].map((group) => sound(group, undefined)),

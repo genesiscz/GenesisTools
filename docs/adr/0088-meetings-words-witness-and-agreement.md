@@ -50,6 +50,11 @@ percentage.
    line and the open question about the voice change in place and keep their ids.
 10. **Only `automatic`.** The identity part `whole-voice` turns this on. `three-pass` keeps `group-voice`, because an
    agent judges the speakers there.
+11. **A question about single lines closes when the voice of its lines answers it.** Records from before this decision
+   hold such questions, and nothing closed them. A run closes one when each of its lines has a decided name, or belongs
+   to a voice that has a name for sure or its own question. A question that somebody wrote stays open in two more
+   cases: the voice is too short to ask, or several people speak on the line. Then no other question asks it. A closed
+   question keeps `retired: "voice-decides"`, and a later run that no longer finds the reason opens it again.
 
 ## Numbers
 

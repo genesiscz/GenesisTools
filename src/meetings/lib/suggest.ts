@@ -45,7 +45,12 @@ import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictedAnswers, refreshContradictions } from "./engine/review/ContradictedAnswers";
 import type { ReviewReport } from "./engine/review/ReviewPolicy";
 import { reviewPolicies } from "./engine/review/registry";
-import { ownedByVoice, refreshVoiceQuestions, wholeVoiceQuestions } from "./engine/review/WholeVoiceQuestions";
+import {
+    ownedByVoice,
+    refreshVoiceQuestions,
+    settleLineQuestions,
+    wholeVoiceQuestions,
+} from "./engine/review/WholeVoiceQuestions";
 import type { VoiceSearch } from "./engine/words/MeetingVoices";
 import type { VoiceNames } from "./engine/words/VoiceNames";
 import { indicatorLabels } from "./indicator-facts";
@@ -890,6 +895,7 @@ function buildSuggestions(
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
+        settleLineQuestions(record.items, context);
     }
     // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
     const contradictions =

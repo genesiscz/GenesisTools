@@ -1,6 +1,14 @@
 import type { MeetingItem } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import type { NewQuestion, QuestionContext, QuestionItem, RangeItem } from "../../questions";
+import {
+    confirmedNames,
+    doubtsNamedPerson,
+    type NewQuestion,
+    type QuestionContext,
+    type QuestionItem,
+    type RangeItem,
+} from "../../questions";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
@@ -26,8 +34,10 @@ export function ownedByVoice(item: MeetingItem, context: QuestionContext): boole
     return lines.length > 0 && lines.every((line) => voices.lines.has(line.index));
 }
 
-const needsAnswer = (voice: NamedVoice) =>
-    voice.name.agreement !== "agreed" && !soundIsSure(voice) && voice.seconds >= ASK_MIN_SECONDS;
+const isOpen = (voice: NamedVoice) => voice.name.agreement !== "agreed" && !soundIsSure(voice);
+const needsAnswer = (voice: NamedVoice) => isOpen(voice) && voice.seconds >= ASK_MIN_SECONDS;
+/** A voice that is not sure and too short to ask about. */
+const staysWeak = (voice: NamedVoice) => isOpen(voice) && !needsAnswer(voice);
 
 /** What the sound says of the voice. `microphone` is whose it is at a microphone that no seat describes. */
 function soundText({ sound }: NamedVoice["finding"], microphone: MicrophoneVoice["voice"] | undefined): string {
@@ -190,6 +200,82 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
         } else {
             question.status = "rejected";
             question.evidence = { ...question.evidence, retired: "voice-names" };
+        }
+    }
+}
+
+/** Why a question about single lines is closed: a name is decided there, or the voice of its lines answers it. */
+export const SETTLED_LINE = "voice-decides";
+
+/** An open question about the speaker of single lines, or one that `settleLineQuestions` closed. */
+function asksOfLines(item: MeetingItem): item is QuestionItem {
+    return (
+        item.kind === "question" &&
+        item.about === "speaker" &&
+        !item.decision &&
+        item.decides.length > 0 &&
+        (item.status === "suggested" || item.evidence?.retired === SETTLED_LINE) &&
+        // A question with a reason of its own (a doubted name, a voice, two answers that disagree) has its own rule.
+        item.evidence?.reason === undefined &&
+        item.evidence?.witnesses === undefined &&
+        item.evidence?.labelConflict !== true
+    );
+}
+
+/**
+ * Closes the open questions about single lines that nobody has to answer any more: the line has a decided name, or its
+ * whole voice names it or asks for it once. A question that somebody wrote also stays when the voice only shows a weak
+ * guess and asks nothing, and when several people speak on the line, because then no other question asks it. It opens
+ * again when a later run no longer finds this.
+ */
+export function settleLineQuestions(items: readonly MeetingItem[], context: QuestionContext): void {
+    const { voiceNames: voices, speakers } = context;
+    if (!voices || !speakers) {
+        return;
+    }
+
+    const ranges = new Map(items.flatMap((item) => (item.kind === "speaker-range" ? [[item.id, item] as const] : [])));
+    const shared = new Set(
+        [...ranges.values()].flatMap(({ evidence }) =>
+            evidence?.mainVoice === undefined ? [] : [evidence.transcriptLine]
+        )
+    );
+    const nameOf = confirmedNames(items);
+    const settled = (question: QuestionItem) => {
+        const written = question.rules.includes(MeetingRule.User) || question.rules.includes(MeetingRule.Agent);
+        return question.decides.every((id) => {
+            const range = ranges.get(id);
+            if (!range) {
+                return false;
+            }
+
+            if (nameOf(range) && !doubtsNamedPerson(range)) {
+                return true;
+            }
+
+            const lines = speakers.linesFor(range);
+            return (
+                lines.length > 0 &&
+                lines.every(({ index }) => {
+                    const voice = voices.voices.get(voices.lines.get(index) ?? "");
+                    return voice !== undefined && (!written || (!staysWeak(voice) && !shared.has(index)));
+                })
+            );
+        });
+    };
+
+    for (const question of items) {
+        if (!asksOfLines(question)) {
+            continue;
+        }
+
+        if (settled(question)) {
+            question.status = "rejected";
+            question.evidence = { ...question.evidence, retired: SETTLED_LINE };
+        } else if (question.evidence?.retired === SETTLED_LINE) {
+            const { retired: _retired, ...evidence } = question.evidence;
+            question.status = "suggested";
+            question.evidence = evidence;
         }
     }
 }
