@@ -353,6 +353,50 @@ describe("nameVoices", () => {
         expect(less!.score).toBeCloseTo(sure!.score! * CHANNEL_CONFIDENCE.energy, 6);
     });
 
+    test("a short line of a voice shows less than the voice, and the report keeps the voice's own percentage", async () => {
+        const [short, long] = [...PLANNING.groups.lines].flatMap(([line, voice]) => (voice === "C1" ? [line] : []));
+        const own = (seconds: number) => ({ group: "C1", share: 1, seconds });
+        const groups: VoiceGroups = {
+            ...PLANNING.groups,
+            own: new Map([
+                [short!, own(0.4)],
+                [long!, own(8)],
+            ]),
+        };
+        const { names } = await name({ sound: HEARD, groups });
+        const labels = new Map(voiceLabels([], names, groups).map((label) => [label.index, label]));
+        const voice = names.voices.get("C1")!.name.confidence;
+        expect([labels.get(short!)!.person, labels.get(long!)!.person]).toEqual([TOMAS, TOMAS]);
+        expect(labels.get(short!)!.score! / voice).toBeCloseTo(0.46, 2);
+        expect(labels.get(long!)!.score).toBeCloseTo(voice, 3);
+        expect(labels.get(short!)!.voiceConfidence).toBe(voice);
+        const { score, voiceConfidence, witnesses } = labels.get(short!)!;
+        const { items } = meetingRecordSchema.parse({
+            id: "planning",
+            title: "Planning",
+            start: START,
+            createdAt: START,
+            createdBy: "new",
+            participants: [],
+            items: [
+                {
+                    id: "i1",
+                    kind: "speaker-range",
+                    status: "suggested",
+                    label: "Speaker 1",
+                    fromSec: 0,
+                    toSec: 0,
+                    speaker: TOMAS,
+                    confidence: score,
+                    rules: [],
+                    suggestedAt: START,
+                    evidence: { witnesses, voiceGroup: "C1", transcriptLine: short, voiceConfidence },
+                },
+            ],
+        });
+        expect(voiceReports({ items })[0]).toMatchObject({ person: TOMAS, confidence: voice });
+    });
+
     test("the rules are silent in a language they do not know, and the sound stands", async () => {
         const { names } = await name({ sound: HEARD, language: "en" });
         expect(states(names).C1).toEqual(["voice-only", TOMAS]);

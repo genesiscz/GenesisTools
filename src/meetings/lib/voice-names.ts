@@ -23,7 +23,7 @@ import {
     nameGroups,
     poolVoice,
 } from "./engine/identity/GroupNaming";
-import { type LentVoice, mainVoiceConfidence } from "./engine/identity/MainVoice";
+import { type LentVoice, type MainVoice, mainVoiceConfidence } from "./engine/identity/MainVoice";
 import type { HeardTurn } from "./engine/input/RecordingObservations";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
@@ -40,10 +40,12 @@ export type VoiceLine = LineEmbedding & {
     /** The voice group of the recording that speaks this line, when the recording was grouped. */
     group?: string;
     /** The voice group that speaks most of a line without `group`: it lends the line its name as a guess only. */
-    mainVoice?: Omit<LentVoice, "seconds"> & {
+    mainVoice?: LentVoice & {
         /** Who may have spoken the line, where its own `eligible` is empty because its channel is not certain. */
         eligible?: string[];
     };
+    /** How much `group` speaks in the line. It lowers the confidence of the line, never that of the group. */
+    ownVoice?: MainVoice;
     /** The source's own speaker label of the line: the provider's grouping, which answers can confirm. */
     sourceLabel?: string;
 };
@@ -57,6 +59,8 @@ export interface VoiceGroups {
     readonly turns?: ReadonlyMap<number, readonly HeardTurn[]>;
     /** The main voice of each line without a group of its own, by line index. */
     readonly mains?: ReadonlyMap<number, LentVoice>;
+    /** How much the voice of `lines` speaks in each of its lines. */
+    readonly own?: ReadonlyMap<number, MainVoice>;
 }
 
 /** A line the grouping heard as several voices: its turns, and the words a segment starts at. */
@@ -658,11 +662,15 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                 continue;
             }
             const group = byGroup.get(named.group)!;
+            const score =
+                named.share === undefined && line.ownVoice
+                    ? mainVoiceConfidence(named.confidence, line.ownVoice)
+                    : named.confidence;
             const base = {
                 labeler: "voice" as const,
                 index: line.index,
                 seat: sample.seat,
-                score: named.confidence,
+                score,
                 band:
                     group.basis === "answered" && named.dissent
                         ? ("check" as const)
@@ -687,7 +695,7 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                             person,
                             reason: "exclusion",
                             reviewOnly: true,
-                            score: Math.min(named.confidence, exclusion.maxConfidence, Math.max(0, applyAbove - 0.01)),
+                            score: Math.min(score, exclusion.maxConfidence, Math.max(0, applyAbove - 0.01)),
                         }
                       : {
                             ...base,

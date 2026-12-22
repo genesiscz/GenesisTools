@@ -43,10 +43,11 @@ export function voiceReports(record: Pick<MeetingRecord, "items">): VoiceReport[
             report.firstLine = Math.min(report.firstLine ?? line, line);
         }
 
-        // A line with this voice alone carries the voice's own percentage; a shared line carries less.
+        // A line carries less than its voice (`mainVoiceConfidence`). A range from before that kept only its own.
         if (item.speaker && item.evidence?.mainVoice === undefined) {
+            const { voiceConfidence } = item.evidence ?? {};
             report.person ??= item.speaker;
-            report.confidence ??= item.confidence;
+            report.confidence ??= typeof voiceConfidence === "number" ? voiceConfidence : item.confidence;
         }
 
         reports.set(voice, report);

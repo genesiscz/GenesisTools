@@ -38,6 +38,8 @@ export interface LineLabel {
      * guess is shown and asks nothing: an answer about the group does not decide a line two people may share.
      */
     mainVoice?: number;
+    /** What the name of the whole voice is worth. `score` is what it is worth on this line (`mainVoiceConfidence`). */
+    voiceConfidence?: number;
     /** The recorder's times and the sound disagree about the line's channel: this chose where it was heard. */
     channel?: GuessChannel;
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
