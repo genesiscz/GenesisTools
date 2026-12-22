@@ -7,7 +7,7 @@ import {
 import type { Origin, SampleSource } from "@genesiscz/utils/meetings/voice-library";
 import { chooseSetting, type Resolved, savedSetting } from "../../settings/levels";
 
-/** In the blind replay no judged line got a wrong name by it, and fewer voices asked (ADR 0125). */
+/** In the blind replay no meeting got a judged line wrong by it, and fewer voices asked (ADR 0125). */
 export const VOICE_WITNESSES_DEFAULT: VoiceWitnessUse = "teach";
 
 /** The sample origins a person saved without an answered question. Neither can prove a confirmed item. */

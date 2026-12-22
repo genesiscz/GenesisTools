@@ -301,6 +301,9 @@ It is a guess, and a question asks about it:
 - Two people are in the call, and one voice lasts on each side: the voice of the call is the other person.
 - Several voices last at your microphone, and the source writes your name on one of them.
 - The source writes one person's name on this voice and on nearly no other.
+
+The lines keep their number (`[Person 1]`), and only the question proposes the person:
+
 - Every other voice of the call has a name, and one person has no voice.
 
 It takes a guess away:

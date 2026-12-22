@@ -34,11 +34,9 @@ export function nameByFacts(options: {
             person === undefined || outcome === "unknown" ? [] : [[group, person] as const]
         )
     );
+    // These only propose: a name that rests on the names of the others would carry their errors on.
     const second = hear({ ...facts, named }, true).filter((said) => usable(said) && !named.has(said.voice));
-    return {
-        names: second.length > 0 ? withWitnesses(names, second) : names,
-        said: [...first, ...second],
-    };
+    return { names, said: [...first, ...second] };
 }
 
 /** Independent reasons for one name: it is wrong only when each of them is. */

@@ -25,12 +25,13 @@ export type WitnessId = (typeof WITNESS_IDS)[number];
 /**
  * What a witness may do with a voice that nothing else names. `names`: the name stands, and no question asks about it.
  * `guesses`: the name shows, and the question asks. Two witnesses that rest on different facts and agree name together.
+ * `proposes`: only the question says the name, and the lines keep their number.
  */
-export type WitnessPower = "names" | "guesses";
+export type WitnessPower = "names" | "guesses" | "proposes";
 
 export interface WitnessRow {
     readonly witness: VoiceWitness;
-    /** The basis of a name that this witness gives. Absent for a witness that only says who it is not. */
+    /** The basis of a name that this witness gives. Absent for one that proposes, or only says who it is not. */
     readonly basis?: GroupBasis;
     readonly power: WitnessPower;
     /** The fact behind it. Two witnesses of one fact are one witness. */
@@ -93,8 +94,7 @@ export const witnesses: Readonly<Record<WitnessId, WitnessRow>> = Object.freeze(
     "not-here": { witness: notHere, power: "guesses", rests: "who-was-there", measured: { judged: 11, right: 11 } },
     "left-over": {
         witness: leftOver,
-        basis: "left-over",
-        power: "guesses",
+        power: "proposes",
         rests: "who-was-there",
         after: true,
         // Counted with the name of one judged voice hidden at a time: a real voice without a name is rare.

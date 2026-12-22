@@ -31,7 +31,7 @@ export interface GroupName {
      * saved voices, because nothing says who was there (`LibraryNames`); `answered` comes from lines
      * of this meeting that a person named (`GroupAnchors`); `call` is the person the call showed speaking on most of
      * its lines (`CallGroupNames`); `channel` is the owner, as the only voice at the owner's microphone that nobody
-     * else has (`SharedMicrophone`); the last five come from a fact of the meeting itself (`witnesses/registry.ts`). Absent: that match.
+     * else has (`SharedMicrophone`); the last four come from a fact of the meeting itself (`witnesses/registry.ts`). Absent: that match.
      */
     readonly basis?: GroupBasis;
     /** Facts of the meeting itself name this person for sure (`withWitnesses`), so nobody has to be asked. */
@@ -49,7 +49,6 @@ export const GROUP_BASES = [
     "alone",
     "call-of-two",
     "owner-label",
-    "left-over",
 ] as const;
 export type GroupBasis = (typeof GROUP_BASES)[number];
 
@@ -60,7 +59,6 @@ export const FACT_BASES: ReadonlySet<GroupBasis | undefined> = new Set([
     "call-of-two",
     "owner-label",
     "transcript",
-    "left-over",
 ]);
 
 /** How the owner reads a group's confidence: only the top band held on the public test, so the rest is one band. */

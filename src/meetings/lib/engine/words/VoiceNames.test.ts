@@ -241,7 +241,7 @@ describe("the facts of a meeting", () => {
             const share = measured.right / measured.judged;
             expect([id, share >= WITNESS_LIMITS.guess]).toEqual([id, true]);
             const enough = measured.judged >= WITNESS_LIMITS.judged && share >= WITNESS_LIMITS.name;
-            expect([id, power === "guesses" || enough]).toEqual([id, true]);
+            expect([id, power !== "names" || enough]).toEqual([id, true]);
         }
     });
 
@@ -321,6 +321,13 @@ describe("the facts of a meeting", () => {
         expect(says("left-over", factsOf(["C1", "C2"], { named, marks: guest, stays: away }))).toEqual([
             ["C2", "is", TOMAS],
         ]);
+    });
+
+    test("the last person is only proposed: the voice keeps no name", () => {
+        const facts = factsOf(["C1", "C2"], { marks: marks(0, [ALICE, 12]) });
+        const { names, said } = nameByFacts({ facts, sound: [], usable: () => true });
+        expect(names.map(({ group }) => group)).toEqual(["C1"]);
+        expect(said).toContainEqual(expect.objectContaining({ voice: "C2", person: TOMAS, witness: "left-over" }));
     });
 
     const joined = (facts: MeetingFacts, heard: GroupName[] = []) =>
@@ -1219,12 +1226,22 @@ describe("suggestions from whole voices", () => {
     });
 
     test("a question says each fact, and shows both people when two facts disagree", async () => {
-        const guess = byFacts({ basis: "left-over", confidence: 0.92 }, [
-            { witness: "left-over", person: ALICE, says: "is", seconds: 40 },
+        const guess = byFacts({ basis: "call-of-two", confidence: 0.75 }, [
+            { witness: "call-of-two", person: ALICE, says: "is", seconds: 40 },
         ]);
         expect(aboutC3(await planned({ ...guess, sampled: () => true }))!.question).toEndWith(
-            `${ALICE} is the only person of the call without a voice. Is it ${ALICE}?`
+            `Only you and ${ALICE} were in the call, and this is the only voice of the call. Is it ${ALICE}?`
         );
+        // A fact that only proposes leaves the lines without a name.
+        const proposed = byFacts({ person: undefined, outcome: "unknown" }, [
+            { witness: "left-over", person: ALICE, says: "is", seconds: 40 },
+        ]);
+        const open = await planned(proposed);
+        expect(aboutC3(open)!.question).toBe(
+            `Person 1 speaks 4 lines. ${ALICE} is the only person of the call without a voice. The words do not say who it is. Who is it?`
+        );
+        expect(aboutC3(open)!.choices[0]).toBe(ALICE);
+        expect(states(open.names).C3).toEqual(["neither", undefined]);
         const people = { from: "attendance" as const, people: PEOPLE };
         const both = byFacts({ person: undefined, outcome: "unknown" }, [
             marked,
