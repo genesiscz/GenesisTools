@@ -565,6 +565,7 @@ public struct WidgetStagedActions: View {
                 WrapLayout(spacing: 8, lineSpacing: 6) {
                     if offersRecommended, let recommendedSet, let pickRecommended {
                         WidgetRecommendedPickButton(letters: recommendedSet) { pickRecommended(recommendedSet) }
+                            .disabled(busy || phase.onItsWay)
                     }
                     if staged {
                         unstageButton

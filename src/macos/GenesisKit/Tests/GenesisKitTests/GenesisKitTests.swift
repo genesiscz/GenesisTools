@@ -1270,9 +1270,10 @@ final class WidgetInboxNotificationTests: XCTestCase {
         model.action(["action": "fixture-barrier"], completed: { done.fulfill() })
         await fulfillment(of: [done], timeout: 2)
     }
-    private func item(_ id: String, at: Double, pending: Bool = false) -> WidgetInboxItem {
-        WidgetInboxItem(id: (pending ? "form:" : "answer:") + id, sourceId: id,
-                        kind: pending ? "form" : "answer", key: key, at: at, needsAnswer: pending)
+    private func item(_ id: String, at: Double, pending: Bool = false, result: Bool = false) -> WidgetInboxItem {
+        let kind = pending ? "form" : result ? "result" : "answer"
+        return WidgetInboxItem(id: kind + ":" + id, sourceId: id, kind: kind,
+                               key: key, at: at, needsAnswer: pending)
     }
     func testInboxTooltipDescribesOnlyTheAgentsModule() {
         let inbox = WidgetInboxSummary(unread: 3, needsAnswer: 1, complete: true, truncated: false, sessions: [])
@@ -1454,6 +1455,24 @@ final class WidgetInboxNotificationTests: XCTestCase {
             await barrier(model)
             XCTAssertEqual(reads, expected == 0 ? [] : [["action": "read", "id": "shown"]], setting ?? "default")
         }
+    }
+
+    /// A message (`result`) is marked by the panel too, through its inbox row, as a click on its card does.
+    func testOpeningThePanelMarksTheShownMessageReadWithThePanelOpenSetting() async throws {
+        let model = model()
+        defer { model.stop() }
+        var reads: [WidgetJSON] = []
+        model.actionRunner = { value in
+            if case .object(let fields) = value, fields["action"] == .string("inbox-read") { reads.append(value) }
+            return ["ok": true]
+        }
+        model.selectedKey = key
+        model.receive([try snapshot(item("shown", at: 1, result: true), cardID: "result:shown", selected: key,
+                                    markReadOn: "panel-open")])
+        model.open(.right)
+        await barrier(model)
+        XCTAssertEqual(reads, [["action": "inbox-read", "key": .string(key), "id": "result:shown", "kind": "result",
+                                "at": 1]])
     }
 
     /// A click on the answer's card marks it read: the click that opens it, and the click that folds the card the panel

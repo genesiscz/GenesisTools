@@ -723,7 +723,12 @@ struct WorkMovePicker: View {
                         }
                     }
                     .onChange(of: highlighted) { _, ref in
-                        if let ref { proxy.scrollTo(ref) }
+                        guard let ref else { return }
+                        proxy.scrollTo(ref)
+                        // The keyboard stays in the search field, so VoiceOver hears of the row Return will pick.
+                        if let target = rows.first(where: { $0.ref == ref }) {
+                            AccessibilityNotification.Announcement(target.title).post()
+                        }
                     }
                 }
             }
@@ -813,6 +818,7 @@ struct WorkMovePicker: View {
         .accessibilityLabel(target.title)
         .accessibilityValue([isCurrent ? "Parent now" : type, elsewhere.map { "project \($0)" }].compactMap { $0 }
             .joined(separator: ", "))
+        .accessibilityAddTraits(highlighted == target.ref ? .isSelected : [])
         .accessibilityIdentifier("work.move.target.\(target.ref)")
         .id(target.ref)
     }
