@@ -144,6 +144,8 @@ private actor Listener {
         guard let best = understood(heard, prefer: languages, last: last), let words = heard[best] else { return nil }
         var reply: [String: Any] = ["kind": kind, "text": words.text, "language": best]
         reply["confidence"] = words.confidence
+        let others = languages.compactMap { $0 == best ? nil : heard[$0]?.text }.filter { !$0.isEmpty }
+        if !others.isEmpty { reply["others"] = others }
         if speechVerbose {
             reply["heard"] = heard.mapValues { ["text": $0.text, "confidence": $0.confidence ?? -1] as [String: Any] }
         }
@@ -268,6 +270,7 @@ func cmdLiveSpeech() -> Never {
     guard #available(macOS 26, *) else { errorExit("Speech recognition on this Mac needs macOS 26") }
     let languages = (argValue("--languages") ?? "en-US").split(separator: ",").map(String.init)
     let rate = argValue("--rate").flatMap(Double.init) ?? 16_000
+    // Measured with 40 spoken commands: 115 saves 15 ms, and the first words are lost more often.
     let pause = (argValue("--pause-ms").flatMap(Double.init) ?? 130) / 1000
     let end = (argValue("--end-ms").flatMap(Double.init) ?? 450) / 1000
     guard (1...3).contains(languages.count), (8000...48_000).contains(rate), pause >= 0.1, end >= pause, end <= 3 else {
