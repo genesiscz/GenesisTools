@@ -2051,7 +2051,7 @@ export const workHandlers: WorkHandlers = {
 
                 if (session.call.dryRun === true) {
                     return preview(
-                        `Would keep ${p.take === "ours" ? "this side" : "the outside"} for ${drifted.length} item(s).`
+                        `Would keep ${p.take === "ours" ? "this side" : "the outside"} for ${new Set(drifted.map(({ item }) => item)).size} item(s).`
                     );
                 }
 
