@@ -36,7 +36,9 @@
  * decision of the meeting record, where one answer can name many lines) are two blocks, never one sum, and the record's
  * answers that name one line are a third. The first label is the baseline: each other label passes the gate when it adds
  * no wrong name and loses no right one on ear truth. A replay that failed, that heard no recording, or that only one of
- * the two labels has refuses the label too. With `--gate` a refused label exits 1.
+ * the two labels has refuses the label too, and so do two stores that differ much: stage every replay from a clone of
+ * the whole meetings store, because the voice samples and the words of a person come from the other meetings.
+ * With `--gate` a refused label exits 1.
  *
  * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
  * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
@@ -157,6 +159,8 @@ interface MeetingRun {
     readonly library: string;
     readonly librarySamples: number;
     readonly droppedSamples: number;
+    /** The meetings of the store besides this one. The words of a person are learnt from them. */
+    readonly otherMeetings?: number;
     readonly parts: Readonly<Record<string, string>>;
     readonly commit: string;
     readonly status: string;
@@ -651,6 +655,7 @@ async function one(): Promise<void> {
         library: libraryMode(),
         librarySamples: Number(env.get("LIBRARY_SAMPLES") ?? 0),
         droppedSamples: Number(env.get("LIBRARY_DROPPED") ?? 0),
+        otherMeetings: store.list().filter((other) => other.id !== meeting).length,
         parts: { ...trial.parts },
         commit: commit(),
         status: result.status,
@@ -778,6 +783,7 @@ interface MeetingScore {
     questions: number;
     status: string;
     failed?: string;
+    otherMeetings?: number;
     questionsBy?: Readonly<Record<string, number>>;
     evidence: ReturnType<typeof evidenceOf>;
 }
@@ -832,6 +838,7 @@ function score(): void {
                 questions: run.questions?.total ?? 0,
                 status: run.failed ?? run.status,
                 ...(run.failed ? { failed: run.failed } : {}),
+                otherMeetings: run.otherMeetings,
                 questionsBy: run.questions?.by,
                 evidence,
             };
@@ -864,9 +871,14 @@ function score(): void {
     const [baseline, ...others] = Object.entries(report);
     const health = (meetings: Record<string, MeetingScore>) =>
         Object.fromEntries(
-            Object.entries(meetings).map(([meeting, { failed, evidence }]) => [
+            Object.entries(meetings).map(([meeting, { failed, evidence, otherMeetings }]) => [
                 meeting,
-                { failed, unavailable: evidence.unavailable },
+                {
+                    failed,
+                    unavailable: evidence.unavailable,
+                    homeless: evidence.excludedBy["source-meeting-missing"],
+                    otherMeetings,
+                },
             ])
         );
     for (const [label, { total, meetings }] of others) {

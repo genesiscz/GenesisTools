@@ -198,11 +198,32 @@ export function earGate({ before, after }: { before: NamedCounts; after: NamedCo
 export interface ReplayHealth {
     readonly failed?: string;
     readonly unavailable: readonly string[];
+    /** The voice samples that did not count, because the store does not hold the recording they came from. */
+    readonly homeless?: number;
+    /** The other meetings of the store: the words of a person are learnt from them. Older replays did not write it. */
+    readonly otherMeetings?: number;
+}
+
+/** A store with a smaller share of the other one's meetings is another store, not the same one some days later. */
+const SAME_STORE = 0.9;
+
+/** Why the stores of two replays of one meeting cannot give the same names. */
+function otherStore(was: ReplayHealth, is: ReplayHealth): string[] {
+    const [lost, now] = [was.homeless ?? 0, is.homeless ?? 0];
+    const [few, many] = [was.otherMeetings ?? 0, is.otherMeetings ?? 0].toSorted((a, b) => a - b) as [number, number];
+    return [
+        ...(lost === now ? [] : [`voice samples whose recording the store lacks, ${lost} before and ${now} after`]),
+        ...(was.otherMeetings === undefined || is.otherMeetings === undefined || few >= SAME_STORE * many
+            ? []
+            : [`other meetings in the store, ${was.otherMeetings} before and ${is.otherMeetings} after`]),
+    ];
 }
 
 /**
- * Why two labels cannot be compared at all: a replay that failed or heard no recording, or a meeting that only one of
- * them has. A replay without its recording analysis still shows names from the other rules, so its score looks normal.
+ * Why two labels cannot be compared at all: a replay that failed or heard no recording, a meeting that only one of
+ * them has, or two different stores. A replay without its recording analysis still shows names from the other rules, so
+ * its score looks normal. A store of the seven scored meetings alone asked four more questions with the same code,
+ * because the word witness learns how a person speaks from all other meetings (2026-12-22).
  */
 export function incomparable(input: {
     before: Readonly<Record<string, ReplayHealth>>;
@@ -216,10 +237,15 @@ export function incomparable(input: {
         });
     const missing = (side: string, from: object, to: object) =>
         Object.keys(from).flatMap((meeting) => (meeting in to ? [] : [`${side} ${meeting}: no replay`]));
+    const stores = Object.entries(before).flatMap(([meeting, was]) => {
+        const is = after[meeting];
+        return is ? otherStore(was, is).map((why) => `${meeting}: ${why}`) : [];
+    });
     return [
         ...broken("before", before),
         ...broken("after", after),
         ...missing("after", before, after),
         ...missing("before", after, before),
+        ...stores,
     ];
 }

@@ -394,6 +394,19 @@ describe("rehearsal rules", () => {
         expect(incomparable({ before: { a: heard }, after: { a: heard, b: heard } })).toEqual(["before b: no replay"]);
     });
 
+    it("refuses to compare two stores: a sample without its recording, or far fewer other meetings", () => {
+        const of = (extra: object) => ({ a: { unavailable: [], ...extra } });
+        expect(incomparable({ before: of({ homeless: 1 }), after: of({ homeless: 1 }) })).toEqual([]);
+        expect(incomparable({ before: of({}), after: of({ homeless: 1 }) })).toEqual([
+            "a: voice samples whose recording the store lacks, 0 before and 1 after",
+        ]);
+        expect(incomparable({ before: of({ otherMeetings: 100 }), after: of({ otherMeetings: 104 }) })).toEqual([]);
+        expect(incomparable({ before: of({}), after: of({ otherMeetings: 6 }) })).toEqual([]);
+        expect(incomparable({ before: of({ otherMeetings: 100 }), after: of({ otherMeetings: 6 }) })).toEqual([
+            "a: other meetings in the store, 100 before and 6 after",
+        ]);
+    });
+
     const line = (index: number, shown: string | null, disposition: LineResult["disposition"]): LineResult => ({
         line: index,
         from: index,
@@ -486,6 +499,7 @@ describe("sample windows", () => {
             heard(6, [clean(0, 32_000, "g1")], { kind: "echo" }),
         ],
     };
+
     const ear = (person: string): PersonTruth => ({ person, kind: "ear", strong: true });
     const truth = new Map<number, PersonTruth>([
         [0, ear("Alice")],
