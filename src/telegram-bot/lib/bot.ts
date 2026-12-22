@@ -1,5 +1,6 @@
 import { logger } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
+import { maskRequestErrors } from "@genesiscz/utils/telegram-bot/lib/api";
 import { Bot, BotError, type CommandContext, type Context } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { type CallbackRouter, createCallbackRouter, registerCallbackRouter } from "./callbacks";
@@ -31,6 +32,7 @@ export interface BotChats {
 /** `chats`: one chat for everything, or the commands chat and the press chats (`botChats` in `../lib/config`). */
 export function createBot(token: string, chats: number | BotChats, options: CreateBotOptions = {}): Bot {
     const bot = new Bot(token, { botInfo: options.botInfo, client: { apiRoot: options.apiRoot } });
+    bot.api.config.use(maskRequestErrors(token));
     const rateLimiter = options.rateLimiter ?? createRateLimiter();
     const byKind = typeof chats === "number" ? { commands: chats, presses: [chats] } : chats;
     const commandChats = new Set([byKind.commands]);

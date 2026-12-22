@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from "bun:test";
+import { HttpError } from "grammy";
 import { createApi, TELEGRAM_REQUEST_TIMEOUT_SECONDS, TelegramApiRootError, validateTelegramApiRoot } from "./api";
 import { migrateTelegramBotConfig, resolveTelegramTarget, telegramChatFor } from "./config";
 import type { TelegramBotConfig } from "./types";
@@ -103,6 +104,16 @@ describe("validateTelegramApiRoot", () => {
 });
 
 describe("createApi", () => {
+    it("keeps the bot token out of every part of a failed request's error, because callers log the whole object", async () => {
+        const token = "1234567:invented-token-that-no-bot-has-ever-had";
+        const failed = await createApi(token, "http://127.0.0.1:1")
+            .getMe()
+            .catch((error: unknown) => error);
+
+        expect(failed).toBeInstanceOf(HttpError);
+        expect(Bun.inspect(failed)).not.toContain("invented-token");
+    });
+
     // A retraction Telegram never answered kept `tools hub widget call` alive past the widget's 120 s limit, because
     // grammy waits 500 s by default (2026-11-05).
     it("ends a call that Telegram never answers at the request bound", async () => {
