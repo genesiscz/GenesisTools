@@ -5,7 +5,12 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { NewItem } from "../../new-item";
 import { speakingStateFor } from "../../speaker-eligibility";
 import type { LineSpeakers } from "../../speaker-evidence";
-import { type AttributionContext, GuardedAttribution, type SpeakerProposal } from "./AttributionPolicy";
+import {
+    type AttributionContext,
+    type ContinuationRequest,
+    GuardedAttribution,
+    type SpeakerProposal,
+} from "./AttributionPolicy";
 import { guardedSpeakerReview, guardSpeakerAttribution } from "./attribution";
 import { CallActivity } from "./CallActivity";
 import { SpeakerAgreement } from "./SpeakerAgreement";
@@ -48,12 +53,7 @@ export class CorroboratedAttribution extends GuardedAttribution {
         return speakers.linesFor(item.fromSec === item.toSec ? item : { ...item, evidence: undefined });
     }
 
-    override continues(
-        item: SpeakerProposal,
-        previous: LineEvidence,
-        current: LineEvidence,
-        context: AttributionContext
-    ) {
+    override continues({ item, previous, current, context }: ContinuationRequest) {
         if (!item.speaker) {
             return true;
         }

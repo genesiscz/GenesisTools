@@ -1168,6 +1168,11 @@ test("a listening reference is local to one addressed line and a grouped answer 
     expect(read([answered, { ...target, token: "older" }]).listen).toEqual([]);
     expect(read([{ ...answered, origin: "unverified" }, target]).listen).toEqual([]);
     expect(read([{ ...answered, actor: { kind: "window" } }, target]).listen).toEqual([]);
+    // A played clip that also holds another line cannot show which voice the listener named.
+    const heard = (toSec: number) =>
+        read([{ ...answered, target: meetingItemSchema.parse({ ...question, clip: { fromSec: 0, toSec } }) }, target]);
+    expect(heard(1).listen).toHaveLength(1);
+    expect(heard(3).listen).toEqual([]);
     const several = meetingItemSchema.parse({ ...range, toSec: 2 });
     const grouped = read([answered, { ...target, target: several }]);
     expect(grouped.listen).toEqual([]);

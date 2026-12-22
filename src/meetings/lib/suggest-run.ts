@@ -417,6 +417,7 @@ async function readSuggestInputs(
                       if (error instanceof StaleSuggestionError) {
                           throw error;
                       }
+                      logger.warn({ error, meeting: record.id }, "playback estimation failed");
                       warnings.push("Playback estimation failed. Raw levels cannot establish the speaker.");
                       return undefined;
                   }
@@ -814,26 +815,32 @@ export async function previewComparison({
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory && !resources.learning,
     });
-    const result = await previewWithInputs(options, engine, resources, true);
+    const result = await previewWithInputs({ options, engine, resources, trial: true });
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.
     return { ...result, recipe: engine.mode, revision: revision.digest };
 }
 
 export function previewSuggestions(options: PreviewOptions) {
-    return previewWithInputs(options, MeetingEngine.named(options.mode ?? "legacy"), {});
+    return previewWithInputs({ options, engine: MeetingEngine.named(options.mode ?? "legacy"), resources: {} });
 }
 
 export function previewForFinish(options: Omit<PreviewOptions, "mode"> & { engine: MeetingEngine }) {
-    return previewWithInputs(options, options.engine, {});
+    return previewWithInputs({ options, engine: options.engine, resources: {} });
 }
 
-async function previewWithInputs(
-    options: PreviewOptions,
-    engine: MeetingEngine,
-    resources: ComparisonInputs,
-    trial = false
-) {
+async function previewWithInputs({
+    options,
+    engine,
+    resources,
+    trial = false,
+}: {
+    options: PreviewOptions;
+    engine: MeetingEngine;
+    resources: ComparisonInputs;
+    /** A recording trial fails when a selected input is unavailable, instead of only warning. */
+    trial?: boolean;
+}) {
     const localRecording = engine.needsRecording && !resources.sampling && !resources.turns;
     if (resources.measurements && !localRecording) {
         throw new Error("Independent clock marks must be supplied with the original recording");

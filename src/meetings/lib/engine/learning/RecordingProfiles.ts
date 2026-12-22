@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import { type MeetingRecord, type MeetingStore, voiceRootMeeting } from "@genesiscz/utils/meetings/record";
 import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
 import { meetingVoiceOwner, readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -74,13 +75,17 @@ export class RecordingProfiles {
                 continue;
             }
             const prior = store.read(id);
-            if (
-                !prior ||
-                prior.id !== id ||
-                prior.project !== project ||
-                !(Date.parse(prior.start) < start) ||
-                voiceRootMeeting(store, prior) === root
-            ) {
+            if (!prior || prior.id !== id || prior.project !== project || !(Date.parse(prior.start) < start)) {
+                continue;
+            }
+
+            try {
+                if (voiceRootMeeting(store, prior) === root) {
+                    continue;
+                }
+            } catch (error) {
+                // An old record with a broken copy history cannot prove it is another recording.
+                logger.warn({ error, meeting: prior.id }, "prior voice profile excluded: lineage cannot be resolved");
                 continue;
             }
             const items = new Map(prior.items.map((item) => [item.id, item]));

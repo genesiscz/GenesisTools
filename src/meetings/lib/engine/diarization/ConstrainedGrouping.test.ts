@@ -572,3 +572,16 @@ test("a recording capture cannot follow a changed model, clock, signal or channe
     changed[0]!.digest = "a".repeat(64);
     expect(() => RecordingCapture.read(changed)).toThrow("capture");
 });
+
+test("a voice joins only near the first sample of a recurring one, never through a chain of near matches", async () => {
+    const { RecurringVoices } = await import("./RecurringVoices");
+    const voices = new RecurringVoices();
+    const at = (degrees: number) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+    voices.add("first", at(0), 48000);
+    voices.add("near", at(50), 47000);
+    voices.add("bridge", at(75), 46000);
+    const groups = voices.assign();
+
+    expect(groups.get("near")).toBe("first");
+    expect(groups.get("bridge")).toBeUndefined();
+});

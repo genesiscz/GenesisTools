@@ -9,7 +9,7 @@ import {
     statSync,
     writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -112,7 +112,7 @@ export function stageCase(folder: string, scratch: string, history?: string) {
             const file = realpathSync(history);
             const stat = lstatSync(history);
             assert.ok(
-                file === history && stat.isFile() && stat.nlink === 1,
+                file === resolve(history) && stat.isFile() && stat.nlink === 1,
                 "Historical library needs an isolated copy"
             );
             const digest = sha256File(file);

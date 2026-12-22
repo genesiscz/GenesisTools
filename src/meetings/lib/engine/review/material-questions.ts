@@ -22,6 +22,24 @@ export interface ReviewDeferral {
     targetIds: string[];
 }
 
+/** The engine's question sentences hold their time, so a moved question is written again. Other text stays. */
+function retimed({ question, fromSec, toSec, decides }: NewQuestion & { decides: string[] }): string {
+    const speaker = /^(Who speaks under .+) from \S+ to \S+?(?: \(\d+ ranges\))?\?$/u.exec(question);
+    if (speaker) {
+        const ranges = decides.length > 1 ? ` (${decides.length} ranges)` : "";
+        return `${speaker[1]} from ${formatClock(fromSec)} to ${formatClock(toSec)}${ranges}?`;
+    }
+
+    const said = /^(Who says ".+") \(\S+ to \S+?(, [^)]*)?\)\?$/su.exec(question);
+    if (said) {
+        return `${said[1]} (${formatClock(fromSec)} to ${formatClock(toSec)}${said[2] ?? ""})?`;
+    }
+
+    return question.replace(/^((?:Is|What is) ".+") at \S+?( really ".+")?\?$/u, (_, start, really = "") => {
+        return `${start} at ${formatClock(fromSec)}${really}?`;
+    });
+}
+
 export interface ReviewQueueEntry {
     targets: Set<string>;
     question: NewQuestion;
@@ -163,21 +181,17 @@ export function selectReviewQuestions(
 
         const { signature: _signature, ...question } = candidate;
         question.decides = targets.map((item) => item.id);
-        const consequential = consequentialQuestion(question, options.context, targets);
-        if (question.about === "speaker" && !consequential && lines) {
-            const spoken = lines.startingBetween(question.fromSec, question.toSec).filter(({ entry }) => {
-                const start = entry.startSec!;
-                return (
-                    (start < question.toSec || start === question.fromSec) &&
-                    targets.some((target) => target.kind === "speaker-range" && entry.speaker === target.label)
-                );
-            });
-            if (spoken.length > 0 && spoken.every(({ entry }) => importanceOf(entry.text).fillersOnly)) {
-                deferred.push({ reason: "low-consequence", targetIds: question.decides });
-                continue;
+        // A word question whose first term is already answered must not play or address that occurrence.
+        if (question.about === "term" && candidate.decides[0] !== question.decides[0]) {
+            const ranges = targets.flatMap((item) => reviewTargetBounds(item, question) ?? []);
+            if (ranges.length) {
+                delete question.clip;
+                question.fromSec = Math.min(...ranges.map((range) => range.fromSec));
+                question.toSec = Math.max(...ranges.map((range) => range.toSec));
+                question.question = retimed({ ...question, decides: question.decides });
             }
         }
-        const consequential = consequentialQuestion(question, options.context);
+        const consequential = consequentialQuestion(question, options.context, targets);
         if (question.about === "speaker" && !consequential && fillerOnly([question], targets)) {
             deferred.push({ reason: "low-consequence", targetIds: question.decides });
             continue;
@@ -235,12 +249,9 @@ export function selectReviewQuestions(
     const covered = new Set<string>();
     let remaining = Math.max(0, options.budget ?? Infinity);
     const selected = new Map<ReviewQueueEntry, number>();
-    for (const row of queue) {
-        const { question, evidence } = row;
-        if (represented?.has(row)) {
-            deferred.push({ reason: "priority", targetIds: question.decides });
-            continue;
-        }
+    const pendingRows = [...queue].sort(byRank);
+    /** Drops covered targets, moves the address to the remaining ones and judges and ranks on what is left. */
+    function narrow({ question, evidence }: ReviewQueueEntry) {
         const targetIds = question.decides.filter((id) => !covered.has(id));
         if (targetIds.length === question.decides.length) {
             return false;
@@ -271,7 +282,8 @@ export function selectReviewQuestions(
                         ...(target.kind === "speaker-range" ? { labels: [target.label] } : {}),
                     },
                 },
-                options.context
+                options.context,
+                [target]
             )
         );
         if (spans.length) {
@@ -312,6 +324,20 @@ export function selectReviewQuestions(
 
         question.decides = targetIds;
         evidence.rank = rankReview(question, evidence);
+        return true;
+    }
+
+    for (let row = pendingRows.shift(); row; row = pendingRows.shift()) {
+        const { question, evidence } = row;
+        const targetIds = question.decides;
+        if (represented?.has(row)) {
+            deferred.push({ reason: "priority", targetIds });
+            continue;
+        }
+        if (targetIds.length === 0) {
+            continue;
+        }
+
         const priority = Math.min(3, Math.max(1, Math.ceil(evidence.rank * 3)));
         // Word questions stand outside the question budget (`wordQuestions`).
         const outsideBudget = question.group === "words";

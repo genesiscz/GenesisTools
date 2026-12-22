@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { MutedCallLines } from "./call-mutes";
 import { selectReviewQuestions } from "./engine/review/material-questions";
 import { addQualityQuestions } from "./listen-quality";
+import type { NewItem } from "./new-item";
 import { groupSpeakerQuestions, type QuestionItem, questionFor, refreshSpeakerQuestions } from "./questions";
 import { LineSpeakers } from "./speaker-evidence";
 import { applySuggestionChanges, planSuggestions, type SuggestInputs } from "./suggest";
@@ -609,7 +611,13 @@ test("automatic judges the whole saved range and rechecks independent support on
     };
     expect(bands(run("automatic", tied))).toEqual(bands(proposed));
     const failed = measuredLines.map((row) => ({ ...row, energyMic: undefined }));
-    expect(bands(run("automatic", { ...inputs, measuredLines: failed })).every(([, held]) => held)).toBe(true);
+    // Without energy the earlier range over all three lines stays held, beside the held point range of line 0.
+    const held = run("automatic", { ...inputs, measuredLines: failed });
+    expect(bands(held)).toEqual([
+        [0, true],
+        [0, true],
+    ]);
+    expect(held.items.find((row) => row.status === "suggested")).toMatchObject({ fromSec: 0, toSec: 8 });
     const stale = run("automatic", { ...inputs, record: proposed, measuredLines: failed });
     expect(bands(stale)).toEqual([
         [0, true],
@@ -926,6 +934,86 @@ test("a missing recorder account requires opposing observed voices and current a
         plan({ record: first.after, measuredLines: measuredLines.map((line) => ({ ...line, speakingUnknown: true })) })
             .local
     ).toBe(0);
+
+    // Two consecutive lines of one finding make one range. A line address would hide the second from the guard.
+    const doubled = measuredLines.map((line) => {
+        const mic = Math.floor(line.index / 2) % 2 === 0;
+        const level = mic ? 0.99 : 0.01;
+        return {
+            ...line,
+            micShare: level,
+            energyMic: level,
+            energyMicRaw: level,
+            speaking: { [mic ? local : other]: 3 },
+        };
+    });
+    const paired = plan({
+        measuredLines: doubled,
+        hearings: data.hearings!.map((h) => {
+            const mic = Math.floor(h.index / 2) % 2 === 0;
+            return { ...h, group: mic ? "local" : "remote", side: mic ? "mic" : "call" };
+        }),
+    });
+    const merged = paired.after.items.filter(
+        (item) => item.kind === "speaker-range" && !!item.evidence?.callActivity && Number(item.evidence.lines) > 1
+    );
+    expect(merged.length).toBeGreaterThan(0);
+    expect(merged.map((item) => item.evidence?.transcriptLine)).toEqual(merged.map(() => undefined));
+});
+
+test("a passage with speech on the other channel is not a current call attribution", async () => {
+    const { CallActivity } = await import("./engine/evidence/CallActivity");
+    const line = { index: 0, startSec: 0, endSec: 2, label: "Sam Example", speaking: { "Sam Example": 2 } };
+    const speakers = {
+        assessment: { ignored: new Set<number>() },
+        eligibility: new Map([
+            [0, { choices: ["Sam Example"], channel: { side: "call", source: "both", strong: true } }],
+        ]),
+        isRoomDevice: () => false,
+    };
+    const record = { participants: [{ name: "Sam Example" }] };
+    const hearing = {
+        index: 0,
+        verified: true,
+        fromSec: 0,
+        toSec: 2,
+        side: "call",
+        kind: "single",
+        samples: 32000,
+        group: "remote",
+    };
+    const activity = (opposite: "clear" | "speech") =>
+        new CallActivity({
+            record: record as unknown as MeetingRecord,
+            speakers: speakers as unknown as LineSpeakers,
+            hearings: [{ ...hearing, opposite }] as unknown as NonNullable<SuggestInputs["hearings"]>,
+        }).evaluate(line as unknown as LineEvidence)?.activity;
+
+    expect(activity("clear")).toBe("current");
+    expect(activity("speech")).not.toBe("current");
+});
+
+test("a retained automatic range keeps its seat stamp after it is reactivated", async () => {
+    const { OccupancyDraft } = await import("./engine/evidence/OccupancyDraft");
+    const item = meetingItemSchema.parse({
+        id: "i1",
+        kind: "speaker-range",
+        status: "rejected",
+        suggestedAt: "2026-03-01T10:00:00Z",
+        rules: [],
+        fromSec: 0,
+        toSec: 2,
+        label: "Voice",
+        evidence: { automaticSeats: "earlier", retired: "speaker-eligibility" },
+    });
+    const record = { items: [item], seats: { room: [], remote: [] } } as unknown as MeetingRecord;
+    const draft = new OccupancyDraft(record);
+    item.status = "suggested";
+    item.evidence = {};
+    draft.finish();
+
+    expect(typeof item.evidence.automaticSeats).toBe("string");
+    expect(item.evidence.automaticSeats).not.toBe("earlier");
 });
 
 test("automatic counts a physical reading once and requires a measured voice rival", async () => {
@@ -948,6 +1036,10 @@ test("automatic counts a physical reading once and requires a measured voice riv
     const legacy = assignments.create("legacy").agreement;
     const automatic = assignments.create("corroborated").agreement;
     expect(legacy.combine(one, energy).confidence).toBe(0.82);
+    const scoredSeat = { ...one, evidence: { score: 0.55 } };
+    expect(automatic.combine(scoredSeat, voice).evidence).toMatchObject({ score: 0.55 });
+    expect(automatic.combine(scoredSeat, voice).evidence?.next).toBeUndefined();
+    expect(automatic.combine(one, voice).evidence).toMatchObject({ score: 0.55, next: { score: 0.49 } });
     expect(automatic.combine(one, energy).confidence).toBe(0.6);
     expect(automatic.combine({ ...one, confidence: 0.98 }, energy).confidence).toBe(0.95);
     expect(
@@ -975,4 +1067,211 @@ test("automatic counts a physical reading once and requires a measured voice riv
     const seat = { ...energy, evidence: { labeler: "seat", reason: "seat-of-one", score: 0.55 } };
     expect(automatic.combine(seat, one).confidence).toBe(0.55);
     expect(automatic.combine(one, seat).confidence).toBe(0.55);
+});
+
+describe("material question selection", () => {
+    const at = "2026-01-01T10:00:00.000Z";
+    const range = (id: string, fromSec: number): MeetingItem =>
+        meetingItemSchema.parse({
+            id,
+            kind: "speaker-range",
+            status: "suggested",
+            suggestedAt: at,
+            rules: [],
+            fromSec,
+            toSec: fromSec + 8,
+            label: "Speaker",
+        });
+    const ask = (decides: string[], fromSec: number, impact: number, confidence: number, group?: string) => {
+        const {
+            id: _id,
+            suggestedAt: _at,
+            ...question
+        } = meetingItemSchema.parse({
+            id: "i99",
+            question: "Who spoke?",
+            kind: "question",
+            status: "suggested",
+            suggestedAt: at,
+            rules: [],
+            about: "speaker",
+            fromSec,
+            toSec: fromSec + 8,
+            choices: ["Ash Example", "Sky Example"],
+            decides,
+            confidence,
+            evidence: { impact },
+            ...(group ? { group } : {}),
+        }) as QuestionItem;
+        return question;
+    };
+    const items = [range("i1", 10), range("i2", 30), range("i3", 50)];
+
+    test("a question that lost a target is ranked again before it can take the next slot", () => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), ask(["i1", "i2"], 10, 4, 0.5), ask(["i3"], 50, 5, 0.5)],
+            items,
+            { budget: 2 }
+        );
+
+        expect(questions.map((question) => question.decides)).toEqual([["i1"], ["i3"]]);
+    });
+
+    test("a shared question plays a clip of a target that is still open", () => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), clip: { fromSec: 10, toSec: 18 } }],
+            items
+        );
+
+        expect(questions[1]).toMatchObject({ decides: ["i2"], clip: { fromSec: 30, toSec: 38 } });
+    });
+
+    test.each([
+        ['Who speaks under "Speaker" from 00:10 to 00:38?', 'Who speaks under "Speaker" from 00:30 to 00:38?'],
+        ['Who speaks under "A", "B" from 00:10 to 00:38 (2 ranges)?', 'Who speaks under "A", "B" from 00:30 to 00:38?'],
+        ['Is "kju" at 00:10 really "queue"?', 'Is "kju" at 00:30 really "queue"?'],
+        ['What is "kju" at 00:10?', 'What is "kju" at 00:30?'],
+    ])("a narrowed question names the time of the target that is still open: %s", (question, expected) => {
+        const { questions } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), question }],
+            items
+        );
+
+        expect(questions[1]?.question).toBe(expected);
+    });
+
+    test("a shared question that lost its last target ends its range at the targets still open", () => {
+        const { questions } = selectReviewQuestions(
+            [
+                ask(["i3"], 50, 10, 0),
+                {
+                    ...ask(["i1", "i3"], 10, 4, 0.5),
+                    toSec: 58,
+                    question: 'Who speaks under "Speaker" from 00:10 to 00:58 (2 ranges)?',
+                    clip: { fromSec: 10, toSec: 18 },
+                },
+            ],
+            items
+        );
+
+        expect(questions[1]).toMatchObject({
+            decides: ["i1"],
+            toSec: 18,
+            question: 'Who speaks under "Speaker" from 00:10 to 00:18?',
+            clip: { fromSec: 10, toSec: 18 },
+        });
+    });
+
+    test("a narrowed question left with only filler speech is deferred, not asked as consequential", () => {
+        const transcript = [
+            { speaker: "Speaker", startSec: 10, endSec: 18, text: "We agreed to ship the release on Friday." },
+            { speaker: "Speaker", startSec: 30, endSec: 38, text: "Yeah, okay." },
+        ];
+        const { questions, deferred } = selectReviewQuestions(
+            [ask(["i1"], 10, 10, 0), { ...ask(["i1", "i2"], 10, 4, 0.5), toSec: 38 }],
+            items,
+            { context: { transcript, points: [], listenBelow: 0.5 } }
+        );
+
+        expect(questions.map((question) => question.decides)).toEqual([["i1"]]);
+        expect(deferred).toEqual([{ reason: "low-consequence", targetIds: ["i2"] }]);
+    });
+
+    test("a word question is asked when the voice budget is spent", () => {
+        const { questions } = selectReviewQuestions([ask(["i1"], 10, 1, 0.5, "words")], items, { budget: 0 });
+
+        expect(questions).toHaveLength(1);
+    });
+});
+
+test("separate short passages make a persistent voice even beside one long passage", async () => {
+    const { persistent } = await import("./engine/evidence/RecordingSupport");
+    const spans = [[0, 60], ...Array.from({ length: 7 }, (_, i) => [i + 1, i + 2]), [61, 62]];
+    const rows = spans.map(([fromSec, toSec]) => ({ fromSec, toSec })) as unknown as Parameters<typeof persistent>[0];
+
+    expect(persistent(rows)).toBe(true);
+    expect(persistent(rows.slice(0, -1))).toBe(false);
+});
+
+test("two lines that start in one second keep separate review keys", async () => {
+    const { questionKey } = await import("./questions");
+    const key = (transcriptLine: number) =>
+        questionKey({
+            about: "speaker",
+            fromSec: 10,
+            toSec: 11,
+            decides: ["i1"],
+            evidence: { transcriptLine, review: { consequential: true, rank: 1, versions: { i1: "v" } } },
+        });
+
+    expect(key(0)).not.toBe(key(1));
+});
+
+test("a room-only selection refuses every other seat option", async () => {
+    const { refuseMixedRoomOnly } = await import("./seat-suggest");
+
+    expect(() => refuseMixedRoomOnly({ replace: true })).toThrow("by itself");
+    expect(() => refuseMixedRoomOnly({ remote: ["Ann Example"] })).toThrow("by itself");
+    expect(() => refuseMixedRoomOnly({})).not.toThrow();
+});
+
+test("a pending voice renamed in place is indexed under its new name", async () => {
+    const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
+    const { GuardedAttribution } = await import("./engine/evidence/AttributionPolicy");
+    const stored = meetingItemSchema.parse({
+        id: "i1",
+        kind: "speaker-range",
+        status: "suggested",
+        suggestedAt: "2026-03-01T10:00:00Z",
+        rules: [MeetingRule.VoiceEmbedding],
+        fromSec: 0,
+        toSec: 0,
+        label: "Voice",
+        speaker: "Ann Example",
+        confidence: 0.95,
+        evidence: { labeler: "voice", reason: "named" },
+    });
+    const { id: _id, suggestedAt: _at, ...finding } = structuredClone(stored);
+    const ann = finding as Extract<NewItem, { kind: "speaker-range" }>;
+    const bea = { ...structuredClone(ann), speaker: "Bea Example" };
+    const reconciler = new ProposalReconciler({ existing: [stored], now: "2026-03-02T10:00:00Z" });
+    const policy = new GuardedAttribution();
+    policy.judge = (item) => item;
+    const context = {
+        speakers: { linesFor: () => [], isRoomDevice: () => false },
+    } as unknown as Parameters<typeof reconciler.reconcile>[2];
+    reconciler.reconcile([structuredClone(bea)], policy, context, { recheck: false, applyAbove: 0.9 });
+
+    expect(reconciler.taken).toHaveLength(1);
+    expect(reconciler.has(bea)).toBe(true);
+    expect(reconciler.has(ann)).toBe(false);
+});
+
+test("a confirmed point range covers only its own line of two that start together", async () => {
+    const { labeledItems } = await import("./engine/evidence/label-proposals");
+    const { LegacyAgreement } = await import("./engine/evidence/SpeakerAgreement");
+    const confirmed = meetingItemSchema.parse({
+        id: "i1",
+        kind: "speaker-range",
+        status: "confirmed",
+        suggestedAt: "2026-03-01T10:00:00Z",
+        rules: [MeetingRule.User],
+        fromSec: 10,
+        toSec: 10,
+        label: "Voice",
+        speaker: "Ann Example",
+        evidence: { transcriptLine: 0 },
+    });
+    const transcript = [10, 10].map((startSec) => ({ speaker: "Voice", startSec, endSec: 12, text: "Yes." }));
+    const items = labeledItems({
+        agreement: new LegacyAgreement(),
+        labels: [
+            { labeler: "voice", index: 1, person: "Bea Example", seat: "mic", reason: "named", score: 0.9 },
+        ] as Parameters<typeof labeledItems>[0]["labels"],
+        found: [],
+        record: { items: [confirmed], speakers: {}, participants: [] } as unknown as MeetingRecord,
+        meeting: { transcript } as unknown as SourceMeeting,
+    });
+
+    expect(items).toContainEqual(expect.objectContaining({ speaker: "Bea Example", fromSec: 10 }));
 });

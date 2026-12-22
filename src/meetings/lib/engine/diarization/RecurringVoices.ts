@@ -12,8 +12,8 @@ interface Observed {
 interface Center {
     readonly id: string;
     readonly members: Set<string>;
-    readonly sum: number[];
-    vector: number[];
+    /** The seed's vector. It never moves, so a chain of near matches cannot drag a voice into another one. */
+    readonly vector: number[];
 }
 
 /** One physical channel in one recording. Each owned core supplies at most one observation
@@ -88,7 +88,7 @@ export class RecurringVoices {
             const first = ranked[0];
             if (!first || first.score < recurrence.similarity) {
                 if (centers.length < recurrence.maxCenters) {
-                    centers.push({ id: row.group, members: new Set([row.group]), sum: [...row.sum], vector });
+                    centers.push({ id: row.group, members: new Set([row.group]), vector });
                 }
                 continue;
             }
@@ -99,8 +99,6 @@ export class RecurringVoices {
             }
             center.members.add(row.group);
             aliases.set(row.group, center.id);
-            addVector(center.sum, row.sum, 1);
-            center.vector = unit(center.sum)!;
         }
         this.observed.clear();
         this.conflicts.clear();

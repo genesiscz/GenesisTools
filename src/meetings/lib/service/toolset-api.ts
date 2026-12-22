@@ -876,10 +876,13 @@ export const decideRoomDevice = defineMethod({
 const thresholdsRpc = meetingsMethod("meeting.thresholds.preview");
 export const applySeats = defineMethod({
     name: "applySeats",
-    params: seatsRpc.params.extend({ replace: z.boolean().optional() }),
+    params: seatsRpc.params.extend({
+        replace: z.boolean().optional(),
+        roomOnly: z.array(z.string().min(1)).min(1).optional(),
+    }),
     result: seatsRpc.result.extend({ saved: z.boolean() }),
     effect: "reversible",
-    doc: `Return the seat preview and saved flag. Accept names or timed room and remote entries. Save when seats are absent, or replace them with replace: true. CLI: ${toolCommand("meetings", "seats")} <meeting> --apply --json.`,
+    doc: `Return the seat preview and saved flag. Accept names or timed room and remote entries. Save when seats are absent, or replace them with replace: true. roomOnly records just those microphone users from the preview, only when no seats exist. CLI: ${toolCommand("meetings", "seats")} <meeting> --apply --json, or --room-only <names...>.`,
 });
 export const voiceJobs = defineMethod({
     ...voicesJobs,

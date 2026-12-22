@@ -13,12 +13,21 @@ export class CallActivity {
     private readonly heard;
     private readonly people;
     private readonly cues;
-    constructor(
-        private readonly record: MeetingRecord,
-        private readonly speakers: LineSpeakers,
-        hearings: readonly Hearing[],
-        captions: readonly import("../context/ScreenActivity").ScreenSpeakerCue[] = []
-    ) {
+    private readonly record: MeetingRecord;
+    private readonly speakers: LineSpeakers;
+    constructor({
+        record,
+        speakers,
+        hearings,
+        captions = [],
+    }: {
+        record: MeetingRecord;
+        speakers: LineSpeakers;
+        hearings: readonly Hearing[];
+        captions?: readonly import("../context/ScreenActivity").ScreenSpeakerCue[];
+    }) {
+        this.record = record;
+        this.speakers = speakers;
         this.cues = new Map(captions.map((cue) => [cue.index, cue]));
         this.heard = new Map(hearings.map((row) => [row.index, row]));
         this.people = record.participants.filter((p) => !p.self).map((p) => p.name);
@@ -91,6 +100,7 @@ export class CallActivity {
             heard.kind === "single" &&
             heard.samples >= 16000 &&
             heard.group &&
+            heard.opposite !== "speech" &&
             (!line.voice?.person || sameName(line.voice.person, person)) &&
             (!earlier?.speaker || sameName(earlier.speaker, person))
         ) {

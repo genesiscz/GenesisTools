@@ -19,6 +19,11 @@ const RETRACTED = /[.!?]\s+(?:no[, .!]|actually[, ]|wait[, ]|ne[, .!]|vlastně[,
 const NEGATIVE_ACTION = /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:not|never)\b/iu;
 const FUTURE_STATE =
     /^(?:I (?:will|am going to)|I['’]ll|we will|we['’]ll)\s+(?:(?:not|never) )?(?:be|have|need|know)\b/iu;
+/** Words that start a new sentence, so a single capital before one is a label and not a name's initial. */
+const SENTENCE_OPENER =
+    /^(?:I|We|You|He|She|They|It|The|This|That|Then|Thanks|And|But|So|Já|Ja|My|Vy|To|Ten|Ta|Tak|Potom|Pak|Díky|Ďakujem|Ale|A)(?!\p{L})/u;
+/** An abbreviation at the end of a part that is not always the end of its sentence. */
+const ABBREVIATION_END = /(?:\b(?:Inc|Ltd|Corp|Co|LLC|GmbH|s\.r\.o|a\.s|etc|no)|(?<!\p{L})č)\.$/u;
 const ALTERNATIVE_DATE = /(?<!\p{L})(?:or|nebo|alebo)(?!\p{L})/iu;
 const ISO_DEADLINE = /(?<!\p{L})(?:by|do) (\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}-])/giu;
 
@@ -35,8 +40,26 @@ function explicitDeadline(quote: string): string | null {
 // A provider turn can contain a question, a reply and a sign-off. Extract
 // only one complete first-person promise. Keep the original line citation.
 function statements(text: string) {
-    // A title or an initial inside a commitment is not a sentence boundary.
-    return text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)(?<!\s\p{Lu}\.)\s+/u);
+    // A title is never a boundary. A full stop followed by a lowercase word or a number is an abbreviation
+    // ("Acme Inc. by", "č. 5"). A single capital is an initial ("J. Smith") unless the next word opens a
+    // sentence ("plan B. The review"). Another abbreviation can end a sentence, so before a capital it continues
+    // only into a parenthesis or a code with a digit ("Inc. (London)", "no. B12").
+    const parts = text.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|Prof|Ing|Mgr|PhDr|MUDr|Bc|Jr|Sr)\.)\s+/u);
+    const sentences: string[] = [];
+    for (const part of parts) {
+        const previous = sentences.at(-1);
+        const continues =
+            previous?.endsWith(".") &&
+            (!/^["„“(]?\p{Lu}/u.test(part) ||
+                (/\s\p{Lu}\.$/u.test(previous) && !SENTENCE_OPENER.test(part)) ||
+                (ABBREVIATION_END.test(previous) && /^(?:\(|\p{Lu}+\d)/u.test(part)));
+        if (continues) {
+            sentences[sentences.length - 1] = `${previous} ${part}`;
+        } else {
+            sentences.push(part);
+        }
+    }
+    return sentences;
 }
 
 function firstPersonPromise(text: string): string | undefined {
@@ -63,6 +86,7 @@ export function speechClaims(passage: AutomaticPassage): AutomaticClaim[] {
     const action = ((individual || WE_WILL.test(text)) && !FUTURE_STATE.test(text)) || ACTION_AGREEMENT.test(text);
     const suggestion = SUGGESTION.test(text);
     const nearCommitment = decision || action || importanceOf(text).decision;
+    // The first sentence is the one the anchored patterns matched. Its end and its date are the commitment's.
     const statement = statements(text)[0]!;
     const evidence = { quote, citation };
     if (

@@ -1,12 +1,11 @@
-import type { MeetingItem } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { selectQuestions } from "../../question-select";
 import { questionRank } from "../../questions";
-import type { ReviewPolicy, ReviewRequest } from "./ReviewPolicy";
+import type { AskedRequest, ReviewPolicy, ReviewRequest } from "./ReviewPolicy";
 
 export class OrdinaryReview implements ReviewPolicy {
     readonly material = false;
-    asked(previous: MeetingItem[]) {
+    asked({ previous }: AskedRequest) {
         return new Set(
             previous.flatMap((item) =>
                 item.kind === "question" && item.evidence?.retired !== "speaker-eligibility" ? item.decides : []

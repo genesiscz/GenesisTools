@@ -760,7 +760,10 @@ export function wordQuestions(items: MeetingItem[], context: QuestionContext, mi
 export function questionKey(item: Pick<QuestionItem, "about" | "fromSec" | "toSec" | "decides" | "evidence">): string {
     const versions = reviewEvidenceOf(item)?.versions;
     if (versions) {
-        return `review|${sha256Json([item.about, item.fromSec, item.toSec, Object.entries(versions).sort()])}`;
+        // Two lines can start in the same second and play the same clip. Each is still its own question.
+        const line = item.evidence?.transcriptLine;
+        const address = [item.about, item.fromSec, item.toSec, Object.entries(versions).sort()];
+        return `review|${sha256Json(typeof line === "number" ? [...address, line] : address)}`;
     }
 
     return `question|${item.about}|${Math.round(item.fromSec)}|${Math.round(item.toSec)}|${item.decides.join(",")}`;

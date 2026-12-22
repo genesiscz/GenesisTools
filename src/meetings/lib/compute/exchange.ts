@@ -168,7 +168,8 @@ export class ComputeExchange {
                 if (!authorized(job.spec.kind)) {
                     return error("missing");
                 }
-                if (signal.aborted) {
+                // The request can abort after the body resolved and before this line.
+                if (receiving.aborted) {
                     return error("cancelled");
                 }
                 const prior = host.read(owner, id);

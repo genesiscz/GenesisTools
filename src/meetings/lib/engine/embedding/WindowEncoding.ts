@@ -7,6 +7,7 @@ import {
     type SpeakerEmbedder,
 } from "@genesiscz/utils/ai/local/runtimes/sherpa/speaker-embedding";
 import { sha256File } from "@genesiscz/utils/fs/hash";
+import { logger } from "@genesiscz/utils/logger";
 import { defineMeetingPart } from "../modes/defineMeetingPart";
 import { embedVoiceWindows, installedVoiceWindowEncoder, type VoiceWindowEncoder } from "./encode";
 
@@ -44,7 +45,7 @@ class WeSpeakerEncoder implements VoiceWindowEncoder {
     readonly id = "sherpa-wespeaker-f32le/1";
     readonly sampleRate = SPEAKER_EMBEDDING_RATE;
     constructor(private readonly backend: SpeakerEmbedder) {}
-    embed(samples: Float32Array) {
+    embed({ samples }: { samples: Float32Array }) {
         const result = this.backend.embed(samples);
         return "embedding" in result
             ? { kind: "ok" as const, embedding: result.embedding }
@@ -68,7 +69,8 @@ class WeSpeakerEncoding extends WindowEncoding {
                 return { kind: "unavailable", reason: "Speaker model changed while opening" };
             }
             return { kind: "ok", value: new WeSpeakerEncoder(backend) };
-        } catch {
+        } catch (error) {
+            logger.warn({ error, asset }, "cannot open the local speaker encoder");
             return { kind: "failed", reason: "Cannot open the local speaker encoder" };
         }
     }

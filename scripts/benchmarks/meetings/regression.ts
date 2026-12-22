@@ -410,6 +410,9 @@ async function main() {
             if (new Set(modes).size !== modes.length || (values.answers && modes.length !== 4)) {
                 throw new Error("Use unique arms and all four controls for adjudication");
             }
+            if ((values.acoustics || values.capture) && !modes.some((m) => m === "automatic" || m === "three-pass")) {
+                throw new Error("Acoustics and a capture need the automatic or three-pass arm");
+            }
             if (
                 values["seat-drill"] &&
                 (modes.length !== 1 || modes[0] !== "automatic" || !values.capture || values.answers || values.history)
@@ -481,7 +484,7 @@ async function main() {
         }
         case "references": {
             const { historicalReferences } = await import("./whole-references");
-            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")));
+            const grades = historicalReferences(realpathSync(need("case")), resolve(need("journal")), values.history);
             writeReceipt(need("out"), grades);
             return {
                 input: grades.input,

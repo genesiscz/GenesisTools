@@ -81,7 +81,7 @@ function previewParticipants(record: MeetingRecord, store: MeetingStore) {
     if (
         typeof recorder !== "string" ||
         recorder.trim().normalize("NFC") !== owner.name.trim().normalize("NFC") ||
-        record.participants.some((person) => person.self === false && nameKey(person.name) === nameKey(owner.name))
+        record.participants.some((person) => nameKey(person.name) === nameKey(owner.name))
     ) {
         return record;
     }

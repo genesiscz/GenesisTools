@@ -1250,6 +1250,21 @@ test("a running call repeats its newest step every beat, so a client's deadline 
     expect(sent.length).toBe(stopped);
     expect(MEETINGS_CALL_BEAT_MS).toBeLessThan(60_000 / 2);
 
+    // A handler that sends no step for too long loses the beat, so the client's deadline can end the call.
+    let quiet = 0;
+    const bounded = progressBeat(
+        () => {
+            quiet++;
+        },
+        10,
+        40
+    );
+    await Bun.sleep(150);
+    const atBound = quiet;
+    await Bun.sleep(100);
+    bounded.stop();
+    expect(quiet).toBe(atBound);
+
     // Over a socket: a call that works longer than the client's deadline still answers while the beat runs.
     const { service } = await startService({
         beatMs: 30,
@@ -5070,7 +5085,7 @@ describe("recoverable meeting finish", () => {
         const { localCompute } = await import("../compute/local");
         const { record, meeting, store } = await makeCall({ scenario: ordinary });
         const params = { ref: record.id, intent: crypto.randomUUID() };
-        const local = localCompute(fixtureWorker);
+        const local = localCompute({ worker: fixtureWorker });
         const run = spyOn(local, "run");
         const options = {
             ...fixtureWindow(),
@@ -5106,7 +5121,12 @@ describe("recoverable meeting finish", () => {
         const params = { ref: record.id, intent: crypto.randomUUID() };
         const reopen = () => new MeetingStore(store.storage);
         const saved = () => readFileSync(store.path(record.id));
-        return { store, params, reopen, saved, record, meeting };
+        const editTranscript = (transcript: typeof meeting.transcript) =>
+            saveSourceCopy(store.folder(record.id), "meeting", joinedCopyRef(record.join!.parts), {
+                ...meeting,
+                transcript,
+            });
+        return { store, params, reopen, saved, record, meeting, transcript: meeting.transcript, editTranscript };
     }
 
     test.skipIf(process.platform !== "darwin")(

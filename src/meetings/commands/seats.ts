@@ -8,7 +8,7 @@ import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { Command } from "commander";
 import type { SeatsOutput } from "../lib/output-types";
-import { applySuggestedSeats, onlyMicrophoneUsers } from "../lib/seat-suggest";
+import { applySuggestedSeats, onlyMicrophoneUsers, refuseMixedRoomOnly } from "../lib/seat-suggest";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail, listingFormat, TOOL } from "../lib/shared";
 import { windowJson } from "../lib/window-reads";
@@ -66,8 +66,8 @@ async function seats(ref: string, opts: Options): Promise<void> {
 
     try {
         const report = await withMeetingsClient(async (client) => {
-            if (opts.roomOnly && (opts.room || opts.remote || opts.replace || opts.apply)) {
-                throw new Error("Use --room-only by itself. It never replaces existing seats.");
+            if (opts.roomOnly) {
+                refuseMixedRoomOnly(opts);
             }
             const preview = await client.call("meeting.seats.suggest", {
                 meeting: ref,

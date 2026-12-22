@@ -252,17 +252,20 @@ export async function loadMeetingContext(
             return without("unverified-clock");
         }
 
+        // Frames are placed on the transcript's clock, which can differ from the stored recording clock.
+        const zeroMs = input.transcriptZeroMs ?? (await CallTimeline.forRecord(record, store)).zeroMs;
         const screen = readScreenRecord({
             store,
             record,
-            zeroMs: input.transcriptZeroMs ?? Date.parse(clock.startedAt),
+            zeroMs,
             savedOnly: true,
         });
         if (!restrictToParts(screen, record, meeting)) {
             return without("unverified-clock");
         }
         return extractMeetingContext({ ...input, screen });
-    } catch (_error) {
+    } catch (error) {
+        logger.warn({ error, meeting: record.id }, "screen record unreadable; context comes from metadata only");
         return without("unreadable");
     }
 }

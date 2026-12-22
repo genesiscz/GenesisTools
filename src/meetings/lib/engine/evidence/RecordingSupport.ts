@@ -18,18 +18,30 @@ export interface RecordingSupport {
 
 /** Give independent, non-overlapping passages one vote each. Never infer ownership from a short visit. */
 export function persistent(rows: readonly Hearing[]) {
-    let through = -Infinity,
-        first = Infinity,
-        count = 0;
-    for (const row of rows.toSorted((a, b) => a.fromSec - b.fromSec)) {
-        if (row.fromSec < through) {
-            continue;
+    const byEnd = rows.toSorted((a, b) => a.toSec - b.toSec);
+    // A long passage can overlap the short ones that satisfy both limits, so every passage gets to be the first.
+    return byEnd.some((first) => {
+        let through = first.toSec;
+        let count = 1;
+        for (const row of byEnd) {
+            if (row.fromSec < through) {
+                continue;
+            }
+
+            // Seven taken at the earliest possible ends: any later passage can be the eighth and close the span.
+            if (count === 7) {
+                if (row.toSec - first.fromSec >= 60) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            through = row.toSec;
+            count++;
         }
-        first = Math.min(first, row.fromSec);
-        through = row.toSec;
-        count++;
-    }
-    return count >= 8 && through - first >= 60;
+        return false;
+    });
 }
 
 function cleanLocal(line: LineEvidence) {

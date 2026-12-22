@@ -396,7 +396,7 @@ function buildSuggestions(
         : [];
     // A stretch a person rejected (or any decision already made on it) is never manufactured again for this run.
     const ties = assignment.addressParts ? tiedSpeakerRows(options.meeting.transcript) : undefined;
-    const proposals = new ProposalReconciler(record.items, options.now, ties, reserved);
+    const proposals = new ProposalReconciler({ existing: record.items, now: options.now, ties, reserved });
     const prehistory = indicated.filter((item) => !proposals.has(item));
     const unlabeled = unlabeledView(
         options.meeting,
@@ -581,7 +581,7 @@ function buildSuggestions(
     });
     const activity =
         assignment.activity && options.hearings
-            ? new assignment.activity(record, speakers, options.hearings, options.speakerCues)
+            ? new assignment.activity({ record, speakers, hearings: options.hearings, captions: options.speakerCues })
             : undefined;
     if (needsSpeakers && initialStats) {
         using _speakers = prof.section("rule.speakers");
@@ -812,7 +812,7 @@ function buildSuggestions(
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
     }
-    const askedItems = policy.asked(record.items, taken, context);
+    const askedItems = policy.asked({ previous: record.items, taken, context, record });
     const voiceQuestions = groupSpeakerQuestions(taken, askedItems, context);
     const candidates = taken
         .filter(

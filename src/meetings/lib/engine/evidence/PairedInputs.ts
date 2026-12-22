@@ -27,12 +27,17 @@ function consistent(rows: Observation[]) {
  * This only permits a fresh local activity observation, never identification by elimination. */
 export class PairedInputs {
     private readonly mic = new Map<number, string>();
-    constructor(
-        record: MeetingRecord,
-        lines: readonly LineEvidence[],
-        hearings: readonly Hearing[],
-        ignored: ReadonlySet<number>
-    ) {
+    constructor({
+        record,
+        lines,
+        hearings,
+        ignored,
+    }: {
+        record: MeetingRecord;
+        lines: readonly LineEvidence[];
+        hearings: readonly Hearing[];
+        ignored: ReadonlySet<number>;
+    }) {
         const people = record.participants;
         if (
             people.length !== 2 ||

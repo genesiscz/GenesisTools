@@ -133,12 +133,24 @@ export class ProposalReconciler {
     private readonly previousVoice = new Map<string, MeetingItem>();
     private readonly stated: ReturnType<typeof statedNames>;
 
-    constructor(
-        private readonly existing: MeetingItem[],
-        private readonly now: string,
-        private readonly ties?: ReadonlySet<number>,
-        reserved: MeetingItem[] = existing
-    ) {
+    private readonly existing: MeetingItem[];
+    private readonly now: string;
+    private readonly ties?: ReadonlySet<number>;
+
+    constructor({
+        existing,
+        now,
+        ties,
+        reserved = existing,
+    }: {
+        existing: MeetingItem[];
+        now: string;
+        ties?: ReadonlySet<number>;
+        reserved?: MeetingItem[];
+    }) {
+        this.existing = existing;
+        this.now = now;
+        this.ties = ties;
         this.taken = [...existing];
         this.known = new Set(existing.map((item) => this.key(item)));
         this.next = Number(nextId("i", reserved).slice(1));
@@ -296,6 +308,7 @@ export class ProposalReconciler {
                         prior.evidence?.reviewOnly === true)))
         ) {
             prior.status = "suggested";
+            const previousKey = this.key(prior);
             if (item.speaker) {
                 prior.speaker = item.speaker;
             } else {
@@ -309,6 +322,13 @@ export class ProposalReconciler {
             prior.confidence = item.confidence;
             prior.rules = item.rules;
             prior.evidence = item.evidence;
+            const nextKey = this.key(prior);
+            if (nextKey !== previousKey) {
+                this.known.delete(previousKey);
+                this.prior.delete(previousKey);
+                this.known.add(nextKey);
+                this.prior.set(nextKey, prior);
+            }
             return;
         }
         if (

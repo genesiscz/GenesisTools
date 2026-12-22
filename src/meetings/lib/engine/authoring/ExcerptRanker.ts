@@ -32,7 +32,7 @@ export class ExcerptTrial {
                 input,
                 language,
                 signal,
-                binding: excerptBinding({ compute: localCompute(worker), profile, languages: [language] }),
+                binding: excerptBinding({ compute: localCompute({ worker }), profile, languages: [language] }),
             });
             const counts = { offered: result.offered, textBytes: result.textBytes };
             if (result.status === "fallback") {

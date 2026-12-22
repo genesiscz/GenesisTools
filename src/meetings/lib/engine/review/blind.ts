@@ -3,7 +3,7 @@ import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
-import { linesOf, type QuestionItem, reviewTargetBounds, termClip } from "../../questions";
+import { linesOf, type QuestionItem, reviewTargetBounds } from "../../questions";
 import { REVIEW_DEFERRAL_REASONS } from "./material-questions";
 
 const timeRange = z.strictObject({ fromSec: z.number().nonnegative(), toSec: z.number().nonnegative() });
@@ -222,7 +222,7 @@ export function prepareReview({
                 occurrence.fromSec >= question.fromSec &&
                 occurrence.toSec > occurrence.fromSec;
             const located = item.kind === "term" && lines ? termPassage(item, lines) : undefined;
-            const { fromSec, toSec } = located?.clip ?? (timedWord ? occurrence : scope);
+            const { fromSec, toSec } = timedWord ? occurrence : (located?.clip ?? scope);
             const context = located?.line ?? { fromSec, toSec };
             const contextTo = Math.min(playbackEnd ?? context.toSec + 2, context.toSec + 2);
             const about = item.kind === "speaker-range" ? "speaker" : item.kind === "term" ? "term" : "text";

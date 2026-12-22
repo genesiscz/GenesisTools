@@ -519,7 +519,7 @@ describe("optional review policy", () => {
             },
         });
         const context = { transcript, materialReview: true, listenBelow: 0.6, points: [], speakers, presence };
-        const proposals = new ProposalReconciler(meeting.items, now);
+        const proposals = new ProposalReconciler({ existing: meeting.items, now });
         const voiceQuestions = groupSpeakerQuestions(proposals.taken, new Set(), context);
         expect(voiceQuestions[0]?.choices).toEqual(names.slice(0, 1));
         new ConsequentialReview().schedule({

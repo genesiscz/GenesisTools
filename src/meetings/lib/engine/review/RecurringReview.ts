@@ -5,6 +5,11 @@ import { type QuestionContext, type ReviewQuestionEvidence, rangeLines, reviewEv
 import { speakerScoresOf } from "../../speaker-scores";
 import type { ReviewQueueEntry } from "./material-questions";
 
+/** A disputed or stale call activity withdraws a passage from related-voice offers. */
+export function activityHolds(evidence: MeetingItem["evidence"]): boolean {
+    return evidence?.callActivity !== "stale" && evidence?.callActivity !== "disputed";
+}
+
 /** A confidence-only refresh does not create independent evidence or justify another interruption. */
 export function reviewTargetVersion(item: MeetingItem): string {
     const address = [
@@ -228,7 +233,9 @@ export function refreshVoiceOffers(items: MeetingItem[], record?: MeetingRecord)
         if (
             scope === review.voice.scope &&
             Object.entries(review.parents ?? review.versions ?? {}).every(([id, version]) => current(id, version)) &&
-            review.voice.related.every((peer) => current(peer.targetId, peer.version))
+            review.voice.related.every(
+                (peer) => current(peer.targetId, peer.version) && activityHolds(byId.get(peer.targetId)?.evidence)
+            )
         ) {
             continue;
         }
@@ -291,6 +298,7 @@ export function relatedReadings(record: MeetingRecord) {
                 item.status !== "suggested" ||
                 item.decision ||
                 item.evidence?.recordingClip === undefined ||
+                !activityHolds(item.evidence) ||
                 item.label !== direct.label ||
                 item.fromSec > peer.fromSec ||
                 item.toSec < peer.fromSec ||

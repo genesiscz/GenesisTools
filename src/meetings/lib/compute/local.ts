@@ -81,9 +81,12 @@ class LocalCompute implements Compute {
                 }) ?? fail("failed")
             );
         } catch {
-            return fail(
-                scope.signal.aborted ? "cancelled" : signal.aborted || this.now() >= deadlineMs ? "timeout" : "failed"
-            );
+            if (scope.signal.aborted) {
+                return fail("cancelled");
+            }
+
+            // A worker that blocked past the deadline can reject before the timer gets a turn.
+            return fail(signal.aborted || this.now() >= deadlineMs ? "timeout" : "failed");
         } finally {
             body.fill(0);
         }

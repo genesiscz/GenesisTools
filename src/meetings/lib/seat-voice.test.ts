@@ -1203,7 +1203,7 @@ test("the selected window reaches the speaker labeler with its ordinary library 
     expect(readVoiceLibrary()).toEqual(libraryBefore);
 
     // A recording replaced between two lines is hashed again: the first line's hash must not vouch for it.
-    const reread = new MeetingEngine(modes.automatic).voiceReader({
+    const reread = new MeetingEngine(modes.legacy).voiceReader({
         sound: meetingSound,
         evidence: { ...evidence, onWindows: () => appendFileSync(f.audio, "replaced") },
     });
@@ -1356,4 +1356,67 @@ test("every registered part resolves to an instance and a selected encoder owns 
     expect(other.embedding.accepts({ model: "campplus:" + "0".repeat(64), id: "other" })).toBeFalse();
     expect(base.embedding.accepts({ model: "wespeaker:" + "0".repeat(64), id: "other" })).toBeFalse();
     expect(base.diarizer.id).toBe(other.diarizer.id);
+});
+
+test("a live claim the current record no longer holds cannot dispute another one", () => {
+    const actor = { kind: "person" } as unknown as Parameters<typeof authorityAt>[0]["journal"][number]["actor"];
+    const row = (item: string) =>
+        ({
+            meeting: "planning",
+            token: item,
+            at: "2026-01-01T10:00:00.000Z",
+            actor,
+            action: { kind: "confirm", items: [item] },
+            decided: [item],
+            changes: [{ id: item, after: { id: item, kind: "speaker-range", status: "applied", fromSec: 0 } }],
+        }) as unknown as Parameters<typeof authorityAt>[0]["journal"][number];
+    const journal = [row("i1"), row("i2")];
+    const asOf = "2026-01-02T00:00:00.000Z";
+    const current = new Map([["i1", journal[0]!.changes[0]!.after!]]);
+
+    expect(authorityAt({ journal, asOf }).map((claim) => claim.item)).toEqual(["i1", "i2"]);
+    expect(
+        authorityAt({ journal, asOf, liveItems: new Map([["planning", current]]) }).map((claim) => claim.item)
+    ).toEqual(["i1"]);
+
+    const refreshed = { ...journal[1]!.changes[0]!.after!, evidence: { score: 0.4 } };
+    expect(
+        authorityAt({
+            journal,
+            asOf,
+            liveItems: new Map([["planning", new Map([...current, ["i2", refreshed]])]]),
+        }).map((claim) => claim.item)
+    ).toEqual(["i1", "i2"]);
+});
+
+test("a supplied trial gives a voice pass only the samples of its own model space", () => {
+    const owner = { name: "Alice Example" };
+    const sample = (id: string, seat: "mic" | "call") => ({
+        id,
+        owner,
+        project: "notes",
+        meeting: "planning",
+        sourceSha: "a".repeat(64),
+        seat,
+        track: seat === "mic" ? "source-mic" : "system",
+        fromSec: 0,
+        toSec: 3,
+        embedding: [1, 0],
+        confirmedAt: "2026-01-01T10:00:00.000Z",
+        source: {},
+    });
+    const samples = [sample("vs_mic", "mic"), sample("vs_call", "call")];
+    const view = { merges: [], knownOwners: [owner], library: { model: "fixture-model", samples } };
+    const input = { view, meeting: "planning", project: "notes", scope: "project", owners: [owner], samples };
+    const supplied = {
+        policy: "current",
+        asOf: "2026-01-02T00:00:00.000Z",
+        profiles: [{ owner, ids: ["vs_mic", "vs_call"], digest: "a".repeat(64) }],
+    };
+    const receipt = voicePassSupport({ ...input, supplied } as unknown as Parameters<typeof voicePassSupport>[0])(
+        { seat: "mic", track: "source-mic", dimension: 2 },
+        new Set([ownerKey(owner)])
+    );
+
+    expect(receipt?.profiles.map((profile) => profile.ids)).toEqual([["vs_mic"]]);
 });

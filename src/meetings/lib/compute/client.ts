@@ -161,9 +161,12 @@ class DelegatedCompute implements Compute {
             }
             try {
                 this.options.onCleanup?.(confirmed ? "confirmed" : "unconfirmed");
-            } catch {
-                // A local observer cannot revoke a verified response. Its error can contain private job data.
-                return;
+            } catch (error) {
+                // A local observer cannot revoke a verified response.
+                logger.debug(
+                    { intent: submission.intent, errorName: errorName(error) },
+                    "compute cleanup observer failed"
+                );
             }
         };
         const check = () => {
@@ -321,6 +324,7 @@ class DelegatedCompute implements Compute {
                         }
                         const snapshot = parse(new TextEncoder().encode(part.slice(6)));
                         const next = statusSchema.safeParse(snapshot);
+                        // The identity is checked before a gap is reconciled, so a snapshot cannot hide the event.
                         if (
                             !next.success ||
                             next.data.intent !== submission.intent ||

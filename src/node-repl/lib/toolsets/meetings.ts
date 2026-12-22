@@ -21,7 +21,7 @@ import { meetingLiveId } from "@app/meetings/lib/recorder-shared";
 import { rejectFilterIds } from "@app/meetings/lib/reject-filter";
 import { confirmRelayed as askRelayed } from "@app/meetings/lib/relayed";
 import { reviewRow } from "@app/meetings/lib/review-rows";
-import { applySuggestedSeats } from "@app/meetings/lib/seat-suggest";
+import { applySuggestedSeats, onlyMicrophoneUsers, refuseMixedRoomOnly } from "@app/meetings/lib/seat-suggest";
 import { MEETINGS_FINISH_TIMEOUT_MS, type MeetingsMethod, type MeetingsParams } from "@app/meetings/lib/service/api";
 import { withMeetingsClient } from "@app/meetings/lib/service/client";
 import { recordOf } from "@app/meetings/lib/service/handlers";
@@ -178,9 +178,14 @@ export class MeetingsToolset extends ReplToolset {
                 roomDevices: (params: MeetingsParams<"people.devices.list"> = {}) =>
                     withMeetingsClient((client) => client.call("people.devices.list", params)),
                 decideRoomDevice: serviceCall("people.devices.decide"),
-                applySeats: async ({ replace, ...params }: z.input<typeof applySeats.params>) =>
+                applySeats: async ({ replace, roomOnly, ...params }: z.input<typeof applySeats.params>) =>
                     withMeetingsClient(async (client) => {
-                        const view = await client.call("meeting.seats.suggest", params);
+                        if (roomOnly) {
+                            refuseMixedRoomOnly({ ...params, replace });
+                        }
+
+                        const preview = await client.call("meeting.seats.suggest", params);
+                        const view = roomOnly ? onlyMicrophoneUsers(preview, roomOnly) : preview;
                         return { ...view, saved: await applySuggestedSeats({ client, view, replace }) };
                     }),
                 backfillVoices: async (params: z.input<typeof backfillVoices.params>) =>

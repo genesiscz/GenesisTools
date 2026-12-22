@@ -97,9 +97,10 @@ export class RecordingTurns {
                         group: String(bit),
                     }))
             );
-            const names = correspondence(previous, current, {
-                fromSample,
-                toSample: Math.min(toSample, base + context),
+            const names = correspondence({
+                previous,
+                current,
+                shared: { fromSample, toSample: Math.min(toSample, base + context) },
             });
             for (const bit of voices) {
                 if (!names.has(String(bit))) {

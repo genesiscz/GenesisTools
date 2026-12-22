@@ -1875,7 +1875,7 @@ test.skipIf(!Bun.which("ffmpeg"))(
             const { MeetingEngine } = await import("./engine/MeetingEngine");
             const { sha256File } = await import("@genesiscz/utils/fs/hash");
             const piece = { path, sha256: sha256File(path), sourceMeetingId: "fixture", offsetMs: 3000 };
-            const own = await decodeTrack(piece, "mic", 0);
+            const own = await decodeTrack({ piece, seat: "mic", channel: 0 });
             const engine = new MeetingEngine(
                 substitute(modes.automatic, { operation: "clock", adapter: "piece-drift" })
             );
@@ -1888,13 +1888,18 @@ test.skipIf(!Bun.which("ffmpeg"))(
                 maxErrorSec: 0.0001,
                 markers: [0, 1, 2].map((sec) => ({ sample: sec * DECODE_RATE, transcriptSec: 3 + sec * 1.001 })),
             };
-            const drift = await decodeTrack(piece, "mic", 0, undefined, { engine, measurements: [input] });
+            const drift = await decodeTrack({
+                piece,
+                seat: "mic",
+                channel: 0,
+                timing: { engine, measurements: [input] },
+            });
             expect(drift.clock.binding).toBe("piece-drift");
             expect(drift.pcm.address.pcmDigest).toBe(own.pcm.address.pcmDigest);
             expect(drift.pcm.address.clockMapId).not.toBe(own.pcm.address.clockMapId);
             expect(drift.clock.secPerSample * DECODE_RATE).toBeCloseTo(1.001, 6);
             const fit = (measurements: (typeof input)[]) =>
-                decodeTrack(piece, "mic", 0, undefined, { engine, measurements });
+                decodeTrack({ piece, seat: "mic", channel: 0, timing: { engine, measurements } });
             await expect(fit([])).rejects.toThrow("clock");
             await expect(fit([input, input])).rejects.toThrow("clock");
             await expect(fit([{ ...input, sourceRevision: "f".repeat(64) }])).rejects.toThrow("clock");

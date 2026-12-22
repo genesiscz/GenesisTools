@@ -62,8 +62,18 @@ export function labeledItems(options: {
     const spans = new TranscriptLines(meeting.transcript);
     const proposed = new Map<number, NewItem>();
     const strangers = new Map<number, { owner: string; stretch: number }>();
-    const covers = (item: NewItem, label: string, at: number) =>
-        item.kind === "speaker-range" && item.label === label && item.fromSec <= at && item.toSec >= at;
+    // A point range that names its transcript line covers that line only, not a sibling row in the same second.
+    const addresses = (item: NewItem, index: number) =>
+        item.kind !== "speaker-range" ||
+        item.fromSec !== item.toSec ||
+        typeof item.evidence?.transcriptLine !== "number" ||
+        item.evidence.transcriptLine === index;
+    const covers = (item: NewItem, label: string, at: number, index: number) =>
+        item.kind === "speaker-range" &&
+        item.label === label &&
+        item.fromSec <= at &&
+        item.toSec >= at &&
+        addresses(item, index);
     // Indexed once by transcript label, so each proposed line reads only the ranges of its own label.
     const byLabel = <T extends { label: string }>(items: readonly T[]) => Map.groupBy(items, (item) => item.label);
     const ranges = (items: readonly NewItem[]) => byLabel(items.filter((item) => item.kind === "speaker-range"));
@@ -74,7 +84,9 @@ export function labeledItems(options: {
     const storedByLabel = ranges(record.items.filter((one) => one.status === "suggested" || one.status === "rejected"));
     // The lines a range covers: a binary search over the lines by start, then its own label.
     const coveredLines = (item: Extract<NewItem, { kind: "speaker-range" }>) =>
-        spans.startingBetween(item.fromSec, item.toSec).filter(({ entry }) => entry.speaker === item.label);
+        spans
+            .startingBetween(item.fromSec, item.toSec)
+            .filter(({ entry, index }) => entry.speaker === item.label && addresses(item, index));
 
     for (const label of [...options.labels].sort((a, b) => a.index - b.index)) {
         const entry = meeting.transcript[label.index];
@@ -85,7 +97,7 @@ export function labeledItems(options: {
         }
 
         if (
-            confirmed.get(entry.speaker)?.some((item) => covers(item, entry.speaker, at)) ||
+            confirmed.get(entry.speaker)?.some((item) => covers(item, entry.speaker, at, label.index)) ||
             assignments.get(entry.speaker)?.some((item) => item.fromSec <= at && item.toSec >= at)
         ) {
             continue;
@@ -101,7 +113,7 @@ export function labeledItems(options: {
             .get(entry.speaker)
             ?.find(
                 (one) =>
-                    covers(one, entry.speaker, at) &&
+                    covers(one, entry.speaker, at, label.index) &&
                     one.kind === "speaker-range" &&
                     one.speaker &&
                     (one.rules.includes(MeetingRule.Voice) || one.evidence?.decisionGate === "cosine and margin")
@@ -206,7 +218,7 @@ export function labeledItems(options: {
         };
         const stored = (storedByLabel.get(entry.speaker) ?? []).filter(
             (one) =>
-                covers(one, entry.speaker, at) &&
+                covers(one, entry.speaker, at, label.index) &&
                 (one.status === "suggested" ||
                     (one.status === "rejected" &&
                         one.evidence?.retired === "calibrated-seat" &&
@@ -219,7 +231,7 @@ export function labeledItems(options: {
                         sameName(one.speaker, label.person!)))
         );
         const older = [
-            ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at)),
+            ...(foundByLabel.get(entry.speaker) ?? []).filter((one) => covers(one, entry.speaker, at, label.index)),
             ...stored,
         ];
 
@@ -280,7 +292,7 @@ export function labeledItems(options: {
                 (one) =>
                     one !== old &&
                     one.kind === "speaker-range" &&
-                    covers(one, entry.speaker, at) &&
+                    covers(one, entry.speaker, at, label.index) &&
                     !!one.speaker &&
                     sameName(one.speaker, label.person!) &&
                     rangeStrength(one) === RangeStrength.Automatic &&
@@ -372,7 +384,7 @@ export function labeledItems(options: {
                         !!item.speaker &&
                         !sameName(winner.speaker, item.speaker) &&
                         entry.startSec !== undefined &&
-                        covers(item, entry.speaker, entry.startSec)
+                        covers(item, entry.speaker, entry.startSec, index)
                     );
                 }))
     );
@@ -383,7 +395,7 @@ export function labeledItems(options: {
             ...item.evidence,
             retired: [...strangers.keys()].some((i) => {
                 const line = meeting.transcript[i]!;
-                return line.startSec !== undefined && covers(item, line.speaker, line.startSec);
+                return line.startSec !== undefined && covers(item, line.speaker, line.startSec, i);
             })
                 ? "not-the-seat-person"
                 : "independent-voice",

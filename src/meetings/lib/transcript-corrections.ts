@@ -27,6 +27,7 @@ import {
 } from "@genesiscz/utils/transcribe/apply";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock, type TranscriptFormat } from "@genesiscz/utils/transcribe/render";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { termFixPattern } from "@genesiscz/utils/transcribe/terms";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { guardedSpeakerReview } from "./engine/evidence/attribution";
@@ -594,7 +595,13 @@ export function correctTranscript(options: {
                 // range that actually supplied the name counts as automatic support.
                 if (entry.guess) {
                     band = "guess";
-                } else if (named.has(rawEntry)) {
+                } else if (
+                    named.has(rawEntry) &&
+                    // Another correction (a join, an assignment) can name the line while this range stays unused.
+                    (!proposal.speaker ||
+                        entry.speaker.startsWith("[") ||
+                        sameName(nameOf(entry.speaker), nameOf(proposal.speaker)))
+                ) {
                     band = "applied";
                 }
             }

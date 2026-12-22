@@ -125,19 +125,16 @@ if (parentPort && workerData?.guard === "meeting-turns") {
         }
 
         let clipped = 0;
+        // A segment past the last sample would make the parent refuse every turn of the clip.
         const detect = (audio: Float32Array) => {
-            const bounded = boundNativeTail(
-                segmentSchema.parse(diarizer.process(audio)),
-                audio.length,
-                segmentationDigest
-            );
-            clipped += bounded.clipped;
-            return bounded.bounded;
+            const raw = segmentSchema.parse(diarizer.process(audio));
+            clipped += raw.filter((segment) => Math.round(segment.end * 16000) > audio.length).length;
+            return boundNativeTail(raw, audio.length);
         };
         const segments =
             grouping === "windowed"
                 ? new WindowedTurns()
-                      .detect(samples, origin, (block) => localTurns(detect(block)))
+                      .detect({ samples, origin, infer: (block) => localTurns(detect(block)) })
                       .map((turn) => ({
                           start: turn.fromSample / 16000,
                           end: turn.toSample / 16000,

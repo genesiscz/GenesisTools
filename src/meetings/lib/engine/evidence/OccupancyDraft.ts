@@ -30,6 +30,8 @@ export class OccupancyDraft {
             if (typeof scope !== "string" || !generatedSpeaker(item)) {
                 return true;
             }
+            // A later step can reactivate a retained item and replace its evidence, so finish() stamps it again.
+            this.scoped.add(item.id);
             if (item.status === "rejected" && item.evidence?.retired === retired) {
                 if (scope !== this.key) {
                     return false;
@@ -42,7 +44,6 @@ export class OccupancyDraft {
                 return true;
             }
             if (scope === this.key) {
-                this.scoped.add(item.id);
                 return true;
             }
             item.status = "rejected";

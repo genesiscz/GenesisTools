@@ -553,7 +553,7 @@ test("a private acoustic adapter accepts only the pinned route and falls back on
     const { PendingStore } = await import("../compute/pending");
     const pcm = fixturePcm();
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
-    const pending = new PendingStore(scratchDir());
+    const pending = new PendingStore(scratchDir("local-only-"));
     let sent = 0;
     const options = {
         profile: fixtureProfile,
@@ -601,7 +601,7 @@ test.skipIf(process.platform !== "darwin")(
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = scratchDir();
+        const folder = scratchDir("pipe-resume-");
         for (const drop of ["create", "result", "delete", "corrupt", "observer", "none"]) {
             const job = audioJob(fixturePcm(), fixtureProfile.id);
             const context = {
@@ -668,7 +668,7 @@ test("revoking a device grant interrupts an outstanding reply and fences the ori
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
     const revoked = new AbortController();
-    const pending = new PendingStore(scratchDir());
+    const pending = new PendingStore(scratchDir("revoked-"));
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     const cleanup: string[] = [];
@@ -700,7 +700,7 @@ test("reopening a pending creation checks the original attempt before sending mo
     const { audioJob } = await import("../compute/contract");
     const { PendingStore } = await import("../compute/pending");
     const job = audioJob(fixturePcm(), fixtureProfile.id);
-    const folder = scratchDir();
+    const folder = scratchDir("uncertain-");
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     const requests: string[] = [];
     let reachable = false;
@@ -811,7 +811,7 @@ test.skipIf(process.platform !== "darwin")(
         const { digest, encode, submissionSchema } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
         await using pipe = openPipe();
-        const folder = scratchDir();
+        const folder = scratchDir("selection-resume-");
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),
@@ -918,7 +918,7 @@ test("a contradictory or expired status never authorizes an upload", async () =>
     const { audioJob, encode } = await import("../compute/contract");
     const { sha256Json } = await import("@genesiscz/utils/hash");
     const { PendingStore } = await import("../compute/pending");
-    const folder = scratchDir();
+    const folder = scratchDir("malformed-status-");
     const context = { finishIntent: crypto.randomUUID(), revisionHash: "2".repeat(64), principalKey: "3".repeat(64) };
     for (const variation of ["sequence", "expired", "media", "code"]) {
         const job = audioJob(fixturePcm(), fixtureProfile.id);
@@ -961,7 +961,7 @@ test.skipIf(process.platform !== "darwin")(
         const { delegatedCompute } = await import("../compute/client");
         const { audioJob } = await import("../compute/contract");
         const { PendingStore } = await import("../compute/pending");
-        const folder = scratchDir();
+        const folder = scratchDir("lost-worker-");
         const context = {
             finishIntent: crypto.randomUUID(),
             revisionHash: "2".repeat(64),

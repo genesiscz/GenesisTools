@@ -58,7 +58,12 @@ export class LineSpeakers {
             roomPeople: wholeMeetingRoomPeople(record.seats),
         });
         if (options.hearings && !selfName && !this.deviceAccounts.size) {
-            this.paired = new PairedInputs(record, lines, options.hearings, this.assessment.ignored);
+            this.paired = new PairedInputs({
+                record,
+                lines,
+                hearings: options.hearings,
+                ignored: this.assessment.ignored,
+            });
         }
         const selfStays = presence?.map((stay) => (stay.self && selfName ? { ...stay, name: selfName } : stay));
         const transcriptLabels = new Set(lines.map((line) => line.label));
@@ -1413,6 +1418,10 @@ function rangesOf(evidence: EvaluatedEvidence): { items: NewItem[]; swaps: SwapS
                 rules: open.item.rules,
                 samePerson,
             });
+            // An address names one line. On a range of several lines it would hide the later ones from the guard.
+            if (open.lines.length > 1) {
+                delete open.item.evidence?.transcriptLine;
+            }
             open.item.evidence = {
                 ...open.item.evidence,
                 lines: open.shares.length,

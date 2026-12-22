@@ -62,7 +62,7 @@ export async function comparePlacement(raw: unknown, { platform = process.platfo
         peakRssKiB: number;
     }[] = [];
     const folder = mkdtempSync(join(root, "pending-"));
-    const local = localCompute(fixtureWorker);
+    const local = localCompute({ worker: fixtureWorker });
     const { pcm, clock } = fixtureWindow();
     const principalKey = sha256Json("fixture-owner");
     using _folder = { [Symbol.dispose]: () => removeRecursive(folder) };
@@ -233,6 +233,9 @@ export async function comparePlacement(raw: unknown, { platform = process.platfo
     }
     const child = pipe.usage();
     assert.ok(lastSaved);
+    // Roll back to local placement: the pipe is gone and the run's pending state goes too, checked before the claim.
+    removeRecursive(folder);
+    assert.ok(!existsSync(folder), "the pending state of the run is still there");
     const rollback = await lastSaved();
     await execute();
     const publicationControl = !baselineWarning && warnings.length === runs.length && warnings.every(Boolean);

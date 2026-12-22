@@ -49,6 +49,12 @@ export class LegacyAgreement {
     combine(first: NewItem, second: NewItem, options: Options = {}): NewItem {
         const confidence = this.score(first, second, options);
         const evidence = { ...second.evidence, ...first.evidence };
+        // A score and its rival describe one measurement: the rival never comes from the other item.
+        const measured = typeof first.evidence?.score === "number" ? first : second;
+        delete evidence.next;
+        if (measured.evidence?.next) {
+            evidence.next = measured.evidence.next;
+        }
         const review = [first, second].find((item) => item.evidence?.reviewOnly === true);
         if (review) {
             const matched = [first, second].some((item) => this.positive(item, options));
