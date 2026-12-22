@@ -98,6 +98,8 @@ const frames = { "Dark mode": { x: 100, y: 100, width: 26, height: 24 } };
 const files = ["sunset.png", "receipt.png", "todo.txt", "ideas.txt"].map((path) => ({ path, hash: path }));
 const sorted = files.map((f) => ({ ...f, path: `${f.path.endsWith("png") ? "Pictures" : "Notes"}/${f.path}` }));
 const all = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+const at = (...paths: string[]) => ({ before: [], after: paths.map((path) => ({ path, hash: "1" })) });
+const gaveUp: ExecutorReport = { status: "stopped", reason: "no list of steps", actions: 2 };
 type Case = Partial<Evidence> & { report?: ExecutorReport };
 const CASES: Record<string, { right: Case; wrong: Case[] }> = {
     buttons: {
@@ -204,12 +206,26 @@ const CASES: Record<string, { right: Case; wrong: Case[] }> = {
             { state: move("1", "2"), report: { ...done, eventAt: 1500 } },
         ],
     },
+    "proof-file": {
+        right: { state: {}, files: at("sunset.png", "Notes/todo.txt") },
+        wrong: [
+            { state: {}, files: at("sunset.png", "todo.txt") },
+            { state: {}, files: at("sunset.png", "Notes/todo.txt"), report: gaveUp },
+        ],
+    },
+    "proof-command": {
+        right: { state: {}, files: at("Pictures/sunset.png", "Pictures/receipt.png", "todo.txt") },
+        wrong: [{ state: {}, files: at("Pictures/sunset.png", "receipt.png", "todo.txt") }],
+    },
+    "proof-http": {
+        right: { state: { exports: 1, shown: 1 } },
+        wrong: [{ state: { exports: 1, shown: 0 } }, { state: { exports: 1, shown: 1 }, report: gaveUp }],
+    },
 };
 
 describe("desktop tasks", () => {
-    it("has 20 tasks, each with a passing and a failing example here", () => {
+    it("has a passing and a failing example here for each task", () => {
         expect(DESKTOP_TASKS.map((t) => t.name).sort()).toEqual(Object.keys(CASES).sort());
-        expect(DESKTOP_TASKS).toHaveLength(20);
     });
 
     for (const task of DESKTOP_TASKS) {
@@ -406,6 +422,16 @@ describe("drive executors", () => {
             expect(report).toMatchObject({ status: "done", answer: "INV-204", actions: 1, requests: 1 });
             expect(report.timings).toEqual({ capture: [5, 6], model: [90], dispatch: [7], captureToClick: [102] });
         }
+    });
+
+    it("ends a drive on the proof of the task, and allows a program only for a command", async () => {
+        const file = { kind: "file", path: "/tmp/a.txt", missing: false } as const;
+        const command = { kind: "command" as const, run: ["/bin/test", "-f", "/tmp/a.txt"], exit: 0 };
+        const given = async (over: Partial<typeof task>) =>
+            (await play(queueMode("live.queue", "chat", "p/m"), [queue()], {}, { ...task, ...over })).plans[0];
+        expect(await given({ proof: file })).toMatchObject({ until: file, allow_command: false });
+        expect(await given({ proof: command })).toMatchObject({ until: command, allow_command: true });
+        expect(await given({})).not.toHaveProperty("until");
     });
 
     it("counts the steps and the rounds of a queue result", async () => {

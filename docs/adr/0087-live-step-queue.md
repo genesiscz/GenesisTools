@@ -37,6 +37,15 @@ three classes:
 **A word list is the lowest net and not a boundary.** It can miss a label. It fails to the safe side for a script it
 cannot read. The planner may ask for a confirm itself, and it can never remove one.
 
+**Places are followed, and never guessed.** A dialog blocks its app, so the hands go to it. They go to a new window only
+when it comes up right after a step of their own, and back when it closes. Another app needs its name in the `apps`
+of the caller. A text that goes from one place to another stays in the hands: the planner reads its length only.
+
+**A goal that is one plain command needs no planner.** "Scroll down", "další karta" or the title of a menu item is a
+whole phrase with one meaning, so a table answers it. The phrase must be the whole goal, and a name must be in the
+window or in the menus. Everything else goes to the planner, and nothing was sent before. The alternative was a small
+model that reads each phrase. The on-device model needs about 0.6 s for one choice, and the input itself takes 0.1 s.
+
 **No input is sent twice.** The hands try a step again only when the native side says that it never started. When
 delivery is unknown, the run ends. When the user takes over, the clock of the run stops, the hands wait until the
 window is quiet and then look again.

@@ -18,11 +18,14 @@ export interface JsonLineRequest {
 export interface JsonLineTransport {
     request(options: JsonLineRequest): Promise<unknown>;
     close(): void;
+    /** Resolves when the child process is gone, which is some time after `close`. */
+    readonly ended?: Promise<void>;
 }
 
 /** One outstanding request; cancellation terminates the owned process group rather than replaying input. */
 export class JsonLineProcess implements JsonLineTransport {
     private readonly child;
+    readonly ended: Promise<void>;
     private pending?: { resolve(value: unknown): void; reject(error: Error): void };
     private abandoned?: Promise<void>;
     private closed = false;
@@ -34,6 +37,10 @@ export class JsonLineProcess implements JsonLineTransport {
             stdio: "pipe",
             detached: true,
             env: env.getProcessEnv(),
+        });
+        this.ended = new Promise((resolve) => {
+            this.child.once("exit", () => resolve());
+            this.child.once("error", () => resolve());
         });
         this.child.on("error", (error) => this.stop(error));
         this.child.stdin.on("error", (error) => this.stop(error));

@@ -28,6 +28,15 @@ export interface DriveMode {
 /** Drives in a row that ended before their first look at the window: the session cannot start, so stop asking. */
 const DEAD_STARTS = 3;
 
+function ending({ until, proof }: BenchTask, schema: typeof driveSchema): Partial<DriveInput> {
+    if (until) {
+        return { until: { target: { identifier: until.identifier }, value: until.value } };
+    }
+
+    // A commit from before the checks refuses them, so it gets the goal alone.
+    return proof && "allow_command" in schema.shape ? { until: proof, allow_command: proof.kind === "command" } : {};
+}
+
 function whole(values: (number | undefined)[]): number[] {
     return values.flatMap((ms) => (ms === undefined ? [] : [Math.round(ms)]));
 }
@@ -49,6 +58,23 @@ export function measure(result: DriveResult) {
                 find: whole(steps.map((s) => s.findMs)),
                 dispatch: whole(steps.map((s) => s.sendMs)),
                 step: whole(steps.map((s) => s.endMs - s.startMs)),
+            },
+        };
+    }
+
+    if (result.pace === "instant") {
+        const [step] = result.steps;
+        return {
+            dead: false,
+            heard: true,
+            actions: result.completed,
+            requests: 0,
+            timings: {
+                firstLine: [],
+                model: [],
+                find: whole([step.findMs]),
+                dispatch: whole([step.sendMs]),
+                step: whole([step.endMs]),
             },
         };
     }
@@ -128,9 +154,7 @@ export class LiveDriveExecutor implements BenchExecutor {
         const plan: DriveInput = {
             goal: task.goal,
             model: this.mode.model,
-            ...(task.until
-                ? { until: { target: { identifier: task.until.identifier }, value: task.until.value } }
-                : {}),
+            ...ending(task, driveSchema),
             ...this.mode.options(task, driveSchema),
         };
         const results: DriveResult[] = [];

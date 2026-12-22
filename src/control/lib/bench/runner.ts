@@ -111,6 +111,16 @@ function makeFolder(scratch: string, folder: NonNullable<DesktopTask["folder"]>)
     return root;
 }
 
+/** What the fixture says about itself, at an address: the stand-in for an app that has an API. */
+function serveState(fixture: RunningFixture) {
+    const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => Response.json(lastState(fixture.rows()) ?? {}),
+    });
+    return { stateUrl: server.url.href, close: () => server.stop(true) };
+}
+
 function desktopPlan(task: DesktopTask): TrialPlan {
     return {
         name: task.name,
@@ -121,11 +131,13 @@ function desktopPlan(task: DesktopTask): TrialPlan {
                 const before = root ? readFiles(root) : [];
                 const args = [...(task.args ?? []), ...(root ? ["--folder", root] : [])];
                 return withFixture({ scene: task.scene, args, seed: run, folder: scratch, signal }, async (fixture) => {
-                    const { report, tookMs } = await runExecutor(executor, task, {
-                        app: String(fixture.pid),
-                        timeoutMs: task.timeoutMs,
-                        signal,
-                    });
+                    const served = task.prove ? serveState(fixture) : undefined;
+                    const proof = served && task.prove?.({ files: root ?? scratch, stateUrl: served.stateUrl });
+                    const { report, tookMs } = await runExecutor(
+                        executor,
+                        { ...task, ...(proof ? { proof } : {}) },
+                        { app: String(fixture.pid), timeoutMs: task.timeoutMs, signal }
+                    ).finally(() => served?.close());
                     signal.throwIfAborted();
                     await Bun.sleep(SETTLE_MS);
                     const files = root ? { before, after: readFiles(root) } : undefined;

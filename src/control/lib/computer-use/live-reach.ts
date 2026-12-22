@@ -1,9 +1,9 @@
 import { abortableSleep } from "@genesiscz/utils/async";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { ObservedWindow } from "../decision/observation";
-import { type LiveBridge, windowGone } from "./live-bridge";
+import { type LiveBridge, UNSTABLE_OBSERVATION, windowGone } from "./live-bridge";
 import type { ConfirmAdapter } from "./live-confirm";
-import type { QueuePlan } from "./live-contract";
+import type { Drive } from "./live-contract";
 import { windowObserver } from "./live-drive";
 import { type Control, findControl, type Page, readPage, type Wanted } from "./live-page";
 import type { ControlName } from "./live-script";
@@ -136,7 +136,7 @@ export class Reach {
     private readonly windows = new WindowTrail();
 
     constructor(
-        protected readonly plan: QueuePlan,
+        protected readonly plan: Drive,
         protected readonly driver: HandsDriver
     ) {
         this.patience = { ...PATIENCE, ...driver.patience };
@@ -176,6 +176,11 @@ export class Reach {
             try {
                 state = await this.driver.observe(picture);
             } catch (error) {
+                if (picture && error instanceof Error && error.message.includes(UNSTABLE_OBSERVATION)) {
+                    // A window that never stands still has no picture that is true. Its names still are.
+                    picture = false;
+                    continue;
+                }
                 const windows = windowGone(error instanceof Error && "details" in error ? error.details : undefined);
                 if (!windows) {
                     throw error;
@@ -293,7 +298,7 @@ export class Reach {
                 await this.observe();
                 continue;
             }
-            if (found.missing && !looked) {
+            if (found.missing && !looked && limit > 0) {
                 // The words may be there for the eye only.
                 looked = true;
                 await this.observe(true);

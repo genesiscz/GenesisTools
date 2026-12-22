@@ -1,3 +1,4 @@
+import type { Check } from "../computer-use/live-check";
 import type { TrialReport } from "./run-format";
 
 export const SUITES = ["dots", "tasks", "arena"] as const;
@@ -46,6 +47,8 @@ export interface BenchTask {
     endless?: boolean;
     /** The visible text that ends an endless task, for an executor that takes a stop condition. */
     until?: { identifier: string; value: string };
+    /** The caller's own proof of the end, asked outside the window, for an executor that takes one. */
+    proof?: Check;
     event?: BenchEvent;
 }
 

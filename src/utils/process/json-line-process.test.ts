@@ -37,3 +37,17 @@ test("a cancelled request with a cancel line keeps the child, and its late answe
         child.close();
     }
 });
+
+test("a closed child is known to be gone only when it has ended", async () => {
+    const lingers = `for await (const _ of console) {} await Bun.sleep(150);`;
+    const child = new JsonLineProcess({ command: [process.execPath, "-e", lingers] });
+    let gone = false;
+    void child.ended.then(() => {
+        gone = true;
+    });
+    child.close();
+    await Bun.sleep(1);
+    expect(gone).toBe(false);
+    await child.ended;
+    expect(gone).toBe(true);
+});

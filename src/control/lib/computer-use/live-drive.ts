@@ -5,7 +5,7 @@ import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { profiler } from "@genesiscz/utils/profile";
 import type { LiveBridge } from "./live-bridge";
 import { type CheckResult, runCheck } from "./live-check";
-import type { StepPlan } from "./live-contract";
+import type { DriveHooks, StepPlan } from "./live-contract";
 import { dispatchVisual, finishText, groundWindow, isPastGoal, statusText } from "./live-grounding";
 import { hidePicture } from "./live-privacy";
 import type { Tracking } from "./live-tracking";
@@ -20,7 +20,7 @@ const PATIENCE = { waitMs: 1500, actionMs: 4000 };
 const QUIET_MS = 60;
 const SETTLE_LIMIT_MS = 400;
 
-export interface Driver {
+export interface Driver extends DriveHooks {
     computer: ComputerUse;
     bridge: LiveBridge;
     model: VisionAdapter;
@@ -28,7 +28,8 @@ export interface Driver {
     read: () => Promise<ComputerState>;
     accept: (state: ComputerState) => ComputerState;
     satisfied: (state: ComputerState) => boolean;
-    startFrames: () => Promise<void>;
+    /** False when macOS gives no frames now. The run goes on without them. */
+    startFrames: () => Promise<boolean>;
     stopFrames?: () => Promise<void>;
     patience?: typeof PATIENCE;
 }
@@ -90,14 +91,17 @@ export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
     }
     const current = async () => (await change()) === undefined;
 
-    /** False when the window still looks exactly as observed at `until`. Reads no new picture while it is idle. */
-    async function changedBefore(until: number) {
+    /**
+     * False when the window still looks exactly as observed at `until`. Reads no new picture while it is idle.
+     * `pace`: how often to look when no notification comes.
+     */
+    async function changedBefore(until: number, pace = 250) {
         for (;;) {
             const left = until - performance.now();
             if (left <= 0) {
                 return false;
             }
-            await wake(Math.min(250, left));
+            await wake(Math.min(pace, left));
             if (!(await current())) {
                 return true;
             }
@@ -175,7 +179,8 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             let note: string | undefined;
             let withoutWait = false;
             if (still?.hash === frame.pngHash) {
-                if (await observer.changedBefore(still.until)) {
+                // Without the frame stream nothing announces a repaint, so look more often.
+                if (await observer.changedBefore(still.until, started ? 250 : 50)) {
                     continue;
                 }
                 // A still window is no proof of loading. Ask again, and say what is known now.
@@ -196,15 +201,19 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             turn.groundingMs = performance.now() - start - turn.captureMs;
             prof.record("capture", turn.captureMs);
             prof.record("grounding", turn.groundingMs);
+            if (tracker && !view.offered && !note) {
+                // The target of a repeated click is gone for a moment. Nobody can find it before it is back.
+                turn.source = "tracking";
+                turn.op = "wait";
+                still = { hash: frame.pngHash, until: performance.now() + patience.actionMs, after: "action" };
+                continue;
+            }
             let command: string | undefined;
             let decision: ReturnType<typeof view.decode> | undefined = view.exact ?? view.tracked;
             if (decision) {
                 turn.source = view.tracked ? "tracking" : "literal";
             } else {
-                if (!started) {
-                    await driver.startFrames();
-                    started = true;
-                }
+                started ||= await driver.startFrames();
                 if (unsettled) {
                     unsettled = false;
                     const settling = performance.now();
@@ -292,8 +301,10 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
             }
             turn.op = decision.op;
             if (decision.op === "stop") {
-                if (withoutWait && history.length > 0) {
+                const provable = Boolean(plan.until || plan.check || finish);
+                if ((withoutWait && history.length > 0) || (provable && !view.offered)) {
                     // No other step fits and an action is on its way: a slow app gets the rest of the time.
+                    // A window with nothing to press yet gets it too, when the caller said what ends the run.
                     still = { hash: frame.pngHash, until: performance.now() + budget.remaining(), after: "action" };
                     continue;
                 }
@@ -324,6 +335,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 tried.add(decision.description);
                 sent.set(frame.pngHash, tried);
                 budget.take("action");
+                driver.onStep?.(decision.description);
                 const before = performance.now();
                 turn.effect = "unknown";
                 const result = await dispatchVisual(decision, state, computer, budget);
@@ -348,6 +360,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                         ? { ...tracker, x: decision.x, y: decision.y }
                         : view.track(decision);
                 history.push(decision.description);
+                interruptions = 0;
                 if ((finish || (plan.until && "target" in plan.until)) && satisfied(after)) {
                     return verified(after);
                 }

@@ -166,6 +166,7 @@ export async function groundWindow(
         return {
             prompt: plan.goal,
             codes: ["ANSWER"],
+            offered: 0,
             spoken: undefined,
             exact: undefined,
             tracked: undefined,
@@ -315,7 +316,7 @@ export async function groundWindow(
     if (tracked?.op === "point") {
         assertPoint(state, tracked.x, tracked.y);
     }
-    return { prompt, decode, codes, spoken, exact, tracked, track };
+    return { prompt, decode, codes, offered: targets.size, spoken, exact, tracked, track };
 }
 
 export function dispatchVisual(target: Grounded, state: ComputerState, computer: ComputerUse, budget: OperationBudget) {
