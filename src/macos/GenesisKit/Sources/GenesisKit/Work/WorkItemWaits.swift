@@ -1014,10 +1014,11 @@ struct WorkInlineText: View {
         editing = true
     }
 
-    /// Every change of an open edit goes to the drafts; the value the item holds removes the draft.
+    /// Every change of an open edit goes to the drafts; the value the item holds removes the draft, unless a save runs.
     private func keep(_ text: String) {
         guard editing, let ref else { return }
-        drafts?.setInline(text, ref, identifier, saved: value)
+        // While a save runs, the value the item holds is about to change, so typing the old value back is an edit.
+        drafts?.setInline(text, ref, identifier, saved: saving ? nil : value)
     }
 
     private func forget() {
@@ -1088,6 +1089,9 @@ struct WorkInlineText: View {
                     forget()
                 }
                 editing = false
+            } else if draft == value, let ref {
+                // The save was refused and the field holds the old value again: nothing differs, so nothing waits.
+                drafts?.setInline(nil, ref, identifier)
             }
         }
     }
