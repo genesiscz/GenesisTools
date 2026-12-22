@@ -465,8 +465,10 @@ export function peopleOfMeeting(record: MeetingRecord, options: { calendar: bool
         sighting({ name }, "speaker", { labels: [label] });
     }
 
-    for (const assignment of record.speakers.assignments ?? []) {
-        sighting({ name: assignment.person, ...(assignment.email ? { email: assignment.email } : {}) }, "speaker");
+    for (const { person, email } of record.speakers.assignments ?? []) {
+        if (person) {
+            sighting({ name: person, ...(email ? { email } : {}) }, "speaker");
+        }
     }
 
     return people.map(({ appearance, ...person }) => ({ ...person, meetings: [appearance] }));

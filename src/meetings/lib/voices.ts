@@ -51,7 +51,7 @@ import type { ItemChange } from "./decision-actions";
 import { doubtfulSamples } from "./engine/learning/doubtful-samples";
 import { heardSamples } from "./engine/learning/heard-samples";
 import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
-import { answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
+import { answerLineHasSeveralVoices, answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
 import { OpenedMeeting } from "./opened-meeting";
@@ -91,6 +91,8 @@ export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceS
     soundsLike?: string;
     /** Its answer was about other lines (`answerWasAboutOtherLines`): it supports no name. */
     otherLine?: true;
+    /** A person heard several voices on its line (`answerLineHasSeveralVoices`): it supports no name. */
+    severalVoices?: true;
     /** A person played it and named its owner (`heardSamples`): neither mark above applies. */
     heard?: true;
     available: boolean;
@@ -304,9 +306,16 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             return record && !heard.has(sample.id) && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
         })
     );
+    const mixed = new Set(
+        library.samples.flatMap((sample) => {
+            const { record } = sourceOf(sample.meeting);
+            return record && !heard.has(sample.id) && answerLineHasSeveralVoices(record, sample) ? [sample.id] : [];
+        })
+    );
     const doubtful = doubtfulSamples(
         library.samples.filter(
-            (sample) => !otherLines.has(sample.id) && !refused(library, sample.source, sample.owner)
+            (sample) =>
+                !otherLines.has(sample.id) && !mixed.has(sample.id) && !refused(library, sample.source, sample.owner)
         ),
         samePersonOwner(view)
     );
@@ -350,6 +359,7 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 ...(decision ? { decision } : {}),
                 ...(soundsLike ? { soundsLike } : {}),
                 ...(otherLines.has(sample.id) ? { otherLine: true as const } : {}),
+                ...(mixed.has(sample.id) ? { severalVoices: true as const } : {}),
                 ...(heard.has(sample.id) ? { heard: true as const } : {}),
                 sample: index + 1,
                 words,

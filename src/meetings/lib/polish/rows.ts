@@ -1,4 +1,4 @@
-import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingItem, type MeetingRecord, SEVERAL_VOICES } from "@genesiscz/utils/meetings/record";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { itemWhat } from "../item-text";
 import { lineSpeakerFacts, type SpeakerRange } from "../look";
@@ -45,6 +45,10 @@ export function speakerRows(
         const confirmedName = assigned?.person ?? (multiple ? null : (confirmed?.speaker ?? globalName));
         const voices = multiple ? (confirmed?.voices ?? confirmed?.segments?.map((part) => part.speaker)) : undefined;
         const base = { index, atSec, label: entry.speaker, text: entry.text };
+
+        if (assigned?.several) {
+            return { ...base, name: null, confidence: null, why: SEVERAL_VOICES };
+        }
 
         if (confirmedName) {
             return { ...base, name: confirmedName, confidence: 1, why: reasonOf(confirmed) ?? phrases.confirmed };

@@ -5682,7 +5682,9 @@ test("finish makes its own intent, a refused value is one sentence, and a questi
             '--action: "kind" is "name-label", use one of confirm, reject, respell,'
         );
         await run("decide", record.id, "--action", '{"kind":"assign","items":"i1"}', "--plan");
-        expect(String(human.mock.calls.at(-1)?.[0])).toContain('"person" is missing, it takes a string');
+        expect(String(human.mock.calls.at(-1)?.[0])).toContain(
+            '"person": give one person, or "several": true when several voices speak there'
+        );
         await run("decide", record.id, "--action", "{nope");
         expect(String(human.mock.calls.at(-1)?.[0])).toStartWith("--action is not JSON: {nope.");
 

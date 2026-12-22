@@ -129,7 +129,7 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
             startSec !== null &&
             entry.band === "confirmed" &&
             (input.record.speakers.assignments?.some(
-                ({ person, fromSec, toSec }) => within(startSec, fromSec, toSec) && person.normalize("NFC") === label
+                ({ person, fromSec, toSec }) => within(startSec, fromSec, toSec) && person?.normalize("NFC") === label
             ) ||
                 decisions.some(
                     (item) =>
@@ -152,6 +152,7 @@ function transcriptPassages(input: AutomaticPolishInput): AutomaticPassage[] {
             !entry.guess &&
             !entry.unclear &&
             !entry.voices?.length &&
+            !entry.several &&
             label.length > 0 &&
             !label.startsWith("[") &&
             !isAnonymousSpeaker(label);

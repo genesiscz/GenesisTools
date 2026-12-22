@@ -39,7 +39,7 @@ export function speechOutputNames(options: {
 
     const lines = new TranscriptLines(meeting.transcript);
     const covered = [
-        ...(record.speakers.assignments ?? []).map((row) => ({ ...row, name: row.person })),
+        ...(record.speakers.assignments ?? []).flatMap((row) => (row.person ? [{ ...row, name: row.person }] : [])),
         ...record.items.flatMap((item) =>
             item.kind === "speaker-range" && item.status === "confirmed" && item.speaker
                 ? [{ label: item.label, fromSec: item.fromSec, toSec: item.toSec, name: item.speaker }]
@@ -87,7 +87,7 @@ export function possiblePeople(options: {
                 ...record.participants.map((person) => person.name),
                 ...(record.attendance?.people ?? []).map((person) => person.name),
                 ...options.participants.map((person) => person.name),
-                ...(record.speakers.assignments ?? []).map((row) => row.person),
+                ...(record.speakers.assignments ?? []).flatMap((row) => row.person ?? []),
             ],
         ],
         ["project", options.project.map((person) => person.name)],

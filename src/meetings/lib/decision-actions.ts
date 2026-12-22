@@ -144,7 +144,10 @@ export const DECISION_ACTION_OPTIONS = [
      */
     z.object({
         kind: z.literal("assign"),
-        person: z.string().trim().min(1),
+        /** Who said the lines. Absent only with `several`. */
+        person: z.string().trim().min(1).optional(),
+        /** Several people speak on each of these lines, so none of them has one person's name (ADR 0115). */
+        several: z.literal(true).optional(),
         email: z.string().trim().min(1).optional(),
         stretches: z
             .array(
@@ -196,6 +199,24 @@ export const decisionActionSchema = z
         if (action.kind === "set" && action.unset?.includes("seats") && (action.seats || action.seatsIfAbsent)) {
             ctx.addIssue({ code: "custom", message: "Cannot both set and unset seats.", path: ["unset"] });
         }
+        if (action.kind === "assign") {
+            if ((action.person === undefined) !== (action.several === true)) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: 'give one person, or "several": true when several voices speak there, never both',
+                    path: ["person"],
+                });
+            }
+
+            if (action.several && (action.samples || action.email)) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: "A line of several voices has no email and no sample of one person's voice",
+                    path: ["several"],
+                });
+            }
+        }
+
         if (action.kind !== "add") {
             return;
         }

@@ -11,10 +11,13 @@ export function heardSamples(store: MeetingStore, meeting: string): Map<SampleId
         new DecisionJournal({ store })
             .read(meeting)
             .toReversed()
-            .flatMap(({ action, actor, copiedFrom, revertedBy }) =>
-                action.kind === "assign" && isPersonActor(actor.kind) && !copiedFrom && !revertedBy
-                    ? (action.samples ?? []).map((id) => [id, action.person] as const)
-                    : []
-            )
+            .flatMap(({ action, actor, copiedFrom, revertedBy }) => {
+                if (action.kind !== "assign" || !isPersonActor(actor.kind) || copiedFrom || revertedBy) {
+                    return [];
+                }
+
+                const { person, samples } = action;
+                return person === undefined ? [] : (samples ?? []).map((id) => [id, person] as const);
+            })
     );
 }

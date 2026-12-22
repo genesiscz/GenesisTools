@@ -3355,6 +3355,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
                     speakers: {
                         rename(label: string, name: string): Promise<{ token: string | null }>;
                         assign(person: string, lines: string[]): Promise<unknown>;
+                        several(lines: string[]): Promise<unknown>;
                     };
                     items: { reopen(input: unknown): Promise<{ reopened: string[]; skipped: unknown[] }> };
                 };
@@ -3362,6 +3363,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         };
         const meeting = meetings.open(record.id);
         await expect(meeting.speakers.assign("Alex Example", ["soon"])).rejects.toThrow("start time");
+        await expect(meeting.speakers.several(["soon"])).rejects.toThrow("start time");
         const renamed = await meeting.speakers.rename("Speaker 2", "Alex Example");
 
         const journal = new DecisionJournal({ store });

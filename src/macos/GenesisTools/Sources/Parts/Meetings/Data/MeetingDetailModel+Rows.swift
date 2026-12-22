@@ -891,7 +891,9 @@ extension MeetingsWords {
         case "reopen": return "reopened \(items)"
         case "add": return "added findings"
         case "set": return "changed the meeting's project, title or labels"
-        case "assign": return "gave a stretch to \(action.person ?? "someone")"
+        case "assign":
+            if action.several == true { return "said that several people speak on a line" }
+            return "gave a stretch to \(action.person ?? "someone")"
         case "revert": return "undid a decision"
         case "comment": return "told the listening agent"
         case "voice-correction": return "retired voice suggestions after a voice library correction"

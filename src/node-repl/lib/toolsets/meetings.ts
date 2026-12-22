@@ -100,6 +100,7 @@ import {
     screen,
     screenTimelineMethod,
     set,
+    severalVoices,
     type show,
     speakers,
     suggest,
@@ -644,6 +645,26 @@ export class MeetingsToolset extends ReplToolset {
             return record;
         };
         const opened = () => OpenedMeeting.of(store, current());
+        const assignNamed = (
+            who: { person: string } | { several: true },
+            given: { lines: readonly string[]; reason?: string }
+        ) => {
+            const lines = given.lines.map((value) => {
+                const atSec = parseClock(value);
+                if (atSec === undefined) {
+                    throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
+                }
+
+                return { atSec };
+            });
+            return withMeetingsClient((client) =>
+                client.call("decision.apply", {
+                    meeting: id,
+                    action: { kind: "assign", ...who, lines },
+                    ...(given.reason ? { reason: given.reason } : {}),
+                })
+            );
+        };
         const liveId = meetingLiveId(id);
         const callLive = (method: "settings.get" | "settings.set" | "marker.add", params?: unknown) => {
             if (!readLiveRecording(liveId)) {
@@ -1010,22 +1031,10 @@ export class MeetingsToolset extends ReplToolset {
                 },
                 assign: async (person: string, lines: string[], options: { reason?: string } = {}) => {
                     const parsed = assignLines.params.parse({ person, lines, ...options });
-                    const stretchLines = parsed.lines.map((value) => {
-                        const atSec = parseClock(value);
-                        if (atSec === undefined) {
-                            throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
-                        }
-
-                        return { atSec };
-                    });
-                    return withMeetingsClient((client) =>
-                        client.call("decision.apply", {
-                            meeting: id,
-                            action: { kind: "assign", person: parsed.person, lines: stretchLines },
-                            ...(parsed.reason ? { reason: parsed.reason } : {}),
-                        })
-                    );
+                    return assignNamed({ person: parsed.person }, parsed);
                 },
+                several: async (lines: string[], options: { reason?: string } = {}) =>
+                    assignNamed({ several: true }, severalVoices.params.parse({ lines, ...options })),
             },
             assign: {
                 proposals: async () => {

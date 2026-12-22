@@ -12,7 +12,7 @@ import pc from "picocolors";
 import type { MeetingsParams, MeetingsResult } from "../lib/service/api";
 import { withMeetingsClient } from "../lib/service/client";
 import { fail, TOOL } from "../lib/shared";
-import { assignmentText } from "../lib/speaker-assign";
+import { assignedTo, assignmentText } from "../lib/speaker-assign";
 
 const MEETING_REF = "meeting id, a unique prefix, last, or wisprflow:<id>";
 const PERSON_REF = "a name (case and accents do not matter), an email, or an id from --json (email:…, name:…)";
@@ -232,17 +232,25 @@ interface AssignOptions {
     from?: string;
     to?: string;
     line?: string[];
+    several?: boolean;
     plan?: boolean;
     reason?: string;
     json?: boolean;
 }
 
 /** The action `people assign` asks the journal for, or the sentence that says what is missing. */
-function assignAction(person: string, opts: AssignOptions): MeetingsParams<"decision.plan">["action"] | string {
+function assignAction(
+    person: string | undefined,
+    opts: AssignOptions
+): MeetingsParams<"decision.plan">["action"] | string {
     const fromSec = opts.from === undefined ? undefined : parseClock(opts.from);
     const toSec = opts.to === undefined ? fromSec : parseClock(opts.to);
     const lines = (opts.line ?? []).map((value) => ({ value, atSec: parseClock(value) }));
     const badLine = lines.find((line) => line.atSec === undefined);
+
+    if ((person === undefined) !== (opts.several === true)) {
+        return "Name the person who said the lines, or give --several when several people speak on them, not both.";
+    }
 
     if ((opts.from !== undefined && fromSec === undefined) || (opts.to !== undefined && toSec === undefined)) {
         return "--from and --to take transcript times: 1:23:50, 23:50 or seconds.";
@@ -258,7 +266,7 @@ function assignAction(person: string, opts: AssignOptions): MeetingsParams<"deci
 
     return {
         kind: "assign",
-        person,
+        ...(person === undefined ? { several: true } : { person }),
         ...(opts.email ? { email: opts.email } : {}),
         ...(fromSec !== undefined && toSec !== undefined
             ? { stretches: [{ ...(opts.label ? { label: opts.label } : {}), fromSec, toSec }] }
@@ -269,7 +277,7 @@ function assignAction(person: string, opts: AssignOptions): MeetingsParams<"deci
     };
 }
 
-async function assign(meeting: string, person: string, opts: AssignOptions): Promise<void> {
+async function assign(meeting: string, person: string | undefined, opts: AssignOptions): Promise<void> {
     const action = assignAction(person, opts);
 
     if (typeof action === "string") {
@@ -289,7 +297,7 @@ async function assign(meeting: string, person: string, opts: AssignOptions): Pro
             }
 
             for (const change of planned.entry?.assignments ?? []) {
-                out.println(change.after ? `${assignmentText(change.after)} → ${change.after.person}` : change.id);
+                out.println(change.after ? `${assignmentText(change.after)} → ${assignedTo(change.after)}` : change.id);
             }
 
             for (const stretch of planned.reach.stretches ?? []) {
@@ -325,12 +333,16 @@ async function assign(meeting: string, person: string, opts: AssignOptions): Pro
         }
 
         if (!decided.entry) {
-            ui.info("Nothing changed: those lines are that person's already.");
+            ui.info(
+                person === undefined
+                    ? "Nothing changed: those lines already say that several voices speak."
+                    : "Nothing changed: those lines are that person's already."
+            );
             return;
         }
 
         const given = (decided.entry.assignments ?? []).flatMap((change) => (change.after ? [change.after] : []));
-        ui.ok(`${given.map(assignmentText).join(", ")} → ${person.trim()}`);
+        ui.ok(`${given.map(assignmentText).join(", ")} → ${assignedTo({ person: person?.trim() })}`);
         ui.dim(`Undo: ${TOOL} people unassign ${meeting} ${decided.entry.token}`);
     } catch (err) {
         fail(err);
@@ -534,8 +546,9 @@ export function registerPeopleCommand(program: Command): void {
     people
         .command("assign")
         .argument("<meeting>", MEETING_REF)
-        .argument("<person>", "who said them: a name (a new one is fine)")
-        .description("Give lines of one meeting to a person, without renaming the whole label")
+        .argument("[person]", "who said them: a name (a new one is fine); left out with --several")
+        .description("Give lines of one meeting to a person, or say that several people speak on them (--several)")
+        .option("--several", "several people speak on each of these lines, so no line shows one person's name")
         .option("--from <time>", "the stretch's start (transcript time)")
         .option("--to <time>", "the stretch's end (the start by default)")
         .option("--label <label>", "only this source label's lines in the stretch (every voice by default)")

@@ -84,6 +84,10 @@ export function collectTruth(options: {
     }
 
     for (const assignment of record.speakers.assignments ?? []) {
+        if (assignment.person === undefined) {
+            continue;
+        }
+
         const matched = lines
             .startingBetween(assignment.fromSec - LINE_AT_TOLERANCE_SEC, assignment.toSec + LINE_AT_TOLERANCE_SEC)
             .filter(({ entry }) => entry.speaker === assignment.label);

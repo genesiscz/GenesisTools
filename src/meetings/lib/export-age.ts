@@ -37,7 +37,7 @@ function nameKeys(record: MeetingRecord): Set<string> {
     const names = [
         ...record.participants.flatMap((person) => [person.name, ...(person.aliases ?? [])]),
         ...Object.values(record.speakers.labels),
-        ...(record.speakers.assignments ?? []).map((assignment) => assignment.person),
+        ...(record.speakers.assignments ?? []).flatMap((assignment) => assignment.person ?? []),
         ...record.items.flatMap((item) => (item.kind === "speaker-range" && item.speaker ? [item.speaker] : [])),
     ];
     return new Set(names.flatMap(speakerVoices).map(nameKey));

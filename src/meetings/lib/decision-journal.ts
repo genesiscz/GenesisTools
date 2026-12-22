@@ -80,6 +80,7 @@ import {
     answerQuestion,
     dictionaryQuestion,
     learnedEntry,
+    otherPartWaits,
     settleLookAlikes,
     siblingChoices,
     skipQuestion,
@@ -103,6 +104,7 @@ import { TOOL } from "./shared";
 import {
     type AssignReachStretch,
     assignConflictText,
+    assignedTo,
     assignmentChanges,
     assignmentConflicts,
     assignmentsOf,
@@ -111,6 +113,7 @@ import {
     putAssignments,
     renameJoinsWarning,
     revertAssignments,
+    withdrawSeveral,
 } from "./speaker-assign";
 import { needsSpeakerReview } from "./speaker-scores";
 import { decisionLedger, ledgerEntryFor, lineOf, type NameDeciders, renameKey } from "./transcript-corrections";
@@ -288,6 +291,21 @@ interface ActionContext {
      * then makes it the person's (voice seeds and learning read only a person's assignments).
      */
     adopts?(assignment: SpeakerAssignment): boolean;
+}
+
+/** The items a decision names one by one: the lines of an answered question, a respelled range, a confirm of one item. */
+function directlyNamed(record: MeetingRecord, action: RecordAction): MeetingItem[] {
+    const byRef = (ref: string) => record.items.find((item) => item.id === itemIdOf(record, ref));
+
+    if (action.kind === "respell" || (action.kind === "confirm" && action.items.length === 1)) {
+        const item = byRef(action.kind === "respell" ? action.item : action.items[0]!);
+        return item ? [item] : [];
+    }
+
+    const question = action.kind === "answer" ? byRef(action.question) : undefined;
+    return question?.kind === "question" && question.status === "confirmed" && !otherPartWaits(record, question)
+        ? record.items.filter((item) => question.decides.includes(item.id))
+        : [];
 }
 
 interface ActionHandler<K extends JournalActionKind> {
@@ -1163,7 +1181,7 @@ const ACTIONS: { [K in JournalActionKind]: ActionHandler<K> } = {
                 (conflict) => assignConflictText(conflict, action.person)
             );
             putAssignments(record, assigned, now, adopts);
-            const change = assigned.map((one) => `${assignmentText(one)} → ${one.person}`).join(", ");
+            const change = assigned.map((one) => `${assignmentText(one)} → ${assignedTo(one)}`).join(", ");
             return {
                 history: { command: "speakers assign", change },
                 skipped,
@@ -2719,6 +2737,15 @@ export class DecisionJournal {
             }
 
             let changes = itemChanges(items, record.items);
+
+            if (isPersonActor(request.actor.kind)) {
+                const changed = new Set(changes.map((change) => change.id));
+                withdrawSeveral(
+                    record,
+                    directlyNamed(record, action).filter((item) => changed.has(item.id))
+                );
+            }
+
             const labelled = labelChanges(labels, record.speakers.labels);
             const fielded = fieldChanges(fieldsBefore, fieldValues(record));
             const assigned = assignmentChanges(assignmentsBefore, record.speakers.assignments ?? []);

@@ -1,20 +1,72 @@
 import { isDeepStrictEqual } from "node:util";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
-import { isPersonActor, type MeetingRecord, nextId, type SpeakerAssignment } from "@genesiscz/utils/meetings/record";
+import {
+    isPersonActor,
+    type MeetingItem,
+    type MeetingRecord,
+    nextId,
+    SEVERAL_VOICES,
+    type SpeakerAssignment,
+} from "@genesiscz/utils/meetings/record";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { formatClock } from "@genesiscz/utils/transcribe/render";
 import type { SpeakerHint } from "@genesiscz/utils/transcribe/speakers";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { AssignmentChange, DecisionAction, DecisionSkip } from "./decision-actions";
 
+type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
+
 /**
  * The decision journal's `assign` (G-SPK-2, R21, R44): lines given to a person for one meeting. The record keeps one
  * `speakers.assignments` entry per source label and stretch, and the corrected transcript applies each as a range of
  * that label (after the items' ranges, so a person's own act wins). No meeting other than this one changes.
+ *
+ * The second form says that several people speak on a line and names nobody (`several`, ADR 0115). It is kept per line,
+ * so a later answer about one line takes back that line alone.
  */
 
 type AssignAction = Extract<DecisionAction, { kind: "assign" }>;
-type Assigned = Omit<SpeakerAssignment, "id" | "at">;
+type WithoutAct<T> = T extends unknown ? Omit<T, "id" | "at"> : never;
+type Assigned = WithoutAct<SpeakerAssignment>;
+
+/** A transcript line as the assignments address it. `index`: its source line index, when the caller knows it. */
+interface AddressedLine {
+    label: string;
+    atSec: number;
+    index?: number;
+}
+
+export function assignmentCovers(assignment: Assigned, line: AddressedLine): boolean {
+    return (
+        assignment.label === line.label &&
+        line.atSec >= assignment.fromSec - LINE_AT_TOLERANCE_SEC &&
+        line.atSec <= assignment.toSec + LINE_AT_TOLERANCE_SEC &&
+        (assignment.transcriptLine === undefined ||
+            line.index === undefined ||
+            assignment.transcriptLine === line.index)
+    );
+}
+
+/** The assignment that stands on a line: the latest act, whatever its place in the list. */
+export function standingAssignment(
+    assignments: readonly SpeakerAssignment[] | undefined,
+    line: AddressedLine
+): SpeakerAssignment | undefined {
+    let latest: SpeakerAssignment | undefined;
+
+    for (const one of assignments ?? []) {
+        if (assignmentCovers(one, line) && (!latest || one.at >= latest.at)) {
+            latest = one;
+        }
+    }
+
+    return latest;
+}
+
+/** Whom an assignment names, as a person reads it. */
+export function assignedTo(assignment: { person?: string }): string {
+    return assignment.person ?? SEVERAL_VOICES;
+}
 
 /** A stretch as a person reads it: `Speaker 3 0:12–0:30`. */
 export function assignmentText(assignment: Pick<SpeakerAssignment, "label" | "fromSec" | "toSec">): string {
@@ -27,7 +79,11 @@ export function assignmentText(assignment: Pick<SpeakerAssignment, "label" | "fr
 
 /** Whether an action needs the transcript: a stretch of every label, or a line named by its start. */
 export function assignNeedsTranscript(action: AssignAction): boolean {
-    return (action.lines?.length ?? 0) > 0 || (action.stretches ?? []).some((stretch) => !stretch.label);
+    return (
+        action.several === true ||
+        (action.lines?.length ?? 0) > 0 ||
+        (action.stretches ?? []).some((stretch) => !stretch.label)
+    );
 }
 
 /** The labels with a line that starts inside the stretch (the line tolerance at both ends). */
@@ -52,13 +108,31 @@ export function assignmentsOf(
     action: AssignAction,
     transcript: readonly TranscriptEntry[] | undefined
 ): { assigned: Assigned[]; skipped: DecisionSkip[] } {
-    const person = action.person.trim();
+    const person = action.person?.trim();
     const email = action.email?.trim() ? { email: action.email.trim() } : {};
     const assigned: Assigned[] = [];
     const skipped: DecisionSkip[] = [];
+    const push = (one: Assigned) => {
+        if (!assigned.some((known) => sameStretch(known, one))) {
+            assigned.push(one);
+        }
+    };
     const add = (label: string, fromSec: number, toSec: number) => {
-        if (!assigned.some((one) => one.label === label && one.fromSec === fromSec && one.toSec === toSec)) {
-            assigned.push({ label, fromSec, toSec, person, ...email });
+        if (person !== undefined) {
+            push({ label, fromSec, toSec, person, ...email });
+            return;
+        }
+
+        // Several voices are said of a line, never of a stretch: each line of it is one entry.
+        for (const [index, line] of (transcript ?? []).entries()) {
+            const at = line.startSec;
+            if (
+                at !== undefined &&
+                line.text.trim() &&
+                assignmentCovers({ label, fromSec, toSec, several: true }, { label: line.speaker, atSec: at })
+            ) {
+                push({ label, fromSec: at, toSec: at, several: true, transcriptLine: index });
+            }
         }
     };
 
@@ -106,10 +180,25 @@ export function assignmentsOf(
             continue;
         }
 
-        add(line.speaker, line.startSec, line.startSec);
+        if (person === undefined && found?.kind === "found") {
+            const at = line.startSec;
+            push({ label: line.speaker, fromSec: at, toSec: at, several: true, transcriptLine: found.index });
+        } else {
+            add(line.speaker, line.startSec, line.startSec);
+        }
     }
 
     return { assigned, skipped };
+}
+
+/** Whether two assignments are about the same lines. Two lines of one second are told apart by their address. */
+function sameStretch(a: Assigned, b: Assigned): boolean {
+    return (
+        a.label === b.label &&
+        a.fromSec === b.fromSec &&
+        a.toSec === b.toSec &&
+        (a.transcriptLine === undefined || b.transcriptLine === undefined || a.transcriptLine === b.transcriptLine)
+    );
 }
 
 /**
@@ -130,9 +219,7 @@ export function putAssignments(
     const next = [...(record.speakers.assignments ?? [])];
 
     for (const one of assigned) {
-        const index = next.findIndex(
-            (known) => known.label === one.label && known.fromSec === one.fromSec && known.toSec === one.toSec
-        );
+        const index = next.findIndex((known) => sameStretch(known, one));
         const known = index >= 0 ? next[index] : undefined;
 
         if (known && known.person === one.person && known.email === one.email) {
@@ -155,6 +242,37 @@ export function putAssignments(
     }
 
     record.speakers.assignments = next;
+}
+
+/**
+ * Takes back "several voices" on the one line that a person's later decision names: a direct answer, or a confirm of
+ * that line's own range. A decision about many lines says nothing about this one, so it leaves the statement alone. A
+ * part of a split line takes it back with the last part, because one part alone would name the whole line.
+ */
+export function withdrawSeveral(record: MeetingRecord, decided: readonly MeetingItem[]): void {
+    const [range, more] = decided.filter((item): item is RangeItem => item.kind === "speaker-range");
+
+    if (!range || more || range.status !== "confirmed" || range.fromSec !== range.toSec || !range.speaker) {
+        return;
+    }
+
+    const address = range.evidence?.transcriptLine;
+    const line = {
+        label: range.label,
+        atSec: range.fromSec,
+        ...(typeof address === "number" ? { index: address } : {}),
+    };
+    const kept = (record.speakers.assignments ?? []).filter((one) => !(one.several && assignmentCovers(one, line)));
+
+    if (kept.length === record.speakers.assignments?.length) {
+        return;
+    }
+
+    if (kept.length > 0) {
+        record.speakers.assignments = kept;
+    } else {
+        delete record.speakers.assignments;
+    }
 }
 
 /** Whether an assignment made after this one gives part of its stretch (the line tolerance at both ends) to another person. */
@@ -263,7 +381,7 @@ const samePerson = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.
 export function assignmentConflicts(options: {
     record: MeetingRecord;
     transcript?: readonly TranscriptEntry[];
-    assigned: ReadonlyArray<Pick<SpeakerAssignment, "label" | "fromSec" | "toSec" | "person">>;
+    assigned: readonly Assigned[];
 }): AssignConflict[] {
     const { record, transcript, assigned } = options;
     const conflicts: AssignConflict[] = [];
@@ -284,7 +402,9 @@ export function assignmentConflicts(options: {
             const fromSec = Math.max(item.fromSec, one.fromSec) - LINE_AT_TOLERANCE_SEC;
             const toSec = Math.min(item.toSec, one.toSec) + LINE_AT_TOLERANCE_SEC;
 
-            if (one.label !== item.label || toSec < fromSec || answered.every((name) => samePerson(name, one.person))) {
+            const agrees = (name: string) => one.person !== undefined && samePerson(name, one.person);
+
+            if (one.label !== item.label || toSec < fromSec || answered.every(agrees)) {
                 continue;
             }
 
@@ -296,12 +416,13 @@ export function assignmentConflicts(options: {
                     ? segments.map((segment) => segment.speaker)
                     : [item.speaker ?? ""];
             const lines = transcript?.filter(
-                (line) =>
+                (line, index) =>
                     line.speaker === item.label &&
                     line.startSec !== undefined &&
                     line.startSec >= fromSec &&
                     line.startSec <= toSec &&
-                    !answerOf(line).every((name) => samePerson(name, one.person))
+                    (one.transcriptLine === undefined || one.transcriptLine === index) &&
+                    !answerOf(line).every(agrees)
             ).length;
 
             if (lines === 0) {
@@ -323,8 +444,12 @@ export function assignmentConflicts(options: {
 }
 
 /** A conflict as the plan, the command and the window say it. */
-export function assignConflictText(conflict: AssignConflict, person: string): string {
-    return `${assignmentText(conflict)} is ${conflict.speaker} by a person's answer (${conflict.item}): this gives it to ${person.trim()} instead`;
+export function assignConflictText(conflict: AssignConflict, person: string | undefined): string {
+    const instead =
+        person === undefined
+            ? "this says that several voices speak there"
+            : `this gives it to ${person.trim()} instead`;
+    return `${assignmentText(conflict)} is ${conflict.speaker} by a person's answer (${conflict.item}): ${instead}`;
 }
 
 /**
@@ -374,6 +499,11 @@ export function assignmentReach(options: {
     const setOf = (present: string[]) => [...present].sort().join("\n");
 
     for (const one of assigned) {
+        // Several voices on one line say nothing about the other lines of its label.
+        if (one.person === undefined) {
+            continue;
+        }
+
         for (const hint of options.hints) {
             if (!("ranges" in hint) || hint.label !== one.label) {
                 continue;
