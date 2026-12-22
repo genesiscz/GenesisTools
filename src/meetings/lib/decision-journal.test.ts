@@ -112,6 +112,7 @@ import {
 import { reviewRow } from "./review-rows";
 import { MEETINGS_PROTOCOL, meetingsMethod } from "./service/api";
 import { InProcessMeetingsClient, type MeetingsClient, SocketMeetingsClient } from "./service/client";
+import { meetingsServiceDir } from "./service/launch";
 import { startMeetingsService } from "./service/service";
 import type { MeetingVoiceJobs } from "./service/voice-jobs";
 import { saveSourceCopy } from "./source-copy";
@@ -1011,6 +1012,21 @@ describe("speaker answers and their project voice prints", () => {
                 ["Alice Example", 0, false, false],
                 ["Alice Example", 5, false, true],
             ]);
+            // `items recheck` can open the old question again. The heard sample stands on the hearing, the other one falls.
+            const answered = structuredClone(fx.store.read(fx.meeting.id)!.items);
+            const setItems = (items: MeetingItem[]) =>
+                fx.store.update(fx.meeting.id, { command: "test", change: "items" }, (draft) => {
+                    draft.items = items;
+                });
+            await setItems(
+                answered.map((item) =>
+                    item.kind === "question"
+                        ? { ...item, status: "suggested", answer: undefined, decidedAt: undefined, decision: undefined }
+                        : item
+                )
+            );
+            expect(read()?.guess).toMatchObject({ eligible: 1, exclusions: { "item-not-confirmed": 1 } });
+            await setItems(answered);
             await journal.revert({ meeting: fx.meeting.id, token: right.entry!.token, actor: person });
             expect(read()?.guess?.eligible).toBe(1);
             // The person hears Bob: the sample counts once it is moved to him.
@@ -2819,6 +2835,8 @@ describe("speaker answers and their project voice prints", () => {
             ]);
             expect({ exitCode, errors: exitCode ? errors : "" }).toEqual({ exitCode: 0, errors: "" });
             expect(output).toContain('"token"');
+            // The confirm asks for a run of the engine, and a test's child starts no service for it.
+            expect(existsSync(join(meetingsServiceDir(), "service.json"))).toBe(false);
             expect(new DecisionJournal({ store: new MeetingStore() }).read(meeting)[0]).toMatchObject({
                 actor: { kind: "cli" },
             });
@@ -7263,7 +7281,7 @@ describe("the recheck of answers that named lines outside their clip", () => {
                 changes = itemChanges(before, record.items);
             });
             const action = { kind: "answer", question: named, answer, ...(replaces ? { replaces } : {}) };
-            append({ token, at, actor: person, action, question: named, settled, changes });
+            append({ token, at, actor: person, action, question: named, decided: [named], settled, changes });
             return token;
         };
         const ranges = () =>
@@ -7286,6 +7304,13 @@ describe("the recheck of answers that named lines outside their clip", () => {
             });
             const old = await past(asked(extra));
             const token = await old.oldAnswer({ answer: "Alice" });
+            // The answer teaches the voice of its clip, so it stays a person's own answer when its lines get fewer.
+            const { authorityAt } = await import("./engine/learning/authority");
+            const authority = () =>
+                authorityAt({ journal: old.journal.read(old.id), asOf: new Date().toISOString() }).find(
+                    (claim) => claim.item === "i3"
+                );
+            expect(authority()).toMatchObject({ origin: "direct", disposition: "confirmed" });
             const before = old.items();
             expect(await recheckAnswers(old.access)).toMatchObject({
                 status: "preview",
@@ -7297,6 +7322,7 @@ describe("the recheck of answers that named lines outside their clip", () => {
             expect(old.ranges()).toEqual(fresh.ranges());
             expect(old.byId("i1")).toMatchObject({ fromSec: 20, toSec: 40, decision: { token } });
             expect(old.byId("i3")).toMatchObject({ status: "confirmed", decides: ["i1"] });
+            expect(authority()).toMatchObject({ origin: "direct", disposition: "confirmed" });
             expect(old.items().at(-1)).toMatchObject({ status: "suggested", evidence: { notPlayedBy: "i3" } });
         }
     });

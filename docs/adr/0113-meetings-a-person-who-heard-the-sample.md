@@ -18,8 +18,9 @@ only delete it.
    an optional list `samples`: the saved samples of these lines that the person played, each with the named person's
    voice alone. It is the same act as naming the line, so it has the same Undo.
 2. **Such a sample supports a guess** (`heard`) when its owner is the person who was named. That holds for a sample of
-   another line, a sample with a refused window, a contradicted one and one that sounds like another person. It never
-   supports an applied name: a guess stays a guess with a percentage.
+   another line, a sample with a refused window, a contradicted one, one that sounds like another person, and one whose
+   question is open again (ADR 0116, "The past"): it stands on the hearing, not on the old answer. It never supports an
+   applied name: a guess stays a guess with a percentage.
 3. **Only a person hears.** The decision of an agent, an undone one and one that was copied from another recording
    count for nothing. The latest decision about a sample wins.
 4. **A wrong owner is repaired by a move and the ear together.** The move gives the sample to the right person, and the

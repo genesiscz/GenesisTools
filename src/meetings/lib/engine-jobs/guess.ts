@@ -1,12 +1,17 @@
+import { join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingItem, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import { askWithVoices } from "../assign";
+import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
 import { isNotCompared, notCompared, unheardReason } from "../engine/input/RecordingInputs";
+import { MeetingEngine } from "../engine/MeetingEngine";
 import { resolveMode } from "../engine/modes/resolve";
 import { StaleSuggestionError } from "../suggest";
 import { type RunSuggestOptions, runSuggest } from "../suggest-run";
-import { ENGINE_STEP_ORDER, type EngineStep } from "./job";
+import { AUTOMATIC_TRIGGERS, ENGINE_STEP_ORDER, type EngineJobTrigger, type EngineStep } from "./job";
 
 const resultSchema = z.object({
     guesses: z.number(),
@@ -27,6 +32,9 @@ export const guessEventSchema = z.discriminatedUnion("kind", [
 ]);
 export type GuessEvent = z.output<typeof guessEventSchema>;
 export type GuessResult = z.output<typeof resultSchema>;
+
+/** The worker's last argument when a Meetings window is open. */
+export const WINDOW_OPEN = "window-open";
 
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
@@ -87,21 +95,39 @@ function counts(fresh: readonly MeetingItem[]): { guesses: number; questions: nu
     return { guesses: fresh.length - questions, questions };
 }
 
+/** Why a run after answers compared nothing, and what makes the next one work. */
+export function notKeptNote(meeting: string): string {
+    return `The voices of this recording are not saved, so nothing was compared and no guess changed. A full run hears them once: ${toolCommand("meetings jobs start", meeting)}`;
+}
+
+/** Questions the run would have changed or closed, and left alone because somebody may be answering them. */
+export function heldNote(held: number): string {
+    return held === 1
+        ? "1 open question stayed as it was, because you may be looking at it."
+        : `${held} open questions stayed as they were, because you may be looking at them.`;
+}
+
 /**
  * The run after a recording: `suggest` with every rule, in the mode saved for the meeting or its project, else
  * `automatic` (the row `finish` has, because nobody chose the older `legacy` default for a run nobody started). It
  * writes suggested items and applies none. No actor: nobody is asked and no window opens. An edit that lands while it
  * plans always wins; after the attempts of one `runSuggest` it tries once more, then the run fails. When a time limit
  * stopped the analysis of the sound, it listens once more too.
+ *
+ * The run after answers (ADR 0119) does less, because it must cost nothing: only the rules about speakers, from the
+ * voices an earlier run kept, with no model. Without kept voices it changes nothing and says so. An automatic run also
+ * leaves the open questions alone while a Meetings window or a listen round may show them.
  */
 export async function runGuess(options: {
     store: MeetingStore;
     meeting: string;
+    trigger?: EngineJobTrigger;
+    windowOpen?: boolean;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
     suggest?: (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
 }): Promise<GuessResult> {
-    const { store, tell, signal } = options;
+    const { store, tell, signal, trigger = "recording-end" } = options;
     const record = store.read(options.meeting);
 
     if (!record) {
@@ -109,7 +135,20 @@ export async function runGuess(options: {
     }
 
     const { mode } = resolveMode({ command: "finish", record, config: await new MeetingsConfigStore().read() });
-    const notes = missingNotes(record);
+    const afterAnswers = trigger === "answers";
+
+    if (
+        afterAnswers &&
+        !(MeetingEngine.named(mode).needsRecording && KeptDetections.of(store.folder(record.id)).exists())
+    ) {
+        const text = notKeptNote(record.id);
+        tell({ kind: "note", text });
+        return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: [text] };
+    }
+
+    const notes = afterAnswers ? [] : missingNotes(record);
+    const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
+    const questionsInUse = () => options.windowOpen === true || roundRunning(answerLog);
 
     for (const text of notes) {
         tell({ kind: "note", text });
@@ -121,7 +160,9 @@ export async function runGuess(options: {
             store,
             record: store.read(record.id) ?? record,
             mode,
-            rules: ["speakers", "evidence", "terms"],
+            rules: afterAnswers ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
+            ...(afterAnswers ? { keptVoicesOnly: true } : {}),
+            ...(AUTOMATIC_TRIGGERS.has(trigger) ? { questionsInUse } : {}),
             signal,
             onStep: (next) => {
                 if (next !== step) {
@@ -167,6 +208,18 @@ export async function runGuess(options: {
         tell({ kind: "note", text });
     }
 
+    if (afterAnswers && run.unheard?.some(({ reason }) => reason === NOT_HEARD)) {
+        const text = notKeptNote(record.id);
+        tell({ kind: "note", text });
+        return { guesses: 0, questions: 0, mode: run.mode.mode, words: "off", calls: [], notes: [text] };
+    }
+
+    if (run.held) {
+        const text = heldNote(run.held);
+        tell({ kind: "note", text });
+        notes.push(text);
+    }
+
     const heard = voiceNote(store.read(record.id) ?? record, run.voices);
 
     if (heard) {
@@ -174,7 +227,10 @@ export async function runGuess(options: {
         notes.push(heard);
     }
 
-    await askWithVoices(store, record.id);
+    if (!afterAnswers) {
+        await askWithVoices(store, record.id);
+    }
+
     const { witness = "off", calls = [] } = run.words ?? {};
     return {
         ...counts(run === first ? run.fresh : stillOpen(store.read(record.id), [...first.fresh, ...run.fresh])),

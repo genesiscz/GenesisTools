@@ -1823,6 +1823,94 @@ describe("a word question finds its own occurrence of the heard words", () => {
     });
 });
 
+describe("the engine guesses during a round (ADR 0119)", () => {
+    const guess = (id: string, atSec: number, speaker: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        kind: "speaker-range",
+        status: "suggested",
+        label: atSec < 10 ? "Speaker 1" : "Speaker 2",
+        speaker,
+        fromSec: atSec,
+        toSec: atSec,
+        confidence: 0.4,
+        rules: [MeetingRule.LeavePhrase],
+        suggestedAt: now,
+        ...extra,
+    });
+
+    /** The person is asked about a line, the engine ends a run, and then the person answers. */
+    async function round(questionsInUse?: () => boolean) {
+        const { ordinary, makeCall } = await import("./testing/scenarios");
+        const { runSuggest } = await import("./suggest-run");
+        const { store, record, meeting } = await makeCall({ scenario: ordinary });
+        const asked = question("i2", {
+            fromSec: 10,
+            toSec: 20,
+            decides: ["i1", "i4"],
+            question: "Is Dana Oak speaking here?",
+        });
+        const decided = guess("i3", 0, "Cyril Example", {
+            status: "confirmed",
+            decidedAt: now,
+            decision: { token: "kept", previous: { status: "suggested" }, actor: { kind: "listen" } },
+        });
+        // An earlier run gave one of the asked lines another guess, so the next run asks this question no more.
+        const replaced = guess("i4", 10, "Robin Vale", { status: "rejected", evidence: { retired: "seat changed" } });
+        await store.update(record.id, { command: "test", change: "an open question" }, (current) => {
+            current.items = [guess("i1", 10, "Dana Oak"), asked, decided, replaced] as MeetingItem[];
+        });
+        const items = () => store.read(record.id)!.items;
+        const before = items();
+        let after: MeetingItem[] = [];
+        let held: number | undefined;
+        const adapter = new ScriptedAdapter([
+            async () => {
+                const run = await runSuggest({
+                    store,
+                    record: store.read(record.id)!,
+                    rules: ["speakers", "evidence"],
+                    ...(questionsInUse ? { questionsInUse } : {}),
+                });
+                held = run.held;
+                after = items();
+                return { answer: "Alice Example" };
+            },
+        ]);
+        await new ListenSession({
+            store,
+            meeting: store.read(record.id)!,
+            logPath: join(store.folder(record.id), ANSWER_LOG_FILE),
+            adapter,
+            budget: 10,
+            minPriority: 0,
+            longestClipSec: 30,
+            split: { transcript: async () => meeting.transcript },
+            ledger: () => {},
+        }).run();
+        const byId = (rows: MeetingItem[], id: string) => rows.find((item) => item.id === id);
+        return { before, after, held, now: items(), byId, notes: adapter.notes, meeting };
+    }
+
+    test("without the hold a run withdraws the asked question, and the answer is lost", async () => {
+        const { after, now: end, byId, notes } = await round();
+        expect(byId(after, "i2")).toMatchObject({ status: "rejected", evidence: { retired: "speaker-eligibility" } });
+        expect(byId(end, "i2")).toMatchObject({ status: "rejected" });
+        expect(notes.map((note) => note.kind)).toEqual(["ended"]);
+    });
+
+    test("a held question keeps its text, its lines and its answer, and a decided line never changes", async () => {
+        const { before, after, now: end, byId, notes, held } = await round(() => true);
+        expect(held).toBe(1);
+        expect(byId(after, "i2")).toEqual(byId(before, "i2"));
+        expect(byId(after, "i1")).toMatchObject({ status: "suggested", fromSec: 10, toSec: 10 });
+        expect(byId(after, "i3")).toEqual(byId(before, "i3"));
+        expect(after.filter((item) => item.kind === "question" && item.fromSec === 10)).toHaveLength(1);
+        expect(notes.map((note) => note.kind)).toEqual(["decided", "ended"]);
+        expect(byId(end, "i1")).toMatchObject({ status: "confirmed", speaker: "Alice Example" });
+        expect(byId(end, "i3")).toEqual(byId(before, "i3"));
+    });
+});
+
 test("failed undo preserves the confirmed decision's ledger entry", async () => {
     const fx = await fixture([
         term("i1", 10, { proposed: "ADA" }),

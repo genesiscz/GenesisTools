@@ -39,7 +39,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `decide <meeting> --action '<json>' [--reason <text>] [--plan] [--json]` | Plan or apply any typed journal action, including respell, assign and scoped/replacement answers, through the service or the same in-process adapter. `--plan` writes nothing. Applying refuses a decision already made by another caller. |
 | `journal <meeting> [--item i42\|Q12] [--limit <n>] [--json]` | Who decided what in the meeting, when and why, newest first: one entry per decision (a person in the window, a person in `listen`, a person at the command line, an agent with its harness and session, a rule), with its reason and the items it changed. An Undo names the entry it undid. Comments sent to the listening agent are entries too (kind `comment`). `--json` prints `{ meeting, entries }` |
 | `jobs [list] [--meeting <m>] [--active] [--json]`, `jobs show\|log\|follow\|cancel <job>`, `jobs start <meeting> [--follow]` | What the engine does by itself after a recording (see "After a recording"): each job, why it waits, its step and what it said. `follow` prints the lines live and exits 0 when the job is done, 1 when it failed or was cancelled. `<job>` is an id, a unique start of it, or a meeting id. REPL: `meetings.jobs.list/show/log/start/cancel` |
-| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `engine.onBattery` (`wait`, `run`) and `engine.afterFinish` (`off`, `summary`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
+| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `engine.afterAnswers` (`guess`, `off`), `engine.onBattery` (`wait`, `run`) and `engine.afterFinish` (`off`, `summary`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
 | `serve [--detach] [--status] [--stop] [--no-idle]` | The Meetings service: the one owner of the meetings store while it runs, which the window, the CLI and agents reach over `<genesis-tools>/meetings-service/service.sock` (`service.json` beside it names its pid and checkout). A command finds it by itself and answers in its own process when none runs, with the same output. It exits after 10 minutes with no connection and when its code changes. `--stop` stops it (none running is no failure). The settings page's library is on it too: `projects.add`, `projects.rename`, `projects.remove`, `projects.labels`, `projects.unpair`, `projects.preview`, `dictionary.show`, `dictionary.add`, `dictionary.remove`, `dictionary.test` and `config.edit`, which `projects`, `dictionary` and `config edit` call with the same output |
 | `reopen <meeting> --actor agent --since <time> [--plan] [--json]` | Preview with `--plan` first. The command undoes active agent journal decisions since an inclusive date, timestamp or local time, newest first. It skips copied history, prior Undo entries, comments and library corrections. It cannot rewind unjournaled model runs. Each token commits separately. A concurrent change can stop the sequence. |
 | `reopen <meeting> <ids…> [--token <token>] [--reason <text>] [--json]` | Put confirmed or rejected items back to suggested (the Undo of confirm and reject). `--token` undoes one decision, by the token that `confirm --json` or `reject --json` printed; when another decision changed one of its items since, it is refused with `[item-changed]`. A question is reopened only by `listen`, and a confirm's line in the corrections ledger stays |
@@ -147,8 +147,24 @@ stderr while a job of the meeting waits or runs, and put `job` into their `--jso
 goes to stderr as JSON). `suggest`, `finish`, `voices apply` and `items by-channel` write the same items, so they refuse
 with `job-running` while it runs. `--wait` on any of them waits for the job first, up to an hour.
 
-Turn it off with `tools meetings jobs set engine.afterRecording off` (`--project <name>` for one project), or let it run on
-battery with `jobs set engine.onBattery run`. The jobs and their logs are in `meetings-cache/jobs/`. The design is ADR 0087.
+### After your answers
+
+An answer names the lines that its clip played. A minute after your last statement about who speaks (an answer, an
+assignment, a split, a confirm or a rejection of a speaker, or the Undo of one), the engine guesses the other lines again
+by itself. The end of a `listen` round, the last open question, and the close of the last Meetings window start it at
+once. It is one run for a round. A new answer during the run stops it, and it starts again when the answers stop. A word,
+a skip and a decision of an agent start nothing.
+
+The run costs nothing: it compares the voices that an earlier run heard, and asks no model. When the voices of the
+recording are not saved yet, the job says so and changes nothing; `tools meetings jobs start <meeting>` hears them once.
+While a round or a Meetings window is open, the open questions keep their text and stay open. Turn it off with
+`tools meetings jobs set engine.afterAnswers off` (`--project <name>` for one project). It waits for power like the run
+after a recording. The design is ADR 0119.
+
+### Settings of these runs
+
+Turn the run after a recording off with `tools meetings jobs set engine.afterRecording off` (`--project <name>` for one project), or let it run on
+battery with `jobs set engine.onBattery run`. `jobs settings` shows every value and where it comes from. The jobs and their logs are in `meetings-cache/jobs/`. The design is ADR 0087.
 
 ### What the automatic speaker labels mean
 

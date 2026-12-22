@@ -23,7 +23,7 @@ import {
     voiceSample,
 } from "../voices";
 import type { MeetingsParsedParams, MeetingsResult, VOICES_METHODS } from "./api";
-import { actorOfCall } from "./decision-handlers";
+import { actorOfCall, guessAgain } from "./decision-handlers";
 import { type MeetingsCallContext, type MeetingsHandlerDeps, recordOf, refusal, voicePassProgress } from "./handlers";
 
 async function deviceOfferMinimum(deps: MeetingsHandlerDeps) {
@@ -182,6 +182,7 @@ export function voicesHandlers(
             const result = await applyCorrectionDraft({ store, ...params, meeting, actor });
             if (result.entry) {
                 context.emit?.("decision.applied", { meeting, entry: result.entry });
+                await guessAgain(deps, store, result.entry);
             }
             return result;
         },

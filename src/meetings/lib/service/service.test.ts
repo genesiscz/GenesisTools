@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
     existsSync,
     mkdirSync,
@@ -71,7 +71,7 @@ import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
 import { SUMMARY_FILE } from "../summary";
 import type { MeetingSummary } from "../summary-schema";
-import { isolatedRoutes, publicCall } from "../testing/public-drivers";
+import { engineStaysQuiet, isolatedRoutes, publicCall } from "../testing/public-drivers";
 import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
 import { wordTimingModelFiles } from "../word-timing-worker";
@@ -580,6 +580,8 @@ test("threshold CLI lists sources, previews without saving and commits multiple 
         client.close();
     }
 });
+
+beforeAll(engineStaysQuiet);
 
 const closing: Array<() => void> = [];
 

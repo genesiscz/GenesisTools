@@ -192,6 +192,10 @@ export class VerifiedLibrary extends CurrentLibrary {
             if (proof.route !== "verified" || proof.speech !== "single") {
                 return proof.speech === "mixed" ? "mixed" : "unverified-audio";
             }
+            if (guessTier && proof.heard) {
+                return undefined;
+            }
+
             // A sample a person saved without an answered question supports a guess and nothing else.
             if (isPersonOrigin(sample.origin) && !guessTier) {
                 return "guess-only";

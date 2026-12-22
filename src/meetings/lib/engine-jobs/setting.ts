@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    ENGINE_AFTER_ANSWERS,
     ENGINE_AFTER_FINISH,
     ENGINE_AFTER_RECORDING,
     ENGINE_ON_BATTERY,
@@ -27,11 +28,13 @@ import {
 const { log } = logger.scoped("meetings-engine-jobs");
 
 type AfterRecording = (typeof ENGINE_AFTER_RECORDING)[number];
+type AfterAnswers = (typeof ENGINE_AFTER_ANSWERS)[number];
 type OnBattery = (typeof ENGINE_ON_BATTERY)[number];
 type AfterFinish = (typeof ENGINE_AFTER_FINISH)[number];
 
 export interface ResolvedEngineRun {
     readonly afterRecording: Resolved<AfterRecording>;
+    readonly afterAnswers: Resolved<AfterAnswers>;
     readonly onBattery: Resolved<OnBattery>;
     readonly afterFinish: Resolved<AfterFinish>;
 }
@@ -41,7 +44,12 @@ interface EngineConfig {
     readonly projects: MeetingsConfig["projects"];
 }
 
-export const ENGINE_RUN_DEFAULTS = { afterRecording: "guess", onBattery: "wait", afterFinish: "off" } as const;
+export const ENGINE_RUN_DEFAULTS = {
+    afterRecording: "guess",
+    afterAnswers: "guess",
+    onBattery: "wait",
+    afterFinish: "off",
+} as const;
 
 /**
  * The one rule for what the engine does by itself, used by the end of a recording, the service and every command:
@@ -59,6 +67,11 @@ export function resolveEngineRun(input: {
             "engine.afterRecording",
             { project: project?.afterRecording, global: global.afterRecording },
             { values: ENGINE_AFTER_RECORDING, fallback: ENGINE_RUN_DEFAULTS.afterRecording, whenUnknown: "off" }
+        ),
+        afterAnswers: chooseSetting(
+            "engine.afterAnswers",
+            { project: project?.afterAnswers, global: global.afterAnswers },
+            { values: ENGINE_AFTER_ANSWERS, fallback: ENGINE_RUN_DEFAULTS.afterAnswers, whenUnknown: "off" }
         ),
         onBattery: chooseSetting(
             "engine.onBattery",
@@ -88,6 +101,19 @@ const SETTINGS = {
             },
             off: { title: "Do nothing", description: "The engine works on a meeting only when you ask for it." },
         } satisfies Record<AfterRecording, SettingWords>,
+    },
+    "engine.afterAnswers": {
+        title: "After your answers",
+        description: "What the engine does by itself after you say who speaks.",
+        name: "afterAnswers",
+        choices: {
+            guess: {
+                title: "Guess the other lines again",
+                description:
+                    "It starts a minute after your last answer, or when the round ends. It uses the voices it already heard and asks no model.",
+            },
+            off: { title: "Do nothing", description: "The other lines keep their guess until you ask for a run." },
+        } satisfies Record<AfterAnswers, SettingWords>,
     },
     "engine.onBattery": {
         title: "On battery",

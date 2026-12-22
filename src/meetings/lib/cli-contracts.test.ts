@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,7 +72,7 @@ import * as labelsModule from "./speaker-labels";
 import * as suggestRun from "./suggest-run";
 import { SUMMARY_FILE } from "./summary";
 import { type MeetingSummary, summaryReadSchema } from "./summary-schema";
-import { compareRoute, isolatedRoutes, publicCall } from "./testing/public-drivers";
+import { compareRoute, engineStaysQuiet, isolatedRoutes, publicCall } from "./testing/public-drivers";
 import { makeCall, ordinary } from "./testing/scenarios";
 import * as voicesModule from "./voices";
 import {
@@ -4543,6 +4543,8 @@ test("terminal listen stops its in-process playback before search and comment pr
 });
 
 const p6VoiceSpies: Array<{ mockRestore(): void }> = [];
+beforeAll(engineStaysQuiet);
+
 afterEach(() => {
     for (const mock of p6VoiceSpies.splice(0).reverse()) {
         mock.mockRestore();

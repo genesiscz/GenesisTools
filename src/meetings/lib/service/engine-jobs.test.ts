@@ -10,20 +10,31 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { Command } from "commander";
+import { ANSWER_LOG_FILE, appendAnswerEvent } from "../answer-log";
+import type { DecisionAction } from "../decision-actions";
+import { DecisionJournal } from "../decision-journal";
+import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
 import { notCompared } from "../engine/input/RecordingInputs";
 import type { ExecuteGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
-import { missingNotes, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
-import { ENGINE_STEPS, type EngineJob, jobLine } from "../engine-jobs/job";
+import { heldNote, missingNotes, notKeptNote, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
+import { ENGINE_STEPS, type EngineJob, type EngineJobTrigger, jobLine } from "../engine-jobs/job";
 import { type EngineJobFacts, engineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
-import { requestAfterProject, requestAfterRecording } from "../engine-jobs/request";
+import {
+    endAnswerWait,
+    QUIET_AFTER_ANSWER_MS,
+    requestAfterProject,
+    requestAfterRecording,
+    saysWhoSpeaks,
+} from "../engine-jobs/request";
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
 import { createEngineWaker } from "../engine-jobs/wake";
 import { setMeetingFields } from "../meeting-fields";
 import { StaleSuggestionError } from "../suggest";
 import type { RunSuggestOptions, runSuggest } from "../suggest-run";
+import { InProcessMeetingsClient } from "./client";
 import { HOLD_WAITING_MS, MeetingEngineJobs, type MeetingEngineJobsOptions } from "./engine-jobs";
 
 const START = Date.parse("2026-03-02T10:00:00Z");
@@ -53,11 +64,20 @@ async function rig(options: Partial<MeetingEngineJobsOptions> = {}) {
         onBattery: async () => is.battery,
         transcript: async () => is.transcript,
     };
-    const runs: Array<{ meeting: string; finish: () => void; fail: (text: string) => void; stopped: boolean }> = [];
-    const execute: ExecuteGuess = ({ meeting, signal, tell }) => {
+    const runs: Array<{
+        meeting: string;
+        trigger: EngineJobTrigger;
+        windowOpen: boolean;
+        finish: () => void;
+        fail: (text: string) => void;
+        stopped: boolean;
+    }> = [];
+    const execute: ExecuteGuess = ({ meeting, trigger, windowOpen, signal, tell }) => {
         const { promise, resolve, reject } = Promise.withResolvers<typeof RESULT>();
         const run = {
             meeting,
+            trigger,
+            windowOpen,
             finish: () => resolve(RESULT),
             fail: (text: string) => reject(new Error(text)),
             stopped: false,
@@ -122,6 +142,7 @@ describe("the setting", () => {
     test("a project wins over the global value, which wins over the default, each key by itself", () => {
         expect(resolveEngineRun({ record: {}, config: config({}) })).toEqual({
             afterRecording: { value: "guess", from: "default" },
+            afterAnswers: { value: "guess", from: "default" },
             onBattery: { value: "wait", from: "default" },
             afterFinish: { value: "off", from: "default" },
         });
@@ -129,12 +150,13 @@ describe("the setting", () => {
             resolveEngineRun({
                 record: { project: "work" },
                 config: config(
-                    { afterRecording: "guess", onBattery: "run", afterFinish: "off" },
-                    { afterRecording: "off", afterFinish: "summary" }
+                    { afterRecording: "guess", afterAnswers: "guess", onBattery: "run", afterFinish: "off" },
+                    { afterRecording: "off", afterAnswers: "off", afterFinish: "summary" }
                 ),
             })
         ).toEqual({
             afterRecording: { value: "off", from: "project" },
+            afterAnswers: { value: "off", from: "project" },
             onBattery: { value: "run", from: "global" },
             afterFinish: { value: "summary", from: "project" },
         });
@@ -148,10 +170,16 @@ describe("the setting", () => {
         expect(
             resolveEngineRun({
                 record: {},
-                config: config({ afterRecording: "finish", onBattery: "half", afterFinish: "translate" }),
+                config: config({
+                    afterRecording: "finish",
+                    afterAnswers: "hear",
+                    onBattery: "half",
+                    afterFinish: "translate",
+                }),
             })
         ).toEqual({
             afterRecording: { value: "off", from: "global", unknown: "finish" },
+            afterAnswers: { value: "off", from: "global", unknown: "hear" },
             onBattery: { value: "wait", from: "global", unknown: "half" },
             afterFinish: { value: "off", from: "global", unknown: "translate" },
         });
@@ -174,11 +202,13 @@ describe("the setting", () => {
                     saved: { project: "off" },
                     fallback: "guess",
                 },
+                { key: "engine.afterAnswers", value: "guess", from: "default", saved: {} },
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
                 { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
             ],
         });
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
+            ["guess", "off"],
             ["guess", "off"],
             ["wait", "run"],
             ["off", "summary"],
@@ -201,7 +231,7 @@ describe("the setting", () => {
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
         expect(() => parseEngineSettingKey("battery")).toThrow(
-            "engine.afterRecording, engine.onBattery, engine.afterFinish"
+            "engine.afterRecording, engine.afterAnswers, engine.onBattery, engine.afterFinish"
         );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
@@ -214,7 +244,7 @@ describe("the setting", () => {
             "No project nope"
         );
         await expect(engineSettings({ config: store, record: {}, project: "work" })).rejects.toThrow("not both");
-        expect((await engineSettings({ config: store })).settings[1]).toMatchObject({ value: "wait", from: "default" });
+        expect((await engineSettings({ config: store })).settings[2]).toMatchObject({ value: "wait", from: "default" });
     });
 });
 
@@ -612,6 +642,269 @@ describe("the end of a recording", () => {
     });
 });
 
+describe("after answers", () => {
+    const at = new Date(START).toISOString();
+    const open = { status: "suggested", rules: [], suggestedAt: at };
+    const people = ["Alice Example", "Bob Example"];
+    const range = (id: string, sec: number, toSec = sec) => ({
+        ...open,
+        id,
+        kind: "speaker-range",
+        label: "Room",
+        fromSec: sec,
+        toSec,
+        speaker: "Bob Example",
+        confidence: 0.45,
+    });
+    const question = (id: string, sec: number, decides: string[]) => ({
+        ...open,
+        id,
+        kind: "question",
+        about: "speaker",
+        fromSec: sec,
+        toSec: sec + 4,
+        question: "Who is speaking here?",
+        choices: people,
+        decides,
+    });
+    /** Six questions about one line each, one about a word, a loose guess, and a question about two lines. */
+    const items = [
+        ...[1, 2, 3, 4, 5, 6].flatMap((n) => [range(`i${n}`, n * 10), question(`i${n + 10}`, n * 10, [`i${n}`])]),
+        { ...open, id: "i20", kind: "term", heard: "klym port", proposed: "klym-port", atSec: 5 },
+        {
+            ...question("i21", 5, ["i20"]),
+            about: "term",
+            group: "words",
+            heard: "klym port",
+            choices: ["klym-port"],
+        },
+        range("i30", 90),
+        range("i31", 100, 104),
+        question("i32", 100, ["i31"]),
+    ];
+
+    /** Decides through the handlers in this process, as a command without a service does, on the rig's clock. */
+    async function answering() {
+        const base = await rig();
+        const { id: meeting } = await base.store.create(
+            {
+                title: "Planning",
+                start: "2026-03-02T09:00:00Z",
+                createdBy: "new",
+                items: items.map((item) => meetingItemSchema.parse(item)),
+            },
+            { command: "new", change: "fixture" }
+        );
+        const deps = { store: () => base.store, now: base.clock, ledger: () => {} };
+        const decide = async (action: DecisionAction, role: "listen" | "window" | "agent" = "listen") => {
+            const client = new InProcessMeetingsClient({ hello: { role, protocol: 1 }, deps });
+            const { entry } = await client.call("decision.apply", { meeting, action });
+            client.close();
+            return entry;
+        };
+        const undo = async (token: string) => {
+            const client = new InProcessMeetingsClient({ hello: { role: "window", protocol: 1 }, deps });
+            await client.call("decision.revert", { meeting, token });
+            client.close();
+        };
+        const answer = (n: number, name = "Alice Example") =>
+            decide({ kind: "answer", question: `i${n + 10}`, answer: name, lookAlikes: "leave" });
+        const active = () => base.jobs.list({ meeting, active: true });
+        return { ...base, meeting, decide, undo, answer, active };
+    }
+
+    test("five answers are one job, and a service that starts later runs it a minute after the last one", async () => {
+        const { answer, active, jobs, engine, runs, running, pass, clock } = await answering();
+
+        for (const n of [1, 2, 3, 4, 5]) {
+            pass(20_000);
+            expect((await answer(n))?.actor.kind).toBe("listen");
+        }
+
+        const quietUntil = new Date(clock().getTime() + QUIET_AFTER_ANSWER_MS).toISOString();
+        expect(jobs.list()).toMatchObject([{ trigger: "answers", state: "waiting", quietUntil }]);
+        const { id } = active()[0]!;
+        expect(texts(jobs, id)).toEqual(["Asked for by the new answers about who speaks."]);
+        await engine.start();
+        expect(jobs.read(id)?.waitsFor?.code).toBe("answers");
+        expect(jobLine(jobs.read(id)!)).toStartWith("The engine will guess again with the new answers.");
+        pass(QUIET_AFTER_ANSWER_MS - 1);
+        await engine.wake();
+        expect(runs).toHaveLength(0);
+        pass(1);
+        await engine.wake();
+        await running(1);
+        expect(runs[0]).toMatchObject({ trigger: "answers", windowOpen: false });
+        runs[0]!.finish();
+        await engine.settled();
+        expect(jobs.list().map((job) => job.state)).toEqual(["done"]);
+    });
+
+    test("a word, a skip, a comment, an agent and the setting off ask for nothing", async () => {
+        const { decide, answer, undo, jobs } = await answering();
+        expect(await decide({ kind: "answer", question: "i21", answer: "klym-port" })).toBeDefined();
+        const skip = await decide({ kind: "skip", question: "i11" });
+        await undo(skip!.token);
+        expect(await decide({ kind: "answer", question: "i11", answer: "", comment: "too quiet" })).toBeDefined();
+        expect(await decide({ kind: "confirm", items: ["i30"] }, "agent")).toMatchObject({ actor: { kind: "agent" } });
+        await new MeetingsConfigStore().update((raw) => {
+            raw.global = { engine: { afterAnswers: "off" } };
+        });
+        expect(await answer(2)).toBeDefined();
+        expect(jobs.list()).toEqual([]);
+    });
+
+    test("every statement about a speaker asks for a run, and so does its Undo", async () => {
+        const { decide, undo, active, jobs, store, meeting } = await answering();
+        const asks = async (act: () => Promise<unknown>) => {
+            await act();
+            const [job] = active();
+            expect(job).toMatchObject({ trigger: "answers" });
+            await jobs.cancel(job!.id, "Cancelled.");
+        };
+        const actions: DecisionAction[] = [
+            { kind: "answer", question: "i11", answer: "Alice Example" },
+            { kind: "answer", question: "i12", answer: "none of these" },
+            { kind: "assign", person: "Alice Example", stretches: [{ label: "Room", fromSec: 40, toSec: 40 }] },
+            { kind: "confirm", items: ["i30"] },
+            { kind: "reject", items: ["i6"] },
+            { kind: "respell", item: "i5", text: "Alice Example" },
+        ];
+
+        for (const action of actions) {
+            const made: string[] = [];
+            await asks(async () => made.push((await decide(action, "window"))!.token));
+            await asks(() => undo(made[0]!));
+        }
+
+        const transcript = [100, 104].map((startSec) => ({ speaker: "Room", startSec, text: "one voice each" }));
+        const journal = new DecisionJournal({ store, split: { transcript: async () => transcript } });
+        const actor = { kind: "window" } as const;
+        const { entry: split } = await journal.apply({ meeting, actor, action: { kind: "split", question: "i32" } });
+        const { entry: joined } = await journal.revert({ meeting, actor, token: split!.token });
+        expect([split, joined].map((entry) => saysWhoSpeaks(entry!))).toEqual([true, true]);
+    });
+
+    test("the last open question and the end of a round start the run at once", async () => {
+        const { answer, decide, active, meeting, jobs, engine, running, runs } = await answering();
+        await answer(1);
+        // The round ends on the real clock, the rest of this test on the rig's.
+        await jobs.change(active()[0]!.id, { set: { quietUntil: new Date(Date.now() + 60_000).toISOString() } });
+        await endAnswerWait(meeting);
+        expect(Date.parse(active()[0]!.quietUntil!)).toBeLessThanOrEqual(Date.now());
+        await jobs.cancel(active()[0]!.id, "Cancelled.");
+        await decide({ kind: "skip", question: "i21" });
+        await decide({ kind: "skip", question: "i32" });
+
+        for (const n of [2, 3, 4, 5]) {
+            await answer(n);
+        }
+
+        await engine.wake();
+        expect(runs).toHaveLength(0);
+        await answer(6);
+        await engine.wake();
+        await running(1);
+        runs[0]!.finish();
+        await engine.settled();
+    });
+
+    test("a new answer during the run puts the same job back in the queue", async () => {
+        const { answer, jobs, engine, runs, running, pass } = await answering();
+        await answer(1);
+        pass(QUIET_AFTER_ANSWER_MS);
+        await engine.wake();
+        await running(1);
+        pass(1_000);
+        await answer(2);
+        await engine.wake();
+        await engine.settled();
+        expect(runs[0]!.stopped).toBe(true);
+        expect(jobs.list()).toMatchObject([{ state: "waiting", waitsFor: { code: "answers" } }]);
+        pass(QUIET_AFTER_ANSWER_MS);
+        await engine.wake();
+        await running(2);
+        runs[1]!.finish();
+        await engine.settled();
+        expect(jobs.list().map((job) => job.state)).toEqual(["done"]);
+    });
+
+    test("a run that somebody asked for is not stopped, and one run follows for the answers it met", async () => {
+        const { answer, meeting, jobs, engine, runs, running, pass, active } = await answering();
+        await jobs.request({ meeting, trigger: "person" });
+        await engine.wake();
+        await running(1);
+        await answer(1);
+        await answer(2);
+        await engine.wake();
+        expect(runs[0]!.stopped).toBe(false);
+        expect(jobs.list()).toHaveLength(1);
+        runs[0]!.finish();
+        await engine.settled();
+        expect(active()).toMatchObject([{ trigger: "answers" }]);
+        pass(QUIET_AFTER_ANSWER_MS);
+        await engine.wake();
+        await running(2);
+        runs[1]!.finish();
+        await engine.settled();
+        expect(jobs.list().map((job) => job.state)).toEqual(["done", "done"]);
+    });
+
+    test("a project or a person makes the waiting job a full run, and a full run stays one", async () => {
+        const { answer, store, meeting, jobs, engine, runs, running, active } = await answering();
+        const { job: before } = await jobs.request({ meeting, trigger: "recording-end" });
+        await jobs.cancel(before.id, "Cancelled.");
+        await answer(1);
+        await requestAfterProject(store, meeting);
+        expect(active()).toMatchObject([{ trigger: "project-set" }]);
+        await answer(2);
+        expect(active()).toMatchObject([{ trigger: "project-set" }]);
+        // A person's own start waits for no answer.
+        await jobs.request({ meeting, trigger: "person" });
+        await engine.wake();
+        await running(1);
+        expect(runs[0]!.trigger).toBe("person");
+        runs[0]!.finish();
+        await engine.settled();
+    });
+
+    test("it waits for power, and off ends the job that waits", async () => {
+        const { answer, is, jobs, engine, pass, config, active } = await answering();
+        is.battery = true;
+        await answer(1);
+        pass(QUIET_AFTER_ANSWER_MS);
+        await engine.wake();
+        expect(active()[0]?.waitsFor?.code).toBe("battery");
+        config.current = meetingsConfigSchema.parse({ global: { engine: { afterAnswers: "off" } } });
+        await engine.wake();
+        expect(jobs.list()).toMatchObject([
+            { state: "cancelled", error: "The run after your answers was turned off in the settings." },
+        ]);
+    });
+
+    test("the last window that closes ends the waits, except where a round still runs", async () => {
+        const { answer, meeting, store, jobs, active } = await answering();
+        const engine = (await rig({ jobs, windowOpen: () => true })).engine;
+        const later = new Date(Date.now() + 60_000).toISOString();
+        const log = join(store.folder(meeting), ANSWER_LOG_FILE);
+        await answer(1);
+        await jobs.change(active()[0]!.id, { set: { quietUntil: later } });
+        const alive = spyOn(await import("../answer-log"), "roundRunning").mockReturnValue(true);
+
+        try {
+            appendAnswerEvent(log, { event: "round-start", at, pid: process.pid, open: 6 });
+            await engine.endAnswerWaits();
+            expect(active()[0]?.quietUntil).toBe(later);
+            alive.mockReturnValue(false);
+            await engine.endAnswerWaits();
+            expect(active()[0]?.quietUntil).not.toBe(later);
+        } finally {
+            alive.mockRestore();
+            engine.stop();
+        }
+    });
+});
+
 describe("one run", () => {
     type Suggest = (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
     const answer = (mode: RunSuggestOptions["mode"]): Awaited<ReturnType<typeof runSuggest>> => ({
@@ -621,9 +914,18 @@ describe("one run", () => {
         mode: { mode: mode ?? "legacy", from: "flag", command: "suggest" },
     });
 
-    async function guess(suggest: Suggest, project?: string) {
+    async function guess(
+        suggest: Suggest,
+        project?: string,
+        given: { trigger?: EngineJobTrigger; kept?: boolean } = {}
+    ) {
         const { create, store } = await rig();
         const { id } = await create("Planning", project);
+
+        if (given.kept) {
+            await Bun.write(KeptDetections.of(store.folder(id)).file, "{}");
+        }
+
         const heard: string[] = [];
         const result = await runGuess({
             store,
@@ -631,8 +933,9 @@ describe("one run", () => {
             signal: new AbortController().signal,
             tell: (event) => event.kind === "note" && heard.push(event.text),
             suggest,
+            ...(given.trigger ? { trigger: given.trigger } : {}),
         }).catch((error: Error) => error);
-        return { result, heard };
+        return { result, heard, meeting: id };
     }
 
     test("uses automatic when nothing is saved, asks nobody, and says what the meeting lacks", async () => {
@@ -651,6 +954,45 @@ describe("one run", () => {
         expect(missingNotes({ project: "work" })).toEqual([
             "No people are seated, so the names come from who may be in the call.",
         ]);
+    });
+
+    test("after answers it reads only the kept voices and the rules about speakers", async () => {
+        const seen: RunSuggestOptions[] = [];
+        const suggest: Suggest = async (options) => {
+            seen.push(options);
+            return { ...answer(options.mode), held: 2 };
+        };
+        const { result } = await guess(suggest, undefined, { trigger: "answers", kept: true });
+        expect(seen).toMatchObject([{ rules: ["speakers", "evidence"], keptVoicesOnly: true }]);
+        expect(seen[0]?.questionsInUse?.()).toBe(false);
+        expect(result).toMatchObject({ notes: [heldNote(2), "No voice was compared with a saved voice."] });
+
+        await guess(suggest, undefined, { trigger: "person" });
+        expect(seen[1]?.keptVoicesOnly).toBeUndefined();
+        expect(seen[1]?.questionsInUse).toBeUndefined();
+    });
+
+    test("after answers a recording without kept voices ends done, hears nothing and says why", async () => {
+        let runs = 0;
+        const never = await guess(
+            async (options) => {
+                runs++;
+                return answer(options.mode);
+            },
+            undefined,
+            { trigger: "answers" }
+        );
+        expect(runs).toBe(0);
+        const notes = [notKeptNote(never.meeting)];
+        expect(never.result).toEqual({ guesses: 0, questions: 0, mode: "automatic", words: "off", calls: [], notes });
+
+        // Kept once, for another number of people than the meeting has now.
+        const other = await guess(
+            async (options) => ({ ...answer(options.mode), unheard: [{ side: "mic", reason: NOT_HEARD }] }),
+            undefined,
+            { trigger: "answers", kept: true }
+        );
+        expect(other.result).toMatchObject({ notes: [notKeptNote(other.meeting)] });
     });
 
     test("a detector that was stopped is a note of the result, once for each side", async () => {
