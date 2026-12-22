@@ -97,7 +97,7 @@ export interface BenchReport {
     readonly speakerCount: { readonly exact: number; readonly meanAbsError: number; readonly items: number };
 }
 
-/** Where a truth row came from. A later source never overwrites an earlier one: a difference becomes a conflict. */
+/** Where a truth row came from. A later source never overwrites an earlier one: two ear answers that differ are a conflict. */
 export type TruthSource = "record" | "listening" | "page";
 
 /** One transcript line of one local meeting with the person a human named. Holds real names: local files only. */

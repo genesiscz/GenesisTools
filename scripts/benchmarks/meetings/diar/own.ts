@@ -32,7 +32,7 @@ import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { mergeMatcher } from "../../../../src/meetings/lib/speaker-scores";
 import { collectTruth } from "../truth";
 import { benchPath, freeBytes } from "./corpus";
-import { conflictsOf, inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
+import { inPart, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import { type Stretch, saidWithin, type TruthSpan } from "./lines";
 import type { Corpus, CorpusItem, TruthLedger } from "./types";
 
@@ -309,20 +309,15 @@ function readLedger(): LedgerTruth | undefined {
     }
 
     const ledger = SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger;
-    const disputed = new Set(conflictsOf(ledger.lines).map((conflict) => `${conflict.meeting}#${conflict.line}`));
-    const byMeeting = new Map<string, Map<number, string>>();
-    for (const row of ledger.lines) {
-        // A line with several voices, or with a voice nobody named, has no single person to score a group against.
-        if (disputed.has(`${row.meeting}#${row.line}`) || row.person === SEVERAL || row.person === SOMEONE_ELSE) {
-            continue;
-        }
-
-        const lines = byMeeting.get(row.meeting) ?? new Map<number, string>();
-        lines.set(row.line, row.person);
-        byMeeting.set(row.meeting, lines);
-    }
-
-    return byMeeting;
+    const meetings = new Set(ledger.lines.map((row) => row.meeting));
+    return new Map(
+        [...meetings].flatMap((meeting) => {
+            const lines = truthOf(ledger, meeting);
+            return lines.size
+                ? [[meeting, new Map([...lines].map(([line, { person }]) => [line, person] as const))] as const]
+                : [];
+        })
+    );
 }
 
 /** Reads the sample count of a 16 kHz mono 16-bit WAV from its header. */
@@ -404,17 +399,19 @@ async function writeWav(file: string, samples: Float32Array): Promise<void> {
 
 /**
  * The room lines of one part of the truth. The ledger says how each line was named, so a `lines.json` written before
- * the parts existed is split too. A line the ledger does not hold came from the record.
+ * the parts existed is split too. A line the ledger does not hold came from the record; a line it holds with no one
+ * person (two ear answers that differ, or several people) is in no part.
  */
 export function ownLinesByTruth(id: string): Record<TruthPart, OwnLines["lines"]> {
     const file = benchPath("truth", "ledger.json");
     const ledger = existsSync(file) ? (SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger) : undefined;
     const truth = ledger ? truthOf(ledger, id) : undefined;
+    const held = new Set(ledger?.lines.flatMap((row) => (row.meeting === id ? [row.line] : [])));
     const { lines } = ownLinesOf(id);
     const of = (part: TruthPart) =>
         lines.filter((line) => {
             const row = truth?.get(line.line);
-            return row ? inPart(row, part) : part === "record";
+            return row ? inPart(row, part) : part === "record" && !held.has(line.line);
         });
     const [ear, record, oneLine] = TRUTH_PARTS;
     return { [ear]: of(ear), [record]: of(record), [oneLine]: of(oneLine) } as Record<TruthPart, OwnLines["lines"]>;
