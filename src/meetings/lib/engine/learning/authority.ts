@@ -102,6 +102,14 @@ function disposition(item: MeetingItem, entry: JournalEntry): DecisionClaim["dis
     return "confirmed";
 }
 
+/**
+ * What a person decided about an item. `decides` is the list of lines that the answer named: `items recheck` shortens it
+ * later (ADR 0116), and that changes nothing in the answer.
+ */
+function statement(item: MeetingItem) {
+    return item.kind === "question" ? { ...item, decides: undefined } : item;
+}
+
 /** Status, decision and shown value. A refreshed evidence field does not end a decision. */
 export function sameDecision(live: MeetingItem | undefined, after: MeetingItem): boolean {
     return (
@@ -136,8 +144,8 @@ export function authorityAt(input: AuthorityInput): DecisionClaim[] {
                 const entry = after.decision ? byToken.get(after.decision.token) : undefined;
                 const change = entry?.changes.find((one) => one.id === id);
                 const source = entry ?? row;
-                const origin =
-                    entry && isDeepStrictEqual(change?.after, after) ? originOf(entry, after, input) : "unverified";
+                const stands = change?.after && isDeepStrictEqual(statement(change.after), statement(after));
+                const origin = entry && stands ? originOf(entry, after, input) : "unverified";
                 const parent = "replaces" in source.action ? source.action.replaces : undefined;
                 const claim: DecisionClaim = {
                     meeting,

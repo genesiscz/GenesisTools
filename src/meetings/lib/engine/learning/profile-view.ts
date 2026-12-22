@@ -43,6 +43,8 @@ export interface LearningProof {
     checkedAt: string;
     route: "verified" | "unknown";
     speech: "single" | "mixed" | "unknown";
+    /** A person played this very sample and named its owner, so no answer behind it has to stand. */
+    heard?: boolean;
 }
 
 /** Replay the whole saved cut against an independent mask. A clean sub-window never approves its parent clip. */
