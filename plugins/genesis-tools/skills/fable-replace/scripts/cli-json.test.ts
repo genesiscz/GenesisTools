@@ -621,6 +621,7 @@ describe("the requests around an edit", () => {
             ["--conflicts", "--undo", "x"],
             ["--edits", "-", "--only", "c1-0000"],
             ["--edits", "-", "--check", "slow"],
+            ["--edits", "-", "--time-limit-ms", "2m"],
             ["--edits", "-", "--report", "long"],
         ];
         const answers = await Promise.all(refused.map((args) => ask(args, [])));

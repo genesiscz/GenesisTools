@@ -612,6 +612,7 @@ const KNOWN_RUN_KEYS = [
     "throwOnFailure",
     "verifyCommand",
     "verifyTimeoutMs",
+    "deadline",
     "onWritten",
     "leftoversCheck",
     "diff",
@@ -1444,7 +1445,11 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
         }
 
         if (opts.check === "full" && written.length > 0 && !failed) {
-            checks = await afterWriteChecks({ cwd, written: writtenPaths.map(resolve) });
+            checks = await afterWriteChecks({
+                cwd,
+                written: writtenPaths.map(resolve),
+                deadline: opts.deadline,
+            });
             // The test runner may have written files too (a snapshot): the undo compares with what is there now.
             recordHashesOrBail();
             for (const { file, line, code, text } of checks.typeErrors) {

@@ -91,6 +91,8 @@ code mode (a REPL or a tool call reads the answer as data):
        --check <level>   fast (default): before the write, add and drop import lines the change needs, format the files
                          that were clean, refuse a data file the ops broke. full: after the write, also the type errors
                          this run added and the tests linked to its files (exit 3, the files stay). none: neither.
+       --time-limit-ms <n>   for a caller that stops waiting: counted from the start of the run, the checks of
+                         --check full end by then, and one that did not finish is unknown (the files stay).
        One door per call: --edits, --spec (or a spec on stdin), --rename-module, --resolve, --prove, --conflicts or
        --find. An edits item may be flat: {"file","find","replace"}, {"file","insertAfter","text"}, {"file","append"}.
        printf '%s' "$json" | bun cli.ts --edits - --json --dry --cwd <dir>
@@ -166,6 +168,7 @@ const VALUE_FLAGS = [
     "--ext",
     "--verify-control",
     "--check",
+    "--time-limit-ms",
     "--report",
     "--temporarily",
     "--expect",
@@ -319,6 +322,14 @@ const checkLevel = CHECK_LEVELS.find((level) => level === (checkValue ?? "fast")
 if (checkLevel === undefined) {
     await refuse(`--check takes none, fast or full, not "${checkValue}". Nothing was done.`);
 }
+
+const timeLimitValue = value("--time-limit-ms");
+if (timeLimitValue !== undefined && !/^[1-9]\d*$/.test(timeLimitValue)) {
+    await refuse(`--time-limit-ms takes whole milliseconds above 0, not "${timeLimitValue}". Nothing was done.`);
+}
+
+// From the start of this process, so the time the steps before the write took counts too.
+const deadline = timeLimitValue === undefined ? undefined : performance.timeOrigin + Number(timeLimitValue);
 
 const reportValue = value("--report");
 if (reportValue !== undefined && (!jsonMode || (reportValue !== "short" && reportValue !== "full"))) {
@@ -916,6 +927,7 @@ const runDoor = async (): Promise<void> => {
             verbose: !flag("--quiet"),
             partial: flag("--partial"),
             check: checkLevel,
+            deadline,
             backupDir,
             verifyCommand: value("--verify"),
             verifyControl,

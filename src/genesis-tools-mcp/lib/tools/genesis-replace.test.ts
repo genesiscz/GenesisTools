@@ -338,6 +338,9 @@ describe("genesis_replace with a fake spawner", () => {
         expect(calls[0].argv).toContain("--dry");
         expect(calls[0].argv.slice(-2)).toEqual(["--check", "none"]);
 
+        await handleGenesisReplace({ cwd: CWD, ...edit, check: "full" }, { spawn });
+        expect(calls.pop()?.argv.slice(-4)).toEqual(["--check", "full", "--time-limit-ms", "90000"]);
+
         await handleGenesisReplace({ cwd: CWD, file: "a.ts", old_string: "x", new_string: "y" }, { spawn });
         expect(SafeJSON.parse(calls[1].stdin ?? "", { strict: true })).toEqual({
             file: "a.ts",

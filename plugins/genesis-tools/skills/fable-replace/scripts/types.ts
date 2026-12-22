@@ -270,6 +270,11 @@ export interface RunOptions {
     verifyCommand?: string;
     /** Backstop for a hung check, in milliseconds. Default 15 minutes; there is no CLI flag. */
     verifyTimeoutMs?: number;
+    /**
+     * Epoch ms by which the run must answer, for a caller that stops waiting (an MCP client's call limit). The checks
+     * of `check: "full"` end by then as `unknown`, so the caller still learns what was written and how to undo it.
+     */
+    deadline?: number;
     /** Run this probe through `verifyCommand` first; a probe the command does not report ends the run as "unknown". */
     verifyControl?: VerifyControl;
     /**

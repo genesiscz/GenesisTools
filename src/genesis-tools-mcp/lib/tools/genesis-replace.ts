@@ -34,6 +34,12 @@ export const FABLE_REPLACE_CLI_PATH = join(
 
 /** One minute over the engine's own 15-minute verify backstop, so the engine reports its timeout first. */
 const CHILD_DEADLINE_MS = 16 * 60_000;
+/**
+ * When a run with `check: "full"` answers, whatever its checks still do. A client that stops waiting loses the undo id
+ * of a write that landed (2026-12-22: a type check on a loaded Mac outlived a 120 s call limit), so this stays below
+ * that limit with room for the start of the CLI and its answer.
+ */
+const CHECKS_TIME_LIMIT_MS = 90_000;
 /** How long the CLI's process group has after SIGTERM before it gets SIGKILL. */
 const KILL_GRACE_MS = 5_000;
 const STDERR_TAIL_LINES = 60;
@@ -752,6 +758,7 @@ function replaceCall(tool: string, args: Record<string, unknown>): CliCall {
         "--report",
         optionalChoice(tool, args, "report", REPORT_SIZES) ?? "short",
         ...(check ? ["--check", check] : []),
+        ...(check === "full" ? ["--time-limit-ms", String(CHECKS_TIME_LIMIT_MS)] : []),
         ...temporaryRun(tool, args),
         ...(verify ? ["--verify", verify] : []),
         ...(verifyControl ? ["--verify-control", verifyControl] : []),
@@ -867,7 +874,7 @@ export const GENESIS_REPLACE_DESCRIPTION =
     "- prove: { test, without: [<files>] } shows that a test fails without a change and passes with it. undo: " +
     "<the undo id of an answer> takes a run back.\n" +
     "Before the write, check 'fast' (default) adds and drops the import lines the change needs, formats the files " +
-    "and refuses broken JSON, YAML or TOML; 'full' also runs the type check and the linked tests after it. " +
+    "and refuses broken JSON, YAML or TOML; 'full' also runs the type check and the linked tests after it, for at most 90 s (then they are unknown). " +
     "temporarily: <command> applies the edits, runs it and puts the files back.\n" +
     "Answer: wrote ['src/a.ts:12 +1 -1'], changes (what check did), warnings, types, tests, undo. A failure THROWS " +
     "in the REPL with that object in e.detail: exitCode 1 missed (nothing written), 2 refused, 3 written but a check " +

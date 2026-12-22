@@ -176,3 +176,27 @@ describe("one op", () => {
         expect(read("a.txt")).toBe("one\n2\n");
     });
 });
+
+describe("check: full with a deadline", () => {
+    const EDIT: FileEdit[] = [{ file: "a.ts", ops: [{ find: "a = 1", replace: "a = 2" }] }];
+
+    test("past it the run still answers: written, undoable, and both checks unknown instead of passed", async () => {
+        put("tsconfig.json", "{}");
+        // A linked test that starts all the same fails the run.
+        put("package.json", '{"scripts":{"test":"exit 1"}}');
+        put("a.ts", "export const a = 1;\n");
+        put("a.test.ts", 'import { a } from "./a";\n\nconsole.log(a);\n');
+        const report = await sweep(EDIT, {
+            check: "full",
+            deadline: Date.now() - 1,
+            backupDir: path.join(dir, "undo"),
+        });
+
+        expect(read("a.ts")).toBe("export const a = 2;\n");
+        expect(report.ok).toBe(true);
+        expect(report.written).toHaveLength(1);
+        expect(report.backupDir).toBeDefined();
+        expect(report.warnings?.join("\n")).toMatch(/types not checked: .*timed out/);
+        expect(report.warnings?.join("\n")).toMatch(/linked tests not checked: .*timed out/);
+    });
+});
