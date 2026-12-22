@@ -354,6 +354,16 @@ describe("reads across projects (UX round P3)", () => {
         expect(changesFeed(db, { kinds: ["commented"] }).changes).toHaveLength(1);
     });
 
+    test("changes since a time with another offset reads from that instant, and refuses a text that is no time", () => {
+        make("a");
+        change("a", "commented", { text: "looked at it" });
+        const [last] = changesFeed(db, { limit: 1 }).changes;
+        const sameInstant = new Date(Date.parse(last.ts) + 2 * 3_600_000).toISOString().replace("Z", "+02:00");
+
+        expect(changesFeed(db, { since: sameInstant }).changes.map((row) => row.seq)).toContain(last.seq);
+        expect(() => changesFeed(db, { since: "yesterday" })).toThrow("neither a sequence number nor a time");
+    });
+
     test("a feed line names its item, the item it points to, and the session that wrote it", () => {
         make("e", { type: "epic", title: "Checkout redesign" });
         make("a", { title: "Fix the login redirect" });
