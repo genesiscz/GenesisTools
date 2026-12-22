@@ -115,7 +115,7 @@ export async function nameMeetingVoices(options: {
         lines: options.measured,
         selfName: options.selfName,
         personName,
-    });
+    }).filter(({ person }) => person !== undefined && !excluded(person));
     const heard = withCallNames(options.sound, call);
     const { compared, names: saved } = namesByLibrary({
         project: record.project,
@@ -130,7 +130,7 @@ export async function nameMeetingVoices(options: {
     const taken = new Set(saved.map((name) => name.group));
     const sound = [...heard.filter((name) => !taken.has(name.group)), ...saved];
     const people = peopleWith(saved.flatMap((name) => name.person ?? []));
-    const profileOf = options.profiles?.() ?? wordProfiles({ store, record });
+    const profileOf = options.profiles?.() ?? wordProfiles({ store, record, personName });
     const result = await nameVoices({
         witness: options.witness,
         language: config.global.language,

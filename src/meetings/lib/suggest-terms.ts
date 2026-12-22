@@ -544,10 +544,12 @@ function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set
             item.kind === "term" && item.status !== "suggested" ? [item.heard.toLowerCase()] : []
         )
     );
-    const vocabulary = new Set([
-        ...options.sourceWords.map((word) => word.replacement ?? word.value),
-        ...options.dictionary.entries.flatMap((entry) => (entry.type === "term" ? [entry.value] : [])),
-    ]);
+    const vocabulary = new Set(
+        [
+            ...options.sourceWords.map((word) => word.replacement ?? word.value),
+            ...options.dictionary.entries.flatMap((entry) => (entry.type === "term" ? [entry.value] : [])),
+        ].map((word) => word.toLowerCase())
+    );
 
     return (options.taught ?? []).flatMap((spelling): NewItem[] => {
         const heard = spelling.heard.toLowerCase();
@@ -575,8 +577,7 @@ function taughtItems(options: TermSources & { wordCheck?: WordCheck }, keep: Set
         }
 
         // With no word check nobody can say the old spelling is no word.
-        const ordinary =
-            !wordCheck || vocabulary.has(spelling.heard) || spelling.heard.trim().split(/\s+/).every(known);
+        const ordinary = !wordCheck || vocabulary.has(heard) || spelling.heard.trim().split(/\s+/).every(known);
         const sure =
             !ordinary && !spelling.contested && (spelling.byPerson || spelling.confirmations >= CORRECTION_REPEATS);
 

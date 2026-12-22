@@ -1852,7 +1852,10 @@ describe("one speaker per line in every view", () => {
             items: [stated("Ann Lee", [MeetingRule.Agent]), question, cut],
         });
 
-        expect(retireByVoiceTurns(record, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+        expect(retireByVoiceTurns(record, { now: at, transcript: source })).toEqual({
+            retired: ["i1", "i2"],
+            reopened: [],
+        });
         expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired])).toEqual([
             ["rejected", VOICE_TURNS_RETIREMENT],
             ["rejected", VOICE_TURNS_RETIREMENT],
@@ -1868,11 +1871,14 @@ describe("one speaker per line in every view", () => {
             ["[Ann Lee: 72 %]", "one two three", "guess"],
             ["[Bob Roe: 60 %]", "four five six", "guess"],
         ]);
-        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: [] });
+        expect(retireByVoiceTurns(record, { now: at, transcript: source })).toEqual({ retired: [], reopened: [] });
 
         // The cut goes: the agent's range and its question are open again, as they were.
         record.items[2]!.status = "rejected";
-        expect(retireByVoiceTurns(record, at)).toEqual({ retired: [], reopened: ["i1", "i2"] });
+        expect(retireByVoiceTurns(record, { now: at, transcript: source })).toEqual({
+            retired: [],
+            reopened: ["i1", "i2"],
+        });
         expect(record.items.slice(0, 2).map((one) => [one.status, one.evidence?.retired, one.decidedAt])).toEqual([
             ["suggested", undefined, undefined],
             ["suggested", undefined, undefined],
@@ -1883,18 +1889,127 @@ describe("one speaker per line in every view", () => {
             ...base,
             items: [stated("Ann Lee + Bob Roe", [MeetingRule.Agent]), question, cut],
         });
-        expect(retireByVoiceTurns(both, at)).toEqual({ retired: ["i1", "i2"], reopened: [] });
+        expect(retireByVoiceTurns(both, { now: at, transcript: source })).toEqual({
+            retired: ["i1", "i2"],
+            reopened: [],
+        });
 
         // A cut that does not hear the agent's person, and a person's own range, stay asked.
         for (const range of [stated("Cleo Roe", [MeetingRule.Agent]), stated("Ann Lee", [MeetingRule.User])]) {
             const other = meetingRecordSchema.parse({ ...base, items: [range, question, cut] });
-            expect(retireByVoiceTurns(other, at)).toEqual({ retired: [], reopened: [] });
+            expect(retireByVoiceTurns(other, { now: at, transcript: source })).toEqual({ retired: [], reopened: [] });
         }
 
         // An agent's name that no question asks about is the line's name, not a doubt: the cut settles nothing.
         const unasked = meetingRecordSchema.parse({ ...base, items: [stated("Ann Lee", [MeetingRule.Agent]), cut] });
-        expect(retireByVoiceTurns(unasked, at)).toEqual({ retired: [], reopened: [] });
+        expect(retireByVoiceTurns(unasked, { now: at, transcript: source })).toEqual({ retired: [], reopened: [] });
     });
+
+    test("a range without a line address is about every line of its label at its second, so each of them must be cut", () => {
+        const source = [line("Voice", 5, "one two three four"), line("Voice", 5, "five six seven eight")];
+        const stated = (transcriptLine?: number) =>
+            item({
+                id: "i1",
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Voice",
+                fromSec: 5,
+                toSec: 5,
+                speaker: "Ann Lee",
+                confidence: 0.5,
+                rules: [MeetingRule.Agent],
+                evidence: transcriptLine === undefined ? {} : { transcriptLine },
+            });
+        const question = item({
+            id: "i2",
+            kind: "question",
+            status: "suggested",
+            about: "speaker",
+            fromSec: 5,
+            toSec: 5,
+            question: "Who speaks, and where do they change?",
+            choices: ["Ann Lee", "Bob Roe"],
+            decides: ["i1"],
+            rules: [MeetingRule.User],
+        });
+        const cut = (transcriptLine: number) =>
+            item({
+                id: `i${transcriptLine + 3}`,
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Voice",
+                fromSec: 5,
+                toSec: 5,
+                speaker: "Ann Lee + Bob Roe",
+                voices: ["Ann Lee", "Bob Roe"],
+                segments: [
+                    { fromWord: 0, speaker: "Ann Lee" },
+                    { fromWord: 2, speaker: "Bob Roe" },
+                ],
+                confidence: 0.6,
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { transcriptLine, reviewOnly: true, voiceTurns: { placement: "share", scores: [0.7, 0.6] } },
+            });
+        const retired = (...items: unknown[]) =>
+            retireByVoiceTurns(meetingRecordSchema.parse({ ...base, items }), { now: at, transcript: source }).retired;
+
+        expect(retired(stated(), question, cut(0))).toEqual([]);
+        expect(retired(stated(), question, cut(0), cut(1))).toEqual(["i1", "i2"]);
+        expect(retired(stated(1), question, cut(0))).toEqual([]);
+        expect(retired(stated(0), question, cut(0))).toEqual(["i1", "i2"]);
+    });
+
+    test.each(["confirmed", "suggested"] as const)(
+        "a %s split keeps its words when a term fix before the cut changes how many there are",
+        (status) => {
+            const source = [line("Voice", 5, "one two three four five six")];
+            const shown = (heard: string, proposed: string) => {
+                const record = meetingRecordSchema.parse({
+                    ...base,
+                    items: [
+                        item({
+                            id: "i1",
+                            kind: "speaker-range",
+                            status,
+                            label: "Voice",
+                            fromSec: 5,
+                            toSec: 5,
+                            speaker: "Ann Lee + Bob Roe",
+                            voices: ["Ann Lee", "Bob Roe"],
+                            segments: [
+                                { fromWord: 0, speaker: "Ann Lee" },
+                                { fromWord: 3, speaker: "Bob Roe" },
+                            ],
+                            confidence: 0.6,
+                            rules: [MeetingRule.VoiceEmbedding],
+                            evidence:
+                                status === "suggested"
+                                    ? {
+                                          transcriptLine: 0,
+                                          reviewOnly: true,
+                                          voiceTurns: { placement: "share", scores: [0.72, 0.6] },
+                                      }
+                                    : { transcriptLine: 0 },
+                        }),
+                        item({ id: "i2", kind: "term", status: "confirmed", atSec: 5, heard, proposed }),
+                    ],
+                });
+                return correctTranscript({
+                    record,
+                    transcript: source,
+                    config,
+                    format: "txt",
+                    withSuggested: true,
+                }).entries.map((entry) => entry.text);
+            };
+
+            expect(shown("two three", "twothree")).toEqual(["one twothree", "four five six"]);
+            expect(shown("two", "two and a half")).toEqual(["one two and a half three", "four five six"]);
+            expect(shown("five", "fifth")).toEqual(["one two three", "four fifth six"]);
+            // The fix covers the words on both sides of the cut: no word says where the next voice starts.
+            expect(shown("three four", "threefour")).toEqual(["one two threefour five six"]);
+        }
+    );
 
     test("a question's proposed split is the suggested choice first, and picking it splits the line at the given words", () => {
         const source = [line("Voice", 5, "Yes, I agree. But we should wait for the review.")];

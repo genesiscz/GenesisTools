@@ -23,7 +23,7 @@ import { type ClipPlan, type CutControl, cutClip, probeAudio } from "./audio";
 import { hasFrameIndex } from "./frame-index";
 import type { LinePoint, MomentErrorCode, MomentTarget } from "./moment-schema";
 import { OpenedMeeting, onFileClock, onRecordClock } from "./opened-meeting";
-import { questionSpan, range, type Span, speakerPart } from "./played-part";
+import { partNoteOf, questionSpan, range, type Span, speakerPart } from "./played-part";
 import { PAST_END_GRACE_SEC } from "./players";
 import { askedSpotSec, questionIdOf, questionOccurrence } from "./questions";
 import { resolveToneSound, sineToneSound, type ToneSound } from "./tone-sound";
@@ -586,12 +586,13 @@ function momentOf(input: MomentInput, target: MomentTarget, span: Span): Moment 
     const gaps = span.gaps
         ?.filter((gap) => gap.fromSec < span.toSec)
         .map((gap) => range(gap.fromSec, Math.min(gap.toSec, span.toSec)));
+    const partNote = partNoteOf(span);
     return {
         meeting: input.record.id,
         target,
         label: span.label,
         ...(gaps?.length ? { gapNote: `Also plays intervening audio ${gaps.join(", ")}` } : {}),
-        ...(span.partNote ? { gapNote: span.partNote } : {}),
+        ...(partNote ? { gapNote: partNote } : {}),
         fromSec: span.fromSec,
         toSec: span.toSec,
         padSec: pads.beforeSec,
@@ -620,7 +621,13 @@ export function planMoment(input: MomentInput & { target: MomentTarget }): Momen
     const item = input.record.items.find((one) => one.id === itemId);
     const whole =
         item?.kind === "question"
-            ? speakerPart({ question: item, span: found, lines, longestSec: input.listen.longestClipSec })
+            ? speakerPart({
+                  record: input.record,
+                  question: item,
+                  span: found,
+                  lines,
+                  longestSec: input.listen.longestClipSec,
+              })
             : found;
     const span =
         input.lengthSec === undefined
@@ -664,7 +671,13 @@ export function itemMoment(input: MomentInput & { item: MeetingItem }): Moment {
     const found = itemSpan(input.record, input.item, lines, input.wordTimedLines);
     const span =
         input.item.kind === "question"
-            ? speakerPart({ question: input.item, span: found, lines, longestSec: input.listen.longestClipSec })
+            ? speakerPart({
+                  record: input.record,
+                  question: input.item,
+                  span: found,
+                  lines,
+                  longestSec: input.listen.longestClipSec,
+              })
             : found;
     return momentOf(input, target, span);
 }

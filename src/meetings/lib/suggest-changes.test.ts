@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MEETINGS_CONFIG_VERSION, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
@@ -1054,6 +1055,28 @@ describe("one planning boundary for all modes", () => {
         expect(automatic.undone.lines).toEqual(automatic.saved.lines);
         expect(automatic.rebuilt.library).toBe(control.before.library);
     });
+    test("a mode saved while a run works is the mode of its next attempt", async () => {
+        const { makeCall } = await import("./testing/scenarios");
+        const { runSuggest } = await import("./suggest-run");
+        const { store, record } = await makeCall({ scenario: ordinary });
+        let writes = 0;
+        const { mode } = await runSuggest({
+            store,
+            record,
+            rules: ["speakers"],
+            command: "finish",
+            onStep: (step) => {
+                if (step === "write" && ++writes === 1) {
+                    const saved = SafeJSON.parse(readFileSync(store.path(record.id), "utf8"), { strict: true });
+                    const changed = { ...(saved as Record<string, unknown>), mode: "legacy" };
+                    writeFileSync(store.path(record.id), SafeJSON.stringify(changed, { strict: true }));
+                }
+            },
+        });
+        expect(writes).toBe(2);
+        expect(mode).toMatchObject({ mode: "legacy", from: "meeting", command: "finish" });
+    });
+
     test("the captured source is detached, a missing prior item or concurrent refusal invalidates a plan", async () => {
         const { captureInputs } = await import("./engine/input/snapshot");
         const { makeCall } = await import("./testing/scenarios");
@@ -1549,6 +1572,9 @@ test("automatic recognizes current call activity without a recorder account and 
     const voices = withVoice.items.map((item) => [item.evidence?.transcriptLine, item.evidence?.heardVoice]);
     expect(voices).toContainEqual([0, { group: "a".repeat(16), earNamed: rival }]);
     expect(voices.find(([line]) => line === 2)?.[1]).toBeUndefined();
+    // A later pass that hears no main voice on the line takes the old one away: an answer would teach its sample.
+    const rechecked = plan("automatic", { ...inputs, record: withVoice });
+    expect(rechecked.items.map((item) => item.evidence?.heardVoice).filter(Boolean)).toEqual([]);
 });
 
 test("a recurring call voice needs independent current anchors and a fresh compatible line", async () => {
@@ -2492,6 +2518,59 @@ test("a pending voice renamed in place is indexed under its new name", async () 
     expect(reconciler.has(ann)).toBe(false);
 });
 
+test("a newer finding for the same line takes its own voices and cuts along, and leaves none of the old ones", async () => {
+    const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
+    const { GuardedAttribution } = await import("./engine/evidence/AttributionPolicy");
+    const cut = (fromWord: number) => ({
+        voices: ["Ann Example", "Bea Example"],
+        segments: [
+            { fromWord: 0, speaker: "Ann Example" },
+            { fromWord, speaker: "Bea Example" },
+        ],
+    });
+    const stored = meetingItemSchema.parse({
+        id: "i1",
+        kind: "speaker-range",
+        status: "suggested",
+        suggestedAt: "2026-03-01T10:00:00Z",
+        rules: [MeetingRule.VoiceEmbedding],
+        fromSec: 0,
+        toSec: 0,
+        label: "Voice",
+        speaker: "Ann Example",
+        confidence: 0.6,
+        evidence: { labeler: "voice", reason: "named", reviewOnly: true },
+        ...cut(3),
+    });
+    const {
+        id: _id,
+        suggestedAt: _at,
+        voices: _voices,
+        segments: _segments,
+        ...whole
+    } = structuredClone(stored) as Extract<MeetingItem, { kind: "speaker-range" }>;
+    const policy = new GuardedAttribution();
+    policy.judge = (item) => item;
+    const after = (finding: Extract<NewItem, { kind: "speaker-range" }>) => {
+        const reconciler = new ProposalReconciler({
+            existing: [structuredClone(stored)],
+            now: "2026-03-02T10:00:00Z",
+        });
+        const context = {
+            speakers: { linesFor: () => [], isRoomDevice: () => false, ownerCeiling: () => undefined },
+        } as unknown as Parameters<typeof reconciler.reconcile>[2];
+        reconciler.reconcile([finding], policy, context, { recheck: false, applyAbove: 0.9 });
+        expect(reconciler.taken).toHaveLength(1);
+        return reconciler.taken[0];
+    };
+
+    expect(after({ ...structuredClone(whole), ...cut(5) })).toMatchObject({ id: "i1", ...cut(5) });
+    const named = after(structuredClone(whole));
+    expect(named).toMatchObject({ id: "i1", speaker: "Ann Example" });
+    expect(named).not.toHaveProperty("voices");
+    expect(named).not.toHaveProperty("segments");
+});
+
 test("a confirmed point range covers only its own line of two that start together", async () => {
     const { labeledItems } = await import("./engine/evidence/label-proposals");
     const { LegacyAgreement } = await import("./engine/evidence/SpeakerAgreement");
@@ -2950,7 +3029,14 @@ test("a spelling fixed everywhere in one meeting is proposed in the next meeting
         }),
         dispose() {},
     });
-    const next = (input: { corrections: Correction[]; others: MeetingRecord[]; keep?: boolean; known?: string[] }) => {
+    const next = (input: {
+        corrections: Correction[];
+        others: MeetingRecord[];
+        keep?: boolean;
+        known?: string[];
+        sourceWords?: SuggestInputs["sourceWords"];
+        term?: string;
+    }) => {
         const later = record("later");
         const changes = planSuggestions({
             record: later,
@@ -2958,9 +3044,12 @@ test("a spelling fixed everywhere in one meeting is proposed in the next meeting
             rules: ["terms"],
             dictionary: {
                 abbrExpansion: "every",
-                entries: input.keep ? [{ type: "keep", value: "Zushtent" }] : [],
+                entries: [
+                    ...(input.keep ? [{ type: "keep" as const, value: "Zushtent" }] : []),
+                    ...(input.term ? [{ type: "term" as const, value: input.term }] : []),
+                ],
             },
-            sourceWords: [],
+            sourceWords: input.sourceWords ?? [],
             wordCheck: words(input.known ?? []),
             taught: taughtSpellings({
                 corrections: input.corrections,
@@ -2995,6 +3084,11 @@ test("a spelling fixed everywhere in one meeting is proposed in the next meeting
     const realWord = next({ corrections: rows("a", "b"), others: [], known: ["Zushtent"] });
     expect(realWord.proposed).toMatchObject([{ evidence: { reviewOnly: true } }]);
     expect(realWord.shown).toContain('"Zushtent"');
+    // The words of the source and the dictionary's terms are known words in any case of letters.
+    for (const vocabulary of [{ sourceWords: [{ value: "zushtent" }] }, { term: "ZUSHTENT" }]) {
+        const listed = next({ corrections: rows("a", "b"), others: [], ...vocabulary });
+        expect(listed.proposed).toMatchObject([{ confidence: 0.65, evidence: { reviewOnly: true } }]);
+    }
     expect(next({ corrections: rows("a", "b"), others: [], keep: true }).proposed).toEqual([]);
     const rejected = record("c", [decided("rejected", "window")]);
     expect(next({ corrections: rows("a", "b"), others: [rejected] }).proposed).toEqual([]);

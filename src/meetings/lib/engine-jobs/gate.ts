@@ -27,14 +27,22 @@ export class JobRunningError extends Error {
 }
 
 /**
- * Refuses a call that writes the suggested items of a meeting while the engine writes them. A reference that names no
- * meeting passes: the call itself says what is wrong with it.
+ * Runs a call that writes the suggested items of a meeting, or that rests on them. It is refused while the engine writes
+ * them, and no job of the meeting starts before it ends. A reference that names no meeting passes: the call itself says
+ * what is wrong with it.
  */
-export function refuseWhileJobRuns(store: MeetingStore, ref: string): void {
-    const job = jobOfMeeting(store, new EngineJobStore(), ref);
+export async function withoutEngineJob<T>(store: MeetingStore, ref: string, work: () => Promise<T>): Promise<T> {
+    const meeting = meetingOf(store, ref);
+    const held = meeting === undefined ? undefined : await new EngineJobStore().holdOff(meeting);
 
-    if (job?.state === "running") {
-        throw new JobRunningError(job);
+    if (held && "running" in held) {
+        throw new JobRunningError(held.running);
+    }
+
+    try {
+        return await work();
+    } finally {
+        held?.release();
     }
 }
 
@@ -78,6 +86,13 @@ function jobOfPolishedFile(jobs: EngineJobStore, file: unknown): EngineJob | und
 }
 
 let current: EngineJob | undefined;
+/** Lets the engine start again on the meeting that the gated command of this process writes. */
+let release: (() => void) | undefined;
+
+function endHold(): void {
+    release?.();
+    release = undefined;
+}
 
 /** The object a gated command prints with `--json`, with the active job of its meeting as `job`. */
 export function withJob<T extends object>(value: T): T & { job?: EngineJob } {
@@ -85,13 +100,17 @@ export function withJob<T extends object>(value: T): T & { job?: EngineJob } {
 }
 
 function jobOfMeeting(store: MeetingStore, jobs: EngineJobStore, ref: unknown): EngineJob | undefined {
-    if (typeof ref !== "string" || jobs.list({ active: true }).length === 0) {
+    const meeting = jobs.list({ active: true }).length > 0 ? meetingOf(store, ref) : undefined;
+    return meeting === undefined ? undefined : jobs.activeFor(meeting);
+}
+
+function meetingOf(store: MeetingStore, ref: unknown): string | undefined {
+    if (typeof ref !== "string") {
         return undefined;
     }
 
     try {
-        const meeting = store.resolve(ref)?.id;
-        return meeting ? jobs.activeFor(meeting) : undefined;
+        return store.resolve(ref)?.id;
     } catch (error) {
         // The command itself says what is wrong with the reference.
         log.debug({ error, ref }, "no job is looked up for this meeting reference");
@@ -110,6 +129,19 @@ function findJob(gate: JobGate, jobs: EngineJobStore, argument: unknown): Engine
     }
 }
 
+/** Keeps the engine off the meeting until the command ends, or answers the job that runs on it now. */
+async function holdOff(jobs: EngineJobStore, argument: unknown): Promise<EngineJob | undefined> {
+    const meeting = meetingOf(new MeetingStore(), argument);
+    const held = meeting === undefined ? undefined : await jobs.holdOff(meeting);
+
+    if (held && "running" in held) {
+        return held.running;
+    }
+
+    release = held?.release;
+    return undefined;
+}
+
 async function passGate(options: {
     gate: JobGate;
     argument: unknown;
@@ -119,12 +151,9 @@ async function passGate(options: {
     const { gate, flags } = options;
     const jobs = new EngineJobStore();
     current = findJob(gate, jobs, options.argument);
+    endHold();
 
-    if (!current) {
-        return;
-    }
-
-    if (flags.wait) {
+    if (current && flags.wait) {
         ui.info(jobLine(current));
 
         if (current.state !== "running") {
@@ -136,25 +165,31 @@ async function passGate(options: {
         if (!ended || !isActive(ended)) {
             ui.info(ended ? describeJob(ended) : "The job is gone.");
             current = undefined;
-            return;
+        } else {
+            ui.warn(`The job did not end within ${WAIT_MINUTES} minutes.`);
+            current = ended;
         }
-
-        ui.warn(`The job did not end within ${WAIT_MINUTES} minutes.`);
-        current = ended;
     }
 
-    if (gate.kind === "writes" && current.state === "running") {
+    const running = gate.kind === "writes" ? await holdOff(jobs, options.argument) : undefined;
+
+    if (running) {
+        current = running;
         const { callerActor } = await import("../decision-journal");
 
         if (callerActor().kind === "agent") {
             outputAgentInstructions({
                 severity: "error",
                 stop: false,
-                text: `The engine writes the same items now, so this command did nothing. Run it again with --wait, or follow the job first: ${followCommand(current)}`,
+                text: `The engine writes the same items now, so this command did nothing. Run it again with --wait, or follow the job first: ${followCommand(running)}`,
             });
         }
 
-        throw new JobRunningError(current);
+        throw new JobRunningError(running);
+    }
+
+    if (!current) {
+        return;
     }
 
     if (gate.list && (flags.json || flags.format === "json")) {
@@ -189,6 +224,12 @@ export function gateCommands(program: Command, names: readonly string[], launch 
                 // A parent's hook also runs for its subcommands (`items add`), which have their own row or none.
                 if (action === command) {
                     await passGate({ gate, argument: action.processedArgs[0], flags: action.opts(), launch });
+                }
+            })
+            // A command that throws ends its process, and a hold counts only while its process lives.
+            .hook("postAction", (_hooked, action) => {
+                if (action === command) {
+                    endHold();
                 }
             });
     }

@@ -33,15 +33,26 @@ function dateBound(flag: "since" | "until", value: string | undefined): Date | u
     return parsed;
 }
 
-/** A duplicate holds the same transcript as its original, so a search would show every line twice. */
-function isCopy(store: MeetingStore, record: MeetingRecord, ids: ReadonlySet<string>): boolean {
+/** The searched meeting that `record` is a duplicate of: the same transcript, so a search would show every line twice. */
+function originalOf(
+    store: MeetingStore,
+    record: MeetingRecord,
+    searched: ReadonlyMap<string, MeetingRecord>
+): MeetingRecord | undefined {
     try {
         const root = voiceRootMeeting(store, record);
-        return root !== record.id && ids.has(root);
+        return root === record.id ? undefined : searched.get(root);
     } catch (error) {
         log.warn({ meeting: record.id, error }, "the meeting's lineage cannot be read; it is searched");
-        return false;
+        return undefined;
     }
+}
+
+/** Where a line is in the recording and what plays it. */
+function playbackOf(record: MeetingRecord, { fromSec, toSec }: { fromSec: number; toSec: number }) {
+    const at = formatClock(fromSec);
+    const play = toolCommand("meetings", "play", record.id, "--at", at, "--to", formatClock(Math.ceil(toSec)));
+    return { fromSec, toSec, at, play };
 }
 
 /**
@@ -73,7 +84,7 @@ export async function searchMeetings(
         );
     });
     // Only an original that is searched too makes a copy redundant: the filters can leave the original out.
-    const ids = new Set(records.map((record) => record.id));
+    const searched = new Map(records.map((record) => [record.id, record]));
     const config = await new MeetingsConfigStore().read();
     const merges = new PeopleBook({ storage: store.storage }).read().merges;
     const limit = params.limit ?? SEARCH_LIMIT;
@@ -86,30 +97,24 @@ export async function searchMeetings(
         unreadable: [],
     };
 
-    for (const record of records) {
+    type Entries = ReturnType<typeof correctTranscript>["entries"];
+    const read = async (record: MeetingRecord): Promise<Entries | undefined> => {
         // A record with no linked source and no join has no transcript to read yet.
         if (!record.join && Object.keys(record.sources).length === 0) {
             result.withoutTranscript++;
-            continue;
+            return undefined;
         }
-
-        if (!params.copies && isCopy(store, record, ids)) {
-            result.skippedCopies++;
-            continue;
-        }
-
-        let entries: ReturnType<typeof correctTranscript>["entries"];
 
         try {
             const given = linked?.(record);
             const transcript = given
                 ? (await given.source.load(given.sourceMeetingId, { remote: false })).transcript
                 : await localMeetingTranscript(record, store);
-            entries = correctTranscript({ record, transcript, config, format: "json", merges }).entries;
+            return correctTranscript({ record, transcript, config, format: "json", merges }).entries;
         } catch (error) {
             if (error instanceof MeetingsStateError && error.code === "no-transcript-source") {
                 result.withoutTranscript++;
-                continue;
+                return undefined;
             }
 
             log.warn({ meeting: record.id, error }, "the transcript cannot be read; the meeting is not searched");
@@ -117,9 +122,41 @@ export async function searchMeetings(
                 meeting: record.id,
                 reason: error instanceof Error ? error.message : String(error),
             });
+            return undefined;
+        }
+    };
+    /** Originals that were read before their turn, because a copy of them came first. */
+    const early = new Map<string, Entries | undefined>();
+    /** Originals whose lines are in the search, from their own transcript or from one copy of them. */
+    const covered = new Set<string>();
+
+    for (const record of records) {
+        const original = params.copies ? undefined : originalOf(store, record, searched);
+
+        if (original && !covered.has(original.id) && !early.has(original.id)) {
+            const entries = await read(original);
+            early.set(original.id, entries);
+
+            if (entries) {
+                covered.add(original.id);
+            }
+        }
+
+        // A copy can still be readable after its original is not, and then it is the only place of these lines.
+        if (original && covered.has(original.id)) {
+            result.skippedCopies++;
             continue;
         }
 
+        const entries = early.has(record.id) ? early.get(record.id) : await read(record);
+
+        if (!entries) {
+            continue;
+        }
+
+        covered.add(original?.id ?? record.id);
+        // Its copies are skipped from here on, so nothing reads these lines again.
+        early.set(record.id, undefined);
         result.searched++;
         const lines = new TranscriptLines(entries);
         entries.forEach((entry, index) => {
@@ -130,32 +167,20 @@ export async function searchMeetings(
             }
 
             result.total++;
-            const span = lines.span(index);
 
-            if (!span || result.hits.length >= limit) {
+            if (result.hits.length >= limit) {
                 return;
             }
 
-            const from = formatClock(span.fromSec);
+            const span = lines.span(index);
             result.hits.push({
                 meeting: record.id,
                 title: record.title,
                 start: record.start,
                 ...(record.project ? { project: record.project } : {}),
-                fromSec: span.fromSec,
-                toSec: span.toSec,
-                at: from,
                 speaker: entry.speaker,
                 text: entry.text,
-                play: toolCommand(
-                    "meetings",
-                    "play",
-                    record.id,
-                    "--at",
-                    from,
-                    "--to",
-                    formatClock(Math.ceil(span.toSec))
-                ),
+                ...(span ? playbackOf(record, span) : {}),
             });
         });
     }

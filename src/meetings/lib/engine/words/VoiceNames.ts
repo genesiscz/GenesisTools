@@ -65,10 +65,15 @@ function withMicrophoneNames(
     ];
 }
 
-/** The voices in the order they first speak, which gives an unnamed one its number (`Person 1`). */
+/**
+ * The voices in the order they first speak, which gives an unnamed one its number (`Person 1`). A voice that owns no
+ * line and only leads mixed ones comes after them.
+ */
 function firstHeard(groups: VoiceGroups): string[] {
-    const lines = [...groups.lines].sort(([a], [b]) => a - b);
-    return [...new Set(lines.map(([, voice]) => voice))];
+    const byLine = ([a]: [number, unknown], [b]: [number, unknown]) => a - b;
+    const lines = [...groups.lines].sort(byLine).map(([, voice]) => voice);
+    const mains = [...(groups.mains ?? [])].sort(byLine).map(([, { group }]) => group);
+    return [...new Set([...lines, ...mains])];
 }
 
 /**
@@ -114,7 +119,9 @@ export async function nameVoices(
     hear((await rulesWitness.name(words, input.scope)).names, "rules");
     let result = joined();
     if (input.witness === "model") {
-        const open = new Set(order.filter((voice) => result.get(voice)?.agreement !== "agreed"));
+        // A voice that owns no line has no words to show a model.
+        const speaking = new Set(groups.lines.values());
+        const open = new Set(order.filter((voice) => speaking.has(voice) && result.get(voice)?.agreement !== "agreed"));
         if (open.size > 0) {
             const reading = await input.model().name(words, input.scope, open);
             hear(reading.names, "model");

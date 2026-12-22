@@ -15,8 +15,9 @@ import type { DecisionAction } from "../decision-actions";
 import { DecisionJournal } from "../decision-journal";
 import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
 import { notCompared } from "../engine/input/RecordingInputs";
+import { MODE_DEFAULTS } from "../engine/modes/resolve";
 import type { ExecuteGuess } from "../engine-jobs/execute";
-import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../engine-jobs/gate";
+import { gateCommands, JobRunningError, withJob, withoutEngineJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
 import { heldNote, missingNotes, notKeptNote, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
 import { ENGINE_STEPS, type EngineJob, type EngineJobTrigger, jobLine } from "../engine-jobs/job";
@@ -389,6 +390,98 @@ describe("the queue", () => {
         await engine.settled();
     });
 
+    test("a job waits while a command writes the same meeting, and starts when the command ends", async () => {
+        const { store, create, jobs, engine, runs, running } = await rig();
+        const { id: meeting } = await create("Planning");
+        const writes = Promise.withResolvers<void>();
+        const began = Promise.withResolvers<void>();
+        const command = withoutEngineJob(store, meeting, async () => {
+            began.resolve();
+            await writes.promise;
+            return "written";
+        });
+        await began.promise;
+        const { job } = await jobs.request({ meeting, trigger: "recording-end" });
+        const other = await jobs.request({ meeting: (await create("Other")).id, trigger: "recording-end" });
+        await engine.wake();
+        // Another meeting's job is free to run.
+        await running(1);
+        expect(runs[0]!.meeting).toBe(other.job.meeting);
+        expect(jobs.read(job.id)).toMatchObject({ state: "queued", waitsFor: { code: "other-job" } });
+        // The start itself refuses too: a command can begin after the look and before the start.
+        expect(await jobs.start(job.id, { line: "The engine starts." })).toBe("held-off");
+        expect(jobs.read(job.id)?.state).toBe("queued");
+        runs[0]!.finish();
+        await engine.settled();
+        expect(runs).toHaveLength(1);
+
+        writes.resolve();
+        expect(await command).toBe("written");
+        await engine.wake();
+        await running(2);
+        expect(runs[1]!.meeting).toBe(meeting);
+        await expect(withoutEngineJob(store, meeting, async () => "written")).rejects.toThrow(JobRunningError);
+        runs[1]!.finish();
+        await engine.settled();
+    });
+
+    test("a command that failed or whose process died holds no job back", async () => {
+        const { store, create, jobs } = await rig();
+        const { id: meeting } = await create("Planning");
+        const failed = withoutEngineJob(store, meeting, async () => {
+            throw new Error("The command failed.");
+        });
+        await expect(failed).rejects.toThrow("The command failed.");
+        expect(jobs.heldOff(meeting)).toBe(false);
+        await jobs.holdOff(meeting);
+        expect(jobs.heldOff(meeting)).toBe(true);
+        expect(new EngineJobStore({ alive: () => false }).heldOff(meeting)).toBe(false);
+    });
+
+    test("without a folder watch the queue is looked at by the clock, also while it is empty", async () => {
+        const delays = async (subscribe: () => Promise<{ unsubscribe: () => Promise<void> }>) => {
+            const { engine } = await rig({ watch: { subscribe } });
+            const timers = spyOn(globalThis, "setTimeout");
+            try {
+                await engine.start();
+                return timers.mock.calls.map(([, ms]) => ms).filter((ms) => ms === 60_000);
+            } finally {
+                timers.mockRestore();
+                engine.stop();
+            }
+        };
+        expect(await delays(async () => ({ unsubscribe: async () => {} }))).toEqual([]);
+        expect(
+            await delays(async () => {
+                throw new Error("no watcher here");
+            })
+        ).not.toEqual([]);
+    });
+
+    test("a start that cannot be saved is tried again by the clock, not at once", async () => {
+        const lane = new SerialLane();
+        const { create, jobs, engine, runs, running } = await rig({
+            lane,
+            watch: { subscribe: async () => ({ unsubscribe: async () => {} }) },
+        });
+        await jobs.request({ meeting: (await create("Planning")).id, trigger: "recording-end" });
+        const start = spyOn(jobs, "start").mockRejectedValueOnce(new Error("The disk is full."));
+        try {
+            await engine.wake();
+            await lane.idle();
+            await Bun.sleep(30);
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(engine.busy).toBe(false);
+            await engine.wake();
+            await running(1);
+            runs[0]!.finish();
+            await engine.settled();
+        } finally {
+            start.mockRestore();
+            engine.stop();
+        }
+    });
+
     test("a second request joins the active job, and a person's request makes it theirs", async () => {
         const { create, jobs } = await rig();
         const { id: meeting } = await create("Planning");
@@ -524,7 +617,7 @@ describe("a restart", () => {
         await running(1);
         expect(runs[0]!.meeting).toBe(waits.job.meeting);
         runs[0]!.finish();
-        await engine.settled().catch(() => {});
+        await engine.settled();
     });
 
     test("a stop of the service leaves the row to the reader, who sees that the process is gone", async () => {
@@ -907,11 +1000,11 @@ describe("after answers", () => {
 
 describe("one run", () => {
     type Suggest = (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
-    const answer = (mode: RunSuggestOptions["mode"]): Awaited<ReturnType<typeof runSuggest>> => ({
+    const answer = ({ mode, command = "suggest" }: RunSuggestOptions): Awaited<ReturnType<typeof runSuggest>> => ({
         fresh: [],
         retired: [],
         warnings: ["The word check is off."],
-        mode: { mode: mode ?? "legacy", from: "flag", command: "suggest" },
+        mode: { mode: mode ?? MODE_DEFAULTS[command], from: mode ? "flag" : "default", command },
     });
 
     async function guess(
@@ -942,9 +1035,11 @@ describe("one run", () => {
         const seen: RunSuggestOptions[] = [];
         const { result, heard } = await guess(async (options) => {
             seen.push(options);
-            return answer(options.mode);
+            return answer(options);
         });
-        expect(seen[0]).toMatchObject({ mode: "automatic", rules: ["speakers", "evidence", "terms"] });
+        expect(seen[0]).toMatchObject({ command: "finish", rules: ["speakers", "evidence", "terms"] });
+        // Without a mode each attempt reads the one that is saved then.
+        expect(seen[0]?.mode).toBeUndefined();
         expect(seen[0]?.actor).toBeUndefined();
         const note = "The meeting has no project, so its terms come from the global dictionary alone.";
         const voices = "No voice was compared with a saved voice.";
@@ -960,7 +1055,7 @@ describe("one run", () => {
         const seen: RunSuggestOptions[] = [];
         const suggest: Suggest = async (options) => {
             seen.push(options);
-            return { ...answer(options.mode), held: 2 };
+            return { ...answer(options), held: 2 };
         };
         const { result } = await guess(suggest, undefined, { trigger: "answers", kept: true });
         expect(seen).toMatchObject([{ rules: ["speakers", "evidence"], keptVoicesOnly: true }]);
@@ -977,7 +1072,7 @@ describe("one run", () => {
         const never = await guess(
             async (options) => {
                 runs++;
-                return answer(options.mode);
+                return answer(options);
             },
             undefined,
             { trigger: "answers" }
@@ -988,7 +1083,7 @@ describe("one run", () => {
 
         // Kept once, for another number of people than the meeting has now.
         const other = await guess(
-            async (options) => ({ ...answer(options.mode), unheard: [{ side: "mic", reason: NOT_HEARD }] }),
+            async (options) => ({ ...answer(options), unheard: [{ side: "mic", reason: NOT_HEARD }] }),
             undefined,
             { trigger: "answers", kept: true }
         );
@@ -997,7 +1092,7 @@ describe("one run", () => {
 
     test("a detector that was stopped is a note of the result, once for each side", async () => {
         const { result } = await guess(async (options) => ({
-            ...answer(options.mode),
+            ...answer(options),
             warnings: [notCompared("mic detector returned deadline")],
             unheard: [
                 { side: "mic", reason: "deadline" },
@@ -1017,7 +1112,7 @@ describe("one run", () => {
     test("a recording whose voices were not compared says so first in the result, not only in the log", async () => {
         const text = notCompared("unknown physical channel layout");
         const { result, heard } = await guess(async (options) => ({
-            ...answer(options.mode),
+            ...answer(options),
             warnings: ["The word check is off.", text],
             unheard: [],
         }));
@@ -1043,14 +1138,15 @@ describe("one run", () => {
                 suggestedAt: new Date(START).toISOString(),
             });
         let runs = 0;
-        const { result, heard } = await guess(async ({ store, record, mode }) => {
+        const { result, heard } = await guess(async (options) => {
+            const { store, record } = options;
             runs++;
             const items = runs === 1 ? [range("i1", "suggested")] : [range("i1", "rejected"), range("i2", "suggested")];
             await store.update(record.id, { command: "fixture", change: "guesses" }, (saved) => {
                 saved.items = items;
             });
             return {
-                ...answer(mode),
+                ...answer(options),
                 fresh: items.slice(-1),
                 words: { witness: "model", calls: [`call-${runs}`] },
                 unheard: runs === 1 ? [{ side: "call", reason: "deadline" }] : [],
@@ -1064,7 +1160,7 @@ describe("one run", () => {
 
     test("says whose saved voices it compared, and how many people that gave", async () => {
         const { result } = await guess(async (options) => ({
-            ...answer(options.mode),
+            ...answer(options),
             voices: { saved: "everybody", people: 2, numbers: 1 },
         }));
         expect(result).toMatchObject({
@@ -1083,7 +1179,7 @@ describe("one run", () => {
 
     test("says which witness read the words, and names its model calls", async () => {
         const { result } = await guess(async (options) => ({
-            ...answer(options.mode),
+            ...answer(options),
             words: { witness: "model", calls: ["call-1"] },
         }));
         expect(result).toMatchObject({ words: "model", calls: ["call-1"] });
@@ -1096,7 +1192,7 @@ describe("one run", () => {
                 throw new StaleSuggestionError("changed");
             }
 
-            return answer(options.mode);
+            return answer(options);
         });
         expect(calls).toBe(2);
         expect(once.result).toMatchObject({ mode: "automatic" });
@@ -1128,7 +1224,7 @@ describe("the gate before a dependent command", () => {
     const launched = { status: "failed", reason: "no service in a test" } as const;
 
     /** The wiring of the real table over stub commands, so only the gate is under test. */
-    async function run(argv: string[], meeting: string) {
+    async function run(argv: string[], meeting: string, during?: () => void) {
         const program = new Command().exitOverride();
         const ran: unknown[] = [];
         const stub = (command: Command) =>
@@ -1137,6 +1233,7 @@ describe("the gate before a dependent command", () => {
                 .option("--json")
                 .action(() => {
                     ran.push(withJob({ meeting }));
+                    during?.();
                 });
         stub(program.command("show"));
         stub(program.command("suggest"));
@@ -1188,10 +1285,22 @@ describe("the gate before a dependent command", () => {
         const refused = await run(["suggest", meeting], meeting);
         expect(refused.ran).toEqual([]);
         expect(refused.error).toMatchObject({ code: "job-running", message: expect.stringContaining(job.id) });
-        expect(() => refuseWhileJobRuns(new MeetingStore(), meeting)).toThrow(JobRunningError);
+        const call = () => withoutEngineJob(new MeetingStore(), meeting, async () => "written");
+        await expect(call()).rejects.toThrow(JobRunningError);
         await jobs.change(job.id, { set: { state: "waiting", waitsFor: undefined } });
         expect(await run(["suggest", meeting], meeting)).toMatchObject({ ran: [{ meeting }], error: undefined });
-        expect(() => refuseWhileJobRuns(new MeetingStore(), meeting)).not.toThrow();
+        expect(await call()).toBe("written");
+    });
+
+    test("a writer keeps the engine off its meeting until it ends, and a reader does not", async () => {
+        const { create, jobs } = await rig();
+        const { id: meeting } = await create("Planning");
+        const held: boolean[] = [];
+        const look = () => held.push(jobs.heldOff(meeting));
+        await run(["show", meeting], meeting, look);
+        await run(["suggest", meeting], meeting, look);
+        look();
+        expect(held).toEqual([false, true, false]);
     });
 
     test("--wait runs the command after the job's end", async () => {

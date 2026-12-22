@@ -65,7 +65,10 @@ export interface FinishContext {
  * The mode a finish runs: `resolveMode` over the meeting the ref names; an unknown ref keeps finish's default. The CLI
  * calls it too, to say where the mode of a receipt came from.
  */
-export async function finishMode(input: FinishParams, context: FinishContext): Promise<ResolvedMode> {
+export async function finishMode(
+    input: Pick<FinishParams, "ref" | "mode">,
+    context: FinishContext
+): Promise<ResolvedMode> {
     const record = context.store.resolve(input.ref);
 
     if (!record) {
@@ -79,11 +82,14 @@ export async function finishMode(input: FinishParams, context: FinishContext): P
 /**
  * One intent per payload. Submitting a blind answer uses a new intent and the first call's packet binding. Without a
  * `mode` the meeting's saved mode decides, then its project's, then `automatic`. A saved mode finish cannot run is
- * refused with the command that changes it, never replaced by another mode in silence.
+ * refused with the command that changes it, never replaced by another mode in silence. A retry of an intent runs the
+ * mode that its receipt was made with, whatever is saved now.
  */
 export async function finishMeeting(params: FinishParams, context: FinishContext): Promise<FinishResult> {
     const input = finishParamsSchema.parse(params);
-    const resolved = await finishMode(input, context);
+    const { receiptMode, runFinishIntent } = await import("./finish-intent");
+    const claimed = input.mode ?? receiptMode(input, context);
+    const resolved = await finishMode({ ref: input.ref, mode: claimed }, context);
     const runnable = mode.safeParse(resolved.mode);
 
     if (!runnable.success) {
@@ -101,6 +107,5 @@ export async function finishMeeting(params: FinishParams, context: FinishContext
         throw new Error(`A review requires three-pass mode; this finish runs ${describeMode(resolved)}.`);
     }
 
-    const { runFinishIntent } = await import("./finish-intent");
     return runFinishIntent({ ...input, mode: runnable.data }, context);
 }

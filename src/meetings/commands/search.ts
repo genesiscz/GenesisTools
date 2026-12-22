@@ -29,7 +29,11 @@ function print(result: MeetingSearchResult): void {
             rows.push(...(rows.length ? [""] : []), `${localTime(hit.start)}  ${hit.title}${project}  ${hit.meeting}`);
         }
 
-        rows.push(`  ${hit.at}  ${hit.speaker}: ${hit.text}`, `         ${hit.play}`);
+        rows.push(`  ${hit.at ?? "--:--"}  ${hit.speaker}: ${hit.text}`);
+
+        if (hit.play) {
+            rows.push(`         ${hit.play}`);
+        }
     }
 
     if (rows.length) {

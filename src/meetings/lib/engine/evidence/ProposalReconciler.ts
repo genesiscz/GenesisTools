@@ -361,6 +361,17 @@ export class ProposalReconciler {
             } else {
                 delete prior.candidates;
             }
+            // The cut belongs to the finding: the words of an older one would go to the wrong voice.
+            if (item.voices) {
+                prior.voices = item.voices;
+            } else {
+                delete prior.voices;
+            }
+            if (item.segments) {
+                prior.segments = item.segments;
+            } else {
+                delete prior.segments;
+            }
             prior.confidence = item.confidence;
             prior.rules = item.rules;
             prior.evidence = item.evidence;

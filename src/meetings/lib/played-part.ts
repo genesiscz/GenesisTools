@@ -22,11 +22,32 @@ export interface Span {
     pad: "voice" | "around";
     label: string;
     gaps?: Array<{ fromSec: number; toSec: number }>;
-    /** Set when the span is a part of a longer stretch; it replaces the note about the gaps. */
-    partNote?: string;
+    /** The longer stretch this span is a part of; the note about it replaces the note about the gaps. */
+    partOf?: { fromSec: number; toSec: number };
 }
 
 export const range = (fromSec: number, toSec: number): string => `${formatClock(fromSec)}–${formatClock(toSec)}`;
+
+/** What a span that plays a part of a stretch says about itself, from the seconds it plays in the end. */
+export function partNoteOf({ fromSec, toSec, partOf }: Span): string | undefined {
+    return (
+        partOf &&
+        `Plays ${Math.round(toSec - fromSec)} s of a ${formatClock(partOf.toSec - partOf.fromSec)} stretch (${range(partOf.fromSec, partOf.toSec)})`
+    );
+}
+
+/**
+ * The excerpt that a review chose for a speaker question, as every player plays it: at most `longestSec` from its start.
+ * A quoted "Who says" question plays its own sample.
+ */
+export function representativePart(question: QuestionItem, longestSec: number): PlayedPart | undefined {
+    const excerpt = isQuoted(question) ? undefined : reviewEvidenceOf(question)?.representative;
+    return excerpt && { fromSec: excerpt.fromSec, toSec: Math.min(excerpt.toSec, excerpt.fromSec + longestSec) };
+}
+
+function isQuoted(question: QuestionItem): boolean {
+    return question.about === "speaker" && question.question.startsWith('Who says "');
+}
 
 /** A speaker question plays its own passage and the lines its card says the answer decides, on one clock. */
 function speakerQuestionBounds({
@@ -100,7 +121,7 @@ export function questionSpan(record: MeetingRecord, question: QuestionItem, line
     const heard =
         question.about !== "speaker"
             ? (heardClip(question, lines, occurrence) ?? sample)
-            : question.question.startsWith('Who says "')
+            : isQuoted(question)
               ? sample
               : speakerQuestionBounds({ record, question, lines });
     return {
@@ -114,12 +135,15 @@ export function questionSpan(record: MeetingRecord, question: QuestionItem, line
 /**
  * The line a speaker question asks about: the line its sample is cut from, else the one with the most words in the
  * sample or in its own stretch. Two channels can start a line at the same second, so the first line there is not it.
+ * The lines that the answer decides come first: another voice can have the same source label between them.
  */
-function askedLine(
-    question: QuestionItem,
-    sample: { fromSec: number; toSec: number } | undefined,
-    lines: TranscriptLines
-): number | undefined {
+function askedLine(options: {
+    question: QuestionItem;
+    sample: { fromSec: number; toSec: number } | undefined;
+    lines: TranscriptLines;
+    decided: ReadonlySet<number>;
+}): number | undefined {
+    const { question, sample, lines, decided } = options;
     const stretch = sample ?? question;
     const inside = lines
         .startingBetween(stretch.fromSec, stretch.toSec)
@@ -132,43 +156,60 @@ function askedLine(
     const named = inside.filter(({ entry }) =>
         Array.isArray(asked) ? asked.includes(entry.speaker) : entry.speaker === asked
     );
-    const pool = named.length ? named : inside;
+    const own = inside.filter(({ index }) => decided.has(index));
+    const pool = own.length ? own : named.length ? named : inside;
     return exact?.index ?? pool.toSorted((a, b) => b.words - a.words)[0]?.index;
 }
 
 /**
  * A speaker question whose stretch is longer than `longestSec` plays one short part of it: the line it asks about (the
  * review's excerpt or the saved sample, else its wordiest line) with the lines of the same label around it while they
- * fit, so one voice is heard. `planMoment` and `itemMoment` both use it: the window and `listen` play the same part.
- * A quoted "Who says" question already plays its one sample. The record does not change.
+ * fit and the answer decides them too, so one voice is heard. An excerpt is played alone, however short the stretch is.
+ * `planMoment` and `itemMoment` both use it: the window and `listen` play the same part. A quoted "Who says" question
+ * already plays its one sample. The record does not change.
  */
 export function speakerPart({
+    record,
     question,
     span,
     lines,
     longestSec,
 }: {
+    record: MeetingRecord;
     question: QuestionItem;
     span: Span;
     lines: TranscriptLines;
     longestSec: number;
 }): Span {
-    const length = span.toSec - span.fromSec;
-
-    if (question.about !== "speaker" || question.question.startsWith('Who says "') || length <= longestSec) {
+    if (question.about !== "speaker" || isQuoted(question)) {
         return span;
     }
 
-    const excerpt = reviewEvidenceOf(question)?.representative;
-    const sample = excerpt ?? question.clip;
-    const index = askedLine(question, sample, lines);
-    const asked = index === undefined ? undefined : lines.span(index);
-    let { fromSec, toSec } = excerpt ?? asked ?? sample ?? span;
+    const partOf = { fromSec: span.fromSec, toSec: span.toSec };
+    const excerpt = representativePart(question, longestSec);
 
-    // An excerpt is already the part the review chose. A line is widened with its own label's neighbours.
-    if (!excerpt && index !== undefined && asked) {
+    if (excerpt) {
+        const whole = excerpt.fromSec <= span.fromSec && excerpt.toSec >= span.toSec;
+        return whole ? span : { ...span, ...excerpt, spotSec: excerpt.fromSec, gaps: undefined, partOf };
+    }
+
+    if (span.toSec - span.fromSec <= longestSec) {
+        return span;
+    }
+
+    const decided = new Set(
+        question.decides.length ? decidedLines({ record, question, transcript: lines }).map(({ index }) => index) : []
+    );
+    const index = askedLine({ question, sample: question.clip, lines, decided });
+    const asked = index === undefined ? undefined : lines.span(index);
+    let { fromSec, toSec } = asked ?? question.clip ?? span;
+
+    if (index !== undefined && asked) {
         const speaker = lines.entries[index]!.speaker;
-        const same = (at: number) => (lines.entries[at]?.speaker === speaker ? lines.span(at) : undefined);
+        const same = (at: number) =>
+            lines.entries[at]?.speaker === speaker && (!decided.has(index) || decided.has(at))
+                ? lines.span(at)
+                : undefined;
 
         for (let at = index + 1; ; at++) {
             const next = same(at);
@@ -192,14 +233,7 @@ export function speakerPart({
     }
 
     toSec = Math.min(toSec, fromSec + longestSec);
-    return {
-        ...span,
-        fromSec,
-        toSec,
-        spotSec: fromSec,
-        gaps: undefined,
-        partNote: `Plays ${Math.round(toSec - fromSec)} s of a ${formatClock(length)} stretch (${range(span.fromSec, span.toSec)})`,
-    };
+    return { ...span, fromSec, toSec, spotSec: fromSec, gaps: undefined, partOf };
 }
 
 /** What a question plays at most without the config's `playback.listen.longestClipSec`, whose default it is. */
@@ -220,6 +254,7 @@ export function playedPart(options: {
 }): PlayedPart {
     const { record, question, lines, longestSec } = options;
     const { fromSec, toSec } = speakerPart({
+        record,
         question,
         span: questionSpan(record, question, lines),
         lines,

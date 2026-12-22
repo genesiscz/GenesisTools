@@ -8,6 +8,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { languageSettings, type MeetingsConfig, resolveDictionary } from "@genesiscz/utils/meetings/config";
 import { readCorrections } from "@genesiscz/utils/meetings/corrections";
 import { collectEcho, readEchoCache } from "@genesiscz/utils/meetings/echo";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { RoomDeviceOffer } from "@genesiscz/utils/meetings/people";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { peopleDirectory } from "@genesiscz/utils/meetings/people-directory";
@@ -48,7 +49,7 @@ import { type HeardVoices, longVoicesOf } from "./engine/learning/whole-voices";
 import { type ComparisonInputs, MeetingEngine } from "./engine/MeetingEngine";
 import type { ModeName } from "./engine/modes";
 import type { MeetingsMode } from "./engine/modes/catalog";
-import { type ResolvedMode, resolveMode } from "./engine/modes/resolve";
+import { type ModeCommand, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { nameMeetingVoices } from "./engine/words/MeetingVoices";
 import { wordProfiles } from "./engine/words/ProfileCache";
 import { soundIsSure, type VoiceNames, voiceLabels } from "./engine/words/VoiceNames";
@@ -159,8 +160,10 @@ function entrySpans(entries: TranscriptEntry[]): Array<{ index: number; fromSec:
 const SUGGEST_ATTEMPTS = 5;
 
 export interface RunSuggestOptions {
-    /** The call's own mode. Absent: the meeting's saved mode, its project's, then `legacy` (`resolveMode`). */
+    /** The call's own mode. Absent: the meeting's saved mode, its project's, then the default of `command` (`resolveMode`). */
     mode?: ModeName;
+    /** Whose default mode runs when nothing is saved. Absent: `suggest`. */
+    command?: ModeCommand;
     store: MeetingStore;
     record: MeetingRecord;
     rules: SuggestRule[];
@@ -285,20 +288,21 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
 }
 
 /**
- * One attempt of `runSuggest`: the inputs and the plan come from `snapshot`, and the write checks under the record's
- * lock that the record still is that snapshot (`applySuggestionChanges` throws `StaleSuggestionError` otherwise). A
- * plan that changes nothing writes nothing once the record holds this run's history line, so a rerun on the same
- * inputs leaves the file as it was, byte for byte.
+ * One attempt of `runSuggest`: the mode, the inputs and the plan come from `snapshot`, and the write checks under the
+ * record's lock that the record still is that snapshot (`applySuggestionChanges` throws `StaleSuggestionError`
+ * otherwise). A plan that changes nothing writes nothing once the record holds this run's history line, so a rerun on
+ * the same inputs leaves the file as it was, byte for byte.
  */
 async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMeeting, snapshot: MeetingRecord) {
     const config = await prof.measureAsync("config", () => opened.config());
-    const mode = resolveMode({ command: "suggest", flag: options.mode, record: snapshot, config });
+    const mode = resolveMode({ command: options.command ?? "suggest", flag: options.mode, record: snapshot, config });
     const engine = MeetingEngine.named(mode.mode);
     const verify = captureSuggestionRevision({
         store: options.store,
         record: snapshot,
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory,
+        wholeVoices: (project) => wholeVoicesTeach(config, project),
     });
     const warnings: string[] = [];
     let ranVoicePass = false;
@@ -319,6 +323,12 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
 
     if (!engine.needsRecording) {
         engine.requireInputs({});
+
+        // The mode was changed to one that hears no voices: its plan would replace the names that rest on them.
+        if (options.keptVoicesOnly) {
+            const unheard = [{ reason: NOT_HEARD }];
+            return { fresh: [], retired: [], warnings, config, mode, unheard };
+        }
     }
     const { inputs, features } = await readSuggestInputs(
         opened,
@@ -743,7 +753,7 @@ function voiceTiers(opened: OpenedMeeting, engine: MeetingEngine, config: Meetin
         ),
         everybody: lazy(() => RecordingProfiles.everybody(store, record, learn, source)),
         library: lazy(() => readVoiceLibrary()),
-        profiles: lazy(() => wordProfiles({ store, record })),
+        profiles: lazy(() => wordProfiles({ store, record, personName: meetingNamer(record, opened.peopleMerges) })),
     };
 }
 
@@ -968,8 +978,13 @@ function previewKey(opened: OpenedMeeting, config: MeetingsConfig, engine: Meeti
         engine.mode,
         withoutThresholds(config),
         record,
-        captureSuggestionRevision({ store, record, settings: false, profileHistory: engine.requiresProfileHistory })
-            .digest,
+        captureSuggestionRevision({
+            store,
+            record,
+            settings: false,
+            profileHistory: engine.requiresProfileHistory,
+            wholeVoices: (project) => wholeVoicesTeach(config, project),
+        }).digest,
         fileIdentity(KeptDetections.of(store.folder(record.id)).file),
         fileIdentity(new PeopleBook({ storage: store.storage }).path),
     ]);
@@ -1266,12 +1281,15 @@ export async function previewComparison({
         throw new Error("A voice comparison requires speaker inputs");
     }
     const engine = new MeetingEngine(recipe);
+    const opened = options.opened ?? OpenedMeeting.of(options.store, options.record);
+    const config = await opened.config();
     const revision = captureSuggestionRevision({
         ...options,
         screen: engine.observation.screen,
         profileHistory: engine.requiresProfileHistory && !resources.learning,
+        wholeVoices: (project) => wholeVoicesTeach(config, project),
     });
-    const result = await previewWithInputs({ options, engine, resources, trial: true });
+    const result = await previewWithInputs({ options: { ...options, opened }, engine, resources, trial: true });
     revision();
     // A proposal preview never runs the document steps. Preserve their configuration separately.
     return { ...result, recipe: engine.mode, revision: revision.digest };

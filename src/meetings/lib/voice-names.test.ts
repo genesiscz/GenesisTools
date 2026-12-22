@@ -2394,6 +2394,15 @@ test("group naming: room prints name a group, call prints only guess, and the at
     const off = nameByVoice({ ...input, exclusion: undefined });
     expect([off[3]!.person, off[3]!.reason]).toEqual([undefined, "unsampled-present"]);
     expect(off.slice(0, 3)).toEqual(labels.slice(0, 3));
+    // Turned off is the same as absent, for the lines and for the names of the groups.
+    const outcomes: Array<[string, string]> = [];
+    const disabled = nameByVoice({
+        ...input,
+        exclusion: { ...settings.exclusion, enabled: false },
+        onGroupNames: (names) => outcomes.push(...names.map((name) => [name.group, name.outcome] as [string, string])),
+    });
+    expect(disabled).toEqual(off);
+    expect(outcomes).toContainEqual(["s3", "unknown"]);
 });
 
 test("group naming reads the grouping's vector in the library's model only, and the second tier's prints as guesses", () => {

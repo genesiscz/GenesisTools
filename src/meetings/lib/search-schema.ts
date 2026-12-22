@@ -28,14 +28,15 @@ export const meetingSearchResultSchema = z.object({
             title: z.string(),
             start: z.string(),
             project: z.string().optional(),
-            fromSec: z.number(),
-            toSec: z.number(),
-            /** The line's time on the meeting clock. */
-            at: z.string(),
             speaker: z.string(),
             text: z.string(),
+            /** Absent, like the three below, for a line that its source gave no time. */
+            fromSec: z.number().optional(),
+            toSec: z.number().optional(),
+            /** The line's time on the meeting clock. */
+            at: z.string().optional(),
             /** The command that plays the line. */
-            play: z.string(),
+            play: z.string().optional(),
         })
     ),
     /** Matching lines, the ones past the limit too. */

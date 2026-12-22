@@ -353,6 +353,39 @@ describe("nameVoices", () => {
         expect(less!.score).toBeCloseTo(sure!.score! * CHANNEL_CONFIDENCE.energy, 6);
     });
 
+    test("a voice that only leads mixed lines has a name or a number too, and no model is asked about it", async () => {
+        const mixed = PLANNING.transcript.length;
+        const lead = (group: string): LentVoice => ({ group, share: 0.9, seconds: 4 });
+        const quiet = PLANNING.groups.voices.get("C1")!;
+        const groups: VoiceGroups = {
+            voices: new Map([...PLANNING.groups.voices, ["C8", quiet], ["C9", quiet]]),
+            lines: PLANNING.groups.lines,
+            mains: new Map([
+                [mixed, lead("C8")],
+                [mixed + 1, lead("C9")],
+            ]),
+        };
+        const asked: string[][] = [];
+        const { names } = await name({
+            sound: [...HEARD, sound("C8", ALICE), sound("C9", undefined)],
+            groups,
+            witness: "model",
+            model: () => ({
+                id: "model",
+                name: async (_input, _scope, open) => {
+                    asked.push([...open!]);
+                    return { names: [] };
+                },
+            }),
+        });
+        expect(asked).toEqual([["C2", "C3"]]);
+        expect(states(names)).toMatchObject({ C8: ["voice-only", ALICE], C9: ["neither", undefined] });
+        // The numbers of the voices that own a line do not move.
+        expect(["C3", "C9"].map((voice) => names.voices.get(voice)!.finding.shownAs)).toEqual(["Person 1", "Person 2"]);
+        const labels = new Map(voiceLabels([], names, groups).map((label) => [label.index, label.person]));
+        expect(labels.get(mixed)).toBe(ALICE);
+    });
+
     test("a short line of a voice shows less than the voice, and the report keeps the voice's own percentage", async () => {
         const [short, long] = [...PLANNING.groups.lines].flatMap(([line, voice]) => (voice === "C1" ? [line] : []));
         const own = (seconds: number) => ({ group: "C1", share: 1, seconds });
@@ -516,7 +549,14 @@ describe("saved voices without a project", () => {
     const voices = new Map(
         [...groups.voices].map(([id, voice]) => [id, { ...voice, vector: vectors[id]!, seconds: ASK_MIN_SECONDS }])
     );
-    const heard = async (record: Record<string, unknown> = {}) => {
+    const heard = async (
+        record: Record<string, unknown> = {},
+        said: { transcript: SourceMeeting["transcript"]; groups: VoiceGroups; measured: LineEvidence[] } = {
+            transcript,
+            groups,
+            measured: [],
+        }
+    ) => {
         const { names, search } = await nameMeetingVoices({
             witness: "rules",
             opened: OpenedMeeting.of(
@@ -538,18 +578,18 @@ describe("saved voices without a project", () => {
                 participants: [],
                 speakers: [],
                 folders: [],
-                transcript,
+                transcript: said.transcript,
             },
             config: meetingsConfigSchema.parse({
                 projects: { shop: { match: { people: [{ name: TOMAS, pairedBy: [{ kind: "manual", at: START }] }] } } },
             }),
-            groups: { ...groups, voices },
+            groups: { ...said.groups, voices },
             sound: [],
             microphone: new Map([
                 ["R1", { voice: "owner", name: { person: OWNER, confidence: OWNER_VOICE_CONFIDENCE } }],
                 ["R2", { voice: "other" }],
             ]),
-            measured: [],
+            measured: said.measured,
             calls: [],
             selfName: OWNER,
             library: () => library,
@@ -577,6 +617,31 @@ describe("saved voices without a project", () => {
         const { search } = await heard({ project: "shop", participants: [{ name: ALICE }] });
         expect(search.saved).toBeUndefined();
         expect(await matched({ project: "shop", participants: [{ name: ALICE }] })).toBeUndefined();
+    });
+
+    test("a control of the call that its display shows as a speaker names no voice", async () => {
+        const said = talk([
+            ["R1", "Dobře."],
+            ["R2", "Uvidíme."],
+            ["C1", "Možná."],
+            ...Array.from({ length: 6 }, () => ["C2", "Tak jo."] as const),
+        ]);
+        const shown = (person: string) =>
+            [...said.groups.lines]
+                .filter(([, voice]) => voice === "C2")
+                .map(
+                    ([index]): LineEvidence => ({
+                        index,
+                        startSec: index * 10,
+                        endSec: index * 10 + 8,
+                        label: "Speaker",
+                        text: "Tak jo.",
+                        speaking: { [person]: 3 },
+                    })
+                );
+        const c2 = async (person: string) => (await heard({}, { ...said, measured: shown(person) })).people.C2;
+        expect(await c2(TOMAS)).toBe(TOMAS);
+        expect(await c2("Has control of production tools")).toBeUndefined();
     });
 });
 
@@ -633,12 +698,25 @@ describe("the word profile", () => {
         save(store, "2026-03-02_09-10-copy", "2026-03-02T09:10:00Z", ranges(OWNER, "confirmed"));
         const record = save(store, "2026-03-02_09-00-planning", START, ranges("Vašek Ukázka", "confirmed"));
         const path = join(store.root, "profiles.json");
-        const of = wordProfiles({ store, record, path });
+        const personName = (name: string) => name;
+        const of = wordProfiles({ store, record, personName, path });
         expect(of(ALICE)?.lines).toBe(transcript.length);
         expect([TOMAS, OWNER, "Vašek Ukázka"].map((who) => of(who))).toEqual([undefined, undefined, undefined]);
         // A changed record counts again; a rejected line teaches nothing any more.
         save(store, "2026-03-01_09-00-other", "2026-03-01T09:00:00Z", ranges(ALICE, "rejected"));
-        expect(wordProfiles({ store, record, path })(ALICE)).toBeUndefined();
+        expect(wordProfiles({ store, record, personName, path })(ALICE)).toBeUndefined();
+    });
+
+    test("a person who has another name now keeps the lines that an earlier meeting has under the old one", () => {
+        const store = new MeetingStore(new Storage(`meetings-word-profiles-renamed-${process.pid}`));
+        const old = "Alice Ukázková";
+        save(store, "2026-03-01_09-00-other", "2026-03-01T09:00:00Z", ranges(old, "confirmed"));
+        const record = save(store, "2026-03-02_09-00-planning", START, []);
+        const path = join(store.root, "profiles.json");
+        const personName = (name: string) => (name === old ? ALICE : name);
+        expect(wordProfiles({ store, record, personName, path })(ALICE)?.lines).toBe(transcript.length);
+        // The cache keeps the name of the meeting, so an undone rename counts at once.
+        expect(wordProfiles({ store, record, personName: (name) => name, path })(ALICE)).toBeUndefined();
     });
 });
 
@@ -674,6 +752,7 @@ describe("suggestions from whole voices", () => {
             withoutAnswers?: GroupName[];
             hearings?: Hearing[];
             assignments?: unknown[];
+            questionBudget?: number;
         } = {}
     ) {
         const used = options.groups ?? groups;
@@ -703,6 +782,7 @@ describe("suggestions from whole voices", () => {
             labels: voiceLabels([], names, used),
             voiceNames: names,
             hearings: options.hearings,
+            questionBudget: options.questionBudget,
         };
         const changes = MeetingEngine.named("automatic").plan(inputs);
         const after = structuredClone(record);
@@ -743,6 +823,17 @@ describe("suggestions from whole voices", () => {
         ]);
         expect(report[3]).toMatchObject({ firstLine: 3, question: about.id, sound: { person: TOMAS } });
         expect(report[2]!.words!.reasons).toContainEqual({ rule: "answers-a-call", lines: [0, 4, 8] });
+    });
+
+    test("the questions about whole voices stay inside the meeting's budget, and the rest comes in a later run", async () => {
+        const none = await planned({ questionBudget: 0 });
+        expect(none.questions).toEqual([]);
+        const first = await planned({ questionBudget: 1 });
+        expect(first.questions).toHaveLength(1);
+        // The open one fills the budget, so another run adds nothing. Room for one more brings the other voice.
+        expect((await planned({ questionBudget: 1, items: first.items })).questions).toHaveLength(1);
+        const both = await planned({ questionBudget: 2, items: first.items });
+        expect(both.questions.map((question) => question.evidence?.voiceGroup).sort()).toEqual(["C2", "C3"]);
     });
 
     test("a question about a voice plays its longest clean sample and teaches that sound alone", async () => {

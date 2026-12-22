@@ -610,7 +610,9 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
         });
         options.onGroupNames?.([
             ...names.map((name) =>
-                name.basis === "elimination" && !options.exclusion ? { ...name, outcome: "unknown" as const } : name
+                name.basis === "elimination" && !options.exclusion?.enabled
+                    ? { ...name, outcome: "unknown" as const }
+                    : name
             ),
             ...lent,
         ]);
@@ -683,7 +685,8 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
             const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};
             // The only attendee without prints, for the only group nobody took: the exclusion of the per-line pass,
             // with its setting and its score under the apply threshold.
-            const exclusion = group.basis === "elimination" ? options.exclusion : undefined;
+            const exclusion =
+                group.basis === "elimination" && options.exclusion?.enabled ? options.exclusion : undefined;
             const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
             labels.set(
                 line.index,

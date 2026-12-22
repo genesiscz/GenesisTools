@@ -5574,6 +5574,39 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
             early.id,
             early.id,
         ]);
+
+        // The original does not read any more: one of its copies stands for it, and a second copy adds nothing.
+        const second = await fixture("Planning once more", "2026-02-02T12:00:00Z", "orchard");
+        ids.add(second.id);
+        await store.update(second.id, { command: "test", change: "copy" }, (current) => {
+            current.voiceRootMeeting = early.id;
+        });
+        source.mockImplementation(async (record) => {
+            if (record.id === early.id) {
+                throw new Error("The copy of the source is damaged.");
+            }
+
+            return ids.has(record.id) ? transcript : [];
+        });
+        const damaged = await search("patek", "plati", "--until", "2026-02-02");
+        expect(of(damaged)).toEqual([[second.id, "00:12", "Speaker 2"]]);
+        expect(damaged.unreadable.map((one) => one.meeting)).toEqual([early.id]);
+
+        // A line that its source gave no time is found too, and nothing offers to play it.
+        source.mockImplementation(async (record) =>
+            record.id === late.id ? [{ speaker: "Speaker 1", text: "Bez času platí pátek." }] : []
+        );
+        const [untimed] = (await search("patek", "plati")).hits;
+        expect(untimed).toMatchObject({ meeting: late.id, text: "Bez času platí pátek." });
+        for (const key of ["fromSec", "toSec", "at", "play"]) {
+            expect(untimed).not.toHaveProperty(key);
+        }
+        const row = spyOn(out, "println").mockImplementation(() => {});
+        await run("patek", "plati");
+        const text = String(row.mock.calls[0]?.[0]);
+        row.mockRestore();
+        expect(text.split("\n")[1]).toBe("  --:--  Speaker 1: Bez času platí pátek.");
+        expect(text).not.toContain("meetings play");
     } finally {
         source.mockRestore();
         output.mockRestore();
@@ -5675,6 +5708,19 @@ test("finish makes its own intent, a refused value is one sentence, and a questi
         expect(dim.mock.calls.flat().join("\n")).toContain(`--intent ${intent}`);
         await run("finish", record.id, "--intent", intent, "--json");
         expect(receipt(1)).toEqual(receipt(0));
+
+        // A retry answers with its receipt whatever mode is saved since; a new finish takes the saved mode.
+        await store.update(record.id, { command: "test", change: "mode" }, (current) => {
+            current.mode = "legacy";
+        });
+        await run("finish", record.id, "--intent", intent, "--json");
+        expect(receipt(2)).toEqual(receipt(0));
+        await expect(run("finish", record.id, "--intent", `${intent}-new`, "--json")).rejects.toThrow(
+            "finish cannot run mode legacy, saved on this meeting"
+        );
+        await store.update(record.id, { command: "test", change: "mode" }, (current) => {
+            delete current.mode;
+        });
 
         await run("finish", record.id, "--mode", "fast");
         expect(String(choices.mock.calls.at(-1)?.[0])).toStartWith(

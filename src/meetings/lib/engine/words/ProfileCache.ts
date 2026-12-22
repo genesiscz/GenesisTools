@@ -141,9 +141,11 @@ export function wordProfiles(options: {
     store: MeetingStore;
     /** The meeting to name: neither it nor another recording of the same time teaches its own names. */
     record: MeetingRecord;
+    /** The one name a person stands under now (`meetingNamer`). The cache keeps the names the meetings had. */
+    personName: (name: string) => string;
     path?: string;
 }): (name: string) => WordProfile | undefined {
-    const { store, record } = options;
+    const { store, record, personName } = options;
     const path = options.path ?? wordProfilePath();
     const saved = readCache(path);
     const next: Record<string, MeetingCounts> = {};
@@ -182,7 +184,7 @@ export function wordProfiles(options: {
         const counts = new Map<string, number>();
         let lines = 0;
         for (const person of used.flatMap((meeting) => meeting.people)) {
-            if (!sameName(person.name, name)) {
+            if (!sameName(personName(person.name), name)) {
                 continue;
             }
 

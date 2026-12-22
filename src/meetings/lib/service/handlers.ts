@@ -22,7 +22,7 @@ import { shellWord } from "@genesiscz/utils/shell/quote";
 import { type LineEvidence, lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import type { cutClip, cutTone, probeAudio } from "../audio";
 import { voiceReports } from "../engine/words/report";
-import { JobRunningError, refuseWhileJobRuns } from "../engine-jobs/gate";
+import { JobRunningError, withoutEngineJob } from "../engine-jobs/gate";
 import { requestAfterRecording } from "../engine-jobs/request";
 import { resolveEngineRun } from "../engine-jobs/setting";
 import { meetingListRow, selectMeetings } from "../list-rows";
@@ -361,14 +361,15 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "meeting.summary.make": async ({ meeting, replace }, context) => {
             const store = storeOf();
             const record = recordOf(store, meeting);
-            // The engine's guesses change the transcript: a summary made now would be old in a minute.
-            refuseWhileJobRuns(store, record.id);
             const { makeSummary } = await import("../summary");
-            context.progress?.({ label: "The model reads the transcript" });
-            return makeSummary({
-                ...(await summaryInput(store, record)),
-                ...(replace ? { replace } : {}),
-                ...(context.signal ? { signal: context.signal } : {}),
+            // The engine's guesses change the transcript: a summary made beside a run would be old in a minute.
+            return withoutEngineJob(store, record.id, async () => {
+                context.progress?.({ label: "The model reads the transcript" });
+                return makeSummary({
+                    ...(await summaryInput(store, record)),
+                    ...(replace ? { replace } : {}),
+                    ...(context.signal ? { signal: context.signal } : {}),
+                });
             });
         },
         "meeting.show": (params) => recordOf(storeOf(), params.ref),
@@ -402,18 +403,19 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 throw refusal("project-required", required);
             }
 
-            refuseWhileJobRuns(store, record.id);
             const { runSuggest } = await import("../suggest-run");
             const { actorOfCall } = await decisions();
-            const result = await runSuggest({
-                store,
-                record,
-                rules: ["speakers", "evidence", "terms"],
-                attendance: params.attendance,
-                actor: actorOfCall(context),
-                onProgress: voicePassProgress(context),
-                ...(context.signal ? { signal: context.signal } : {}),
-            });
+            const result = await withoutEngineJob(store, record.id, () =>
+                runSuggest({
+                    store,
+                    record,
+                    rules: ["speakers", "evidence", "terms"],
+                    attendance: params.attendance,
+                    actor: actorOfCall(context),
+                    onProgress: voicePassProgress(context),
+                    ...(context.signal ? { signal: context.signal } : {}),
+                })
+            );
             context.emit?.("meeting.changed", { meeting: record.id, parts: ["show", "speakers", "transcript"] });
             return {
                 added: result.fresh.length,
@@ -430,14 +432,15 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         "meeting.finish": async (params, context) => {
             const { finishMeeting } = await import("../finish");
             const store = storeOf();
-            refuseWhileJobRuns(store, params.ref);
-            const finished = await finishMeeting(params, {
-                store,
-                config: () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read(),
-                signal: context.signal,
-                onCommit: (meeting) =>
-                    context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
-            });
+            const finished = await withoutEngineJob(store, params.ref, () =>
+                finishMeeting(params, {
+                    store,
+                    config: () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read(),
+                    signal: context.signal,
+                    onCommit: (meeting) =>
+                        context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
+                })
+            );
 
             if (finished.mode !== "automatic" || !finished.document) {
                 return finished;

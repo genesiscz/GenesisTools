@@ -3439,8 +3439,31 @@ describe("several voices", () => {
         const answer = (index: number, name: string) =>
             answerQuestion(draft, parts[index]!.id, { answer: name, transcript, now: meeting.start });
         const named = () => draft.items.filter((item) => item.kind === "speaker-range" && item.status === "confirmed");
+        const { correctTranscript } = await import("./lib/transcript-corrections");
+        const shown = () =>
+            correctTranscript({
+                record: draft,
+                transcript,
+                config: meetingsConfigSchema.parse({}),
+                format: "txt",
+            }).entries.map((entry) => [entry.speaker, entry.text]);
         answer(0, "Voice A");
-        expect(named()).toMatchObject([{ speaker: "Voice A", fromSec: 0, toSec: 0 }]);
+        // Nobody said who speaks the second part, so the line has no confirmed name yet.
+        expect(named()).toEqual([]);
+        expect(shown()).toHaveLength(1);
+        expect(shown()[0]?.[0]).not.toContain("Voice A");
+        // A skip and "none of these" say who does not speak there, so the line stays open.
+        for (const close of [
+            (record: MeetingRecord) => skipQuestion(record, parts[1]!.id, meeting.start),
+            (record: MeetingRecord) =>
+                answerQuestion(record, parts[1]!.id, { answer: "none of these", transcript, now: meeting.start }),
+        ]) {
+            const other = structuredClone(draft);
+            close(other);
+            const line = other.items.find((item) => item.evidence?.lineTurns !== undefined);
+            expect(line).toMatchObject({ kind: "speaker-range", status: "suggested" });
+            expect(line).not.toHaveProperty("speaker");
+        }
         answer(1, "Voice B");
         expect(named()).toMatchObject([
             {
@@ -3452,14 +3475,7 @@ describe("several voices", () => {
                 ],
             },
         ]);
-        const { correctTranscript } = await import("./lib/transcript-corrections");
-        const both = correctTranscript({
-            record: draft,
-            transcript,
-            config: meetingsConfigSchema.parse({}),
-            format: "txt",
-        });
-        expect(both.entries.map((entry) => [entry.speaker, entry.text])).toEqual([
+        expect(shown()).toEqual([
             ["Voice A", "one two three four five"],
             ["Voice B", "six seven eight nine ten"],
         ]);

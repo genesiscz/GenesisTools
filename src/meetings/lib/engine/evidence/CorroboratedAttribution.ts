@@ -93,8 +93,12 @@ export class CorroboratedAttribution extends GuardedAttribution {
         const row = lines.length === 1 && item.fromSec === item.toSec ? lines[0] : undefined;
         const clip = row && heard?.get(row.index);
         const voice = clip && heardVoiceOf(clip);
+        const { heardVoice: earlier, ...kept } = item.evidence ?? {};
         if (voice) {
-            item = { ...item, evidence: { ...item.evidence, heardVoice: voice } };
+            item = { ...item, evidence: { ...kept, heardVoice: voice } };
+        } else if (earlier !== undefined) {
+            // An earlier pass heard this voice. An answer must not teach a group that this pass did not find again.
+            item = { ...item, evidence: kept };
         }
 
         const { recordingClip: previous, ...facts } = item.evidence ?? {};

@@ -159,13 +159,15 @@ export class VerifiedLibrary extends CurrentLibrary {
             }
 
             // An unassign, a new person for the line, or a later assignment over it retires the sample.
-            const after = entry.assignments?.find((row) => row.id === receipt.item)?.after;
-            const now = input.liveAssignments?.get(sample.meeting) ?? [];
+            const home = homeOf(sample, receipt.item);
+            const after = entry.assignments?.find((row) => row.id === home.item)?.after;
+            const now = input.liveAssignments?.get(home.meeting) ?? [];
             if (!after || !now.some((row) => isDeepStrictEqual(row, after)) || overriddenSince(now, after)) {
                 return "assignment-changed";
             }
 
-            return journaled(entry, sample, receipt.item) ? undefined : "unproven-source";
+            // As for an answer: after a join the receipt alone ties the print to the moved entry.
+            return home.moved || journaled(entry, sample, receipt.item) ? undefined : "unproven-source";
         };
         const guessTier = input.tier === "guess";
         const byOrigin: Record<Origin, (sample: VoiceSample) => string | undefined> = {

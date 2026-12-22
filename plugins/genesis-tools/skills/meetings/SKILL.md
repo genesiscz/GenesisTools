@@ -117,8 +117,9 @@ about themselves, how the person talks in confirmed lines of other meetings). No
   true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
   what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
-  answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A voice with too little speech asks nothing. Read the quoted lines before you answer
-  such a question yourself, and never answer it from the percentage.
+  answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A
+  voice with too little speech asks nothing. Read the quoted lines before you answer such a question yourself, and never
+  answer it from the percentage.
 - A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
   while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
   the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
@@ -424,7 +425,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    its group's person as a guess (`reviewOnly`), with `evidence.band` `sure` or `check` and `evidence.voiceGroup`.
    A group's prints may come from a second library tier (a confirmed sample of another project, a later meeting, or
    from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still
-   asks one clip at a time in `automatic`: an answer decides only the clip it played.
+   asks one clip at a time in `automatic`. An answer names the lines its clip plays. When the question is about one whole
+   voice, the voice's other lines also change: they take the name as a guess. The voice library learns less than that:
+   one sample, cut from the sound the clip played, unless `meetings.voices.wholeVoices` is on.
 4. Continue with steps 5 to 7 above.
 
 ## Hard rules
