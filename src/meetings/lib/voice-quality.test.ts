@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
+import { type DecisionActor, MeetingStore, meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import {
     insertVoiceSample,
@@ -17,7 +18,7 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { DecisionJournal } from "./decision-journal";
-import { editVoice } from "./voices";
+import { editVoice, recheckVoiceConfirms } from "./voices";
 
 let original: string;
 beforeEach(() => {
@@ -208,6 +209,170 @@ test("T6 a human correction retires the dependent rival suggestion and leaves di
     expect(readVoiceLibrary().library.receipts.filter((entry) => entry.kind === "correct")).toMatchObject([
         { token: action.token, before: [{ id: suspect }], after: [], impact: { affected } },
     ]);
+});
+
+describe("names that an agent confirmed from the voice alone", () => {
+    const reed = "Reed Example";
+    const day = (n: number) => `2026-10-${String(n).padStart(2, "0")}T08:00:00Z`;
+    const config = async () => meetingsConfigSchema.parse({});
+    const reason = "wrong-person";
+    const agent = { kind: "agent", harness: "claude", session: "fixture" } as const;
+
+    /** Seven suggested lines of Reed; an agent confirms i1 to i6 on day 5 and a person i7. Only i1 rests on the voice alone. */
+    async function confirmed() {
+        const store = new MeetingStore();
+        const wrong = add(reed, "previous-a", [1, 0], { confirmedAt: day(1) });
+        const range = (id: string, fromSec: number, extra: object = {}) =>
+            meetingItemSchema.parse({
+                id,
+                fromSec,
+                toSec: fromSec,
+                speaker: reed,
+                confidence: 0.8,
+                kind: "speaker-range",
+                status: "suggested",
+                label: "Voice",
+                suggestedAt: day(2),
+                rules: [MeetingRule.VoiceEmbedding],
+                evidence: { labeler: "voice", reason: "named", transcriptLine: fromSec / 10, endSec: fromSec + 4 },
+                ...extra,
+            });
+        const record = await store.create(
+            {
+                title: "Field notes",
+                start: day(2),
+                createdBy: "new",
+                project: "orchard",
+                items: [
+                    range("i1", 0),
+                    range("i2", 10),
+                    range("i3", 20, { rules: [MeetingRule.VoiceEmbedding, MeetingRule.Channel] }),
+                    range("i4", 30, { rules: [MeetingRule.Agent, MeetingRule.VoiceEmbedding] }),
+                    range("i5", 40, { speaker: "Vale Example" }),
+                    range("i6", 50, { speaker: "Fenn Example" }),
+                    range("i7", 60),
+                ],
+                evidence: {
+                    indicator: [
+                        { tSec: 0, validUntilSec: 9, speaking: [] },
+                        { tSec: 10, validUntilSec: 14, speaking: [reed] },
+                        { tSec: 14, validUntilSec: 70, speaking: [] },
+                    ],
+                },
+            },
+            { command: "fixture", change: "seven lines" }
+        );
+        const journal = new DecisionJournal({ store, now: () => new Date(day(5)) });
+        const confirm = (actor: DecisionActor, items: string[]) =>
+            journal.apply({ meeting: record.id, actor, action: { kind: "confirm", items } });
+        await confirm(agent, ["i1", "i2", "i3", "i4", "i5", "i6"]);
+        await confirm({ kind: "cli" }, ["i7"]);
+        const items = () => store.read(record.id)!.items;
+        return {
+            store,
+            journal,
+            record,
+            wrong,
+            items,
+            open: () => items().filter((one) => one.status === "suggested"),
+        };
+    }
+
+    test("a rejected sample opens the one that rests on it, the preview counts it and Undo confirms it again", async () => {
+        const { store, record, wrong, items, open } = await confirmed();
+        const before = items();
+        const action = { kind: "reject", id: wrong, reason, token: "wrong-voice" } as const;
+        const affected = [{ meeting: record.id, item: "i1", fromSec: 0, toSec: 0, confirmed: true }];
+
+        expect(await editVoice({ store, config, action, preview: true })).toMatchObject({
+            status: "preview",
+            affected,
+        });
+        expect(items()).toEqual(before);
+        expect(await editVoice({ store, config, action })).toMatchObject({ status: "applied", affected });
+        expect(open()).toMatchObject([
+            { id: "i1", speaker: reed, rules: [MeetingRule.VoiceEmbedding], evidence: { reviewOnly: true } },
+        ]);
+        expect(open()[0]).not.toHaveProperty("decision");
+
+        await editVoice({ store, config, action: { kind: "revert", correction: "wrong-voice" } });
+        expect(items()).toEqual(before);
+    });
+
+    test("the next guess run puts its own finding in the place of the opened name", async () => {
+        const { store, wrong, open } = await confirmed();
+        await editVoice({ store, config, action: { kind: "reject", id: wrong, reason } });
+        const [stored] = open();
+        const { ProposalReconciler } = await import("./engine/evidence/ProposalReconciler");
+        const { GuardedAttribution } = await import("./engine/evidence/AttributionPolicy");
+        const policy = new GuardedAttribution();
+        policy.judge = (item) => item;
+        const context = {
+            speakers: { linesFor: () => [], isRoomDevice: () => false, ownerCeiling: () => undefined },
+        } as unknown as Parameters<InstanceType<typeof ProposalReconciler>["reconcile"]>[2];
+        const reconciler = new ProposalReconciler({ existing: [stored!], now: day(6) });
+        const { id: _id, suggestedAt: _at, ...finding } = structuredClone(stored!);
+        const vale = {
+            ...finding,
+            speaker: "Vale Example",
+            confidence: 0.95,
+            evidence: { labeler: "voice", reason: "named", transcriptLine: 0 },
+        } as Parameters<typeof reconciler.reconcile>[0][number];
+        reconciler.reconcile([vale], policy, context, { recheck: false, applyAbove: 0.9 });
+
+        expect(reconciler.taken.map((item) => item.kind === "speaker-range" && item.speaker)).toEqual(["Vale Example"]);
+    });
+
+    test("a sample saved after the confirm, and a new name for the owner, open nothing", async () => {
+        const { store, wrong, open } = await confirmed();
+        const later = add(reed, "previous-b", [0, 1], { confirmedAt: day(8) });
+        await editVoice({ store, config, action: { kind: "reject", id: later, reason } });
+        expect(open()).toEqual([]);
+
+        await editVoice({
+            store,
+            config,
+            action: { kind: "rename", ids: [wrong], to: { name: "Reed B. Example" } },
+        });
+        expect(open()).toEqual([]);
+    });
+
+    test("voices recheck does the same for a correction made before this rule, once, with a backup and an Undo", async () => {
+        const { store, journal, record, wrong, items, open } = await confirmed();
+        const before = items();
+        await editVoice({ store, config, action: { kind: "reject", id: wrong, reason, token: "old" } });
+        // As the correction was before the rule: the name it opened is confirmed again.
+        await store.update(record.id, { command: "fixture", change: "the old correction" }, (draft) => {
+            draft.items = structuredClone(before);
+        });
+        const access = { store, config, actor: agent };
+
+        const preview = await recheckVoiceConfirms(access);
+        expect(preview).toMatchObject({
+            status: "preview",
+            samples: 1,
+            affected: [{ item: "i1", confirmed: true }],
+            people: [{ person: reed, ranges: 1, meetings: 1 }],
+        });
+        expect(items()).toEqual(before);
+        await expect(recheckVoiceConfirms({ ...access, apply: true, planToken: "stale" })).rejects.toThrow("Stale");
+
+        const applied = await recheckVoiceConfirms({ ...access, apply: true, planToken: preview.planToken });
+        expect(open().map((one) => one.id)).toEqual(["i1"]);
+        expect(existsSync(join(applied.backup!, "library.json"))).toBe(true);
+        expect(SafeJSON.parse(readFileSync(join(applied.backup!, record.id, "meeting.json"), "utf8"))).toMatchObject({
+            items: before.map(({ id, status }) => ({ id, status })),
+        });
+        expect(await recheckVoiceConfirms({ ...access, apply: true })).toMatchObject({ affected: [] });
+        expect(journal.read(record.id).find((entry) => entry.token === applied.token)).toMatchObject({
+            actor: { kind: "agent" },
+            action: { kind: "voice-correction", reopened: ["i1"] },
+        });
+
+        const undo = { kind: "revert", correction: applied.token! } as const;
+        expect(await editVoice({ store, config, action: undo })).toMatchObject({ restored: [record.id] });
+        expect(items()).toEqual(before);
+    });
 });
 
 test("X6 never shares a comparison between different model or channel evidence", async () => {

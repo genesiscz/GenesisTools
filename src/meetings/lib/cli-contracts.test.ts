@@ -697,6 +697,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
             "prepare",
             "preview",
             "quality",
+            "recheck",
             "reject",
             "remove",
             "rename",

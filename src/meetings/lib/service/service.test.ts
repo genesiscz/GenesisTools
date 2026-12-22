@@ -4553,6 +4553,7 @@ async function captureExamples(): Promise<Example[]> {
             { dryRun: true },
             "dryRun: read only; a library with no repeated line lists none."
         );
+        await ask(window, "voices.recheck", {}, "without apply: read only; a library with no correction finds none.");
     } finally {
         env.testing.set("GENESIS_TOOLS_HOME", home);
     }

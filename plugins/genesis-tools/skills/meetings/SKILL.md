@@ -524,6 +524,11 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
 | Undo the applied correction. | `voices undo "$token" --json` | `meetings.voices.undo({ token })` |
+| Which names did agents confirm from samples that were corrected later? | `voices recheck --json`, then `voices recheck --apply --json` | `meetings.voices.recheck()`, then `meetings.voices.recheck({ apply: true })` |
+
+A correction also opens the names that agents confirmed from the voice alone while the person had the sample
+(`confirmed: true` in `affected`): they are suggestions again, and the next guess run decides them. So do not confirm a
+name because its voice score is high. Confirm it when something else supports it: the words, the attendance, the owner.
 
 A move keeps the ID and blocks the former owner from relearning the source. A `wrong-person` rejection blocks it for
 that owner alone. Use the same rejection command with `bad-audio` or `several-voices` to block the source for everyone.

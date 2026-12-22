@@ -1803,7 +1803,14 @@ const voiceSelectionSchema = z
     })
     .strict();
 const voiceAffectedSchema = z.array(
-    z.object({ meeting: z.string(), item: z.string(), fromSec: z.number(), toSec: z.number() })
+    z.object({
+        meeting: z.string(),
+        item: z.string(),
+        fromSec: z.number(),
+        toSec: z.number(),
+        /** An agent confirmed this name from the voice alone: it becomes a suggestion again. Absent: the suggestion goes. */
+        confirmed: z.literal(true).optional(),
+    })
 );
 const voiceRemovalSchema = z.object({
     ids: z.array(idSchema).optional(),
@@ -1999,6 +2006,23 @@ export const voicesUndo = defineMethod({
     effect: "reversible",
     doc: "Revert a library correction by token while it still owns the affected bindings.",
 });
+export const voicesRecheck = defineMethod({
+    name: "voices.recheck",
+    params: z.object({ apply: z.boolean().optional(), planToken: z.string().optional() }).strict(),
+    result: z.object({
+        status: z.enum(["preview", "applied"]),
+        /** The samples that a correction took from the person they had. */
+        samples: z.number().int().nonnegative(),
+        affected: voiceAffectedSchema,
+        people: z.array(z.object({ person: z.string(), ranges: z.number().int(), meetings: z.number().int() })),
+        planToken: z.string(),
+        /** Set after `apply` changed something: `voices.undo` takes it. */
+        token: z.string().optional(),
+        backup: z.string().optional(),
+    }),
+    effect: "reversible",
+    doc: "Find the names that agents confirmed from the voice alone and that rest on samples a correction took from the person since. With apply they become suggestions again, after a backup; voices.undo takes the token. A name a person confirmed never changes.",
+});
 const renameOutcome = {
     planToken: z.string(),
     /** The samples that change: a merge moves them under the target's name, a re-key renames them. */
@@ -2162,6 +2186,7 @@ export const VOICES_METHODS = [
     voicesMove,
     voicesReject,
     voicesUndo,
+    voicesRecheck,
     voicesRename,
     voicesQuality,
     voiceBackfill,

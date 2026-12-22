@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { IntervalIndex } from "@genesiscz/utils/array";
@@ -9,7 +10,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { samePerson } from "@genesiscz/utils/meetings/people";
 import { type KnownPerson, type PeopleDirectory, PeopleError } from "@genesiscz/utils/meetings/people-directory";
-import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { DecisionActor, MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import {
     joinAliases,
     joinedAway,
@@ -69,6 +70,15 @@ import type { LineLabel } from "./speaker-labels/types";
 import { embedSeatLines, voiceProgressForMeeting, voiceSignalForMeeting } from "./speaker-labels/voice";
 import { runSuggest } from "./suggest-run";
 import { correctTranscript } from "./transcript-corrections";
+import { backupVoiceState } from "./voice-backup";
+import {
+    confirmsOnSamples,
+    type LostSample,
+    lostSamples,
+    lostSoFar,
+    reopenConfirm,
+    SAMPLE_LOST_NOTE,
+} from "./voice-confirms";
 import { learntVoices } from "./voice-quality";
 import { voiceReadiness } from "./voice-readiness";
 
@@ -651,8 +661,14 @@ export async function voiceSample(
 }
 
 type Correction = ReturnType<typeof correctVoiceSample>;
-type Affected = { meeting: string; item: string; fromSec: number; toSec: number };
-type CorrectionOptions = VoicesAccess & { planToken?: string; preview?: boolean; predictionScope?: "all" | "project" };
+type Affected = { meeting: string; item: string; fromSec: number; toSec: number; confirmed?: true };
+type CorrectionOptions = VoicesAccess & {
+    planToken?: string;
+    preview?: boolean;
+    predictionScope?: "all" | "project";
+    /** Who corrects, when the caller is not this process. */
+    actor?: DecisionActor;
+};
 
 function impact(
     records: Iterable<MeetingRecord>,
@@ -662,17 +678,22 @@ function impact(
 ) {
     const changed = [...receipt.before, ...receipt.after];
     const directory = groupedOwners(view);
+    const lost = lostSamples(receipt);
+    const same = samePersonOwner(view);
     return Array.from(records)
         .flatMap((record) => {
             if (!record.project) {
                 return [];
             }
+            const reopened = reopenedIn(record, { lost, scope, same });
             const bindings = changed.filter((s) => scope === "all" || s.project === record.project);
-            return record.items.flatMap((item): Affected[] => {
+            const retired = record.items.flatMap((item): Affected[] => {
                 if (
                     item.kind !== "speaker-range" ||
                     item.status !== "suggested" ||
-                    !item.rules.includes(MeetingRule.VoiceEmbedding)
+                    !item.rules.includes(MeetingRule.VoiceEmbedding) ||
+                    // It is open because of a correction, and the Undo of that one needs it in place.
+                    item.evidence?.note === SAMPLE_LOST_NOTE
                 ) {
                     return [];
                 }
@@ -693,8 +714,30 @@ function impact(
                     ? [{ meeting: record.id, item: item.id, fromSec: item.fromSec, toSec: item.toSec }]
                     : [];
             });
+            return [...retired, ...reopened];
         })
-        .sort((a, b) => a.meeting.localeCompare(b.meeting) || a.item.localeCompare(b.item));
+        .sort(byMeetingAndItem);
+}
+
+function byMeetingAndItem(a: Affected, b: Affected): number {
+    return a.meeting.localeCompare(b.meeting) || a.item.localeCompare(b.item);
+}
+
+/** The names of a meeting that an agent confirmed from the voice alone and that these lost samples could have given. */
+function reopenedIn(
+    record: MeetingRecord,
+    by: { lost: readonly LostSample[]; scope: "all" | "project"; same: ReturnType<typeof samePersonOwner> }
+): Affected[] {
+    const lost = by.lost.filter(({ sample }) => by.scope === "all" || sample.project === record.project);
+    return lost.length && record.project
+        ? confirmsOnSamples(record, lost, by.same).map(({ id, fromSec, toSec }) => ({
+              meeting: record.id,
+              item: id,
+              fromSec,
+              toSec,
+              confirmed: true,
+          }))
+        : [];
 }
 
 function correctionPlan(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
@@ -723,18 +766,13 @@ export const VOICE_CORRECTION_RETIREMENT = "a voice library correction retired e
  */
 async function restoreRetired(options: {
     journal: import("./decision-journal").DecisionJournal;
-    view: VoiceLibrarySnapshot;
+    meetings: Iterable<string>;
     correction: string;
-    actor: import("@genesiscz/utils/meetings/record").DecisionActor;
+    actor: DecisionActor;
 }): Promise<string[]> {
-    const original = options.view.library.receipts.find(
-        (receipt) => receipt.kind === "correct" && receipt.token === options.correction
-    );
-    const affected = original?.kind === "correct" ? (original.impact?.affected ?? []) : [];
-    const meetings = new Set(affected.map((row) => row.meeting));
     const restored: string[] = [];
 
-    for (const meeting of meetings) {
+    for (const meeting of new Set(options.meetings)) {
         const entry = options.journal
             .read(meeting)
             .find((one) => one.token === options.correction && one.action.kind === "voice-correction");
@@ -754,6 +792,81 @@ async function restoreRetired(options: {
     return restored;
 }
 
+function noteOpened(options: {
+    journal: import("./decision-journal").DecisionJournal;
+    journaled: readonly JournaledMeeting[];
+    token: string;
+    actor: DecisionActor;
+    reason: string;
+}): void {
+    const { journal, token, actor, reason } = options;
+
+    for (const { meeting, changes, retired, reopened } of options.journaled) {
+        if (changes.length > 0) {
+            const action = {
+                kind: "voice-correction" as const,
+                correction: token,
+                retired,
+                ...(reopened.length > 0 ? { reopened } : {}),
+            };
+            journal.note({ meeting, token, action, actor, reason, changes });
+        }
+    }
+}
+
+interface JournaledMeeting {
+    meeting: string;
+    changes: ItemChange[];
+    retired: string[];
+    reopened: string[];
+}
+
+/** Takes the affected suggestions out of one record, puts the affected confirms back to suggestions, and says what changed. */
+function openAgain(record: MeetingRecord, affected: readonly Affected[]): Omit<JournaledMeeting, "changes"> {
+    const own = affected.filter((row) => row.meeting === record.id);
+    const remove = new Set(own.filter((row) => !row.confirmed).map((row) => row.item));
+    const reopen = new Set(own.filter((row) => row.confirmed).map((row) => row.item));
+    record.items = record.items.filter((item) => !remove.has(item.id));
+
+    for (const item of record.items) {
+        if (item.kind === "speaker-range" && reopen.has(item.id)) {
+            reopenConfirm(item);
+            continue;
+        }
+
+        if (item.kind !== "question" || !item.decides.some((id) => remove.has(id))) {
+            continue;
+        }
+
+        item.decides = item.decides.filter((id) => !remove.has(id));
+
+        // A question that decides nothing any more is closed, not left open with no answer
+        // to give; the journal entry keeps it as it was, so the Undo opens it again.
+        if (item.decides.length === 0 && item.status === "suggested") {
+            item.status = "rejected";
+            item.decidedAt = new Date().toISOString();
+            item.evidence = { ...item.evidence, retired: VOICE_CORRECTION_RETIREMENT };
+        }
+    }
+
+    return { meeting: record.id, retired: [...remove], reopened: [...reopen] };
+}
+
+/** Puts back the files of records when a write of several meetings fails in the middle. */
+async function withSavedRecords(store: MeetingStore, meetings: Iterable<string>, write: () => Promise<void>) {
+    const saved = [...meetings].map((meeting) => [store.path(meeting), readFileSync(store.path(meeting))] as const);
+
+    try {
+        await write();
+    } catch (error) {
+        for (const [path, bytes] of saved) {
+            atomicWriteFileSync(path, bytes, { mode: 0o600 });
+        }
+
+        throw error;
+    }
+}
+
 async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySnapshot, action: VoiceCorrection) {
     const plan = correctionPlan(options, view, action);
     const { receipt, affected, ids, planToken } = plan;
@@ -770,45 +883,22 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
     // Loaded here: the decision journal imports this module's callers.
     const { DecisionJournal, callerActor, itemChanges } = await import("./decision-journal");
     const journal = new DecisionJournal({ store: options.store });
-    const journaled: Array<{ meeting: string; changes: ItemChange[]; retired: string[] }> = [];
+    const journaled: JournaledMeeting[] = [];
     await options.store.withRecords({
         ids: affected.map((row) => row.meeting),
         fn: async (records, update) => {
             if (!isDeepStrictEqual(impact(records.values(), receipt, plan.scope, view), affected)) {
                 throw new Error("Stale voice proposal preview. Preview again.");
             }
-            const saved = new Map<string, Buffer>();
-            try {
+            await withSavedRecords(options.store, records.keys(), async () => {
                 for (const [meeting] of records) {
-                    const path = options.store.path(meeting);
-                    saved.set(path, readFileSync(path));
-                    const remove = new Set(affected.filter((r) => r.meeting === meeting).map((r) => r.item));
                     await update(
                         meeting,
                         { command: "voices correct", change: "retire affected voice suggestions" },
                         (record) => {
                             const before = structuredClone(record.items);
-                            record.items = record.items.filter((item) => !remove.has(item.id));
-                            for (const item of record.items) {
-                                if (item.kind !== "question" || !item.decides.some((id) => remove.has(id))) {
-                                    continue;
-                                }
-
-                                item.decides = item.decides.filter((id) => !remove.has(id));
-
-                                // A question that decides nothing any more is closed, not left open with no answer
-                                // to give; the journal entry keeps it as it was, so the Undo opens it again.
-                                if (item.decides.length === 0 && item.status === "suggested") {
-                                    item.status = "rejected";
-                                    item.decidedAt = new Date().toISOString();
-                                    item.evidence = { ...item.evidence, retired: VOICE_CORRECTION_RETIREMENT };
-                                }
-                            }
-                            journaled.push({
-                                meeting,
-                                changes: itemChanges(before, record.items),
-                                retired: [...remove],
-                            });
+                            const opened = openAgain(record, affected);
+                            journaled.push({ ...opened, changes: itemChanges(before, record.items) });
                         }
                     );
                 }
@@ -819,33 +909,28 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
                     expectedIds: ids,
                     impact: { affected, planToken },
                 });
-            } catch (error) {
-                for (const [path, bytes] of saved) {
-                    atomicWriteFileSync(path, bytes, { mode: 0o600 });
-                }
-                throw error;
-            }
+            });
         },
     });
-    const actor = callerActor();
+    const actor = options.actor ?? callerActor();
 
     // One journal entry per meeting, under the correction's own token: the history names what went away, and
     // `voices undo <token>` finds the entry to put it back.
-    for (const row of journaled) {
-        if (row.changes.length > 0) {
-            journal.note({
-                meeting: row.meeting,
-                token: receipt.token,
-                action: { kind: "voice-correction", correction: receipt.token, retired: row.retired },
-                actor,
-                reason: "a voice library correction changed whose samples these suggestions were made from",
-                changes: row.changes,
-            });
-        }
-    }
+    const reason = "a voice library correction changed whose samples these suggestions were made from";
+    noteOpened({ journal, journaled, token: receipt.token, actor, reason });
 
+    const undone =
+        action.kind === "revert" &&
+        view.library.receipts.find((one) => one.kind === "correct" && one.token === action.correction);
     const restored =
-        action.kind === "revert" ? await restoreRetired({ journal, view, correction: action.correction, actor }) : [];
+        undone && undone.kind === "correct"
+            ? await restoreRetired({
+                  journal,
+                  meetings: (undone.impact?.affected ?? []).map((row) => row.meeting),
+                  correction: undone.token,
+                  actor,
+              })
+            : [];
     return { ...result, ...(restored.length > 0 ? { restored } : {}), status: "applied" as const };
 }
 
@@ -903,9 +988,141 @@ async function samplePredictionScope(options: VoicesAccess) {
     return (await (options.config?.() ?? new MeetingsConfigStore().read())).global.speakerLabels.voice.sampleScope;
 }
 
+/** What `voices recheck` found, or did: the confirms of agents that rest on samples a correction took from a person. */
+export interface VoiceRecheck {
+    status: "preview" | "applied";
+    /** The samples that no longer belong to the person they had. */
+    samples: number;
+    affected: Affected[];
+    people: Array<{ person: string; ranges: number; meetings: number }>;
+    planToken: string;
+    /** Applied only: `voices undo <token>` gives every confirm back. Absent when there was nothing to do. */
+    token?: string;
+    /** The folder with the records, journals and voice library as they were. */
+    backup?: string;
+}
+
+/**
+ * The rule of `impact` for the corrections of the past: a correction made before the rule left the names that agents had
+ * confirmed from the voice. Reads only, until `apply`.
+ */
+export async function recheckVoiceConfirms(
+    options: VoicesAccess & { apply?: boolean; planToken?: string; actor?: DecisionActor }
+): Promise<VoiceRecheck> {
+    const { store } = options;
+    const view = readVoiceLibrary();
+    const same = samePersonOwner(view);
+    const lost = lostSoFar(view, same);
+    const by = { lost, scope: await samplePredictionScope(options), same };
+    const find = (records: Iterable<MeetingRecord>) =>
+        Array.from(records)
+            .flatMap((record) => reopenedIn(record, by))
+            .sort(byMeetingAndItem);
+    const records = new Map(store.list().map((record) => [record.id, record]));
+    const affected = find(records.values());
+    const byPerson = Map.groupBy(affected, ({ meeting, item }) => {
+        const range = records.get(meeting)?.items.find((one) => one.id === item);
+        return (range?.kind === "speaker-range" && range.speaker) || "";
+    });
+    const found = {
+        samples: new Set(lost.map(({ sample }) => sample.id)).size,
+        affected,
+        people: [...byPerson]
+            .map(([person, rows]) => ({
+                person,
+                ranges: rows.length,
+                meetings: new Set(rows.map((row) => row.meeting)).size,
+            }))
+            .sort((a, b) => b.ranges - a.ranges || a.person.localeCompare(b.person)),
+        planToken: sha256Json(["recheck", view.library.revision, affected]),
+    };
+
+    if (options.planToken && options.planToken !== found.planToken) {
+        throw new Error("Stale voice recheck preview. Preview again.");
+    }
+
+    if (!options.apply || affected.length === 0) {
+        return { status: options.apply ? "applied" : "preview", ...found };
+    }
+
+    const { DecisionJournal, callerActor, itemChanges } = await import("./decision-journal");
+    const journal = new DecisionJournal({ store });
+    const token = randomUUID();
+    const meetings = affected.map((row) => row.meeting);
+    const backup = backupVoiceState({ store, meetings, name: "voice-recheck" });
+    await store.withRecords({
+        ids: meetings,
+        fn: async (current, update) => {
+            if (!isDeepStrictEqual(find(current.values()), affected)) {
+                throw new Error("Stale voice recheck preview. Preview again.");
+            }
+
+            const journaled: JournaledMeeting[] = [];
+            await withSavedRecords(store, current.keys(), async () => {
+                for (const meeting of current.keys()) {
+                    await update(
+                        meeting,
+                        { command: "voices recheck", change: "open the names that agents confirmed from lost samples" },
+                        (record) => {
+                            const before = structuredClone(record.items);
+                            const opened = openAgain(record, affected);
+                            journaled.push({ ...opened, changes: itemChanges(before, record.items) });
+                        }
+                    );
+                }
+                noteOpened({
+                    journal,
+                    journaled,
+                    token,
+                    actor: options.actor ?? callerActor(),
+                    reason: "an agent confirmed these names from voice samples that were corrected later",
+                });
+            });
+        },
+    });
+    return { status: "applied", ...found, token, backup };
+}
+
+/** The Undo of a recheck: its token is in the journals only, because it changed no sample. */
+async function undoRecheck(options: CorrectionOptions, view: VoiceLibrarySnapshot, token: string) {
+    const { DecisionJournal, callerActor } = await import("./decision-journal");
+    const journal = new DecisionJournal({ store: options.store });
+    const entries = options.store.list().flatMap(({ id }) => {
+        const path = journal.path(id);
+        return existsSync(path) && readFileSync(path, "utf8").includes(token)
+            ? journal.read(id).filter((one) => one.token === token && one.action.kind === "voice-correction")
+            : [];
+    });
+
+    if (entries.length === 0) {
+        return undefined;
+    }
+
+    const actor = options.actor ?? callerActor();
+    const meetings = entries.map((entry) => entry.meeting);
+    const restored = options.preview ? [] : await restoreRetired({ journal, meetings, correction: token, actor });
+    return {
+        status: options.preview ? ("preview" as const) : ("applied" as const),
+        token,
+        revision: view.library.revision,
+        ids: [],
+        affected: [],
+        planToken: sha256Json(["recheck-undo", token, meetings]),
+        ...(restored.length > 0 ? { restored } : {}),
+    };
+}
+
 export async function editVoice(options: CorrectionOptions & { action: VoiceCorrection; person?: string }) {
     try {
         const view = readVoiceLibrary();
+        const reverts = options.action.kind === "revert" ? options.action.correction : undefined;
+        const known = view.library.receipts.some((row) => row.kind === "correct" && row.token === reverts);
+        const undone = reverts && !known ? await undoRecheck(options, view, reverts) : undefined;
+
+        if (undone) {
+            return undone;
+        }
+
         let action = options.action;
         if (
             "id" in action &&

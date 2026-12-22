@@ -16,6 +16,7 @@ import {
     listProjectVoices,
     planVoiceRemoval,
     previewVoices,
+    recheckVoiceConfirms,
     removeVoice,
     renameVoiceOwner,
     voiceQuality,
@@ -103,6 +104,7 @@ export function voicesHandlers(
             person: params.person,
             preview: params.preview,
             planToken: params.planToken,
+            actor: actorOfCall(context),
         });
         if (result.status === "applied") {
             await deps.voiceJobs?.refreshDrafts(new Set([result.token]));
@@ -143,6 +145,15 @@ export function voicesHandlers(
                 p,
                 context
             ),
+        "voices.recheck": async (params, context) => {
+            const result = await recheckVoiceConfirms({ ...access, ...params, actor: actorOfCall(context) });
+
+            for (const meeting of result.token ? new Set(result.affected.map((row) => row.meeting)) : []) {
+                context.emit?.("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] });
+            }
+
+            return result;
+        },
         "voices.rename": async (p, context) => {
             const result = await renameVoiceOwner({ ...access, ...p, people: await directoryOf(store, deps) });
             if (result.status === "applied") {
