@@ -3,7 +3,7 @@ import type { Lane, Score, ScorePart } from "./types";
 
 function cutLane(lane: Lane, from: number, to: number): Lane {
     const curve = new Curve(lane.points, lane.hold);
-    const inside = lane.points.filter(([at]) => at > from && at < to);
+    const inside = lane.points.filter(([at]) => at > from && at <= to);
     const opening: [number, number] = [0, curve.at(from)];
     const closing: [number, number] = [to - from, curve.at(to)];
     return {

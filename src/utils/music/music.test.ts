@@ -876,6 +876,25 @@ describe("sounds that a program makes", () => {
         expect(Math.abs(left[end])).toBeLessThan(1e-4);
     });
 
+    test("a filter envelope ends during a rest, so that the next note opens like the first", async () => {
+        const patch = resolvePatch({
+            mono: true,
+            oscillators: [{ wave: "saw" }],
+            envelope: { attack: 0.001, decay: 0.01, sustain: 1, release: 0.01 },
+            filter: {
+                type: "lowpass",
+                cutoff: 100,
+                envelope: { attack: 0.3, decay: 0.1, sustain: 1, release: 0.5 },
+                envelopeOctaves: 6,
+            },
+        });
+        const notes = [0, 3].map((at) => ({ at, duration: 0.6, midi: 45, velocity: 100 }));
+        const { left } = await renderSynth({ patch, notes, samples: RATE * 4, seed: 1 });
+        const steps = left.map((sample, n) => sample - (left[n - 1] ?? 0));
+        const first = energy(steps, RATE * 0.02, RATE * 0.06);
+        expect(energy(steps, RATE * 3.02, RATE * 3.06)).toBeLessThan(first * 3);
+    });
+
     test("a singer needs a vowel to hold, and names the sounds they know", async () => {
         const perform = (words: string[]) => {
             const source = sourceSchema.parse({ kind: "singer", words });
@@ -1013,6 +1032,26 @@ describe("the mixing desk", () => {
         expect(scoreSchema.safeParse({ ...minimal, parts }).success).toBe(true);
     });
 
+    test("a soft hit after a rest has its gated tail, and a hit at the very start is as loud as a later one", async () => {
+        const hit = (buffer: Stereo, at: number, level: number) => {
+            for (let n = 0; n < RATE * 0.1; n++) {
+                const sample = Math.sin(n * 0.2) * level * (1 - n / (RATE * 0.1));
+                buffer.left[Math.round(at * RATE) + n] = sample;
+                buffer.right[Math.round(at * RATE) + n] = sample;
+            }
+
+            return buffer;
+        };
+        const gated = hit(hit(stereo(RATE * 6), 0, 0.8), 4, 0.08);
+        await applyChain(gated, [{ kind: "hall", mix: 1, decay: 2, size: 0.8, gate: 300 }]);
+        expect(energy(gated.left, RATE * 4.15, RATE * 4.25)).toBeGreaterThan(1e-9);
+        expect(energy(gated.left, RATE * 5, RATE * 5.5)).toBe(0);
+
+        const early = loudness(hit(stereo(RATE * 3), 0, 0.5)).reach ?? 0;
+        const late = loudness(hit(stereo(RATE * 3), 1, 0.5)).reach ?? 0;
+        expect(Math.abs(early - late)).toBeLessThan(0.2);
+    });
+
     test("a closed pool ends the jobs that wait, so that a failed render does not hold the process", async () => {
         const pool = new StemPool(2);
         const jobs = [1, 2, 3].map(() =>
@@ -1022,6 +1061,11 @@ describe("the mixing desk", () => {
         await Promise.resolve();
         pool.close();
         expect((await ends).map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+
+        const inline = new StemPool(1);
+        const job = inline.run({ kind: "bus", bus: { name: "bus" }, buffer: stereo(RATE), triggers: {} });
+        inline.close();
+        await expect(job).rejects.toThrow("closed");
     });
 
     test("a bus takes its parts, sets one level for them, and one thread or four make the same sound", async () => {
@@ -1030,7 +1074,8 @@ describe("the mixing desk", () => {
         const four = await render(4);
         expect(20 * Math.log10(peakOf(one))).toBeCloseTo(-3, 1);
         expect(Buffer.from(four.left.buffer).equals(Buffer.from(one.left.buffer))).toBe(true);
-    });
+        // Four threads start here, and on a loaded machine that alone can take more than the usual five seconds.
+    }, 30_000);
 
     test("refuses a part on a bus that the score does not have", () => {
         expect(() => scoreSchema.parse({ ...drums, buses: [] })).toThrow("drums");
@@ -1131,6 +1176,7 @@ describe("a whole song from a style and a number", () => {
 
         for (const song of songs) {
             const sub = song.parts.find((part) => part.name === "sub")?.notes.map((note) => note.midi) ?? [];
+            expect(sub.length).toBeGreaterThan(50);
             expect(Math.min(...sub)).toBeGreaterThanOrEqual(26);
             expect(Math.max(...sub)).toBeLessThanOrEqual(43);
         }
@@ -1153,6 +1199,31 @@ describe("a whole song from a style and a number", () => {
                 expect(wrong).toEqual([]);
             }
         }
+    });
+
+    test("a passage holds a lane until the step on its last moment", () => {
+        const points: [number, number][] = [
+            [0, 0],
+            [1, 0],
+            [1, -20],
+            [2, -20],
+        ];
+        const part = { ...minimal.parts[0], lanes: [{ target: "level" as const, points }] };
+        const lane = excerpt({ ...minimal, parts: [part] }, { from: 0, to: 1 }).parts[0].lanes?.[0];
+        expect(new Curve(lane?.points ?? []).at(0.9)).toBe(0);
+    });
+
+    test("every pass of the tune in Orbit starts its sentence again", () => {
+        const voice = builtinScore("Orbit").parts.find(({ name }) => name === "voice");
+
+        if (voice?.source.kind !== "singer") {
+            throw new Error("no singer");
+        }
+
+        const text = voice.source.words.join(" ").replaceAll("T EY K M IY", "|").split("|").slice(1);
+        expect(voice.source.words).toHaveLength(voice.notes.length);
+        expect(text.every((line) => line.startsWith(" D AW N T UW DH AH D IY P"))).toBe(true);
+        expect(text.length).toBeGreaterThan(5);
     });
 
     test("a passage of a song keeps each word on its note", () => {

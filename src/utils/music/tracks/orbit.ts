@@ -90,10 +90,42 @@ const TUNE: [number, number, number, number][] = [
     [7, 12, 4, 72],
 ];
 
+// "Take me down to the deep blue sea, where the bass is low, so you can feel me. So come now."
+const WORDS = [
+    "T EY K",
+    "M IY",
+    "D AW N",
+    "T UW",
+    "DH AH",
+    "D IY P",
+    "B L UW",
+    "S IY",
+    "W EH R",
+    "DH AH",
+    "B EY S",
+    "IH Z",
+    "L OW",
+    "S OW",
+    "Y UW",
+    "K AE N",
+    "F IY L",
+    "M IY",
+    "S OW",
+    "K AH M",
+    "N AW",
+];
+
+/** What the voice sings, a word for each note. Every pass of the tune starts the sentence again. */
+const sung: { at: number; word: string }[] = [];
+
 function tune(part: PartName, start: number, bars: number, velocity: number, shift = 0) {
-    for (const [bar, step, steps, midi] of TUNE) {
+    for (const [index, [bar, step, steps, midi]] of TUNE.entries()) {
         if (bar < bars) {
             put(part, start + bar, step, steps + 0.4, midi + shift, velocity + (step === 0 ? 8 : 0));
+
+            if (part === "voice") {
+                sung.push({ at: (start + bar) * 16 + step, word: WORDS[index] });
+            }
         }
     }
 }
@@ -399,31 +431,6 @@ function falls(from: number, to: number): [number, number][] {
     ]);
 }
 
-// "Take me down to the deep blue sea, where the bass is low, so you can feel me. So come now."
-const WORDS = [
-    "T EY K",
-    "M IY",
-    "D AW N",
-    "T UW",
-    "DH AH",
-    "D IY P",
-    "B L UW",
-    "S IY",
-    "W EH R",
-    "DH AH",
-    "B EY S",
-    "IH Z",
-    "L OW",
-    "S OW",
-    "Y UW",
-    "K AE N",
-    "F IY L",
-    "M IY",
-    "S OW",
-    "K AH M",
-    "N AW",
-];
-
 const setup: Record<PartName, PartSetup> = {
     kick: PALETTE.kick,
     snare: PALETTE.snare,
@@ -498,7 +505,10 @@ const setup: Record<PartName, PartSetup> = {
     },
     piano: PALETTE.keys,
     voice: {
-        source: singer(WORDS, { size: 1, layers: 3 }),
+        source: singer(
+            [...sung].sort((a, b) => a.at - b.at).map(({ word }) => word),
+            { size: 1, layers: 3 }
+        ),
         chain: vocalChain(STEP),
         trim: { lufs: -18.5 },
         effects: { duck: VOICE_DIP, reverb: 0.25 },

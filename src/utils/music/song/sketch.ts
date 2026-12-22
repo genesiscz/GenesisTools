@@ -78,7 +78,7 @@ export class Sketch {
         return this.rand() < share;
     }
 
-    /** Give a part its sound. The notes can be written before or after. */
+    /** Give a part its sound. Only a part with a sound takes notes. */
     voice(name: string, setup: PartSetup): void {
         this.voices.set(name, {
             setup,
