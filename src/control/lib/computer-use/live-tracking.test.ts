@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { encodeRgbaToPng } from "@genesiscz/utils/image/raster";
+import { isPastGoal } from "./live-grounding";
 import { describePatch, landmarks } from "./live-tracking";
 
 const size = { width: 480, height: 160 };
@@ -35,4 +36,17 @@ test("a flat box is no square, and an outline that fits nothing gets no name of 
         { color: [255, 149, 0], inside: (x, y) => x < 40 || y < 40 },
     ]);
     expect(found.map(({ patch }) => describePatch(patch))).toEqual(["green rectangle", "orange object"]);
+});
+
+test.each([
+    ["Click the circle once", ["Click green circle, middle right"], "Click blue square, middle center", true],
+    ["Click the circle once", [], "Click blue square, middle center", false],
+    ["Click Battery, then Sounds", ["Click Battery"], "Click Sounds at 173 289", false],
+    ["Click Battery, then Sounds", ["Click Battery", "Click Sounds"], "Click Appearance at 495 117", true],
+    ["Turn the brightness up", ["Click Displays"], "Click Brightness at 200 300", false],
+    ["Otevři poslední faktury", ["Click Klienti"], "Click Faktura 2026 at 200 300", false],
+    ['Set the name to "Anna. Then Bob" and save', ["Set Name"], "Click Done at 1 1", false],
+    ["Keep clicking the square", ["Click purple square, middle left"], "Click red dot, top left", false],
+])("after %p and %p, %p is past the goal: %p", (goal, history, description, past) => {
+    expect(isPastGoal(goal, history, description)).toBe(past);
 });

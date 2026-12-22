@@ -304,7 +304,7 @@ const CONTROL_LIMIT = 120;
 const TEXT_LIMIT = 40;
 
 /** Endings change with the case and the number, so a word counts from its stem: "faktury" finds "Faktura". */
-function stems(text: string) {
+export function stems(text: string) {
     return foldText(text)
         .split(/[^\p{L}\p{N}]+/u)
         .filter((word) => word.length > 2)

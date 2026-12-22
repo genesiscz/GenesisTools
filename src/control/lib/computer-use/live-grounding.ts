@@ -1,9 +1,9 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { Drive } from "./live-contract";
-import { relevant } from "./live-page";
+import { relevant, stems } from "./live-page";
 import { hideText } from "./live-privacy";
-import { goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
+import { asksToRepeat, goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
 import { describePatch, landmarks, type Patch, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
 
@@ -87,6 +87,74 @@ export interface GroundingHints {
     tried?: ReadonlySet<string>;
 }
 
+/** The question in plain words. A small model picks a named action well and a code such as A1 almost at random. */
+export interface SpokenQuestion {
+    prompt: string;
+    /** What the model may answer, and the code that it means. */
+    answers: Record<string, string>;
+}
+
+const withoutPlace = (text: string) =>
+    text.replace(/\s+/g, " ").replace(/,? at \d{1,3} \d{1,3}(?=$| \(selected\)$)/, "");
+
+function speak(
+    { goal }: Drive,
+    {
+        targets,
+        codes,
+        history,
+        visible,
+        note,
+    }: Record<"codes" | "history" | "visible", string[]> & {
+        targets: Map<string, Grounded>;
+        note?: string;
+    }
+): SpokenQuestion {
+    const short = Map.groupBy(targets, ([, { description }]) => withoutPlace(description));
+    // The place tells two equal names apart. Alone it only makes the sentence longer.
+    const named = Array.from(targets, ([code, { description }]) => {
+        const text = withoutPlace(description);
+        return [short.get(text)?.length === 1 ? text : description, code];
+    });
+    return {
+        prompt: [
+            `Goal: ${goal}`,
+            `Done so far: ${history.slice(-6).map(withoutPlace).join("; ") || "nothing"}`,
+            visible.length ? `Text in the window: ${visible.map((text) => SafeJSON.stringify(text)).join(", ")}` : [],
+            note ?? [],
+            "Actions:",
+            ...named.map(([text]) => `- ${text}`),
+        ]
+            .flat()
+            .join("\n"),
+        answers: Object.fromEntries([
+            ...named,
+            ...codes.filter((code) => !targets.has(code)).map((code) => [code, code]),
+        ]),
+    };
+}
+
+/**
+ * True when every part of the goal had its action and the goal does not name this one. A small model never says
+ * that it is finished: after "Click the circle" it clicks the square.
+ */
+export function isPastGoal(goal: string, history: string[], description: string) {
+    if (asksToRepeat(goal)) {
+        return false;
+    }
+    const literals = goal.match(/["„“”][^"„“”]*["“”]/gu)?.length ?? 0;
+    const parts = goal
+        .replace(/["„“”][^"„“”]*["“”]/gu, "x")
+        .split(/[,;.]|(?<!\p{L})(?:and|then|a|pak|potom|und|dann)(?!\p{L})/iu)
+        .filter((part) => /[\p{L}\d]/u.test(part)).length;
+    if (history.length < Math.max(parts, literals)) {
+        return false;
+    }
+    const wanted = stems(goal);
+    const name = withoutPlace(description).replace(/^(?:Click text|Clicked|Click|Set|Scroll) /, "");
+    return !stems(name).some((word) => wanted.some((stem) => stem.startsWith(word) || word.startsWith(stem)));
+}
+
 export async function groundWindow(
     state: ComputerState,
     bytes: Uint8Array,
@@ -98,6 +166,7 @@ export async function groundWindow(
         return {
             prompt: plan.goal,
             codes: ["ANSWER"],
+            spoken: undefined,
             exact: undefined,
             tracked: undefined,
             track: () => undefined,
@@ -181,12 +250,13 @@ export async function groundWindow(
             target,
         ])
     );
+    const visible = statusText(state)
+        .slice(0, 20)
+        .map((text) => hideText(text).slice(0, 100));
     const prompt = SafeJSON.stringify({
         goal: plan.goal,
         previous: history.slice(-6),
-        visibleText: statusText(state)
-            .slice(0, 20)
-            .map((text) => hideText(text).slice(0, 100)),
+        visibleText: visible,
         actions: Object.fromEntries(Array.from(targets, ([id, t]) => [id, t.description])),
         pointing: plan.allow_points,
         ...(note ? { note } : {}),
@@ -227,6 +297,7 @@ export async function groundWindow(
     if (plan.allow_points) {
         codes.push("POINT");
     }
+    const spoken = speak(plan, { targets, codes, history, visible, note });
     // An explicit first command with a unique, visible button needs no
     // visual interpretation. Later actions still depend on the resulting UI.
     const literal = history.length || !plan.max_actions ? undefined : goalFirstClick(plan.goal);
@@ -244,7 +315,7 @@ export async function groundWindow(
     if (tracked?.op === "point") {
         assertPoint(state, tracked.x, tracked.y);
     }
-    return { prompt, decode, codes, exact, tracked, track };
+    return { prompt, decode, codes, spoken, exact, tracked, track };
 }
 
 export function dispatchVisual(target: Grounded, state: ComputerState, computer: ComputerUse, budget: OperationBudget) {

@@ -6,7 +6,7 @@ import { profiler } from "@genesiscz/utils/profile";
 import type { LiveBridge } from "./live-bridge";
 import { type CheckResult, runCheck } from "./live-check";
 import type { StepPlan } from "./live-contract";
-import { dispatchVisual, finishText, groundWindow, statusText } from "./live-grounding";
+import { dispatchVisual, finishText, groundWindow, isPastGoal, statusText } from "./live-grounding";
 import { hidePicture } from "./live-privacy";
 import type { Tracking } from "./live-tracking";
 import type { VisionAdapter, VisionFrame } from "./live-vision";
@@ -231,6 +231,7 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                         frame: open?.frame ?? frame,
                         prompt: view.prompt,
                         codes: view.codes,
+                        spoken: view.spoken,
                         signal: modelSignal,
                         timeoutMs: budget.remaining(),
                     }),
@@ -278,9 +279,18 @@ export async function driveWindow(plan: StepPlan, driver: Driver) {
                 }
             }
             decision ??= view.decode(command ?? "");
-            turn.op = decision.op;
             // The description of a typed text holds the text, and a trace never does.
-            turn.target = decision.op === "press" || decision.op === "point" ? decision.description : undefined;
+            if (decision.op === "press" || decision.op === "point") {
+                turn.target = decision.description;
+            }
+            if (
+                plan.model.kind === "apple" &&
+                "description" in decision &&
+                isPastGoal(plan.goal, history, decision.description)
+            ) {
+                decision = { op: plan.until || plan.check || finish ? "wait" : "done" };
+            }
+            turn.op = decision.op;
             if (decision.op === "stop") {
                 if (withoutWait && history.length > 0) {
                     // No other step fits and an action is on its way: a slow app gets the rest of the time.
