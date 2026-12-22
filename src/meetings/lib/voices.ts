@@ -49,6 +49,8 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
 import { doubtfulSamples } from "./engine/learning/doubtful-samples";
+import { heardSamples } from "./engine/learning/heard-samples";
+import { samePerson as sameVoiceName } from "./engine/learning/heard-voice";
 import { answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
@@ -89,6 +91,8 @@ export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceS
     soundsLike?: string;
     /** Its answer was about other lines (`answerWasAboutOtherLines`): it supports no name. */
     otherLine?: true;
+    /** A person played it and named its owner (`heardSamples`): neither mark above applies. */
+    heard?: true;
     available: boolean;
 }
 export interface VoicePersonRow {
@@ -277,12 +281,27 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
     const people: VoicePersonRow[] = [];
     const directory = groupedOwners(view);
     const { library } = view;
+    const same = sameVoiceName(view.merges);
+    const heardIn = new Map<string, ReturnType<typeof heardSamples>>();
+    const heard = new Set(
+        library.samples.flatMap((sample) => {
+            const { record } = sourceOf(sample.meeting);
+            const named = record && (heardIn.get(record.id) ?? heardSamples(options.store, record.id));
+            if (!record || !named) {
+                return [];
+            }
+
+            heardIn.set(record.id, named);
+            const person = named.get(sample.id);
+            return person !== undefined && same(person, sample.owner.name) ? [sample.id] : [];
+        })
+    );
     // Both read from the whole library whatever the scope, and never saved: a correction or a new sample can change it.
     // A sample of another line counts nowhere, so it doubts no other one, as in `RecordingProfiles.read`.
     const otherLines = new Set(
         library.samples.flatMap((sample) => {
             const { record } = sourceOf(sample.meeting);
-            return record && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
+            return record && !heard.has(sample.id) && answerWasAboutOtherLines(record, sample) ? [sample.id] : [];
         })
     );
     const doubtful = doubtfulSamples(
@@ -325,12 +344,13 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
                 }
             }
             const decision = decisions.get(sample.id);
-            const soundsLike = doubtful.get(sample.id)?.name;
+            const soundsLike = heard.has(sample.id) ? undefined : doubtful.get(sample.id)?.name;
             samples.push({
                 ...sample,
                 ...(decision ? { decision } : {}),
                 ...(soundsLike ? { soundsLike } : {}),
                 ...(otherLines.has(sample.id) ? { otherLine: true as const } : {}),
+                ...(heard.has(sample.id) ? { heard: true as const } : {}),
                 sample: index + 1,
                 words,
                 available,

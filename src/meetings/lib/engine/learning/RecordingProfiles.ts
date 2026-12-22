@@ -24,6 +24,7 @@ import { LINE_AT_TOLERANCE_SEC } from "@genesiscz/utils/transcribe/lines";
 import { recordPeople } from "../../listen-answers";
 import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
+import { heardSamples } from "./heard-samples";
 import { contradictingPerson, samePerson, stretchLeavesLead } from "./heard-voice";
 import { learningMaterialDigest, provesCut, stretchOf } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
@@ -95,7 +96,7 @@ export class RecordingProfiles {
             route: "verified",
             speech: "single",
         });
-        const refusal = proofRefusal({ store, record, guessFrom });
+        const { refusal, heard: wasHeard } = proofRefusal({ store, record, guessFrom });
         const refusals = new Map<SampleId, ProofRefusal>();
         /** The refusals that hold in both tiers. */
         const withheld = new Map<SampleId, ProofRefusal>();
@@ -115,7 +116,13 @@ export class RecordingProfiles {
             (sample) => !withheld.has(sample.id) && !refused(view.library, sample.source, sample.owner)
         );
         const samePeople = samePersonOwner(view);
+        const byId = new Map(usable.map((sample) => [sample.id, sample]));
         for (const id of doubtfulSamples(usable, samePeople).keys()) {
+            if (wasHeard(byId.get(id)!)) {
+                refusals.set(id, "heard");
+                continue;
+            }
+
             refusals.set(id, "sounds-like-another");
             withheld.set(id, "sounds-like-another");
         }
@@ -249,7 +256,9 @@ export type ProofRefusal =
     /** A person enrolled the voice by hand (`voices add --confirmed`), and the owner admits enrolments as guesses. */
     | "hand-enrolled"
     /** A person named the line by ear (a line assignment), and the owner admits assignments as guesses. */
-    | "ear-named";
+    | "ear-named"
+    /** A check doubts the sample, and a person who played it named its owner (`heardSamples`). */
+    | "heard";
 
 /**
  * A human-confirmed sample refused only for these may support a guess (never an applied name, never learning): it
@@ -269,6 +278,15 @@ const GUESS_ONLY: ReadonlySet<ProofRefusal> = new Set([
     "joined-away",
     "hand-enrolled",
     "ear-named",
+    "heard",
+]);
+
+/** Doubts about whose voice a sample holds. A person who played the sample settles them. */
+const DOUBTS: ReadonlySet<ProofRefusal> = new Set([
+    "clean-window-false",
+    "clean-window-other",
+    "line-not-decided",
+    "contradicted",
 ]);
 
 /** The refusal of a sample a person saved without an answered question, when the owner admits its origin. */
@@ -329,11 +347,10 @@ function confirmedName(item: MeetingItem): string | undefined {
 
 /** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
  * earlier meeting of the same project. A second copy of this recording is never its own reference. */
-function proofRefusal(options: {
-    store: MeetingStore;
-    record: MeetingRecord;
-    guessFrom: VoiceGuessSource;
-}): (sample: VoiceSample) => ProofRefusal | undefined {
+function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; guessFrom: VoiceGuessSource }): {
+    refusal(sample: VoiceSample): ProofRefusal | undefined;
+    heard(sample: VoiceSample): boolean;
+} {
     const { store, record, guessFrom } = options;
     const start = Date.parse(record.start);
     const root = voiceRootMeeting(store, record);
@@ -347,6 +364,7 @@ function proofRefusal(options: {
         record?: MeetingRecord;
         root?: string;
         items: Map<string, MeetingItem>;
+        heard?: ReturnType<typeof heardSamples>;
     }
     const priors = new Map<string, Prior>();
     let listed: MeetingRecord[] | undefined;
@@ -381,7 +399,13 @@ function proofRefusal(options: {
     };
     const { merges } = new PeopleBook({ storage: store.storage }).read();
     const same = samePerson(merges);
-    return (sample) => {
+    const heard = (sample: VoiceSample) => {
+        const source = prior(sample.meeting);
+        source.heard ??= source.record ? heardSamples(store, source.record.id) : new Map();
+        const person = source.heard.get(sample.id);
+        return person !== undefined && same(person, sample.owner.name);
+    };
+    const check = (sample: VoiceSample): ProofRefusal | undefined => {
         if (sample.meeting === record.id || sample.source.rootMeeting === root || sources.has(sample.sourceSha)) {
             return "same-recording";
         }
@@ -454,5 +478,12 @@ function proofRefusal(options: {
         }
 
         return other ? "other-project" : later ? "later" : undefined;
+    };
+    return {
+        heard,
+        refusal: (sample) => {
+            const why = check(sample);
+            return why && DOUBTS.has(why) && heard(sample) ? "heard" : why;
+        },
     };
 }

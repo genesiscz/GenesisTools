@@ -235,6 +235,7 @@ async function listPeople(opts: VoiceOptions) {
                     `${sample.origin} / ${sample.acquiredBy}${sample.transferred ? " (moved)" : ""}`,
                     sample.soundsLike ? `Sounds like ${sample.soundsLike}: not used for names` : "",
                     sample.otherLine ? "Its answer was about other lines: not used for names" : "",
+                    sample.heard ? "A person played it and named the speaker" : "",
                     sample.decision ? `From ${sample.decision.item} of decision ${sample.decision.token}` : "",
                     sample.meeting,
                     sample.title,

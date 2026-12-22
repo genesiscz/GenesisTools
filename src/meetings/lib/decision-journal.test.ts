@@ -267,11 +267,14 @@ test("a live subscriber receives one journal rejection after subscribing and sto
 const person = { kind: "listen" } as const;
 
 /** The fixture's journal with its meeting's transcript, as the service makes it. */
-function withTranscript(fx: Awaited<ReturnType<typeof voiceAnswerFixture>>): DecisionJournal {
+function withTranscript(
+    fx: Awaited<ReturnType<typeof voiceAnswerFixture>>,
+    clock = () => new Date(now)
+): DecisionJournal {
     return new DecisionJournal({
         store: fx.store,
         listenBelow: 0.6,
-        now: () => new Date(now),
+        now: clock,
         split: { transcript: async () => (await fx.opened.meeting()).transcript },
     });
 }
@@ -784,6 +787,58 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a person who played a doubted sample settles it: it supports guesses for the person they named", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            await decideFirstLine(fx);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            const rows = async () =>
+                (await listProjectVoices({ store: fx.store, project: fx.project })).people.flatMap((row) =>
+                    row.samples.map((one) => [row.person, one.fromSec, one.otherLine ?? false, one.heard ?? false])
+                );
+            const other = readVoiceLibrary().library.samples.find((one) => one.fromSec === 5)!;
+            // Every decision is a later act, as in a real meeting.
+            let tick = 1;
+            const journal = withTranscript(fx, () => new Date(Date.parse(now) + 1000 * tick++));
+            const hear = (name: string, actor: DecisionActor) =>
+                journal.apply({
+                    meeting: fx.meeting.id,
+                    action: {
+                        kind: "assign",
+                        person: name,
+                        stretches: [{ label: "Voice", fromSec: 5, toSec: 5 }],
+                        samples: [other.id],
+                    },
+                    actor,
+                });
+            // An agent hears nothing.
+            await hear("Alice Example", { kind: "agent", harness: "fixture", session: "s1" });
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, "line-not-decided": 1 });
+            // The line has this name already, and the person's own answer still gets its entry.
+            const right = await hear("Alice Example", person);
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, heard: 1 });
+            expect(read()?.guess?.eligible).toBe(2);
+            expect(await rows()).toEqual([
+                ["Alice Example", 0, false, false],
+                ["Alice Example", 5, false, true],
+            ]);
+            await journal.revert({ meeting: fx.meeting.id, token: right.entry!.token, actor: person });
+            expect(read()?.guess?.eligible).toBe(1);
+            // The person hears Bob: the sample counts once it is moved to him.
+            await hear("Bob Example", person);
+            expect(read()?.guess?.eligible).toBe(1);
+            correctVoiceSample({ kind: "move", id: other.id, to: { name: "Bob Example" } });
+            expect(read()?.guess?.eligible).toBe(2);
+            expect(await rows()).toContainEqual(["Bob Example", 5, false, true]);
+        } finally {
+            fx.restore();
+        }
+    });
+
     /** The proof of a part of line 0, spoken by the voice "g1", as a finish keeps it on the asked question. */
     const partOfLine = async (fx: Awaited<ReturnType<typeof voiceAnswerFixture>>, fromSec: number, toSec: number) => {
         const { sampleProof } = await import("./engine/learning/heard-voice");
@@ -1014,6 +1069,23 @@ describe("speaker answers and their project voice prints", () => {
             expect(readVoiceLibrary().library.samples).toHaveLength(11);
             expect(read()?.exclusions).toEqual({ "sounds-like-another": 2, "hand-enrolled": 9 });
             expect(read()?.guess).toMatchObject({ eligible: 9, exclusions: { "sounds-like-another": 2 } });
+            // The person who played one of the two samples knows better than the comparison.
+            const played = readVoiceLibrary().library.samples.find(
+                (row) => row.origin === "answer" && row.fromSec === 5
+            )!;
+            const heard = await fx.journal.apply({
+                meeting: fx.meeting.id,
+                action: {
+                    kind: "assign",
+                    person: "Alice Example",
+                    stretches: [{ label: "Voice", fromSec: 5, toSec: 5 }],
+                    samples: [played.id],
+                },
+                actor: person,
+            });
+            expect(await marked()).toEqual([["Alice Example", 0, "Bob Example"]]);
+            expect(read()?.guess).toMatchObject({ eligible: 10, exclusions: { "sounds-like-another": 1 } });
+            await fx.journal.revert({ meeting: fx.meeting.id, token: heard.entry!.token, actor: person });
             // The only sample of a person is never doubted: nothing says what that person sounds like.
             const { samples } = readVoiceLibrary().library;
             const bobs = samples.filter((one) => one.owner.name === "Bob Example");
