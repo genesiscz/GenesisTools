@@ -546,6 +546,36 @@ describe("request log", () => {
         }
     });
 
+    test("two recorders of one root never write the same file", async () => {
+        const root = mkdtempSync(join(tmpdir(), "bazar-requests-"));
+        const db = openBazarDb({ path: ":memory:" });
+        const entry = {
+            at: "2026-12-01T08:00:00.000Z",
+            source: "sbazar",
+            runId: 3,
+            transport: "plain" as const,
+            sent: true,
+            request: { url: "https://example.com/a", method: "GET" as const, headers: {}, timeoutMs: 20000 },
+            response: { status: 200, headers: {}, body: "{}" },
+            error: null,
+            durationMs: 1,
+            note: null,
+        };
+
+        try {
+            const first = createRequestRecorder({ root, sql: db.raw });
+            const second = createRequestRecorder({ root, sql: db.raw });
+            first.record(entry);
+            second.record(entry);
+            await Promise.all([first.flush(), second.flush()]);
+            const files = db.raw.query<{ file: string }, []>("SELECT file FROM requests").all();
+            expect(new Set(files.map((row) => row.file)).size).toBe(2);
+        } finally {
+            db.close();
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     test("only day folders older than the keep window expire", () => {
         const days = ["2026-11-20", "2026-11-24", "2026-11-30", "notes"];
         expect(expiredRequestDays({ days, now: new Date("2026-12-01T12:00:00.000Z"), keepDays: 7 })).toEqual([
