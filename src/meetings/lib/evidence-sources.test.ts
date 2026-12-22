@@ -10,8 +10,10 @@ import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { linkSource } from "./link";
 import { mergeMeetings } from "./merge";
 import { OpenedMeeting } from "./opened-meeting";
+import { OWN_CHANNELS_FILE } from "./own-recording/files";
 import * as ownReadings from "./own-recording/readings";
 import { ownRecordingSource } from "./own-recording/source";
+import { saveSoundClock } from "./sound";
 import { readSourceCopy } from "./source-copy";
 import { type LinkedSource, linkedSource, linkedSources, sourceRefOf, sourceRefsOf } from "./sources";
 import { hasSourceAudioToWatch } from "./watch";
@@ -389,6 +391,22 @@ describe("the sources of a meeting", () => {
             "recorder",
             "wisprflow",
         ]);
+    });
+
+    test("a clock that got a step makes a new revision, and a clock without one makes none", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+        const folder = store.folder(record.id);
+        const sources = { mic: { correctionSec: 0.1, pieces: 3, clear: 3 } };
+        const revision = () => ownRecordingSource(store).revision(record.id);
+        mkdirSync(join(folder, "evidence"), { recursive: true });
+        writeFileSync(join(folder, OWN_CHANNELS_FILE), "{}");
+        const first = await revision();
+
+        saveSoundClock(folder, { version: 1, sources });
+        expect(await revision()).toBe(first);
+        const step = { lostFrom: "2026-11-02T15:05:00.000Z", from: "2026-11-02T15:05:20.000Z", sources };
+        saveSoundClock(folder, { version: 1, sources, later: [step] });
+        expect(await revision()).not.toBe(first);
     });
 
     test("a recording belongs to its own meeting: it links to no other, and its lines never move in a merge", async () => {

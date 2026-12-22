@@ -7,7 +7,7 @@ import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/reco
 import type { MeetingEvidence, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { CallTimeline } from "../call-timeline";
 import { MEETING_PLATFORMS } from "../platforms";
-import { meetingSound, readAudioRows, readSoundClock } from "../sound";
+import { hasClockStep, meetingSound, readAudioRows, readSoundClock, SOUND_CLOCK_FILE } from "../sound";
 import { NativeCallWindow } from "./call-window";
 import { readOwnChannels } from "./channels";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
@@ -57,10 +57,16 @@ export function ownRecordingSource(store: MeetingStore): TranscriptSource {
             };
         },
         revision: async (id) => {
+            const folder = store.folder(id);
             const files = [OWN_TRANSCRIPT_FILE, CALL_READINGS_FILE, OWN_CHANNELS_FILE].map((name) =>
-                fileIdentity(join(store.folder(id), name))
+                fileIdentity(join(folder, name))
             );
-            return files.some(Boolean) ? sha256Json([files, CallTimeline.stored(recordOf(id)).clock.startedAt]) : null;
+            // The speech is saved in the seconds of each file, and the clock places it. A clock with a step is measured
+            // after the speech was read, so it has to count as a change.
+            const steps = hasClockStep(readSoundClock(folder)) ? [fileIdentity(join(folder, SOUND_CLOCK_FILE))] : [];
+            return files.some(Boolean)
+                ? sha256Json([files, CallTimeline.stored(recordOf(id)).clock.startedAt, ...steps])
+                : null;
         },
         describe: (meeting) => ({ meetingId: meeting.sourceMeetingId }),
         // The recorder is taught no words.

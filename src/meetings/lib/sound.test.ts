@@ -49,12 +49,15 @@ import {
     measureSoundClock,
     meetingSound,
     readAudioRows,
+    readSoundClock,
     type SoundInputs,
     type SoundSlice,
+    saveSoundClock,
     soundRun,
 } from "./sound";
-import { alignPiece, alignReferenceFromSec } from "./sound-align";
+import { alignPiece, alignReferenceFromSec, joinShapes, soundShape } from "./sound-align";
 import * as soundLoss from "./sound-loss";
+import { findClockSteps, type StampedPiece } from "./sound-steps";
 import {
     comparePcm,
     DECODE_RATE,
@@ -1178,9 +1181,12 @@ describe("alignPiece", () => {
                     { source: "system", file: quietRow.file, stampSec: 9.75, zeroSec: 9.75, clear: false },
                 ]);
                 const clock = measured!.clock;
-                expect(clock.sources).toEqual({
-                    mic: { correctionSec: 0.25, pieces: 1, clear: 1 },
-                    system: { correctionSec: 0, pieces: 1, clear: 0 },
+                expect(clock).toEqual({
+                    version: 1,
+                    sources: {
+                        mic: { correctionSec: 0.25, pieces: 1, clear: 1 },
+                        system: { correctionSec: 0, pieces: 1, clear: 0 },
+                    },
                 });
                 const request = { seat: "mic", fromSec: 10, toSec: 11, purpose: "voice" } as const;
                 const sound = meetingSound({ ...inputs, clock });
@@ -1220,6 +1226,193 @@ describe("alignPiece", () => {
         },
         20_000
     );
+});
+
+describe("a source that stopped and went on", () => {
+    const RATE = 8000;
+    const SECONDS = 420;
+
+    /** What both recorders could hear: noise whose loudness changes as speech does, the same on every run. */
+    function room(seed: number): Float32Array {
+        const samples = noise(SECONDS * RATE, seed);
+        let level = 0;
+
+        for (let index = 0, next = 0; index < samples.length; index++) {
+            if (index === next) {
+                seed = (seed * 16_807) % 2_147_483_647;
+                level = seed % 3 === 0 ? 0.01 : (seed % 100) / 100;
+                next += Math.round((0.08 + (seed % 400) / 1000) * RATE);
+            }
+
+            samples[index] = samples[index]! * level;
+        }
+
+        return samples;
+    }
+
+    const wall: Record<AudioSource, Float32Array> = { mic: room(7), system: room(11) };
+
+    /** The source's sound without the seconds from `stopSec` to `goSec`, and our pieces as they were recorded. */
+    async function steps(options: {
+        hole?: readonly [stopSec: number, goSec: number];
+        captures: ReadonlyArray<readonly [fromSec: number, toSec: number]>;
+        /** Our tracks hold nothing there. */
+        silent?: readonly [fromSec: number, toSec: number];
+    }) {
+        const [stopSec, goSec] = options.hole ?? [SECONDS, SECONDS];
+        const pieces = options.captures.flatMap(([fromSec, toSec]) =>
+            (["mic", "system"] as const).flatMap((source) =>
+                Array.from({ length: Math.ceil((toSec - fromSec) / 60) }, (_, index): StampedPiece => {
+                    const stampSec = fromSec + index * 60;
+                    const durationSec = Math.min(60, toSec - stampSec);
+                    return { source, file: `${source}-${stampSec}`, fromSec: 0, stampSec, durationSec };
+                })
+            )
+        );
+        const heard = {} as Record<AudioSource, ReturnType<typeof soundShape>>;
+
+        for (const source of ["mic", "system"] as const) {
+            const kept = new Float32Array((SECONDS - (goSec - stopSec)) * RATE);
+            kept.set(wall[source].subarray(0, stopSec * RATE));
+            kept.set(wall[source].subarray(goSec * RATE), stopSec * RATE);
+            heard[source] = soundShape(kept, RATE);
+        }
+
+        return findClockSteps({
+            pieces,
+            sourceEndSec: SECONDS - (goSec - stopSec),
+            shapeOf: async ({ source, stampSec, durationSec }) => {
+                const samples = wall[source].slice(stampSec * RATE, (stampSec + durationSec) * RATE);
+                const [from, to] = (options.silent ?? [0, 0]).map((sec) => Math.max(0, (sec - stampSec) * RATE));
+                samples.fill(0, from, Math.max(from!, to!));
+                return soundShape(samples, RATE);
+            },
+            referenceOf: async (source, fromStep, toStep) =>
+                joinShapes({
+                    parts: [heard[source]],
+                    fromStep,
+                    steps: toStep - fromStep,
+                    windowSteps: heard[source].steps,
+                }),
+        });
+    }
+
+    test("a hole inside our own capture is a step in the middle of a piece", async () => {
+        const found = await steps({ hole: [150, 166], captures: [[0, 420]] });
+
+        expect(found?.first.mic?.correctionSec).toBeCloseTo(0, 1);
+        expect(found?.steps).toHaveLength(1);
+        const [step] = found!.steps;
+        expect(step!.sources.mic?.correctionSec).toBeCloseTo(-16, 1);
+        expect(step!.sources.system?.correctionSec).toBeCloseTo(-16, 1);
+        // Never past the hole, and at most three seconds of good sound are given up on each side.
+        expect(step!.lostFromSec).toBeGreaterThan(146);
+        expect(step!.lostFromSec).toBeLessThanOrEqual(150);
+        expect(step!.fromSec).toBeGreaterThanOrEqual(166);
+        expect(step!.fromSec).toBeLessThan(170);
+    });
+
+    test("a recording without a hole has no step, also when our recorder had a gap", async () => {
+        expect(await steps({ captures: [[0, 420]] })).toBeUndefined();
+        expect(
+            await steps({
+                captures: [
+                    [0, 130],
+                    [160, 420],
+                ],
+            })
+        ).toBeUndefined();
+    });
+
+    test("a minute that says nothing takes the clock of its own capture", async () => {
+        const found = await steps({
+            hole: [150, 166],
+            captures: [
+                [0, 155],
+                [180, 420],
+            ],
+            silent: [180, 300],
+        });
+
+        expect(found?.steps).toHaveLength(1);
+        expect(found!.steps[0]!.sources.mic?.correctionSec).toBeCloseTo(-16, 1);
+        expect(found!.steps[0]!.lostFromSec).toBeLessThanOrEqual(150);
+        expect(found!.steps[0]!.fromSec).toBeLessThanOrEqual(300);
+    });
+
+    test("a capture after a gap that nothing measures has no place on the transcript", async () => {
+        const found = await steps({
+            hole: [150, 166],
+            captures: [
+                [0, 155],
+                [180, 300],
+            ],
+            silent: [180, 300],
+        });
+
+        expect(found?.first.mic?.correctionSec).toBeCloseTo(0, 1);
+        expect(found?.steps.map(({ lostFromSec, fromSec }) => [lostFromSec, fromSec])).toEqual([[155, 300]]);
+    });
+
+    describe("on the transcript clock", () => {
+        const at = (sec: number) => new Date(sec * 1000).toISOString();
+        const row = (source: AudioSource, fromSec: number): AudioRow => ({
+            file: `audio/${source}-${fromSec}.m4a`,
+            source,
+            at: at(fromSec),
+            durationMs: 60_000,
+            mutedSpans: [],
+        });
+        const one = { pieces: 3, clear: 3 };
+        const inputs: SoundInputs = {
+            folder: "/meetings/hole",
+            timelineZeroMs: 0,
+            rows: [row("mic", 0), row("mic", 60), row("mic", 120)],
+            source: { path: "/sources/call.ogg", source: "wisprflow", layout: "left-mic", durationSec: 164 },
+            tracks: "best",
+            clock: {
+                version: 1,
+                sources: { mic: { correctionSec: 0, ...one } },
+                later: [{ lostFrom: at(80), from: at(96), sources: { mic: { correctionSec: -16, ...one } } }],
+            },
+        };
+        const cut = (fromSec: number, toSec: number, purpose: "listen" | "voice" = "listen") => {
+            const slice = meetingSound(inputs).slice({ seat: "mic", fromSec, toSec, purpose });
+            return slice && [slice.track, slice.path.split("/").at(-1), slice.fileFromSec, slice.fileToSec];
+        };
+
+        test("each side of the step is cut from the seconds that hold it", () => {
+            expect(cut(70, 75)).toEqual(["mic-raw", "mic-60.m4a", 10, 15]);
+            expect(cut(85, 90)).toEqual(["mic-raw", "mic-60.m4a", 41, 46]);
+            expect(cut(110, 115, "voice")).toEqual(["mic-raw", "mic-120.m4a", 6, 11]);
+        });
+
+        test("what our track cannot say is the source's sound", () => {
+            expect(cut(78, 82)).toEqual(["source-mic", "call.ogg", 78, 82]);
+            const lost = {
+                ...inputs,
+                clock: { ...inputs.clock!, later: [{ ...inputs.clock!.later![0]!, from: at(180) }] },
+            };
+            const slice = meetingSound(lost).slice({ seat: "mic", fromSec: 110, toSec: 115, purpose: "listen" });
+            expect(slice).toMatchObject({ track: "source-mic", fileFromSec: 110 });
+        });
+
+        test("a play over the step skips what the source did not record", () => {
+            const track = meetingSound(inputs).tracks.find((found) => found.kind === "mic-raw")!;
+            const parts = soundRun(track, { fromSec: 70, toSec: 110 });
+            expect(parts.map((part) => [part.path.split("/").at(-1), part.fileFromSec, part.fileToSec])).toEqual([
+                ["mic-60.m4a", 10, 20],
+                ["mic-60.m4a", 36, 60],
+                ["mic-120.m4a", 0, 6],
+            ]);
+        });
+
+        test("the clock with its step reads back from its file", () => {
+            const folder = mkdtempSync(join(tmpdir(), "sound-steps-"));
+            saveSoundClock(folder, inputs.clock!);
+            expect(readSoundClock(folder)).toEqual(inputs.clock);
+        });
+    });
 });
 
 test("the same-input check rejects one changed PCM sample", () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -190,6 +190,50 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
             [4, 5],
             [9, 11],
         ]);
+    });
+
+    test("a step of the clock moves the speech after it, drops what has no place, and measures nothing again", async () => {
+        const listener = new ToneListener();
+        const quiet = new Float32Array(6 * DECODE_RATE);
+        const firstMic = await piece("mic-1", 0, tones(6, [[1, 3, ROOM_HZ, 0.3]]));
+        const firstCall = await piece("call-1", 0, quiet);
+        const mic = await piece(
+            "mic-2",
+            6,
+            tones(30, [
+                [2, 4, ROOM_HZ, 0.3],
+                [12, 14, ROOM_HZ, 0.3],
+                [22, 24, CALL_HZ, 0.08, 0.1],
+            ])
+        );
+        const call = await piece("call-2", 6, tones(30, [[22, 24, CALL_HZ, 0.3]]));
+        const whole = [track("mic-raw", [firstMic, mic]), track("system", [firstCall, call])];
+        await measureOwnChannels({ folder, tracks: whole, listener });
+        expect(listener.heard).toEqual([4]);
+        const echo = spyOn(listener, "echo");
+
+        // The source did not record from second 16 to second 26.
+        const uncut = (one: SoundPiece): SoundPiece => ({
+            ...one,
+            stretch: { fromSec: 0, toSec: 6, recordedZeroSec: 0 },
+        });
+        const cut = (one: SoundPiece): SoundPiece[] => [
+            { ...one, stretch: { fromSec: 0, toSec: 10, recordedZeroSec: 6 } },
+            { ...one, zeroSec: -4, stretch: { fromSec: 20, toSec: 30, recordedZeroSec: 6 } },
+        ];
+        const tracks = [
+            track("mic-raw", [uncut(firstMic), ...cut(mic)]),
+            track("system", [uncut(firstCall), ...cut(call)]),
+        ];
+        const found = await measureOwnChannels({ folder, tracks, listener });
+        expect(listener.heard).toEqual([4]);
+        expect(echo).not.toHaveBeenCalled();
+        expect(spoken(found, "mic")).toEqual([
+            [1, 3],
+            [8, 10],
+        ]);
+        expect(spoken(found, "system")).toEqual([[18, 20]]);
+        expect(found?.coverage).toEqual([{ fromSec: 0, toSec: 26 }]);
     });
 
     test("a damaged file counts as not measured, and a track that does not decode is not covered", async () => {
