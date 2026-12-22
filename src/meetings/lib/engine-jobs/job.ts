@@ -35,6 +35,8 @@ export const ENGINE_WAIT_CODES = [
     "other-job",
 ] as const;
 export type EngineWaitCode = (typeof ENGINE_WAIT_CODES)[number];
+/** These hold every meeting back. The others are a reason of one meeting, so another job can go on. */
+export const WAITS_OF_ALL: ReadonlySet<EngineWaitCode> = new Set(["recording", "battery"]);
 
 /** What each reason says to a person. `project` is reserved: a meeting without a project runs and says so in its notes. */
 export const ENGINE_WAIT_TEXT: Record<EngineWaitCode, string> = {

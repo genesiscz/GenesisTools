@@ -89,12 +89,14 @@ async function rig(options: Partial<MeetingEngineJobsOptions> = {}) {
         recording: false,
         battery: false,
         transcript: "ended" as TranscriptState,
+        /** The meeting whose transcript never comes. */
+        silent: undefined as string | undefined,
         unlinked: false,
     };
     const facts: EngineJobFacts = {
         recording: async () => is.recording,
         onBattery: async () => is.battery,
-        transcript: async () => is.transcript,
+        transcript: async ({ id }) => (id === is.silent ? "none" : is.transcript),
         unlinkedMeeting: async () => is.unlinked,
     };
     const runs: Array<{
@@ -657,6 +659,31 @@ describe("the queue", () => {
         expect(runs[3]!.meeting).toBe(second.meeting);
         runs[3]!.finish();
         await engine.settled();
+    });
+
+    test("a meeting without a transcript gives its turn to the next of many, and keeps its place", async () => {
+        const { create, is, jobs, engine, runs, running, pass } = await rig();
+        const start = async (title: string) => {
+            pass(1000);
+            return (await jobs.request({ meeting: (await create(title)).id, trigger: "agent", onPower: true })).job;
+        };
+        const silent = await start("Silent");
+        const [second, third] = [await start("Second"), await start("Third")];
+        is.silent = silent.meeting;
+        await engine.wake();
+        await running(1);
+        const waitsFor = (id: string) => jobs.read(id)?.waitsFor?.code;
+        expect(runs[0]!.meeting).toBe(second.meeting);
+        expect([silent, third].map(({ id }) => waitsFor(id))).toEqual(["transcript", "other-job"]);
+        is.silent = undefined;
+        runs[0]!.finish();
+        await running(2);
+        expect(runs[1]!.meeting).toBe(silent.meeting);
+        runs[1]!.finish();
+        await running(3);
+        runs[2]!.finish();
+        await engine.settled();
+        expect(jobs.read(third.id)?.state).toBe("done");
     });
 
     test("one of many starts makes a run after answers a full one on power, and leaves a run after a recording as it is", async () => {

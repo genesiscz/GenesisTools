@@ -20,6 +20,7 @@ import {
     isActive,
     KEPT_VOICES_TRIGGERS,
     quietMs,
+    WAITS_OF_ALL,
 } from "../engine-jobs/job";
 import { type EngineJobFacts, jobReadiness, roundReady } from "../engine-jobs/readiness";
 import { endAnswerWait, requestEngineJob } from "../engine-jobs/request";
@@ -195,12 +196,14 @@ export class MeetingEngineJobs {
         if (waiting.length > 0 || round) {
             const config = await this.options.config();
 
-            // Seventy meetings started at once are one queue behind the others: only its first job is looked at. The runs
-            // for a changed voice come after it, because a full run of the queue uses the new voice anyway.
+            // Seventy meetings started at once are one queue behind the others: the first job that can go on has the turn,
+            // and the ones after it are not looked at. The runs for a changed voice come after it, because a full run of
+            // the queue uses the new voice anyway.
             const batch = others.filter((job) => job.onPower);
+            let allWait = false;
 
             for (const job of [...others.filter((job) => !job.onPower), ...batch, ...voices]) {
-                if (job.onPower && (job !== batch[0] || this.run || this.options.lane.busy)) {
+                if (job.onPower && (allWait || this.run || this.options.lane.busy)) {
                     await this.waits(job, "other-job");
                     continue;
                 }
@@ -215,6 +218,7 @@ export class MeetingEngineJobs {
                 if (ready.kind === "cancel") {
                     this.tell(await jobs.cancel(job.id, ready.text));
                 } else if (ready.kind === "wait") {
+                    allWait ||= job.onPower === true && WAITS_OF_ALL.has(ready.code);
                     await this.waits(job, ready.code);
                 } else if (jobs.heldOff(job.meeting)) {
                     await this.waits(job, "other-job");
