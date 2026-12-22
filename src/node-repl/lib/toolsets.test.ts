@@ -2063,10 +2063,12 @@ describe("recorder and editor toolsets", () => {
             recorder,
             folder: join(root, "rec"),
             liveDir: join(root, "live"),
-            maxDurationSec: 0.1,
+            maxDurationSec: 0.5,
         });
         expect(recording.startedAt.getTime()).toBeGreaterThanOrEqual(readyAt);
         expect(await waitForPath(join(recording.folder, "recording.json"), { timeoutMs: 3_000 })).toBe(true);
+        // Counted from the start of the preparation, the deadline would end the recording 350 ms after it was ready.
+        expect(Date.now() - readyAt).toBeGreaterThan(450);
         const manifest = readRecordingManifest(recording.folder)!;
         expect(manifest.frames.length).toBeGreaterThan(0);
         expect(manifest.frames[0].atMs).toBeLessThan(150);
