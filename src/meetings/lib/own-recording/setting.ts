@@ -18,6 +18,11 @@ export function resolveOwnWordsAfterRecording(
     );
 }
 
+/** Whether a recording keeps masked trees of the call window (`sources.recorder.observe.keepShape`): on by default. */
+export function keepsCallShape(config: Pick<MeetingsConfig, "sources">): boolean {
+    return config.sources.recorder.observe.keepShape ?? true;
+}
+
 /** The language of our own recording: its setting, else the language of the meetings. */
 export function ownWordsLanguage(config: MeetingsConfig): string {
     return config.sources.recorder.words?.language ?? config.global.language;

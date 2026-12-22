@@ -65,6 +65,7 @@ import {
     toneSoundSchema,
 } from "../moment-schema";
 import type { MeetingsOverview } from "../overview";
+import { marksCheckParamsSchema, marksCheckReportSchema } from "../own-recording/marks-check-schema";
 import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
@@ -269,8 +270,18 @@ export const meetingSourcesRead = defineMethod({
     params: z.object({ meeting: meetingRef }).strict(),
     result: meetingSourcesReportSchema,
     resultName:
-        "{ meeting, lengthSec, sources: { id, label, ownsWords, facts: { fact, label, state, coveredSec?, count?, text }[] }[], incomplete, summary }",
-    doc: "What each source of a meeting gave: which one gave the words (ownsWords), and per fact (words, channels, speaking, participants, sound) how much of the meeting it covers, or why it covers nothing. incomplete names the facts that all sources together do not cover. It measures nothing and writes nothing. CLI twin: meetings sources.",
+        "{ meeting, lengthSec, sources: { id, label, ownsWords, facts: { fact, label, state, coveredSec?, count?, text }[] }[], incomplete, marks?, summary }",
+    doc: "What each source of a meeting gave: which one gave the words (ownsWords), and per fact (words, channels, speaking, participants, sound) how much of the meeting it covers, or why it covers nothing. incomplete names the facts that all sources together do not cover. marks says whether the speaker marks of our own recorder can be believed. It measures nothing and writes nothing. CLI twin: meetings sources.",
+    effect: "read",
+});
+
+export const meetingsSourcesCheck = defineMethod({
+    name: "meetings.sources.check",
+    params: marksCheckParamsSchema,
+    result: marksCheckReportSchema,
+    resultName:
+        "{ since?, summary: { recordings, verdicts, apps, failedReads, shapes, text }, checks: { meeting, start, verdict, text, problems: { code, text }[], platform?, app?, numbers?, compared, reader?, failures, shape?, saved? }[] }",
+    doc: "Whether the marks that our own recorder read from the call windows (who speaks, who is muted) can be believed, for one meeting or for every recording since a day. verdict: works, gaps, silent (nobody was ever marked), unread (a call whose window gave nothing) or no-call. numbers compares the marks with the sound, compared with every other source; failures and reader say why ax-tool gave nothing; shape.path is the file with masked trees of the window, to repair a parser from. It opens no window and writes nothing. CLI twin: meetings sources check.",
     effect: "read",
 });
 
@@ -2378,6 +2389,7 @@ export const meetingsApi = defineApi({
         meetingThresholdsPreview,
         transcript,
         meetingSourcesRead,
+        meetingsSourcesCheck,
         meetingTranscribePreview,
         meetingTranscribeMake,
         wordTimingsGenerate,

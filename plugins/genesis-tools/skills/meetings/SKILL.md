@@ -34,6 +34,12 @@ the meeting each one saw and heard: words, channels, speaking marks, people and 
 Read it before you explain why a meeting has few names: "Speaking marks: Read for 7 of 178 minutes" is the answer. It only
 reads. `incomplete` names what all sources together do not cover.
 
+`tools meetings sources check --since <date>` (REPL: `meetings.sourcesCheck({ since })`) says for each recording whether the
+speakers that our own recorder read from the call window can be believed: `works`, `gaps`, `silent` (nobody was ever marked),
+`unread` or `no-call`. To repair a reader, use `--json`: `problems` has the codes, and `shape.path` is a file with masked trees
+of the window. Its `classes` list starts with the class names that come and go with the voices, so a new speaker mark is near
+the top. A `works` proves a name only when `compared` has another source.
+
 ## A recording without a transcript
 
 `tools meetings transcribe <meeting>` (REPL: `meetings.transcribe({ meeting })`) writes our own recorder's sound down with

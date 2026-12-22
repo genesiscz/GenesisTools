@@ -102,6 +102,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `screen <meeting> --timeline [--all] [--json]` | Every frame in time order with the OCR lines that changed since the display's earlier frame, in frame pixels |
 | `screen <meeting> --timeline --frame <file> [--json]` | One frame of that timeline (its file as the timeline names it), with its changed lines and every line |
 | `record cost [--json]` | The CPU each capture choice costs: 368.6 ms per kept frame (the meetings-ocr bench) and the newest recording's frame rate; then the never-capture windows read now (no recording needed), what they cost the screen and what `capture.recorders.native.neverCapture.action` does about them |
+| `sources check [<meeting>] [--since <date>] [--json]` | Whether the speakers that our own recorder read from the call window can be believed, for one recording or for all since a day. See [Can our own speaker marks be believed](#can-our-own-speaker-marks-be-believed). REPL: `meetings.sourcesCheck({ since })` |
 | `call-window [--seconds <n>] [--dump <file>] [--pid <n>] [--json]` | Who speaks, who is muted and who is in the running call, as its window shows it now, and why when that cannot be read. It saves nothing. `--seconds` reads once a second and prints each change and the class names that came and went. `--dump` writes the shape of the window with names and other private words replaced, for a test |
 | `record blockers [--quit] [--json]` | The apps that keep a never-capture window on a display (name, bundle id, displays, whether the allow list holds it). `--quit` quits the allow-listed ones now and prints what it quit and what stayed; an app outside `capture.recorders.native.neverCapture.quitApps` is never quit. Exits 1 when the recorder cannot list them, or when `--quit` leaves an allow-listed app running |
 | `finish <meeting> [--intent <id>] [--mode automatic\|three-pass] [--review <file>] [--json]` | Finish from local evidence and return a recoverable receipt. See [Finishing a meeting](#finishing-a-meeting). REPL: `meetings.finish({ ref, intent, mode?, review? })` |
@@ -824,6 +825,39 @@ Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class na
   first and ours fill the gaps it left (`global.sources.prefer.speaking`).
 
 `tools meetings call-window` shows the same reading now; in the node REPL it is `meetings.callWindow()`.
+
+### Can our own speaker marks be believed
+
+Each recording checks its own marks after it ends. You do nothing for it.
+
+```bash
+tools meetings sources check last                # one recording
+tools meetings sources check --since 2026-12-22  # every recording since a day
+```
+
+```text
+3 recordings: 1 works, 1 without any mark, 1 without a call.
+```
+
+| Verdict | What it means |
+| --- | --- |
+| `works` | The marks agree with the sound, and the window was read for most of the call |
+| `gaps` | The marks were read, and something is missing, wrong or not proved; the text says what |
+| `silent` | The window was read and the call was heard, but nobody was ever marked: the app has a new mark |
+| `unread` | There was a call, and its window gave nothing: an unknown app, a missing grant, an old ax-tool |
+| `no-call` | The recording had no call |
+
+- The check compares the marks with the sound of the recording, and name by name with the marks of every other source. Only
+  another source can prove a name. When a call has few pauses, its sound cannot prove each mark, and the text says so.
+- `--json` gives an entry for each recording (`verdict`, `problems` by code, `numbers`, `compared`, `failures`, `shape`) and a
+  `summary` with the counts, the apps, the reasons of failed reads and the path of each saved shape.
+- The command reads saved files and writes nothing. The result that the recording saved is in `evidence/call-marks.json`.
+- To find a new mark, a recording keeps up to 8 trees of the call window (2 MB at most) in
+  `evidence/call-window-shape.json`. Every word of the window is replaced, also inside a class name; only the call app's own
+  words ("muted", "Leave") stay. `classes` counts how often each class name was there with and without speech while nobody
+  was marked. The file goes away with the pictures (`capture.retentionDays`).
+- `tools meetings config set sources.recorder.observe.keepShape false` turns these trees off. The check still works.
+- In the node REPL it is `meetings.sourcesCheck({ since })` or `meetings.sourcesCheck({ meeting })`.
 
 ### What each source gave
 

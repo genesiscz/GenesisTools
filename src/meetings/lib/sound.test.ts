@@ -663,7 +663,7 @@ describe("the recorder keeps the meeting's sound", () => {
             display: "main",
             capture: meetingsConfigSchema.parse({}).global.capture,
             callWindow: (run) => {
-                reader = new CallWindowReader({ ...run, port, everyMs: 60_000 });
+                reader = new CallWindowReader({ ...run, port, everyMs: 60_000, keepShape: true });
                 return reader;
             },
             deps: {

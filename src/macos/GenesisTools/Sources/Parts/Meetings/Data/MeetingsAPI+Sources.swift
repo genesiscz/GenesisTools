@@ -29,14 +29,24 @@ struct MeetingSourcesReport: Decodable, Equatable {
         let facts: [Fact]
     }
 
+    /// Whether the speakers that our own recorder read from the call window can be believed.
+    struct Marks: Decodable, Equatable {
+        let verdict: String
+        let text: String
+        /// Nothing to look at: the marks are right, or there was no call.
+        var isFine: Bool { verdict == "works" || verdict == "no-call" }
+    }
+
     let meeting: String
     let sources: [Source]
     /// The facts that all sources together do not cover.
     let incomplete: [String]
+    /// Absent when our recorder read no call window, and from a service of an older version.
+    let marks: Marks?
     let summary: String
 
-    /// One source that lacks nothing: there is nothing to look at.
-    var isPlain: Bool { sources.count <= 1 && incomplete.isEmpty }
+    /// One source that lacks nothing, and no doubt about our own marks: there is nothing to look at.
+    var isPlain: Bool { sources.count <= 1 && incomplete.isEmpty && marks?.isFine != false }
 }
 
 extension MeetingsAPI {

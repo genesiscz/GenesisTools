@@ -668,6 +668,18 @@ final class MeetingsSourcesTests: XCTestCase {
         XCTAssertFalse(detail.sourcesAreOpen(try report(SourcesJSON.two), setting: .always), "what the reader did last wins")
     }
 
+    /// A meeting with one whole source still opens its block when our own marks are in doubt.
+    func testADoubtAboutOurOwnMarksOpensTheBlock() throws {
+        func marked(_ verdict: String) throws -> MeetingSourcesReport {
+            let marks = #""marks":{"verdict":"\#(verdict)","text":"Said by the service."},"#
+            return try report(SourcesJSON.plain.replacingOccurrences(of: #""summary""#, with: marks + #""summary""#))
+        }
+        XCTAssertNil(try report(SourcesJSON.plain).marks)
+        XCTAssertTrue(try marked("works").isPlain)
+        XCTAssertTrue(try marked("no-call").isPlain)
+        XCTAssertFalse(try marked("silent").isPlain)
+    }
+
     func testAStateOfANewerServiceReadsAsAPart() throws {
         let fact = try EngineJSON.decode(MeetingSourcesReport.Fact.self, SourcesJSON.fact("sound", "Sound", "mostly", "Most of it."))
         XCTAssertEqual(fact.state, .part)

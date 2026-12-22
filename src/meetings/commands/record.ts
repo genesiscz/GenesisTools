@@ -33,6 +33,7 @@ import {
     quitCaptureBlockersNow,
 } from "../lib/never-capture";
 import { CallWindowReader } from "../lib/own-recording/observe";
+import { keepsCallShape } from "../lib/own-recording/setting";
 import {
     parseAudioSources,
     parseDisplayPolicy,
@@ -443,7 +444,14 @@ async function runCommand(
             minSeparation: config.global.speakerLabels.channels.minSeparation,
             ocrLanguages: languageSettings(config).ocr,
             ...(observe.enabled
-                ? { callWindow: (run) => new CallWindowReader({ ...run, everyMs: observe.everyMs }) }
+                ? {
+                      callWindow: (run) =>
+                          new CallWindowReader({
+                              ...run,
+                              everyMs: observe.everyMs,
+                              keepShape: keepsCallShape(config),
+                          }),
+                  }
                 : {}),
             ...(opts.audio ? { audio: parseAudioSources(opts.audio) ?? [] } : {}),
         });

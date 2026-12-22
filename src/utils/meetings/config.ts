@@ -371,6 +371,11 @@ const recorderSourceSchema = z.object({
             enabled: z.boolean().default(true),
             /** Milliseconds between two reads. */
             everyMs: z.number().int().min(200).max(60_000).default(1000),
+            /**
+             * Keep a few trees of the call window with every text replaced, so a mark that was not read can be found
+             * after the call. No default here, as for `words` below; it is on (own-recording/setting.ts).
+             */
+            keepShape: z.boolean().optional(),
         })
         .prefault({}),
     /**

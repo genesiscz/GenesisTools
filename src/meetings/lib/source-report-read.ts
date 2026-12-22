@@ -8,6 +8,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { CallTimeline } from "./call-timeline";
 import { validUntil } from "./evidence-sources";
 import { type EvidencePart, OpenedMeeting } from "./opened-meeting";
+import { checkRecordingMarks, hasCallReadings } from "./own-recording/marks-check-read";
 import { MEETING_PLATFORMS } from "./platforms";
 import { microphoneSentences } from "./recorded-microphones";
 import { pieceSpan, type SoundTrack } from "./sound";
@@ -116,7 +117,10 @@ export async function meetingSources(options: {
     const lines = await linesOf(opened, parts);
     const { zeroMs } = opened.hasLines && !("missing" in lines) ? await opened.timeline() : CallTimeline.stored(record);
     const missing = noCallWindow(record);
-    return describeSources({
+    const marks = hasCallReadings(store.folder(record.id))
+        ? await checkRecordingMarks({ store, record, config, ...(linked ? { linked } : {}) })
+        : undefined;
+    const report = describeSources({
         meeting: record.id,
         lengthSec: lengthOf({ record, zeroMs, lines, parts, tracks }),
         lines,
@@ -136,4 +140,5 @@ export async function meetingSources(options: {
                 : {}),
         })),
     });
+    return marks ? { ...report, marks: { verdict: marks.verdict, text: marks.text } } : report;
 }

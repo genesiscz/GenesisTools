@@ -16,9 +16,9 @@ export const CALL_READINGS_FILE = "call-readings.jsonl";
 /** An unchanged reading is written again this often, so a silent file means a reader that is gone. */
 export const LIFE_SIGN_MS = 60_000;
 /** A row followed by a longer gap than this had no reader behind it: the Mac slept, or the recorder died. */
-const LONGEST_GAP_MS = LIFE_SIGN_MS * 1.25;
+export const LONGEST_GAP_MS = LIFE_SIGN_MS * 1.25;
 /** How long a row still holds when nothing followed it. */
-const LONE_ROW_MS = 2_000;
+export const LONE_ROW_MS = 2_000;
 
 export interface OwnReadings {
     speaking: SpeakingObservation[];
@@ -75,7 +75,8 @@ export function lastCallSight(folder: string, options: { platform: MeetingPlatfo
     return ended || told.reason === "no-window" ? "gone" : "seen";
 }
 
-function savedRows(folder: string): CallReading[] {
+/** Every saved row in time order, as the reader wrote it. */
+export function savedCallReadings(folder: string): CallReading[] {
     const { rows, skipped } = readJsonlRows<unknown>(join(folder, CALL_READINGS_FILE));
     const readings = rows.flatMap((row) => {
         const parsed = callReadingSchema.safeParse(row);
@@ -120,12 +121,12 @@ function withoutUnprovenSilence(rows: readonly CallReading[]): CallReading[] {
 }
 
 const roundSec = (ms: number) => Math.round(ms) / 1000;
-const personNames = (names: readonly string[]) =>
+export const personNames = (names: readonly string[]) =>
     names.map((name) => name.normalize("NFC").trim()).filter((name) => name && !isRosterControl(name));
 
 /** The saved readings on the transcript clock; undefined when the recording kept none. */
 export function readOwnReadings(folder: string, timelineZeroMs: number): OwnReadings | undefined {
-    const rows = withoutUnprovenSilence(savedRows(folder));
+    const rows = withoutUnprovenSilence(savedCallReadings(folder));
 
     if (rows.length === 0) {
         return undefined;

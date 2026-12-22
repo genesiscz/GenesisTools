@@ -19,6 +19,7 @@ import {
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { frameFiles, OCR_FILE, ocrTextFiles } from "./frame-index";
+import { CALL_SHAPE_FILE } from "./own-recording/call-shape";
 
 const { log } = logger.scoped("meetings-retention");
 
@@ -38,9 +39,15 @@ const SOUND_PATHS = RECORDED_SOUND_PATHS;
 /**
  * Made from the capture when the meeting opens in the editor: the frame list, the proxy movie (the same screen, with
  * the meeting audio) and its caption cache. They go with the capture; opening the editor rewrites them, so their
- * time dates a meeting only when its capture is already gone.
+ * time dates a meeting only when its capture is already gone. The masked trees of the call window go the same way: they
+ * are for the repair of a parser, and the check of the marks stays without them.
  */
-const DERIVED_PATHS = [RECORDING_MANIFEST, PROXY_FILE, basename(transcriptCachePath(PROXY_FILE))] as const;
+const DERIVED_PATHS = [
+    RECORDING_MANIFEST,
+    PROXY_FILE,
+    basename(transcriptCachePath(PROXY_FILE)),
+    CALL_SHAPE_FILE,
+] as const;
 /** When the last pass ran, beside the meeting folders. */
 export const RETENTION_STAMP_FILE = "retention-last.json";
 

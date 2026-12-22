@@ -4360,6 +4360,12 @@ async function captureExamples(): Promise<Example[]> {
     );
     await ask(
         window,
+        "meetings.sources.check",
+        { meeting: REVIEW.id },
+        "Whether our own call marks can be believed: this meeting has no recording of ours."
+    );
+    await ask(
+        window,
         "meeting.transcribe.preview",
         { meeting: REVIEW.id },
         "What writing our own recording down would do; this meeting has none, and refusal says so."

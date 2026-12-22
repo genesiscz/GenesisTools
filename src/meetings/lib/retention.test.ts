@@ -41,6 +41,7 @@ import {
     resetDueFrameCheck,
     startDueFrameCompression,
 } from "./frame-compress";
+import { CALL_RUNS_FILE, CALL_SHAPE_FILE } from "./own-recording/call-shape";
 import { framesOnDisk } from "./recorder-shared";
 import { capturesToPrune, pruneCapturesDaily, trashWithRm } from "./retention";
 
@@ -118,6 +119,23 @@ describe("capture retention", () => {
         expect(capturesToPrune(store, { days: 30, now }).map((plan) => plan.meetingId)).not.toContain(
             "2026-09-03_10-00-text-only"
         );
+    });
+
+    test("the trees of the call window go with the pictures, and what the reader did stays", () => {
+        const store = fresh();
+        const old = "2026-09-01_10-00-old";
+        meetingWithCaptures(store, old, 60);
+        meetingWithCaptures(store, "2026-11-01_10-00-new", 2);
+
+        for (const id of [old, "2026-11-01_10-00-new"]) {
+            mkdirSync(join(store.folder(id), "evidence"), { recursive: true });
+            writeFileSync(join(store.folder(id), CALL_SHAPE_FILE), "{}");
+            writeFileSync(join(store.folder(id), CALL_RUNS_FILE), "{}");
+        }
+
+        expect(capturesToPrune(store, { days: 30, now }).map((plan) => [plan.meetingId, plan.paths])).toEqual([
+            [old, [join(store.folder(old), "frames"), join(store.folder(old), CALL_SHAPE_FILE)]],
+        ]);
     });
 
     test("recorded sound stays while audioRetentionDays is unset, and goes after its own newest file when set", () => {

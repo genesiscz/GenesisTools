@@ -2,15 +2,18 @@ import { errorText } from "@app/meetings/lib/recorder-shared";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { CallFacts, CallNode } from "@genesiscz/utils/meetings/call-reading";
+import type { AudioLevelBlock } from "@genesiscz/utils/screen-recorder/audio-levels";
 import { placedNodes } from "../platforms/call-nodes";
+import { CallShapeKeeper, LEVEL_BLOCK_MS, LOUD_RMS } from "./call-shape";
 import {
     type CallApp,
     CallWindowError,
     type CallWindowPort,
+    callApps,
     callFactsOf,
     callWindowIds,
+    firstCall,
     NativeCallWindow,
-    runningCall,
     type WindowTree,
 } from "./call-window";
 import { appendCallReading, LIFE_SIGN_MS } from "./readings";
@@ -28,9 +31,6 @@ const CALL_GONE_MS = 30_000;
 /** People on the screen, this long without a mark, and this much sound of the call in it: the mark is not known. */
 const UNMARKED_MS = 60_000;
 const UNMARKED_SPEECH_MS = 10_000;
-/** -40 dBFS over one level block. The call's sound is digital silence while nobody speaks. */
-const SPEECH_RMS = 0.01;
-const LEVEL_BLOCK_MS = 100;
 
 const UNREAD = { speaking: null, muted: null, people: null };
 
@@ -38,6 +38,8 @@ export interface CallWindowReaderOptions {
     folder: string;
     /** `sources.recorder.observe.everyMs`. */
     everyMs: number;
+    /** `sources.recorder.observe.keepShape`: keep a few masked trees of the call window beside the readings. */
+    keepShape: boolean;
     port?: CallWindowPort;
     /** Something the user must hear, once: the missing Accessibility grant. */
     onNote?: (text: string) => void;
@@ -78,6 +80,8 @@ export class CallWindowReader {
     private readonly port: CallWindowPort;
     private readonly now: () => number;
     private readonly everyMs: number;
+    private readonly kept: CallShapeKeeper;
+    private keptAt: number;
     private timer?: ReturnType<typeof setInterval>;
     /** Changes at a pause and at the stop: an answer that arrives after one is dropped. */
     private run = 0;
@@ -99,6 +103,13 @@ export class CallWindowReader {
         this.port = options.port ?? new NativeCallWindow({ pinned: true });
         this.now = options.now ?? Date.now;
         this.everyMs = options.everyMs;
+        this.keptAt = this.now();
+        this.kept = new CallShapeKeeper({
+            folder: options.folder,
+            keepShape: options.keepShape,
+            startedAt: this.keptAt,
+            lookEveryMs: SEARCH_MS,
+        });
     }
 
     start(): void {
@@ -110,6 +121,7 @@ export class CallWindowReader {
     pause(): void {
         this.active = false;
         this.endRun();
+        this.kept.save({ trees: true });
     }
 
     resume(): void {
@@ -122,9 +134,11 @@ export class CallWindowReader {
         this.port.close();
     }
 
-    /** One 100 ms block of the call's sound, so silence on the screen can be checked against it. */
-    noteCallLevel(rms: number | null): void {
-        if (this.unmarked && rms !== null && rms >= SPEECH_RMS) {
+    /** One 100 ms block of both sides, so what the window shows can be checked against the sound. */
+    noteLevels(block: AudioLevelBlock): void {
+        this.kept.noteLevels(block);
+
+        if (this.unmarked && block.system !== null && block.system >= LOUD_RMS) {
             this.unmarked.speechMs += LEVEL_BLOCK_MS;
         }
     }
@@ -140,7 +154,7 @@ export class CallWindowReader {
         this.reading = true;
 
         try {
-            const facts = await this.read(at);
+            const facts = await this.read(at, run);
 
             if (facts && run === this.run) {
                 this.save(at, facts);
@@ -150,19 +164,28 @@ export class CallWindowReader {
             this.windowIds = undefined;
 
             if (run === this.run) {
+                this.kept.noteFailure(error instanceof CallWindowError ? error.code : "unavailable", errorText(error));
                 const gone = error instanceof CallWindowError && error.code === "no-process";
                 this.save(at, { ...UNREAD, reason: gone ? "no-window" : "read-failed" });
             }
         } finally {
             this.reading = false;
+            this.kept.noteReader(this.port);
+
+            if (run === this.run && at - this.keptAt >= LIFE_SIGN_MS) {
+                this.keptAt = at;
+                this.kept.save({ trees: false });
+            }
         }
     }
 
-    private async read(at: number): Promise<CallFacts | undefined> {
+    private async read(at: number, run: number): Promise<CallFacts | undefined> {
         if (!this.call) {
-            this.call = await runningCall(this.port);
+            const inputs = await this.port.inputs();
+            this.call = await firstCall(this.port, callApps(inputs));
 
             if (!this.call) {
+                this.kept.noteLook(inputs);
                 this.failures = 0;
                 this.nextAt = at + SEARCH_MS;
                 return undefined;
@@ -171,7 +194,7 @@ export class CallWindowReader {
             log.info({ platform: this.call.platform, bundleId: this.call.bundleId }, "reading the call window");
         }
 
-        const { observer, pid } = this.call;
+        const { observer, pid, platform } = this.call;
         const all = !this.windowIds || at - this.allWindowsAt >= ALL_WINDOWS_MS;
         const tree = await this.port.tree({
             pid,
@@ -194,6 +217,11 @@ export class CallWindowReader {
         }
 
         const facts = callFactsOf(observer, tree);
+
+        // An answer that came after a pause shows the window of the paused time.
+        if (run === this.run) {
+            this.kept.noteRead({ at, platform, facts, tree });
+        }
 
         if (facts) {
             this.goneSince = undefined;

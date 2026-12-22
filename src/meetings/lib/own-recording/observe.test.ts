@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -10,14 +10,17 @@ import {
     callReadingSchema,
 } from "@genesiscz/utils/meetings/call-reading";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { googleMeetObserver } from "../platforms/google-meet";
 import { teamsObserver } from "../platforms/teams-observer";
 import { recorderFiles } from "../recorder-shared";
+import { meetingSources } from "../source-report-read";
 import { writeAuto } from "../watch-auto";
+import { prepareOwnRecording } from "./after-recording";
+import { CALL_RUNS_FILE, CALL_SHAPE_FILE, type CallRun, readCallRuns, readCallShape } from "./call-shape";
 import {
     type AudioInput,
     CallWindowError,
@@ -28,10 +31,13 @@ import {
     type WindowTree,
     type WindowTreeRequest,
 } from "./call-window";
-import { readCallWindow, TreeMask } from "./call-window-report";
+import { readCallWindow } from "./call-window-report";
 import { type FollowedCall, followedCall, liveCall } from "./live-call";
+import { checkMarks, type HeardSecond, type MarkedSecond, type MarksCheckInput } from "./marks-check";
+import { checkRecordingMarks, MARKS_CHECK_FILE, marksCheckReport, saveMarksCheck } from "./marks-check-read";
 import { CallWindowReader } from "./observe";
 import { appendCallReading, CALL_READINGS_FILE, readOwnReadings } from "./readings";
+import { TreeMask } from "./tree-mask";
 
 const TEAMS = "com.microsoft.teams2";
 const MARK = "vdi-frame-occlusion";
@@ -217,8 +223,10 @@ const START = Date.parse("2026-12-22T09:00:00.000Z");
 let stores = 0;
 
 /** A reader on a hand-driven clock: `at(second)` makes the reading of that second. */
-function scripted(steps: Array<WindowTree | Error>) {
-    const folder = mkdtempSync(join(tmpdir(), "call-window-"));
+function scripted(
+    steps: Array<WindowTree | Error>,
+    { folder = mkdtempSync(join(tmpdir(), "call-window-")), keepShape = true } = {}
+) {
     const port = new ScriptedWindow(steps);
     const notes: string[] = [];
     let now = START;
@@ -226,6 +234,7 @@ function scripted(steps: Array<WindowTree | Error>) {
         folder,
         port,
         everyMs: 3_600_000,
+        keepShape,
         now: () => now,
         onNote: (note) => notes.push(note),
     });
@@ -238,6 +247,18 @@ function scripted(steps: Array<WindowTree | Error>) {
         at: async (second: number) => {
             now = START + second * 1000;
             await reader.tick();
+        },
+        /** A second of sound that ends at `second`, loud on the sides that are named. */
+        hear: (second: number, sides: { call?: boolean; mic?: boolean }) => {
+            for (let block = 0; block < 10; block += 1) {
+                reader.noteLevels({
+                    atMs: START + second * 1000 + block * 100,
+                    mic: sides.mic ? 0.1 : 0,
+                    system: sides.call ? 0.1 : 0,
+                    input: null,
+                    output: null,
+                });
+            }
         },
         rows: (): CallReading[] =>
             readFileSync(join(folder, CALL_READINGS_FILE), "utf8")
@@ -347,9 +368,7 @@ describe("the reader beside a recording", () => {
         ]);
         for (let second = 0; second <= 61; second += 1) {
             await run.at(second);
-            for (let block = 0; block < 10; block += 1) {
-                run.reader.noteCallLevel(0.1);
-            }
+            run.hear(second, { call: true });
         }
         run.reader.stop();
         expect(run.rows().at(-2)).toMatchObject({
@@ -587,5 +606,422 @@ describe("the dump of a window", () => {
         ]);
         expect(first!.windows[0]!.value).toBe("Xa Xb");
         expect(second!.windows[0]!.label).toBe("Pin Xa Xb to your main screen");
+    });
+});
+
+describe("the shape of the window that a recording keeps", () => {
+    const SECRETS = /alice|bob|smith|zo[eë]|quill|acme|budget|4711|1f2e3d4c|dana/i;
+    const styled = (node: CallNode, ...classes: string[]): CallNode => ({ ...node, classes });
+    /** Names in texts, class names, an id and attributes that nobody expects. */
+    const secret = (mark?: string) => {
+        const alice = styled(
+            tile("Alice Smith", mark ? { mark } : {}),
+            "avatar-alicesmith",
+            "ui-AliceTile",
+            "asmith-ring"
+        );
+        const zoe = { ...tile("Zoë Quill"), help: "Zoë Quill", subrole: "Zoë Quill" };
+        const window = teamsWindow(alice, zoe, tile("Bob", { muted: true }));
+        return windowTree([
+            { ...window, label: "Budget 4711 of Acme | Microsoft Teams" },
+            {
+                role: "AXWindow",
+                children: [
+                    { role: "AXGroup", id: "chat-dana-1", classes: ["user-1f2e3d4c-5a6b-4c7d-8e9f-0a1b2c3d4e5f"] },
+                    text("Dana: the frame of the ring is late"),
+                ],
+            },
+        ]);
+    };
+    const shapeText = (folder: string) => readFileSync(join(folder, CALL_SHAPE_FILE), "utf8");
+
+    test("holds no text of the window, also inside a class name or an attribute, and the parser still reads it", async () => {
+        const run = scripted([secret(), secret(MARK)]);
+        await run.at(0);
+        await run.at(1);
+        run.reader.stop();
+        expect(shapeText(run.folder)).not.toMatch(SECRETS);
+        const [first, second] = readCallShape(run.folder)!.runs[0]!.trees;
+        expect([first!.moment, second!.moment]).toEqual(["start", "first-mark"]);
+        expect(first!.read).toEqual({ speaking: 0, muted: 1, people: 3 });
+        const parsed = callFactsOf(teamsObserver, second as unknown as WindowTree);
+        expect(parsed).toMatchObject({ speaking: [expect.any(String)], muted: [expect.any(String)] });
+        expect(parsed!.people).toHaveLength(3);
+        // The words of code stay in a class name although a message has them too.
+        expect(shapeText(run.folder)).toContain("vdi-frame-occlusion");
+    });
+
+    test("a name that only a later tree or a reading shows is masked in the class names of the first tree", async () => {
+        const early = windowTree([teamsWindow(styled(tile("Bob"), "avatar-dana"))]);
+        const run = scripted([early, windowTree([teamsWindow(tile("Bob"), tile("Dana", { mark: MARK }))])]);
+        await run.at(0);
+        await run.at(1);
+        run.reader.stop();
+        expect(shapeText(run.folder)).not.toMatch(SECRETS);
+    });
+
+    test("keeps trees while the call is heard and nobody is marked, and the class name that goes with the voice", async () => {
+        const talking = windowTree([teamsWindow(tile("Alice", { mark: "talk-ring" }), tile("Bob"))]);
+        const silent = windowTree([teamsWindow(tile("Alice"), tile("Bob"))]);
+        const run = scripted(Array.from({ length: 300 }, (_, second) => (second % 10 < 6 ? talking : silent)));
+
+        for (let second = 0; second < 300; second += 1) {
+            run.hear(second, { call: second % 10 < 6 });
+            await run.at(second);
+        }
+
+        run.reader.stop();
+        const [kept] = readCallShape(run.folder)!.runs;
+        expect(kept!.trees.map((one) => one.moment)).toEqual(["start", ...Array(4).fill("unmarked")]);
+        expect(kept!.classes?.names[0]).toEqual({ className: "talk-ring", heard: 180, quiet: 0 });
+        expect(kept!.classes?.quietReads).toBe(120);
+        const [saved] = readCallRuns(run.folder);
+        expect(saved!.sound).toMatchObject({ fromSec: START / 1000, call: "9999990000".repeat(30) });
+    });
+
+    test("a window with no call that is known is kept twice, and a covered one never", async () => {
+        const lobby = windowTree([{ role: "AXWindow", children: [text("Alice waits")] }]);
+        const covered = windowTree([teamsWindow(tile("Alice", { mark: MARK }))], ["covered"]);
+        const run = scripted([covered, ...Array<WindowTree>(200).fill(lobby)]);
+
+        for (let second = 0; second < 25; second += 1) {
+            await run.at(second);
+        }
+
+        run.port.inputsNow = [input];
+        for (let second = 60; second < 85; second += 1) {
+            await run.at(second);
+        }
+
+        run.reader.stop();
+        const trees = readCallShape(run.folder)!.runs[0]!.trees;
+        expect(trees.map((one) => [one.moment, one.read])).toEqual([
+            ["unrecognised", null],
+            ["unrecognised", null],
+        ]);
+    });
+
+    test("stays under 2 MB, and a second start of the recording adds to the same 8 trees", async () => {
+        const crowd = Array.from({ length: 4000 }, (_, index) =>
+            styled(group(text(`Alice ${index}`)), "fui-Primitive")
+        );
+        const large = windowTree([{ ...teamsWindow(tile("Bob"), ...crowd) }]);
+        const folder = mkdtempSync(join(tmpdir(), "call-shape-"));
+
+        for (const start of [0, 1000]) {
+            const run = scripted([large], { folder });
+
+            for (let second = start; second < start + 200; second += 1) {
+                run.hear(second, { call: true });
+                await run.at(second);
+            }
+
+            run.reader.stop();
+        }
+
+        expect(Buffer.byteLength(shapeText(folder))).toBeLessThanOrEqual(2_000_000);
+        const { runs } = readCallShape(folder)!;
+        expect(runs).toHaveLength(2);
+        expect(runs.flatMap((one) => one.trees).filter((one) => one.moment === "start")).toHaveLength(1);
+        expect(readCallRuns(folder)).toHaveLength(2);
+    });
+
+    test("the setting turns the trees off and keeps what the reader did; a pause keeps no late answer", async () => {
+        const off = scripted([secret(MARK)], { keepShape: false });
+        await off.at(0);
+        off.reader.stop();
+        expect(existsSync(join(off.folder, CALL_SHAPE_FILE))).toBe(false);
+        expect(readCallRuns(off.folder)).toMatchObject([{ reads: 1, slowestMs: 5 }]);
+
+        const late = scripted([secret(MARK)]);
+        const answer = Promise.withResolvers<WindowTree>();
+        late.port.tree = () => answer.promise;
+        const tick = late.at(0);
+        await Promise.resolve();
+        late.reader.pause();
+        answer.resolve(secret(MARK));
+        await tick;
+        late.reader.stop();
+        expect(existsSync(join(late.folder, CALL_SHAPE_FILE))).toBe(false);
+    });
+});
+
+/** Seconds 0 to 299 of a call where Bob speaks for the first 20 s of each 40 s, and Alice (the owner) for the others. */
+const bobSpeaks = (second: number) => second % 40 < 20;
+const SECONDS = Array.from({ length: 300 }, (_, second) => second);
+
+function heard(of: (second: number) => HeardSecond): MarksCheckInput["sound"] {
+    return { kind: "loudness", seconds: new Map(SECONDS.map((second) => [START / 1000 + second, of(second)])) };
+}
+
+function read(second: number, over: Partial<CallReading>): CallReading {
+    return {
+        version: 1,
+        at: START + second * 1000,
+        platform: "teams",
+        reader: "accessibility",
+        speaking: [],
+        muted: [],
+        people: ["Alice", "Bob"],
+        ...over,
+    };
+}
+
+/** One row at each change, as the reader writes them. */
+function rowsOf(of: (second: number) => Partial<CallReading>): CallReading[] {
+    const rows = SECONDS.map((second) => read(second, of(second)));
+    const key = ({ at: _, ...row }: CallReading) => SafeJSON.stringify(row);
+    return [
+        ...rows.filter((row, index) => index % 60 === 0 || key(row) !== key(rows[index - 1]!)),
+        read(300, { speaking: null, muted: null, people: null }),
+    ];
+}
+
+const callRun = (over: Partial<CallRun> = {}): CallRun => ({
+    startedAt: new Date(START).toISOString(),
+    reader: { id: "abc", classes: true },
+    reads: 300,
+    slowestMs: 90,
+    looks: 1,
+    lookEveryMs: 5000,
+    failures: {},
+    microphone: [],
+    ...over,
+});
+const rightMarks = rowsOf((second) => ({ speaking: [bobSpeaks(second - 1) ? "Bob" : "Alice"] }));
+const voices = heard((second) => ({ call: bobSpeaks(second), mic: !bobSpeaks(second) }));
+const teams = { id: "teams" as const, label: "Microsoft Teams" };
+const unread = { speaking: null, muted: null, people: null };
+const zoom = { app: "Zoom", bundleId: "us.zoom.xos", ownBundleId: "us.zoom.xos", looks: 60 };
+const checked = (over: Partial<MarksCheckInput>) =>
+    checkMarks({ readings: rightMarks, runs: [callRun()], sound: voices, selfName: "Alice", others: [], ...over });
+
+describe("whether our marks can be believed", () => {
+    test.each<[string, Partial<MarksCheckInput>, string, string[]]>([
+        ["marks that follow the voices", {}, "works", []],
+        [
+            "marks that stop for two minutes",
+            {
+                readings: rowsOf((second) =>
+                    second >= 100 && second < 220
+                        ? { ...unread, reason: "covered" }
+                        : { speaking: [bobSpeaks(second) ? "Bob" : "Alice"] }
+                ),
+            },
+            "gaps",
+            ["read-gaps", "long-gap"],
+        ],
+        [
+            "the wrong person",
+            { readings: rowsOf((second) => ({ speaking: [bobSpeaks(second) ? "Alice" : "Bob"] })) },
+            "gaps",
+            ["unmarked-speech", "marked-in-silence", "own-mark"],
+        ],
+        ["no sound to compare with", { sound: undefined }, "gaps", ["no-sound"]],
+        [
+            "a call in which nobody speaks",
+            { readings: rowsOf(() => ({})), sound: heard(() => ({ call: false, mic: false })) },
+            "gaps",
+            ["nothing-heard"],
+        ],
+        ["nobody is ever marked", { readings: rowsOf(() => ({})) }, "silent", ["no-marks"]],
+        [
+            "the reader gave up on the mark after a minute",
+            { readings: rowsOf((second) => (second < 60 ? {} : { speaking: null, reason: "no-marker" })) },
+            "silent",
+            ["no-marks"],
+        ],
+        [
+            "every read failed",
+            {
+                readings: rowsOf(() => ({ ...unread, reason: "read-failed" })),
+                runs: [callRun({ failures: { "no-permission": { times: 9, text: "Accessibility is not granted" } } })],
+            },
+            "unread",
+            ["not-read"],
+        ],
+        [
+            "an ax-tool without class names",
+            { readings: rowsOf(() => ({})), runs: [callRun({ reader: { id: "old", classes: false } })] },
+            "unread",
+            ["old-reader"],
+        ],
+        [
+            "an ax-tool that does not know the question",
+            {
+                readings: [],
+                runs: [callRun({ looks: 0, failures: { "read-failed": { times: 3, text: "--app <name> required" } } })],
+            },
+            "unread",
+            ["reader-failed"],
+        ],
+        [
+            "an app that is not known",
+            { readings: [], runs: [callRun({ microphone: [zoom] })] },
+            "unread",
+            ["unknown-app"],
+        ],
+        ["a known call that nobody read", { readings: [], runs: [], platform: teams }, "unread", ["not-watched"]],
+        [
+            "a dictation app and our own recorder",
+            {
+                readings: [],
+                runs: [
+                    callRun({
+                        microphone: [
+                            {
+                                app: "Wispr Flow",
+                                bundleId: "com.electron.wispr-flow",
+                                ownBundleId: "com.electron.wispr-flow.helper",
+                                looks: 60,
+                            },
+                            { app: "Terminal", bundleId: "com.apple.Terminal", looks: 60 },
+                        ],
+                    }),
+                ],
+            },
+            "no-call",
+            [],
+        ],
+        ["no reader at all", { readings: [], runs: [] }, "no-call", []],
+    ])("%s", (_, input, verdict, problems) => {
+        const result = checked(input);
+        expect<unknown[]>([result.verdict, result.problems.map((one) => one.code)]).toEqual([verdict, problems]);
+        expect(result.text).toMatch(/\S.*[.\w]$/);
+    });
+
+    test("the numbers say what was read, why not, and the longest gap; an unknown app is named", () => {
+        const { numbers } = checked({
+            readings: rowsOf((second) =>
+                second >= 100 && second < 130 ? { ...unread, reason: "hidden" } : { speaking: ["Bob"] }
+            ),
+        });
+        expect(numbers).toMatchObject({
+            callSec: 300,
+            readSec: 270,
+            failedReads: [{ reason: "hidden", times: 1, sec: 30 }],
+            longestGap: { sec: 30, reason: "hidden", at: new Date(START + 100_000).toISOString() },
+            people: 2,
+            muteRead: true,
+        });
+        expect(checked({ readings: [], runs: [callRun({ microphone: [zoom] })] })).toMatchObject({ app: "Zoom" });
+    });
+
+    test("another source is compared name by name", () => {
+        const seconds = (of: (second: number) => MarkedSecond) =>
+            new Map(SECONDS.map((second) => [START / 1000 + second, of(second)]));
+        const wispr = (of: (second: number) => MarkedSecond) => [
+            { source: "wisprflow", label: "Wispr Flow", seconds: seconds(of) },
+        ];
+        const agrees = checked({
+            others: wispr((second) => ({ speaking: [bobSpeaks(second) ? "Bob" : "Alice"], muted: [] })),
+        });
+        expect(agrees).toMatchObject({ verdict: "works", compared: [{ sameSpeakerSec: 300, onlyTheirs: [] }] });
+        const differs = checked({ others: wispr(() => ({ speaking: ["Cyril"], muted: ["Bob"] })) });
+        expect(differs.compared).toEqual([
+            {
+                source: "wisprflow",
+                label: "Wispr Flow",
+                speakerSec: 300,
+                sameSpeakerSec: 0,
+                muteSec: 300,
+                sameMuteSec: 0,
+                onlyOurs: ["Alice"],
+                onlyTheirs: ["Cyril"],
+            },
+        ]);
+        expect(differs.problems.map((one) => one.code)).toEqual(["other-speaker", "other-mute", "other-people"]);
+        // No sound was measured, and the other source marks somebody: our reader is blind.
+        expect(
+            checked({
+                readings: rowsOf(() => ({})),
+                sound: undefined,
+                others: wispr(() => ({ speaking: ["Bob"], muted: null })),
+            })
+        ).toMatchObject({ verdict: "silent" });
+    });
+
+    async function recorded(over: Partial<MeetingRecord> = {}) {
+        stores += 1;
+        const store = new MeetingStore(new Storage(`meetings-marks-check-${stores}`));
+        const created = await store.create(
+            {
+                title: "Planning",
+                start: new Date(START).toISOString(),
+                createdBy: "new",
+                participants: [{ name: "Alice", self: true, from: ["fake"] }],
+                sources: {},
+            },
+            { command: "new", change: "test" }
+        );
+        const record: MeetingRecord = { ...created, ...over };
+        mkdirSync(store.folder(record.id), { recursive: true });
+        return { store, record, config: await new MeetingsConfigStore(store.storage).read() };
+    }
+
+    test("a recording proves itself: the job saves the check, and the command reads the files and writes nothing", async () => {
+        const { store, record, config } = await recorded();
+        const folder = store.folder(record.id);
+        const bob = windowTree([teamsWindow(tile("Alice"), tile("Bob", { mark: MARK }))]);
+        const alice = windowTree([teamsWindow(tile("Alice", { mark: MARK }), tile("Bob"))]);
+        const run = scripted(
+            SECONDS.map((second) => (bobSpeaks(second) ? bob : alice)),
+            { folder }
+        );
+
+        for (const second of SECONDS) {
+            run.hear(second, { call: bobSpeaks(second), mic: !bobSpeaks(second) });
+            await run.at(second);
+        }
+
+        run.reader.stop();
+        expect(await saveMarksCheck({ store, meeting: record.id, config, now: START })).toMatchObject({
+            verdict: "works",
+        });
+        const files = () => readdirSync(folder, { recursive: true, encoding: "utf8" }).toSorted();
+        const before = files();
+        expect(before).toContain(MARKS_CHECK_FILE);
+        const report = await marksCheckReport({ store, config, since: "2026-12-22" });
+        expect(report).toMatchObject({
+            summary: {
+                recordings: 1,
+                verdicts: { works: 1, gaps: 0, silent: 0, unread: 0, "no-call": 0 },
+                apps: [{ name: "Microsoft Teams", recordings: 1 }],
+                shapes: [join(folder, CALL_SHAPE_FILE)],
+                text: "1 recording: 1 works.",
+            },
+            checks: [
+                {
+                    meeting: record.id,
+                    platform: "teams",
+                    saved: { at: new Date(START).toISOString(), verdict: "works" },
+                    shape: { trees: 1, moments: ["start"] },
+                    numbers: { sound: "loudness", own: { markedSec: 140, aloneSec: 140, aloneMarkedSec: 140 } },
+                },
+            ],
+        });
+        expect(files()).toEqual(before);
+        expect((await marksCheckReport({ store, config, since: "2026-12-24" })).checks).toEqual([]);
+        expect((await meetingSources({ store, record, config })).marks).toMatchObject({ verdict: "works" });
+        // The engine's job checks once more, when the speech is measured and another source may have marks.
+        writeFileSync(join(folder, MARKS_CHECK_FILE), "{}");
+        await prepareOwnRecording({
+            store,
+            record,
+            config,
+            signal: new AbortController().signal,
+            onProgress: () => {},
+        });
+        expect((await checkRecordingMarks({ store, record, config })).saved?.verdict).toBe("works");
+    });
+
+    test("a damaged file is said in the log and gives an answer, and a meeting without readings gets no file", async () => {
+        const { store, record, config } = await recorded({ platform: "teams" });
+        const folder = store.folder(record.id);
+        expect(await saveMarksCheck({ store, meeting: record.id, config })).toBeUndefined();
+        expect(existsSync(join(folder, MARKS_CHECK_FILE))).toBe(false);
+        mkdirSync(join(folder, "evidence"), { recursive: true });
+        writeFileSync(join(folder, CALL_RUNS_FILE), "{");
+        expect(await checkRecordingMarks({ store, record, config })).toMatchObject({ verdict: "unread", compared: [] });
     });
 });

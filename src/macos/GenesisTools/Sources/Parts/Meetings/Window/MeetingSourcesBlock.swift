@@ -40,6 +40,7 @@ struct MeetingSourcesBlock: View {
             FittedScroll(maxHeight: Self.maxHeight) {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(report.sources) { MeetingSourceRows(source: $0) }
+                    if let marks = report.marks { MeetingMarksRow(marks: marks) }
                 }
                 .frame(maxWidth: TranscriptBlockView.measure + 80, alignment: .leading)
                 .padding(.leading, 17).padding(.bottom, 6)
@@ -51,6 +52,24 @@ struct MeetingSourcesBlock: View {
                     .lineLimit(1).truncationMode(.tail)
             }
         }
+    }
+}
+
+/// Whether our own speaker marks can be believed, in the words of the service. A doubt stands out.
+private struct MeetingMarksRow: View {
+    let marks: MeetingSourcesReport.Marks
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Check of our own speaker marks").font(.system(size: 12, weight: .medium))
+            Text(verbatim: marks.text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(marks.isFine ? .secondary : .primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("meetings.context.marks")
     }
 }
 

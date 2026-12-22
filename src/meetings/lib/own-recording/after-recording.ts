@@ -4,6 +4,7 @@ import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/reco
 import { OpenedMeeting } from "../opened-meeting";
 import { type LinkedSource, sourceRefOf } from "../sources";
 import { measureOwnChannels } from "./channels";
+import { saveMarksCheck } from "./marks-check-read";
 import { recorderTracksOf } from "./recorder-tracks";
 import { wantsOwnWords } from "./setting";
 import { type MadeOwnWords, transcribeOwnRecording } from "./words";
@@ -27,16 +28,24 @@ export interface OwnRecordingDone {
 /**
  * What the engine's job needs of our own recording before it reads the meeting: its words when no source gave any, else
  * where our tracks have speech when the source of the lines gives no channels. Both are saved, so a job that runs
- * again finds them made.
+ * again finds them made. Then our call marks are checked once more: now the speech is measured, and another source may
+ * have its own marks.
  */
-export async function prepareOwnRecording(
-    options: OwnRecordingStep & {
-        transcribe?: typeof transcribeOwnRecording;
-        measure?: typeof measureOwnChannels;
-        /** Tests pass a fake, so no reading touches this Mac's own source. */
-        linked?: LinkedSource;
-    }
-): Promise<OwnRecordingDone> {
+export async function prepareOwnRecording(options: PrepareOptions): Promise<OwnRecordingDone> {
+    const done = await prepared(options);
+    const { store, record, config, linked } = options;
+    await saveMarksCheck({ store, meeting: record.id, config, ...(linked ? { linked } : {}) });
+    return done;
+}
+
+type PrepareOptions = OwnRecordingStep & {
+    transcribe?: typeof transcribeOwnRecording;
+    measure?: typeof measureOwnChannels;
+    /** Tests pass a fake, so no reading touches this Mac's own source. */
+    linked?: LinkedSource;
+};
+
+async function prepared(options: PrepareOptions): Promise<OwnRecordingDone> {
     const { store, record, config, signal, onProgress } = options;
     const opened = OpenedMeeting.of(store, record, options.linked, config);
 

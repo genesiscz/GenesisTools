@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { axCommandLine, ensureBinaryAsync, ensurePinnedBinaryAsync } from "@app/control/lib/runner";
 import { MEETING_PLATFORMS } from "@app/meetings/lib/platforms";
 import type { CallFacts, CallNode, CallObserver, CallTree } from "@genesiscz/utils/meetings/call-reading";
@@ -60,10 +62,18 @@ export interface WindowTreeRequest {
     timeoutMs?: number;
 }
 
+/** Which build of ax-tool reads, and whether it can give the class names of a page. Without them no mark is seen. */
+export interface AxToolFacts {
+    id: string;
+    classes: boolean;
+}
+
 /** The two questions this Mac is asked. A test answers them itself. */
 export interface CallWindowPort {
     inputs(): Promise<AudioInput[]>;
     tree(request: WindowTreeRequest): Promise<WindowTree>;
+    /** The ax-tool that answers, once it runs. */
+    reader?(): AxToolFacts | undefined;
     close(): void;
 }
 
@@ -76,6 +86,7 @@ const MAX_ANSWER_CHARS = 16_000_000;
 export class NativeCallWindow implements CallWindowPort {
     private child?: Promise<JsonLineTransport>;
     private closed = false;
+    private facts?: AxToolFacts;
 
     /** `pinned`: a copy that no build of ax-tool replaces, for a reader that runs as long as a recording. */
     constructor(private readonly options: { pinned?: boolean } = {}) {}
@@ -96,6 +107,10 @@ export class NativeCallWindow implements CallWindowPort {
             ...(url ? { webUrl: url.source } : {}),
         };
         return windowTreeSchema.parse(await this.ask(input, timeoutMs + ANSWER_GRACE_MS));
+    }
+
+    reader(): AxToolFacts | undefined {
+        return this.facts;
     }
 
     close(): void {
@@ -130,6 +145,11 @@ export class NativeCallWindow implements CallWindowPort {
     private async start(): Promise<JsonLineTransport> {
         const options = { trigger: "call-window" };
         const binary = await (this.options.pinned ? ensurePinnedBinaryAsync(options) : ensureBinaryAsync(options));
+        // An older ax-tool answers without the classes and without an error, so its own code is asked.
+        this.facts ??= {
+            id: basename(dirname(binary)),
+            classes: (await readFile(binary)).includes("AXDOMClassList"),
+        };
         return new JsonLineProcess({
             command: axCommandLine(binary, ["call-tree", "--serve"]),
             maxAnswer: MAX_ANSWER_CHARS,

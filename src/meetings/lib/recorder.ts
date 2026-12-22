@@ -131,7 +131,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                 onAudioChange: (change) => run.noteSoundChange(change),
                 onMicrophone: (change) => run.noteMicrophone(change),
                 onAudioLevels:
-                    levels || quiet
+                    levels || quiet || callWindow
                         ? (block) => {
                               if (previousLevels) {
                                   for (const [source, device] of [
@@ -163,7 +163,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                               if (span) {
                                   void run.noteQuiet(span);
                               }
-                              callWindow?.noteCallLevel(block.system);
+                              callWindow?.noteLevels(block);
                           }
                         : undefined,
                 onAudioSegment: (segment) => run.keptSound(segment),

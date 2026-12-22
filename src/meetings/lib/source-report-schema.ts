@@ -1,5 +1,6 @@
 import { SOURCE_FACTS } from "@genesiscz/utils/meetings/sources";
 import { z } from "zod";
+import { MARKS_VERDICTS } from "./own-recording/marks-check-schema";
 
 export const sourceFactReportSchema = z.object({
     fact: z.enum(SOURCE_FACTS),
@@ -31,6 +32,8 @@ export const meetingSourcesReportSchema = z.object({
     ),
     /** The facts that the sources together do not cover, without those that this meeting cannot have. */
     incomplete: z.array(z.enum(SOURCE_FACTS)),
+    /** Whether the marks that our own recorder read can be believed; absent when it read no call window. */
+    marks: z.object({ verdict: z.enum(MARKS_VERDICTS), text: z.string() }).optional(),
     /** One line for a closed block. */
     summary: z.string(),
 });

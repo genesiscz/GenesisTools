@@ -48,6 +48,7 @@ import {
     meetingSummaryRead,
     meetingsMethod,
     meetingsSearch,
+    meetingsSourcesCheck,
     meetingTranscribeMake,
     meetingTranscribePreview,
     meetingVoice,
@@ -141,6 +142,11 @@ export const sources = defineMethod({
     ...meetingSourcesRead,
     name: "sources",
     doc: `What each source of a meeting gave, meetings.sources({ meeting: "last" }): sources [{ id, label, ownsWords, facts }] with the owner of the words first; each fact (words, channels, speaking, participants, sound) has state whole, part or none, coveredSec and a text that says how much of the meeting it covers or why it covers nothing. incomplete names what all sources together do not cover, and summary is one line. It measures nothing. CLI twin: ${toolCommand("meetings", "sources")} <meeting>.`,
+});
+export const sourcesCheck = defineMethod({
+    ...meetingsSourcesCheck,
+    name: "sourcesCheck",
+    doc: `Whether our own recorder's speaker marks can be believed, meetings.sourcesCheck({ since: "2026-12-22" }) or ({ meeting: "last" }): summary counts the verdicts, the apps, the reasons of failed reads and lists the saved window shapes; checks has one entry for each recording with verdict (works, gaps, silent, unread, no-call), text, problems by code, numbers against the sound, compared against each other source, and shape.path (masked trees, to repair a parser from). It opens no window and writes nothing. CLI twin: ${toolCommand("meetings", "sources", "check")} [<meeting>] [--since <date>].`,
 });
 export const transcribePreview = defineMethod({
     ...meetingTranscribePreview,
@@ -1431,6 +1437,7 @@ export const meetingsToolsetApi = defineApi({
         summaryPreview,
         summaryMake,
         sources,
+        sourcesCheck,
         transcribePreview,
         transcribe,
         levels,
