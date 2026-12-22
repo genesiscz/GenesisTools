@@ -69,8 +69,14 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
         }
 
         const rows = source
-            .query<{ seq: number; item: string; request: string | null }, [number, number, number]>(
-                "SELECT seq, item, request FROM changes WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?"
+            .query<
+                { seq: number; item: string; other: string | null; request: string | null },
+                [number, number, number]
+            >(
+                // A link or an unlink changes what the item at its other end shows too (a parent's children).
+                `SELECT seq, item, request,
+                    CASE WHEN kind IN ('linked', 'unlinked') THEN json_extract(payload, '$.to') END AS other
+                 FROM changes WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?`
             )
             // Nothing above the head read just before: a write between the two reads would be reported twice.
             .all(last, head, batchRows);
@@ -84,7 +90,7 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
 
         const change: WorkChange = {
             seq: last,
-            items: [...new Set(rows.map((row) => row.item))],
+            items: [...new Set(rows.flatMap((row) => (row.other !== null ? [row.item, row.other] : [row.item])))],
             requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
             unnamed: rows.filter((row) => row.request === null).length,
         };

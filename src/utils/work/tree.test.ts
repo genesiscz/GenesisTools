@@ -563,4 +563,27 @@ describe("ready and the journal readers", () => {
             [3, ["three"]],
         ]);
     });
+
+    test("the live feed names the parent of a link too, so its open detail is read again", () => {
+        const path = join(makeTempDir("work-feed-"), "work.db");
+        const feed = createWorkFeed({ path });
+        const seen: WorkChange[] = [];
+        feed.head();
+        const unsubscribe = feed.subscribe((change) => seen.push(change));
+        const source = openWorkDb(path);
+
+        try {
+            source
+                .query(
+                    "INSERT INTO changes (v, ts, item, actor, kind, payload, origin) VALUES (1, ?, 'child', 'owner', 'linked', ?, 'cli')"
+                )
+                .run("2026-12-01T10:00:00.000Z", '{"kind":"parent","to":"parent"}');
+        } finally {
+            source.close();
+        }
+
+        feed.check();
+        unsubscribe();
+        expect(seen.map((change) => change.items)).toEqual([["child", "parent"]]);
+    });
 });
