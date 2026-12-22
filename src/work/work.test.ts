@@ -1427,6 +1427,15 @@ describe("the tracker connector", () => {
             ["10", "11", "12", "13"].map((id) => ({ kind: "task", id, include: ["children"], lens: "all" }))
         );
 
+        const looping = async (_server: string, tool: string) => {
+            const full = Array.from({ length: 200 }, (_, index) => ({ id: index + 100 }));
+            const answer = tool === "list" ? { tasks: full, nextCursor: "again" } : { id: 10, children: full };
+            return { content: [{ type: "text", text: SafeJSON.stringify(answer) }] };
+        };
+        await expect(
+            readTasks(mcpDoor(looping, "tracker"), settings, { remoteKeys: ["10"], tree: true })
+        ).rejects.toThrow("repeated a page cursor");
+
         calls.length = 0;
         expect(
             (await readTasks(mcpDoor(call, "tracker"), settings, { remoteKeys: ["13"] })).map(

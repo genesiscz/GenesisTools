@@ -680,8 +680,13 @@ async function childKeysOf(
     const keys = new Set(listed);
     const project = typeof task.project === "string" && task.project !== "" ? task.project : settings.project;
     let cursor: string | undefined;
+    const asked = new Set<string>();
 
     do {
+        if (cursor !== undefined) {
+            asked.add(cursor);
+        }
+
         const args = { kind: "task", project, parent: task.id, lens: "all", limit: CHILDREN_PER_READ };
         const page = await call(
             "list",
@@ -694,6 +699,10 @@ async function childKeysOf(
         }
 
         cursor = typeof page.nextCursor === "string" && page.nextCursor !== "" ? page.nextCursor : undefined;
+
+        if (cursor !== undefined && asked.has(cursor)) {
+            throw new Error(`the tracker repeated a page cursor while listing the children of ${task.id}`);
+        }
     } while (cursor !== undefined);
 
     return [...keys];
