@@ -188,6 +188,8 @@ To name one line, run `tools meetings people assign <meeting> <person> --line <t
      (below). To select meetings directly, pass their IDs in place of
      `--project <p>`. Backfill can recover a line before seats are set, using the line's mic share. Add `--dry-run`
      to see counts per meeting and person. The matching REPL call is `await meetings.backfillVoices({ meetings: [meeting], dryRun: true })`. Repeating the command counts existing samples separately.
+     For a meeting that was answered before ranges kept their voice, it first hears the recording (minutes, also with
+     a dry run), so that the other answers about a voice can refuse a wrong sample.
    - Hand enrolments and lines a person named by ear (assignments) teach only voice guesses, and only when the owner
      chose so in `meetings.voices.guessFrom` (`answers`, the default, takes neither; `enrolments`; `assignments`).
      Never change that key yourself: it is the owner's decision. With `assignments`, the same backfill cuts a sample

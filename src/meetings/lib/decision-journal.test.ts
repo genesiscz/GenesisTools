@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
     appendFileSync,
     existsSync,
@@ -107,7 +107,7 @@ import { LineSpeakers } from "./speaker-evidence";
 import * as voiceLabeler from "./speaker-labels/voice";
 import { StaleSuggestionError } from "./suggest";
 import { correctTranscript } from "./transcript-corrections";
-import { looksLikeOnePerson } from "./voice-backfill";
+import { type LearningRun, looksLikeOnePerson } from "./voice-backfill";
 import { enrolRemoteVoices, remoteStays, scoreRemoteLines } from "./voice-enrolment";
 import { nameByVoice } from "./voice-names";
 import { answeredVoiceTargets, replayAnsweredVoiceSamples, transitionAnsweredVoiceSamples } from "./voice-samples";
@@ -592,6 +592,50 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a backfill hears the voice of ranges decided before they kept it, and changes no decided item", async () => {
+        const { learnMeetingVoices } = await import("./voice-backfill");
+        // Two answers gave Bob Example the lines at 10 and 15 s, before a range kept its voice. The question gives
+        // Alice Example the lines at 0 and 5 s.
+        const older = (id: string, fromSec: number, token: string) => {
+            const { evidence: _heard, ...range } = answered(id, fromSec, "Bob Example", token);
+            return range;
+        };
+        const cases = [
+            { voices: ["g1", "g1", "g1", "g1"], added: 0 },
+            { voices: ["g1", "g2", "g1", "g1"], added: 1 },
+            { voices: ["g2", "g2", "g1", "g1"], added: 2 },
+        ];
+        for (const { voices, added } of cases) {
+            const fx = await voiceAnswerFixture(undefined, [older("i4", 10, "t1"), older("i5", 15, "t2")]);
+            try {
+                await fx.answer();
+                const record = fx.store.read(fx.meeting.id)!;
+                const hear = mock(async () => ({
+                    cleanWindows: new Map(),
+                    mains: new Map(voices.map((group, line) => [line, { group }])),
+                }));
+                const learn = (job: LearningRun) =>
+                    learnMeetingVoices({
+                        access: { store: fx.store },
+                        record,
+                        project: fx.project,
+                        dryRun: job.acquiredBy === "live",
+                        job: { ...job, hear },
+                    });
+                // The learner after a decision stays quick: it hears nothing.
+                await learn({ acquiredBy: "live" });
+                expect(hear).not.toHaveBeenCalled();
+                const [row] = await learn({ acquiredBy: "backfill" });
+                expect(hear).toHaveBeenCalledTimes(1);
+                expect(row).toMatchObject({ person: "Alice Example", added });
+                expect(Object.values(row!.skipped).reduce((sum, count) => sum + count, 0)).toBe(2 - added);
+                expect(fx.store.read(fx.meeting.id)!.items).toEqual(record.items);
+            } finally {
+                fx.restore();
+            }
+        }
+    });
+
     test("the next meeting no longer reads a sample that later answers contradict", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const fx = await voiceAnswerFixture();
@@ -960,7 +1004,11 @@ describe("speaker answers and their project voice prints", () => {
                     record: fx.store.read(meeting)!,
                     project: fx.project,
                     dryRun: false,
-                    job: { acquiredBy: "backfill", guessFrom, cleanWindows: async () => windows },
+                    job: {
+                        acquiredBy: "backfill",
+                        guessFrom,
+                        hear: async () => ({ cleanWindows: windows, mains: new Map() }),
+                    },
                 });
             await backfill("enrolments");
             expect(readVoiceLibrary().library.samples).toEqual([]);

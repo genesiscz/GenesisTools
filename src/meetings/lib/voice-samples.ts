@@ -22,7 +22,7 @@ import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { JournalEntry } from "./decision-actions";
-import { contradictingPerson, samePerson } from "./engine/learning/heard-voice";
+import { contradictedLines, contradictingPerson, type HeardMeeting } from "./engine/learning/heard-voice";
 import { windowKey } from "./engine/learning/material";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
@@ -189,19 +189,10 @@ export interface VoiceTarget {
     /** Already journaled for this item and project; replay these windows without embedding them again. */
     saved?: VoicePrintChange[];
     /**
-     * The lines (by transcript index) that the engine's sampler heard as one whole voice, each with its side and span.
-     * Set for a line named by ear, which carries no measured window of its own: a line not listed gives no sample.
+     * The lines that the engine's sampler heard as one whole voice. Set for a line named by ear, which carries no
+     * measured window of its own: a line not listed gives no sample.
      */
-    cleanWindows?: ReadonlyMap<number, HeardLine>;
-}
-
-/** A line the sampler heard as one whole voice: the side and the span its clean window covers. */
-export interface HeardLine {
-    seat: Seat;
-    fromSec: number;
-    toSec: number;
-    /** The person whom the lines named by ear give the voice of the line. */
-    earNamed?: string;
+    cleanWindows?: HeardMeeting["cleanWindows"];
 }
 
 export function answeredVoiceTargets(entry: JournalEntry, people: readonly string[]): VoiceTarget[] {
@@ -275,6 +266,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
         signal?: AbortSignal;
         planned?: (count: number) => void;
         checks?: VoiceSourceChecks;
+        /** The voice of every heard line, when the caller ran the recording stage. */
+        mains?: HeardMeeting["mains"];
     } = {}
 ) {
     const { dryRun, signal } = options;
@@ -298,8 +291,9 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
     const transcript = new TranscriptLines(meeting.transcript);
     const skipped = targets.map(() => new Map<string, number>());
     const merges = opened.peopleMerges;
-    const same = samePerson(merges);
-    const eligible = targets.map(({ entry, voice, saved, cleanWindows }, i) => {
+    const contradicted =
+        options.mains && contradictedLines({ items: opened.record.items, transcript, mains: options.mains, merges });
+    const eligible = targets.map(({ entry, voice, saved }, i) => {
         const owner = meetingVoiceOwner(opened.record, voice.person);
         const answer = { person: voice.person, act: entry.token };
         if (contradictingPerson({ items: opened.record.items, item: voice.item, answer, merges })) {
@@ -333,8 +327,8 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             if (!inside || line.endSec <= line.startSec) {
                 return [];
             }
-            const earNamed = cleanWindows?.get(line.index)?.earNamed;
-            if (earNamed && !same(earNamed, voice.person)) {
+
+            if (contradicted?.(line.index, answer)) {
                 skipped[i]!.set(CONTRADICTED, (skipped[i]!.get(CONTRADICTED) ?? 0) + 1);
                 return [];
             }
@@ -433,7 +427,7 @@ async function printsOf(options: {
     files?: Map<string, FileIdentity>;
     checks?: VoiceSourceChecks;
     versions?: ReadonlyMap<string, string>;
-    cleanWindows?: ReadonlyMap<number, HeardLine>;
+    cleanWindows?: HeardMeeting["cleanWindows"];
 }): Promise<VoicePrintChange[]> {
     const { project, entry, voice, hashes, cleanWindows } = options;
     const decided = entry.changes.find((row) => row.id === voice.item)?.after?.evidence?.cleanWindow;
