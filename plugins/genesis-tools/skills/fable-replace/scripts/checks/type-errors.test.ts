@@ -1,18 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { persistentFixture } from "../../../../../../src/utils/test/persistent-fixture";
 import { FableReplaceError } from "../internal";
 import { run as sweep } from "../sweep-many-files";
+import { afterWriteChecks } from "./run-checks";
 import { checkTypes } from "./type-errors";
 
 // The fake compiler is one script that is made once and never removed (macOS checks every new executable), and each
 // folder links to it. What it prints and how it exits comes from the fake.sh beside the tsconfig.
 const SHIM = "#!/bin/sh\n. ./fake.sh\n";
-const shimDir = path.join(os.tmpdir(), "fable-replace-fixtures");
-const shim = path.join(shimDir, `compiler-${createHash("sha256").update(SHIM).digest("hex").slice(0, 8)}`);
+let shim = "";
 
 const ENV_KEYS = ["PATH", "FABLE_REPLACE_HOME"];
 let saved: Record<string, string | undefined> = {};
@@ -48,11 +48,10 @@ const project = (): string => {
 };
 
 beforeAll(() => {
-    fs.mkdirSync(shimDir, { recursive: true });
-    if (!fs.existsSync(shim)) {
-        fs.writeFileSync(shim, SHIM, { mode: 0o755 });
-    }
-
+    // The test temp root is removed after a run, and an executed file must never be: the fixture lives beside it.
+    shim = persistentFixture("compiler", `fable-replace-compiler\n${SHIM}`, (file) => {
+        fs.writeFileSync(file, SHIM, { mode: 0o755 });
+    });
     base = fs.mkdtempSync(path.join(os.tmpdir(), "fr types é-"));
     saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 });
@@ -278,6 +277,24 @@ describe.skipIf(realCompiler === null)("checkTypes with the real compiler", () =
         ]);
     }, 120_000);
 });
+
+test("a project with no record does not hide the new error of one that has a record", async () => {
+    link("node_modules/.bin/tsc");
+    put("a/tsconfig.json", "{}");
+    put("b/tsconfig.json", "{}");
+    const api = put("a/api.ts", "export const a = 1;\n");
+    const other = put("b/b.ts", "export const b = 1;\n");
+    fake("a", { files: ["api.ts", "consumer.ts"] });
+    await afterWriteChecks({ cwd: dir, written: [api] });
+
+    fake("a", { files: ["api.ts", "consumer.ts"], lines: [diagnostic("consumer.ts", 2, "broken by the edit")] });
+    fake("b", { files: ["b.ts", "old.ts"], lines: [diagnostic("old.ts", 1, "old")] });
+    const checks = await afterWriteChecks({ cwd: dir, written: [api, other] });
+
+    expect(checks.typeErrors.map(({ file, text }) => [file, text])).toEqual([
+        [path.join("a", "consumer.ts"), "broken by the edit"],
+    ]);
+}, 60_000);
 
 describe("check: full, through a whole run", () => {
     const edit = (find: string, replace: string) =>

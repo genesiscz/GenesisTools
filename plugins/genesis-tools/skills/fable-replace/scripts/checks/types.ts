@@ -43,6 +43,8 @@ export interface TypeProblem {
     line: number;
     code: string;
     text: string;
+    /** True when the tsconfig of this error had no earlier record, so an old error cannot be told from a new one. */
+    noBaseline?: true;
 }
 
 export interface TypeCheckResult {

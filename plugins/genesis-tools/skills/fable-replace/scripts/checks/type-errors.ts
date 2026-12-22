@@ -343,6 +343,7 @@ const checkConfig = async ({
         }
     }
 
+    const noBaseline = earlier === null || typeof earlier === "string";
     const added: TypeProblem[] = [];
     for (const problem of keyed) {
         const key = errorKey(problem);
@@ -353,7 +354,8 @@ const checkConfig = async ({
         }
 
         const { line, code, text } = problem;
-        added.push({ file: displayPath(realPath(cwd), problem.abs), line, code, text });
+        const shownFile = displayPath(realPath(cwd), problem.abs);
+        added.push({ file: shownFile, line, code, text, ...(noBaseline ? { noBaseline: true as const } : {}) });
     }
 
     const notes: string[] = [];
@@ -379,7 +381,7 @@ const checkConfig = async ({
         ran: notes.length === 0 ? ran : `${ran} (${notes.join("; ")})`,
         added,
         known: earlier !== null && typeof earlier !== "string" ? earlier.errors.length : 0,
-        ...(earlier === null || typeof earlier === "string" ? { first: true as const } : {}),
+        ...(noBaseline ? { first: true as const } : {}),
     };
 };
 

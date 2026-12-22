@@ -279,7 +279,12 @@ const readRun = ({ run, files, timeoutMs }: { run: GroupRun; files: number; time
             return none(`no test ran: ${tail}`);
         }
 
-        if (counts?.files !== undefined && counts.files < files) {
+        // Exit 0 alone proves nothing: a test script of `true` ends that way too.
+        if (counts === null) {
+            return none(`no test summary of Bun, Vitest or Jest, so no verdict: ${tail}`);
+        }
+
+        if (counts.files !== undefined && counts.files < files) {
             return none(`only ${counts.files} of ${files} linked test files ran; the test script leaves some out`);
         }
     }
