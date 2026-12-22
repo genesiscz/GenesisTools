@@ -19,7 +19,7 @@ const PART_WORDS = 3;
 const WORDS_ACROSS = 1;
 /** Two recognizers end the same Czech word in different ways, so words compare by their start. */
 const STEM = 4;
-/** A recorder's segment belongs to a line when it starts from this long before the line to this long after it. */
+/** A recorder's segment belongs to a line when it ends after this long before the line and starts before this long after. */
 const REACH = { beforeSec: 6, afterSec: 3, secPerWord: 0.6 } as const;
 const SENTENCE_END = /[.?!…]["'”»)\]]*$/;
 
@@ -46,7 +46,7 @@ export function channelCut(
     const stems = (text: string) => spokenWords(text).map((word) => word.slice(0, STEM));
     const until = Math.max(line.toSec, line.fromSec + said.length * REACH.secPerWord) + REACH.afterSec;
     const near: NearSegment[] = segments
-        .filter((segment) => segment.startSec >= line.fromSec - REACH.beforeSec && segment.startSec <= until)
+        .filter((segment) => segment.endSec >= line.fromSec - REACH.beforeSec && segment.startSec <= until)
         .map(({ channel, startSec, text }) => ({ channel, startSec, pairs: new Set(pairsOf(stems(text ?? ""))) }));
     const pairs = pairsOf(said.map((word) => stems(word)[0] ?? ""));
     const holds = (channel: EvidenceSegment["channel"], pair: string | undefined) =>

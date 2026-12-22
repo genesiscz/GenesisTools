@@ -2333,6 +2333,8 @@ test("channelCut cuts a line where the recorder's channels and the sound both ch
     const share = (fromSec: number) => (fromSec < 105.5 ? 0.1 : 0.9);
     // The word that neither channel wrote down goes to the second part, because a sentence ends before it.
     expect(channelCut(line, [call, room], share)).toEqual({ fromWord: 5, atSec: 105.5, sides: ["call", "mic"] });
+    // A long segment that began well before the line still holds its words.
+    expect(channelCut(line, [{ ...call, startSec: 80, endSec: 104 }, room], share)?.fromWord).toBe(5);
     expect(channelCut(line, [call, room], (from) => 1 - share(from))).toBeUndefined();
     expect(channelCut(line, [call, room], () => 0.9)).toBeUndefined();
     expect(channelCut(line, [call, room], () => undefined)).toBeUndefined();

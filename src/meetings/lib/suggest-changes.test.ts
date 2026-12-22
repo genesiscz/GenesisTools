@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import { MEETINGS_CONFIG_VERSION, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import type { Correction } from "@genesiscz/utils/meetings/corrections";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, meetingItemSchema, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -561,6 +561,34 @@ test("a line that a room speaker and a call speaker share is cut in two guesses,
         confidence: 0.9,
         evidence: { reviewOnly: true, voiceTurns: { placement: "channels", scores: [0.9, 0.95] } },
     });
+
+    // A recorder that names the speakers itself gives such a line one name too. The cut stands when it hears that person.
+    const named = (speaker: string) => {
+        const [entry] = meeting.transcript;
+        const own = { ...meeting, transcript: [{ ...entry!, speaker }, ...meeting.transcript.slice(1)] };
+        const draft = structuredClone(record);
+        const given = cut.labels.slice(0, 1);
+        const found = labeledItems({
+            agreement: new LegacyAgreement(),
+            record: draft,
+            meeting: own,
+            found: [],
+            labels: given,
+        });
+        draft.items.push(
+            ...found.map((item, index) => meetingItemSchema.parse({ ...item, id: `i${9 + index}`, suggestedAt: now }))
+        );
+        const shown = correctTranscript({
+            record: draft,
+            transcript: own.transcript,
+            config: meetingsConfigSchema.parse({ version: MEETINGS_CONFIG_VERSION }),
+            format: "txt",
+            withSuggested: true,
+        });
+        return shown.entries.slice(0, 2).map((line) => line.speaker);
+    };
+    expect(named(alice)).toEqual(["[Bob Example: 90 %]", "[Alice Example: 95 %]"]);
+    expect(named(carol)[0]).toBe(carol);
 
     // A cut takes the place of a name an earlier run saved. A run without the cut brings that name back, and the
     // next cut comes back too, each under its own id.

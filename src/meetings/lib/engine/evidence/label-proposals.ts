@@ -153,8 +153,8 @@ export function labeledItems(options: {
         // open question asks about every stated name of the line and the cut hears each of their voices (ADR 0078). A
         // cut between the channels needs no question: the recorder's words and the sound prove it (ADR 0093).
         const voices = label.turns && turnVoices(label.turns.segments);
+        const proven = label.turns?.placement === CHANNEL_PLACEMENT;
         if (voices) {
-            const proven = label.turns!.placement === CHANNEL_PLACEMENT;
             const names = (proven ? statedAt : askedAt)(entry.speaker, at, label.index);
             if ((!proven && !names.length) || !names.every((name) => hearsEvery(voices, name))) {
                 continue;
@@ -234,8 +234,10 @@ export function labeledItems(options: {
             continue;
         }
 
-        // A voice group's guess fills only a line nothing names: never a line its source label names.
-        if ((label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at)) {
+        // A voice group's guess fills only a line nothing names: never a line its source label names. A cut between the
+        // channels that hears the source's person says where that person stops.
+        const says = proven && voices && hearsEvery(voices, entry.speaker);
+        if ((label.voiceGroup !== undefined || label.turns) && sourceNames(entry.speaker, at) && !says) {
             continue;
         }
 
