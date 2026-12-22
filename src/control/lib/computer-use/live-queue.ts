@@ -7,7 +7,7 @@ import type { DriveHooks, QueuePlan } from "./live-contract";
 import { frameFor } from "./live-drive";
 import { finishText, statusText } from "./live-grounding";
 import { Guide } from "./live-guide";
-import { Halt, Hands, type HandsDriver, type StepReceipt, tellStep } from "./live-hands";
+import { Halt, Hands, type HandsDriver, LastWindowClosed, type StepReceipt, tellStep } from "./live-hands";
 import type { PlanRequest as KnownRequest, PlanMemory } from "./live-memory";
 import { pagePrompt } from "./live-page";
 import type { LivePlanner, PlanReceipt } from "./live-planner";
@@ -158,7 +158,11 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                             : `You wrote done, but ${check?.summary ?? "the result is not there yet"}.`
                     );
                 }
-                await hands.settle();
+                await hands.settle().catch((error: unknown) => {
+                    if (!(error instanceof LastWindowClosed)) {
+                        throw error;
+                    }
+                });
                 return { status: "reported" };
             case "look":
                 return undefined;
