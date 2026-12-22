@@ -124,7 +124,12 @@ On the Mac, on a copy of the owner's store, 47 recordings with 92 tracks that ha
 ### Rejected
 
 - **Give the pictures the correction of the sound too.** It is mostly the delay of our tracks. In four recordings both
-  tracks are 0.8 to 2 seconds off together, so there the source's own start is late. That needs a decision of its own.
+  tracks are 0.8 to 2 seconds off together, so there the source's own start is late. See the next point.
+- **Move the pictures and the call readings when both tracks are late together** (decided 2026-12-23 00:21). Over the store the
+  microphone is 0.04 to 0.76 seconds off in 31 of 34 recordings that got a new clock, and 1.0, 1.3 and 2.0 seconds in three. So a
+  picture lies at most 1.7 seconds beside its line, in one recording. None of the three has readings of the call window by our
+  recorder, and such a window shows a speaker up to two seconds late anyway. A second correction for wall times would be one more
+  number that can be wrong, for nothing that a line shows.
 - **Write the seconds of the file into each voice sample.** An older build refuses the whole voice library when a sample
   has a field that it does not know.
 - **Use the time of the confirmation to choose the clock of a sample.** A sample that is made later from an old answer has
