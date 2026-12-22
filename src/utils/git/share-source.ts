@@ -19,6 +19,9 @@ export interface ShareTrackedResult {
 /** File calls in flight. 14,458 files took 14.9 s with 1, 4.8 s with 8 and 2.4 s with 24 (load 100, 2026-12-22). */
 const JOBS = 24;
 
+/** A list of the tracked files reads the index, and `diff-files` can hash a file again. */
+const LISTS = { ms: 120_000, reason: "it lists every tracked file of the worktree" };
+
 /** Makes git compare a replaced file by its content: every shortcut that could call it unchanged is off. */
 const COMPARE_CONTENT = ["-c", "core.fsmonitor=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default"];
 
@@ -43,7 +46,9 @@ export async function shareTrackedFiles({ from, to }: { from: string; to: string
 
     const { gitDir } = checkout;
     const { executor } = createGit({ cwd: to });
-    const paths = nulSeparated((await executor.execOrThrow(["ls-files", "-z"], "git ls-files failed")).stdout);
+    const paths = nulSeparated(
+        (await executor.execOrThrow(["ls-files", "-z"], "git ls-files failed", { timeout: LISTS })).stdout
+    );
     const sizes = new Map<string, number>();
 
     try {
@@ -84,7 +89,8 @@ async function restoreDifferent(executor: ReturnType<typeof createGit>["executor
     });
     const listed = await executor.execOrThrow(
         [...COMPARE_CONTENT, "diff-files", "--name-only", "-z"],
-        "git diff-files failed"
+        "git diff-files failed",
+        { timeout: LISTS }
     );
     const different = nulSeparated(listed.stdout);
 
@@ -92,7 +98,8 @@ async function restoreDifferent(executor: ReturnType<typeof createGit>["executor
         // `-a` skips the files the refresh found unchanged, so the clones stay clones.
         await executor.execOrThrow(
             [...COMPARE_CONTENT, "checkout-index", "-f", "-u", "-a", "-q"],
-            "git checkout-index failed"
+            "git checkout-index failed",
+            { timeout: { ms: 600_000, reason: "it can write every tracked file of the worktree again" } }
         );
     }
 
