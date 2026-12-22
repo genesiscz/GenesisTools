@@ -27,8 +27,9 @@ struct MeetingDetailView: View {
         MeetingsPreferences.Panes.transcriptPane.defaultValue.rawValue
 
     /// What the trailing pane shows beside the tab: the transcript beside the review rows (decision 2 of WaveB-Plan.md),
-    /// the settings side panel, or the Voices pane (VoicesPane.swift); either inspector replaces the transcript while open.
-    enum TrailingPane: Equatable { case transcript, settings, voices }
+    /// the settings side panel, the Voices pane (VoicesPane.swift) or the Summary pane (MeetingSummaryPane.swift); an
+    /// inspector replaces the transcript while open.
+    enum TrailingPane: Equatable { case transcript, settings, voices, summary }
 
     /// The pane width, and the column width from which `auto` shows the transcript beside the rows: the rows keep about
     /// 500 pt. At the window's smallest size (900 pt) the column is about 438 pt, so the Transcript tab answers there.
@@ -36,9 +37,11 @@ struct MeetingDetailView: View {
     static let transcriptPaneMinWidth: CGFloat = 820
 
     static func trailingPane(tab: MeetingDetailModel.Tab, width: CGFloat, setting: MeetingsPreferences.Panes.TranscriptPane,
-                             sidePanelOpen: Bool, hasTranscript: Bool = true, voicesOpen: Bool = false) -> TrailingPane? {
+                             sidePanelOpen: Bool, hasTranscript: Bool = true, voicesOpen: Bool = false,
+                             summaryOpen: Bool = false) -> TrailingPane? {
         if sidePanelOpen { return .settings }
         if voicesOpen { return .voices }
+        if summaryOpen { return .summary }
         // A meeting without a transcript has nothing for the pane: beside "No items yet" it was a second empty state
         // that said the same thing at another height.
         guard tab == .items, hasTranscript else { return nil }
@@ -51,10 +54,10 @@ struct MeetingDetailView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if voicesAlone {
+            if inspectorAlone, let pane = trailingPane {
                 // Too narrow for the meeting beside it (900 x 600 left the header 280 pt and cut it): the pane takes the
                 // column until it closes, with the notices of its Confirm and Undo.
-                VoicesPane(detail: detail) { detail.voices.open = false }
+                trailing(pane)
                     .noticeStack(detail.notices, alignment: window.noticePlace.alignment)
                     .safeAreaPadding(.bottom, dockInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,7 +77,7 @@ struct MeetingDetailView: View {
             }
             .onGeometryChange(for: Bool.self, of: { $0.size.width < Self.narrowWidth }) { narrow = $0 }
             }
-            if !voicesAlone, let pane = trailingPane {
+            if !inspectorAlone, let pane = trailingPane {
                 Divider()
                 trailing(pane)
                     .safeAreaPadding(.bottom, dockInset)
@@ -103,21 +106,23 @@ struct MeetingDetailView: View {
         .navigationTitle(detail.record.value?.displayTitle ?? window.meeting(detail.id)?.displayTitle ?? "Meeting")
     }
 
-    /// Below this column width the Voices pane takes the whole column instead of standing beside the meeting.
-    static let voicesBesideMinWidth: CGFloat = 760
+    /// Below this column width the Voices or the Summary pane takes the whole column instead of standing beside the meeting.
+    static let inspectorBesideMinWidth: CGFloat = 760
 
-    /// The Voices pane open in a column too narrow to show it beside the meeting (the settings panel goes first).
-    private var voicesAlone: Bool { Self.voicesAlone(open: detail.voices.open, width: width, sidePanelOpen: window.sidePanelOpen) }
+    /// One of them is open in a column too narrow to show it beside the meeting (the settings panel goes first).
+    private var inspectorAlone: Bool {
+        Self.inspectorAlone(open: detail.voices.open || detail.summary.open, width: width, sidePanelOpen: window.sidePanelOpen)
+    }
 
-    static func voicesAlone(open: Bool, width: CGFloat, sidePanelOpen: Bool) -> Bool {
-        open && !sidePanelOpen && width > 0 && width < voicesBesideMinWidth
+    static func inspectorAlone(open: Bool, width: CGFloat, sidePanelOpen: Bool) -> Bool {
+        open && !sidePanelOpen && width > 0 && width < inspectorBesideMinWidth
     }
 
     private var trailingPane: TrailingPane? {
         Self.trailingPane(tab: detail.tab, width: width,
                           setting: MeetingsPreferences.Panes.TranscriptPane(rawValue: transcriptPaneSetting) ?? .auto,
                           sidePanelOpen: window.sidePanelOpen, hasTranscript: window.meeting(detail.id)?.hasTranscript ?? true,
-                          voicesOpen: detail.voices.open)
+                          voicesOpen: detail.voices.open, summaryOpen: detail.summary.open)
     }
 
     @ViewBuilder
@@ -126,8 +131,23 @@ struct MeetingDetailView: View {
         case .transcript: TranscriptPane(detail: detail)
         case .settings: MeetingsSidePanel(window: window, detail: detail)
         case .voices: VoicesPane(detail: detail) { detail.voices.open = false }
+        case .summary: MeetingSummaryPane(detail: detail, showLine: showCited) { detail.summary.open = false }
         }
     }
+
+    /// Goes to a cited line. A pane that covers the meeting closes first, and opens again at the same point.
+    private func showCited(_ line: MeetingSummary.CitedLine) {
+        if inspectorAlone { detail.summary.open = false }
+        detail.showTranscript(line: line.line)
+    }
+
+    /// The summary has a place in the header while the service knows summaries and there is a transcript to read or a
+    /// summary to show.
+    private func showsSummary(_ meeting: OverviewMeeting?) -> Bool {
+        detail.summary.isSupported && (meeting?.hasTranscript ?? true || detail.summary.saved != nil)
+    }
+
+    private var summaryIsShown: Bool { detail.summary.open && !window.sidePanelOpen }
 
     // MARK: The engine
 
@@ -187,6 +207,12 @@ struct MeetingDetailView: View {
                                  tooltip: "Open the screen recording as an editor project, with the transcript as captions",
                                  identifier: "meetings.detail.recorder") { detail.openInRecorder() }
                         .disabled(detail.isBusy("recorder"))
+                }
+                if showsSummary(overview) {
+                    headerAction("Summary", symbol: "checklist", tooltip: detail.summary.tooltip,
+                                 identifier: "meetings.detail.summary", isOn: summaryIsShown) {
+                        if summaryIsShown { detail.summary.open = false } else { detail.showSummary() }
+                    }
                 }
                 headerAction("History", symbol: "clock.arrow.circlepath",
                              tooltip: "Every decision on this meeting: who made it, when and why, each with an Undo",
@@ -262,13 +288,15 @@ struct MeetingDetailView: View {
     /// A labelled action, or its icon with the same words as tooltip and label when the column is narrow.
     @ViewBuilder
     private func headerAction(_ title: String, symbol: String, tooltip: String, identifier: String,
-                              action: @escaping () -> Void) -> some View {
+                              isOn: Bool = false, action: @escaping () -> Void) -> some View {
         if narrow {
-            IconButton(systemName: symbol, tooltip: "\(title): \(tooltip)", action: action)
+            IconButton(systemName: symbol, tooltip: "\(title): \(tooltip)", tint: isOn ? Color.accentColor : nil, action: action)
                 .accessibilityLabel(title)
                 .accessibilityIdentifier(identifier)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
         } else {
-            GhostButton(title, symbol: symbol, tooltip: tooltip, identifier: identifier, action: action)
+            GhostButton(title, symbol: symbol, tooltip: tooltip, hue: isOn ? .play : .neutral, identifier: identifier, action: action)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
         }
     }
 

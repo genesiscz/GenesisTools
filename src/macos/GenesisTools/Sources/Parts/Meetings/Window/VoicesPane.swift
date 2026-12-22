@@ -16,8 +16,10 @@ final class VoicesModel {
     @ObservationIgnored weak var detail: MeetingDetailModel?
     var meetingOnlyOverride: Bool?
     private(set) var preview: Loadable<VoicesPreviewSummary> = .idle
-    /// The pane is open in the meeting's trailing slot ("…" → "Voices…").
-    var open = false
+    /// The pane is open in the meeting's trailing slot ("…" → "Voices…"). It shares the slot with the Summary pane.
+    var open = false {
+        didSet { if open, !oldValue { detail?.summary.open = false } }
+    }
     /// The person the pane opens on and scrolls to (a voice row's sample count, U13); cleared once shown.
     var focus: String?
     /// The long call that runs now, and its newest step from the service's `$/progress`.

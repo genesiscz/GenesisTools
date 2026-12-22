@@ -3,6 +3,20 @@ import Foundation
 import GenesisToolsHost
 import Observation
 
+/// A line of the transcript to go to, by its number in the source transcript (`TranscriptLine.sourceIndex`).
+struct TranscriptReveal: Equatable {
+    let line: Int
+    /// The line plays too, so the transcript goes on with the playback from there.
+    var following = false
+    /// Each request is a new one, also for the line the last one led to.
+    private let id = UUID()
+
+    init(line: Int, following: Bool = false) {
+        self.line = line
+        self.following = following
+    }
+}
+
 /// One meeting in the window: its record, and each tab's data read the first time the tab shows. Every change runs a
 /// `tools meetings …` command and then reads the record again, so the pane always shows what was saved.
 @Observable
@@ -47,6 +61,14 @@ final class MeetingDetailModel {
     @ObservationIgnored private var suggestTask: Task<Void, Never>?
     /// The Voices pane's state for this meeting (VoicesPane.swift): made when the pane first opens, dropped with the meeting.
     @ObservationIgnored private(set) lazy var voices = VoicesModel(meeting: id, detail: self)
+    /// The meeting's summary (MeetingSummaryPane.swift), read with the meeting.
+    @ObservationIgnored private(set) lazy var summary: MeetingSummaryModel = {
+        guard let running = window?.summariesInTheMaking[id] else { return MeetingSummaryModel(meeting: id, detail: self) }
+        running.detail = self
+        return running
+    }()
+    /// The transcript line a cited line leads to, until the transcript shows it (`TranscriptBlocksPane`).
+    var transcriptReveal: TranscriptReveal?
     /// The notices of this pane's actions, floating over its tabs: several at once, each with its own Undo and time.
     @ObservationIgnored let notices: NoticeStackModel
     private var recordGeneration = 0
@@ -163,6 +185,7 @@ final class MeetingDetailModel {
         } else {
             loadTab(tab)
         }
+        summary.load()
     }
 
     /// Opened by id before the list landed, on the default Transcript tab: the first tab read waits for the list,
@@ -178,6 +201,18 @@ final class MeetingDetailModel {
         tabAwaitsList = false
         listLanded(window?.meeting(id))
         loadTab(tab)
+    }
+
+    /// Opens the Summary pane. The settings panel takes the same slot and goes first, so it closes.
+    func showSummary() {
+        window?.sidePanelOpen = false
+        summary.open = true
+    }
+
+    /// Goes to a line of the transcript and marks it for a moment. `line` is its number in the source transcript.
+    func showTranscript(line: Int, following: Bool = false) {
+        transcriptReveal = TranscriptReveal(line: line, following: following)
+        show(.transcript)
     }
 
     /// The proposals feed only the project picker. A meeting with no project reads them at once, since choosing a
@@ -408,6 +443,7 @@ final class MeetingDetailModel {
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
         pairRead?.cancel()
+        summary.stop()
         wordTimingTask?.cancel()
         autoplayTask?.cancel()
         autoplayTask = nil
@@ -469,6 +505,7 @@ final class MeetingDetailModel {
         case .readQuietly: readTranscript(quiet: true)
         case .markStale: transcriptStale = true
         }
+        summary.transcriptChanged()
     }
 
     /// The changes that make the corrected transcript stale besides the record: it applies the project's dictionary,
@@ -574,6 +611,7 @@ final class MeetingDetailModel {
             if self.rows != .idle, recordStale || force { self.readRows(quiet: true) }
             if proposals, self.proposals != .idle { self.readProposals(quiet: true) }
             if self.comments != .idle { self.loadComments() }
+            self.summary.refresh()
         }
     }
 

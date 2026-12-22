@@ -187,10 +187,10 @@ final class MeetingsVoicesTests: XCTestCase {
     }
 
     func testInANarrowColumnTheVoicesPaneTakesTheColumnAndAMarkedLineTakesItsScoreFromItsRange() throws {
-        XCTAssertTrue(MeetingDetailView.voicesAlone(open: true, width: 600, sidePanelOpen: false))
-        XCTAssertFalse(MeetingDetailView.voicesAlone(open: true, width: 1100, sidePanelOpen: false))
-        XCTAssertFalse(MeetingDetailView.voicesAlone(open: true, width: 600, sidePanelOpen: true), "the settings panel goes first")
-        XCTAssertFalse(MeetingDetailView.voicesAlone(open: false, width: 600, sidePanelOpen: false))
+        XCTAssertTrue(MeetingDetailView.inspectorAlone(open: true, width: 600, sidePanelOpen: false))
+        XCTAssertFalse(MeetingDetailView.inspectorAlone(open: true, width: 1100, sidePanelOpen: false))
+        XCTAssertFalse(MeetingDetailView.inspectorAlone(open: true, width: 600, sidePanelOpen: true), "the settings panel goes first")
+        XCTAssertFalse(MeetingDetailView.inspectorAlone(open: false, width: 600, sidePanelOpen: false))
         // A line under an open question keeps "Who is this?" as its name; its mark still says the model's score.
         let entry = TranscriptLine(id: "q", startSec: 39, speaker: "Speaker 2", text: "Under a question.")
         let item = try decode(MeetingItem.self, #"""

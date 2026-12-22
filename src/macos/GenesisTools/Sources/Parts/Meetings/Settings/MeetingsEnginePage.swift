@@ -20,12 +20,13 @@ struct MeetingsEngineCards: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            NativeSettingsCard("The run after a recording", subtitle: "The engine names the voices as guesses. It confirms nothing by itself.") {
+            NativeSettingsCard("What runs by itself",
+                               subtitle: "The engine names the voices as guesses, and confirms none of them. A summary is made only when you allow it here or ask for it.") {
                 EngineSettingRows(model: settings, source: .jobs)
             }
             .nativeSettingsAnchor("runs")
             NativeSettingsCard("Words and language model",
-                               subtitle: "What may help the engine name the voices. Every call and its whole text stand in the engine log of the meeting.") {
+                               subtitle: "What may help the engine name the voices, and which account and model a summary uses. Every call and its whole text stand in the engine log of the meeting.") {
                 EngineSettingRows(model: settings, source: .models)
             }
             .nativeSettingsAnchor("models")
@@ -44,7 +45,7 @@ struct EngineProjectSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Engine").font(.system(size: 13))
-                Text("When the engine guesses on this project's meetings, and what it may ask a language model.")
+                Text("What runs by itself on this project's meetings, and what a language model may be asked.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             EngineSettingRows(model: settings, source: .jobs)
