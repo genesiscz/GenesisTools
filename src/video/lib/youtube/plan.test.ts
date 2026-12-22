@@ -1,9 +1,15 @@
-import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import * as joinModule from "@genesiscz/utils/video/join-tracks";
+import * as mediaModule from "@genesiscz/utils/video/media-facts";
+import * as streamModule from "../../stream/download";
+import { downloadYoutube } from "./download";
 import {
     buildYtDlpArgs,
     canStartFromBeginning,
+    captureLabel,
     FragmentTally,
     finishedTrackFile,
     formatSelector,
@@ -147,5 +153,104 @@ describe("fragment holes", () => {
         expect(fragmentHoles({ finished: 5, skipped: [6, 7] })).toEqual([]);
         expect(fragmentHoles({ finished: 5, skipped: [8, 2, 7] })).toEqual([2]);
         expect(fragmentHoles({ finished: 0, skipped: [] })).toEqual([]);
+    });
+});
+
+/** yt-dlp, ffmpeg and ffprobe stood in for in this process: the metadata, one finished file per track, a join. */
+function fakeTools(liveStatus: string) {
+    const stream = (text: string) => new Blob([text]).stream();
+    const spawn = spyOn(Bun, "spawn").mockImplementation(((command: string[]) => {
+        const output = command.indexOf("-o");
+
+        if (output !== -1) {
+            writeFileSync(command[output + 1].replace("%(ext)s", "webm"), "track");
+        }
+
+        const stdout = output === -1 ? `abc123\t${liveStatus}\tNews\tTalk\n` : "";
+        return { stdout: stream(stdout), stderr: stream(""), exited: Promise.resolve(0), kill: () => {} };
+    }) as unknown as typeof Bun.spawn);
+    const spies = [
+        spawn,
+        spyOn(Bun, "which").mockImplementation((name) => name),
+        spyOn(joinModule, "joinTracks").mockImplementation(async ({ output }) => {
+            writeFileSync(output, "joined");
+            return 1;
+        }),
+        spyOn(mediaModule, "readMediaFacts").mockImplementation(async ({ input }) => ({
+            path: input,
+            bytes: 6,
+            durationSec: 1,
+            streams: [],
+        })),
+        // The parts stay where they are, so the test sees which folder each run used.
+        spyOn(streamModule, "discardParts").mockImplementation(() => null),
+    ];
+
+    return () => {
+        for (const spy of spies) {
+            spy.mockRestore();
+        }
+    };
+}
+
+async function capture({ outDir, quality, fromStart }: { outDir: string; quality: string; fromStart: boolean }) {
+    let downloaded = true;
+    const result = await downloadYoutube({
+        url: "https://www.youtube.com/watch?v=abc123",
+        options: { outDir, quality, fromStart, fragments: 1, maxHours: 1, progressEveryMs: 1000 },
+        signal: new AbortController().signal,
+        onEvent: (event) => {
+            if (event.kind === "already-downloaded") {
+                downloaded = false;
+            }
+        },
+    });
+
+    return { file: basename(result.file), path: result.file, downloaded };
+}
+
+describe("youtube capture options in the names", () => {
+    it("gives another quality its own result and parts, and finds each one again", async () => {
+        const outDir = mkdtempSync(join(tmpdir(), "yt-names-"));
+        const restore = fakeTools("not_live");
+        try {
+            writeFileSync(join(outDir, "News - Talk [abc123].mp4"), "an earlier default download");
+
+            const best = await capture({ outDir, quality: "best", fromStart: true });
+            const low = await capture({ outDir, quality: "720", fromStart: true });
+            const lower = await capture({ outDir, quality: "480", fromStart: true });
+            const again = await capture({ outDir, quality: "720", fromStart: true });
+
+            expect([best.file, best.downloaded]).toEqual(["News - Talk [abc123].mp4", false]);
+            expect([low.file, low.downloaded]).toEqual(["News - Talk [abc123].720p.mp4", true]);
+            expect([lower.file, lower.downloaded]).toEqual(["News - Talk [abc123].480p.mp4", true]);
+            expect([again.file, again.downloaded]).toEqual([low.file, false]);
+
+            for (const parts of ["abc123.720p.parts", "abc123.480p.parts"]) {
+                expect(existsSync(join(dirname(low.path), parts))).toBe(true);
+            }
+        } finally {
+            restore();
+            rmSync(outDir, { recursive: true, force: true });
+        }
+    });
+
+    it("marks a live stream taken from now on, and only a live stream or its replay", async () => {
+        const outDir = mkdtempSync(join(tmpdir(), "yt-names-"));
+        const restore = fakeTools("is_live");
+        try {
+            const fromNow = await capture({ outDir, quality: "720", fromStart: false });
+            const whole = await capture({ outDir, quality: "best", fromStart: true });
+
+            expect(fromNow.file).toBe("News - Talk [abc123].720p-from-now.mp4");
+            expect([whole.file, whole.downloaded]).toEqual(["News - Talk [abc123].mp4", true]);
+            expect(captureLabel({ quality: "best", fromStart: false, liveStatus: "was_live" })).toBe("");
+            expect(() => captureLabel({ quality: "../x", fromStart: true, liveStatus: "not_live" })).toThrow(
+                "--quality"
+            );
+        } finally {
+            restore();
+            rmSync(outDir, { recursive: true, force: true });
+        }
     });
 });
