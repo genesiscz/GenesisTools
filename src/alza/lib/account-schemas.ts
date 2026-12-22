@@ -191,7 +191,12 @@ export const orderItemSchema = z.object({
 });
 export type OrderItemRaw = z.infer<typeof orderItemSchema>;
 
-const orderItemsSchema = z.array(orderItemSchema).nullish().catch(null);
+/** A line of an unknown shape is left out alone; the order keeps its other lines. */
+const orderItemsSchema = z
+    .array(orderItemSchema.nullable().catch(null))
+    .transform((items) => items.flatMap((item) => (item ? [item] : [])))
+    .nullish()
+    .catch(null);
 
 const orderPartSchema = z.object({
     partNumber: optStr,

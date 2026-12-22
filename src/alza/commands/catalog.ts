@@ -3,7 +3,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { type Command, InvalidArgumentError } from "commander";
 import { SEARCH_SORTS, type SearchSort } from "../lib/api";
-import { parseCategoryRef } from "../lib/catalog";
+import { campaignSegment, parseCategoryRef } from "../lib/catalog";
 import { parseIntArg, parseNumberArg, runOperation, TOOL } from "./run";
 
 const SEARCH_SORT_NAMES = Object.keys(SEARCH_SORTS) as SearchSort[];
@@ -56,7 +56,11 @@ interface CategoryFlags extends ListingFlags {
 /** The URL's own segments plus a `--campaign` / `--black-friday` one (`y0`), each once. */
 function categorySuffix(fromRef: string | undefined, flags: CategoryFlags): string | undefined {
     const segments = fromRef ? fromRef.split("-") : [];
-    const campaign = flags.blackFriday ? "y0" : flags.campaign?.trim().replace(/^y?/i, "y");
+    const campaign = flags.blackFriday
+        ? "y0"
+        : flags.campaign === undefined
+          ? undefined
+          : campaignSegment(flags.campaign);
     if (campaign && !segments.includes(campaign)) {
         segments.push(campaign);
     }
