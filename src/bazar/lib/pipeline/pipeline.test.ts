@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Coverage, Step, StepOutput } from "@app/bazar/lib/pipeline/define";
@@ -513,6 +513,8 @@ describe("request log", () => {
         const db = openBazarDb({ path: ":memory:" });
 
         try {
+            // An earlier version made the folder readable for every account.
+            chmodSync(root, 0o755);
             const recorder = createRequestRecorder({ root, sql: db.raw });
             recorder.record({
                 at: "2026-12-01T08:00:00.000Z",
@@ -536,6 +538,7 @@ describe("request log", () => {
             expect(row?.response_bytes).toBe(18);
             expect(statSync(row?.file ?? "").mode & 0o077).toBe(0);
             expect(statSync(dirname(row?.file ?? "")).mode & 0o077).toBe(0);
+            expect(statSync(root).mode & 0o077).toBe(0);
             expect(readRequestFile(row?.file ?? "").response?.body).toBe('{"results":["ž"]}');
         } finally {
             db.close();

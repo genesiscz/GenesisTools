@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Sql } from "@app/bazar/lib/store/db";
@@ -311,6 +311,7 @@ export function createRequestRecorder(input: {
     const root = input.root ?? requestLogRoot();
     const pending = new Set<Promise<void>>();
     let seq = 0;
+    let rootClosed = false;
 
     return {
         async flush() {
@@ -341,6 +342,13 @@ export function createRequestRecorder(input: {
             }
 
             try {
+                if (!rootClosed) {
+                    // A mode counts only when a path is made. This also closes the files and day folders of earlier versions.
+                    mkdirSync(root, { recursive: true, mode: 0o700 });
+                    chmodSync(root, 0o700);
+                    rootClosed = true;
+                }
+
                 seq++;
                 const dir = join(root, dayOf(entry.at));
                 const stamp = entry.at.slice(11, 23).replace(/[:.]/g, "");
