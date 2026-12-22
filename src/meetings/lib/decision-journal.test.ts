@@ -740,6 +740,50 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    /** The question still covers the lines at 0 and 5 s. Its target is the first one alone. */
+    const decideFirstLine = (fx: Awaited<ReturnType<typeof voiceAnswerFixture>>) =>
+        fx.store.update(fx.meeting.id, { command: "test", change: "one decided line" }, (draft) => {
+            Object.assign(draft.items.find((row) => row.id === "i1")!, { toSec: 0 });
+        });
+
+    test("an answer teaches the lines it decided, not the lines of other people between them", async () => {
+        const fx = await voiceAnswerFixture();
+        try {
+            await decideFirstLine(fx);
+            await fx.learn((await fx.answer()).entry!.token);
+            expect(fx.embed.mock.calls.flatMap(([{ lines }]) => lines.map(({ index }) => index))).toEqual([0]);
+        } finally {
+            fx.restore();
+        }
+    });
+
+    test("an older sample of a line that its answer did not decide counts nowhere", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { listProjectVoices } = await import("./voices");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            expect(read()?.guess?.eligible).toBe(2);
+            await decideFirstLine(fx);
+            expect(read()?.exclusions).toEqual({ "clean-window-absent": 1, "line-not-decided": 1 });
+            expect(read()?.guess?.eligible).toBe(1);
+            // The listing says which one. A move to another person says nothing about the sound, so it stays out.
+            const marked = async () =>
+                (await listProjectVoices({ store: fx.store, project: fx.project })).people.flatMap((row) =>
+                    row.samples.flatMap((one) => (one.otherLine ? [{ id: one.id, at: one.fromSec }] : []))
+                );
+            const [other] = await marked();
+            expect(other).toMatchObject({ at: 5 });
+            correctVoiceSample({ kind: "move", id: other!.id, to: { name: "Bob Example" } });
+            expect(await marked()).toHaveLength(1);
+            expect(read()?.guess?.eligible).toBe(1);
+        } finally {
+            fx.restore();
+        }
+    });
+
     /** The proof of a part of line 0, spoken by the voice "g1", as a finish keeps it on the asked question. */
     const partOfLine = async (fx: Awaited<ReturnType<typeof voiceAnswerFixture>>, fromSec: number, toSec: number) => {
         const { sampleProof } = await import("./engine/learning/heard-voice");
@@ -1199,7 +1243,8 @@ describe("speaker answers and their project voice prints", () => {
             expect(read()?.guess?.eligible).toBe(2);
             const record = fx.store.read(part)!;
             const journal = readFileSync(join(fx.store.folder(part), "decisions.ndjson"), "utf8");
-            // What a join leaves: one record with the items and the journal of both, and no record under the old id.
+            // What a join leaves: one record with the items and the journal of both on one clock, and no record under
+            // the old id.
             mkdirSync(fx.store.folder(whole), { recursive: true });
             const piece = { title: "", sourceId: "fixture", sourceMeetingId: "planning", zeroAt: now, endSec: 30 };
             const parts = [
@@ -1207,9 +1252,12 @@ describe("speaker answers and their project voice prints", () => {
                 { ...piece, record: part, offsetMs: 60_000 },
             ];
             const joinRecord = { version: 2, at: now, backup: "backup", parts };
+            const items = record.items.map((item) =>
+                "fromSec" in item ? { ...item, fromSec: item.fromSec + 60, toSec: item.toSec + 60 } : item
+            );
             writeFileSync(
                 fx.store.path(whole),
-                SafeJSON.stringify({ ...record, version: 2, id: whole, join: joinRecord })
+                SafeJSON.stringify({ ...record, version: 2, id: whole, join: joinRecord, items })
             );
             writeFileSync(join(fx.store.folder(whole), "decisions.ndjson"), journal.replaceAll(part, whole));
             renameSync(fx.store.path(part), join(fx.store.folder(part), "before-the-join.json"));

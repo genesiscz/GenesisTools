@@ -248,7 +248,10 @@ export function contradictingPerson(input: {
 }
 
 /** The transcript lines a decided range is about: its own line for one second, else the lines of its label inside. */
-function linesOfRange(item: Extract<MeetingItem, { kind: "speaker-range" }>, transcript: TranscriptLines): number[] {
+export function linesOfRange(
+    item: Extract<MeetingItem, { kind: "speaker-range" }>,
+    transcript: TranscriptLines
+): number[] {
     if (item.fromSec !== item.toSec) {
         return transcript
             .startingBetween(item.fromSec, item.toSec)

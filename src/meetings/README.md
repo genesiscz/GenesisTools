@@ -1042,6 +1042,11 @@ rest of the line. Such a sample helps guesses only and never applies a name. Whe
 clean part belongs to another voice, the answer teaches nothing. The decision is in
 `docs/adr/0100-meetings-sample-from-the-clean-part.md`.
 
+An answer about several lines teaches those lines only, and not the lines of other people between them. A question about
+a whole voice plays the longest clean sample of the voice, up to 15 seconds, and the answer teaches that sound alone. A
+sample that an earlier version cut from a line between the decided ones supports no name. `voices` and the window mark it
+"Its answer was about other lines", and you can remove it. The decision is in `docs/adr/0101-meetings-answer-teaches-the-sound-that-was-heard.md`.
+
 A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without
 an answered question. `meetings.voices.guessFrom` chooses which ones, for the whole library:
 

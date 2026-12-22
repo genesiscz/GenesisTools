@@ -4,10 +4,12 @@ import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { sampleItemIn } from "@genesiscz/utils/meetings/join-items";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
+    joinAliases,
     joinedAway,
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
+    toJoinedSec,
     voiceRootMeeting,
 } from "@genesiscz/utils/meetings/record";
 import { roomSeatNames } from "@genesiscz/utils/meetings/seats";
@@ -18,6 +20,7 @@ import {
     type SampleId,
     type VoiceSample,
 } from "@genesiscz/utils/meetings/voice-library";
+import { LINE_AT_TOLERANCE_SEC } from "@genesiscz/utils/transcribe/lines";
 import { recordPeople } from "../../listen-answers";
 import { doubtfulSamples } from "./doubtful-samples";
 import { admitsGuess, isPersonOrigin } from "./guess-sources";
@@ -224,6 +227,8 @@ export type ProofRefusal =
     /** A correction of the transcript contradicted the window, or the window held more than the line's voice. */
     | "clean-window-false"
     | "clean-window-other"
+    /** The answer was about other lines: it taught every line between its first and its last one until 2026-12-22. */
+    | "line-not-decided"
     /** The sample is a part of its line, because the line is not one clean voice from end to end. */
     | "stretch"
     /** The person's whole voice on that side of the recording counts already, and it holds the sound of the stretch. */
@@ -271,6 +276,52 @@ const PERSON_REFUSAL = { enrol: "hand-enrolled", assign: "ear-named" } as const 
     Parameters<typeof admitsGuess>[1],
     ProofRefusal
 >;
+
+/** Whether a question's answer decided a line that starts at `atSec`. A question without targets decides its stretch. */
+function decidesAt(items: ReadonlyMap<string, MeetingItem>, target: MeetingItem, atSec: number): boolean {
+    if (target.kind !== "question") {
+        return true;
+    }
+
+    const ranges = target.decides.flatMap((id) => {
+        const item = items.get(id);
+        return item?.kind === "speaker-range" ? [item] : [];
+    });
+    return (
+        !ranges.length ||
+        ranges.some(
+            ({ fromSec, toSec }) => atSec >= fromSec - LINE_AT_TOLERANCE_SEC && atSec <= toSec + LINE_AT_TOLERANCE_SEC
+        )
+    );
+}
+
+/** A sample without its voice: where it was cut from and which decision taught it. */
+type SampleSource = Omit<VoiceSample, "embedding">;
+
+/**
+ * Whether a sample holds a line that its answer did not decide. A proof names its line, so it needs no check. A move to
+ * another person is no proof: a new name for a person moves every sample, and nobody hears them.
+ */
+function ofAnotherLine(
+    { record, items }: { record: MeetingRecord; items: ReadonlyMap<string, MeetingItem> },
+    { sample, target }: { sample: SampleSource; target: MeetingItem }
+): boolean {
+    const offsetMs = joinAliases(record).get(sample.meeting) ?? 0;
+    return !provenBy(target, sample) && !decidesAt(items, target, toJoinedSec(sample.fromSec, offsetMs));
+}
+
+/** Whether a sample of this record counts nowhere because its answer was about other lines (`line-not-decided`). */
+export function answerWasAboutOtherLines(record: MeetingRecord, sample: SampleSource): boolean {
+    const items = new Map(record.items.map((item) => [item.id, item]));
+    const address = sample.question ? sampleItemIn(record, sample, sample.question) : undefined;
+    const target = address && items.get(address.item);
+    return target?.status === "confirmed" && ofAnotherLine({ record, items }, { sample, target });
+}
+
+function provenBy(target: MeetingItem, sample: SampleSource): boolean {
+    const { lineKey } = sample.source;
+    return ([0, 1] as const).some((channel) => provesCut(target, { cut: sample, lineKey, channel }));
+}
 
 function confirmedName(item: MeetingItem): string | undefined {
     return item.kind === "question" ? item.answer : item.kind === "speaker-range" ? item.speaker : undefined;
@@ -375,10 +426,13 @@ function proofRefusal(options: {
         }
 
         const clean = target.evidence?.cleanWindow;
-        const { lineKey } = sample.source;
-        const proven = ([0, 1] as const).some((channel) => provesCut(target, { cut: sample, lineKey, channel }));
+        const proven = provenBy(target, sample);
         if ((!proven && clean !== undefined) || stretchLeavesLead(source.record.items, target.id)) {
             return clean === false ? "clean-window-false" : "clean-window-other";
+        }
+
+        if (ofAnotherLine({ record: source.record, items: source.items }, { sample, target })) {
+            return "line-not-decided";
         }
 
         if (sample.transferred || migrated || address?.moved) {

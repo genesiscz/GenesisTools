@@ -1742,6 +1742,8 @@ const voiceSampleRowSchema = z.object({
     decision: z.object({ token: z.string(), item: z.string() }).optional(),
     /** The other person this sample sounds like: it supports no name until a person corrects it. */
     soundsLike: z.string().optional(),
+    /** Its answer was about other lines: it supports no name. */
+    otherLine: z.literal(true).optional(),
     sample: z.number().int().positive(),
     meeting: z.string(),
     seat: z.enum(["mic", "call"]),

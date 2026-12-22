@@ -109,4 +109,7 @@ of 4 December is private and is in no number. Ear truth is a line that a person 
 - With the setting off nothing is kept, and a test compares the profiles that a meeting reads with and without it.
 - `voices` lists only the library, so it does not show whole voices. The counts of a finish report do
   (`profiles.guess`).
+- 2026-12-22: since [0101](0101-meetings-answer-teaches-the-sound-that-was-heard.md) an answer about a voice teaches its
+  longest clean part. In seven meetings that start with an empty library the setting then saves one question more (20
+  against 21), so it stays off.
 - Samples that an earlier backfill saved stay in the library. The guard refuses new ones, and it removes none.

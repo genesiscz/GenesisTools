@@ -158,20 +158,21 @@ final class MeetingsVoiceLibraryTests: XCTestCase {
         XCTAssertEqual(VoiceLibraryRows(response, destination: .project("Orchard"), doubtfulFirst: false).people.first?.rows.first?.id, "vs_typical")
     }
 
-    /// The engine leaves out a sample that sounds like another person: the row says who, and it ranks as doubtful also
-    /// when its score alone is typical.
-    func testASampleThatSoundsLikeAnotherPersonSaysWhoAndRanksFirst() throws {
-        let samples: [[String: Any]] = ["vs_typical", "vs_other"].enumerated().map { i, id in
+    /// The engine leaves out a sample that sounds like another person, and one of a line that its answer did not decide:
+    /// the row says which, and it ranks as doubtful also when its score alone is typical.
+    func testASampleThatTheEngineLeavesOutSaysWhyAndRanksFirst() throws {
+        let samples: [[String: Any]] = ["vs_typical", "vs_other", "vs_line"].enumerated().map { i, id in
             ["id": id, "sample": i + 1, "meeting": "one", "seat": "mic", "track": "source-mic", "fromSec": i,
              "toSec": i + 1, "available": true, "words": "Clip", "confirmedAt": "2026-01-01T00:00:00Z"]
-                .merging(id == "vs_other" ? ["soundsLike": "Bryn"] : [:]) { $1 }
+                .merging(id == "vs_other" ? ["soundsLike": "Bryn"] : id == "vs_line" ? ["otherLine": true] : [:]) { $1 }
         }
         let person: [String: Any] = ["person": "Aster", "project": "Orchard", "meetings": ["one"], "samples": samples]
         let response = try MeetingsService.decode(MeetingsAPI.VoicesList.Result.self, ["learnt": [], "people": [person]])
         let rows = try XCTUnwrap(VoiceLibraryRows(response, destination: .project("Orchard"), doubtfulFirst: true).people.first).rows
-        XCTAssertEqual(rows.map(\.id), ["vs_other", "vs_typical"])
-        XCTAssertEqual(rows.map(\.sample.soundsLike), ["Bryn", nil])
-        XCTAssertEqual(rows.map(\.isDoubtful), [true, false])
+        XCTAssertEqual(rows.map(\.id), ["vs_other", "vs_line", "vs_typical"])
+        XCTAssertEqual(rows.map(\.sample.soundsLike), ["Bryn", nil, nil])
+        XCTAssertEqual(rows.map(\.sample.otherLine), [nil, true, nil])
+        XCTAssertEqual(rows.map(\.isDoubtful), [true, true, false])
     }
 
     func testRecordedChannelAndFileIntervalAreWhatThePlayerOpens() async throws {

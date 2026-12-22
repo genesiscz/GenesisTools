@@ -26,6 +26,7 @@ import {
     contradictedLines,
     contradictingPerson,
     type HeardMeeting,
+    linesOfRange,
     stretchLeavesLead,
 } from "./engine/learning/heard-voice";
 import { provesCut, stretchOf, type VoiceStretch } from "./engine/learning/material";
@@ -283,6 +284,46 @@ const CONTRADICTED = "other answers or lines named by ear give this voice to ano
 const OTHER_VOICE = "the clean part of this line belongs to another voice than the line";
 const NO_EVIDENCE = "no complete line with usable channel and voice evidence";
 
+/**
+ * The lines whose sound a decision teaches; undefined when its own stretch says it. A question about several lines also
+ * spans the lines between them, where other people speak. A question that carries the proof of its clip teaches that
+ * line alone, because no other sound was played.
+ */
+function taughtLines({
+    item,
+    itemOf,
+    transcript,
+}: {
+    item: MeetingItem | undefined;
+    itemOf: (id: string) => MeetingItem | undefined;
+    transcript: TranscriptLines;
+}): ReadonlySet<number> | undefined {
+    if (item?.kind !== "question") {
+        return undefined;
+    }
+
+    const ranges = item.decides.flatMap((id) => {
+        const target = itemOf(id);
+        return target?.kind === "speaker-range" ? [target] : [];
+    });
+    if (!ranges.length) {
+        return undefined;
+    }
+
+    const lines = ranges.flatMap((range) => linesOfRange(range, transcript));
+    const { clip } = item;
+    if (!clip || item.evidence?.cleanWindow === undefined) {
+        return new Set(lines);
+    }
+
+    return new Set(
+        lines.filter((index) => {
+            const span = transcript.span(index);
+            return span !== undefined && span.fromSec <= clip.fromSec && clip.fromSec < span.toSec;
+        })
+    );
+}
+
 /** One line can give a whole-line print to one decision and a part of it to another one. */
 function cutKey({ index, fromSec, toSec }: { index: number; fromSec?: number; toSec?: number }): string {
     return `${index}:${fromSec}:${toSec}`;
@@ -338,6 +379,9 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             return [];
         }
 
+        const itemOf = (id: string) =>
+            items.get(id) ?? entry.changes.find((change) => change.id === id)?.after ?? undefined;
+        const taught = taughtLines({ item: itemOf(voice.item), itemOf, transcript });
         // A proof names the source's own track, so the print is cut from that one, never from the recorder's file.
         const proven = !!voice.stretch || typeof items.get(voice.item)?.evidence?.cleanWindow === "string";
         // A stretch whose start and end are one second names the line that starts there, as `look` and the transcript
@@ -363,7 +407,7 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
                 : line.startSec >= voice.fromSec &&
                   line.endSec <= voice.endSec &&
                   (!voice.labelOnly || !!voice.labels?.includes(meeting.transcript[line.index]?.speaker ?? ""));
-            if (!inside || line.endSec <= line.startSec) {
+            if (!inside || line.endSec <= line.startSec || taught?.has(line.index) === false) {
                 return [];
             }
 

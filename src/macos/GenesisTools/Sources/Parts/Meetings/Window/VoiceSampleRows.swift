@@ -27,8 +27,9 @@ struct VoiceLibraryRows: Equatable {
         let owner: String
         let quality: LearntVoice.Sample?
         var id: String { sample.id }
-        /// The voice is far from the other samples of its person, or nearer to the samples of another one.
-        var isDoubtful: Bool { quality?.outlier == true || sample.soundsLike != nil }
+        /// The voice is far from the other samples of its person, nearer to the samples of another one, or of a line
+        /// that its answer did not decide.
+        var isDoubtful: Bool { quality?.outlier == true || sample.soundsLike != nil || sample.otherLine == true }
     }
     struct Person: Identifiable, Equatable {
         let person: VoicePerson
@@ -697,6 +698,11 @@ private struct VoiceClipRow: View {
                         .font(.caption).foregroundStyle(Color.orange)
                         .instantTooltip("Listen to it. When it is \(other), move the sample there; it counts again after that.")
                         .accessibilityIdentifier("meetings.voices.soundsLike")
+                } else if sample.otherLine == true {
+                    Label("Its answer was about other lines: not used for names", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(Color.orange)
+                        .instantTooltip("Nobody said who speaks in this line, so it can be another person. Remove the sample when you hear one.")
+                        .accessibilityIdentifier("meetings.voices.otherLine")
                 }
                 Label(row.quality?.explanation ?? "No compatible comparison",
                       systemImage: row.quality?.outlier == true ? "exclamationmark.triangle" : "waveform")

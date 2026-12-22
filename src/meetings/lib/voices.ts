@@ -49,6 +49,7 @@ import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { ItemChange } from "./decision-actions";
 import { doubtfulSamples } from "./engine/learning/doubtful-samples";
+import { answerWasAboutOtherLines } from "./engine/learning/RecordingProfiles";
 import { samePersonOwner } from "./engine/learning/voice-owners";
 import { resolveMode } from "./engine/modes/resolve";
 import { OpenedMeeting } from "./opened-meeting";
@@ -86,6 +87,8 @@ export interface VoiceSampleRow extends Omit<VoiceSample, "embedding" | "sourceS
     transferred: boolean;
     /** The other person this sample sounds like (`doubtfulSamples`): it supports no name until a person corrects it. */
     soundsLike?: string;
+    /** Its answer was about other lines (`answerWasAboutOtherLines`): it supports no name. */
+    otherLine?: true;
     available: boolean;
 }
 export interface VoicePersonRow {
@@ -306,10 +309,12 @@ export async function listProjectVoices(options: VoicesAccess & Browse) {
             }
             const decision = decisions.get(sample.id);
             const soundsLike = doubtful.get(sample.id)?.name;
+            const otherLine = !!record && answerWasAboutOtherLines(record, group.samples[index]!);
             samples.push({
                 ...sample,
                 ...(decision ? { decision } : {}),
                 ...(soundsLike ? { soundsLike } : {}),
+                ...(otherLine ? { otherLine } : {}),
                 sample: index + 1,
                 words,
                 available,
