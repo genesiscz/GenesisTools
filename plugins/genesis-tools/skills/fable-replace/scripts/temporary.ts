@@ -100,6 +100,8 @@ const DRAIN_MS = 500;
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /** How long a killed command of a dead run has to leave the process table. */
 const COMMAND_STOP_MS = 2_000;
+/** A list of all processes can hang on a loaded machine. */
+const PROCESS_LIST_MS = 10_000;
 
 const pendingDir = (): string => path.join(journalHome(), "pending");
 
@@ -151,25 +153,38 @@ const ownerAlive = (record: PendingRecord): boolean => {
     return !info.dead && (record.started === null || info.started === record.started);
 };
 
-/** An exited, not yet reaped process writes nothing, and macOS answers EPERM for a group that holds only those. */
-const groupAlive = (pid: number): boolean => {
-    try {
-        process.kill(-pid, 0);
-        return true;
-    } catch {
-        return false;
+/** Whether a process of this group can still write; an exited one that nobody reaped cannot. Null without an answer. */
+const groupAlive = (group: number): boolean | null => {
+    // lint-rules-ignore: the skill folder runs without this repository, so the kernel readers cannot be imported
+    const ps = spawnSync("ps", ["-A", "-o", "pgid=,state="], {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+        timeout: PROCESS_LIST_MS,
+    });
+    if (ps.status !== 0) {
+        return null;
     }
+
+    return ps.stdout.split("\n").some((line) => {
+        const [id, state] = line.trim().split(/\s+/);
+        return id === String(group) && !state?.startsWith("Z");
+    });
 };
 
 /** Whether the command a record names still runs. A leader pid that went to another process means it does not. */
 const commandState = (record: PendingRecord): "gone" | "running" | "unknown" => {
     const { command } = record;
-    if (record.finished || command === undefined || !groupAlive(command.pid)) {
+    if (record.finished || command === undefined) {
+        return "gone";
+    }
+
+    const alive = groupAlive(command.pid);
+    if (alive === false) {
         return "gone";
     }
 
     const leader = processInfo(command.pid);
-    if (leader === null) {
+    if (alive === null || leader === null) {
         return "unknown";
     }
 
@@ -199,7 +214,7 @@ const stopCommand = (record: PendingRecord): string | null => {
 
     killGroup(pid);
     const deadline = Date.now() + COMMAND_STOP_MS;
-    while (groupAlive(pid)) {
+    while (groupAlive(pid) !== false) {
         if (Date.now() > deadline) {
             return `the command of the dead run did not stop (process group ${pid})`;
         }
