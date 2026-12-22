@@ -3,6 +3,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import { registerAssistCommand } from "./assist";
 import { registerAwaitCommand } from "./await";
+import { registerBenchCommand } from "./bench";
 import { registerCaptureCommands } from "./capture";
 import { registerChooseCommand } from "./choose";
 import { registerCompareScreenshotCommand } from "./compare-screenshot";
@@ -38,6 +39,7 @@ export function registerControlCommands(program: Command): void {
     });
     registerAssistCommand(program);
     registerAwaitCommand(program);
+    registerBenchCommand(program);
     registerChooseCommand(program);
     registerComputerUseCommands(program);
     registerCompareScreenshotCommand(program);

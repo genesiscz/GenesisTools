@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { cosineDistance, median } from "./math";
+import { cosineDistance, median, summarizeSample } from "./math";
 
 describe("cosineDistance", () => {
     it("returns 0 for identical vectors", () => {
@@ -38,5 +38,16 @@ describe("median", () => {
         expect(median([9, 1, 5])).toBe(5);
         expect(median([9, 1])).toBe(5);
         expect(median([])).toBeUndefined();
+    });
+});
+
+describe("summarizeSample", () => {
+    it("gives count, median, 90th percentile and range", () => {
+        expect(summarizeSample([40, 10, 30, 20, 50])).toEqual({ n: 5, median: 30, p90: 46, min: 10, max: 50 });
+        expect(summarizeSample([7])).toEqual({ n: 1, median: 7, p90: 7, min: 7, max: 7 });
+    });
+
+    it("has no summary for no values", () => {
+        expect(summarizeSample([])).toBeUndefined();
     });
 });
