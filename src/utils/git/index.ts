@@ -5,6 +5,7 @@ export { BaseNotFoundError, createGit, git } from "./core";
 export * from "./origins";
 export * from "./porcelain";
 export * from "./repo-config";
+export * from "./share-source";
 export * from "./types";
 export * from "./worktree";
 export * from "./worktree-backup";

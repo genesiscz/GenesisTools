@@ -87,6 +87,20 @@ describe("tools git worktree config, the guided edit", () => {
         expect(written().git?.worktrees).toEqual({ base: ".worktrees", install: "npm i", plansSync: false });
     });
 
+    test("shareSource survives a change of another field, and is itself a field to change", async () => {
+        const kept = { base: ".worktrees", install: "npm i", plansSync: true };
+        await seed({ git: { worktrees: { ...kept, shareSource: true } } });
+        answers.push("change", ["install"], "pnpm i", true);
+
+        expect(await runConfig({ cwd: repo.dir })).toBe(0);
+        expect(written().git?.worktrees).toEqual({ ...kept, install: "pnpm i", shareSource: true });
+
+        answers.push("change", ["shareSource"], false, true);
+
+        expect(await runConfig({ cwd: repo.dir })).toBe(0);
+        expect(written().git?.worktrees).toEqual({ ...kept, install: "pnpm i", shareSource: false });
+    });
+
     test("changing only base keeps install and plansSync", async () => {
         await seed({ git: { worktrees: { base: ".claude/worktrees", install: "npm i", plansSync: true } } });
         answers.push("change", ["base"], ".worktrees", true);
@@ -131,7 +145,7 @@ describe("tools git worktree config, the guided edit", () => {
         const truncated = '{ "git": { "worktrees": { "base": ".worktrees", "install": "npm';
         writeFileSync(localPath, truncated);
         // The answers a full run from the defaults would take, so a wizard that does not refuse writes them.
-        answers.push(".worktrees", "pnpm i", true, true);
+        answers.push(".worktrees", "pnpm i", true, true, true);
 
         try {
             expect(await runConfig({ cwd: repo.dir })).toBe(1);

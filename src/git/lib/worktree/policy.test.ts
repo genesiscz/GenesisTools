@@ -31,6 +31,13 @@ describe("worktreePolicy", () => {
         ).toBe("bun install");
     });
 
+    test("shareSource defaults off, so a repo opts into the slower checkout", () => {
+        expect(worktreePolicy({ git: { worktrees: { base: ".w" } } }, "/repo").shareSource).toBe(false);
+        expect(worktreePolicy({ git: { worktrees: { base: ".w", shareSource: true } } }, "/repo").shareSource).toBe(
+            true
+        );
+    });
+
     test("plansSync defaults off, so a repo opts into copying plans around", () => {
         expect(worktreePolicy({ git: { worktrees: { base: ".worktrees" } } }, "/repo").plansSync).toBe(false);
         expect(worktreePolicy({ git: { worktrees: { base: ".w", plansSync: true } } }, "/repo").plansSync).toBe(true);

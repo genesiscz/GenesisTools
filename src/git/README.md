@@ -551,12 +551,15 @@ tools git worktree sync-plans                                # copy this worktre
 
 All three take `--cwd <path>` (run as if in this folder). Note the long form only: there is no `-C` here.
 
-`config` asks three questions and shows the real path each answer produces for a sample branch `feat/login`:
+`config` asks four questions and shows the real path each answer produces for a sample branch `feat/login`:
 
 - `base`: `.claude/worktrees` (the default, where Claude Code puts its own worktrees), `.worktrees`, or `../` (beside
   the checkout). A relative path resolves against the main checkout's root.
 - `install`: a command to run inside a new worktree (default `bun install`; empty to skip).
 - `plansSync`: copy `.claude/plans` back to the main checkout after each commit in a worktree (default yes).
+- `shareSource`: make the source files of a new worktree clones of the main checkout's files (default yes), so the
+  worktree takes disk space only for what differs. It works on a volume that can clone (APFS, btrfs, XFS); elsewhere
+  the worktree keeps its own copy and a warning says so.
 
 It writes the local file `<git-common-dir>/genesis-tools.config.json`. It refuses when the repository has a versioned
 `.claude/genesis-tools.config.json`, because that file shadows the local one: edit the versioned file instead. It
@@ -572,8 +575,9 @@ worktrees across the disk and moving one afterwards means rewriting its gitdir p
 The `install` command and the plan copy run from git hooks, not from `init` itself:
 
 - The post-checkout hook runs `tools git worktree init --hook` the first time a new linked worktree is checked out,
-  whoever created it (`git worktree add`, Claude Code, Codex, a person). That runs `install` inside it. A failed
-  install leaves the worktree usable and prints a warning.
+  whoever created it (`git worktree add`, Claude Code, Codex, a person). With `shareSource` it first swaps each
+  source file for a clone of the main checkout's file, and git then checks every one by content and writes back those
+  that differ. Then it runs `install` inside it. A failure of either leaves the worktree usable and prints a warning.
 - The post-commit hook runs `tools git worktree sync-plans --hook` in a linked worktree. It copies only when
   `plansSync` is `true`. A direct `sync-plans` call always copies.
 
@@ -804,7 +808,7 @@ worktree of the clone. The first file found wins; the two are not merged.
       { "nameRegex": "^release/", "push": "never" },
       { "catchAll": true, "push": "allowed" }
     ],
-    "worktrees": { "base": ".claude/worktrees", "install": "bun install", "plansSync": true }
+    "worktrees": { "base": ".claude/worktrees", "install": "bun install", "plansSync": true, "shareSource": true }
   }
 }
 ```
@@ -820,6 +824,7 @@ worktree of the clone. The first file found wins; the two are not merged.
 | `git.worktrees.base` | Folder for new worktrees; without it `worktree init` refuses |
 | `git.worktrees.install` | Command run inside a new worktree; leave it out to skip |
 | `git.worktrees.plansSync` | `true` copies `.claude/plans` to the main checkout after each commit |
+| `git.worktrees.shareSource` | `true` makes a new worktree's source files clones of the main checkout's (off when absent) |
 
 Each branch entry has exactly one of `name`, `nameRegex` (a JavaScript regular expression) or `catchAll: true`, and
 a `catchAll` entry must be the last one. `confirm` asks every time, `never` refuses and prints the command, and

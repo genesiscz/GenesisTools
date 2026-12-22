@@ -27,6 +27,7 @@ import {
     loadRepoConfig,
     planWorktreeBackup,
     type RepoConfig,
+    shareTrackedFiles,
     type WorktreeBackupPlan,
     type WorktreeBackupResult,
     type WorktreeSection,
@@ -47,9 +48,14 @@ import {
 
 const log = logger.scoped("git-worktree").log;
 
-type WorktreeField = "base" | "install" | "plansSync";
+type WorktreeField = "base" | "install" | "plansSync" | "shareSource";
 
-const WORKTREE_DEFAULTS: WorktreeSection = { base: ".claude/worktrees", install: "bun install", plansSync: true };
+const WORKTREE_DEFAULTS: WorktreeSection = {
+    base: ".claude/worktrees",
+    install: "bun install",
+    plansSync: true,
+    shareSource: true,
+};
 
 interface WorktreeOptions {
     cwd?: string;
@@ -93,11 +99,7 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
         out.log.info(
             "Write the section by hand instead: .claude/genesis-tools.config.json (versioned) or <git-common-dir>/genesis-tools.config.json (local, which is what the wizard writes):"
         );
-        out.print(
-            formatRepoConfig({
-                git: { worktrees: { base: ".claude/worktrees", install: "bun install", plansSync: true } },
-            })
-        );
+        out.print(formatRepoConfig({ git: { worktrees: WORKTREE_DEFAULTS } }));
         out.log.info("Possible `base` values, with the directory each would produce:");
 
         for (const preset of presets) {
@@ -129,7 +131,7 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
 
     const current = loaded.config.git?.worktrees;
     let start: WorktreeSection = WORKTREE_DEFAULTS;
-    let fields: WorktreeField[] = ["base", "install", "plansSync"];
+    let fields: WorktreeField[] = ["base", "install", "plansSync", "shareSource"];
 
     if (current) {
         p.note(formatRepoConfig({ git: { worktrees: current } }), `Current (${loaded.path})`);
@@ -158,6 +160,7 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
                     { value: "base", label: "base", hint: current.base ?? "not set" },
                     { value: "install", label: "install", hint: current.install ?? "not set" },
                     { value: "plansSync", label: "plansSync", hint: String(current.plansSync ?? false) },
+                    { value: "shareSource", label: "shareSource", hint: String(current.shareSource ?? false) },
                 ],
                 required: true,
                 cancel: "back",
@@ -175,6 +178,7 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
     let base = start.base;
     let install = start.install;
     let plansSync = start.plansSync;
+    let shareSource = start.shareSource;
 
     if (fields.includes("base")) {
         p.note(
@@ -229,6 +233,21 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
         plansSync = confirmed;
     }
 
+    if (fields.includes("shareSource")) {
+        const confirmed = await p.confirm({
+            message: "Share a new worktree's source files with the main checkout on disk (clones, a few seconds more)?",
+            initialValue: start.shareSource ?? true,
+            cancel: "back",
+        });
+
+        if (p.isCancel(confirmed)) {
+            p.cancel("Nothing written.");
+            return 1;
+        }
+
+        shareSource = confirmed;
+    }
+
     const next: RepoConfig = {
         ...loaded.config,
         git: {
@@ -237,6 +256,7 @@ export async function runConfig(options: WorktreeOptions): Promise<number> {
                 ...(base ? { base } : {}),
                 ...(install ? { install } : {}),
                 plansSync: plansSync ?? false,
+                ...(shareSource === undefined ? {} : { shareSource }),
             },
         },
     };
@@ -324,12 +344,30 @@ async function runInit(options: WorktreeOptions): Promise<number> {
     return 0;
 }
 
+/** Best effort: a worktree with its own copy of every file works just as well, so a failure is only reported. */
+async function shareSource({ worktreeRoot, repoRoot }: { worktreeRoot: string; repoRoot: string }): Promise<void> {
+    const startedAt = Date.now();
+
+    try {
+        const { shared, bytes, kept } = await shareTrackedFiles({ from: repoRoot, to: worktreeRoot });
+        log.info({ worktreeRoot, shared, bytes, kept, ms: Date.now() - startedAt }, "worktree source shared");
+        out.log.info(`Shares ${shared} source files (${formatBytes(bytes)}) with ${repoRoot}`);
+    } catch (err) {
+        log.warn({ worktreeRoot, err }, "worktree source not shared");
+        out.log.warn(`Could not share the source files with ${repoRoot}; the worktree has its own copy`);
+    }
+}
+
 async function finishWorktree(args: {
     worktreeRoot: string;
     repoRoot: string;
     policy: ReturnType<typeof worktreePolicy>;
     json: boolean;
 }): Promise<number> {
+    if (args.policy.shareSource) {
+        await shareSource(args);
+    }
+
     if (args.policy.install) {
         out.log.info(`Running ${args.policy.install}`);
         const proc = Bun.spawn(["sh", "-c", args.policy.install], {
