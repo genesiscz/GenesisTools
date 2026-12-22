@@ -164,6 +164,8 @@ function inlineStyles(width: number): string {
 const DOCKED_STYLES = "display: block; position: fixed; top: 0; right: 0; width: 0; height: 0; z-index: 2147483647";
 const HIDDEN_STYLES = "display: none";
 
+/** Set by the cleanup: a storage read that ends after it must not bring this instance back over its successor. */
+let disposed = false;
 let host: HTMLElement | null = null;
 let target: PanelTarget | null = null;
 let preferences: PlacementPreferences = DEFAULT_PLACEMENT_PREFERENCES;
@@ -235,6 +237,7 @@ function layoutKey(kind: PlacementKind, layout: PageLayout): string {
 
 function dock(element: HTMLElement): void {
     element.dataset.placement = "docked";
+    // In fullscreen too: YouTube makes the whole document fullscreen, not the player, so the body stays visible.
     if (element.parentElement !== document.body) {
         keepingScroll(element, () => document.body.appendChild(element));
     }
@@ -397,6 +400,10 @@ function removeSidePanel(): void {
 }
 
 function onNavigate(): void {
+    if (disposed) {
+        return;
+    }
+
     ensureSidePanel();
     ensureChapterTicks();
 }
@@ -551,6 +558,7 @@ document.addEventListener("fullscreenchange", scheduleEvaluate);
 void loadPreferences().finally(onNavigate);
 
 window.__genesisYtCleanup = () => {
+    disposed = true;
     removeSidePanel();
     chrome.storage.onChanged.removeListener(onStorageChange);
     window.removeEventListener("yt-navigate-finish", onNavigate);

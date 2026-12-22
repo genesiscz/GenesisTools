@@ -71,7 +71,9 @@ export async function getPlacementPreferences(): Promise<PlacementPreferences> {
     return parsePlacementPreferences(stored[PLACEMENT_STORAGE_KEY]);
 }
 
-export async function setPlacementPreferences(preferences: PlacementPreferences): Promise<void> {
+/** Changes the named fields only, on top of what is stored now: another tab may have changed the others. */
+export async function patchPlacementPreferences(patch: Partial<PlacementPreferences>): Promise<void> {
+    const preferences = { ...(await getPlacementPreferences()), ...patch };
     await chrome.storage.local.set({ [PLACEMENT_STORAGE_KEY]: preferences });
 }
 

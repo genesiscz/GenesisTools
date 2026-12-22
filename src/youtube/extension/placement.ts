@@ -49,6 +49,24 @@ export interface PlacementPreferences {
 
 export const DEFAULT_PLACEMENT_PREFERENCES: PlacementPreferences = { where: "auto", showInFullscreen: false };
 
+/**
+ * Whether the panel starts folded, or null when nothing says so. "Do not open by itself" wins over everything. Then comes
+ * the last fold in this browser, unless the account turned remembering off, and last the fold saved in the account.
+ */
+export function initialCollapse(options: {
+    account: { autoOpen?: boolean; collapsed?: boolean; rememberCollapse?: boolean };
+    stored: boolean | null;
+}): boolean | null {
+    const { account, stored } = options;
+
+    if (account.autoOpen === false) {
+        return true;
+    }
+
+    const local = account.rememberCollapse === false ? null : stored;
+    return local ?? account.collapsed ?? null;
+}
+
 export type PlacementKind = "rail" | "above-chat" | "docked" | "hidden";
 
 export interface Decision {
