@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
+import { sampleItemIn } from "@genesiscz/utils/meetings/join-items";
 import { isPersonActor } from "@genesiscz/utils/meetings/record";
 import { type Origin, ownerKey, type VoiceSample, voicePrintSchema } from "@genesiscz/utils/meetings/voice-library";
 import type { JournalEntry } from "../../decision-actions";
@@ -69,10 +70,15 @@ export class VerifiedLibrary extends CurrentLibrary {
                     isDeepStrictEqual(row.after, print)
             );
         };
-        /** The meeting whose journal holds the sample's decision now. */
-        const homeOf = (sample: VoiceSample) => input.joinedInto?.get(sample.meeting) ?? sample.meeting;
+        /** The meeting whose journal holds the sample's decision now, and the decided item there. */
+        const homeOf = (sample: VoiceSample, item = sample.question ?? "") => {
+            const record = input.joinedInto?.get(sample.meeting);
+            return record
+                ? { meeting: record.id, ...sampleItemIn(record, sample, item) }
+                : { meeting: sample.meeting, item, moved: false };
+        };
         const entryOf = (sample: VoiceSample, receipt: LearnReceipt) =>
-            entriesByKey.get(sha256Json([homeOf(sample), receipt.token]));
+            entriesByKey.get(sha256Json([homeOf(sample).meeting, receipt.token]));
         /** Why a claim gives no human authority. */
         const unauthorized = (claim: DecisionClaim | undefined) => {
             if (claim?.disposition === "confirmed" && (claim.origin === "direct" || claim.origin === "ratified")) {
@@ -89,20 +95,21 @@ export class VerifiedLibrary extends CurrentLibrary {
                 return "missing-receipt";
             }
 
-            const claim = claimsByKey.get(claimKey(homeOf(sample), receipt.item, receipt.token));
+            const home = homeOf(sample, receipt.item);
+            const claim = claimsByKey.get(claimKey(home.meeting, home.item, receipt.token));
             const why = unauthorized(claim);
             if (why) {
                 return why;
             }
 
-            // A join moves the decision into the joined journal and leaves the print under the recording's old id, so
-            // there the receipt alone ties the two (guess tier only: `joined-away`).
+            // A join moves the decision into the joined journal and leaves the print under the old meeting and item
+            // id, so there the receipt alone ties the two (guess tier only: `joined-away`).
             const entry = entryOf(sample, receipt);
             if (
                 !entry ||
                 entry.at !== sample.confirmedAt ||
                 entry.action.kind !== sample.origin ||
-                (homeOf(sample) === sample.meeting && !journaled(entry, sample, receipt.item))
+                (!home.moved && !journaled(entry, sample, receipt.item))
             ) {
                 return "unproven-source";
             }
@@ -130,7 +137,8 @@ export class VerifiedLibrary extends CurrentLibrary {
                 }
             }
 
-            return unauthorized(claims.find((row) => row.meeting === homeOf(sample) && row.item === sample.question));
+            const home = homeOf(sample);
+            return unauthorized(claims.find((row) => row.meeting === home.meeting && row.item === home.item));
         };
         /** A line a person named by ear: a person's assign entry whose assignment still stands as it gave it. */
         const assigned = (sample: VoiceSample) => {

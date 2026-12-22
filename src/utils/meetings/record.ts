@@ -12,6 +12,7 @@ import { z } from "zod";
 import { calendarEntrySchema, calendarPersonSchema } from "./calendar-entry";
 import { meetingsModeSchema, projectNameSchema } from "./config";
 import { CHANNEL_LAYOUTS } from "./energy";
+import { restoreItemIds } from "./join-items";
 import { MEETING_PLATFORM_IDS } from "./platform";
 import { storedMeetingSeatsSchema } from "./seats";
 import { voiceEvidenceSchema } from "./voice";
@@ -608,6 +609,12 @@ export const joinPartSchema = z.object({
      * joined one (`Speaker 1` to `Speaker 1 (2)`): the earlier recording used the same label, maybe for another person.
      */
     speakerLabels: z.record(z.string().min(1), z.string().min(1)).optional(),
+    /**
+     * The ids this part's items and line assignments had to the ids the join gave them (`i3` to `i1470`), on the one
+     * part that was renumbered. A voice sample keeps the old id of its question. A record joined before 2026-12-22 gets
+     * the map from the join's backup when it is read (`restoreItemIds`).
+     */
+    itemIds: z.record(z.string().min(1), z.string().min(1)).optional(),
 });
 export type JoinPart = z.infer<typeof joinPartSchema>;
 
@@ -1113,6 +1120,10 @@ export class MeetingStore {
         }
 
         repairJoinedVoices(parsed.data);
+        if (parsed.data.join) {
+            restoreItemIds(parsed.data.join);
+        }
+
         return parsed.data;
     }
 

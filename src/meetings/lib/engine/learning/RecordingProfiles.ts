@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
+import { sampleItemIn } from "@genesiscz/utils/meetings/join-items";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
     joinedAway,
@@ -214,7 +215,7 @@ export type ProofRefusal =
     | "migrated"
     /** A correction gave the sample another owner than its item names. */
     | "moved"
-    /** The sample's recording was joined into the meeting that holds its item now. */
+    /** A join moved the sample's item: into the record that absorbed its recording, or to another item number. */
     | "joined-away"
     | "later"
     | "other-project"
@@ -272,8 +273,6 @@ function proofRefusal(options: {
     interface Prior {
         record?: MeetingRecord;
         root?: string;
-        /** The record is the joined one that absorbed the recording. */
-        joined?: boolean;
         items: Map<string, MeetingItem>;
     }
     const priors = new Map<string, Prior>();
@@ -291,7 +290,6 @@ function proofRefusal(options: {
                     row = {
                         record: found,
                         root: voiceRootMeeting(store, found),
-                        joined: !own,
                         items: new Map(found.items.map((item) => [item.id, item])),
                     };
                 } catch (error) {
@@ -335,7 +333,8 @@ function proofRefusal(options: {
             return admitsGuess(guessFrom, sample.origin) ? PERSON_REFUSAL[sample.origin] : "item-not-confirmed";
         }
 
-        const target = sample.question ? source.items.get(sample.question) : undefined;
+        const address = sample.question ? sampleItemIn(source.record, sample, sample.question) : undefined;
+        const target = address && source.items.get(address.item);
         if (target?.status !== "confirmed") {
             return "item-not-confirmed";
         }
@@ -359,7 +358,7 @@ function proofRefusal(options: {
             return clean === false ? "clean-window-false" : "clean-window-other";
         }
 
-        if (sample.transferred || migrated || source.joined) {
+        if (sample.transferred || migrated || address?.moved) {
             return sample.transferred ? "moved" : migrated ? "migrated" : "joined-away";
         }
 

@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
@@ -1042,6 +1043,120 @@ describe("speaker answers and their project voice prints", () => {
             expect(joined?.exclusions).toEqual({ "same-recording": 2 });
         } finally {
             fx.restore();
+        }
+    });
+
+    test("a sample of a recording that a real join renumbered finds its question by the kept map, or by the backup", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { joinMeetings } = await import("./join-recordings");
+        const recording = async (meetingId: string, start: string, lines: number, items: MeetingItem[]) => {
+            const source = { sources: { wisprflow: { meetingId } } };
+            const created = await fx.store.create(
+                { title: meetingId, start, createdBy: "new", project: fx.project, ...source },
+                { command: "new", change: "test" }
+            );
+            const transcript = Array.from({ length: lines }, (_, i) => ({
+                speaker: "Voice",
+                startSec: i * 5,
+                endSec: i * 5 + 5,
+                text: "A fixture line.",
+            }));
+            transcripts.set(meetingId, {
+                ...base,
+                sourceMeetingId: meetingId,
+                start,
+                transcript,
+            });
+            return fx.store.update(created.id, { command: "test", change: "items" }, (draft) => {
+                draft.items = items;
+            });
+        };
+        const transcripts = new Map<string, SourceMeeting>();
+        const fx = await voiceAnswerFixture();
+        const base = await fx.opened.meeting();
+        const { items } = fx.store.read(fx.meeting.id)!;
+        const more = [...items, ...["i4", "i5"].map((id) => meetingItemSchema.parse(speakerRange(id, 20)))];
+        fx.restore();
+        // `moved`: the recording with the answer and three items, before or after one with five.
+        for (const moved of ["later", "earlier"] as const) {
+            const asked = await recording(
+                `asked-${moved}`,
+                moved === "later" ? "2026-11-02T09:00:00Z" : "2026-11-02T08:00:00Z",
+                4,
+                items
+            );
+            const other = await recording(`other-${moved}`, "2026-11-02T08:30:00Z", 5, more);
+            const { entry } = await fx.journal.apply({
+                meeting: asked.id,
+                actor: person,
+                action: { kind: "answer", question: "i2", answer: "Alice Example" },
+            });
+            const print = { ...spokenAt(asked.id, 0, [1, 0]), confirmedAt: entry!.at, question: "i2" };
+            fx.journal.publishBackfilledVoices(
+                asked.id,
+                [
+                    {
+                        project: fx.project,
+                        person: "Alice Example",
+                        owner: { name: "Alice Example" },
+                        model: "fixture-model",
+                        after: print,
+                        token: entry!.token,
+                        item: "i2",
+                        origin: "answer",
+                        acquiredBy: "backfill",
+                        source: sourceForVoicePrint(print, asked.id, `["entry-v1","${asked.id}","line"]`),
+                    },
+                ],
+                false
+            );
+            const next = { ...fx.meeting, id: "later-meeting", start: "2030-01-01T00:00:00Z" };
+            const read = () => RecordingProfiles.read(fx.store, next, "verified");
+            const sample = readVoiceLibrary().library.samples.find((row) => row.meeting === asked.id)!;
+            const taught = () =>
+                read()
+                    ?.guess?.voiceLibrary()
+                    .library.samples.some((row) => row.id === sample.id);
+            expect(taught()).toBe(true);
+            await joinMeetings({
+                store: fx.store,
+                ids: [asked.id, other.id],
+                backupRoot: mkdtempSync(join(tmpdir(), "join-numbers-")),
+                open: async ({ sourceMeetingId }) => {
+                    const meeting = transcripts.get(sourceMeetingId)!;
+                    return {
+                        ...wisprflowSource,
+                        load: async () => meeting,
+                        recordingClock: async () => ({ startedAt: meeting.start }),
+                        evidence: async () => null,
+                        revision: async () => null,
+                    };
+                },
+                probe: async () => ({ durationSec: 70 }),
+            });
+            const whole = fx.store
+                .list()
+                .find((record) => record.join?.parts.some((part) => part.record === asked.id))!;
+            const part = whole.join!.parts.find((one) => one.record === asked.id)!;
+            expect(part.itemIds).toEqual({ i1: "i6", i3: "i7", i2: "i8" });
+            expect(whole.join!.parts.find((one) => one.record === other.id)!.itemIds).toBeUndefined();
+            expect(taught()).toBe(true);
+            // A record from before the map: the backup of the join still tells the numbers.
+            const raw = SafeJSON.parse(readFileSync(fx.store.path(whole.id), "utf8"));
+            for (const one of raw.join.parts) {
+                delete one.itemIds;
+            }
+
+            writeFileSync(fx.store.path(whole.id), SafeJSON.stringify(raw));
+            expect(fx.store.read(whole.id)!.join!.parts).toEqual(whole.join!.parts);
+            expect(taught()).toBe(true);
+            // Without the backup the old number names another item, whose decision is not the sample's.
+            writeFileSync(
+                fx.store.path(whole.id),
+                SafeJSON.stringify({ ...raw, join: { ...raw.join, backup: "/nowhere" } })
+            );
+            expect(fx.store.read(whole.id)!.join!.parts.some((one) => one.itemIds)).toBe(false);
+            expect(taught()).toBeFalsy();
         }
     });
 

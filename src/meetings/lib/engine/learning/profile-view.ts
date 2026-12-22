@@ -4,6 +4,7 @@ import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import {
     joinedAway,
     type MeetingItem,
+    type MeetingRecord,
     type MeetingStore,
     type SpeakerAssignment,
 } from "@genesiscz/utils/meetings/record";
@@ -132,8 +133,8 @@ export interface FrozenLearning extends Selection {
     liveItems?: AuthorityInput["liveItems"];
     /** The speaker assignments of each source meeting now, by id. A sample of an assignment lives only while it does. */
     liveAssignments?: ReadonlyMap<string, readonly SpeakerAssignment[]>;
-    /** The joined record that holds the journal and the items of an absorbed recording, by the recording's old id. */
-    joinedInto?: ReadonlyMap<string, string>;
+    /** The joined record that holds the journal and the items of a recording now, by the id the recording had. */
+    joinedInto?: ReadonlyMap<string, Pick<MeetingRecord, "id" | "join">>;
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
@@ -429,7 +430,7 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
     const journals: JournalEntry[] = [];
     const liveItems = new Map<string, ReadonlyMap<string, MeetingItem>>();
     const liveAssignments = new Map<string, readonly SpeakerAssignment[]>();
-    const joinedInto = new Map<string, string>();
+    const joinedInto = new Map<string, Pick<MeetingRecord, "id" | "join">>();
     if (libraries.create(input.policy).needsJournal) {
         const requested = new Set(input.proofs.map((row) => row.id));
         const journal = new DecisionJournal({ store: input.store });
@@ -443,8 +444,8 @@ export function readLearningSnapshot(input: Selection & { store: MeetingStore })
                 continue;
             }
 
-            if (!own) {
-                joinedInto.set(meeting, record.id);
+            if (record.join) {
+                joinedInto.set(meeting, record);
             }
 
             if (liveItems.has(record.id)) {

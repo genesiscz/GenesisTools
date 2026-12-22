@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { joinedItemIds } from "@genesiscz/utils/meetings/join-items";
 import { nameKey } from "@genesiscz/utils/meetings/people";
 import {
     JOIN_PART_FILE,
@@ -362,23 +363,8 @@ function joinRefusal(parts: LoadedPart[], store: MeetingStore): string | undefin
     return undefined;
 }
 
-function idNumber(id: string): number {
-    return Number(/\d+$/.exec(id)?.[0] ?? 0);
-}
-
-/** Renumbers `ids` after the highest of `kept`, in order, for one prefix. */
-function renumber(
-    prefix: "i" | "a",
-    kept: Array<{ id: string }>,
-    moved: Array<{ id: string }>,
-    map: Map<string, string>
-): void {
-    let next = kept.reduce((max, one) => Math.max(max, idNumber(one.id)), 0);
-
-    for (const one of moved) {
-        next++;
-        map.set(one.id, `${prefix}${next}`);
-    }
+function numberedOf({ record }: LoadedPart) {
+    return { items: record.items, speakers: { assignments: record.speakers.assignments ?? [] } };
 }
 
 /** Both parts' seats on the joined clock: a seat that covered a whole part covers that part's stretch. */
@@ -633,11 +619,9 @@ async function joinLocked({
     const zeroMs = kept.zeroMs;
     const offsets = loaded.map((part) => part.zeroMs - zeroMs);
     // The part with the most items keeps its ids (and its question numbers, so its items come first).
-    const keepsIds = kept.record.items.length >= later.record.items.length ? kept : later;
-    const renumbered = keepsIds === kept ? later : kept;
-    const ids = new Map<string, string>();
-    renumber("i", keepsIds.record.items, renumbered.record.items, ids);
-    renumber("a", keepsIds.record.speakers.assignments ?? [], renumbered.record.speakers.assignments ?? [], ids);
+    const numbering = joinedItemIds([numberedOf(kept), numberedOf(later)]);
+    const { ids } = numbering;
+    const [keepsIds, renumbered] = numbering.renumbered === 1 ? [kept, later] : [later, kept];
     const questions = (part: LoadedPart) => part.record.items.filter((item) => item.kind === "question").length;
     const rounded = { count: 0 };
     // The joined transcript holds the parts' lines in time order: a part's line addresses count after the lines before it.
@@ -734,6 +718,7 @@ async function joinLocked({
             ...(channels ? { channels } : {}),
             ...(part.record.seats ? { seats: part.record.seats } : {}),
             ...(part === later && relabel.size > 0 ? { speakerLabels: Object.fromEntries(relabel) } : {}),
+            ...(part === renumbered && ids.size > 0 ? { itemIds: Object.fromEntries(ids) } : {}),
         };
     });
     const keptSource = sourceRefOf(kept.record);
