@@ -12,6 +12,8 @@ import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { ATTACHMENT_KINDS } from "@app/work/ui/features/comments/attachment-model";
 import { CommentComposer } from "@app/work/ui/features/comments/CommentComposer";
 import { MentionMarkdown } from "@app/work/ui/features/comments/MentionMarkdown";
+import { callWork, unwrapWork } from "@app/work/ui/lib/api";
+import { useCan } from "@app/work/ui/lib/can";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
 import { useWorkWrite, writeWork } from "@app/work/ui/lib/hooks";
@@ -19,7 +21,7 @@ import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
 import { Check, Copy, Pencil } from "lucide-react";
@@ -322,43 +324,147 @@ export function Pairings({ data }: { data: ShowResult }) {
     }
 
     return (
-        <ul className={DETAIL_LIST} data-section="pairings">
-            {pairings.map((pairing) => (
-                <li
-                    key={pairing.connector}
-                    className={cn(DETAIL_ROW, "flex-col gap-1")}
-                    data-pairing={pairing.connector}
-                >
-                    <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
-                        <PairingLink pairing={pairing} />
-                        <span
-                            className={
-                                pairing.state === "in-sync"
-                                    ? "work-tone-success"
-                                    : pairing.state === "drift"
-                                      ? "work-tone-warn"
-                                      : "work-tone-danger"
-                            }
-                        >
-                            {STATE_WORD[pairing.state] ?? pairing.state}
-                            {pairing.driftDirection !== undefined &&
-                                ` (changed ${pairing.driftDirection === "local" ? "here" : "outside"})`}
-                        </span>
-                        {!pairing.enabled && (
-                            <span className="text-xs text-muted-foreground">The connector is off</span>
+        <>
+            <ul className={DETAIL_LIST} data-section="pairings">
+                {pairings.map((pairing) => (
+                    <li
+                        key={pairing.connector}
+                        className={cn(DETAIL_ROW, "flex-col gap-1")}
+                        data-pairing={pairing.connector}
+                    >
+                        <div className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
+                            <PairingLink pairing={pairing} />
+                            <span
+                                className={
+                                    pairing.state === "in-sync"
+                                        ? "work-tone-success"
+                                        : pairing.state === "drift"
+                                          ? "work-tone-warn"
+                                          : "work-tone-danger"
+                                }
+                            >
+                                {STATE_WORD[pairing.state] ?? pairing.state}
+                                {pairing.driftDirection !== undefined &&
+                                    ` (changed ${pairing.driftDirection === "local" ? "here" : "outside"})`}
+                            </span>
+                            {!pairing.enabled && (
+                                <span className="text-xs text-muted-foreground">The connector is off</span>
+                            )}
+                        </div>
+                        {pairing.note !== undefined && <p className="text-xs text-muted-foreground">{pairing.note}</p>}
+                        {pairing.state === "drift" && (
+                            <Resolve
+                                itemRef={data.item.id}
+                                connector={pairing.connector}
+                                name={pairing.displayName ?? pairing.connector}
+                            />
                         )}
-                    </div>
-                    {pairing.note !== undefined && <p className="text-xs text-muted-foreground">{pairing.note}</p>}
-                    {pairing.state === "drift" && (
-                        <Resolve
-                            itemRef={data.item.id}
-                            connector={pairing.connector}
-                            name={pairing.displayName ?? pairing.connector}
-                        />
-                    )}
-                </li>
-            ))}
-        </ul>
+                    </li>
+                ))}
+            </ul>
+            <OutsideDetails key={data.item.id} itemRef={data.item.id} />
+        </>
+    );
+}
+
+/**
+ * The tracker's copy of a paired item as it is there now: its title, status and labels. Each read asks the tracker,
+ * so by default it waits for a click (the setting "Tracker copy of an item" reads it as the item opens). Its key is
+ * outside the "work" keys on purpose: a change of the store marks every work read stale, and that must not ask the
+ * tracker again.
+ */
+function OutsideDetails({ itemRef }: { itemRef: string }) {
+    const can = useCan({ method: "outside" });
+    const { settings } = useWorkSettings();
+    const [asked, setAsked] = useState(false);
+    const outside = useQuery({
+        queryKey: ["work-outside", itemRef],
+        queryFn: async () => unwrapWork("outside", await callWork("outside", { ref: itemRef })),
+        enabled: can && (asked || settings.pairings.outside === "open"),
+        staleTime: Number.POSITIVE_INFINITY,
+    });
+
+    if (!can) {
+        return null;
+    }
+
+    if (outside.data === undefined) {
+        return (
+            <div className="flex flex-col gap-1 px-1 pt-2" data-outside-details="">
+                {outside.isFetching ? (
+                    <p className="m-0 text-xs text-muted-foreground" role="status">
+                        Reading the tracker…
+                    </p>
+                ) : (
+                    <span className="flex flex-wrap items-center gap-2">
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => (asked ? void outside.refetch() : setAsked(true))}
+                        >
+                            Read the tracker copy
+                        </Button>
+                        <span className="text-xs text-muted-foreground">Asks the tracker now.</span>
+                    </span>
+                )}
+                <InlineError error={outside.error} verb="read" typed={false} onRetry={() => void outside.refetch()} />
+            </div>
+        );
+    }
+
+    return (
+        <div className="flex flex-col gap-1 px-1 pt-2" data-outside-details="">
+            <p className="m-0 text-xs text-muted-foreground">In the tracker now</p>
+            <ul className={DETAIL_LIST}>
+                {outside.data.pairings.map((pairing) => {
+                    const remote = pairing.remote;
+                    const labels = [...(remote?.labels ?? []), ...(remote?.tags ?? [])];
+
+                    return (
+                        <li
+                            key={`${pairing.connector}:${pairing.remoteKey}`}
+                            className={cn(DETAIL_ROW, "flex-col gap-0.5 text-[0.8125rem]")}
+                            data-outside={pairing.connector}
+                        >
+                            <span className="font-medium">{remote?.title ?? pairing.remoteKey}</span>
+                            {remote !== null && (
+                                <span className="text-xs text-muted-foreground">
+                                    {[
+                                        remote.status !== undefined
+                                            ? `Status there: ${remote.status.replaceAll("_", " ")}`
+                                            : undefined,
+                                        remote.state !== undefined ? `state ${remote.state}` : undefined,
+                                        remote.severity !== undefined ? `severity ${remote.severity}` : undefined,
+                                    ]
+                                        .filter((part) => part !== undefined)
+                                        .join(", ")}
+                                </span>
+                            )}
+                            {labels.length > 0 && (
+                                <span className="text-xs text-muted-foreground">Labels: {labels.join(", ")}</span>
+                            )}
+                            {pairing.problem !== undefined && (
+                                <span className="text-xs work-tone-warn">{pairing.problem}</span>
+                            )}
+                            <span className="text-xs text-muted-foreground">
+                                Read <When ts={pairing.fetchedTs} />
+                            </span>
+                        </li>
+                    );
+                })}
+            </ul>
+            <span>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    reason={outside.isFetching ? "Reading…" : undefined}
+                    onClick={() => void outside.refetch()}
+                >
+                    Read again
+                </Button>
+            </span>
+            <InlineError error={outside.error} verb="read" typed={false} onRetry={() => void outside.refetch()} />
+        </div>
     );
 }
 

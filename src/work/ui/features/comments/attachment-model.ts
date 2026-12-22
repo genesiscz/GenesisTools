@@ -3,7 +3,9 @@
  * dropped file that the web door copied into the store's folder (kind "file", its target the stored copy). The links
  * and paths that the text, acceptance and comments only name are listed beside them.
  */
+import { serverBase } from "@app/work/ui/lib/connection";
 import type { Change } from "@genesiscz/utils/work/model/change";
+import { WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
 
 /** Where an item names a link or a path: its text, its acceptance, or one comment (by its journal line). */
 export type AttachmentPlace =
@@ -162,7 +164,7 @@ export function storedFileUrl(item: string, target: string): string | undefined 
     const file = normal.slice(at + folder.length);
     return file.length === 0 || file.includes("/")
         ? undefined
-        : `/api/work/attachment/${item}/${encodeURIComponent(file)}`;
+        : `${serverBase()}${WORK_ROUTES.attachment.path(item, file)}`;
 }
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;

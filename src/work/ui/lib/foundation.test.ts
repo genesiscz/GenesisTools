@@ -33,7 +33,7 @@ import {
     verbField,
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
-import { editInverse } from "@app/work/ui/lib/hooks";
+import { editInverse, MINE_KEY, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
 import { matchKeys } from "@app/work/ui/lib/keys";
 import {
     colorsOfKinds,
@@ -75,6 +75,7 @@ import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { NOT_SIGNED_IN, WorkCallError } from "@genesiscz/utils/work/remote/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -196,12 +197,12 @@ function fakeFetch(server: FakeServer): typeof fetch {
             const values = {
                 "web.settings": server.value === undefined ? null : { value: server.value, rev: server.rev },
             };
-            return Response.json({ ok: true, data: { values }, diagnostics: [] });
+            return Response.json({ v: 1, verb: method, ok: true, data: { values }, diagnostics: [], next: [] });
         }
 
         server.value = body.params.value;
         server.rev += 1;
-        return Response.json({ ok: true, data: { rev: server.rev }, diagnostics: [] });
+        return Response.json({ v: 1, verb: method, ok: true, data: { rev: server.rev }, diagnostics: [], next: [] });
     };
 
     return Object.assign(answer, { preconnect: () => undefined });
@@ -1303,5 +1304,59 @@ describe("links from stored data (BackendLink)", () => {
             href: "cursor://file/repo/src/a.ts",
             note: "Opens in Cursor",
         });
+    });
+});
+
+describe("a session that ends while the shell is open", () => {
+    const signedIn = { person: { id: "p_dana0001", handle: "dana", name: "Dana" } };
+    const refused = () =>
+        new WorkCallError(
+            "list",
+            [{ code: NOT_SIGNED_IN, severity: "error", message: "Not signed in to this work server." }],
+            401
+        );
+
+    test("a read refused NOT_SIGNED_IN in the client build signs the tab out and drops the store's answers", async () => {
+        const client = workQueryClient({ hosted: true });
+        client.setQueryData(MINE_KEY, signedIn);
+        client.setQueryData(workKeys.of("show"), { title: "kept" });
+
+        await client
+            .fetchQuery({ queryKey: workKeys.of("list"), queryFn: () => Promise.reject(refused()), retry: false })
+            .catch(() => undefined);
+
+        expect(client.getQueryData(MINE_KEY)).toBeNull();
+        expect(client.getQueryData(workKeys.of("show"))).toBeUndefined();
+    });
+
+    test("a write refused NOT_SIGNED_IN signs it out too; another refusal does not", async () => {
+        const client = workQueryClient({ hosted: true });
+        client.setQueryData(MINE_KEY, signedIn);
+        const other = new WorkCallError("add", [{ code: "NO_ACCESS", severity: "error", message: "No." }], 403);
+
+        await client
+            .getMutationCache()
+            .build(client, { mutationFn: () => Promise.reject(other) })
+            .execute(undefined)
+            .catch(() => undefined);
+        expect(client.getQueryData<unknown>(MINE_KEY)).toEqual(signedIn);
+
+        await client
+            .getMutationCache()
+            .build(client, { mutationFn: () => Promise.reject(refused()) })
+            .execute(undefined)
+            .catch(() => undefined);
+        expect(client.getQueryData(MINE_KEY)).toBeNull();
+    });
+
+    test("the loopback dashboard keeps its shell: no sign-out", async () => {
+        const client = workQueryClient({ hosted: false });
+        client.setQueryData(MINE_KEY, signedIn);
+
+        await client
+            .fetchQuery({ queryKey: workKeys.of("list"), queryFn: () => Promise.reject(refused()), retry: false })
+            .catch(() => undefined);
+
+        expect(client.getQueryData<unknown>(MINE_KEY)).toEqual(signedIn);
     });
 });

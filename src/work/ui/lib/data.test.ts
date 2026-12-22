@@ -185,6 +185,8 @@ describe("a write through the web door", () => {
                 asked.push(body.params.ref);
                 const refused = body.params.ref === "w_b1" && refusals-- > 0;
                 return Response.json({
+                    v: 1,
+                    verb: "reopen",
                     ok: !refused,
                     data: {},
                     diagnostics: refused ? [{ code: "REFUSED", severity: "error", message: "not yet" }] : [],
@@ -420,7 +422,14 @@ describe("bulk tags", () => {
                 most = Math.max(most, running);
                 await Bun.sleep(1);
                 running -= 1;
-                return Response.json({ ok: true, data: { item: { tags: ["ui"] } }, diagnostics: [], next: [] });
+                return Response.json({
+                    v: 1,
+                    verb: "show",
+                    ok: true,
+                    data: { item: { tags: ["ui"] } },
+                    diagnostics: [],
+                    next: [],
+                });
             },
             { preconnect: realFetch.preconnect }
         );

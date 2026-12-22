@@ -14,6 +14,7 @@ import {
     type WorkCallOptions,
     type WorkInput,
 } from "@app/work/ui/lib/api";
+import { WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
@@ -23,10 +24,13 @@ import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import type { CloseCheck, WaitingFor } from "@genesiscz/utils/work/model/item";
+import { isNotSignedIn } from "@genesiscz/utils/work/remote/client";
 import type { SessionRow } from "@genesiscz/utils/work/sessions";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
 import {
     keepPreviousData,
+    MutationCache,
+    QueryCache,
     QueryClient,
     type QueryKey,
     queryOptions,
@@ -43,12 +47,38 @@ export const workKeys = {
     method: <M extends WorkMethodName>(method: M, params: WorkInput<M>) => ["work", method, params] as const,
 };
 
+/** The key of the signed-in person's own answer on a hosted store; null in it means "not signed in". */
+export const MINE_KEY = ["work-auth", "mine"] as const;
+
+/**
+ * The session of this browser ended while the shell was open (revoked, signed out in another tab): the sign-in gate
+ * reads null and shows the join screen again, and no answer of the person who left stays in the cache.
+ */
+export function signedOut(client: QueryClient): void {
+    if (client.getQueryData(MINE_KEY) === null) {
+        return;
+    }
+
+    client.setQueryData(MINE_KEY, null);
+    client.removeQueries({ queryKey: workKeys.all });
+}
+
 /**
  * The query client of a tab, with the dashboard's defaults. A read that fails keeps the data of its last good read
  * (nothing here removes, resets or empties a query), so a list keeps its rows under the line of its ReadError (Y-01).
+ * In the client build (`hosted`), any read or write refused NOT_SIGNED_IN signs the tab out in this one place; the
+ * loopback dashboard of a Mac never meets it.
  */
-export function workQueryClient(): QueryClient {
-    return new QueryClient({
+export function workQueryClient(options: { hosted?: boolean } = {}): QueryClient {
+    const hosted = options.hosted ?? import.meta.env.MODE === WORK_CLIENT_MODE;
+    const onError = (error: unknown): void => {
+        if (hosted && isNotSignedIn(error)) {
+            signedOut(client);
+        }
+    };
+    const client: QueryClient = new QueryClient({
+        queryCache: new QueryCache({ onError }),
+        mutationCache: new MutationCache({ onError }),
         defaultOptions: {
             queries: {
                 // The events stream marks a query stale when its items change, so a read can stay fresh for a while.
@@ -64,6 +94,7 @@ export function workQueryClient(): QueryClient {
             mutations: { networkMode: "always" },
         },
     });
+    return client;
 }
 
 /** The query of one read method. Its key starts with "work" and the method, so an event can mark it stale. */
