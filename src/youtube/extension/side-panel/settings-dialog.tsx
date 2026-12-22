@@ -25,6 +25,7 @@ import {
 import { persistUiLang, useT, useUiLang } from "@ext/shared/i18n";
 import type { AccountSection } from "@ext/side-panel/account-view";
 import { CustomizationSection } from "@ext/side-panel/customization-section";
+import { PlacementSettings } from "@ext/side-panel/placement-settings";
 import { LowBalanceNudge, SubscriptionSection } from "@ext/side-panel/subscription-section";
 import { logger } from "@genesiscz/utils/logger/client";
 import { Button } from "@genesiscz/utils/ui/components/button";
@@ -74,13 +75,17 @@ export function SettingsDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-sm bg-card border-white/10" onOpenAutoFocus={(e) => e.preventDefault()}>
+            <DialogContent
+                className="max-h-[85vh] max-w-sm overflow-y-auto bg-card border-white/10"
+                onOpenAutoFocus={(e) => e.preventDefault()}
+            >
                 <DialogHeader>
                     <DialogTitle className="text-lg">{t("settings.title")}</DialogTitle>
                     <DialogDescription className="text-sm leading-relaxed text-muted-foreground">
                         {user ? t("settings.descSignedIn") : t("settings.descSignedOut")}
                     </DialogDescription>
                 </DialogHeader>
+                <PlacementSettings />
                 {me.isPending && open ? (
                     <div className="flex items-center justify-center py-8 text-muted-foreground">
                         <Loader2 className="size-4 animate-spin" />
