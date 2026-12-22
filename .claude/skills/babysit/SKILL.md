@@ -89,6 +89,8 @@ numbers, `post` and the stop point with AskUserQuestion, and wait. A session the
 5. **Round policy** (the rule is `scripts/policy.ts`; `fill-brief.ts` derives it from the round, the changed-file
    count and `--dedicated-review`, and briefs and judging use that text). Count the fix rounds of the PR; a
    follow-up PR starts again at round 1.
+   - 🛑 **The user's number of rounds is absolute** and beats the numbers below ("1 review round, max one more if
+     security, critical or high"). After the last one, brief no worker: list the new findings and leave them open.
    - Rounds 1 and 2 fix every valid finding. No deferral; a file a valid fix needs is in scope. A rejection needs a
      cited file:line.
    - Round 3 and later fix every valid Critical, High and Major. A Medium or Low is fixed only when it is cheap (about
