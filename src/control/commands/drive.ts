@@ -21,6 +21,7 @@ interface DriveFlags {
     timeout: number;
     dryRun?: boolean;
     savePicture?: string;
+    guide?: string;
     json?: boolean;
 }
 
@@ -102,9 +103,13 @@ async function drive(goal: string, flags: DriveFlags) {
     try {
         const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
         const queue = { picture: flags.picture, confirm: flags.confirm, compose: flags.compose, apps: flags.apps };
+        const guide = flags.guide === undefined ? undefined : resolve(flags.guide);
         const result = await withInterrupt(
             (signal) =>
-                live.drive({ goal, model, instant: flags.instant, ...(model.kind === "apple" ? {} : queue) }, signal),
+                live.drive(
+                    { goal, model, guide, instant: flags.instant, ...(model.kind === "apple" ? {} : queue) },
+                    signal
+                ),
             { handleTermination: true }
         );
         process.exitCode = result.ok ? 0 : 1;
@@ -125,6 +130,13 @@ async function drive(goal: string, flags: DriveFlags) {
         }
         if ("answer" in result && result.answer) {
             out.println(result.answer);
+        }
+        if ("guide" in result && result.guide) {
+            if ("error" in result.guide) {
+                ui.warn(`The guide was not written: ${result.guide.error}`);
+            } else {
+                ui.info(`Guide: ${result.guide.file}`);
+            }
         }
         const proof = result.status === "verified" ? "checked" : "reported, not checked";
         ui.ok(`Done (${proof}): ${result.metrics.actions} actions, ${result.metrics.requests} model calls.`);
@@ -162,6 +174,10 @@ export function registerDriveCommand(program: Command): void {
                 .default("ask")
         )
         .option("--compose", "allow typed text that is not in the goal")
+        .option(
+            "--guide <folder>",
+            "write the steps with marked pictures as guide.md into a new folder (not for apple)"
+        )
         .option("--no-instant", "ask the model also for a plain command")
         .option("--timeout <seconds>", "end the run after this time", wholeNumber, 60)
         .option("--dry-run", "print what a model would get, and do nothing")

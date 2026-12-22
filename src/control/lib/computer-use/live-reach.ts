@@ -65,6 +65,8 @@ export interface HandsDriver extends Pick<DriveHooks, "onProgress"> {
     goTo(windowId: number): void;
     /** Goes to another app. Returns the reason when that is not allowed. */
     enter?(app: string): Promise<string | undefined>;
+    /** A step is about to use this control, and the page has a picture. For a guide. */
+    onTarget?(control: Control, page: Page): Promise<void>;
     /** Throws when the user has new words. The hands ask while they wait. */
     attend?(): void;
     patience?: Partial<typeof PATIENCE>;
@@ -136,6 +138,8 @@ export class Reach {
     private unchecked = 0;
     private dirty = false;
     private sentAt = Number.NEGATIVE_INFINITY;
+    /** The step that has its picture for `onTarget`. */
+    private pictured?: StepReceipt;
     protected receipt: StepReceipt = { effect: "none" };
     protected readonly patience: typeof PATIENCE;
     private readonly observers = new WeakMap<LiveBridge, ReturnType<typeof windowObserver>>();
@@ -312,6 +316,12 @@ export class Reach {
                 continue;
             }
             if ("control" in found) {
+                if (this.driver.onTarget && this.pictured !== this.receipt) {
+                    this.pictured = this.receipt;
+                    await this.observe(true);
+                    continue;
+                }
+                await this.driver.onTarget?.(found.control, this.page);
                 this.receipt.findMs = performance.now() - start;
                 return found.control;
             }

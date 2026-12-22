@@ -68,7 +68,8 @@ A model outside this Mac needs `--share-window`, because it reads the names and 
 prints exactly what it would get and does nothing; `--save-picture <file>` adds the picture with its secrets blacked
 out. A step that cannot be undone asks on the screen first; `--confirm refuse` ends the run there. Other flags:
 `--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose`, `--no-instant`,
-`--timeout <seconds>`, `--json`. It exits 1 when the task is not done. The same from code, with all options:
+`--timeout <seconds>`, `--json`. It exits 1 when the task is not done. `--guide <folder>` writes the steps that ran as
+`guide.md` with a marked picture for each control, to show a person how it is done. The same from code, with all options:
 [Drive a window from a goal](../computer-use/README.md#drive-a-window-from-a-goal).
 
 A drive that takes longer than 0.7 s shows a small window at the top of the screen: the step it does now, the next one,
