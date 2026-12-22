@@ -47,8 +47,16 @@ export async function runNativeSequence(options: {
         options.createSession?.(input) ??
         new NativeControlSession({ app: input.app, provider: input.provider, cursor: input.cursor });
     const stop = () => session.close();
-    const timer = setTimeout(stop, input.timeoutMs);
     options.signal?.addEventListener("abort", stop, { once: true });
+    try {
+        // A build of ax-tool takes no time from the sequence's own limit, and a cancel ends the wait for it.
+        await session.start();
+    } catch (error) {
+        options.signal?.removeEventListener("abort", stop);
+        session.close();
+        throw error;
+    }
+    const timer = setTimeout(stop, input.timeoutMs);
     const windowIds = input.windowIds ?? [undefined];
     const windows = [];
     let failure: string | undefined;

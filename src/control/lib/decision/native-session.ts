@@ -7,7 +7,7 @@ import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/proces
 import { z } from "zod";
 import { createControlEvaluator } from "../model-policy";
 import { OBSERVATION_LIMIT } from "../native-protocol";
-import { axCommandLine, ensureBinary } from "../runner";
+import { axCommandLine, ensureBinaryAsync } from "../runner";
 import { confidenceFor } from "./decisions";
 
 const targetsSchema = z.object({
@@ -58,7 +58,9 @@ interface NativeReply {
 }
 
 export class NativeControlSession {
-    private readonly transport: JsonLineTransport;
+    private readonly args: string[];
+    private transport?: JsonLineTransport;
+    private starting?: Promise<JsonLineTransport>;
     private readonly lifetime = new AbortController();
     private observation?: TargetObservation;
     private evaluate?: Promise<Evaluator>;
@@ -69,23 +71,52 @@ export class NativeControlSession {
             evaluate?: Evaluator;
             transport?: JsonLineTransport;
             cursor?: boolean;
+            /** Hands out the ax-tool binary; it builds a stale one first. A test replaces it. */
+            binary?: typeof ensureBinaryAsync;
         }
     ) {
-        const args = ["control-session", "--app", z.string().trim().min(1).parse(options.app)];
+        this.args = ["control-session", "--app", z.string().trim().min(1).parse(options.app)];
         if (options.cursor === false) {
-            args.push("--no-cursor");
+            this.args.push("--no-cursor");
         }
-        this.transport =
-            options.transport ??
-            new JsonLineProcess({ command: axCommandLine(ensureBinary(), args), maxAnswer: OBSERVATION_LIMIT });
-        logger.debug({ app: options.app }, "Started persistent native control session");
+        this.transport = options.transport;
     }
+
+    /**
+     * Starts the native process, once; the first request does it too. The first session after a change of the Swift
+     * code waits 20 to 60 s for a build here. The process stays responsive meanwhile, and `close` ends the wait.
+     */
+    async start(): Promise<void> {
+        await this.connect();
+    }
+
+    private connect(): Promise<JsonLineTransport> {
+        if (this.transport) {
+            return Promise.resolve(this.transport);
+        }
+        this.starting ??= this.spawnProcess();
+        return this.starting;
+    }
+
+    private async spawnProcess(): Promise<JsonLineTransport> {
+        const { signal } = this.lifetime;
+        const binary = await (this.options.binary ?? ensureBinaryAsync)({ signal, trigger: "control-session" });
+        signal.throwIfAborted();
+        this.transport = new JsonLineProcess({
+            command: axCommandLine(binary, this.args),
+            maxAnswer: OBSERVATION_LIMIT,
+        });
+        logger.debug({ app: this.options.app }, "Started persistent native control session");
+        return this.transport;
+    }
+
     async request(options: { input: Record<string, unknown>; timeoutMs?: number }): Promise<NativeReply> {
         logger.debug({ operation: options.input.op, timeoutMs: options.timeoutMs ?? 30000 }, "Native control request");
+        const transport = await this.connect();
         return z
             .object({ ok: z.boolean(), error: z.string().optional() })
             .passthrough()
-            .parse(await this.transport.request({ ...options, signal: this.lifetime.signal }));
+            .parse(await transport.request({ ...options, signal: this.lifetime.signal }));
     }
     async observe(options: {
         role: string;
@@ -194,6 +225,6 @@ export class NativeControlSession {
     }
     close() {
         this.lifetime.abort();
-        this.transport.close();
+        this.transport?.close();
     }
 }
