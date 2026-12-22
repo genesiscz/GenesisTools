@@ -25,6 +25,8 @@ if (!guardFound) {
 const scopedCss = guardFound ? sidePanelCss.replace(PROPERTY_FALLBACK_GUARD, "@supports (color:red)") : sidePanelCss;
 
 let mountedRoot: Root | null = null;
+let mountedShadow: ShadowRoot | null = null;
+let portal: HTMLElement | null = null;
 // retry: false — our API surfaces "video not found" and other terminal 4xx
 // responses. Retrying keeps `isPending: true` for 7+ seconds (v5 default =
 // 3 retries, 1s+2s+4s backoff), which reads as a broken "Loading summary"
@@ -33,19 +35,20 @@ const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false } },
 });
 
-export function mountSidePanel(shadow: ShadowRoot, target: PanelTarget, placement: "inline" | "fixed"): void {
-    if (mountedRoot) {
-        mountedRoot.unmount();
-        mountedRoot = null;
+/** Mounts once per shadow root; a later call only hands the mounted tree the new target. */
+export function mountSidePanel(shadow: ShadowRoot, target: PanelTarget): void {
+    if (mountedRoot && mountedShadow === shadow) {
+        renderPanel(mountedRoot, target);
+        return;
     }
 
+    mountedRoot?.unmount();
     shadow.replaceChildren();
     const style = document.createElement("style");
     style.textContent = scopedCss;
     shadow.appendChild(style);
     const root = document.createElement("div");
     root.className = "genesis-yt-extension-root";
-    root.dataset.placement = placement;
     shadow.appendChild(root);
     // Sibling of `root` — a portal target inside the shadow root so Radix
     // popups (Select, Dialog…) render here instead of `document.body`,
@@ -55,12 +58,18 @@ export function mountSidePanel(shadow: ShadowRoot, target: PanelTarget, placemen
     portalTarget.dataset.slot = "portal";
     shadow.appendChild(portalTarget);
 
+    portal = portalTarget;
+    mountedShadow = shadow;
     mountedRoot = createRoot(root);
-    mountedRoot.render(
+    renderPanel(mountedRoot, target);
+}
+
+function renderPanel(root: Root, target: PanelTarget): void {
+    root.render(
         <StrictMode>
             <QueryClientProvider client={queryClient}>
-                <PortalContainerProvider container={portalTarget}>
-                    <SidePanel target={target} placement={placement} />
+                <PortalContainerProvider container={portal}>
+                    <SidePanel target={target} />
                 </PortalContainerProvider>
             </QueryClientProvider>
         </StrictMode>
@@ -71,6 +80,7 @@ export function unmountSidePanel(shadow: ShadowRoot | null): void {
     if (mountedRoot) {
         mountedRoot.unmount();
         mountedRoot = null;
+        mountedShadow = null;
     }
 
     shadow?.replaceChildren();

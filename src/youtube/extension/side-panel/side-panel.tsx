@@ -15,13 +15,16 @@ import {
     useSummary,
     useUpdateSettings,
 } from "@ext/api.hooks";
+import { usePanelPlacement } from "@ext/placement-store";
 import { pausePlayer, seekPlayerTo } from "@ext/player-control";
 import { loadUiLang } from "@ext/shared/i18n";
 import type { ExtensionEvent, PlayerChaptersMessage } from "@ext/shared/messages";
+import { getPanelCollapsed, setPanelCollapsed } from "@ext/shared/storage";
 import { type AccountSection, AccountView } from "@ext/side-panel/account-view";
 import { AdminPanelDialog } from "@ext/side-panel/admin-panel";
 import { ChannelPanel } from "@ext/side-panel/channel-panel";
 import { Header } from "@ext/side-panel/header";
+import { PageNotice, PanelShell, ServerNotice, useServerHealth } from "@ext/side-panel/panel-shell";
 import { PlaylistPanel } from "@ext/side-panel/playlist-panel";
 import { connectEventPort } from "@ext/side-panel/port";
 import { SettingsDialog } from "@ext/side-panel/settings-dialog";
@@ -33,31 +36,113 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 declare const __EXT_DEV_RELOAD__: boolean;
 const IS_DEV_BUILD = typeof __EXT_DEV_RELOAD__ !== "undefined" && __EXT_DEV_RELOAD__;
 
-type Placement = "inline" | "fixed";
-
 const VIDEO_DETAIL_TABS: VideoDetailTab[] = ["insights", "summary", "ask", "comments", "transcript"];
 
 function isVideoDetailTab(value: string): value is VideoDetailTab {
     return (VIDEO_DETAIL_TABS as string[]).includes(value);
 }
 
-export function SidePanel({ target, placement }: { target: PanelTarget; placement: Placement }) {
+/** Jobs started per video, so progress is still shown after a trip to another video and back. */
+const runningJobs = new Map<string, Set<number>>();
+
+export function SidePanel({ target }: { target: PanelTarget }) {
     const settings = useSettings();
+    const updateSettings = useUpdateSettings();
     const anchorRef = useRef<HTMLDivElement>(null);
     useApplyAppearance(settings.data?.settings, anchorRef);
+    const placement = usePanelPlacement();
+    const health = useServerHealth();
+    // Kept here, above the per-video panel: a new video keeps the open tab, the fold and the open drawer.
+    const [active, setActive] = useState<VideoDetailTab>("summary");
+    const [collapsed, setCollapsed] = useState(false);
+    const [drawerOpen, setDrawerOpen] = useState(false);
+    const [busyLabel, setBusyLabel] = useState<string | null>(null);
+
+    useEffect(() => {
+        void getPanelCollapsed().then((stored) => {
+            if (stored !== null) {
+                setCollapsed(stored);
+            }
+        });
+    }, []);
+
+    // Panel behavior rules (spec §6): seed the initial tab + collapse from the
+    // user's saved settings once the async query resolves — one-shot so it never
+    // fights the user's own clicks afterward.
+    const seededPanelRef = useRef(false);
+    useEffect(() => {
+        if (seededPanelRef.current || !settings.data) {
+            return;
+        }
+
+        seededPanelRef.current = true;
+        const panel = settings.data.settings.panel ?? {};
+
+        if (panel.defaultTab && isVideoDetailTab(panel.defaultTab)) {
+            setActive(panel.defaultTab);
+        }
+
+        if (panel.autoOpen === false) {
+            setCollapsed(true);
+        } else if (typeof panel.collapsed === "boolean") {
+            setCollapsed(panel.collapsed);
+        }
+    }, [settings.data]);
+
+    const toggleCollapse = useCallback(() => {
+        setCollapsed((prev) => {
+            const next = !prev;
+
+            // Remembered in this browser unless the account turned that off; works without the server.
+            if (settings.data?.settings.panel?.rememberCollapse !== false) {
+                void setPanelCollapsed(next);
+            }
+
+            if (settings.data?.settings.panel?.rememberCollapse) {
+                updateSettings.mutate({ panel: { collapsed: next } });
+            }
+
+            return next;
+        });
+    }, [settings.data, updateSettings]);
+
+    const summary = useSummary(target.kind === "video" ? target.videoId : null, "long");
+    const label = health.isError
+        ? "Offline"
+        : (busyLabel ??
+          (target.kind === "channel"
+              ? "Channel"
+              : target.kind === "playlist"
+                ? "Playlist"
+                : summary.data?.long
+                  ? "Summary"
+                  : "Ask AI"));
 
     // `display: contents` keeps this wrapper out of layout while still giving
     // us a DOM anchor to reach the shadow root and stamp the theme/density
     // attributes onto every `.genesis-yt-extension-root` (panel + portal).
     return (
         <div ref={anchorRef} style={{ display: "contents" }}>
-            {target.kind === "channel" ? (
-                <ChannelPanel handle={target.handle} />
-            ) : target.kind === "playlist" ? (
-                <PlaylistPanel listId={target.listId} />
-            ) : (
-                <VideoPanel videoId={target.videoId} placement={placement} />
-            )}
+            <PanelShell placement={placement} label={label} open={drawerOpen} onOpenChange={setDrawerOpen}>
+                <ServerNotice health={health} />
+                <PageNotice />
+                {target.kind === "channel" ? (
+                    <ChannelPanel handle={target.handle} />
+                ) : target.kind === "playlist" ? (
+                    <PlaylistPanel listId={target.listId} />
+                ) : (
+                    <VideoPanel
+                        key={target.videoId}
+                        videoId={target.videoId}
+                        docked={placement === "docked"}
+                        active={active}
+                        setActive={setActive}
+                        collapsed={collapsed && placement !== "docked"}
+                        onToggleCollapse={placement === "docked" ? () => setDrawerOpen(false) : toggleCollapse}
+                        onBusyChange={setBusyLabel}
+                    />
+                )}
+            </PanelShell>
         </div>
     );
 }
@@ -105,9 +190,23 @@ function useApplyAppearance(settings: UserSettings | undefined, anchorRef: RefOb
     }, [theme, density, anchorRef]);
 }
 
-function VideoPanel({ videoId, placement }: { videoId: string; placement: Placement }) {
-    const [active, setActive] = useState<VideoDetailTab>("summary");
-    const [collapsed, setCollapsed] = useState(false);
+function VideoPanel({
+    videoId,
+    docked,
+    active,
+    setActive,
+    collapsed,
+    onToggleCollapse,
+    onBusyChange,
+}: {
+    videoId: string;
+    docked: boolean;
+    active: VideoDetailTab;
+    setActive: (tab: VideoDetailTab) => void;
+    collapsed: boolean;
+    onToggleCollapse: () => void;
+    onBusyChange: (label: string | null) => void;
+}) {
     const hostRef = useRef<HTMLDivElement>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [adminOpen, setAdminOpen] = useState(false);
@@ -130,43 +229,6 @@ function VideoPanel({ videoId, placement }: { videoId: string; placement: Placem
     const isPowerUser = me.data?.role === "admin" || me.data?.role === "dev";
     const config = useConfig();
     const settings = useSettings();
-    const updateSettings = useUpdateSettings();
-
-    // Panel behavior rules (spec §6): seed the initial tab + collapse from the
-    // user's saved settings once the async query resolves — one-shot so it never
-    // fights the user's own clicks afterward.
-    const seededPanelRef = useRef(false);
-    useEffect(() => {
-        if (seededPanelRef.current || !settings.data) {
-            return;
-        }
-
-        seededPanelRef.current = true;
-        const panel = settings.data.settings.panel ?? {};
-
-        if (panel.defaultTab && isVideoDetailTab(panel.defaultTab)) {
-            setActive(panel.defaultTab);
-        }
-
-        if (panel.autoOpen === false) {
-            setCollapsed(true);
-        } else if (typeof panel.collapsed === "boolean") {
-            setCollapsed(panel.collapsed);
-        }
-    }, [settings.data]);
-
-    // Persist collapse toggles only when the user opted into remembering them.
-    const toggleCollapse = useCallback(() => {
-        setCollapsed((prev) => {
-            const next = !prev;
-
-            if (settings.data?.settings.panel?.rememberCollapse) {
-                updateSettings.mutate({ panel: { collapsed: next } });
-            }
-
-            return next;
-        });
-    }, [settings.data, updateSettings]);
 
     // Mirror the collapsed flag onto the shadow host so `:host([data-collapsed])`
     // can drop the min-height floor. Without it the body collapses but the host
@@ -263,11 +325,18 @@ function VideoPanel({ videoId, placement }: { videoId: string; placement: Placem
     // WS job events drive two things: live progress (spinners + progress bars
     // while a job runs for THIS video) and query invalidation when a job
     // finishes (so "Fetch comments" etc. actually surface their data).
-    const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress | null>(null);
+    const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress | null>(() =>
+        runningJobs.get(videoId)?.size ? { progress: 0, message: null } : null
+    );
     // Only poll the queue while a job is actually in flight — the transcript
     // tab uses it to show how many jobs are ahead.
     const queueStats = useQueueStats(pipelineProgress !== null);
-    const activeJobIdsRef = useRef<Set<number>>(new Set());
+    const activeJobIdsRef = useRef<Set<number>>(runningJobs.get(videoId) ?? new Set());
+    runningJobs.set(videoId, activeJobIdsRef.current);
+
+    useEffect(() => {
+        onBusyChange(pipelineProgress === null ? null : "Working");
+    }, [pipelineProgress, onBusyChange]);
     // Streaming summary:partial payloads (kept past job:completed so the
     // refetched query swaps content in without a flash of emptiness).
     const [partialSummaries, setPartialSummaries] = useState<Partial<Record<SummaryMode, unknown>>>({});
@@ -481,16 +550,15 @@ function VideoPanel({ videoId, placement }: { videoId: string; placement: Placem
     // on the extension root) animate auto→auto height changes on tab switch —
     // the card is what the user sees resize, so the transition lives here.
     const heightAnim = "transition-[height] duration-500 ease-[cubic-bezier(0.4,0,0.2,1)]";
-    const containerClass =
-        placement === "inline"
-            ? `flex h-auto max-h-[min(60vh,640px)] min-h-0 flex-col overflow-hidden rounded-xl border border-white/8 bg-card ${heightAnim}`
-            : `flex h-auto max-h-[min(70vh,720px)] min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-card shadow-2xl shadow-black/40 ${heightAnim}`;
+    const containerClass = docked
+        ? `flex h-auto max-h-full min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-card shadow-2xl shadow-black/40 ${heightAnim}`
+        : `flex h-auto max-h-[min(60vh,640px)] min-h-0 flex-col overflow-hidden rounded-xl border border-white/8 bg-card ${heightAnim}`;
 
     return (
         <div ref={hostRef} className={containerClass}>
             <Header
                 collapsed={collapsed}
-                onToggleCollapse={toggleCollapse}
+                onToggleCollapse={onToggleCollapse}
                 onOpenSettings={() => setSettingsOpen(true)}
             />
             {/* Nested flex (not h-full): percentage heights can't resolve against

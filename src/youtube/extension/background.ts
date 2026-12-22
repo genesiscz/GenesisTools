@@ -85,6 +85,8 @@ export async function handleRequest(req: ExtensionRequest): Promise<ExtensionRes
     const base = cfg.apiBaseUrl.replace(/\/$/, "");
 
     switch (req.type) {
+        case "api:health":
+            return apiCall(`${base}/api/v1/healthz`);
         case "api:listChannels":
             return apiCall(`${base}/api/v1/channels`);
         case "api:ensureChannel":

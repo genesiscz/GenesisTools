@@ -1,3 +1,4 @@
+import { DEFAULT_PLACEMENT_PREFERENCES, PLACEMENT_WHERE, type PlacementPreferences } from "@ext/placement";
 import type { ExtensionConfig } from "@ext/shared/types";
 import { WEB_SERVICES } from "@genesiscz/utils/ui/dashboards";
 
@@ -50,4 +51,36 @@ export async function setExtensionConfig(patch: Partial<ExtensionConfig>): Promi
     }
 
     return getExtensionConfig();
+}
+
+export const PLACEMENT_STORAGE_KEY = "panelPlacement";
+export const COLLAPSED_STORAGE_KEY = "panelCollapsed";
+
+/** Where the panel shows is a setting of this browser, so it works without the server or an account. */
+export function parsePlacementPreferences(value: unknown): PlacementPreferences {
+    const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+    return {
+        where: PLACEMENT_WHERE.find((where) => where === raw.where) ?? DEFAULT_PLACEMENT_PREFERENCES.where,
+        showInFullscreen: raw.showInFullscreen === true,
+    };
+}
+
+export async function getPlacementPreferences(): Promise<PlacementPreferences> {
+    const stored = await chrome.storage.local.get(PLACEMENT_STORAGE_KEY);
+    return parsePlacementPreferences(stored[PLACEMENT_STORAGE_KEY]);
+}
+
+export async function setPlacementPreferences(preferences: PlacementPreferences): Promise<void> {
+    await chrome.storage.local.set({ [PLACEMENT_STORAGE_KEY]: preferences });
+}
+
+export async function getPanelCollapsed(): Promise<boolean | null> {
+    const stored = await chrome.storage.local.get(COLLAPSED_STORAGE_KEY);
+    const value = stored[COLLAPSED_STORAGE_KEY];
+    return typeof value === "boolean" ? value : null;
+}
+
+export async function setPanelCollapsed(collapsed: boolean): Promise<void> {
+    await chrome.storage.local.set({ [COLLAPSED_STORAGE_KEY]: collapsed });
 }

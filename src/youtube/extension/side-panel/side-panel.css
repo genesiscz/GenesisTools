@@ -260,6 +260,86 @@
     min-height: 0;
 }
 
+.yt-notice {
+    border: 1px solid hsl(var(--destructive) / 0.45);
+    border-radius: 0.625rem;
+    background: hsl(var(--card));
+    padding: 0.625rem 0.75rem;
+}
+
+/* Every control in the panel takes a 28px pointer target and shows where the keyboard is. */
+.yt-target {
+    min-width: 28px;
+    min-height: 28px;
+    cursor: pointer;
+}
+
+.genesis-yt-extension-root :is(button, [role="tab"], a, input, select, textarea):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+}
+
+.yt-dock-tab {
+    position: fixed;
+    right: 0;
+    top: 40vh;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 32px;
+    padding: 10px 6px;
+    writing-mode: vertical-rl;
+    border: 1px solid hsl(var(--border));
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.yt-dock-tab:hover {
+    background: hsl(var(--muted));
+}
+
+.yt-dock-drawer {
+    position: fixed;
+    top: 64px;
+    right: 40px;
+    display: flex;
+    flex-direction: column;
+    width: min(400px, calc(100vw - 56px));
+    max-height: calc(100vh - 160px);
+    /* One surface, so the close button reads as the drawer's and not as part of the page under it. */
+    padding: 6px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 16px;
+    background: hsl(var(--card));
+    box-shadow: 0 20px 50px rgb(0 0 0 / 45%);
+}
+
+.yt-dock-drawer[hidden] {
+    display: none;
+}
+
+.yt-dock-close {
+    display: grid;
+    place-items: center;
+    align-self: flex-end;
+    min-width: 28px;
+    min-height: 28px;
+    margin-bottom: 4px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 8px;
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    cursor: pointer;
+}
+
+:host([data-placement="docked"]) {
+    min-height: 0;
+}
+
 /* Themed prose for LLM markdown (Ask answers). Rendered by the shared
    Markdown component (sanitized HTML), styled here with the panel tokens. */
 .yt-md {
