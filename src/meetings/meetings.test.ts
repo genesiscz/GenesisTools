@@ -4967,13 +4967,24 @@ describe("the meetings recorder loop", () => {
             const run = await recordWith({
                 displays: [[builtIn]],
                 steps: ["frames"],
-                blockers: { reads: [[shade]] },
+                blockers: { reads: [[dimmer, shade], [shade]] },
                 neverCapture: { action: "quit", quitApps: ["com.example.dimmer"], relaunch: false },
             });
 
-            expect(run.recorder.quitCalls).toEqual([]);
+            expect(run.recorder.quitCalls).toEqual([["Dimmer"]]);
             expect(run.recorder.launchCalls).toEqual([]);
-            expect(run.state.captureBlockers?.quit).toEqual([]);
+            expect(run.state.captureBlockers?.apps.map((app) => app.name)).toEqual(["Shade"]);
+        });
+
+        test("a recording of the microphone alone takes no system sound, also when a blocker shows up while it runs", async () => {
+            const run = await recordWith({
+                displays: [[builtIn]],
+                steps: ["frames"],
+                audioSources: ["mic"],
+                blockers: { reads: [[]], frameSource: "stream", seen: [dimmer] },
+            });
+
+            expect(run.state.captureBlockers).toMatchObject({ frames: "stream", sound: "none" });
         });
 
         test("ignore: the stream stays and a note names the apps, their displays and the setting", async () => {

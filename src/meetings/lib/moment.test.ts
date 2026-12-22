@@ -2249,7 +2249,7 @@ describe("a joined meeting is one record of sound (join --repair moves the later
                 .sort()
                 .map((name) => {
                     const path = join(folder, name);
-                    return statSync(path).isFile() ? `${name} ${readFileSync(path, "utf8").length}` : name;
+                    return statSync(path).isFile() ? `${name} ${Bun.hash(readFileSync(path))}` : name;
                 });
         };
         const before = [listing(earlier.id), listing(later.id)];
@@ -2382,7 +2382,8 @@ describe("a joined meeting is one record of sound (join --repair moves the later
             ref: fx.record.id,
             open: fx.open,
             backupRoot,
-            encode,
+            // Other bytes than the first repair wrote, so the lost file and the new one cannot be one file.
+            encode: async ({ outPath }) => writeFileSync(outPath, "the whole meeting again"),
             now: new Date(Date.parse(now) + 120_000),
         });
         const again = await repairJoin({ store: fx.store, ref: fx.record.id, open: fx.open, backupRoot, encode });
@@ -2397,9 +2398,12 @@ describe("a joined meeting is one record of sound (join --repair moves the later
             ["abc", 0],
             ["def", 600_000],
         ]);
-        // The file of the whole meeting the slot lost is not left beside the new one.
+        // The file of the whole meeting the slot lost is in the backup, not left beside the new one.
         const lost = first.joinedFile!;
-        expect(existsSync(lost) && lost !== done.joinedFile).toBe(false);
+        expect(done.joinedFile).not.toBe(lost);
+        expect(existsSync(lost)).toBe(false);
+        const kept = join(done.backup!, "derived", fx.record.id, "source-audio", basename(lost));
+        expect(readFileSync(kept, "utf8")).toBe("the whole meeting");
     });
 });
 
