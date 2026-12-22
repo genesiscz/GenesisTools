@@ -2648,6 +2648,8 @@ export class DecisionJournal {
             ...(action.kind === "assign" && isPersonActor(request.actor.kind)
                 ? {
                       adopts: (assignment) =>
+                          // A sample that was heard needs its entry in the journal, also when the line had this name.
+                          !!action.samples ||
                           !this.read(meeting).some(
                               (entry) =>
                                   !entry.revertedBy &&

@@ -1744,6 +1744,8 @@ const voiceSampleRowSchema = z.object({
     soundsLike: z.string().optional(),
     /** Its answer was about other lines: it supports no name. */
     otherLine: z.literal(true).optional(),
+    /** A person played it and named its owner. */
+    heard: z.literal(true).optional(),
     sample: z.number().int().positive(),
     meeting: z.string(),
     seat: z.enum(["mic", "call"]),

@@ -156,6 +156,8 @@ export const DECISION_ACTION_OPTIONS = [
             )
             .optional(),
         lines: z.array(linePointSchema).optional(),
+        /** Saved voice samples of these lines that the person played: each holds this person's voice alone. */
+        samples: z.array(idSchema).min(1).optional(),
     }),
     /** Items back to suggested, each to the state before its own last decision. */
     z.object({ kind: z.literal("reopen"), items: z.array(itemRef).min(1) }),
