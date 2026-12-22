@@ -11,8 +11,10 @@ import type { AstPatchMatch, ClaudeCodePatch } from "../../../lib/patches/define
 import { assertBunModulesReplaceable, type BunModule, extractBunModules, replaceBunModule } from "./bun-binary";
 
 export function readClaudeModules(binary: Buffer, path: string): BunModule[] {
+    let modules: BunModule[];
+
     try {
-        return extractBunModules(binary);
+        modules = extractBunModules(binary);
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(
@@ -22,6 +24,15 @@ export function readClaudeModules(binary: Buffer, path: string): BunModule[] {
             }
         );
     }
+
+    // Seen in every build checked from 2.1.346 to 2.1.354 (2026-12-22): the modules are there with 0 bytes of source.
+    if (modules.find((module) => module.isEntrypoint)?.contents.length === 0) {
+        throw new Error(
+            `${path} holds only compiled bytecode and no JavaScript text, so no patch can match it. Patches work on older builds that still ship the text, such as 2.1.337.`
+        );
+    }
+
+    return modules;
 }
 
 export function embeddedClaudeVersion(modules: BunModule[]): string | undefined {
