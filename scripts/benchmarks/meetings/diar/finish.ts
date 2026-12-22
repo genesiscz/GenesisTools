@@ -31,7 +31,8 @@
  * the record's roster or of the ledger. Ear truth (a line a person heard on a listening page) and record truth (a
  * decision of the meeting record, where one answer can name many lines) are two blocks, never one sum, and the record's
  * answers that name one line are a third. The first label is the baseline: each other label passes the gate when it adds
- * no wrong name and loses no right one on ear truth. With `--gate` a refused label exits 1.
+ * no wrong name and loses no right one on ear truth. A replay that failed, that heard no recording, or that only one of
+ * the two labels has refuses the label too. With `--gate` a refused label exits 1.
  *
  * `rehearsal` reads an `--record as-is` label and prints per meeting and in total, before -> after: the open questions
  * (all, about a speaker, and after the finish by rule set), the transcript lines by disposition, the ledger's truth,
@@ -82,6 +83,7 @@ import {
     changedLines,
     countBy,
     earGate,
+    incomparable,
     invalidity,
     type LineResult,
     piecesOf,
@@ -738,6 +740,7 @@ interface MeetingScore {
     conflicts: Tally;
     questions: number;
     status: string;
+    failed?: string;
     questionsBy?: Readonly<Record<string, number>>;
     evidence: ReturnType<typeof evidenceOf>;
 }
@@ -791,6 +794,7 @@ function score(): void {
                 conflicts: disputed,
                 questions: run.questions?.total ?? 0,
                 status: run.failed ?? run.status,
+                ...(run.failed ? { failed: run.failed } : {}),
                 questionsBy: run.questions?.by,
                 evidence,
             };
@@ -821,8 +825,18 @@ function score(): void {
 
     // The first label is the baseline of the others. Record truth never fails a change: it is printed above.
     const [baseline, ...others] = Object.entries(report);
-    for (const [label, { total }] of others) {
-        const refused = earGate({ before: baseline![1].total.ear, after: total.ear });
+    const health = (meetings: Record<string, MeetingScore>) =>
+        Object.fromEntries(
+            Object.entries(meetings).map(([meeting, { failed, evidence }]) => [
+                meeting,
+                { failed, unavailable: evidence.unavailable },
+            ])
+        );
+    for (const [label, { total, meetings }] of others) {
+        const refused = [
+            ...incomparable({ before: health(baseline![1].meetings), after: health(meetings) }),
+            ...earGate({ before: baseline![1].total.ear, after: total.ear }),
+        ];
         out.log.info(
             `gate on ear truth, ${label} against ${baseline![0]}: ${refused.length ? refused.join("; ") : "holds"}`
         );

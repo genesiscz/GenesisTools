@@ -10,6 +10,7 @@ import {
     analysisMisses,
     changedLines,
     earGate,
+    incomparable,
     invalidity,
     type LineResult,
     personConfirmed,
@@ -329,6 +330,19 @@ describe("rehearsal rules", () => {
         expect(earGate({ before, after: { ...before, wrong: 3, guessWrong: 5 } })).toHaveLength(1);
         expect(earGate({ before, after: { ...before, guessWrong: 7 } })).toHaveLength(1);
         expect(earGate({ before, after: { ...before, guessRight: 21 } })).toHaveLength(1);
+    });
+
+    it("refuses to compare a replay that heard no recording, failed, or has no twin", () => {
+        const heard = { unavailable: [] };
+        expect(incomparable({ before: { a: heard, b: heard }, after: { a: heard, b: heard } })).toEqual([]);
+        expect(incomparable({ before: { a: heard }, after: { a: { unavailable: ["source unreadable"] } } })).toEqual([
+            "after a: source unreadable",
+        ]);
+        expect(incomparable({ before: { a: { failed: "no space", unavailable: [] } }, after: { a: heard } })).toEqual([
+            "before a: no space",
+        ]);
+        expect(incomparable({ before: { a: heard, b: heard }, after: { a: heard } })).toEqual(["after b: no replay"]);
+        expect(incomparable({ before: { a: heard }, after: { a: heard, b: heard } })).toEqual(["before b: no replay"]);
     });
 
     const line = (index: number, shown: string | null, disposition: LineResult["disposition"]): LineResult => ({

@@ -193,3 +193,33 @@ export function earGate({ before, after }: { before: NamedCounts; after: NamedCo
         ...(is.right < was.right ? [`right names ${was.right} -> ${is.right}`] : []),
     ];
 }
+
+/** What the gate reads of one scored replay besides its names. */
+export interface ReplayHealth {
+    readonly failed?: string;
+    readonly unavailable: readonly string[];
+}
+
+/**
+ * Why two labels cannot be compared at all: a replay that failed or heard no recording, or a meeting that only one of
+ * them has. A replay without its recording analysis still shows names from the other rules, so its score looks normal.
+ */
+export function incomparable(input: {
+    before: Readonly<Record<string, ReplayHealth>>;
+    after: Readonly<Record<string, ReplayHealth>>;
+}): string[] {
+    const { before, after } = input;
+    const broken = (side: string, runs: Readonly<Record<string, ReplayHealth>>) =>
+        Object.entries(runs).flatMap(([meeting, run]) => {
+            const why = run.failed ?? run.unavailable[0];
+            return why === undefined ? [] : [`${side} ${meeting}: ${why}`];
+        });
+    const missing = (side: string, from: object, to: object) =>
+        Object.keys(from).flatMap((meeting) => (meeting in to ? [] : [`${side} ${meeting}: no replay`]));
+    return [
+        ...broken("before", before),
+        ...broken("after", after),
+        ...missing("after", before, after),
+        ...missing("before", after, before),
+    ];
+}
