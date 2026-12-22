@@ -130,6 +130,28 @@ describe("rebase-with-oracle --upstream", () => {
     });
 });
 
+describe("rebase-with-oracle with a base that moves", () => {
+    test("counts and audits against the commit the base named before the rebase", async () => {
+        repo = await TestRepo.create({ prefix: "rwo-moving-base-" });
+        await repo.commit({ file: "a.txt", content: "one\n", message: "app" });
+        await repo.checkout("feat", { create: true });
+        await repo.commit({ file: "b.txt", content: "b\n", message: "feat b" });
+        await repo.checkout("master");
+        await repo.commit({ file: "m.txt", content: "m\n", message: "upstream" });
+        const oracleTree = await tagOracle(repo, "master", { "b.txt": "b\n" });
+        // HEAD@{1} names master now and the pre-rebase tip of feat once the rebase has moved HEAD.
+        await repo.checkout("master");
+        await repo.checkout("feat");
+
+        const res = await run(repo, ["oracle/t", "HEAD@{1}"]);
+
+        expect(res.exitCode).toBe(0);
+        expect(res.stdout).toContain("commits on top of HEAD@{1}: 1\n");
+        expect(res.stdout).toContain("every surviving commit is line-identical");
+        expect(await repo.tree("HEAD")).toBe(oracleTree);
+    });
+});
+
 describe("rebase-with-oracle --empty=keep --reapply-cherry-picks", () => {
     test("a commit whose patch is already upstream survives as an empty commit", async () => {
         repo = await TestRepo.create({ prefix: "rwo-cherry-" });
