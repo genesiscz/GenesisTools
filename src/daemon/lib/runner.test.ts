@@ -10,7 +10,7 @@ import { shellQuote } from "@genesiscz/utils/shell/quote";
 import { skip } from "@genesiscz/utils/test/skip";
 import { taskWorkingDir } from "./config";
 import { runTask, runUsage, TASK_SIGTERM_CLEANUP_MS, TASK_SIGTERM_GRACE_MS, taskArgv, taskPath } from "./runner";
-import type { DaemonTask } from "./types";
+import type { DaemonTask, RunResult } from "./types";
 
 const tempDirs: string[] = [];
 
@@ -41,6 +41,34 @@ afterEach(() => {
     }
 });
 
+const HELD_TIMEOUT_MS = 400;
+
+/** The runner's two limits, which end when the test says so and never by the clock: a slow Mac cannot reach one first. */
+function heldLimits() {
+    const limits = new Map<number, () => void>();
+    const startTimer = globalThis.setTimeout;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== HELD_TIMEOUT_MS && ms !== TASK_SIGTERM_GRACE_MS) {
+            return startTimer(run, ms);
+        }
+
+        limits.set(ms, run);
+        return startTimer(() => undefined, 0);
+    }) as typeof setTimeout);
+    return {
+        set: () => [...limits.keys()],
+        reach: (ms: number) => limits.get(ms)?.(),
+        /** The task ended, so nothing may signal its process group any more. */
+        ended: () => limits.clear(),
+        /** Ends a task that still runs (SIGTERM, then the SIGKILL of the grace), and gives the timers back. */
+        release: () => {
+            limits.get(HELD_TIMEOUT_MS)?.();
+            limits.get(TASK_SIGTERM_GRACE_MS)?.();
+            timers.mockRestore();
+        },
+    };
+}
+
 describe("taskPath", () => {
     it("puts the checkout first, so a bare `tools` task resolves, and adds the system bin folders", () => {
         const repo = resolve(import.meta.dir, "../../..");
@@ -63,19 +91,29 @@ describe("runTask", () => {
     // works; this is a separate runTask Windows-portability gap, not a hang).
     it.skipIf(skip.onWindows)("times out a command that prints output but never exits", async () => {
         const logsDir = makeTempDir();
+        const printed = join(makeTempDir(), "printed");
+        const limits = heldLimits();
         const task: DaemonTask = {
             name: "hung-task",
-            command: `${process.execPath} -e "console.log('work done'); setInterval(() => {}, 1000)"`,
+            command: `echo work done; touch ${printed}; while :; do sleep 0.02; done`,
             every: "every 1 minute",
             retries: 0,
             enabled: true,
-            timeoutMs: 200,
+            timeoutMs: HELD_TIMEOUT_MS,
         };
+        let result: RunResult;
 
-        const started = Date.now();
-        const result = await runTask(task, 1, logsDir);
+        try {
+            const running = runTask(task, 1, logsDir);
+            expect(await waitForPath(printed, { timeoutMs: 60_000 })).toBe(true);
+            limits.reach(HELD_TIMEOUT_MS);
+            // Nobody reaches the second limit: the SIGTERM alone ends the shell and its children.
+            result = await running;
+            limits.ended();
+        } finally {
+            limits.release();
+        }
 
-        expect(Date.now() - started).toBeLessThan(2_000);
         expect(result.exitCode).toBeNull();
 
         const log = readFileSync(result.logFile, "utf-8");
@@ -94,17 +132,7 @@ describe("runTask", () => {
         const appeared = async (name: string) => {
             expect(await waitForPath(step(name), { timeoutMs: 60_000 })).toBe(true);
         };
-        const timeoutMs = 400;
-        const limits = new Map<number | undefined, () => void>();
-        const startTimer = globalThis.setTimeout;
-        const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-            if (ms !== timeoutMs && ms !== TASK_SIGTERM_GRACE_MS) {
-                return startTimer(run, ms);
-            }
-
-            limits.set(ms, run);
-            return startTimer(() => undefined, 0);
-        }) as typeof setTimeout);
+        const limits = heldLimits();
         const task: DaemonTask = {
             name: "slow-cleanup-task",
             command: [
@@ -116,20 +144,20 @@ describe("runTask", () => {
             every: "every 1 minute",
             retries: 0,
             enabled: true,
-            timeoutMs,
+            timeoutMs: HELD_TIMEOUT_MS,
         };
 
         try {
             const running = runTask(task, 1, logsDir);
             await appeared("ready");
-            expect([...limits.keys()]).toEqual([timeoutMs]);
-            limits.get(timeoutMs)?.();
+            expect(limits.set()).toEqual([HELD_TIMEOUT_MS]);
+            limits.reach(HELD_TIMEOUT_MS);
             await appeared("cleaning");
             // The cleanup runs, and only the grace can end it.
-            expect([...limits.keys()]).toEqual([timeoutMs, TASK_SIGTERM_GRACE_MS]);
+            expect(limits.set()).toEqual([HELD_TIMEOUT_MS, TASK_SIGTERM_GRACE_MS]);
             writeFileSync(step("finish"), "");
             const result = await running;
-            limits.clear();
+            limits.ended();
 
             // Only stdout records: the meta record repeats the command, which contains both words.
             const stdout = readFileSync(result.logFile, "utf-8")
@@ -142,10 +170,7 @@ describe("runTask", () => {
             expect(result.exitCode).toBeNull();
             expect(TASK_SIGTERM_GRACE_MS).toBeGreaterThan(TASK_SIGTERM_CLEANUP_MS);
         } finally {
-            // A test that failed on its way ends the task too: SIGTERM, then the SIGKILL of the grace.
-            limits.get(timeoutMs)?.();
-            limits.get(TASK_SIGTERM_GRACE_MS)?.();
-            timers.mockRestore();
+            limits.release();
         }
     });
 
@@ -252,19 +277,20 @@ describe("taskArgv", () => {
         "a high task started from a background process is not throttled, a low one is",
         async () => {
             // A daemon from a Background plist (before Standard); `taskpolicy -b` puts this parent in the same state.
-            const priorityOf = async (priority: "high" | "low"): Promise<number> => {
-                const proc = Bun.spawn(["/usr/sbin/taskpolicy", "-b", ...taskArgv("ps -o pri= -p $$", priority)], {
+            // The state itself (PRIO_DARWIN_PROCESS: 1 is background), never the PRI of `ps`: the scheduler lowers that one
+            // on a busy Mac.
+            const state = "/usr/bin/perl -e 'print getpriority(4, 0)'";
+            const throttled = async (priority: "high" | "low"): Promise<string> => {
+                const proc = Bun.spawn(["/usr/sbin/taskpolicy", "-b", ...taskArgv(state, priority)], {
                     env: process.env,
                     stdout: "pipe",
                     stderr: "pipe",
                 });
                 const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-                return Number(stdout.trim());
+                return stdout;
             };
 
-            // PRI 4 is darwin background; an unthrottled process sits at the default 31.
-            expect(await priorityOf("low")).toBe(4);
-            expect(await priorityOf("high")).toBeGreaterThan(4);
+            expect(await Promise.all([throttled("low"), throttled("high")])).toEqual(["1", "0"]);
         },
         20_000
     );
@@ -282,7 +308,8 @@ describe("run log meta", () => {
         };
         const result = await runTask(task, 1, logsBaseDir, {
             reason: "catch-up",
-            priority: "low",
+            // Not `low`: a busy Mac hardly runs a background process, and this test is about the record.
+            priority: "high",
             scheduledFor: new Date("2026-10-12T01:00:00.000Z"),
         });
         const meta = SafeJSON.parse(readFileSync(result.logFile, "utf8").split("\n")[0] ?? "{}", { strict: true });
@@ -290,7 +317,7 @@ describe("run log meta", () => {
         expect(meta).toMatchObject({
             type: "meta",
             reason: "catch-up",
-            priority: "low",
+            priority: "high",
             scheduledFor: "2026-10-12T01:00:00.000Z",
         });
         expect(result.exitCode).toBe(0);
@@ -356,11 +383,12 @@ describe("run log meta", () => {
         "logs the process's own lifetime, without the wait for a pipe a child keeps open",
         async () => {
             const logsBaseDir = makeTempDir();
-            // The shell exits at once, while a background sleep keeps stdout open: the runner waits its drain grace for the
-            // pipe, which duration_ms holds and wallMs must not.
+            // The shell exits at once, while a child keeps stdout open until this test's folder is gone: the runner waits
+            // its drain grace for the pipe, which duration_ms holds and wallMs must not.
+            const held = makeTempDir();
             const task: DaemonTask = {
                 name: "drain-task",
-                command: "sleep 1 & exit 0",
+                command: `(while [ -d ${held} ]; do sleep 0.02; done) & exit 0`,
                 every: "every 1 hour",
                 retries: 0,
                 enabled: true,
