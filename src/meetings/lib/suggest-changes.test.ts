@@ -824,16 +824,6 @@ test("automatic recognizes current call activity without a recorder account and 
         expect(read(conflict)[0]?.band).not.toBe("applied");
         expect(read(plan(mode, { ...inputs, record: conflict }))[0]?.band).toBe("applied");
     }
-    const caption = {
-        index: 0,
-        person: rival,
-        bounded: true,
-        observationGroup: "meeting-ui:test",
-        frames: "c".repeat(64),
-    };
-    expect(read(plan("automatic", { ...inputs, speakerCues: [caption] }))[0]?.band).not.toBe("applied");
-    expect(read(plan("automatic", { ...inputs, speakerCues: [{ ...caption, bounded: false }] }))[0]).toEqual(rows[0]);
-    expect(read(plan("automatic", { ...inputs, speakerCues: [{ ...caption, person }] }))[0]).toEqual(rows[0]);
     const withdrawn = plan("automatic", { ...inputs, record: proposed, hearings: [] });
     expect(read(withdrawn)[0]?.band).not.toBe("applied");
     const restored = plan("automatic", { ...inputs, record: withdrawn });
@@ -1093,14 +1083,6 @@ test("contrasting room voices can restore an optional source guess, never a spea
     expect(read(plan({ ...data, record: after }))).toEqual(out);
     const noGuess = (r: MeetingRecord) => expect(read(r).entries[changed]?.suggestedSpeaker).toBeUndefined();
     noGuess({ ...after, seats: undefined });
-    noGuess(
-        plan({
-            ...data,
-            speakerCues: [
-                { index: changed, person: "Other Guest", bounded: true, frames: "x", observationGroup: "screen" },
-            ],
-        })
-    );
     const question = out.entries.find((row) => row.questioned);
     expect(question?.guess).not.toBe(true);
     const promise = "I will send the link.";

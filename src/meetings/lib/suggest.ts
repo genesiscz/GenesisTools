@@ -323,7 +323,6 @@ export interface SuggestInputs {
     hearings?: readonly Hearing[];
     /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
     channelAlternatives?: ReadonlyMap<number, Hearing>;
-    speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     /** The microphone channel's share of the audio energy over a time range (R2.1), when the audio is at hand. */
     energyMicShare?: (fromSec: number, toSec: number) => number | undefined;
     voice?: LineVoice[];
@@ -584,7 +583,6 @@ function buildSuggestions(
                   record,
                   speakers,
                   hearings: options.hearings,
-                  captions: options.speakerCues,
                   alternatives: options.channelAlternatives,
               })
             : undefined;
@@ -803,9 +801,7 @@ function buildSuggestions(
         stretchTargets,
         materialReview: policy.material,
         actionMentions: policy.material ? actionMentions(options.meeting.transcript, options.points ?? []) : undefined,
-        ...(policy.material && attribution.heard?.size
-            ? { recording: { record, heard: attribution.heard, speakerCues: options.speakerCues } }
-            : {}),
+        ...(policy.material && attribution.heard?.size ? { recording: { record, heard: attribution.heard } } : {}),
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,

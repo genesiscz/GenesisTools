@@ -32,8 +32,6 @@ export interface RecordingReport {
     profiles?: { policy: string; eligible: number; excluded: number; cleanWindows: number; voiceLabels: number };
     screen?: {
         frames: number;
-        cues: number;
-        bounded: number;
         status: string;
         regions: number;
         spellings: number;

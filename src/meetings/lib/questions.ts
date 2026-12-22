@@ -64,7 +64,6 @@ export interface QuestionContext {
     recording?: {
         record: MeetingRecord;
         heard: ReadonlyMap<number, import("./engine/input/RecordingObservations").Hearing>;
-        speakerCues?: readonly import("./engine/context/ScreenActivity").ScreenSpeakerCue[];
     };
     callMutes?: MutedCallLines;
     speakers?: LineSpeakers;

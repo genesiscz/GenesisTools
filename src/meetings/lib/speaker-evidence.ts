@@ -297,8 +297,6 @@ const EVIDENCE_GAP_SEC = 120;
 
 export interface EvidenceFinding {
     activity?: "current" | "paired" | "recurring" | "declared-input" | "possible-input" | "stale" | "disputed";
-    screen?: string;
-    screenConflict?: boolean;
     speaker?: string;
     candidates?: string[];
     rules: string[];
@@ -1493,7 +1491,7 @@ function rangesOf(evidence: EvaluatedEvidence, ties?: ReadonlySet<number>): { it
             const indicatorIgnored = "indicatorReason" in outcome;
             const eligible = speakers.eligibility.get(line.index)!;
             // A voice finding and a channel finding stay apart, so a range's rules and voice evidence fit every line.
-            const key = `${speakers.key(line.index)}|${finding.activity ?? ""}|${finding.screen ?? ""}|${finding.elimination ?? false}|${finding.speaker ?? ""}|${(finding.candidates ?? []).join(",")}|${finding.listen ? "listen" : ""}|${finding.rules.includes(MeetingRule.Voice) ? "voice" : ""}|${finding.conflict ? "conflict" : ""}`;
+            const key = `${speakers.key(line.index)}|${finding.activity ?? ""}|${finding.elimination ?? false}|${finding.speaker ?? ""}|${(finding.candidates ?? []).join(",")}|${finding.listen ? "listen" : ""}|${finding.rules.includes(MeetingRule.Voice) ? "voice" : ""}|${finding.conflict ? "conflict" : ""}`;
 
             // Two rows of one label in one second have one address: each keeps its own range and judgment.
             const tied = ties?.has(line.index) === true;
@@ -1539,8 +1537,6 @@ function rangesOf(evidence: EvaluatedEvidence, ties?: ReadonlySet<number>): { it
                     rules: finding.rules,
                     evidence: {
                         channel: micFinding ? "mic" : "system",
-                        ...(finding.screen ? { screenActivity: finding.screen } : {}),
-                        ...(finding.screenConflict ? { labelConflict: true } : {}),
                         ...(tied ? { transcriptLine: line.index } : {}),
                         ...(finding.activity
                             ? {

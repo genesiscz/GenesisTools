@@ -106,7 +106,6 @@ export class RecurringCallActivity extends CallActivity {
         }
 
         const eligible = this.speakers.eligibility.get(line.index);
-        const caption = this.cues.get(line.index);
         const observed = Object.keys(line.speaking).filter((name) => line.speaking[name]! > 0);
         const provider = this.record.participants.find((p) => sameName(p.name, line.label));
         if (
@@ -125,7 +124,6 @@ export class RecurringCallActivity extends CallActivity {
             line.tie ||
             this.device(person) ||
             (line.voice?.person && !sameName(line.voice.person, person)) ||
-            (caption?.bounded && !sameName(caption.person, person)) ||
             observed.some((name) => !sameName(name, person)) ||
             !line.liveName ||
             !sameName(line.liveName, person) ||

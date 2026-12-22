@@ -80,9 +80,6 @@ export class RepeatedLabelReview extends FocusedReview {
             return report;
         }
         const indexed = new Map(Array.from(speakers.observations(), (line) => [line.index, line]));
-        const captions = new Map(
-            recording.speakerCues?.filter((cue) => cue.bounded).map((cue) => [cue.index, cue.person])
-        );
         const groups = Map.groupBy(
             Array.from(recording.heard.values()).filter((h) => {
                 const line = indexed.get(h.index);
@@ -140,11 +137,9 @@ export class RepeatedLabelReview extends FocusedReview {
             }
             for (const h of matches) {
                 const line = indexed.get(h.index)!;
-                const caption = captions.get(h.index);
                 const first = matches[0] === h ? matches[1]! : matches[0]!;
                 const last = matches.at(-1) === h ? matches.at(-2)! : matches.at(-1)!;
                 if (
-                    (caption && !sameName(caption, label)) ||
                     (line.voice?.person && !sameName(line.voice.person, label)) ||
                     Object.keys(line.speaking).some((name) => line.speaking[name]! > 0 && !sameName(name, label)) ||
                     last.toSec - first.fromSec < 60

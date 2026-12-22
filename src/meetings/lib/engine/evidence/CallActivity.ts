@@ -12,7 +12,6 @@ import type { Hearing } from "../input/RecordingObservations";
 export class CallActivity {
     protected readonly heard;
     protected readonly people;
-    protected readonly cues;
     protected readonly record: MeetingRecord;
     protected readonly speakers: LineSpeakers;
     protected readonly alternatives: ReadonlyMap<number, Hearing>;
@@ -20,19 +19,16 @@ export class CallActivity {
         record,
         speakers,
         hearings,
-        captions = [],
         alternatives = new Map(),
     }: {
         record: MeetingRecord;
         speakers: LineSpeakers;
         hearings: readonly Hearing[];
-        captions?: readonly import("../context/ScreenActivity").ScreenSpeakerCue[];
         alternatives?: ReadonlyMap<number, Hearing>;
     }) {
         this.record = record;
         this.speakers = speakers;
         this.alternatives = alternatives;
-        this.cues = new Map(captions.map((cue) => [cue.index, cue]));
         this.heard = new Map(hearings.map((row) => [row.index, row]));
         this.people = record.participants.filter((p) => !p.self).map((p) => p.name);
     }
@@ -58,15 +54,12 @@ export class CallActivity {
             !this.people.some((person) => sameName(person, line.label) && !sameName(person, local)) &&
             (!line.voice?.person || sameName(line.voice.person, local))
         ) {
-            const caption = this.cues.get(line.index);
-            if (!caption?.bounded || sameName(local, caption.person)) {
-                return {
-                    speaker: local,
-                    confidence: 0.8,
-                    activity: "paired",
-                    rules: [MeetingRule.Channel, MeetingRule.Energy, MeetingRule.SpeakingIndicator],
-                };
-            }
+            return {
+                speaker: local,
+                confidence: 0.8,
+                activity: "paired",
+                rules: [MeetingRule.Channel, MeetingRule.Energy, MeetingRule.SpeakingIndicator],
+            };
         }
         if (
             eligible?.channel.side !== "call" ||
@@ -87,13 +80,10 @@ export class CallActivity {
         const exact =
             heard?.verified && heard.fromSec === line.startSec && heard.toSec === line.endSec && heard.side === "call";
         const provider = this.people.some((name) => sameName(line.label, name));
-        const caption = this.cues.get(line.index);
-        const opposition = caption?.bounded && active && !sameName(caption.person, active);
         const agrees = person && (line.liveName ? sameName(line.liveName, person) : sameName(line.label, person));
         if (
             person &&
             agrees &&
-            !opposition &&
             (!provider || sameName(line.label, person)) &&
             !line.tie &&
             !this.device(person) &&
@@ -117,30 +107,23 @@ export class CallActivity {
                     ...(line.liveName ? [MeetingRule.LiveName] : []),
                 ],
                 activity: "current",
-                screen: caption?.frames,
             };
         }
         // A carried indicator is specifically missing information. A source
         // label must not become the fallback winner of a dispute with itself.
         const stale = signal.kind === "ignored" || (signal.kind === "unknown" && Object.keys(line.speaking).length > 0);
         const conflict =
-            opposition ||
             (active && !agrees) ||
             (active && !sameName(line.label, active)) ||
             (exact && (heard.kind === "multiple" || heard.kind === "overlap")) ||
             !eligible.choices.some((name) => sameName(name, line.label));
-        if (
-            opposition ||
-            (provider && (stale || conflict) && (!earlier?.speaker || sameName(earlier.speaker, line.label)))
-        ) {
+        if (provider && (stale || conflict) && (!earlier?.speaker || sameName(earlier.speaker, line.label))) {
             return {
                 candidates: eligible.choices,
                 confidence: 0.4,
                 rules: [MeetingRule.Channel],
                 listen: true,
                 activity: stale ? "stale" : "disputed",
-                screen: caption?.frames,
-                screenConflict: !!opposition,
             };
         }
         return earlier;

@@ -112,7 +112,6 @@ export class DeclaredInputActivity extends RecurringCallActivity {
         const row = primary ?? this.alternatives.get(line.index);
         const person = row?.group && this.peopleByGroup.get(row.group);
         const eligible = this.speakers.eligibility.get(line.index);
-        const cue = this.cues.get(line.index);
         if (
             !row ||
             !person ||
@@ -121,7 +120,6 @@ export class DeclaredInputActivity extends RecurringCallActivity {
             !eligible.choices.some((name) => sameName(name, person)) ||
             (line.voice?.person && !sameName(line.voice.person, person)) ||
             (earlier?.speaker && !sameName(earlier.speaker, person)) ||
-            (cue?.bounded && !sameName(cue.person, person)) ||
             (row.side === "call" && line.muted?.some((n) => sameName(n, person)))
         ) {
             return prior;
