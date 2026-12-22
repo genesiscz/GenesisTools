@@ -1410,6 +1410,19 @@ describe.concurrent("verify reads the site of a base-side row from R", () => {
         expect(await verify({ "app/use.ts": null })).toEqual([expect.stringMatching(/^3 app\/use\.ts /)]);
     });
 
+    test("a changed file named like a rename status does not hide the rename beside it", async () => {
+        const fx = await build({
+            ...gone,
+            o: { ...gone.o, "README.md": "one\n" },
+            r: { "README.md": "two\n", "app/use.ts": null, "app/moved.ts": gone.b["app/use.ts"] },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "RELIED_ON");
+
+        expect(rows.map((f) => `${f.tier} ${f.path} ${f.sites.map((s) => s.path).join(",")}`)).toEqual([
+            "1 app/use.ts app/moved.ts",
+        ]);
+    });
     test("RELIED_ON name of a file R renamed stays tier 1 at its new path", async () => {
         const lib = "export function load(): number {\n    return 1;\n}\nexport const stay = 2;\n";
         const use = 'import { load, stay } from "../lib/actions";\nexport const z = load() + stay;\n';
@@ -1469,6 +1482,25 @@ describe.concurrent("verify reads the site of a base-side row from R", () => {
         ]);
     });
 
+    test("LYING_MOCK of a test R corrected and renamed is tier 3: a gap the mock had in B is not new", async () => {
+        const stable = "export const stable = () => 2;\n";
+        const body = Array.from({ length: 12 }, (_, i) => `test("case ${i}", () => {});\n`).join("");
+        const test = (factory: string) =>
+            `import { h } from "./helper";\njest.mock("./svc", () => (${factory}));\n${body}test("h", () => h());\n`;
+        const fx = await build({
+            o: {
+                "svc.ts": `export const load = () => 1;\n${stable}`,
+                "helper.ts": 'import { stable } from "./svc";\nexport const h = () => stable();\n',
+            },
+            t: { "svc.ts": stable },
+            b: { "svc.test.ts": test("{ load: jest.fn() }") },
+            r: { "svc.test.ts": null, "moved.test.ts": test("{}") },
+        });
+        const d = await doc(fx.repo, verifyArgs(fx));
+        const rows = d.findings.filter((f) => f.class === "LYING_MOCK");
+
+        expect(rows.map((f) => `${f.tier} ${f.path}`)).toEqual(["3 svc.test.ts"]);
+    });
     test("STALE_TEST from the base line of a RELIED_ON row R settled is tier 3; a test R did not port stays tier 2 at R's line", async () => {
         const use = 'import { x } from "../lib/old";\ntest("y", () => expect(x).toBe(1));\n';
         const fx = await build({

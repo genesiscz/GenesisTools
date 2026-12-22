@@ -309,13 +309,12 @@ function renamesBetween(a: Analysis, from: string, to: string): Map<string, stri
 
     if (!renames) {
         renames = new Map();
-        const parts = git(a.cwd, ["diff", "-M", "--name-status", "-z", from, to]).stdout.split("\0");
+        // Only renames, so every record is a status and two paths: a file can be named like a status (README.md).
+        const args = ["diff", "-M", "--diff-filter=R", "--name-status", "-z", from, to];
+        const parts = git(a.cwd, args).stdout.split("\0");
 
-        for (let i = 0; i < parts.length; i++) {
-            if (parts[i]!.startsWith("R")) {
-                renames.set(parts[i + 1]!, parts[i + 2]!);
-                i += 2;
-            }
+        for (let i = 0; i + 2 < parts.length; i += 3) {
+            renames.set(parts[i + 1]!, parts[i + 2]!);
         }
 
         pairs.set(`${from}\0${to}`, renames);
