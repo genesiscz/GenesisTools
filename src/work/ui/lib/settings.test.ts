@@ -194,13 +194,125 @@ describe("the settings store reads the person's document", () => {
         });
 
         await store.start();
-        await store.update({ showClosed: true }, "global");
+        await store.update({ showClosed: true }, { scope: "global" });
         const mySet = sent.find((call) => call.method === "mySet");
         expect(mySet?.params).toMatchObject({ ifRev: 1, value: { global: { density: "compact", showClosed: true } } });
         expect(sent.some((call) => call.method === "uiSet")).toBe(false);
         expect(store.get().doc.global.showClosed).toBe(false);
 
-        await store.update({ density: "compact" }, "global", undefined, "store");
+        await store.update({ density: "compact" }, { scope: "global", layer: "store" });
         expect(sent.find((call) => call.method === "uiSet")?.params).toMatchObject({ ifRev: 1 });
+    });
+
+    test("two quick changes and a revision conflict on the first: the server and the page keep both and the other tab's", async () => {
+        const sent: Record<string, unknown>[] = [];
+        // The server holds the other tab's change at revision 2; this tab read revision 1.
+        let server = { rev: 1, value: mineDoc as unknown };
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method, params) => {
+                if (method === "mySet") {
+                    sent.push(params);
+
+                    if (params.ifRev !== server.rev) {
+                        return failReply(method, [errorDiagnostic("REV_CONFLICT", "newer")]);
+                    }
+
+                    server = { rev: server.rev + 1, value: params.value };
+                    return okReply<unknown>(method, { rev: server.rev });
+                }
+
+                if (method === "myGet") {
+                    return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: server } });
+                }
+
+                return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: { value: storeDoc, rev: 1 } } });
+            },
+        });
+
+        await store.start();
+        // Make the other tab's write land before this tab's first write is sent.
+        server = { rev: 2, value: { v: 1, global: { density: "compact", look: "native" }, projects: {} } };
+        const first = store.update({ showClosed: true }, { scope: "global" });
+        const second = store.update({ letterKeys: false }, { scope: "global" });
+        expect(await first).toBe(true);
+        expect(await second).toBe(true);
+
+        expect(server.value).toMatchObject({ global: { look: "native", showClosed: true, letterKeys: false } });
+        expect(store.get().mine?.global).toMatchObject({ look: "native", showClosed: true, letterKeys: false });
+        expect(sent.at(-1)?.ifRev).toBe(3);
+    });
+
+    test("reset forgets the person who left: the next start reads the new person, with no revision of the old one", async () => {
+        let who = "alice";
+        const docs: Record<string, { value: unknown; rev: number }> = {
+            alice: { value: { v: 1, global: { density: "compact" }, projects: {} }, rev: 7 },
+            bob: { value: { v: 1, global: { look: "native" }, projects: {} }, rev: 1 },
+        };
+        const sent: Record<string, unknown>[] = [];
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method, params) => {
+                if (method === "mySet") {
+                    sent.push(params);
+                    return okReply<unknown>(method, { rev: docs[who].rev + 1 });
+                }
+
+                const found = method === "myGet" ? docs[who] : { value: storeDoc, rev: 1 };
+                return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: found } });
+            },
+        });
+
+        await store.start();
+        expect(store.get().mine?.global).toEqual({ density: "compact" });
+
+        store.reset();
+        expect(store.get().mine).toBeNull();
+        who = "bob";
+        await store.start();
+        expect(store.get().mine?.global).toEqual({ look: "native" });
+
+        await store.update({ showClosed: true }, { scope: "global" });
+        expect(sent.at(-1)).toMatchObject({ ifRev: 1, value: { global: { look: "native", showClosed: true } } });
+        expect(sent.at(-1)?.value).not.toMatchObject({ global: { density: "compact" } });
+    });
+
+    test("a failed read of the person's document never sends their change to the shared one, and is read again", async () => {
+        const asked: string[] = [];
+        let fail = true;
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method) => {
+                asked.push(method);
+
+                if (method === "myGet" && fail) {
+                    throw new Error("fixture network down");
+                }
+
+                if (method === "mySet" || method === "uiSet") {
+                    return okReply<unknown>(method, { rev: 2 });
+                }
+
+                return okReply<unknown>(method, {
+                    values: { [WEB_SETTINGS_KEY]: { value: method === "myGet" ? mineDoc : storeDoc, rev: 1 } },
+                });
+            },
+        });
+
+        await store.start();
+        expect(store.get().mine).toBeNull();
+
+        expect(await store.update({ showClosed: true }, { scope: "global" })).toBe(false);
+        expect(asked).not.toContain("uiSet");
+        expect(asked.filter((method) => method === "myGet")).toHaveLength(2);
+
+        fail = false;
+        expect(await store.update({ showClosed: true }, { scope: "global" })).toBe(true);
+        expect(asked).not.toContain("uiSet");
+        expect(asked.at(-1)).toBe("mySet");
+        expect(store.get().mine?.global).toMatchObject({ density: "compact", showClosed: true });
     });
 });

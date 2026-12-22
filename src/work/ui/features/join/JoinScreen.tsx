@@ -7,6 +7,7 @@
 import { refusalWords } from "@app/work/ui/components/Failure";
 import { CONTROL_CLASS } from "@app/work/ui/features/settings/parts";
 import { type Connection, workClient } from "@app/work/ui/lib/connection";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -141,7 +142,10 @@ function WayPart(props: {
     }
 }
 
-function CodeForm({
+/** The draft of the device's name on the join screen; the code itself is never kept. */
+export const JOIN_DEVICE_SCOPE = "join:device";
+
+export function CodeForm({
     way,
     connection,
     onJoined,
@@ -153,7 +157,9 @@ function CodeForm({
     const codeId = useId();
     const nameId = useId();
     const [code, setCode] = useState("");
-    const [deviceName, setDeviceName] = useState(deviceNameGuess);
+    const [guess] = useState(deviceNameGuess);
+    const draft = useKeptFields(JOIN_DEVICE_SCOPE, { deviceName: guess });
+    const { deviceName } = draft.values;
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
 
@@ -174,6 +180,7 @@ function CodeForm({
                 keep: "cookie",
             });
             setCode("");
+            draft.clear();
             onJoined(answer.person?.name ?? "you");
         } catch (error) {
             setProblem(refusalWords(error));
@@ -209,7 +216,7 @@ function CodeForm({
                     className={`${CONTROL_CLASS} h-9`}
                     value={deviceName}
                     maxLength={80}
-                    onChange={(event) => setDeviceName(event.currentTarget.value)}
+                    onChange={(event) => draft.set({ deviceName: event.currentTarget.value })}
                 />
                 <p className="text-[0.75rem] text-muted-foreground">Your list of devices shows this name.</p>
             </div>

@@ -174,6 +174,20 @@ function TrackerConnection({ project }: { project: string }) {
 }
 
 /**
+ * True when the vault's token serves `address`: the vault keeps a token per host and port of the saved address
+ * (`apiTokenPath`), so a token saved for one tracker does not serve an address on another host.
+ */
+export function savedTokenServes(saved: { baseUrl?: string; tokenSaved: boolean }, address: string): boolean {
+    const typed = address.trim();
+
+    if (!saved.tokenSaved || saved.baseUrl === undefined || !URL.canParse(saved.baseUrl) || !URL.canParse(typed)) {
+        return false;
+    }
+
+    return new URL(saved.baseUrl).host === new URL(typed).host;
+}
+
+/**
  * The HTTP API way: the address and the token. The token field is not controlled by React, so the token is in no
  * state; a mutation's variables are kept by the query cache, so they carry the address and the switch only.
  */
@@ -220,12 +234,15 @@ function ApiDoor({
         onSettled: () => client.invalidateQueries({ queryKey: workKeys.of("connectorShow") }),
     });
     const addressOk = URL.canParse(address.trim()) && /^https?:$/.test(new URL(address.trim()).protocol);
+    const tokenHere = addressOk && savedTokenServes(saved, address);
+    const savedHost =
+        saved.baseUrl !== undefined && URL.canParse(saved.baseUrl) ? new URL(saved.baseUrl).host : "the saved address";
 
     return (
         <Setting
             name="pairings.api"
             label="HTTP API"
-            detail={`The tracker's address and a token for it. The token goes into the vault of the machine that runs the store and is never shown again. ${saved.tokenSaved ? "A token is saved; type one only to replace it." : "No token is saved yet."}`}
+            detail={`The tracker's address and a token for it. The token goes into the vault of the machine that runs the store and is never shown again. ${saved.tokenSaved ? `A token is saved for ${savedHost}; type one only to replace it or to use another host.` : "No token is saved yet."}`}
             keywords="http api token address url vault secret"
             wide
         >
@@ -235,7 +252,7 @@ function ApiDoor({
                 onSubmit={(submitted) => {
                     submitted.preventDefault();
 
-                    if (!addressOk || !(typed || saved.tokenSaved) || deposit.isPending) {
+                    if (!addressOk || !(typed || tokenHere) || deposit.isPending) {
                         return;
                     }
 
@@ -275,7 +292,7 @@ function ApiDoor({
                         type="password"
                         autoComplete="new-password"
                         spellCheck={false}
-                        placeholder={saved.tokenSaved ? "Saved; type to replace" : "Paste the token"}
+                        placeholder={tokenHere ? "Saved; type to replace" : "Paste the token"}
                         className={`${CONTROL_CLASS} w-56 max-w-full`}
                         onInput={(typedIn) => setTyped(typedIn.currentTarget.value.trim() !== "")}
                     />
@@ -295,7 +312,7 @@ function ApiDoor({
                             ? "Saving…"
                             : !addressOk
                               ? "Type the tracker's address first"
-                              : !typed && !saved.tokenSaved
+                              : !typed && !tokenHere
                                 ? "Paste the token first"
                                 : undefined
                     }

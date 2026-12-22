@@ -509,18 +509,22 @@ export function settingsFor(docs: SettingsDocs | WebSettingsDoc, project?: strin
 export type SettingsScope = "global" | "project";
 export type SettingsLayer = "mine" | "store";
 
-/** The person's document with one change: only the keys the person set, so the store's values still show through. */
+/** Where a change lands: the global settings, or the overrides of one project. */
+export interface SettingsTarget {
+    scope: SettingsScope;
+    project?: string;
+}
+
 /**
- * The person's document with a change. A function patch runs on the settings the person sees (the store's document
- * under their own), so a nested field keeps the siblings they see.
+ * The person's document with a change. A function patch runs on the settings the person sees (`store`, the store's
+ * document, under their own), so a nested field keeps the siblings they see.
  */
 export function patchMine(
     mine: MineSettingsDoc,
     patch: SettingsPatch,
-    scope: SettingsScope,
-    project?: string,
-    store: WebSettingsDoc = parseSettingsDoc(undefined)
+    target: SettingsTarget & { store?: WebSettingsDoc }
 ): MineSettingsDoc {
+    const { scope, project, store = parseSettingsDoc(undefined) } = target;
     const projectScope = scope === "project" && project !== undefined;
     const fields =
         typeof patch === "function" ? patch(settingsFor({ store, mine }, projectScope ? project : undefined)) : patch;
@@ -581,14 +585,20 @@ export interface WorkSettingsState {
 export interface WorkSettingsStore {
     get(): WorkSettingsState;
     subscribe(listener: () => void): () => void;
-    /** Reads the server once; later calls return the same promise. */
+    /** Reads the server once; later calls return the same promise. A read that failed is read again by the next call. */
     start(): Promise<void>;
     /**
      * Writes a change. False when the server did not take it; this browser keeps a store change either way. `layer`
      * "mine" writes the signed-in person's own document (`mySet`), "store" the shared one (`uiSet`). Default: "mine" in
-     * a store with people (a member never changes the others' settings by accident), else "store".
+     * a store with people (a member never changes the others' settings by accident), else "store". In a store with
+     * people whose own document could not be read, a change with no layer is refused, never sent to the shared one.
      */
-    update(patch: SettingsPatch, scope: SettingsScope, project?: string, layer?: SettingsLayer): Promise<boolean>;
+    update(patch: SettingsPatch, target: SettingsTarget & { layer?: SettingsLayer }): Promise<boolean>;
+    /**
+     * Forgets the signed-in person (a sign-out, another person in this tab): their document, its revision and their
+     * queued changes. The next `start()` reads the new person's document.
+     */
+    reset(): void;
     /** Takes a document another tab of this browser wrote (W3-8). Nothing is written back. */
     adopt(doc: WebSettingsDoc): void;
 }
@@ -618,10 +628,8 @@ function readLocal(storage: SettingsStorage): WebSettingsDoc {
     return parseSettingsDoc(undefined);
 }
 
-interface SettingsChange {
+interface SettingsChange extends SettingsTarget {
     patch: SettingsPatch;
-    scope: SettingsScope;
-    project?: string;
 }
 
 export function createWorkSettingsStore(options: {
@@ -642,10 +650,18 @@ export function createWorkSettingsStore(options: {
     let unread = false;
     /** The changes whose write has not ended: they go on top of every document that replaces ours meanwhile. */
     let pending: SettingsChange[] = [];
+    /** The same for the person's own document: a write that meets a newer one puts every one of them on top. */
+    let pendingMine: SettingsChange[] = [];
+    /** True when the server has people, false when it has none; undefined until a read told. */
+    let people: boolean | undefined;
+    /** Raised by `reset()`: a read or a write begun for the person before it is dropped. */
+    let person = 0;
     const listeners = new Set<() => void>();
 
     const replay = (base: WebSettingsDoc): WebSettingsDoc =>
         pending.reduce((doc, change) => patchDoc(doc, change.patch, change.scope, change.project), base);
+    const replayMine = (base: MineSettingsDoc): MineSettingsDoc =>
+        pendingMine.reduce((doc, change) => patchMine(doc, change.patch, { ...change, store: state.doc }), base);
 
     const set = (next: WorkSettingsState): void => {
         state = next;
@@ -682,17 +698,18 @@ export function createWorkSettingsStore(options: {
         return found ? { doc: parseSettingsDoc(found.value), rev: found.rev } : {};
     };
 
-    /** The person's own document; null when the server has no people or does not answer for them. */
+    /** The person's own document; null when the server has no people. Throws when the server did not answer for them. */
     const readMine = async (): Promise<MineSettingsDoc | null> => {
-        if (options.hasPeople === undefined || !(await options.hasPeople())) {
+        people = options.hasPeople === undefined ? false : await options.hasPeople();
+
+        if (!people) {
             return null;
         }
 
         const reply = await options.call("myGet", { keys: [WEB_SETTINGS_KEY] });
 
         if (!reply.ok) {
-            console.debug("[work] the person's own settings were not read", reply.diagnostics);
-            return null;
+            throw new Error(`myGet refused: ${reply.diagnostics.map((diagnostic) => diagnostic.code).join(", ")}`);
         }
 
         const found = uiGetReply.parse(reply.data).values[WEB_SETTINGS_KEY];
@@ -700,7 +717,8 @@ export function createWorkSettingsStore(options: {
         return parseMineDoc(found?.value);
     };
 
-    const writeMine = async (mine: MineSettingsDoc, patch: SettingsPatch, scope: SettingsScope, project?: string) => {
+    /** Sends the person's document as it is now, so a change queued after this one rides along. */
+    const writeMine = async (mine: MineSettingsDoc) => {
         const send = (value: MineSettingsDoc) =>
             options.call("mySet", {
                 key: WEB_SETTINGS_KEY,
@@ -710,9 +728,9 @@ export function createWorkSettingsStore(options: {
         let reply = await send(mine);
 
         if (isRevConflict(reply)) {
-            // Another tab of this person wrote first: put this change on top of what the server holds now, once.
+            // Another tab of this person wrote first: put every unsaved change on top of what the server holds now, once.
             const fresh = (await readMine()) ?? mine;
-            const merged = patchMine(fresh, patch, scope, project, state.doc);
+            const merged = replayMine(fresh);
             set({ ...state, mine: merged });
             reply = await send(merged);
         }
@@ -746,15 +764,33 @@ export function createWorkSettingsStore(options: {
             return () => listeners.delete(listener);
         },
         start() {
-            started ??= Promise.all([
+            if (started !== undefined) {
+                return started;
+            }
+
+            const asked = person;
+            const reading = Promise.all([
                 readServer(),
-                readMine().catch((error: unknown) => {
-                    console.debug("[work] the person's own settings could not be read", error);
-                    return null;
-                }),
+                readMine().then(
+                    (doc) => ({ doc, read: true }),
+                    (error: unknown) => {
+                        console.debug("[work] the person's own settings could not be read", error);
+                        return { doc: null, read: false };
+                    }
+                ),
             ]).then(
-                ([server, mineDoc]) => {
+                ([server, { doc: mineDoc, read }]) => {
+                    if (asked !== person) {
+                        // The person changed while this read ran: its answer was the one who left.
+                        return;
+                    }
+
                     unread = false;
+
+                    if (!read) {
+                        // A store with people whose person was not read: the next call reads again.
+                        started = undefined;
+                    }
 
                     if (server === undefined) {
                         if (mineDoc !== null) {
@@ -775,13 +811,27 @@ export function createWorkSettingsStore(options: {
                     }
                 },
                 (error: unknown) => {
+                    console.debug("[work] the server settings could not be read; local ones stay", error);
+
+                    if (asked !== person) {
+                        return;
+                    }
+
                     // The next call reads again.
                     unread = true;
                     started = undefined;
-                    console.debug("[work] the server settings could not be read; local ones stay", error);
                 }
             );
-            return started;
+            started = reading;
+            return reading;
+        },
+        reset() {
+            person += 1;
+            started = undefined;
+            mineRev = undefined;
+            pendingMine = [];
+            people = undefined;
+            set({ ...state, mine: null });
         },
         adopt(doc) {
             const next = replay(doc);
@@ -792,16 +842,51 @@ export function createWorkSettingsStore(options: {
 
             set({ ...state, doc: next });
         },
-        update(patch, scope, project, layer) {
-            if ((layer ?? (state.mine !== null ? "mine" : "store")) === "mine" && state.mine !== null) {
-                const mine = patchMine(state.mine, patch, scope, project, state.doc);
-                set({ ...state, mine });
+        update(patch, target) {
+            const { scope, project, layer } = target;
+            // false: the store has no people; undefined: not known yet.
+            const known = options.hasPeople === undefined ? false : people;
+            const wanted =
+                layer ?? (state.mine !== null || known === true ? "mine" : known === false ? "store" : undefined);
+
+            if (wanted === undefined || (wanted === "mine" && state.mine === null)) {
+                // Not known yet whether this store has people, or the person's document is unread: read first, so a
+                // member's change never lands in the shared document because one read failed.
+                return store.start().then(() => {
+                    if (options.hasPeople === undefined || people === false) {
+                        return store.update(patch, { scope, project, layer: "store" });
+                    }
+
+                    if (state.mine === null) {
+                        console.debug("[work] the person's own settings are unread; the change was not saved");
+                        return false;
+                    }
+
+                    return store.update(patch, { scope, project, layer: layer ?? "mine" });
+                });
+            }
+
+            if (wanted === "mine" && state.mine !== null) {
+                const change: SettingsChange = { patch, scope, project };
+                pendingMine.push(change);
+                set({ ...state, mine: patchMine(state.mine, patch, { scope, project, store: state.doc }) });
+                const asked = person;
                 const saved = writes
-                    .then(() => writeMine(mine, patch, scope, project))
-                    .then(() => true)
+                    .then(async () => {
+                        if (asked !== person || state.mine === null) {
+                            // The person changed before this write ran: the change was theirs, not the new person's.
+                            return false;
+                        }
+
+                        await writeMine(state.mine);
+                        return true;
+                    })
                     .catch((error: unknown) => {
                         console.debug("[work] the person's settings were not saved", error);
                         return false;
+                    })
+                    .finally(() => {
+                        pendingMine = pendingMine.filter((entry) => entry !== change);
                     });
                 writes = saved;
                 return saved;
@@ -883,6 +968,11 @@ export function adoptStoredChange(store: Pick<WorkSettingsStore, "adopt">, chang
 
 let shared: WorkSettingsStore | undefined;
 
+/** The person of this tab changed (a sign-out, a join): the tab's settings store forgets the one who left. */
+export function resetWorkSettings(): void {
+    shared?.reset();
+}
+
 /**
  * The tab's one settings store. Its storage listener is added with the store, once: every component that reads a
  * setting asks for the store on each render, and a listener per ask made one saved setting redraw the page once per
@@ -932,7 +1022,7 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
 
     return useMemo(() => {
         const settings = settingsFor({ store: state.doc, mine: state.mine }, project);
-        const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, scope, project);
+        const write: SettingsWriter = (patch, scope = "global") => void store.update(patch, { scope, project });
         return Object.assign([settings, write] as [WebSettings, SettingsWriter], {
             settings,
             updateSettings: (patch: SettingsPatch) => write(patch, "global"),

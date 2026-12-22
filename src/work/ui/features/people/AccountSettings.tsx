@@ -9,7 +9,7 @@ import { OneTimeCode, PeopleSettings } from "@app/work/ui/features/people/People
 import { useCan } from "@app/work/ui/lib/can";
 import { type Connection, workClient } from "@app/work/ui/lib/connection";
 import { formatDate } from "@app/work/ui/lib/dates";
-import { MINE_KEY, workKeys } from "@app/work/ui/lib/hooks";
+import { forgetPerson, MINE_KEY } from "@app/work/ui/lib/hooks";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@genesiscz/utils/ui/components/sheet";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { isNotSignedIn } from "@genesiscz/utils/work/remote/client";
@@ -39,7 +39,7 @@ export function mineQuery() {
 
 /** After a sign-in, a sign-out or a removed device: the store's answers of another person must not stay. */
 export async function personChanged(client: QueryClient): Promise<void> {
-    client.removeQueries({ queryKey: workKeys.all });
+    forgetPerson(client);
     await client.invalidateQueries({ queryKey: MINE_KEY });
 }
 

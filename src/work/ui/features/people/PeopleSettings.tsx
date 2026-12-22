@@ -8,6 +8,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { CONTROL_CLASS } from "@app/work/ui/features/settings/parts";
 import { workClient } from "@app/work/ui/lib/connection";
 import { formatDate } from "@app/work/ui/lib/dates";
+import { useKeptFields } from "@app/work/ui/lib/drafts";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { ACCESS_LEVELS, type Access, type Person } from "@genesiscz/utils/work/people/types";
@@ -70,12 +71,17 @@ export function PeopleSettings() {
     );
 }
 
-function AddPerson({ onAdded, onProblem }: { onAdded: () => void; onProblem: (words: string | null) => void }) {
+/** The drafts of the form that adds a person: one form per store, so one scope. */
+export const ADD_PERSON_SCOPE = "people:add";
+const ADD_PERSON_STARTS = { handle: "", name: "" };
+
+export function AddPerson({ onAdded, onProblem }: { onAdded: () => void; onProblem: (words: string | null) => void }) {
     const handleId = useId();
     const nameId = useId();
     const accessId = useId();
-    const [handle, setHandle] = useState("");
-    const [name, setName] = useState("");
+    // The handle and the name wait as drafts (Escape, the closed sheet, a reload); no secret is in them.
+    const draft = useKeptFields(ADD_PERSON_SCOPE, ADD_PERSON_STARTS);
+    const { handle, name } = draft.values;
     const [access, setAccess] = useState<Access>("member");
     const add = useWorkWrite("peopleAdd");
 
@@ -93,8 +99,7 @@ function AddPerson({ onAdded, onProblem }: { onAdded: () => void; onProblem: (wo
                 params: { handle: handle.trim(), ...(name.trim() === "" ? {} : { name: name.trim() }), access },
                 undo: false,
             });
-            setHandle("");
-            setName("");
+            draft.clear();
             setAccess("member");
             onAdded();
         } catch (error) {
@@ -119,7 +124,7 @@ function AddPerson({ onAdded, onProblem }: { onAdded: () => void; onProblem: (wo
                     placeholder="dana"
                     autoComplete="off"
                     spellCheck={false}
-                    onChange={(event) => setHandle(event.currentTarget.value)}
+                    onChange={(event) => draft.set({ handle: event.currentTarget.value })}
                 />
             </div>
             <div className="flex min-w-[7rem] flex-1 flex-col gap-1">
@@ -132,7 +137,7 @@ function AddPerson({ onAdded, onProblem }: { onAdded: () => void; onProblem: (wo
                     value={name}
                     placeholder="The handle when empty"
                     autoComplete="off"
-                    onChange={(event) => setName(event.currentTarget.value)}
+                    onChange={(event) => draft.set({ name: event.currentTarget.value })}
                 />
             </div>
             <div className="flex flex-col gap-1">
@@ -266,7 +271,9 @@ function PersonRow(props: {
 
 /** A code the page shows one time: it is in no query and goes with "Hide" or the closed sheet. */
 export function OneTimeCode(props: { code: string; expiresTs: string; detail: string; onHide: () => void }) {
-    const [copied, setCopied] = useState(false);
+    // The code that went to the clipboard: a new code shows "Copy" again, and a late copy of the old one changes nothing.
+    const [copiedCode, setCopiedCode] = useState<string | null>(null);
+    const copied = copiedCode === props.code;
 
     return (
         <li className="flex flex-wrap items-center gap-3 border-b border-[var(--work-hairline)] bg-[var(--work-wash)] px-[var(--work-pad-x)] py-3">
@@ -281,12 +288,13 @@ export function OneTimeCode(props: { code: string; expiresTs: string; detail: st
             <Button
                 size="sm"
                 variant="secondary"
-                onClick={() =>
-                    void navigator.clipboard.writeText(props.code).then(
-                        () => setCopied(true),
+                onClick={() => {
+                    const code = props.code;
+                    void navigator.clipboard.writeText(code).then(
+                        () => setCopiedCode(code),
                         (error: unknown) => console.debug("[work account] the code was not copied", error)
-                    )
-                }
+                    );
+                }}
             >
                 {copied ? "Copied" : "Copy"}
             </Button>

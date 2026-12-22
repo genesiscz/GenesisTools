@@ -18,6 +18,7 @@ import { WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
+import { resetWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -50,17 +51,39 @@ export const workKeys = {
 /** The key of the signed-in person's own answer on a hosted store; null in it means "not signed in". */
 export const MINE_KEY = ["work-auth", "mine"] as const;
 
+/** The key of the tab's server and its entry (the sign-in gate reads it). */
+export const CONNECTION_KEY = ["work-connection"] as const;
+
+/** The two queries that are no person's answer: who is signed in, and the server of the tab. */
+function outlivesPerson(key: QueryKey): boolean {
+    return key[0] === CONNECTION_KEY[0] || (key[0] === MINE_KEY[0] && key[1] === MINE_KEY[1]);
+}
+
+/**
+ * Another person, or none, in this tab: every answer of the one who left goes, whatever its key (an item's tracker
+ * copy too), and so do their own settings. Only the person query and the connection stay.
+ */
+export function forgetPerson(client: QueryClient): void {
+    client.removeQueries({ predicate: (query) => !outlivesPerson(query.queryKey) });
+    resetWorkSettings();
+}
+
 /**
  * The session of this browser ended while the shell was open (revoked, signed out in another tab): the sign-in gate
- * reads null and shows the join screen again, and no answer of the person who left stays in the cache.
+ * reads null and shows the join screen again, and no answer of the person who left stays in the cache. A connection
+ * that failed at page load is read again here, so the gate can show the join screen once the server is back.
  */
 export function signedOut(client: QueryClient): void {
+    if (client.getQueryState(CONNECTION_KEY)?.status === "error") {
+        void client.refetchQueries({ queryKey: CONNECTION_KEY });
+    }
+
     if (client.getQueryData(MINE_KEY) === null) {
         return;
     }
 
     client.setQueryData(MINE_KEY, null);
-    client.removeQueries({ queryKey: workKeys.all });
+    forgetPerson(client);
 }
 
 /**

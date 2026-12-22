@@ -201,7 +201,10 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
     const reset = (): void => {
         const before = doc;
         setConfirming(false);
-        void workSettingsStore().update({ ...WORK_SETTINGS_DEFAULTS, savedViews: doc.global.savedViews }, "global");
+        void workSettingsStore().update(
+            { ...WORK_SETTINGS_DEFAULTS, savedViews: doc.global.savedViews },
+            { scope: "global" }
+        );
         // A reset can be taken back (W2-47); the saved views stay either way.
         pushUndo({
             label: "Settings reset to the defaults; saved views kept",
