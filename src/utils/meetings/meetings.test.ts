@@ -30,7 +30,9 @@ import {
 import { collectEcho, correlateEcho, echoForRange, readEchoCache } from "./echo";
 import { calibrateChannels, calibrateRange, channelEnergy, micShare } from "./energy";
 import { sampleItemIn } from "./join-items";
+import { meetingNamer } from "./meeting-names";
 import { aliasRenames, participantNamer, sameParticipant, unifyParticipants } from "./participant-names";
+import type { PeopleMerge } from "./people-book";
 import { DEFAULT_POLISHED_PHRASES, POLISHED_PHRASES_BY_LANGUAGE } from "./polished";
 import {
     evidenceSources,
@@ -2390,6 +2392,49 @@ describe("one participant per person", () => {
         const live = participantNamer([roster("user@example.com", { self: true })], { selfLabel: "Jan Novák" });
         expect(live("user@example.com")).toBe("Jan Novák");
         expect(live("Jan Novák")).toBe("Jan Novák");
+    });
+
+    test("a library name nobody holds reads as the one participant with the same words", () => {
+        const call = [roster("Bob Example"), roster("Ann Lee"), roster("carol.example@example.com")];
+        const name = participantNamer(call);
+
+        expect(name("Example Bob (QT)")).toBe("Bob Example");
+        // Two people of the call match, or only an account does: the name says more than a guess.
+        expect(participantNamer([...call, roster("Bob Example Young")])("Example Bob (QT)")).toBe("Example Bob (QT)");
+        expect(name("Carol Example")).toBe("Carol Example");
+        expect(name("Bob Example + Zoe Example")).toBe("Bob Example + Zoe Example");
+        expect(name("Bob")).toBe("Bob");
+        // A typed answer holds a name and more: it stays as it was typed.
+        expect(name("only Bob Example was in the call")).toBe("only Bob Example was in the call");
+
+        const shown = meetingNamer({ participants: call });
+        expect(shown("Example Bob (QT) + Zoe Example")).toBe("Bob Example + Zoe Example");
+    });
+
+    test("a people merge decides before the words of a name do", () => {
+        const call = [roster("Bob Example")];
+        const merge = (into: string, one: string, other: string): PeopleMerge => ({
+            token: "t",
+            at: "2026-01-01T00:00:00Z",
+            name: into,
+            people: [{ name: one }, { name: other }],
+        });
+        const read = (merges: PeopleMerge[], names: string[]) =>
+            names.map(meetingNamer({ participants: call }, merges));
+
+        // The participant is in the merge: everybody reads as the merge's name, also when it has the same words.
+        expect(
+            read([merge("Example Bob (QT)", "Bob Example", "Example Bob (QT)")], ["Bob Example", "Example Bob (QT)"])
+        ).toEqual(["Example Bob (QT)", "Example Bob (QT)"]);
+        expect(read([merge("Bobby", "Bob Example", "B. Example")], ["Example Bob (QT)", "B. Example"])).toEqual([
+            "Bobby",
+            "Bobby",
+        ]);
+        // The merge does not know the participant: its name still is the participant's.
+        expect(read([merge("Example Bob (QT)", "Bobby", "Example Bob (QT)")], ["Bobby", "Example Bob (QT)"])).toEqual([
+            "Bob Example",
+            "Bob Example",
+        ]);
     });
 });
 

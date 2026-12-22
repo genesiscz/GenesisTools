@@ -1,15 +1,15 @@
-import { participantNamer } from "./participant-names";
+import { participantNames, SEVERAL } from "./participant-names";
 import type { PeopleMerge } from "./people-book";
 import type { MeetingRecord } from "./record";
 
 const keyOf = (name: string) => name.normalize("NFC").trim().toLowerCase();
-/** Several people in one value: the stored join of a line's voices (`VOICE_JOIN`), or an asker's ordered proposal. */
-const SEVERAL = /( \+ |, then )/u;
 
 /**
  * The name a meeting shows for a person, the same in the transcript, the rows and the listen choices: a participant's
- * alias reads as the participant (`participantNamer`), and a name or an address that a people-book merge joins reads
- * as the merge's name (`people merge A B --name B`). The record is not changed, so `people unmerge` shows the old
+ * alias reads as the participant (`participantNames`), and a name or an address that a people-book merge joins reads
+ * as the merge's name (`people merge A B --name B`). A name that nobody holds reads as the one participant with the same
+ * words, so the voice library's "Example Bob (QT)" is the call's "Bob Example"; a merge of that participant decides
+ * before the words do. The record is not changed, so `people unmerge` shows the old
  * names again. A source label is not a person: a label rename is applied where a line's label is read, never here,
  * because "the lines of label X are Y's" does not say that a person named X is Y. A value that names several people
  * ("A + B", "A, then B") reads each of them this way and keeps its order.
@@ -18,7 +18,7 @@ export function meetingNamer(
     record: Pick<MeetingRecord, "participants">,
     merges: readonly PeopleMerge[] = []
 ): (name: string) => string {
-    const participant = participantNamer(record.participants);
+    const participants = participantNames(record.participants);
     const merged = new Map<string, string>();
 
     for (const merge of merges) {
@@ -31,9 +31,19 @@ export function meetingNamer(
         }
     }
 
+    const joined = new Set([...merged.keys(), ...merges.map((merge) => keyOf(merge.name))]);
+
     const once = (name: string) => {
-        const known = participant(name);
-        return merged.get(keyOf(known)) ?? known;
+        const known = participants.exact(name) ?? name;
+        const next = merged.get(keyOf(known)) ?? known;
+
+        if (keyOf(next) !== keyOf(name)) {
+            return next;
+        }
+
+        const alike = participants.alike(name);
+        // Both stand in merges: those say who is who, and reading one as the other would turn in a ring.
+        return alike === undefined || (joined.has(keyOf(name)) && merged.has(keyOf(alike))) ? next : alike;
     };
 
     const person = (name: string) => {

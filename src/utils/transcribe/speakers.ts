@@ -592,6 +592,14 @@ export function sameName(a: string, b: string): boolean {
     );
 }
 
+/**
+ * `name` is the person of `full` and says nothing more: `sameName`, with no word that `full` lacks. A typed answer
+ * ("only Bob Example was in the call") holds a name and is none.
+ */
+export function onlyNames(name: string, full: string): boolean {
+    return sameName(name, full) && nameWords(name).size <= nameWords(full).size;
+}
+
 function staysAround(presence: Presence[], sec: number): Presence[] {
     return presence.filter(
         (stay) => sec >= stay.fromSec - PRESENCE_TOLERANCE_SEC && sec <= stay.toSec + PRESENCE_TOLERANCE_SEC

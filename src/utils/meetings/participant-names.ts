@@ -1,4 +1,4 @@
-import { sameName } from "../transcribe/speakers";
+import { onlyNames, sameName } from "../transcribe/speakers";
 import type { MeetingParticipant } from "./record";
 
 /**
@@ -10,6 +10,9 @@ import type { MeetingParticipant } from "./record";
 type Named = Pick<MeetingParticipant, "name" | "aliases" | "self">;
 
 const keyOf = (name: string) => name.normalize("NFC").trim().toLowerCase();
+
+/** Several people in one value: the stored join of a line's voices (`VOICE_JOIN`), or an asker's ordered proposal. */
+export const SEVERAL = /( \+ |, then )/u;
 
 /** A roster account names a person only until a source or a person gives the real name. */
 const isAccount = (name: string) => name.includes("@");
@@ -141,14 +144,18 @@ export function unifyParticipants(
     return changed ? unified : undefined;
 }
 
-/**
- * Resolves a name to its person's name in this meeting: an alias, the account of a participant listed twice, and
- * (with `selfLabel`) the recording user's account all give the one name. A name no participant holds stays as it is.
- */
-export function participantNamer(
+interface ParticipantNames {
+    /** The person who holds this very name: their own, an alias, or the account of a participant listed twice. */
+    exact(name: string): string | undefined;
+    /** For a name nobody holds: the one participant whose name holds all its words (`onlyNames`). */
+    alike(name: string): string | undefined;
+}
+
+/** How the names of one meeting read as its participants. `alike` never guesses between two, and never gives an account. */
+export function participantNames(
     participants: readonly MeetingParticipant[],
     options: { selfLabel?: string; labels?: readonly string[] } = {}
-): (name: string) => string {
+): ParticipantNames {
     const people = unifyParticipants(participants, options.selfLabel, options.labels) ?? participants;
     const names = new Map<string, string>();
 
@@ -160,7 +167,34 @@ export function participantNamer(
         }
     }
 
-    return (name) => names.get(keyOf(name)) ?? name;
+    const real = people.filter((person) => !isAccount(person.name));
+    const exact = (name: string) => names.get(keyOf(name));
+    return {
+        exact,
+        alike(name) {
+            if (exact(name) !== undefined || isAccount(name) || SEVERAL.test(name)) {
+                return undefined;
+            }
+
+            const [match, ...others] = real.filter((person) =>
+                namesOf(person).some((held) => !isAccount(held) && onlyNames(name, held))
+            );
+            return others.length === 0 ? match?.name : undefined;
+        },
+    };
+}
+
+/**
+ * Resolves a name to its person's name in this meeting: an alias, the account of a participant listed twice, and
+ * (with `selfLabel`) the recording user's account all give the one name. A name from elsewhere (the voice library
+ * writes "Example Bob (QT)") reads as the one participant with the same words. Any other name stays as it is.
+ */
+export function participantNamer(
+    participants: readonly MeetingParticipant[],
+    options: { selfLabel?: string; labels?: readonly string[] } = {}
+): (name: string) => string {
+    const { exact, alike } = participantNames(participants, options);
+    return (name) => exact(name) ?? alike(name) ?? name;
 }
 
 /** The label renames the aliases imply: a source label that is a person's alias reads as the person. */
