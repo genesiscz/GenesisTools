@@ -217,6 +217,14 @@ export const MEETING_OUTPUTS = {
             screenPauses: z.array(z.record(z.string(), z.unknown())).optional(),
             /** Seconds of sound the recorder lost, per source that lost any. */
             lostSound: z.object({ mic: z.number().optional(), system: z.number().optional() }).optional(),
+            /** Exported files written before a speaker's name last changed. */
+            olderExports: z
+                .array(
+                    meetingRecordSchema.shape.exports
+                        .unwrap()
+                        .element.extend({ speakersChangedAt: z.string(), missing: z.literal(true).optional() })
+                )
+                .optional(),
         }),
     },
 } satisfies Record<MeetingOutputName, MeetingOutput>;

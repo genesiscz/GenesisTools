@@ -805,10 +805,20 @@ export const meetingRecordSchema = z.object({
     recording: recordingBlockSchema.optional(),
     assign: assignSchema.optional(),
     /**
-     * The notes `meetings export` wrote, one per file: the sha256 of what it wrote, so the next export can tell an
-     * untouched note (replaced) from one a person edited (kept).
+     * The files that hold this meeting's names as they were at `at`, one entry per file, with the sha256 of what was
+     * written. `by` is the command that wrote it: absent for `meetings export`, whose next run replaces its own note
+     * only while nobody edited it.
      */
-    exports: z.array(z.object({ path: z.string().min(1), sha256: z.string().min(1), at: isoTime })).optional(),
+    exports: z
+        .array(
+            z.object({
+                path: z.string().min(1),
+                sha256: z.string().min(1),
+                at: isoTime,
+                by: z.enum(["polish"]).optional(),
+            })
+        )
+        .optional(),
     /** The recordings this meeting was split into, on one clock (`meetings join`); absent on a single recording. */
     join: meetingJoinSchema.optional(),
     /** One line per command that changed the record. Never rewritten. */
