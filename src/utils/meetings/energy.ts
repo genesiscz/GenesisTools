@@ -11,7 +11,7 @@ const { log } = logger.scoped("meetings-energy");
 const RATE = 2000;
 const BLOCK = 200;
 /** Below this mean RMS on both channels together the line is near silence, and their ratio means nothing. */
-const QUIET = 60;
+export const QUIET = 60;
 export const ENERGY_BLOCKS_PER_SEC = RATE / BLOCK;
 
 /**

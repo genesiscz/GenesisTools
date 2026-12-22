@@ -56,6 +56,7 @@ import {
     titleSlug,
     toJoinedSec,
 } from "./record";
+import { alignSegments } from "./segment-clock";
 import { readVoiceSamples, saveVoiceSample, scoreVoice } from "./voice";
 import { inScope } from "./voice-library";
 
@@ -1412,6 +1413,70 @@ describe("meeting records", () => {
         expect(decision?.actor).toEqual({ kind: "unknown" });
         expect(decision?.entry).toEqual({ action: "unknown", reason: "her voice" });
         expect(decision?.token).toBe("t-future");
+    });
+});
+
+describe("alignSegments", () => {
+    /** Turns of 4 s without a period, so no second offset fits as well. */
+    const onMic = (i: number) => {
+        const mixed = Math.imul(i + 1, 374761393);
+        return (Math.imul(mixed ^ (mixed >>> 13), 1274126177) >>> 16) % 5 < 2;
+    };
+    const turns = Array.from({ length: 600 }, (_, i) => ({
+        startSec: i * 4,
+        endSec: i * 4 + 4,
+        channel: onMic(i) ? "mic" : "system",
+    }));
+    const sound = (side: "left" | "right" = "left") => {
+        const loud = new Float32Array(24_000).fill(10);
+        const other = new Float32Array(24_000).fill(10);
+        for (const { startSec, endSec, channel } of turns) {
+            (channel === "mic" ? loud : other).fill(500, startSec * 10, endSec * 10);
+        }
+
+        return side === "left" ? { left: loud, right: other } : { left: other, right: loud };
+    };
+    type Turn = (typeof turns)[number];
+    const early = (sec: number, when: (turn: Turn) => boolean) =>
+        turns.map((turn) =>
+            when(turn) ? { ...turn, startSec: turn.startSec - sec, endSec: turn.endSec - sec } : { ...turn }
+        );
+
+    test("segments that run 14 s early from the middle on go back to the clock of the sound", () => {
+        const saved = early(14, (turn) => turn.startSec >= 1200);
+        const { segments, shifts } = alignSegments(saved, sound(), "left-mic");
+        expect(shifts).toHaveLength(1);
+        expect(shifts[0]).toMatchObject({ channel: "both", shiftSec: 14, agreementAfter: 1 });
+        expect(Math.abs(shifts[0]!.fromSec - 1186)).toBeLessThan(40);
+        expect(segments.slice(320)).toEqual(turns.slice(320));
+        expect(segments.slice(0, 290)).toEqual(turns.slice(0, 290));
+    });
+
+    test("one channel that left its clock moves alone, and the other keeps its times", () => {
+        const saved = early(24, (turn) => turn.channel === "mic" && turn.startSec >= 300);
+        const { segments, shifts } = alignSegments(saved, sound("right"), "right-mic");
+        expect(shifts).toMatchObject([{ channel: "mic", shiftSec: 24 }]);
+        expect(segments.filter((turn) => turn.channel === "system")).toEqual(
+            turns.filter((turn) => turn.channel === "system")
+        );
+        expect(segments.slice(100)).toEqual(turns.slice(100));
+    });
+
+    test("without a certain offset the segments stay the same array", () => {
+        const right = early(0, () => false);
+        expect(alignSegments(right, sound(), "left-mic").segments).toBe(right);
+        const lagging = early(1.5, () => true);
+        expect(alignSegments(lagging, sound(), "left-mic").segments).toBe(lagging);
+        const shifted = early(14, () => true);
+        expect(alignSegments(shifted, sound(), "unknown").segments).toBe(shifted);
+        // Tags that no offset explains, as while the clock slides.
+        const wrong = turns.map((turn, i) => ({ ...turn, channel: (i * 7919) % 13 < 6 ? "mic" : "system" }));
+        expect(alignSegments(wrong, sound(), "left-mic").segments).toBe(wrong);
+        // One side talks alone for the whole time but a few turns: many offsets fit, so none is certain.
+        const alone = { left: new Float32Array(24_000).fill(500), right: new Float32Array(24_000).fill(10) };
+        const few = turns.map((turn, i) => ({ ...turn, channel: i % 6 ? "mic" : "system" }));
+        expect(alignSegments(few, alone, "left-mic").segments).toBe(few);
+        expect(alignSegments([], sound(), "left-mic").shifts).toEqual([]);
     });
 });
 

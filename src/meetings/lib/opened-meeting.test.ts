@@ -12,6 +12,7 @@ import { AttendanceUnavailableError } from "@genesiscz/utils/meetings/platform";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, SourceMeeting, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { loadPresence } from "./attendance";
 import { CallTimeline } from "./call-timeline";
 import type { MicEnergy } from "./energy";
@@ -185,6 +186,50 @@ describe("OpenedMeeting", () => {
         writeFileSync(cache, Buffer.from(new Float32Array([...split, ...split.map((v) => 1000 - v)]).buffer));
         expect(await read(0.3)).toBe("left-mic");
         expect(new MeetingStore(store.storage).read(record.id)?.evidence?.channels).toBeUndefined();
+    });
+
+    test("a line reads its channel from segments on the clock of the sound", async () => {
+        const { store, record } = await newRecord();
+        const audioPath = join(store.folder(record.id), "planning.wav");
+        writeFileSync(audioPath, "fixture");
+        const mic = (i: number) => {
+            const mixed = Math.imul(i + 1, 374761393);
+            return (Math.imul(mixed ^ (mixed >>> 13), 1274126177) >>> 16) % 5 < 2;
+        };
+        const turns = Array.from({ length: 600 }, (_, i) => ({ startSec: i * 4, endSec: i * 4 + 4, mic: mic(i) }));
+        const energy = new Float32Array(48_000).fill(10);
+        for (const turn of turns) {
+            const at = turn.startSec * 10 + (turn.mic ? 0 : 24_000);
+            energy.fill(500, at, at + 40);
+        }
+
+        const segments = turns.map((turn): MeetingEvidence["segments"][number] => {
+            const early = turn.startSec >= 1200 ? 14 : 0;
+            return {
+                startSec: turn.startSec - early,
+                endSec: turn.endSec - early,
+                channel: turn.mic ? "mic" : "system",
+            };
+        });
+        const evidence: MeetingEvidence = { audioPath, speaking: [], files: [], segments };
+        const opened = () =>
+            OpenedMeeting.of(store, record, { source: fakeSource({ evidence }), sourceMeetingId: "abc" });
+        const late = turns.findLast((turn, i) => turn.mic && !mic(i - 1) && !mic(i - 2) && !mic(i + 1))!;
+        const share = async (from: OpenedMeeting) =>
+            lineEvidence(
+                [{ speaker: "Speaker 1", startSec: late.startSec, endSec: late.endSec, text: "Later." }],
+                (await from.evidence())!
+            )[0]!.micShare;
+
+        const before = opened();
+        expect((await before.evidence())?.segments).toBe(segments);
+        const folder = join(store.folder(record.id), "evidence");
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, "energy.bin"), Buffer.from(energy.buffer));
+        const after = opened();
+        expect(await share(after)).toBe(1);
+        expect((await after.evidence())?.segmentShifts).toMatchObject([{ channel: "both", shiftSec: 14 }]);
+        expect(await share(before)).toBeLessThan(0.6);
     });
 
     test("reading the source, evidence, presence and energy never writes the record", async () => {

@@ -14,6 +14,7 @@ import {
     silentCallSpans,
 } from "@genesiscz/utils/meetings/energy";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import { alignSegments } from "@genesiscz/utils/meetings/segment-clock";
 import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import { voiceEvidenceSchema } from "@genesiscz/utils/meetings/voice";
 
@@ -28,6 +29,36 @@ export interface MicEnergy {
     /** The microphone channel's energy share per time range; undefined when the layout is unknown. */
     share?: AcousticShare;
     calibration?: ChannelCalibration;
+}
+
+function savedEnergy(store: MeetingStore, record: MeetingRecord, audioPath: string): ChannelEnergy | undefined {
+    return readCachedChannelEnergy(join(store.folder(record.id), "evidence", "energy.bin"), audioPath);
+}
+
+/**
+ * The evidence with its segments on the clock of the sound. The same object when the recording has no saved energy or
+ * its clock is right.
+ */
+export function alignedEvidence(
+    store: MeetingStore,
+    record: MeetingRecord,
+    evidence: MeetingEvidence,
+    options: ChannelCalibrationOptions = {},
+    measured?: ChannelEnergy
+): MeetingEvidence {
+    const energy = measured ?? (evidence.audioPath ? savedEnergy(store, record, evidence.audioPath) : undefined);
+    if (!energy) {
+        return evidence;
+    }
+
+    const { layout } = calibrateChannels(energy, evidence.segments, options);
+    const { segments, shifts } = alignSegments(evidence.segments, energy, layout);
+    if (!shifts.length) {
+        return evidence;
+    }
+
+    log.debug({ meeting: record.id, shifts }, "the recorder's segments left the clock of the sound; moved back");
+    return { ...evidence, segments: [...segments], segmentShifts: shifts };
 }
 
 /**
@@ -46,9 +77,7 @@ export async function energyMicShareFor(
         return {};
     }
 
-    const energy =
-        measured ??
-        readCachedChannelEnergy(join(store.folder(record.id), "evidence", "energy.bin"), evidence.audioPath);
+    const energy = measured ?? savedEnergy(store, record, evidence.audioPath);
 
     if (!energy) {
         return {};
