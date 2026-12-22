@@ -239,3 +239,21 @@ export const changedOnDisk = ({ abs, expected }: { abs: string; expected: string
 
     return fs.readFileSync(abs, "utf8") !== expected;
 };
+
+/**
+ * The last summary of a `bun test` output, from its "pass" line to "Ran N tests across M files". Bun prints its own
+ * summary last, so one before it belongs to a command that a test started. Null without one, and when a Jest or Vitest
+ * summary follows, because then the last Bun summary is such a nested one.
+ */
+export const lastBunSummary = (lines: string[]): string[] | null => {
+    const end = lines.findLastIndex((line) => /^Ran \d+ tests? across \d+ files?\./.test(line));
+    if (end === -1 || lines.slice(end + 1).some((line) => OTHER_RUNNER_SUMMARY.test(line))) {
+        return null;
+    }
+
+    const start = lines.slice(0, end).findLastIndex((line) => /^\s*\d+ pass$/.test(line));
+    return lines.slice(start === -1 ? end : start, end + 1);
+};
+
+/** The line of Jest and of Vitest that counts the tests. */
+export const OTHER_RUNNER_SUMMARY = /^Tests:\s.*\d+ total$|^\s*Tests\s{2,}.*\(\d+\)$/;

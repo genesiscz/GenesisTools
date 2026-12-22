@@ -40,6 +40,8 @@ interface BackupManifestEntry {
      * edit made by hand after the sweep is never silently overwritten.
      */
     hashAfter?: string | null;
+    /** True when the content changed while the verify command ran: `hashAfter` stays what the sweep wrote. */
+    changedDuringVerify?: true;
 }
 
 /** A rename the sweep staged with `git mv`, both paths absolute. */
@@ -157,6 +159,41 @@ export const recordPostWriteHashes = (dir: string): void => {
         }
     }
     updateManifest(manifestPath, manifest);
+};
+
+/**
+ * After a verify command: mark every file that no longer holds what the sweep wrote, and answer them. The command or
+ * anybody else may have written it, and nothing tells the two apart, so the recorded hash stays and the undo keeps the
+ * file unless it is forced.
+ */
+export const markChangedDuringVerify = (dir: string): string[] => {
+    const manifestPath = path.join(dir, MANIFEST_NAME);
+    if (!fs.existsSync(manifestPath)) {
+        return [];
+    }
+
+    const manifest = parseJson(fs.readFileSync(manifestPath, "utf8")) as BackupManifest;
+    const changed: string[] = [];
+    for (const entry of manifest.entries) {
+        if (entry.hashAfter === undefined) {
+            continue;
+        }
+
+        let now: string | null | undefined;
+        try {
+            now = hashOf(entry.original);
+        } catch {
+            // A folder or an unreadable path: not what the sweep wrote.
+        }
+
+        if (now !== entry.hashAfter) {
+            entry.changedDuringVerify = true;
+            changed.push(entry.original);
+        }
+    }
+
+    updateManifest(manifestPath, manifest);
+    return changed;
 };
 
 /**
@@ -411,7 +448,10 @@ export const rollback = ({ backupDir, force = false, only }: RollbackParams): Ro
                         continue;
                     }
                     report.drifted.push(entry.original);
-                    console.log(`! SKIPPED, changed since the sweep: ${entry.original}`);
+                    const when = entry.changedDuringVerify
+                        ? "changed while the verify command ran, by it or by somebody else"
+                        : "changed since the sweep";
+                    console.log(`! SKIPPED, ${when}: ${entry.original}`);
                     continue;
                 }
             }

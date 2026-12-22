@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { claimControlRun } from "./internal";
 import type { VerifyControl } from "./types";
 import { runVerifyCommand, runVerifyControl, TS_VERIFY_CONTROL, trimOutput } from "./verify-command";
 
@@ -158,4 +159,19 @@ describe("trimOutput", () => {
     test("a short output is whole, passed tests included", () => {
         expect(trimOutput({ lines: passes.slice(0, 3), head: 10, tail: 30 })).toEqual(passes.slice(0, 3));
     });
+});
+
+test("a receipt that is in the way is named, not the probe", () => {
+    const receipt = path.join(dir, "receipt.json");
+    fs.writeFileSync(receipt, "taken");
+    process.env.FABLE_REPLACE_CONTROL_OWNER = "abc";
+    process.env.FABLE_REPLACE_CONTROL_RECEIPT = receipt;
+    claimControlRun();
+    try {
+        const result = runVerifyControl({ command: "true", cwd: dir, probeDir: dir, control: CONTROL });
+        expect(result.reason).toContain(`receipt ${receipt}`);
+        expect(fs.readFileSync(receipt, "utf8")).toBe("taken");
+    } finally {
+        claimControlRun();
+    }
 });

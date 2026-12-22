@@ -119,7 +119,8 @@ error, so `--dyr` can never turn a preview into a real write.
 After `SWEEP WRITTEN, VERIFY FAILED`: the files hold the sweep, so do NOT re-send the spec (it
 would MISS: the needles are gone). Read the head and tail it printed, send a SMALL follow-up
 spec for the fix, and run the check again. To undo everything instead, run the exact
-`--rollback <dir>` line it printed.
+`--rollback <dir>` line it printed. A file that changed while the verify ran (a formatter in the
+verify, or somebody else) is skipped by that line; add `--force` to restore it too.
 
 Rules that the spec format does not say out loud:
 

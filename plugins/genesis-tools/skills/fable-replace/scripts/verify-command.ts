@@ -350,14 +350,21 @@ export const runVerifyControl = (params: RunVerifyControlParams): VerifyControlR
     }
 
     const probePath = path.join(path.resolve(cwd, probeDir), probeName);
-    try {
-        if (owned && receipt) {
+    if (owned && receipt) {
+        try {
             // The adapter names a path in a folder it just made. "wx": whatever is there already is not this run's file.
             fs.writeFileSync(receipt, stringifyJson({ probePath, probeContent: control.probeContent }), {
                 flag: "wx",
                 mode: 0o600,
             });
+        } catch (err) {
+            return refuse(
+                `could not write the verify control receipt ${receipt}, so no probe was made: ${String(err)}`
+            );
         }
+    }
+
+    try {
         // "wx" fails on an existing file, so a file the user owns is never written over or removed.
         const fd = fs.openSync(probePath, "wx");
         try {
