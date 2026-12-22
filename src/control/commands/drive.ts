@@ -94,8 +94,11 @@ async function drive(goal: string, flags: DriveFlags) {
         return preview(goal, flags);
     }
     const model = modelFor(flags);
-    const { ComputerUse } = await import("../lib/computer-use/session");
-    const computer = new ComputerUse();
+    const [{ ComputerUse }, { nativeStatus }] = await Promise.all([
+        import("../lib/computer-use/session"),
+        import("../lib/computer-use/live-status"),
+    ]);
+    const computer = new ComputerUse({ liveStatus: nativeStatus });
     try {
         const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
         const queue = { picture: flags.picture, confirm: flags.confirm, compose: flags.compose, apps: flags.apps };

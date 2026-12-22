@@ -3,7 +3,7 @@ import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { ObservedWindow } from "../decision/observation";
 import { type LiveBridge, UNSTABLE_OBSERVATION, windowGone } from "./live-bridge";
 import type { ConfirmAdapter } from "./live-confirm";
-import type { Drive } from "./live-contract";
+import type { Drive, DriveHooks } from "./live-contract";
 import { windowObserver } from "./live-drive";
 import { type Control, findControl, type Page, readPage, type Wanted } from "./live-page";
 import type { ControlName } from "./live-script";
@@ -48,7 +48,7 @@ export interface Place {
     computer: ComputerUse;
     bridge: LiveBridge;
 }
-export interface HandsDriver {
+export interface HandsDriver extends Pick<DriveHooks, "onProgress"> {
     budget: OperationBudget;
     confirm: ConfirmAdapter;
     /** Where the hands work now. */
@@ -424,6 +424,7 @@ export class Reach {
         if (this.plan.takeover === "stop") {
             throw new Halt("stop", "The user took over.");
         }
+        this.driver.onProgress?.({ kind: "wait", for: "user" });
         const wait = budget.hold();
         try {
             const end = performance.now() + this.patience.takeoverMs;
@@ -460,6 +461,7 @@ export class Reach {
         if (this.plan.confirm === "refuse") {
             throw new Halt("stop", `${action} needs a yes from the user.`, action);
         }
+        this.driver.onProgress?.({ kind: "wait", for: "yes" });
         const wait = budget.hold();
         try {
             const { answer, reason } = await confirm.ask({

@@ -8,6 +8,7 @@ import { LiveBridge } from "./live-bridge";
 import type { ConfirmAnswer, ConfirmRequest } from "./live-confirm";
 import type { driveSchema } from "./live-contract";
 import type { PlanRequest } from "./live-planner";
+import { STOPPED_ON_SCREEN, type StatusAdapter } from "./live-status";
 import { ComputerUse } from "./session";
 
 interface Row {
@@ -53,6 +54,7 @@ interface World {
     menus?: string[];
     /** A second application, named Notes. */
     notes?: Row[];
+    status?: StatusAdapter;
 }
 
 const button = (label: string): Row => ({ role: "AXButton", label });
@@ -277,6 +279,7 @@ function world(options: World) {
             },
             close() {},
         }),
+        liveStatus: options.status,
         liveConfirm: {
             async ask(request) {
                 questions.push(request);
@@ -643,7 +646,11 @@ test("a plan that is ready presses nothing until it is cleared, and a dropped on
         const goal = "Press the first one and after it the second one";
         const running = w.live.drive({ goal, model, earlier: ["Open the form"] }, stop.signal, {
             cleared: promise,
-            onStep: (step) => steps.push(step),
+            onProgress: (progress) => {
+                if (progress.kind === "step") {
+                    steps.push(progress.step);
+                }
+            },
         });
         await Bun.sleep(30);
         expect(w.prompts[0]).toContain('THE USER ASKED BEFORE, AND IT IS OVER: "Open the form"');
@@ -657,6 +664,47 @@ test("a plan that is ready presses nothing until it is cleared, and a dropped on
         expect(w.app.sent).toEqual(isKept ? ["1", "2"] : []);
         expect(steps).toHaveLength(isKept ? 2 : 0);
     }
+});
+
+test("the screen follows a run, and Stop ends it before the next step", async () => {
+    const shown: string[] = [];
+    const stop = new AbortController();
+    const ends: unknown[] = [];
+    const w = world({
+        rows: ["1", "2", "Send"],
+        script: ['click "1"\nclick "Send"\nclick "2"\ndone'],
+        confirm: () => {
+            stop.abort(new Error("cut"));
+            return "yes";
+        },
+        status: {
+            begin: () => ({
+                stopped: stop.signal,
+                progress(progress) {
+                    shown.push(
+                        progress.kind === "step"
+                            ? progress.step
+                            : progress.kind === "wait"
+                              ? `waits for ${progress.for}`
+                              : `next ${progress.steps.at(0)}`
+                    );
+                },
+                end: (result) => void ends.push(result),
+            }),
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: false, error: STOPPED_ON_SCREEN });
+    expect(w.app.sent).toEqual(["1"]);
+    expect(shown).toEqual([
+        "waits for model",
+        'next click "1"',
+        'next click "1"',
+        'click "1"',
+        'next click "Send"',
+        'click "Send"',
+        "waits for yes",
+    ]);
+    expect(ends).toEqual([{ ok: false, text: STOPPED_ON_SCREEN }]);
 });
 
 const box = (label: string, value = "0"): Row => ({ role: "AXCheckBox", label, value });

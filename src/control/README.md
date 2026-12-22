@@ -71,6 +71,10 @@ out. A step that cannot be undone asks on the screen first; `--confirm refuse` e
 `--timeout <seconds>`, `--json`. It exits 1 when the task is not done. The same from code, with all options:
 [Drive a window from a goal](../computer-use/README.md#drive-a-window-from-a-goal).
 
+A drive that takes longer than 0.7 s shows a small window at the top of the screen: the step it does now, the next one,
+and a Stop button. It is the same for `drive`, `talk`, the MCP tool and the REPL. Move it with
+`tools control config set control.status bottom`, or turn it off with `off`. Esc twice stops a drive too.
+
 `talk` listens to the microphone and drives the app in front of you, in English and in Czech, until you press Ctrl+C.
 The words become text on this Mac. A plain command runs without a model, about 0.3 s after your last word for a scroll or
 another move of the view and 0.6 s for the rest. A longer sentence goes to `--model`, with the same flags as `drive`, and its plan is written
@@ -1350,6 +1354,7 @@ tools control config unset focusStealGuard
 | `provider` | `typesafe` | Evaluation provider for each permitted Jev call (`vercel` or `typesafe`). |
 | `control.models` | `subscriptions` | Which models `drive` may use. See [Model access](#model-access). |
 | `control.privateApps` | password managers | Apps whose windows go to no model outside this Mac. |
+| `control.status` | `top` | Where a drive shows its step and its Stop button: `top`, `bottom` or `off`. |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |
 | `scope` | `auto` | listen: AX scope (`auto`, `window`, `chrome`). |

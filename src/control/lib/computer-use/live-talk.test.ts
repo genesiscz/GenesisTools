@@ -15,11 +15,11 @@ function host(over: Partial<TalkHost> & { runMs?: number; result?: TalkResult } 
     const said: TalkStatus[] = [];
     const talk = new Talk({
         plansAhead: true,
-        async drive(goal, earlier, signal, { cleared, onStep }) {
+        async drive(goal, earlier, signal, { cleared, onProgress }) {
             planned.push(goal);
             before.push(earlier);
             await untilAborted(Promise.resolve(cleared), signal);
-            onStep?.(goal);
+            onProgress?.({ kind: "step", step: goal });
             acted.push(goal);
             await Bun.sleep(runMs);
             signal.throwIfAborted();

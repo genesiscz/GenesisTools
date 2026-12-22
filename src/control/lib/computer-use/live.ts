@@ -21,7 +21,9 @@ import {
     type liveOptions,
     name,
     predictionSchema,
+    type QueuePlan,
     readDrive,
+    type StepPlan,
     type selector,
     stepSchema,
 } from "./live-contract";
@@ -38,6 +40,7 @@ import { hidePicture, requireOpenApp } from "./live-privacy";
 import { type ChoiceProvider, choiceId, selectedIds, streamChoices } from "./live-provider";
 import { runQueue } from "./live-queue";
 import { isQuestion } from "./live-risk";
+import { STOPPED_ON_SCREEN, type StatusAdapter } from "./live-status";
 import { undoChanges } from "./live-undo";
 import { type VisionFactory, visionAdapter } from "./live-vision";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
@@ -195,7 +198,8 @@ export class LiveSession {
         apple?: () => LiveDecisionAdapter,
         private readonly vision: VisionFactory = visionAdapter,
         private readonly planner: PlannerFactory = livePlanner,
-        private readonly confirm: ConfirmAdapter = nativeConfirm
+        private readonly confirm: ConfirmAdapter = nativeConfirm,
+        private readonly status?: StatusAdapter
     ) {
         this.decision = new LiveDecision(options.planner ?? (options.jev ? { kind: "jev" } : { kind: "apple" }), {
             evaluate,
@@ -413,6 +417,38 @@ export class LiveSession {
         hooks: DriveHooks = {}
     ): Promise<StepResult | QueueResult | InstantResult> {
         const plan = readDrive(input);
+        const shown = this.status?.begin(plan.goal, hooks.cleared);
+        if (!shown) {
+            return this.play(plan, signal, hooks);
+        }
+        // A press of Stop can cut a step in the middle, and the error of that step says nothing to the user.
+        const why = (error: string) => (shown.stopped.aborted ? STOPPED_ON_SCREEN : error);
+        try {
+            const result = await this.play(plan, signal ? AbortSignal.any([signal, shown.stopped]) : shown.stopped, {
+                ...hooks,
+                onProgress(progress) {
+                    shown.progress(progress);
+                    hooks.onProgress?.(progress);
+                },
+            });
+            if (!result.ok) {
+                result.error = why(result.error);
+            }
+            const answer = "answer" in result ? result.answer : undefined;
+            shown.end({ ok: result.ok, text: result.ok ? answer : result.error });
+            return result;
+        } catch (error) {
+            const text = why(error instanceof Error ? error.message : "The run failed");
+            shown.end({ ok: false, text });
+            throw shown.stopped.aborted ? new Error(text) : error;
+        }
+    }
+
+    private async play(
+        plan: StepPlan | QueuePlan,
+        signal: AbortSignal | undefined,
+        hooks: DriveHooks
+    ): Promise<StepResult | QueueResult | InstantResult> {
         if (this.options.planner || this.options.jev) {
             throw new Error("Specify drive.model for vision. Session planners only select text choices.");
         }
@@ -455,7 +491,7 @@ export class LiveSession {
         return this.exclusive(
             (budget) =>
                 driveWindow(plan, {
-                    onStep: hooks.onStep,
+                    onProgress: hooks.onProgress,
                     budget,
                     model: this.vision(plan.model),
                     computer: this.computer,
@@ -509,7 +545,7 @@ export class LiveSession {
     }
 
     /** Runs a goal that is one plain command. Returns nothing when a model has to read it. */
-    private async instant(plan: Drive, signal: AbortSignal | undefined, { cleared, onStep }: DriveHooks) {
+    private async instant(plan: Drive, signal: AbortSignal | undefined, { cleared, onProgress }: DriveHooks) {
         const proof = plan.until || plan.check || finishText(plan);
         if (!plan.instant || proof || plan.max_actions === 0) {
             return undefined;
@@ -519,11 +555,11 @@ export class LiveSession {
             return undefined;
         }
         await untilAborted(Promise.resolve(cleared), signal);
-        onStep?.(plan.goal);
         const result = await this.exclusive(
             (budget) =>
                 runInstant(step, plan, {
                     ...this.hands(budget),
+                    onProgress,
                     enter: (app) => this.enter(app, plan.apps, budget),
                 }),
             signal,
