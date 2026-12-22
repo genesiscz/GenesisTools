@@ -40,6 +40,9 @@ export const TARGET_KEY_ACTIONS = [
 const preparable = new Set<string>(PREPARABLE_ACTIONS);
 const targetKeyed = new Set<string>(TARGET_KEY_ACTIONS);
 
+/** Characters of one native answer. A window of 4000 elements, the most that is read, takes 2 MB and more. */
+export const OBSERVATION_LIMIT = 16_000_000;
+
 export interface SeeRequest {
     app: string;
     /** `window` when unset. `query` needs `query`. */
@@ -55,6 +58,8 @@ export interface SeeRequest {
     windowId?: number;
     /** On-screen window index (0 = frontmost) when no window id is pinned. */
     windowIndex?: number;
+    /** Without a window id or index: of several windows, the one in front. Else the app must have one window. */
+    frontWindow?: boolean;
     /** Where native writes the screenshot. */
     path?: string;
 }
@@ -90,6 +95,8 @@ export function seeArguments(request: SeeRequest): string[] {
         args.push("--window-id", String(request.windowId));
     } else if (request.windowIndex !== undefined) {
         args.push("--window-index", String(request.windowIndex));
+    } else if (request.frontWindow) {
+        args.push("--front-window");
     }
 
     if (request.path !== undefined) {

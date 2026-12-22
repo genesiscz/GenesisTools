@@ -22,17 +22,25 @@ export interface JsonLineTransport {
     readonly ended?: Promise<void>;
 }
 
+export interface JsonLineOptions {
+    command: string[];
+    /** Characters. A longer answer ends the child, so that one that never stops cannot fill the memory. */
+    maxAnswer?: number;
+}
+
 /** One outstanding request; cancellation terminates the owned process group rather than replaying input. */
 export class JsonLineProcess implements JsonLineTransport {
     private readonly child;
+    private readonly maxAnswer: number;
     readonly ended: Promise<void>;
     private pending?: { resolve(value: unknown): void; reject(error: Error): void };
     private abandoned?: Promise<void>;
     private closed = false;
-    constructor(options: { command: string[] }) {
+    constructor(options: JsonLineOptions) {
         if (!options.command.length) {
             throw new Error("A child command is required.");
         }
+        this.maxAnswer = options.maxAnswer ?? 1_000_000;
         this.child = spawn(options.command[0], options.command.slice(1), {
             stdio: "pipe",
             detached: true,
@@ -63,9 +71,6 @@ export class JsonLineProcess implements JsonLineTransport {
         try {
             for await (const chunk of this.child.stdout) {
                 buffer += decoder.decode(chunk, { stream: true });
-                if (buffer.length > 1_000_000) {
-                    throw new Error("JSON-line response exceeds 1 MB.");
-                }
                 let newline = buffer.indexOf("\n");
                 while (newline >= 0) {
                     const line = buffer.slice(0, newline);
@@ -76,6 +81,9 @@ export class JsonLineProcess implements JsonLineTransport {
                         this.pending = undefined;
                     }
                     newline = buffer.indexOf("\n");
+                }
+                if (buffer.length > this.maxAnswer) {
+                    throw new Error(`The child sent an answer of more than ${this.maxAnswer} characters.`);
                 }
             }
             this.stop(new Error("Child ended; any in-flight action has unknown outcome. No retry."));

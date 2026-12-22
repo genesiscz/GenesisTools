@@ -6,6 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { JsonLineProcess, type JsonLineTransport } from "@genesiscz/utils/process/json-line-process";
 import { z } from "zod";
 import { createControlEvaluator } from "../model-policy";
+import { OBSERVATION_LIMIT } from "../native-protocol";
 import { axCommandLine, ensureBinaryAsync } from "../runner";
 import { confidenceFor } from "./decisions";
 
@@ -103,7 +104,10 @@ export class NativeControlSession {
         signal.throwIfAborted();
         const binary = await (this.options.binary ?? ensureBinaryAsync)({ signal, trigger: "control-session" });
         signal.throwIfAborted();
-        this.transport = new JsonLineProcess({ command: axCommandLine(binary, this.args) });
+        this.transport = new JsonLineProcess({
+            command: axCommandLine(binary, this.args),
+            maxAnswer: OBSERVATION_LIMIT,
+        });
         logger.debug({ app: this.options.app }, "Started persistent native control session");
         return this.transport;
     }
