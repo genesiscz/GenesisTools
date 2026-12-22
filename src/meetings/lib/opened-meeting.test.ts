@@ -1071,7 +1071,9 @@ test("a failed automatic collection is a warning of the suggest result, and a te
         const result = await runSuggest({ store, record, rules: ["terms"], wordCheck: "off" });
 
         expect(result.warnings).toContain("attendance not collected: fixture refused");
-        expect(result.warnings.some((warning) => warning.startsWith("Speaking indicator gap"))).toBe(false);
+        expect(
+            result.warnings.some((warning) => warning.startsWith("The meeting app did not show who was speaking"))
+        ).toBe(false);
     } finally {
         collect.mockRestore();
         of.mockRestore();

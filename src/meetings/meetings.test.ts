@@ -8426,7 +8426,7 @@ test("indicator gaps are one warning line: one gap keeps its own line, more give
     const reason = "no speaking or muted indicator observation";
     expect(indicatorGapSummary([])).toBeUndefined();
     expect(indicatorGapSummary([{ fromSec: 60, toSec: 130, reason }])).toBe(
-        `Speaking indicator gap 60s to 130s: ${reason}`
+        "The meeting app did not show who was speaking from 01:00 to 02:10, so names there come from the sound and the words only."
     );
     expect(
         indicatorGapSummary([
@@ -8435,7 +8435,7 @@ test("indicator gaps are one warning line: one gap keeps its own line, more give
             { fromSec: 5000, toSec: 5061, reason },
         ])
     ).toBe(
-        "3 speaking indicator gaps, longest 03:00 at 1:06:07; --verbose or evidence --raw (meeting.indicatorGaps) lists them"
+        "The meeting app did not show who was speaking in 3 stretches, the longest 03:00 from 1:06:07, so names there come from the sound and the words only (--verbose or evidence --raw lists them)."
     );
 });
 

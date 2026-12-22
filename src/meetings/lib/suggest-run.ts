@@ -33,7 +33,7 @@ import { loadMeetingContext, type MeetingContextResult } from "./engine/context/
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
 import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
 import type { GroupName } from "./engine/identity/GroupNaming";
-import { RecordingInputs } from "./engine/input/RecordingInputs";
+import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
 import { voiceGuessSource } from "./engine/learning/guess-sources";
 import { RecordingProfiles } from "./engine/learning/RecordingProfiles";
@@ -724,7 +724,8 @@ async function readSuggestInputs(
         };
         inputs.unheard = recording.report.unheard;
         for (const reason of new Set(recording.report.unavailable)) {
-            warnings.push(`Recording analysis unavailable (${reason}). No acoustic group was inferred for that input.`);
+            log.debug({ meeting: record.id, reason }, "the voices of a recording were not compared");
+            warnings.push(notCompared(reason));
         }
     }
     if (terms) {

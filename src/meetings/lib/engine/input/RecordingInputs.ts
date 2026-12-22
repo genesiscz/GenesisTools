@@ -107,6 +107,22 @@ export interface RecordingReport {
     energyHearings: Hearing[];
 }
 
+const NOT_COMPARED: Readonly<Record<string, string>> = Object.freeze({
+    "no preserved source or timed speech": "there is no saved sound, or the transcript has no times",
+    "independent clock measurements required": "the clock of the sound was not measured",
+    "missing local speech models": "the local speech models are not installed",
+    "unknown physical channel layout": "it is not known which channel is the microphone",
+    "unsupported recording format or duration": "the format or the length of the recording is not supported",
+    "no installed identity encoder": "the local voice model is not installed",
+    "mic detector returned deadline": "the microphone's sound took too long",
+    "call detector returned deadline": "the call's sound took too long",
+});
+
+/** One entry of `RecordingReport.unavailable` as a person reads it. */
+export function notCompared(reason: string): string {
+    return `The voices in the recording were not compared: ${NOT_COMPARED[reason] ?? reason}. Names there come without the sound.`;
+}
+
 type Request = {
     measurements?: readonly PieceClockInput[];
     capture?: import("../diarization/RecordingCapture").RecordingCapture;

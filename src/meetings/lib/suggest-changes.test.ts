@@ -1043,8 +1043,8 @@ test("automatic requests measured recording turns even without a voice library, 
     const options = { store, record, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
     const legacy = await previewSuggestions(options);
     const automatic = await previewSuggestions({ ...options, mode: "automatic" });
-    expect(legacy.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(false);
-    expect(automatic.warnings.some((w) => w.startsWith("Recording analysis unavailable"))).toBe(true);
+    expect(legacy.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(false);
+    expect(automatic.warnings.some((w) => w.startsWith("The voices in the recording were not compared"))).toBe(true);
     expect(store.read(record.id)).toEqual(record);
 });
 
@@ -1110,7 +1110,7 @@ test("a project's saved mode reaches suggest without a flag, and the meeting's o
         current.project = "mode-work";
     });
     const recording = (preview: { warnings: string[] }) =>
-        preview.warnings.some((warning) => warning.startsWith("Recording analysis unavailable"));
+        preview.warnings.some((warning) => warning.startsWith("The voices in the recording were not compared"));
     const options = { store, rules: ["speakers" as const, "evidence" as const], wordCheck: "off" as const };
 
     expect(recording(await previewSuggestions({ ...options, record }))).toBe(true);
