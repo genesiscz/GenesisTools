@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
     appendFileSync,
     chmodSync,
@@ -33,6 +33,7 @@ import { Storage } from "@genesiscz/utils/storage/storage";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { Command } from "commander";
 import { MEETINGS_REGISTRARS } from "../registrars";
+import * as audio from "./audio";
 import { type cutClip, playClip } from "./audio";
 import { joinMeetings, repairJoin } from "./join-recordings";
 import { LINE_ADDRESS_REPAIR, type RetirementJudge } from "./join-retirements";
@@ -1585,6 +1586,13 @@ test("manual clip pause holds its position and resumes the same process without 
 });
 
 describe("a joined meeting is one record of sound (join --repair moves the later recording in)", () => {
+    // The recordings here are text files. Every read of a length started one ffprobe only to fail, 24 in one test.
+    let probe: { mockRestore(): void };
+    beforeEach(() => {
+        probe = spyOn(audio, "probeAudio").mockRejectedValue(new Error("The fixture holds no sound"));
+    });
+    afterEach(() => probe.mockRestore());
+
     const LATER = "2026-11-09_10-10-later";
     const at = (sec: number) => new Date(Date.parse(now) + sec * 1000).toISOString();
     const row = (file: string, sec: number) =>

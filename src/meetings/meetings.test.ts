@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
     chmodSync,
     existsSync,
@@ -62,6 +62,7 @@ import {
     type ScreenshotPaceEvent,
     type UsedFrameSource,
 } from "@genesiscz/utils/screen-recorder/types";
+import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { stripAnsi } from "@genesiscz/utils/string";
@@ -4454,6 +4455,14 @@ function shapeOf(value: unknown): unknown {
 }
 
 describe("the meetings recorder loop", () => {
+    // One recording writes about 40 small files. A test needs none of them to outlive a power cut, so no write waits
+    // for the disk.
+    let flush: { mockRestore(): void };
+    beforeAll(() => {
+        flush = spyOn(atomicWriteIo, "fsyncSync").mockImplementation(() => undefined);
+    });
+    afterAll(() => flush.mockRestore());
+
     // The loop's cases record every display; the default policy follows the focus on one.
     const capture = meetingsConfigSchema.parse({ global: { capture: { displays: "all" } } }).global.capture;
     const builtIn: DisplayInfo = {
@@ -5695,13 +5704,12 @@ describe("the meetings recorder loop", () => {
                 async (call) => [
                     await call("pause", { requestedBy: "agent" }),
                     await call("pause"),
-                    await Bun.sleep(50),
                     await call("resume"),
                     await call("resume"),
                 ],
             ],
         });
-        const [paused, again, , resumed, notPaused] = run.answers[0] as unknown[];
+        const [paused, again, resumed, notPaused] = run.answers[0] as unknown[];
 
         expect(paused).toEqual({ state: "paused" });
         expect(again).toMatchObject({ code: RPC_ERRORS.alreadyPaused });
