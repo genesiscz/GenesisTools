@@ -2828,9 +2828,11 @@ test("a peekaboo capture that exits 0 but says success false fails, instead of c
 test("native display output cut by its deadline, or empty, is a capture error the recording retries", async () => {
     const commands = await import("@genesiscz/utils/process/bounded-command");
     const late = Object.assign(new Error("Command deadline reached."), { code: "ETIMEDOUT" });
-    // The deadline fired, the late JSON was dropped, and the tool still exited 0 (2026-12-03 19:24).
+    // The deadline fired, the late JSON was dropped, and the tool still exited 0 (2026-12-03 19:24). The first answer
+    // is a readable screen list, so only the deadline can fail it.
+    const readable = SafeJSON.stringify({ ok: true, screens: [] });
     const answers = [
-        { status: 0, stdout: "", stderr: "", signal: null, error: late },
+        { status: 0, stdout: readable, stderr: "", signal: null, error: late },
         { status: 0, stdout: "", stderr: "", signal: null },
     ];
     const recorder = new NativeFrameRecorder({ axTool: async () => ["/fixture/ax-tool"], launch: (argv) => argv });
@@ -2841,7 +2843,9 @@ test("native display output cut by its deadline, or empty, is a capture error th
         );
 
         try {
-            await expect(recorder.displays()).rejects.toBeInstanceOf(CaptureError);
+            const failure = await recorder.displays().catch((error: unknown) => error);
+            expect(failure).toBeInstanceOf(CaptureError);
+            expect(String(failure)).toContain("error" in answer ? "did not finish" : "printed no JSON");
         } finally {
             run.mockRestore();
         }
@@ -3013,6 +3017,42 @@ describe("frame recordings with continuous sound", () => {
             await recording.stop();
         }
     });
+
+    test("a sound path reported before the first never-capture window stays in the status", async () => {
+        const root = mkdtempSync(join(tmpdir(), "frames-early-sound-path-"));
+        const dimmer = { pid: 11, name: "Dimmer", windows: 1, displays: [1] };
+        class EarlyPathRecorder extends SessionRecorder {
+            override startAudioSession(options: Parameters<NativeFrameRecorder["startAudioSession"]>[0]) {
+                options.onSystemPath?.("tap");
+                return super.startAudioSession(options);
+            }
+
+            override async capture(request: CaptureRequest, signal?: AbortSignal): Promise<CaptureResult> {
+                const result = await super.capture(request, signal);
+                return { ...result, frameSource: "screenshot", neverCapture: [dimmer] };
+            }
+        }
+        const published = Promise.withResolvers<string>();
+        class BlockedRecording extends ModeRecording {
+            constructor(options: ConstructorParameters<typeof ModeRecording>[0]) {
+                super(options);
+                this.config.neverCapture = () => ({ action: "fallback", frameSource: "auto", preferTap: true });
+                this.config.hooks.onCaptureBlockers = (status) => published.resolve(status.sound);
+            }
+        }
+        const recording = await new BlockedRecording({
+            recorder: new EarlyPathRecorder("--fixture-audio-three"),
+            folder: join(root, "rec"),
+            liveDir: join(root, "live"),
+            audio: { system: true },
+            audioMode: "session",
+        }).start();
+        try {
+            expect(await withTimeout(published.promise, 5000, new Error("no blocker status"))).toBe("tap");
+        } finally {
+            await recording.stop();
+        }
+    }, 10_000);
 
     test("pieces mode starts no session and every piece records sound without a warning", async () => {
         const root = mkdtempSync(join(tmpdir(), "frames-pieces-mode-"));
@@ -3572,6 +3612,26 @@ describe("never-capture windows (capture-blockers)", () => {
         expect(timeouts.length).toBeGreaterThan(0);
         expect(Math.max(...timeouts)).toBeLessThanOrEqual(100);
         expect(timeouts).toEqual([...timeouts].sort((a, b) => b - a));
+    });
+
+    test("a cut ax-tool run says why, instead of no output", async () => {
+        const commands = await import("@genesiscz/utils/process/bounded-command");
+        const run = spyOn(commands, "boundedCommand").mockImplementation(async ({ command }) =>
+            command.at(-1) === "capture-blockers"
+                ? { status: 0, stdout: "", stderr: "", signal: null, error: new Error("Command deadline reached.") }
+                : { status: 0, stdout: "capture-blockers", stderr: "", signal: null }
+        );
+        // A path of its own: the flags of a binary are read once per path.
+        const recorder = new NativeFrameRecorder({
+            axTool: async () => ["/fixture/ax-tool-cut"],
+            launch: (argv) => argv,
+        });
+
+        try {
+            await expect(recorder.captureBlockers()).rejects.toThrow("Command deadline reached.");
+        } finally {
+            run.mockRestore();
+        }
     });
 
     test("a start again takes the bundle id, else the path, and names the apps that did not start", async () => {

@@ -1219,7 +1219,12 @@ export class NativeFrameRecorder extends FrameRecorder {
         return async (args, { timeoutMs }) => {
             const result = await boundedCommand({ command: [...axTool, ...args], timeoutMs });
             // A run cut short (deadline, output budget) has no trustworthy exit status, whatever the child said.
-            return { status: result.error ? null : result.status, stdout: result.stdout, stderr: result.stderr };
+            return {
+                status: result.error ? null : result.status,
+                stdout: result.stdout,
+                // The cause goes with the text the errors quote, else a cut run reads "exited null: no output".
+                stderr: result.error ? [result.error.message, result.stderr].filter(Boolean).join(" ") : result.stderr,
+            };
         };
     }
 
