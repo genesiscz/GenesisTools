@@ -212,7 +212,12 @@ export function buildRows(
         const span = spans[index];
         const own = marks[index];
         const derived =
-            options.derive === true && parent && own.kind === "none" && span !== undefined && node.type !== "project";
+            options.derive === true &&
+            parent &&
+            own.kind === "none" &&
+            node.start === undefined &&
+            span !== undefined &&
+            node.type !== "project";
         const mark: TimelineMark =
             derived && span !== undefined ? { kind: "bar", start: span.start, end: span.end, derived: true } : own;
         const due = dayOf(node.due);

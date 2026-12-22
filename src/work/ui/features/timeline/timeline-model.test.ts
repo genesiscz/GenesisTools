@@ -132,6 +132,14 @@ describe("buildRows", () => {
         expect(buildRows(nodes, new Set()).find((row) => row.node.ref === "data")?.mark).toEqual({ kind: "none" });
     });
 
+    test("derive leaves a parent with only a start as it is: it has a date of its own", () => {
+        const started = nodes.map((entry) => (entry.ref === "data" ? { ...entry, start: "2026-12-09" } : entry));
+        const data = buildRows(started, new Set(), { derive: true }).find((row) => row.node.ref === "data");
+
+        expect(data?.mark).not.toHaveProperty("derived");
+        expect(data?.span).toBeDefined();
+    });
+
     test("a folded parent hides the nodes below it and keeps its span", () => {
         const rows = buildRows(nodes, new Set(["data"]));
 
