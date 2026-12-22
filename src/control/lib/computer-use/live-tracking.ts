@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Drive } from "./live-contract";
 import type { Grounded } from "./live-grounding";
+import { asksToRepeat } from "./live-risk";
 import type { ComputerState } from "./session";
 
 export interface Patch {
@@ -70,7 +71,7 @@ export function trackWindow(state: ComputerState, plan: Drive, targets: Map<stri
     // Only an explicit repeat instruction and an independently checkable stop
     // condition permit tracking. A static, vanished or ambiguous target must
     // never turn one model decision into repeated clicks at the same point.
-    const repeat = plan.until && /\b(?:keep clicking|repeatedly click|keep tapping)\b/i.test(plan.goal);
+    const repeat = plan.until && asksToRepeat(plan.goal);
     const objects = Array.from(targets.values()).filter((t) => t.op === "point" && t.patch !== undefined);
     const context =
         repeat && objects.length
