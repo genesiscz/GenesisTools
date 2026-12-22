@@ -5,20 +5,24 @@
  * It only runs on a scratch home (GENESIS_TOOLS_HOME set, not the user's home), because measuring the channels
  * writes evidence caches into the record folder. Two phases:
  *
- *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>]
+ *   bun scripts/benchmarks/meetings/diar/listen.ts prepare --cache <dir> --meeting <record id> [--bench <dir>] [--tracks]
  *   bun scripts/benchmarks/meetings/diar/listen.ts page --cache <dir> --people <file.json> --out <data.json>
  *        [--ledger <ledger.json>] [--exclude <file.json>] [--per 30] [--seed 1219] [--me <the owner's name>]
- *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec? }` rows, also lines that already
- *        hold a name: a second hearing of lines where the voice and the record disagree; a row with its own times
- *        needs no candidate line, and a meeting without a row is left out)
+ *        [--only <file.json>]   (exactly these `{ meeting, line, fromSec?, toSec?, channel? }` rows, also lines that
+ *        already hold a name: a second hearing of lines where the voice and the record disagree; a row with its own
+ *        times needs no candidate line, and a meeting without a row is left out. `channel` is `mic` (the default),
+ *        `call` or `both`; the last two need a meeting that was prepared with `--tracks`)
  *
  * `prepare` decodes the room channel of one record into BENCH/own/<record id>/mic.wav (16 kHz mono, sample 0 is
  * second 0 of the record clock, silence between joined pieces) and writes the record's candidate lines into the
- * cache. `page` picks the lines and cuts each one with its context into an embedded Opus clip.
+ * cache. `page` picks the lines and cuts each one with its context into an embedded Opus clip. With `--tracks`,
+ * `prepare` writes the room and the call channel into the cache instead and leaves BENCH/own alone, so a meeting that
+ * is only listened to does not join the own corpus.
  *
  * `--people` maps a record id to `{ date, room: string[], call: string[] }`, the choices of that meeting. It holds
  * real names, so it lives outside the repository, like the page data it produces. `--me` is the owner's name as
- * the choices spell it; the page marks that choice "(me)". The page itself is `listen-page/RoomTruth.tsx`, and
+ * the choices spell it; the page marks that choice "(me)". `--title` and `--about` replace the heading and the text
+ * below it, for a page whose lines were not picked at random from the room side. The page itself is `listen-page/RoomTruth.tsx`, and
  * its header holds the steps from the data file to the checked HTML file.
  */
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -28,7 +32,8 @@ import { parseArgs } from "node:util";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { ChannelLayout } from "@genesiscz/utils/meetings/energy";
+import { MeetingStore, type SourceAudioPiece } from "@genesiscz/utils/meetings/record";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { channelLines } from "../../../../src/meetings/lib/channel-operation";
@@ -64,6 +69,9 @@ const args = parseArgs({
         per: { type: "string", default: "30" },
         seed: { type: "string", default: "1219" },
         me: { type: "string" },
+        tracks: { type: "boolean", default: false },
+        title: { type: "string" },
+        about: { type: "string" },
     },
 }).values;
 
@@ -84,6 +92,18 @@ interface Prepared {
     sides: { room: number; call: number; between: number; unmeasured: number; short: number; long: number };
     roomBy: "measured share" | "no call audio";
     mic: string;
+    /** The call channel, only after `prepare --tracks` and only when the recording has one. */
+    call?: string;
+}
+
+type Channel = "mic" | "call" | "both";
+
+interface OnlyRow {
+    meeting: string;
+    line: number;
+    fromSec?: number;
+    toSec?: number;
+    channel?: Channel;
 }
 
 interface People {
@@ -145,6 +165,30 @@ function wav16(samples: Float32Array): Buffer {
     return wav;
 }
 
+/** One channel of a record on the record clock, with silence between joined pieces. */
+async function wholeTrack(options: {
+    id: string;
+    pieces: readonly SourceAudioPiece[];
+    layout: ChannelLayout | undefined;
+    seat: "mic" | "call";
+}): Promise<Float32Array> {
+    const parts: Array<{ at: number; samples: Float32Array }> = [];
+    for (const piece of options.pieces) {
+        const layout = piece.layout && piece.layout !== "unknown" ? piece.layout : options.layout;
+        const channel = layout ? channelForSeat({ seat: options.seat, layout }) : undefined;
+        if (channel === undefined) {
+            throw new Error(`${options.id}: a piece has no ${options.seat} channel (layout ${layout})`);
+        }
+        const { pcm } = await decodeTrack({ piece, seat: options.seat, channel });
+        parts.push({ at: Math.round((piece.offsetMs / 1000) * RATE), samples: pcm.copySamples() });
+    }
+    const whole = new Float32Array(Math.max(...parts.map((part) => part.at + part.samples.length)));
+    for (const part of parts) {
+        whole.set(part.samples, part.at);
+    }
+    return whole;
+}
+
 async function prepare(): Promise<void> {
     scratchHome();
     const cache = required("cache");
@@ -172,38 +216,35 @@ async function prepare(): Promise<void> {
     const layoutFrom = calibrated && calibrated !== "unknown" ? "calibration" : "source";
     const pieces = audio.pieces ?? [{ ...audio, offsetMs: 0, layout }];
 
-    const parts: Array<{ at: number; samples: Float32Array }> = [];
-    for (const piece of pieces) {
-        const pieceLayout = piece.layout && piece.layout !== "unknown" ? piece.layout : layout;
-        const channel = pieceLayout ? channelForSeat({ seat: "mic", layout: pieceLayout }) : undefined;
-        if (channel === undefined) {
-            throw new Error(`${id}: a piece has no microphone channel (layout ${pieceLayout})`);
+    const whole = await wholeTrack({ id, pieces, layout, seat: "mic" });
+    const total = whole.length;
+    let mic = join(cache, `${id}.mic.wav`);
+    let call: string | undefined;
+    if (args.tracks) {
+        writeFileSync(mic, wav16(whole), { mode: 0o600 });
+        if (layoutFrom === "calibration") {
+            call = join(cache, `${id}.call.wav`);
+            writeFileSync(call, wav16(await wholeTrack({ id, pieces, layout, seat: "call" })), { mode: 0o600 });
         }
-        const { pcm } = await decodeTrack({ piece, seat: "mic", channel });
-        parts.push({ at: Math.round((piece.offsetMs / 1000) * RATE), samples: pcm.copySamples() });
+    } else {
+        const dir = join(benchDir(), "own", id);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        mic = join(dir, "mic.wav");
+        writeFileSync(mic, wav16(whole), { mode: 0o600 });
+        writeJson(join(dir, "mic.json"), {
+            record: id,
+            sampleRate: RATE,
+            clock: "record",
+            layoutFrom,
+            seconds: total / RATE,
+            pieces: pieces.map((piece) => ({
+                sha256: piece.sha256,
+                offsetMs: piece.offsetMs,
+                layout: piece.layout ?? layout,
+            })),
+            writtenAt: new Date().toISOString(),
+        });
     }
-    const total = Math.max(...parts.map((part) => part.at + part.samples.length));
-    const whole = new Float32Array(total);
-    for (const part of parts) {
-        whole.set(part.samples, part.at);
-    }
-    const dir = join(benchDir(), "own", id);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const mic = join(dir, "mic.wav");
-    writeFileSync(mic, wav16(whole), { mode: 0o600 });
-    writeJson(join(dir, "mic.json"), {
-        record: id,
-        sampleRate: RATE,
-        clock: "record",
-        layoutFrom,
-        seconds: total / RATE,
-        pieces: pieces.map((piece) => ({
-            sha256: piece.sha256,
-            offsetMs: piece.offsetMs,
-            layout: piece.layout ?? layout,
-        })),
-        writtenAt: new Date().toISOString(),
-    });
 
     const sides = { room: 0, call: 0, between: 0, unmeasured: 0, short: 0, long: 0 };
     const candidates: Candidate[] = [];
@@ -241,6 +282,7 @@ async function prepare(): Promise<void> {
         sides,
         roomBy: layoutFrom === "source" ? "no call audio" : "measured share",
         mic,
+        ...(call ? { call } : {}),
     };
     writeJson(join(cache, `${id}.lines.json`), prepared);
     out.info(
@@ -289,20 +331,23 @@ export function pickSpread<T extends { fromSec: number }>(
 }
 
 /** Cuts one clip into a seekable WebM file (a piped WebM has no cues, so a browser cannot seek in it). */
-async function opus(options: { mic: string; fromSec: number; seconds: number; file: string }): Promise<string> {
-    const { mic, fromSec, seconds, file } = options;
+async function opus(options: {
+    tracks: readonly string[];
+    fromSec: number;
+    seconds: number;
+    file: string;
+}): Promise<string> {
+    const { tracks, fromSec, seconds, file } = options;
     const proc = Bun.spawn(
         [
             "ffmpeg",
             "-v",
             "error",
             "-y",
-            "-ss",
-            fromSec.toFixed(3),
-            "-t",
-            seconds.toFixed(3),
-            "-i",
-            mic,
+            ...tracks.flatMap((track) => ["-ss", fromSec.toFixed(3), "-t", seconds.toFixed(3), "-i", track]),
+            ...(tracks.length > 1
+                ? ["-filter_complex", `amix=inputs=${tracks.length}:duration=longest:normalize=0,alimiter=limit=0.95`]
+                : []),
             "-c:a",
             "libopus",
             "-b:a",
@@ -316,9 +361,22 @@ async function opus(options: { mic: string; fromSec: number; seconds: number; fi
     const [error, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
     const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
     if (code !== 0 || bytes.byteLength === 0) {
-        throw new Error(`ffmpeg failed on ${mic} at ${fromSec}: ${error.trim()}`);
+        throw new Error(`ffmpeg failed on ${tracks.join(" and ")} at ${fromSec}: ${error.trim()}`);
     }
     return `data:audio/webm;base64,${bytes.toString("base64")}`;
+}
+
+/** The files a clip is cut from: the room channel, the call channel, or both together. */
+function clipTracks(prepared: { id: string; mic: string; call?: string }, channel: Channel = "mic"): string[] {
+    if (channel === "mic") {
+        return [prepared.mic];
+    }
+
+    if (!prepared.call) {
+        throw new Error(`${prepared.id} has no call channel in the cache; run prepare with --tracks`);
+    }
+
+    return channel === "call" ? [prepared.call] : [prepared.mic, prepared.call];
 }
 
 async function page(): Promise<void> {
@@ -340,11 +398,7 @@ async function page(): Promise<void> {
 
     // A row with its own times needs no candidate: a line the record already names is not one.
     const only = args.only
-        ? new Map(
-              readJson<Array<{ meeting: string; line: number; fromSec?: number; toSec?: number }>>(args.only).map(
-                  (row) => [`${row.meeting}#${row.line}`, row]
-              )
-          )
+        ? new Map(readJson<OnlyRow[]>(args.only).map((row) => [`${row.meeting}#${row.line}`, row]))
         : undefined;
     const meetings = [];
     for (const [id, choices] of Object.entries(people)) {
@@ -382,7 +436,7 @@ async function page(): Promise<void> {
                 clipFrom: from,
                 lead,
                 audio: await opus({
-                    mic: prepared.mic,
+                    tracks: clipTracks(prepared, only?.get(`${id}#${line.index}`)?.channel),
                     fromSec: from,
                     seconds,
                     file: join(clips, `${line.index}.webm`),
@@ -399,6 +453,8 @@ async function page(): Promise<void> {
         check: "room-truth-v1",
         seed: Number(args.seed),
         ...(args.me ? { me: args.me } : {}),
+        ...(args.title ? { title: args.title } : {}),
+        ...(args.about ? { about: args.about } : {}),
         meetings,
     });
 }

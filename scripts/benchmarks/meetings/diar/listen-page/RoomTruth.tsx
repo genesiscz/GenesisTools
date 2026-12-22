@@ -42,6 +42,9 @@ interface PageData {
     seed: number;
     /** The owner's name as the choices spell it; that choice shows "(me)". */
     me?: string;
+    /** What this page asks and how its lines were picked, when it is not the random pick of room lines. */
+    title?: string;
+    about?: string;
     meetings: Meeting[];
 }
 
@@ -49,6 +52,10 @@ type Answers = Record<string, string>;
 
 const data: PageData = raw;
 const KEY = `room-truth-v1:${data.seed}`;
+const TITLE = data.title ?? "Who speaks on the room microphone?";
+const ABOUT =
+    data.about ??
+    "Each clip is one transcript line from the room microphone only. The lines were picked at random over the whole meeting, never from a voice grouping, so your answers can score any grouping. Play the line, use the context when the start is unclear, and pick one person. Pick 'Several people' when two voices share the line. Your answers stay in this browser across reloads. Nothing is enrolled or sent.";
 const OTHER = [
     { value: "someone-else", label: "Someone else" },
     { value: "several", label: "Several people" },
@@ -206,11 +213,11 @@ export default function RoomTruth() {
 
     let number = 0;
     return (
-        <Page look="document" width="max-w-5xl" title="Who speaks on the room microphone?">
+        <Page look="document" width="max-w-5xl" title={TITLE}>
             <Hero
-                kicker={`${total} lines from ${data.meetings.length} shared-room meetings · about ${Math.round(minutes)} minutes of line audio · scoring only`}
-                title="Who speaks on the room microphone?"
-                subtitle="Each clip is one transcript line from the room microphone only. The lines were picked at random over the whole meeting, never from a voice grouping, so your answers can score any grouping. Play the line, use the context when the start is unclear, and pick one person. Pick 'Several people' when two voices share the line. Your answers stay in this browser across reloads. Nothing is enrolled or sent."
+                kicker={`${total} lines from ${data.meetings.length} meetings · about ${Math.round(minutes)} minutes of line audio · scoring only`}
+                title={TITLE}
+                subtitle={ABOUT}
             />
             <div className="grid gap-6 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,1fr)] items-start">
                 <section>
