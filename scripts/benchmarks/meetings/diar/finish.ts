@@ -99,7 +99,7 @@ import {
     rulesKey,
     unguarded,
 } from "./rehearsal";
-import { bareRecord, bareSource, settleReplayCopy } from "./replay-copy";
+import { bareRecord, bareSource, settleReplayCopy, stopReplayMetrics } from "./replay-copy";
 import type { TruthLedger } from "./types";
 import { dumpHearings } from "./windows";
 
@@ -547,6 +547,7 @@ async function run(): Promise<void> {
             }
 
             out.log.info(`${label} ${next.meeting}: exit ${code}`);
+            out.log.info(`${label} ${next.meeting}: ${await stopReplayMetrics(replay)}`);
             const settled = await settleReplayCopy({
                 replay,
                 saved: !readJson<MeetingRun>(file).failed,

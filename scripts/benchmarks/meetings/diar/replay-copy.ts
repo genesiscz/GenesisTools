@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { execTool } from "@genesiscz/utils/cli/tools";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { stopService } from "@genesiscz/utils/rpc/service-host";
+import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 
 const REMOVE_TIMEOUT_MS = 120_000;
 
@@ -63,6 +66,17 @@ export function bareSource(input: { meeting: SourceMeeting; evidence?: MeetingEv
             participants: evidence.participants?.filter((person) => person.self),
         },
     };
+}
+
+/**
+ * Ends the metrics service that the tools of a replay started for its scratch home. It outlives the replay, so each one
+ * left a process behind. Only the pid in that home's own service.json is signalled, never a process found by name.
+ */
+export async function stopReplayMetrics(replay: string): Promise<string> {
+    const stopped = await stopService(genesisToolsDirIn(join(replay, "store"), "metrics", "service"));
+    return stopped.status === "none"
+        ? "no metrics service runs in the replay's home"
+        : `metrics service of the replay's home (pid ${stopped.entry.pid}): ${stopped.status}`;
 }
 
 /** Deletes a replay copy through `tools rm`, with the user's own trash and rules, not those of the scratch home. */
