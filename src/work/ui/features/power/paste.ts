@@ -156,7 +156,8 @@ function csvRecords(lines: readonly string[], separator: string): { text: string
 
         if (last?.open) {
             last.text = `${last.text}\n${line}`;
-            last.open = scanCsv(last.text, separator).open;
+            // Only the new line is read, inside the open quote: an unclosed one would else read the whole paste per line.
+            last.open = scanCsv(line, separator, true).open;
             continue;
         }
 
@@ -166,10 +167,11 @@ function csvRecords(lines: readonly string[], separator: string): { text: string
     return records;
 }
 
-function scanCsv(line: string, separator: string): { cells: string[]; open: boolean } {
+/** `inQuote` starts inside a quoted cell, for a line that goes on with one; `open` says that the text ends in one. */
+function scanCsv(line: string, separator: string, inQuote = false): { cells: string[]; open: boolean } {
     const cells: string[] = [];
     let cell = "";
-    let quoted = false;
+    let quoted = inQuote;
 
     for (let at = 0; at < line.length; at++) {
         const char = line[at];
