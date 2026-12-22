@@ -1,8 +1,9 @@
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { abortableSleep } from "@genesiscz/utils/async";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import { controlChatAccount, requireControlModels } from "../model-policy";
-import type { LiveBridge } from "./live-bridge";
+import { type LiveBridge, windowMissing } from "./live-bridge";
 import {
     appSchema,
     batch,
@@ -105,6 +106,22 @@ function holds(state: ComputerState, expected: Condition) {
     );
 }
 
+/** An app that just started has no window in the accessibility tree yet. That is a reason to look again, not to fail. */
+async function untilWindow<T>(budget: OperationBudget, look: () => Promise<T>): Promise<T> {
+    for (;;) {
+        try {
+            return await look();
+        } catch (error) {
+            const details = error instanceof Error && "details" in error ? error.details : undefined;
+            if (!windowMissing(details) || budget.remaining() < 400) {
+                throw error;
+            }
+
+            await abortableSleep(150, budget.signal);
+        }
+    }
+}
+
 export class LiveSession {
     private readonly lifetime = new AbortController();
     private busy = false;
@@ -162,16 +179,18 @@ export class LiveSession {
     private async read(budget: OperationBudget, visual = true, drive = false) {
         const perception = visual ? this.options.perception : undefined;
         const state = this.accept(
-            await this.computer.get_app_state({
-                app: this.options.app,
-                window_id: this.windowId,
-                window_index: this.windowId === undefined ? this.options.window_index : undefined,
-                image: drive || perception === "ocr",
-                perception,
-                element_limit: 4000,
-                signal: budget.signal,
-                timeout_ms: budget.remaining(),
-            })
+            await untilWindow(budget, () =>
+                this.computer.get_app_state({
+                    app: this.options.app,
+                    window_id: this.windowId,
+                    window_index: this.windowId === undefined ? this.options.window_index : undefined,
+                    image: drive || perception === "ocr",
+                    perception,
+                    element_limit: 4000,
+                    signal: budget.signal,
+                    timeout_ms: budget.remaining(),
+                })
+            )
         );
         if (perception && !state.visual) {
             throw new Error("OCR evidence unavailable");
@@ -326,7 +345,7 @@ export class LiveSession {
                     read: () => this.read(budget, true, true),
                     accept: (state) => this.accept(state),
                     satisfied: (state) => Boolean(plan.until && holds(state, plan.until)),
-                    startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 10),
+                    startFrames: () => this.captureFrames(budget, this.options.frame_rate ?? 30),
                     stopFrames: this.options.frame_rate
                         ? undefined
                         : async () => {

@@ -12,7 +12,13 @@ import type { ComputerState, ComputerUse } from "./session";
 
 const prof = profiler.scope("control-live");
 
-interface Driver {
+/** How long a still window may stay still before the model is asked again. */
+const PATIENCE = { waitMs: 1500, actionMs: 4000 };
+/** A repaint is over when no frame arrived for this long. At 30 frames per second a frame takes 33 ms. */
+const QUIET_MS = 60;
+const SETTLE_LIMIT_MS = 400;
+
+export interface Driver {
     computer: ComputerUse;
     bridge: LiveBridge;
     model: VisionAdapter;
@@ -22,10 +28,12 @@ interface Driver {
     satisfied: (state: ComputerState) => boolean;
     startFrames: () => Promise<void>;
     stopFrames?: () => Promise<void>;
+    patience?: typeof PATIENCE;
 }
 interface Turn {
     captureMs: number;
     groundingMs?: number;
+    settleMs?: number;
     elapsedMs?: number;
     modelMs?: number;
     inferenceMs?: number;
@@ -38,7 +46,14 @@ interface Turn {
     effect?: "not_started" | "unknown" | "dispatched";
 }
 
-async function frameFor(state: ComputerState, computer: ComputerUse): Promise<VisionFrame> {
+/** The picture the last answer was about, and how long it may stay the same. */
+interface Still {
+    hash: string;
+    until: number;
+    after: "wait" | "action";
+}
+
+export async function frameFor(state: ComputerState, computer: ComputerUse): Promise<VisionFrame> {
     if (!state.screenshot) {
         throw new Error("Missing live screenshot");
     }
@@ -46,13 +61,62 @@ async function frameFor(state: ComputerState, computer: ComputerUse): Promise<Vi
     return { bytes, url: state.screenshot.url, pngHash: createHash("sha256").update(bytes).digest("hex") };
 }
 
+/** Cheap questions to the native observer. None of them can release input. */
+export function windowObserver(bridge: LiveBridge, budget: OperationBudget) {
+    const call = (args: string[]) => bridge.run({ args, signal: budget.signal, timeoutMs: budget.remaining() });
+    async function wake(ms: number) {
+        const result = await call(["wake", String(Math.max(1, Math.min(Math.floor(ms), budget.remaining(), 1000)))]);
+        if (!result.ok) {
+            throw new Error("Window observer failed");
+        }
+        return result.sequence;
+    }
+
+    async function current() {
+        const result = await call(["current"]);
+        if (!result.ok || typeof result.current !== "boolean") {
+            throw new Error(result.error ?? "Could not validate the live observation");
+        }
+        return result.current;
+    }
+
+    /** False when the window still looks exactly as observed at `until`. Reads no new picture while it is idle. */
+    async function changedBefore(until: number) {
+        for (;;) {
+            const left = until - performance.now();
+            if (left <= 0) {
+                return false;
+            }
+            await wake(Math.min(250, left));
+            if (!(await current())) {
+                return true;
+            }
+        }
+    }
+
+    /** Wait for the end of a repaint, so the model does not study a picture that is already old. */
+    async function settle() {
+        const end = performance.now() + SETTLE_LIMIT_MS;
+        let seen = await wake(1);
+        while (performance.now() < end) {
+            const next = await wake(QUIET_MS);
+            if (next === seen) {
+                return;
+            }
+            seen = next;
+        }
+    }
+
+    return { call, wake, current, changedBefore, settle };
+}
+
 /** One in-flight model request. The native stream coalesces changes while the
  * model runs. Only a fresh digest of both AX and pixels can release an action. */
 export async function driveWindow(plan: Drive, driver: Driver) {
-    const { computer, bridge, budget, model } = driver;
+    const { computer, bridge, budget, model, patience = PATIENCE } = driver;
     const trace: Turn[] = [];
     const history: string[] = [];
-    const sent = new Set<string>();
+    const sent = new Map<string, Set<string>>();
     const finish = finishText(plan);
     const satisfied = (state: ComputerState) => (finish ? statusText(state).includes(finish) : driver.satisfied(state));
     const metrics = () => ({ completed: history.length, trace, metrics: budget.snapshot() });
@@ -63,24 +127,17 @@ export async function driveWindow(plan: Drive, driver: Driver) {
         state,
         ...metrics(),
     });
-    const call = (args: string[]) => bridge.run({ args, signal: budget.signal, timeoutMs: budget.remaining() });
-    const wake = async (ms: number) => {
-        const result = await call(["wake", String(Math.min(ms, budget.remaining()))]);
-        if (!result.ok) {
-            throw new Error("Window observer failed");
-        }
-    };
-    let previous: string | undefined;
-    let waitUntil = 0;
+    const observer = windowObserver(bridge, budget);
+    let still: Still | undefined;
     let tracker: Tracking | undefined;
     let interruptions = 0;
     let started = false;
+    let unsettled = true;
     const stop = new AbortController();
     const signal = AbortSignal.any([budget.signal, stop.signal]);
     // Do not upload or retain any frame during setup. In particular a model
     // selected in advance never gets to see a window with a login or modal.
-    const prepare = () => Promise.resolve().then(() => model.prepare?.({ signal, timeoutMs: budget.remaining() }));
-    let ready = prepare();
+    const ready = Promise.resolve().then(() => model.prepare?.({ signal, timeoutMs: budget.remaining() }));
     void ready.catch(() => {});
     try {
         for (;;) {
@@ -97,26 +154,52 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 return verified(state);
             }
             const frame = await frameFor(state, computer);
-            if (previous === frame.pngHash) {
-                if (performance.now() >= waitUntil) {
-                    throw new Error("No visible progress. Stopped without repeating input.");
+            let note: string | undefined;
+            let withoutWait = false;
+            if (still?.hash === frame.pngHash) {
+                if (await observer.changedBefore(still.until)) {
+                    continue;
                 }
-                await wake(200);
-                continue;
+                // A still window is no proof of loading. Ask again, and say what is known now.
+                withoutWait = still.after === "wait";
+                note = withoutWait
+                    ? "The previous answer was WAIT, but the window did not change since. It is not loading."
+                    : "The window did not change after the last action. It may still be loading.";
             }
-            previous = undefined;
+            still = undefined;
             const turn: Turn = { captureMs: performance.now() - start };
             trace.push(turn);
-            const view = await groundWindow(state, frame.bytes, plan, history, tracker);
+            const view = await groundWindow(state, frame.bytes, plan, history, {
+                tracker,
+                note,
+                withoutWait,
+                tried: sent.get(frame.pngHash),
+            });
             turn.groundingMs = performance.now() - start - turn.captureMs;
             prof.record("capture", turn.captureMs);
             prof.record("grounding", turn.groundingMs);
-            await untilAborted(ready, signal);
             let command: string | undefined;
             let decision: ReturnType<typeof view.decode> | undefined = view.exact ?? view.tracked;
             if (decision) {
                 turn.source = view.tracked ? "tracking" : "literal";
             } else {
+                if (!started) {
+                    await driver.startFrames();
+                    started = true;
+                }
+                if (unsettled) {
+                    unsettled = false;
+                    const settling = performance.now();
+                    await observer.settle();
+                    const fresh = await observer.current();
+                    turn.settleMs = performance.now() - settling;
+                    prof.record("settle", turn.settleMs);
+                    if (!fresh) {
+                        turn.op = "settle";
+                        continue;
+                    }
+                }
+                await untilAborted(ready, signal);
                 turn.source = "vision";
                 budget.take("request");
                 const cancel = new AbortController();
@@ -140,12 +223,8 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 // A notification can invalidate generation while the model
                 // is still working. Discard at most two such requests early.
                 void answer.catch(() => {});
-                if (!started) {
-                    await driver.startFrames();
-                    started = true;
-                }
                 while (!finished && interruptions < 2) {
-                    const watch = await call(["watch"]);
+                    const watch = await observer.call(["watch"]);
                     if (!watch.ok) {
                         throw new Error("Live vision observer failed");
                     }
@@ -157,10 +236,9 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                     }
                 }
                 if (turn.stale) {
+                    // The adapter drops this one request. Its process and warm sessions stay.
                     interruptions++;
-                    model.close();
-                    ready = prepare();
-                    void ready.catch(() => {});
+                    unsettled = true;
                     continue;
                 }
                 const result = await answer;
@@ -169,20 +247,23 @@ export async function driveWindow(plan: Drive, driver: Driver) {
             }
             if (turn.source !== "literal") {
                 const check = performance.now();
-                const validation = await call(["current"]);
+                const fresh = await observer.current();
                 turn.validationMs = performance.now() - check;
                 prof.record("validation", turn.validationMs);
-                if (!validation.ok || typeof validation.current !== "boolean") {
-                    throw new Error(validation.error ?? "Could not validate the live observation");
-                }
-                if (!validation.current) {
+                if (!fresh) {
                     turn.stale = true;
+                    unsettled = true;
                     continue;
                 }
             }
             decision ??= view.decode(command ?? "");
             turn.op = decision.op;
             if (decision.op === "stop") {
+                if (withoutWait && history.length > 0) {
+                    // No other step fits and an action is on its way: a slow app gets the rest of the time.
+                    still = { hash: frame.pngHash, until: performance.now() + budget.remaining(), after: "action" };
+                    continue;
+                }
                 throw new Error("The vision model abstained");
             }
             if (decision.op === "done" || decision.op === "answer") {
@@ -197,13 +278,13 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                     ...(decision.op === "answer" ? { answer: decision.answer } : {}),
                 };
             }
-            const waiting = decision.op === "wait";
             if ("description" in decision) {
-                const key = `${frame.pngHash}:${decision.description}`;
-                if (sent.has(key)) {
+                const tried = sent.get(frame.pngHash) ?? new Set<string>();
+                if (tried.has(decision.description)) {
                     throw new Error("Repeated action on a previously seen screen");
                 }
-                sent.add(key);
+                tried.add(decision.description);
+                sent.set(frame.pngHash, tried);
                 budget.take("action");
                 const before = performance.now();
                 turn.effect = "unknown";
@@ -212,9 +293,10 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                 prof.record("dispatch", turn.actionMs);
                 turn.elapsedMs = performance.now() - start;
                 turn.effect = result.action.effect;
+                unsettled = true;
                 if (!result.ok && turn.effect === "not_started" && result.action.frameInvalidated) {
                     turn.stale = true;
-                    sent.delete(key);
+                    tried.delete(decision.description);
                     continue;
                 }
                 if (!result.ok || !result.state) {
@@ -232,24 +314,12 @@ export async function driveWindow(plan: Drive, driver: Driver) {
                     return verified(after);
                 }
             }
-            // A wait spends no further model tokens on an unchanged screen.
-            previous = frame.pngHash;
-            waitUntil = waiting ? Number.POSITIVE_INFINITY : performance.now() + 1200;
-            if (waiting) {
-                // Check the retained frame without saving or decoding another
-                // PNG on every timeout while the application is idle.
-                for (;;) {
-                    await wake(250);
-                    const check = await call(["current"]);
-                    if (!check.ok || typeof check.current !== "boolean") {
-                        throw new Error(check.error ?? "Could not observe the waiting window");
-                    }
-                    if (!check.current) {
-                        previous = undefined;
-                        break;
-                    }
-                }
-            }
+            const waiting = decision.op === "wait";
+            still = {
+                hash: frame.pngHash,
+                until: performance.now() + (waiting ? patience.waitMs : patience.actionMs),
+                after: waiting ? "wait" : "action",
+            };
         }
     } catch (error) {
         return {
