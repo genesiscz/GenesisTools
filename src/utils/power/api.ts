@@ -54,18 +54,21 @@ export function parseAssume(text: string): { ok: true; assume: PowerAssume } | {
         .split(",")
         .map((piece) => piece.trim())
         .filter((piece) => piece.length > 0)) {
-        const [name, value] = part.split("=", 2);
-        if (name === "ac" || name === "battery" || name === "ups") {
+        const equals = part.indexOf("=");
+        const name = equals === -1 ? part : part.slice(0, equals);
+        const value = equals === -1 ? undefined : part.slice(equals + 1);
+        const bare = value === undefined;
+        if (bare && (name === "ac" || name === "battery" || name === "ups")) {
             assume.source = name;
         } else if (/^\d+%?$/.test(part)) {
             assume.percent = Number(part.replace("%", ""));
-        } else if (name === "lid-closed") {
+        } else if (bare && name === "lid-closed") {
             assume.lidClosed = true;
-        } else if (name === "lid-open") {
+        } else if (bare && name === "lid-open") {
             assume.lidClosed = false;
-        } else if (name === "low-power") {
+        } else if (bare && name === "low-power") {
             assume.lowPowerMode = true;
-        } else if (name === "hot") {
+        } else if (bare && name === "hot") {
             assume.hot = true;
         } else if (name === "keep-awake" && value) {
             assume.keepAwakeBy = value.split("|").filter((app) => app.length > 0);
