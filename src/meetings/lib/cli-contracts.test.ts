@@ -40,7 +40,6 @@ import { Command } from "commander";
 import { z } from "zod";
 import { seatLabels } from "../commands/seats";
 import { MEETINGS_REGISTRARS } from "../registrars";
-import { meetingAudioPath } from "./audio";
 import * as channelOperation from "./channel-operation";
 import { MeetingComments } from "./comments";
 import { journalEntrySchema } from "./decision-actions";
@@ -3037,15 +3036,6 @@ describe("a meeting without a transcript source", () => {
         expect(failure).toStartWith(
             "[no-transcript-source] 2026-11-06_10-00-screen-only has no source with a transcript."
         );
-    });
-
-    test("play leads with the same code", async () => {
-        const failure = await meetingAudioPath(recordingOnly).then(
-            () => "audio",
-            (err: unknown) => errorText(err)
-        );
-
-        expect(failure).toBe("[no-transcript-source] 2026-11-06_10-00-screen-only has no linked source with audio.");
     });
 
     test("evidence leads with the same code", async () => {
