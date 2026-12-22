@@ -1,5 +1,6 @@
 import { WorkloadPage, type WorkloadSearch } from "@app/work/ui/features/views/WorkloadPage";
 import { WORKLOAD_VIEWS, WORKLOAD_WEEKS } from "@app/work/ui/features/views/workload-model";
+import { isIsoDay } from "@genesiscz/utils/date";
 import { createFileRoute } from "@tanstack/react-router";
 
 function text(value: unknown): string | undefined {
@@ -7,7 +8,7 @@ function text(value: unknown): string | undefined {
 }
 
 function day(value: unknown): string | undefined {
-    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+    return typeof value === "string" && isIsoDay(value) ? value : undefined;
 }
 
 function whole(value: unknown, allowed: readonly number[]): number | undefined {
