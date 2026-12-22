@@ -9,6 +9,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { type ClipPlan, cutClip, probeAudio } from "./audio";
 import { clipPlan, itemMoment, type ListenSettings, meetingWordTimedLines, SPEAKER_PAD_SEC } from "./moment";
 import { type AudioSpan, onFileClock, onRecordClock } from "./opened-meeting";
+import { representativePart } from "./played-part";
 import { type QuestionItem, questionLabel, reviewEvidenceOf } from "./questions";
 import { resolveToneSound, sineToneSound, type ToneSound } from "./tone-sound";
 
@@ -61,11 +62,12 @@ export function questionClip(
     } & ClipSettings
 ): ClipPlan {
     const { question, pads, toneSound, wordTimedLines, playback = "representative", ...input } = options;
-    const review = reviewEvidenceOf(question);
-    const excerpt = review?.[playback];
+    const voice = playback === "representative" && question.about === "speaker";
+    const excerpt = voice
+        ? representativePart(question, input.listen.longestClipSec)
+        : reviewEvidenceOf(question)?.[playback];
     if (excerpt) {
         const { fromSec, toSec } = excerpt;
-        const voice = playback === "representative" && question.about === "speaker";
         const leadSec = input.listen.tone.leadSec;
         const padSec = voice ? leadSec + SPEAKER_PAD_SEC : playback === "representative" ? pads.beforeSec : 0;
         const padAfterSec = voice ? padSec : playback === "representative" ? pads.afterSec : 0;

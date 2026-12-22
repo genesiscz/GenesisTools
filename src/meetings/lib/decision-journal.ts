@@ -81,7 +81,6 @@ import {
     answerQuestion,
     dictionaryQuestion,
     learnedEntry,
-    otherPartWaits,
     settleLookAlikes,
     siblingChoices,
     skipQuestion,
@@ -102,6 +101,7 @@ import { type RejectFilter, rejectFilterIds } from "./reject-filter";
 import type { ReviewRow } from "./review-row-schema";
 import { type TermFix, termFixKey, termScreenWarnings } from "./screen-leads";
 import { TOOL } from "./shared";
+import { copiedMeeting } from "./sources";
 import {
     type AssignReachStretch,
     assignConflictText,
@@ -294,6 +294,39 @@ interface ActionContext {
     adopts?(assignment: SpeakerAssignment): boolean;
 }
 
+function renameOf(token: string, label: string): string {
+    return SafeJSON.stringify([token, label]);
+}
+
+/**
+ * The renames that an Undo took back and that nothing put back since, one key per decision and label (`renameOf`). An
+ * Undo of an Undo brings the rename back. `entries` are in the order they were made.
+ */
+function undoneRenames(entries: readonly JournalEntry[]): ReadonlySet<string> {
+    const undone = new Set<string>();
+    /** What each Undo did: the decision it is about in the end, and whether that decision stands after it. */
+    const undos = new Map<string, { decision: string; stands: boolean }>();
+    for (const { action, token, labels } of entries) {
+        if (action.kind !== "revert") {
+            continue;
+        }
+
+        const earlier = undos.get(action.token);
+        const undo = earlier ? { ...earlier, stands: !earlier.stands } : { decision: action.token, stands: false };
+        undos.set(token, undo);
+        for (const { label } of labels) {
+            const key = renameOf(undo.decision, label);
+            if (undo.stands) {
+                undone.delete(key);
+            } else {
+                undone.add(key);
+            }
+        }
+    }
+
+    return undone;
+}
+
 /** The items a decision names one by one: the lines of an answered question, a respelled range, a confirm of one item. */
 function directlyNamed(record: MeetingRecord, action: RecordAction): MeetingItem[] {
     const byRef = (ref: string) => record.items.find((item) => item.id === itemIdOf(record, ref));
@@ -304,8 +337,9 @@ function directlyNamed(record: MeetingRecord, action: RecordAction): MeetingItem
     }
 
     const question = action.kind === "answer" ? byRef(action.question) : undefined;
-    return question?.kind === "question" && question.status === "confirmed" && !otherPartWaits(record, question)
-        ? record.items.filter((item) => question.decides.includes(item.id))
+    // The range of a split line stays open until each part has its answer, so one part never names the line.
+    return question?.kind === "question" && question.status === "confirmed"
+        ? record.items.filter((item) => question.decides.includes(item.id) && item.status !== "suggested")
         : [];
 }
 
@@ -2294,7 +2328,9 @@ export class DecisionJournal {
         const assignments = new Map<string, DecisionActor["kind"]>();
         const renames = new Map<string, DecisionActor["kind"]>();
         const wanted = record.speakers.assignments?.length || Object.keys(record.speakers.labels).length;
-        for (const entry of wanted ? this.entries(record.id).toReversed() : []) {
+        const entries = wanted ? this.entries(record.id) : [];
+        const undone = undoneRenames(entries);
+        for (const entry of entries.toReversed()) {
             // An Undo puts back what an earlier decision made; that decision stays the one behind it.
             if (entry.action.kind === "revert") {
                 continue;
@@ -2307,7 +2343,11 @@ export class DecisionJournal {
             }
 
             for (const { label, after } of entry.labels) {
-                if (after !== undefined && !renames.has(renameKey(label, after))) {
+                if (
+                    after !== undefined &&
+                    !undone.has(renameOf(entry.token, label)) &&
+                    !renames.has(renameKey(label, after))
+                ) {
                     renames.set(renameKey(label, after), entry.actor.kind);
                 }
             }
@@ -2836,6 +2876,7 @@ export class DecisionJournal {
                                 entryOf: context.entryOf,
                                 journal: () => this.entries(meeting).toReversed(),
                                 project: current.project ?? "",
+                                meeting: () => copiedMeeting(current, this.options.store),
                             });
                             const undoVoices = voices.rollback;
                             const people = [...new Set(voices.notRestored.map((change) => change.person))];

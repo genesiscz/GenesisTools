@@ -56,6 +56,17 @@ const jobFileSchema = z.object({
 });
 type JobFile = z.output<typeof jobFileSchema>;
 
+/** A command that writes the items of a meeting now, one file each in `writers/`. It counts only while its process lives. */
+const writerSchema = z.object({ meeting: z.string(), runner: jobFileSchema.shape.runner.unwrap() });
+export const WRITERS_FOLDER = "writers";
+
+interface WriterNote {
+    path: string;
+    /** Absent when the note does not read. */
+    meeting?: string;
+    alive: boolean;
+}
+
 /** `<genesis-tools>/meetings-cache/jobs/`: one `<id>.json` per job, its row and its log in one file. */
 export function engineJobsDir(): string {
     return toolDataDir("meetings-cache", "jobs");
@@ -215,6 +226,48 @@ export class EngineJobStore {
         });
     }
 
+    /**
+     * Keeps the engine off a meeting while a command writes the items that a job writes too: `start` refuses the job
+     * until `release`. Answers the running job instead when there is one. The check and the note share the lock of
+     * `start`, so of a command and a job only one passes. Several commands can write at once; the record's own lock
+     * orders them.
+     */
+    async holdOff(meeting: string): Promise<{ running: EngineJob } | { release: () => void }> {
+        return this.locked(() => {
+            const active = this.activeFor(meeting);
+
+            if (active?.state === "running") {
+                return { running: active };
+            }
+
+            const path = join(this.dir, WRITERS_FOLDER, `${randomUUID()}.json`);
+            this.dropDeadWriters();
+            atomicWriteFileSync(path, SafeJSON.stringify({ meeting, runner: buildPidRecord() }, { strict: true }));
+            return {
+                release: () => {
+                    if (existsSync(path)) {
+                        unlinkSync(path);
+                    }
+                },
+            };
+        });
+    }
+
+    /** Whether a command writes the items of the meeting now (`holdOff`). */
+    heldOff(meeting: string): boolean {
+        return this.writers().some((writer) => writer.alive && writer.meeting === meeting);
+    }
+
+    /** Sets an active job to running, unless a command holds it off. A finished or unknown job: undefined. */
+    async start(id: string, change: JobChange): Promise<EngineJob | "held-off" | undefined> {
+        return this.locked(() => {
+            const meeting = this.read(id)?.meeting;
+            return meeting !== undefined && this.heldOff(meeting)
+                ? "held-off"
+                : this.apply(id, { ...change, set: { ...change.set, state: "running" } });
+        });
+    }
+
     /** Changes an active job and answers it. A finished or unknown one stays as it is: undefined. */
     async change(id: string, change: JobChange): Promise<EngineJob | undefined> {
         return this.locked(() => this.apply(id, change));
@@ -280,6 +333,33 @@ export class EngineJobStore {
         };
         this.write(next);
         return job;
+    }
+
+    private writers(): WriterNote[] {
+        const dir = join(this.dir, WRITERS_FOLDER);
+        const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith(".json")) : [];
+        return names.flatMap((name): WriterNote[] => {
+            const path = join(dir, name);
+
+            try {
+                const { meeting, runner } = writerSchema.parse(
+                    SafeJSON.parse(readFileSync(path, "utf8"), { strict: true })
+                );
+                return [{ path, meeting, alive: this.alive(runner) }];
+            } catch (error) {
+                // Another process can end its command between the listing and the read.
+                log.debug({ error, path }, "the note of a writing command does not read");
+                return existsSync(path) ? [{ path, alive: false }] : [];
+            }
+        });
+    }
+
+    private dropDeadWriters(): void {
+        for (const { path, alive } of this.writers()) {
+            if (!alive && existsSync(path)) {
+                unlinkSync(path);
+            }
+        }
     }
 
     private line(lines: readonly EngineJobLine[], text: string): EngineJobLine {

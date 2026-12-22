@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -25,6 +25,7 @@ import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { z } from "zod";
 import { loadMeetingContext } from "./engine/context/observations";
 import { captureSuggestionRevision } from "./engine/input/snapshot";
+import { wholeVoicesTeach } from "./engine/learning/guess-sources";
 import { keepHeardVoices } from "./engine/learning/whole-voices";
 import { MeetingEngine } from "./engine/MeetingEngine";
 import type { MeetingsMode } from "./engine/modes/catalog";
@@ -34,7 +35,7 @@ import {
     reconcileBlindReview,
     reviewDeferralsSchema,
 } from "./engine/review/blind";
-import type { FinishContext, FinishParams, FinishResult } from "./finish";
+import { FINISH_MODES, type FinishContext, type FinishParams, type FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
@@ -113,6 +114,43 @@ function readReceipt(file: string): Receipt | undefined {
     return parsed.data;
 }
 
+/** Names a request in its receipt: the same intent with another payload is another request. */
+function requestHash(
+    { ref, intent, mode, review }: Request,
+    { speakerEvidence }: Pick<FinishContext, "speakerEvidence">,
+    trial?: MeetingsMode
+): string {
+    return sha256Json({
+        version: 1,
+        ref,
+        intent,
+        mode,
+        review: review ?? null,
+        ...(speakerEvidence ? { acousticRevision: speakerEvidence.revision } : {}),
+        ...(trial ? { trial } : {}),
+    });
+}
+
+function receiptFile(store: MeetingStore, intent: string): string {
+    return join(store.root, ".finish", `${sha256Json(intent)}.json`);
+}
+
+/**
+ * The mode that an intent was claimed with. The receipt keeps only the hash of its request, so this looks for the mode
+ * that gives it. Undefined for a new intent, and for a receipt of another request or one that does not read, which
+ * `runFinishIntent` reports.
+ */
+export function receiptMode(input: FinishParams, context: FinishContext): FinishResult["mode"] | undefined {
+    let receipt: Receipt | undefined;
+    try {
+        receipt = readReceipt(receiptFile(context.store, input.intent));
+    } catch (error) {
+        logger.debug({ error, intent: input.intent }, "the finish receipt does not read; its mode is unknown");
+    }
+
+    return receipt && FINISH_MODES.find((mode) => requestHash({ ...input, mode }, context) === receipt.request);
+}
+
 /** `config` is passed by a second read of the same meeting, so what the config warns about is printed once. */
 async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?: MeetingsConfig) {
     await refreshSavedSource(record, store);
@@ -177,17 +215,9 @@ export async function runFinishIntent(
     }
     const key = sha256Json(intent);
     const acoustic = context.speakerEvidence ? { acousticRevision: context.speakerEvidence.revision } : {};
-    const request = sha256Json({
-        version: 1,
-        ref: input.ref,
-        intent,
-        mode,
-        review: review ?? null,
-        ...acoustic,
-        ...(trial ? { trial } : {}),
-    });
-    const directory = join(store.root, ".finish");
-    const file = join(directory, `${key}.json`);
+    const request = requestHash(input, context, trial);
+    const file = receiptFile(store, intent);
+    const directory = dirname(file);
     let ref = input.ref;
     let committed = false;
     let child: Receipt["child"];
@@ -284,11 +314,13 @@ export async function runFinishIntent(
 
         signal?.throwIfAborted();
         const engine = trial ? new MeetingEngine(trial) : MeetingEngine.named(mode);
+        const settings = await new MeetingsConfigStore().read();
         const guard = captureSuggestionRevision({
             store,
             record,
             screen: engine.observation.screen,
             profileHistory: engine.requiresProfileHistory,
+            wholeVoices: (project) => wholeVoicesTeach(settings, project),
         });
         const source = await sourceSnapshot(store, record);
         const parentKey = review?.sourceRevision.split(".")[0] ?? key;

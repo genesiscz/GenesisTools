@@ -1371,6 +1371,93 @@ describe("a Moment that is too long, and the frame that shows its words", () => 
             target: { kind: "range", fromSec: 0, toSec: 298 },
         });
         expect(whole.toSec).toBe(298);
+        // A play with its own length says the seconds that it plays, not those of the part it was cut from.
+        const cut = planMoment({
+            record: saved,
+            transcript: turns,
+            listen,
+            target: { kind: "item", id: "i1" },
+            lengthSec: 5,
+        });
+        expect(cut).toMatchObject({ fromSec: 100, toSec: 105 });
+        expect(cut.gapNote).toBe("Plays 5 s of a 05:03 stretch (00:00–05:03)");
+    });
+
+    test("the played line of a speaker question is one that its answer decides, not another line of the same label", () => {
+        const turns = [
+            { speaker: "Voice A", startSec: 0, text: "Začneme." },
+            { speaker: "Voice A", startSec: 40, text: "Tuhle dlouhou větu řekl pod stejným jménem někdo úplně jiný." },
+            { speaker: "Voice A", startSec: 52, text: "Já si to vezmu na sebe." },
+            { speaker: "Voice A", startSec: 60, text: "A tohle je zase ten druhý člověk." },
+            { speaker: "Voice B", startSec: 70, text: "Dobře." },
+            { speaker: "Voice A", startSec: 290, text: "Konec." },
+        ];
+        const decided = [0, 2, 5];
+        const saved = record([
+            ...decided.map((line) => ({
+                id: `i${line + 10}`,
+                kind: "speaker-range",
+                label: "Voice A",
+                fromSec: turns[line]!.startSec,
+                toSec: turns[line]!.startSec,
+                evidence: { transcriptLine: line },
+            })),
+            {
+                id: "i1",
+                kind: "question",
+                about: "speaker",
+                question: "Who speaks here?",
+                fromSec: 0,
+                toSec: 290,
+                decides: decided.map((line) => `i${line + 10}`),
+            },
+        ]);
+        const target = { kind: "item", id: "i1" } as const;
+        expect(planMoment({ record: saved, transcript: turns, listen, target })).toMatchObject({
+            fromSec: 52,
+            toSec: 60,
+        });
+    });
+
+    test("the window and listen play the same excerpt of a review, with the same limit and the same note", () => {
+        const turns = [
+            { speaker: "Voice A", startSec: 0, text: "Začneme." },
+            { speaker: "Voice A", startSec: 20, text: "Pokračujeme dál." },
+            { speaker: "Voice A", startSec: 100, text: "Konec." },
+        ];
+        const about = (id: string, toSec: number, representative: { fromSec: number; toSec: number }) => ({
+            id,
+            kind: "question",
+            about: "speaker",
+            question: "Who speaks here?",
+            fromSec: 0,
+            toSec,
+            evidence: { review: { rank: 1, consequential: true, representative } },
+        });
+        const saved = record([
+            about("i1", 100, { fromSec: 20, toSec: 90 }),
+            // The stretch is short enough to play whole, and the review still chose a part of it.
+            about("i2", 20, { fromSec: 5, toSec: 9 }),
+        ]);
+        const played = (id: string) => {
+            const { fromSec, toSec, gapNote } = planMoment({
+                record: saved,
+                transcript: turns,
+                listen,
+                target: { kind: "item", id },
+            });
+            const clip = questionClip({
+                record: saved,
+                question: saved.items.find((item) => item.id === id) as QuestionItem,
+                transcript: turns,
+                listen,
+                pads: { beforeSec: 0, afterSec: 0 },
+            });
+            expect([clip.fromSec, clip.toSec]).toEqual([fromSec, toSec]);
+            return [fromSec, toSec, gapNote?.slice(0, 10)];
+        };
+        expect(played("i1")).toEqual([20, 50, "Plays 30 s"]);
+        expect(played("i2")).toEqual([5, 9, "Plays 4 s "]);
     });
 
     test("the frame whose OCR text shows a term's words comes first, with the block's text and box", async () => {

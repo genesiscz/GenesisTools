@@ -6,7 +6,7 @@ import { ContactsPeopleSource } from "@genesiscz/utils/meetings/people-contacts"
 import { type PeopleDirectory, PeopleError, peopleDirectory } from "@genesiscz/utils/meetings/people-directory";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { dedupeVoiceLines } from "@genesiscz/utils/meetings/voice-library";
-import { refuseWhileJobRuns } from "../engine-jobs/gate";
+import { withoutEngineJob } from "../engine-jobs/gate";
 import { roomDeviceOffers } from "../room-devices";
 import { autoVoiceWorkers } from "../speaker-labels/voice";
 import { backfillVoices } from "../voice-backfill";
@@ -223,13 +223,14 @@ export function voicesHandlers(
         "voices.workers": () => autoVoiceWorkers(deps.freeCores),
         "voices.apply": async (params, context) => {
             knownMeetings([params.meeting]);
-            refuseWhileJobRuns(store, params.meeting);
-            const result = await applyVoices({
-                ...access,
-                ...params,
-                onProgress: voicePassProgress(context),
-                signal: context.signal,
-            });
+            const result = await withoutEngineJob(store, params.meeting, () =>
+                applyVoices({
+                    ...access,
+                    ...params,
+                    onProgress: voicePassProgress(context),
+                    signal: context.signal,
+                })
+            );
             context.emit?.("meeting.changed", { meeting: result.meeting, parts: ["show", "speakers", "transcript"] });
             return result;
         },

@@ -465,11 +465,16 @@ function composedTranscript(entries: TranscriptEntry[]): TranscriptEntry[] {
     return entries.map((entry) => ({ ...entry, speaker: entry.speaker.normalize("NFC") }));
 }
 
-/** The transcript in the record's own copy of its source, read at once. Undefined when the record keeps no copy. */
-export function copiedTranscript(record: MeetingRecord, store: MeetingStore): TranscriptEntry[] | undefined {
+/** The record's own copy of its source, read at once. Undefined when the record keeps no copy. */
+export function copiedMeeting(record: MeetingRecord, store: MeetingStore): SourceMeeting | undefined {
     const ref = record.join ? ownedJoinedCopy(record, store)?.ref : sourceRefOf(record);
     const copy = ref && readSourceCopy(store.folder(record.id), "meeting", ref);
-    return copy && composedTranscript(copy.value.transcript);
+    return copy ? { ...copy.value, transcript: composedTranscript(copy.value.transcript) } : undefined;
+}
+
+/** The transcript in the record's own copy of its source. */
+export function copiedTranscript(record: MeetingRecord, store: MeetingStore): TranscriptEntry[] | undefined {
+    return copiedMeeting(record, store)?.transcript;
 }
 
 /**

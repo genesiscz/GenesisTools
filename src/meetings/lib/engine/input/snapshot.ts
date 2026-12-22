@@ -6,7 +6,7 @@ import { type MeetingRecord, type MeetingStore, SOURCE_COPY_FOLDER } from "@gene
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { frameIndexPath, ocrPath } from "../../frame-index";
 import { StaleSuggestionError, type SuggestInputs } from "../../suggest";
-import { RecordingProfiles } from "../learning/RecordingProfiles";
+import { RecordingProfiles, type TeachesWholeVoices } from "../learning/RecordingProfiles";
 
 // Clone plain inputs once at the planner boundary. The owner of a capability
 // remains responsible for disposal. A planner never receives a store handle.
@@ -50,12 +50,15 @@ export function captureSuggestionRevision({
     record,
     screen,
     profileHistory,
+    wholeVoices,
     settings = true,
 }: {
     store: MeetingStore;
     record: MeetingRecord;
     screen?: boolean;
     profileHistory?: boolean;
+    /** With `profileHistory`: the projects whose whole voices teach the guesses (`wholeVoicesTeach`). */
+    wholeVoices?: TeachesWholeVoices;
     /** False: the caller compares the settings by their values. */
     settings?: boolean;
 }) {
@@ -65,7 +68,7 @@ export function captureSuggestionRevision({
         ...["clock", "meeting", "evidence"].map((name) => join(folder, SOURCE_COPY_FOLDER, `${name}.json`)),
         join(folder, "decisions.ndjson"),
         ...(screen ? [frameIndexPath(folder), ocrPath(folder)] : []),
-        ...(profileHistory ? RecordingProfiles.sources(store, record) : []),
+        ...(profileHistory ? RecordingProfiles.sources(store, record, wholeVoices) : []),
         toolDataDir("meetings", "voice-library", "library.json"),
         ...(record.project ? [toolDataDir("meetings", "voices", `${record.project}.json`)] : []),
         ...record.context.flatMap((c) => (c.kind === "file" && !c.file ? [c.ref] : [])),

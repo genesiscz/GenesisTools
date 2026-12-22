@@ -331,6 +331,42 @@ function cutKey({ index, fromSec, toSec }: { index: number; fromSec?: number; to
     return `${index}:${fromSec}:${toSec}`;
 }
 
+type SeatLine = LabelContext["lines"][number];
+
+/**
+ * The embedding of each requested cut, as a lookup. Two decisions can want one cut from different tracks: a proof names
+ * the source's own track, and a request without a track takes the best one. Those go into different passes, because the
+ * result of a pass says which track it used and not which one was asked for. Nearly every call has one pass.
+ */
+async function embedCuts(
+    requests: readonly SeatLine[],
+    embed: (lines: SeatLine[]) => Promise<VoiceLine[]>
+): Promise<(line: SeatLine) => VoiceLine | undefined> {
+    const passes: Array<{ wanted: Map<string, SeatLine>; found: Map<string, VoiceLine> }> = [];
+    const passOf = (line: SeatLine) => passes.find(({ wanted }) => wanted.get(cutKey(line))?.track === line.track);
+    for (const line of requests) {
+        const key = cutKey(line);
+        if (passes.some(({ wanted }) => wanted.has(key) && wanted.get(key)!.track === line.track)) {
+            continue;
+        }
+
+        let pass = passes.find(({ wanted }) => !wanted.has(key));
+        if (!pass) {
+            pass = { wanted: new Map(), found: new Map() };
+            passes.push(pass);
+        }
+
+        pass.wanted.set(key, line);
+    }
+
+    for (const pass of passes) {
+        const lines = await embed([...pass.wanted.values()].sort((a, b) => a.index - b.index));
+        pass.found = new Map(lines.map((line) => [cutKey(line), line]));
+    }
+
+    return (line) => passOf(line)?.found.get(cutKey(line));
+}
+
 /** A backfill can decode all the confirmed windows of one recording in the same pass. */
 export async function prepareVoicePrints<T extends VoiceTarget>(
     opened: OpenedMeeting,
@@ -475,23 +511,21 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
             0
         )
     );
-    const wanted = new Map(eligible.flat().map((line) => [cutKey(line), line]));
-    const embeddings = wanted.size
-        ? await embedSeatLines({
-              lines: [...wanted.values()].sort((a, b) => a.index - b.index),
-              sound: await opened.sound(),
-              config: await opened.config(),
-              signal,
-              // An explicit empty path selects the call-local VoiceLineCache without an on-disk file.
-              ...(dryRun ? { cachePath: "" } : {}),
-          })
-        : [];
-    const byCut = new Map(embeddings.map((line) => [cutKey(line), line]));
+    const embeddingOf = await embedCuts(eligible.flat(), async (lines) =>
+        embedSeatLines({
+            lines,
+            sound: await opened.sound(),
+            config: await opened.config(),
+            signal,
+            // An explicit empty path selects the call-local VoiceLineCache without an on-disk file.
+            ...(dryRun ? { cachePath: "" } : {}),
+        })
+    );
     const hashes = new Map<string, string>();
     const files = new Map<string, FileIdentity>();
     const results = [];
     for (const [i, target] of targets.entries()) {
-        const lines = eligible[i]!.flatMap((line) => byCut.get(cutKey(line)) ?? []);
+        const lines = eligible[i]!.flatMap((line) => embeddingOf(line) ?? []);
         const changes = await printsOf({
             ...target,
             cleanWindows: target.cleanWindows,
@@ -748,11 +782,17 @@ export interface VoiceTransition {
 /**
  * The samples of an answer about many lines that follow one of its ranges: the answer's own item is the question, which
  * stays as it is when a later decision gives one range to somebody else. `removed` are the samples cut from the lines
- * of that range, and `added` the ones that an Undo gives back.
+ * of that range, and `added` the ones that an Undo gives back. The seconds of a range also hold lines of other labels,
+ * which the same answer can have named, so the transcript says which lines are its own. Without it the seconds decide.
  */
 function rangeSamples(
     change: JournalEntry["changes"][number],
-    options: { entry: JournalEntry; entryOf: (token: string) => JournalEntry | undefined; project?: string }
+    options: {
+        entry: JournalEntry;
+        entryOf: (token: string) => JournalEntry | undefined;
+        project?: string;
+        saved: () => SavedLines | undefined;
+    }
 ): { removed: VoicePrintChange[]; added: VoicePrintChange[] } {
     const { before, after } = change;
     const range = after ?? before;
@@ -771,6 +811,11 @@ function rangeSamples(
     const cutHere = ({ fromSec }: Pick<VoicePrint, "fromSec">) =>
         fromSec >= range.fromSec - LINE_AT_TOLERANCE_SEC &&
         (fromSec <= range.toSec + LINE_AT_TOLERANCE_SEC || fromSec < end);
+    const ofOtherLine = ({ source }: VoicePrintChange) => {
+        const saved = source && options.saved();
+        const line = saved?.indexOf.get(source!.lineKey);
+        return line !== undefined && !linesOfRange(range, saved!.lines).includes(line);
+    };
     const samples = (token: string | undefined, project?: string) => {
         const answer = token === undefined || token === options.entry.token ? undefined : options.entryOf(token);
         return answer?.action.kind === "answer"
@@ -778,11 +823,24 @@ function rangeSamples(
                   // The sample of a stretch can start late in its line. Its question starts where the line does.
                   const question = answer.changes.find((one) => one.id === voice.item)?.after;
                   const start = question?.kind === "question" && stretchOf(question) ? question : voice.after;
-                  return voice.item !== range.id && cutHere(start);
+                  return voice.item !== range.id && cutHere(start) && !ofOtherLine(voice);
               })
             : [];
     };
     return { removed: samples(tokenOf(before, after)), added: samples(tokenOf(after, before), options.project) };
+}
+
+/** A meeting's transcript with the index of each line by the key that its samples keep (`voiceLineKeys`). */
+interface SavedLines {
+    lines: TranscriptLines;
+    indexOf: ReadonlyMap<string, number>;
+}
+
+function savedLinesOf(meeting: Parameters<typeof voiceLineKeys>[0] & Pick<SourceMeeting, "transcript">): SavedLines {
+    return {
+        lines: new TranscriptLines(meeting.transcript),
+        indexOf: new Map(voiceLineKeys(meeting).map((key, index) => [key, index])),
+    };
 }
 
 /** Each sample once: a question and its range can both bring it. */
@@ -793,17 +851,30 @@ function oncePerPrint(changes: readonly VoicePrintChange[]): VoicePrintChange[] 
     );
 }
 
-/** `journal` lists the meeting's saved entries newest first; it is read only for a legacy replaced print. */
+/**
+ * `journal` lists the meeting's saved entries newest first; it is read only for a legacy replaced print. `meeting` is
+ * the saved copy of its source, read only when a decision changes one range of an answer that taught samples.
+ */
 export function transitionAnsweredVoiceSamples(options: {
     entry: JournalEntry;
     entryOf: (token: string) => JournalEntry | undefined;
     journal: () => readonly JournalEntry[];
     project?: string;
+    meeting?: () => Pick<SourceMeeting, "sourceMeetingId" | "transcript"> | undefined;
 }): VoiceTransition {
     const withdrawn: VoicePrintChange[] = [];
     const restored: VoicePrintChange[] = [];
+    let copy: { lines?: SavedLines } | undefined;
+    const saved = () => {
+        if (!copy) {
+            const meeting = options.meeting?.();
+            copy = meeting ? { lines: savedLinesOf(meeting) } : {};
+        }
+
+        return copy.lines;
+    };
     for (const change of options.entry.changes) {
-        const samples = rangeSamples(change, options);
+        const samples = rangeSamples(change, { ...options, saved });
         withdrawn.push(...samples.removed);
         restored.push(...samples.added);
         const before = change.before?.status === "confirmed" ? change.before.decision?.token : undefined;

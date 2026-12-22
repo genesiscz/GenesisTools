@@ -65,6 +65,7 @@ import {
     doubtsNamedPerson,
     groupSpeakerQuestions,
     microphoneVoiceQuestion,
+    type NewQuestion,
     openQuestions,
     questionFor,
     refreshSpeakerQuestions,
@@ -987,15 +988,22 @@ function buildSuggestions(
     // One budget for speakers and terms together, for the meeting and not per run: a question still open counts, so a
     // second suggest asks nothing new until some are answered (MC4: a second run added 11, 23 open of a cap of 12).
     const open = openQuestions(record).filter((question) => (question.group ?? "rules") === "rules").length;
+    let budget = Math.max(0, (options.questionBudget ?? Number.POSITIVE_INFINITY) - open);
+    // `ask` adds the question at once, so the budget is checked before it. A question without a place comes in a later
+    // run, when some of the open ones are answered.
+    const askWithinBudget = (questions: readonly NewQuestion[]) => {
+        for (const question of questions) {
+            if (budget > 0 && proposals.ask(question)) {
+                budget--;
+            }
+        }
+    };
     // A question about a whole voice decides the most lines, so it takes its place in the budget first.
-    const wholeVoices = wholeVoiceQuestions(taken, context).filter((question) => proposals.ask(question));
-    const contradicted = contradictions
-        ? contradictedAnswers(taken, contradictions).filter((question) => proposals.ask(question))
-        : [];
-    const budget = Math.max(
-        0,
-        (options.questionBudget ?? Number.POSITIVE_INFINITY) - open - wholeVoices.length - contradicted.length
-    );
+    askWithinBudget(wholeVoiceQuestions(taken, context));
+    if (contradictions) {
+        askWithinBudget(contradictedAnswers(taken, contradictions));
+    }
+
     const review = policy.schedule({
         voiceQuestions,
         candidates,
@@ -1090,7 +1098,7 @@ export function planSuggestions(
             : undefined;
     const review = buildSuggestions({ ...inputs, record: draft }, assignment, source.items, terms);
     occupancy?.finish();
-    retireByVoiceTurns(draft, inputs.now);
+    retireByVoiceTurns(draft, { now: inputs.now, transcript: inputs.meeting.transcript });
     return {
         ...(review ? { review } : {}),
         meeting: source.id,

@@ -606,6 +606,8 @@ export function correctTranscript(options: {
                     ? { ...rawEntry, sourceIndex }
                     : rawEntry;
             const atSec = entry.startSec;
+            // The words that a split counts are those of the source line, before a fix or a removal changed them.
+            const sourceText = sourceIndex === undefined ? entry.text : transcript[sourceIndex].text;
             const questioned =
                 atSec !== undefined &&
                 speakerQuestions.some(({ question, targets }) =>
@@ -642,10 +644,14 @@ export function correctTranscript(options: {
             );
             if (finding?.voices) {
                 // The segments count the words of the one line the answer split, the line the range starts on.
-                if (finding.segments?.length && atSec === finding.fromSec) {
+                const cuts =
+                    atSec === finding.fromSec && finding.segments
+                        ? movedCuts(sourceText, entry.text, finding.segments)
+                        : undefined;
+                if (cuts?.length) {
                     const pieces = splitEntry(
                         entry,
-                        finding.segments.map((segment) => ({ ...segment, speaker: nameOf(segment.speaker) }))
+                        cuts.map((segment) => ({ ...segment, speaker: nameOf(segment.speaker) }))
                     );
                     for (const piece of pieces) {
                         attributed.add(piece);
@@ -781,21 +787,28 @@ export function correctTranscript(options: {
                 ...(band ? { band, guess: band === "guess" } : proposal ? { guess: false } : {}),
             };
             // A line cut at its voice turns shows each piece as a guess of its own voice, with that voice's percentage.
-            if (
+            // Where a fix covers the cut itself, the line stays whole: one guess that names every voice.
+            const turns =
                 band === "guess" &&
                 !assigned &&
                 proposal?.status === "suggested" &&
-                proposal.segments?.length &&
                 proposal.evidence?.voiceTurns !== undefined &&
                 atSec === proposal.fromSec
-            ) {
-                const scores = turnScores(proposal.evidence.voiceTurns);
+                    ? proposal
+                    : undefined;
+            const scores = turnScores(turns?.evidence?.voiceTurns);
+            const cuts = movedCuts(
+                sourceText,
+                line.text,
+                (turns?.segments ?? []).map((segment, index) => ({ ...segment, score: scores[index] ?? confidence }))
+            );
+            if (cuts?.length) {
                 const shown = new Map<string, { name: string; score: number | undefined }>();
                 const pieces = splitEntry(
                     line,
-                    proposal.segments.map((segment, index) => {
+                    cuts.map((segment) => {
+                        const { score } = segment;
                         const name = nameOf(segment.speaker);
-                        const score = scores[index] ?? confidence;
                         const speaker = guessMarker(name, score);
                         shown.set(speaker, { name, score });
                         return { fromWord: segment.fromWord, speaker };
@@ -938,6 +951,74 @@ function turnScores(value: unknown): number[] {
     }
 
     return value.scores.filter((score): score is number => typeof score === "number");
+}
+
+/**
+ * The segments of a split line at the words of its corrected text: a term fix or a removal changes how many words come
+ * before a cut. A voice whose words are all gone has no segment. Undefined when a change covers the words on both sides
+ * of a cut, because then no word of the corrected text says where the next voice starts.
+ */
+function movedCuts<T extends { fromWord: number }>(
+    source: string,
+    text: string,
+    segments: readonly T[]
+): T[] | undefined {
+    if (source === text || segments.length === 0) {
+        return [...segments];
+    }
+
+    const wordsOf = (line: string) => line.match(/\S+/g) ?? [];
+    const [before, after] = [wordsOf(source), wordsOf(text)];
+    // The longest common run of words from each pair of positions on: what the two texts still share, in order.
+    const shared = Array.from({ length: before.length + 1 }, () => new Uint16Array(after.length + 1));
+    for (let i = before.length - 1; i >= 0; i--) {
+        for (let j = after.length - 1; j >= 0; j--) {
+            shared[i]![j] =
+                before[i] === after[j] ? shared[i + 1]![j + 1]! + 1 : Math.max(shared[i + 1]![j]!, shared[i]![j + 1]!);
+        }
+    }
+
+    /** Where each source word is in the corrected text. A word inside a change has no place, only the first one has. */
+    const places: Array<number | undefined> = [];
+    let [i, j] = [0, 0];
+    while (i < before.length) {
+        const [from, to] = [i, j];
+        while (i < before.length && (j >= after.length || before[i] !== after[j])) {
+            if (j < after.length && shared[i]![j + 1]! >= shared[i + 1]![j]!) {
+                j++;
+            } else {
+                i++;
+            }
+        }
+
+        // As many words as before: each one was replaced in its place. No word left: what follows starts here.
+        const sameCount = i - from === j - to;
+        for (let word = from; word < i; word++) {
+            places[word] = sameCount ? to + word - from : word === from || j === to ? to : undefined;
+        }
+
+        if (i < before.length) {
+            places[i++] = j++;
+        }
+    }
+
+    const moved: T[] = [];
+    for (const segment of segments) {
+        const fromWord = segment.fromWord === 0 ? 0 : places[segment.fromWord];
+        if (fromWord === undefined) {
+            return undefined;
+        }
+
+        if (moved.at(-1)?.fromWord === fromWord) {
+            moved.pop();
+        }
+
+        if (fromWord < after.length) {
+            moved.push({ ...segment, fromWord });
+        }
+    }
+
+    return moved;
 }
 
 /**

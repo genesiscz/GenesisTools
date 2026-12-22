@@ -1776,11 +1776,24 @@ withFfprobe(
         const heard = await run();
         expect(heard.unheard ?? []).toEqual([]);
         expect(heard.words).toEqual({ witness: "rules", calls: [] });
-        expect(heard.voices).toMatchObject({ people: 1, numbers: 0 });
+        // The voice of the call owns no line: it only leads mixed ones, and has a number there.
+        expect(heard.voices).toMatchObject({ people: 1, numbers: 1 });
         expect(heard.fresh.some((item) => item.kind === "speaker-range" && item.speaker === finch)).toBe(true);
         expect(ask).not.toHaveBeenCalled();
         // The real detector gets the order to look the voices up and never to listen.
         expect(detect.mock.calls.map(([request]) => request.heardOnly)).toEqual([true, true]);
+
+        // A mode that hears no voices has nothing to plan from them: its names would replace those that rest on them.
+        await store.update(record.id, { command: "test", change: "mode" }, (current) => {
+            current.mode = "legacy";
+        });
+        const guessed = readFileSync(store.path(record.id));
+        expect(await run()).toMatchObject({
+            mode: { mode: "legacy" },
+            fresh: [],
+            unheard: [{ reason: "not heard yet" }],
+        });
+        expect(readFileSync(store.path(record.id))).toEqual(guessed);
     }
 );
 

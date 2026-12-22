@@ -34,19 +34,38 @@ import { contradictingPerson, linesOfRange, samePerson, stretchLeavesLead } from
 import { learningMaterialDigest, provesCut, stretchOf } from "./material";
 import { type LearningProof, type LearningSupport, readLearningSnapshot, withWholeVoices } from "./profile-view";
 import { samePersonOwner, seatSpellings } from "./voice-owners";
-import { wholeVoicesOf } from "./whole-voices";
+import { heardVoicesFile, wholeVoicesOf } from "./whole-voices";
 
 function safeId(id: string) {
     return /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(id);
 }
 
+/** Whether the whole voices of a project teach guesses (`wholeVoicesTeach`). */
+export type TeachesWholeVoices = (project: string | undefined) => boolean;
+
 /** Read only existing decisions and their local receipts. No old audio is opened or reprocessed.
  * The actual matcher receives only the frozen profile subset. */
 export class RecordingProfiles {
-    static sources(store: MeetingStore, record: MeetingRecord) {
+    /**
+     * The files that `read` rests on, so that a run whose guesses come from them can see that one changed. With
+     * `wholeVoices` (as `read` takes it) these are also the voices and the answers of every meeting that teaches one.
+     */
+    static sources(store: MeetingStore, record: MeetingRecord, wholeVoices: TeachesWholeVoices = () => false) {
         if (!record.project) {
             return [];
         }
+        const heard = wholeVoices(record.project)
+            ? store
+                  .list()
+                  .filter((one) => one.id !== record.id && wholeVoices(one.project))
+                  .map((one) => one.id)
+                  .sort()
+                  .flatMap((id) => [
+                      store.path(id),
+                      join(store.folder(id), "decisions.ndjson"),
+                      heardVoicesFile(store, id),
+                  ])
+            : [];
         const ids = new Set(
             readVoiceLibrary()
                 .library.samples.filter(
@@ -58,7 +77,7 @@ export class RecordingProfiles {
                 )
                 .map((sample) => sample.meeting)
         );
-        return [...ids]
+        const samples = [...ids]
             .sort()
             .flatMap((id) => [
                 store.path(id),
@@ -66,6 +85,7 @@ export class RecordingProfiles {
                 join(store.folder(id), SOURCE_COPY_FOLDER, "meeting.json"),
                 join(store.folder(id), "voice-backfill.ndjson"),
             ]);
+        return [...samples, ...heard];
     }
 
     /**
@@ -78,7 +98,7 @@ export class RecordingProfiles {
         record: MeetingRecord,
         policy: LearningSupport["policy"],
         guessFrom: VoiceGuessSource = "answers",
-        wholeVoices: (project: string | undefined) => boolean = () => false
+        wholeVoices: TeachesWholeVoices = () => false
     ) {
         const { project } = record;
         if (!project) {
@@ -121,12 +141,34 @@ export class RecordingProfiles {
         // Only samples that may count judge another one: no sample of this recording, and none a person withdrew.
         const samePeople = samePersonOwner(view);
         const isOfOtherLine = (sample: VoiceSample) => refusals.get(sample.id) === "line-not-decided";
-        const compared = view.library.samples.filter(
+        let compared = view.library.samples.filter(
             (sample) =>
                 (!withheld.has(sample.id) || isOfOtherLine(sample)) &&
                 !refused(view.library, sample.source, sample.owner)
         );
-        const judged = judgeSamples(compared, { same: samePeople, heard: wasHeard, otherLine: isOfOtherLine });
+        const judge = () => judgeSamples(compared, { same: samePeople, heard: wasHeard, otherLine: isOfOtherLine });
+        let judged = judge();
+        // The validator also refuses a sample that no person's decision stands behind any more. Such a sample must not
+        // cost another one its place. The check reads journals, so it runs only when some sample is doubted.
+        if ([...judged.values()].some(({ soundsLike }) => soundsLike)) {
+            const { excluded } = readLearningSnapshot({
+                store,
+                project,
+                meeting: record.id,
+                model: view.library.model,
+                owners: compared.map((sample) => sample.owner),
+                policy,
+                proofs: compared.map((sample) => proofOf(sample, view.library.model)),
+                scope: "all",
+                tier: "guess",
+            });
+            const unproven = new Set(excluded.filter(({ reason }) => NO_DECISION.has(reason)).map(({ id }) => id));
+            if (unproven.size) {
+                compared = compared.filter((sample) => !unproven.has(sample.id));
+                judged = judge();
+            }
+        }
+
         for (const [id, { soundsLike, nearHeard, settled }] of judged) {
             if (soundsLike) {
                 refusals.set(id, "sounds-like-another");
@@ -327,6 +369,15 @@ const DOUBTS: ReadonlySet<ProofRefusal> = new Set([
     "clean-window-other",
     "line-not-decided",
     "contradicted",
+]);
+
+/** The validator's reasons that say no person's decision stands behind a sample now (`VerifiedLibrary`). */
+const NO_DECISION: ReadonlySet<string> = new Set([
+    "inactive-authority",
+    "disputed",
+    "missing-receipt",
+    "unproven-source",
+    "assignment-changed",
 ]);
 
 /** The refusal of a sample a person saved without an answered question, when the owner admits its origin. */

@@ -71,8 +71,9 @@ colleagues whose voices are saved.
 
 ## Consequences
 
-- A known person in a recording without a project is a guess with a percentage, and a stranger stays a number. Every such
-  guess asks: the basis `everybody` never reaches the sure band.
+- A known person in a recording without a project is a guess with a percentage. A stranger nearly always stays a number,
+  but can get the name of a saved person as a wrong guess: 2 of 982 tries in the check above passed the limit of 65 %.
+  Every such guess asks: the basis `everybody` never reaches the sure band.
 - A person whose voice was never confirmed is not found. The answer to the question teaches it, as before.
 - The search reads every saved profile. It grows with the library, not with the project.
 - An answer in a recording without a project does not name the other groups of the same voice, because that step belongs

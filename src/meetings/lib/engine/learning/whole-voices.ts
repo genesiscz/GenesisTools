@@ -20,6 +20,7 @@ import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
 import { recordPeople } from "../../listen-answers";
 import { standingAssignment } from "../../speaker-assign";
+import { lineOf } from "../../transcript-corrections";
 import { confirmedVoices, singleSpeaker } from "../../voice-samples";
 import { lendsItsName } from "../identity/MainVoice";
 import type { GroupVoiceRow, Hearing } from "../input/RecordingObservations";
@@ -66,7 +67,7 @@ const heardVoicesSchema = z.object({
  */
 export type HeardVoices = z.infer<typeof heardVoicesSchema>;
 
-function heardVoicesFile(store: MeetingStore, meeting: string): string {
+export function heardVoicesFile(store: MeetingStore, meeting: string): string {
     return join(store.folder(meeting), "evidence", "heard-voices.json");
 }
 
@@ -121,8 +122,9 @@ export function keepHeardVoices(input: {
     }
 }
 
+/** Whether a meeting keeps voices that can teach. A file that does not read counts as none, so a backfill hears again. */
 export function hasHeardVoices(store: MeetingStore, meeting: string): boolean {
-    return existsSync(heardVoicesFile(store, meeting));
+    return readHeardVoices(store, meeting) !== undefined;
 }
 
 function readHeardVoices(store: MeetingStore, meeting: string): HeardVoices | undefined {
@@ -159,10 +161,15 @@ interface Stretch {
     readonly toSec: number;
     /** The labels whose lines count; absent counts every line inside. */
     readonly labels?: readonly string[];
-    readonly line?: unknown;
+    /** The transcript line that a stretch of one second names. */
+    readonly line?: number;
 }
 
-/** The lines of a decided stretch: one second names the line that starts there, a longer one the lines inside it. */
+/**
+ * The lines of a decided stretch: one second names the line that starts there, a longer one the lines inside it. A
+ * stretch that names its line has that line or none: the line can be absent because its voice is too short to teach,
+ * and another line of the same second is somebody else's sound.
+ */
 function linesIn(heard: HeardVoices, { fromSec, toSec, labels, line }: Stretch): HeardVoices["lines"] {
     const inside = heard.lines.filter(
         (one) =>
@@ -171,13 +178,12 @@ function linesIn(heard: HeardVoices, { fromSec, toSec, labels, line }: Stretch):
                 ? Math.abs(one.fromSec - fromSec) <= LINE_AT_TOLERANCE_SEC
                 : one.fromSec >= fromSec && one.fromSec < toSec)
     );
-    const exact = fromSec === toSec ? inside.filter((one) => one.index === line) : [];
-    return exact.length ? exact : inside;
+    return fromSec === toSec && line !== undefined ? inside.filter((one) => one.index === line) : inside;
 }
 
 function stretchOf(item: MeetingItem): Stretch | undefined {
     if (item.kind === "speaker-range") {
-        return { ...item, labels: [item.label], line: item.evidence?.transcriptLine };
+        return { ...item, labels: [item.label], line: lineOf(item) };
     }
 
     const labels = item.kind === "question" ? item.evidence?.labels : undefined;
@@ -185,7 +191,7 @@ function stretchOf(item: MeetingItem): Stretch | undefined {
         ? {
               ...item,
               labels: Array.isArray(labels) ? labels.filter((label) => typeof label === "string") : undefined,
-              line: item.evidence?.transcriptLine,
+              line: lineOf(item),
           }
         : undefined;
 }

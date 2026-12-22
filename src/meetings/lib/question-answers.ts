@@ -106,19 +106,39 @@ const answeredTurnsSchema = z.object({
     turns: z.array(z.object({ fromWord: z.number().int().nonnegative(), speaker: z.string().min(1) })),
 });
 
-/** Whether another part of the line that this question plays a part of still waits for its answer (`splitQuestion`). */
-export function otherPartWaits(record: MeetingRecord, question: QuestionItem): boolean {
-    const turn = lineTurnSchema.safeParse(question.evidence?.lineTurn).data;
-    return (
-        turn !== undefined &&
-        record.items.some((item) => {
-            const other =
-                item.kind === "question" && item.id !== question.id && item.status === "suggested"
-                    ? lineTurnSchema.safeParse(item.evidence?.lineTurn).data
-                    : undefined;
-            return other?.splitFrom === turn.splitFrom && other.transcriptLine === turn.transcriptLine;
-        })
-    );
+type AnsweredTurn = z.infer<typeof answeredTurnsSchema>["turns"][number];
+
+/**
+ * What the questions about the parts of one line say so far (`splitQuestion`): the parts with a person, in the order of
+ * the words, and whether that is every part. A part that was skipped, or that nobody of the choices speaks, has none. A
+ * part that was split again starts at the word where the first of its own parts starts.
+ */
+function answeredTurns(
+    record: MeetingRecord,
+    turn: z.infer<typeof lineTurnSchema>
+): { turns: AnsweredTurn[]; complete: boolean } {
+    const starts = new Set<number>();
+    const speakers = new Map<number, string>();
+    for (const item of record.items) {
+        const part = item.kind === "question" ? lineTurnSchema.safeParse(item.evidence?.lineTurn).data : undefined;
+        if (
+            item.kind !== "question" ||
+            part?.splitFrom !== turn.splitFrom ||
+            part.transcriptLine !== turn.transcriptLine
+        ) {
+            continue;
+        }
+
+        starts.add(part.fromWord);
+        if (item.status === "confirmed" && item.answer && item.answer.toLowerCase() !== NONE_OF_THESE) {
+            speakers.set(part.fromWord, item.answer);
+        }
+    }
+
+    const turns = [...speakers]
+        .map(([fromWord, speaker]) => ({ fromWord, speaker }))
+        .sort((a, b) => a.fromWord - b.fromWord);
+    return { turns, complete: [...starts].every((fromWord) => speakers.has(fromWord)) };
 }
 
 /** The speaker, and the voices with their segments when they differ, that the answered parts of one line give it. */
@@ -226,7 +246,7 @@ function targetHeardLines(
         ? record.items.find(
               (item) =>
                   item.kind === "speaker-range" &&
-                  item.status === "confirmed" &&
+                  item.status !== "rejected" &&
                   item.evidence?.transcriptLine === turn.transcriptLine &&
                   answeredTurnsSchema.safeParse(item.evidence.lineTurns).data?.splitFrom === turn.splitFrom
           )
@@ -880,13 +900,16 @@ export function answerQuestion(
             }
 
             if (item.kind === "speaker-range" && turn) {
-                const answered = answeredTurnsSchema.safeParse(item.evidence?.lineTurns).data?.turns ?? [];
-                const turns = [
-                    ...answered.filter((one) => one.fromWord !== turn.fromWord),
-                    { fromWord: turn.fromWord, speaker: answer },
-                ].sort((a, b) => a.fromWord - b.fromWord);
+                const { turns, complete } = answeredTurns(record, turn);
                 item.evidence = { ...item.evidence, lineTurns: { splitFrom: turn.splitFrom, turns } };
-                Object.assign(item, namedByTurns(turns));
+                if (complete) {
+                    Object.assign(item, namedByTurns(turns));
+                } else {
+                    // Nobody said who speaks the rest of the line, so the line has no name yet.
+                    item.status = "suggested";
+                    delete item.speaker;
+                    delete item.decidedAt;
+                }
             }
 
             if (item.kind === "speaker-range" && voices && voices.length > 1) {

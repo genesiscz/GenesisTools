@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { SerialLane } from "@genesiscz/utils/async";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -23,7 +23,7 @@ import {
 } from "../engine-jobs/job";
 import { type EngineJobFacts, jobReadiness, roundReady } from "../engine-jobs/readiness";
 import { endAnswerWait, requestEngineJob } from "../engine-jobs/request";
-import type { EngineJobStore, JobChange } from "../engine-jobs/store";
+import { type EngineJobStore, type JobChange, WRITERS_FOLDER } from "../engine-jobs/store";
 import { roundQuietMs, type VoiceRound, VoiceRounds } from "../engine-jobs/voice-round";
 import { errorText } from "../shared";
 
@@ -65,6 +65,8 @@ interface Run {
     quietUntil?: string;
     /** Why the job goes back to the queue instead of ending: a recording started, or the run is out of date. */
     requeue?: { code?: EngineWaitCode; line: string };
+    /** The start could not be saved: the row still waits, and trying it again at once would fail the same way. */
+    unsaved?: boolean;
 }
 
 /**
@@ -84,6 +86,8 @@ export class MeetingEngineJobs {
     private again = false;
     private timer?: ReturnType<typeof setTimeout>;
     private closed = false;
+    /** A folder of the jobs has no watcher, so a change there is seen only by looking. */
+    private unwatched = false;
     private holdUntil = 0;
     private readonly told = new Map<string, string>();
     private readonly subscriptions: WatcherSubscription[] = [];
@@ -212,6 +216,8 @@ export class MeetingEngineJobs {
                     this.tell(await jobs.cancel(job.id, ready.text));
                 } else if (ready.kind === "wait") {
                     await this.waits(job, ready.code);
+                } else if (jobs.heldOff(job.meeting)) {
+                    await this.waits(job, "other-job");
                 } else if (this.run || this.options.lane.busy) {
                     this.yieldTo(job);
                     await this.waits(job, "other-job");
@@ -238,6 +244,8 @@ export class MeetingEngineJobs {
             const now = this.now();
             const quiet = [...waiting.map((job) => quietMs(job, now)), round ? roundQuietMs(round, now) : 0];
             this.arm(Math.min(LOOK_WAITING_MS, ...quiet.filter((ms) => ms > 0)));
+        } else if (this.unwatched) {
+            this.arm(LOOK_WAITING_MS);
         }
     }
 
@@ -382,10 +390,17 @@ export class MeetingEngineJobs {
                 await this.work(job, run);
                 await this.followAnswers(job, run);
             })
-            .catch((error: unknown) => log.warn({ error, job: job.id }, "an engine job could not save its end"))
+            .catch((error: unknown) =>
+                log.warn({ error, job: job.id }, "an engine job could not save its start or its end")
+            )
             .finally(() => {
                 this.run = undefined;
-                void this.wake();
+
+                if (run.unsaved) {
+                    this.arm(LOOK_WAITING_MS);
+                } else {
+                    void this.wake();
+                }
             });
     }
 
@@ -420,19 +435,32 @@ export class MeetingEngineJobs {
 
     private async work(job: EngineJob, run: Run): Promise<void> {
         const total = ENGINE_STEP_ORDER.length;
-        const started = await this.change(job.id, {
-            set: {
-                state: "running",
-                waitsFor: undefined,
-                startedAt: this.now().toISOString(),
-                progress: { done: 0, total, step: ENGINE_STEPS.read },
-            },
-            line: "The engine starts.",
-        });
+        let started: Awaited<ReturnType<EngineJobStore["start"]>>;
+
+        try {
+            started = await this.options.jobs.start(job.id, {
+                set: {
+                    waitsFor: undefined,
+                    startedAt: this.now().toISOString(),
+                    progress: { done: 0, total, step: ENGINE_STEPS.read },
+                },
+                line: "The engine starts.",
+            });
+        } catch (error) {
+            run.unsaved = true;
+            throw error;
+        }
+
+        if (started === "held-off") {
+            await this.waits(job, "other-job");
+            return;
+        }
 
         if (!started) {
             return;
         }
+
+        this.tell(started);
 
         const steps = this.steps(job.id);
 
@@ -581,14 +609,17 @@ export class MeetingEngineJobs {
                     })
                 );
             } catch (error) {
+                this.unwatched = true;
                 log.warn({ error, dir }, "a folder of the engine jobs is not watched; the timer looks instead");
             }
         };
 
         await watch(this.options.jobs.dir, (paths) => {
             const changed = paths.map((path) => this.tell(this.options.jobs.read(basename(path, ".json"))));
+            // A command that writes a meeting began or ended (`holdOff`).
+            const writer = paths.some((path) => basename(dirname(path)) === WRITERS_FOLDER);
 
-            if (changed.includes(true)) {
+            if (changed.includes(true) || writer) {
                 void this.wake();
             }
         });

@@ -13,7 +13,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `new [title] [--at <time>] [--project <name>]` | Create a meeting record by hand |
 | `new --source wisprflow:<id>` | Create it from a source's meeting: title, times, people, the calendar entry |
 | `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `show` also says how many seconds of sound the recorder lost, per source (`lostSound` in the JSON; a muted or paused stretch is no loss), and which exported and polished files are older than the last change of a speaker's name (`olderExports`): such a file can still show a name that was corrected. REPL: `meetings.show({ meeting })`. `--limit` keeps the newest n, after `--project` |
-| `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`. REPL: `meetings.search(words)` |
+| `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`; one whose original cannot be read is searched in its place. A line without a time is a hit too, with no play command. REPL: `meetings.search(words)` |
 | `sources <meeting> [--json]` | What each source of the meeting gave: which one gave the words, and for the words, the channels, the speaking marks, the people and the sound how much of the meeting it covers, or why it covers nothing. It measures nothing and writes nothing. See [What each source gave](#what-each-source-gave) |
 | `transcribe <meeting> [--dry-run] [--language <code>] [--provider <name>] [--model <model>] [-y] [--json]` | Write our own recorder's sound down: the transcript of a recording that no other source has. The local model is the default and free. `--dry-run` prints the model, the minutes and the price. See [Our own words](#our-own-words). REPL: `meetings.transcribePreview({ meeting })`, `meetings.transcribe({ meeting })` |
 | `summary <meeting> [--json]`, `summary <meeting> --make [-y]` | The saved summary: decisions, asks with their owner, open questions, each with the lines that show it. `--make` asks a model for a new one, after a preview of the cost. See [A summary of a meeting](#a-summary-of-a-meeting). REPL: `meetings.summary({ meeting })`, `.summaryPreview`, `.summaryMake` |
@@ -152,11 +152,15 @@ with `job-running` while it runs. `--wait` on any of them waits for the job firs
 
 ### After your answers
 
-An answer names the lines that its clip played. A minute after your last statement about who speaks (an answer, an
-assignment, a split, a confirm or a rejection of a speaker, or the Undo of one), the engine guesses the other lines again
-by itself. The end of a `listen` round, the last open question, and the close of the last Meetings window start it at
-once. It is one run for a round. A new answer during the run stops it, and it starts again when the answers stop. A word,
-a skip and a decision of an agent start nothing.
+An answer names the lines that its clip played, and an answer about a whole voice also gives the voice's other lines the
+name as a guess. The voice library learns less than that: the sound of the clip alone, unless
+`meetings.voices.wholeVoices` is on.
+
+A minute after your last statement about who speaks (an answer, an assignment, a split, a confirm or a rejection of a
+speaker, or the Undo of one), the engine guesses the other lines again by itself. The end of a
+`listen` round, the last open question, and the close of the last Meetings window start it at once. It is one run for a
+round. A new answer during the run stops it, and it starts again when the answers stop. A word, a skip and a decision of
+an agent start nothing.
 
 The run costs nothing: it compares the voices that an earlier run heard, and asks no model. When the voices of the
 recording are not saved yet, the job says so and changes nothing; `tools meetings jobs start <meeting>` hears them once.
@@ -1354,9 +1358,9 @@ rest of the line. Such a sample helps guesses only and never applies a name. Whe
 clean part belongs to another voice, the answer teaches nothing. The decision is in
 `docs/adr/0100-meetings-sample-from-the-clean-part.md`.
 
-An answer about several lines names and teaches the lines that its clip plays, and not the lines of other people between them. A question about
-a whole voice plays the longest clean sample of the voice, up to 15 seconds, and the answer teaches that sound alone. A
-sample that an earlier version cut from a line between the decided ones supports no name. `voices` and the window mark it
+An answer about several lines names and teaches the lines that its clip plays, and not the lines of other people between
+them. A question about a whole voice plays the longest clean sample of the voice, up to 15 seconds, and the answer
+teaches that sound alone. A sample that an earlier version cut from a line between the decided ones supports no name. `voices` and the window mark it
 "Its answer was about other lines", and you can remove it. The decision is in `docs/adr/0101-meetings-answer-teaches-the-sound-that-was-heard.md`.
 
 A voice guess (a name with a percentage that nothing applies) may also learn from samples that a person saved without

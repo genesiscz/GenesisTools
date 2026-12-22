@@ -197,7 +197,8 @@ export async function runGuess(options: {
         (options.suggest ?? runSuggest)({
             store,
             record: store.read(record.id) ?? record,
-            mode,
+            // No mode: every attempt reads the saved one, so an edit of the mode during the run counts.
+            command: "finish",
             rules: keptVoicesOnly ? ["speakers", "evidence"] : ["speakers", "evidence", "terms"],
             ...(keptVoicesOnly ? { keptVoicesOnly } : {}),
             ...(AUTOMATIC_TRIGGERS.has(trigger) ? { questionsInUse } : {}),

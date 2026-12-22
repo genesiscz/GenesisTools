@@ -1,7 +1,9 @@
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { statedNames } from "./engine/evidence/ProposalReconciler";
+import { lineOf } from "./transcript-corrections";
 import { hearsEvery } from "./voice-turns";
 
 type RangeItem = Extract<MeetingItem, { kind: "speaker-range" }>;
@@ -51,7 +53,6 @@ function turnGuesses(record: MeetingRecord): RangeItem[] {
  * the agent stated, or the agent stated nobody. A person's own range never qualifies, and a decided one neither.
  */
 function settles(guess: RangeItem, item: RangeItem): boolean {
-    const line = item.evidence?.transcriptLine;
     return (
         item.evidence?.voiceTurns === undefined &&
         !item.decision &&
@@ -60,9 +61,18 @@ function settles(guess: RangeItem, item: RangeItem): boolean {
         item.fromSec === item.toSec &&
         item.label === guess.label &&
         item.fromSec === guess.fromSec &&
-        (typeof line !== "number" || line === guess.evidence?.transcriptLine) &&
         (!item.speaker || hearsEvery(guess.voices ?? [], item.speaker))
     );
+}
+
+/** The transcript lines a one-line range is about: its own, or without an address every line of its label at its second. */
+function addressedLines(item: RangeItem, transcript: readonly TranscriptEntry[]): number[] {
+    const line = lineOf(item);
+    return line === undefined
+        ? transcript.flatMap(({ speaker, startSec }, index) =>
+              speaker === item.label && startSec === item.fromSec ? [index] : []
+          )
+        : [line];
 }
 
 /**
@@ -72,10 +82,21 @@ function settles(guess: RangeItem, item: RangeItem): boolean {
  * question and those ranges leave the open list as rejected with `VOICE_TURNS_RETIREMENT`. A range no open question
  * asks about is never touched: an agent's name the transcript applies stays. An item this rule retired earlier comes
  * back when its question is no longer settled (the guess went away, or no longer hears the agent's person).
+ * A range without a line address is about every line of its label at its second, so a guess has to settle each of them.
  * Mutates `record`; returns the ids it retired and reopened.
  */
-export function retireByVoiceTurns(record: MeetingRecord, now: string): { retired: string[]; reopened: string[] } {
+export function retireByVoiceTurns(
+    record: MeetingRecord,
+    { now, transcript }: { now: string; transcript: readonly TranscriptEntry[] }
+): { retired: string[]; reopened: string[] } {
     const guesses = turnGuesses(record);
+    const settledByGuesses = (item: RangeItem) => {
+        const lines = addressedLines(item, transcript);
+        return (
+            lines.length > 0 &&
+            lines.every((line) => guesses.some((guess) => lineOf(guess) === line && settles(guess, item)))
+        );
+    };
     const byId = new Map(record.items.map((item) => [item.id, item]));
     const settled = new Set<string>();
     for (const question of record.items) {
@@ -94,7 +115,7 @@ export function retireByVoiceTurns(record: MeetingRecord, now: string): { retire
                 (item): item is RangeItem =>
                     item?.kind === "speaker-range" &&
                     (item.status === "suggested" || retiredHere(item)) &&
-                    guesses.some((guess) => settles(guess, item))
+                    settledByGuesses(item)
             )
         );
         const rest = targets.every(
