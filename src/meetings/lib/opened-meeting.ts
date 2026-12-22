@@ -22,7 +22,7 @@ import {
     type MeetingRecord,
     MeetingStore,
 } from "@genesiscz/utils/meetings/record";
-import { wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
+import { renameSeats, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { ResolvedDictionary } from "@genesiscz/utils/transcribe/dictionary";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -1043,10 +1043,7 @@ export class OpenedMeeting {
                 const personName = participantNamer(unified);
 
                 if (next.seats) {
-                    next.seats.room = next.seats.room.map((row) =>
-                        typeof row === "string" ? personName(row) : { ...row, name: personName(row.name) }
-                    );
-                    next.seats.remote = next.seats.remote.map((row) => ({ ...row, name: personName(row.name) }));
+                    next.seats = renameSeats(next.seats, personName);
                 }
             }
         );

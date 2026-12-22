@@ -56,6 +56,7 @@ import {
     titleSlug,
     toJoinedSec,
 } from "./record";
+import { renameSeats, storedMeetingSeatsSchema } from "./seats";
 import { alignSegments } from "./segment-clock";
 import { readVoiceSamples, saveVoiceSample, scoreVoice } from "./voice";
 import { inScope } from "./voice-library";
@@ -2251,6 +2252,54 @@ describe("one participant per person", () => {
         ).toBeUndefined();
         // A label that is not the user's account stays a label: nothing says the two are one person.
         expect(unifyParticipants([roster("Jan Novák", { self: true })], "Speaker 2")).toBeUndefined();
+    });
+
+    test("two names of one person who sat in the room become one seat, and the record stays valid", () => {
+        const names = (name: string) => (name === "ann.lee@example.com" ? "Lee Ann" : name);
+        const whole = renameSeats(
+            {
+                room: ["Lee Ann", "Bob Example", { name: "ann.lee@example.com", fromSec: 654 }],
+                remote: [{ name: "Jan Novák" }],
+                microphones: [{ id: "self", people: ["ann.lee@example.com", "Lee Ann", "Bob Example"] }],
+            },
+            names
+        );
+        expect(whole.room).toEqual(["Lee Ann", "Bob Example"]);
+        expect(whole.microphones).toEqual([{ id: "self", people: ["Lee Ann", "Bob Example"] }]);
+        expect(storedMeetingSeatsSchema.safeParse(whole).success).toBe(true);
+
+        const parts = renameSeats(
+            {
+                room: [
+                    { name: "Lee Ann", fromSec: 0, toSec: 100 },
+                    { name: "Lee Ann", fromSec: 300, toSec: 400 },
+                    { name: "ann.lee@example.com", fromSec: 50, toSec: 200 },
+                ],
+                remote: [],
+            },
+            names
+        );
+        expect(parts.room).toEqual([
+            { name: "Lee Ann", toSec: 200 },
+            { name: "Lee Ann", fromSec: 300, toSec: 400 },
+        ]);
+    });
+
+    test("a person in the room whose second name is on the call sits on the call only for the rest of the time", () => {
+        const seats = renameSeats(
+            {
+                room: [{ name: "Lee Ann", fromSec: 100, toSec: 200 }],
+                remote: [{ name: "ann.lee@example.com", label: "Laptop" }, { name: "Jan Novák" }],
+                microphones: [{ id: "laptop", people: ["ann.lee@example.com"] }],
+            },
+            (name) => (name === "ann.lee@example.com" ? "Lee Ann" : name)
+        );
+        expect(seats.remote).toEqual([
+            { name: "Lee Ann", label: "Laptop", toSec: 100 },
+            { name: "Lee Ann", label: "Laptop", fromSec: 200 },
+            { name: "Jan Novák" },
+        ]);
+        expect(storedMeetingSeatsSchema.safeParse(seats).success).toBe(true);
     });
 
     test("every name of a person resolves to the person, and an unknown name stays", () => {
