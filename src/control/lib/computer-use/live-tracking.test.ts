@@ -38,6 +38,16 @@ test("a flat box is no square, and an outline that fits nothing gets no name of 
     expect(found.map(({ patch }) => describePatch(patch))).toEqual(["green rectangle", "orange object"]);
 });
 
+test("a small circle keeps its name wherever it lies between the pixels", async () => {
+    const names = await Promise.all(
+        [0, 0.25, 0.5, 0.75].map(async (part) => {
+            const inside = (x: number, y: number) => (x - 40 - part) ** 2 + (y - 40 - part) ** 2 < 17 ** 2;
+            return describePatch((await drawn([{ color: [175, 82, 222], inside }]))[0].patch);
+        })
+    );
+    expect(new Set(names)).toEqual(new Set(["purple circle"]));
+});
+
 test.each([
     ["Click the circle once", ["Click green circle, middle right"], "Click blue square, middle center", true],
     ["Click the circle once", [], "Click blue square, middle center", false],

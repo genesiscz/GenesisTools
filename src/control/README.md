@@ -53,6 +53,23 @@ Every command takes these global options: `--provider vercel|typesafe` (the Jev 
 `act --action` is one of `get`, `press`, `hover`, `click`, `move`, `drag`, `set`, `perform`, `focus`, `scroll`,
 `type`, `key`, `select` and `paste`. Its other flags are described in [The see and act contract](#the-see-and-act-contract).
 
+### Do a task from a sentence
+
+| Command | What it does |
+|---|---|
+| `drive "<goal>" --app <name>` | Do a task in one app, in the background. A plain command needs no model. |
+| `bench` | Measure how fast and how reliable that is, on test windows. See [Measuring the speed](#measuring-the-speed). |
+
+`drive "scroll down"`, `drive "next tab"`, `drive "click Save"` and `drive "Export as PDF"` (any menu item) run at once
+and ask no model, in English and in Czech. Another goal goes to `--model`: `apple` (the default, on this Mac, one action
+at a time) or `provider/model`, such as `openai-sub/gpt-6-luna`, which writes a list of steps that run while it writes.
+A model outside this Mac needs `--share-window`, because it reads the names and texts of the window. `--dry-run`
+prints exactly what it would get and does nothing; `--save-picture <file>` adds the picture with its secrets blacked
+out. A step that cannot be undone asks on the screen first; `--confirm refuse` ends the run there. Other flags:
+`--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose`, `--no-instant`,
+`--timeout <seconds>`, `--json`. It exits 1 when the task is not done. The same from code, with all options:
+[Drive a window from a goal](../computer-use/README.md#drive-a-window-from-a-goal).
+
 ### Read-only discovery (selector commands)
 
 | Command | What it does |
@@ -276,6 +293,8 @@ tools control act \
   of the main display stops all synthetic input of `ax-tool`. Every post is checked first, and any key or button
   still held is released. The refusal is `user_takeover` and says whether input stopped part way. It is never
   retried: wait until the user moves the pointer away. `GENESIS_CONTROL_ABORT_CORNER=0` turns the check off.
+  A live session (`drive`, `computer.live`) also stops when the user clicks or types in the window it works in, and
+  goes on when the window is quiet again. Esc twice ends its run.
 - Under an agent, an act that takes focus or the pointer is refused with `user_active` and
   `dispatchState: "not_started"` while the user typed, clicked or moved the pointer in the last 5 s.
   `--allow-foreground` is for a visible demonstration the user asked for. `GENESIS_CONTROL_FOREGROUND_IDLE=<seconds>`
@@ -1311,6 +1330,8 @@ tools control config unset focusStealGuard
 | Key | Default | What it sets |
 |---|---|---|
 | `provider` | `typesafe` | Evaluation provider for each permitted Jev call (`vercel` or `typesafe`). |
+| `control.models` | `subscriptions` | Which models `drive` may use. See [Model access](#model-access). |
+| `control.privateApps` | password managers | Apps whose windows go to no model outside this Mac. |
 | `focusStealGuard` | `always` | When `type`, `set`, `hotkey` refuse while another app is in front (`always`, `agents`, `off`). |
 | `cursorOverlay` | `on` | Draw the cursor overlay where an act landed. |
 | `scope` | `auto` | listen: AX scope (`auto`, `window`, `chrome`). |
@@ -1454,6 +1475,22 @@ tests do not drive personal apps. Add `--peekaboo` to the help check to validate
 - `--background-only --visual --visual-jev`: an isolated fixture that checks the pixel-only change refusal,
   cross-process one-use admission, crop and resize geometry, known-input exclusion and a real Jev-guided OCR click.
   `--visual-jev` enables that paid call.
+
+### Measuring the speed
+
+```bash
+tools control bench --list                                  # suites, tasks and stored runs; starts nothing
+tools control bench --suite tasks --runs 3                  # 23 desktop tasks, each checked in code
+tools control bench --suite tasks --runs 3 --executor live.queue --model openai-sub/gpt-6-luna \
+    --versus live.drive --versus-model apple                # two ways in turns, under the same load
+bun src/control/scripts/queue-smoke.ts                      # the hands without a model, 12 cases
+bun src/control/scripts/instant-smoke.ts                    # 50 plain commands and 20 trick sentences
+```
+
+`bench` starts windows of its own in the background and touches nothing else. `--suite dots` measures the reaction to
+a dot that appears. `--suite arena --arena <folder>` plays the 13 Skydive-Arena games of a MiniSkydive checkout. A run
+is stored in `~/.genesis-tools/control/bench/` with the commit, the load and every trial, and `--compare <run or
+commit>` puts two runs next to each other. A task that a way of driving cannot do counts as unsupported, never as failed.
 
 ## Related
 

@@ -143,8 +143,12 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
             case "see": {
                 app.log.push("see");
                 const wanted = flag(args, "--window-id");
+                const seen = snapshot(wanted ? Number(wanted) : at);
+                if (seen && args.includes("--no-image")) {
+                    return { ...seen, screenshot: {} };
+                }
                 return (
-                    snapshot(wanted ? Number(wanted) : at) ?? {
+                    seen ?? {
                         ok: false,
                         refusal: "window_gone",
                         error: "the window closed",
@@ -190,7 +194,10 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
             }
             case "menu": {
                 const path = (SafeJSON.parse(flag(args, "--path") ?? "[]") as string[]).join(" > ");
-                const item = options.menus?.find((title) => title.replace("…", "") === path.replace("…", ""));
+                const same = (title: string) =>
+                    title.replace("…", "").toLowerCase() === path.replace("…", "").toLowerCase();
+                // One title may stand for its whole path.
+                const item = options.menus?.find((title) => same(title) || same(title.split(" > ").at(-1) ?? ""));
                 if (!item) {
                     return {
                         ok: false,
@@ -291,7 +298,10 @@ function world(options: World) {
         }
         return result;
     };
-    return { run, live, app, notes: notes.app, prompts, pictures, questions };
+    /** A goal that is one plain command. */
+    const say = (goal: string) =>
+        live.drive({ goal, model: { kind: "chat", model: "fixture", share_window: true }, picture: "never" });
+    return { run, say, live, app, notes: notes.app, prompts, pictures, questions };
 }
 
 test("one reply runs five steps, and the first one goes while the model still writes", async () => {
@@ -623,6 +633,32 @@ test("words that come while the model thinks start a new plan at once", async ()
     expect(w.app.sent).toEqual(["2"]);
 });
 
+test("a plan that is ready presses nothing until it is cleared, and a dropped one leaves no trace", async () => {
+    for (const isKept of [true, false]) {
+        const w = world({ rows: ["1", "2"], script: ['click "1"\nclick "2"\ndone'] });
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const stop = new AbortController();
+        const steps: string[] = [];
+        const model = { kind: "chat", model: "p/m", share_window: true } as const;
+        const goal = "Press the first one and after it the second one";
+        const running = w.live.drive({ goal, model, earlier: ["Open the form"] }, stop.signal, {
+            cleared: promise,
+            onStep: (step) => steps.push(step),
+        });
+        await Bun.sleep(30);
+        expect(w.prompts[0]).toContain('THE USER ASKED BEFORE, AND IT IS OVER: "Open the form"');
+        expect(w.app.sent).toEqual([]);
+        if (isKept) {
+            resolve();
+        } else {
+            stop.abort();
+        }
+        expect((await running).ok).toBe(isKept);
+        expect(w.app.sent).toEqual(isKept ? ["1", "2"] : []);
+        expect(steps).toHaveLength(isKept ? 2 : 0);
+    }
+});
+
 const box = (label: string, value = "0"): Row => ({ role: "AXCheckBox", label, value });
 
 test("undo puts five changes back, and names the message that is gone", async () => {
@@ -883,4 +919,66 @@ test("a window counts from the moment the screen shows it, and a longer title is
     w.app.others.push({ id: 12, title: "Reports of April", rows: [] });
     expect(await w.run()).toMatchObject({ ok: true, completed: 3 });
     expect(w.app.sent).toEqual(["Open", "Read"]);
+});
+
+test("a plain command runs at once, and no model is asked", async () => {
+    const w = world({ rows: ["Save", "Delete"], menus: ["File > Export as PDF…"], script: [] });
+    expect(await w.say("click Save")).toMatchObject({
+        ok: true,
+        pace: "instant",
+        metrics: { requests: 0, actions: 1 },
+    });
+    expect(await w.say("další karta")).toMatchObject({ ok: true, pace: "instant" });
+    expect(await w.say("again")).toMatchObject({ ok: true, pace: "instant" });
+    expect(await w.say("Export as PDF")).toMatchObject({ ok: true, pace: "instant" });
+    expect(w.app.sent).toEqual(["Save", "key ctrl,tab", "key ctrl,tab", "menu File > Export as PDF…"]);
+    expect(w.prompts).toEqual([]);
+});
+
+test("a command whose name is not in the window goes to the planner, and nothing was sent before", async () => {
+    const w = world({ rows: ["Save"], script: ['click "Save"\ndone'] });
+    expect(await w.say("click Save and close the window")).toMatchObject({ ok: true, pace: "queue", completed: 1 });
+    expect(w.app.sent).toEqual(["Save"]);
+    expect(w.prompts).toHaveLength(1);
+});
+
+test("a plain command that cannot be undone still waits for a yes", async () => {
+    const w = world({ rows: ["Delete"], script: [] });
+    expect(await w.say("click Delete")).toMatchObject({ ok: false, status: "stopped" });
+    expect(w.app.sent).toEqual([]);
+    expect(w.questions).toHaveLength(1);
+});
+
+test("a key that does not exist is a mistake of one step, and the planner writes another one", async () => {
+    const w = world({
+        rows: ["Save"],
+        script: ['key "cmd+f"', 'click "Save"\ndone'],
+        native: (args) =>
+            args[0] === "act" && args.includes("--keys")
+                ? {
+                      ok: false,
+                      dispatchState: "not_started",
+                      refusal: "invalid_arguments",
+                      error: "key requires exactly one supported key",
+                  }
+                : undefined,
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1, metrics: { requests: 2 } });
+    expect(w.prompts[1]).toContain("one supported key");
+    expect(w.app.sent).toEqual(["Save"]);
+});
+
+test("a window that never stands still is worked by its names, without a picture", async () => {
+    const w = world({
+        rows: ["Save"],
+        script: ['click "Save"\ndone'],
+        drive: { picture: "always" },
+        native: (args) =>
+            args[0] === "see" && !args.includes("--no-image")
+                ? { ok: false, error: "UI changed during observation; run see again" }
+                : undefined,
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1 });
+    expect(w.pictures).toEqual([false]);
+    expect(w.prompts[0]).toContain("there is no picture");
 });

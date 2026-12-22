@@ -158,6 +158,27 @@ try {
 }
 ```
 
+The same from a terminal, for one task:
+
+```bash
+tools control drive "scroll down" --app Notes
+tools control drive 'Export the sheet as "Q4"' --app Numbers --model openai-sub/gpt-6-luna --share-window
+tools control drive "Export the sheet" --app Numbers --dry-run     # prints what a model would get, and does nothing
+```
+
+##### Plain commands need no model
+
+A goal that is one plain command runs at once, before any model is asked: scroll, page, next or previous tab, new tab,
+zoom, find, undo, redo, select all, copy, save, `press cmd+shift+p`, `click Save`, `type "text" in Subject`, `open Notes`,
+`again`, and the title of any menu item, such as "Export as PDF". English and Czech both work. The input reaches the
+window after about 0.1 s (`bun src/control/scripts/instant-smoke.ts` measures it).
+
+The phrase must be the whole goal. A question, "do not scroll", "scroll down and click Send", or a name that the window
+does not show goes to the model, and nothing was sent before. A command that cannot be undone still asks for a yes.
+`instant: false` turns this off, and an `until` condition does too. The result has `pace: "instant"`.
+
+##### Goals for a model
+
 - **For questions**, use `drive: {goal: "Which column has the highest value?", max_actions: 0}`.
   Zero enforces read-only operation. A trailing question mark or a recognized English question
   opener also selects read-only mode. The reply is in `answer` and is a model interpretation.
@@ -206,7 +227,7 @@ five clicks then needs one model call and not five.
 ```ts
 const result = await live.drive({
     goal: 'Export the sheet as "Q4" and close the dialog',
-    model: { kind: "session", model: "openai-sub/gpt-6-luna", share_window: true },
+    model: { kind: "chat", model: "openai-sub/gpt-6-luna", share_window: true },
     until: { target: { label: "Exported" } },
 });
 nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.rounds });
@@ -216,9 +237,19 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
   texts, and the steps that ran. A picture goes along only when the model asks for one, when nothing in the window has
   a name, or after two lists in a row moved nothing. `picture: "never"` sends text only, and `picture: "always"` sends
   one with every list. All of it goes to the selected provider, so `share_window: true` is required.
-- **What the model writes**: `click "Name"`, `type "text" in "Name"`, `key "cmd+f"`, `scroll down in "Name"`,
-  `expect "Text"`, `point 512 300`, `confirm "Question?" click "Name"`, `look`, `done`, `answer "Text"` and
-  `stop "reason"`. Another line stops the list. The model never gets an element reference.
+- **What the model writes**: one step on each line. Another line stops the list. The model never gets an element
+  reference.
+  - Input: `click "Name"`, `double click "Name"`, `right click "Name"`, `type "text" in "Name"`, `key "cmd+f"`,
+    `scroll down in "Name"`, `menu "File > Export…"`, `drag "Name" to "Name"`, `point 512 300`.
+  - Time: `expect "Text"` waits for a text. `when "Text" click "Name"` has the press ready and sends it within about
+    0.1 s of the text.
+  - Text between places: `copy "Name"`, then `paste in "Name"`. The text stays on this Mac, and the model reads only
+    its length. The clipboard is not used.
+  - Places: `window "Title"` and `open "App"`. A dialog or a window that a step opens is followed without a word, and
+    the run goes back when it closes.
+  - For the user: `show "Name"` points at a control and does not press it. `confirm "Question?" click "Name"` asks.
+  - The end: `look`, `done`, `answer "Text"` and `stop "reason"`.
+- **Other apps**: `apps: ["Notes", "Mail"]` allows the run to go there. An app that is not in the list is refused.
 - **What stops a list**: a name that fits no control or several, a text that does not appear, a field that keeps
   another value, a refusal of the native side. The rest of the list is dropped, and the model gets the reason and the
   new window. Three lists in a row without progress, or the same wrong step twice, end the run.
@@ -230,14 +261,29 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
   A field for a password or a code is always left to the user.
 - **When the user takes over**: the clock stops, the run waits until the window is quiet, looks again and goes on.
   `takeover: "stop"` ends the run. Esc twice always ends it.
+- **New words while it runs**: `live.steer("Use the second one")` drops the steps that did not run, and the model plans
+  again with the new words. "Stop" or "přestaň" ends the run.
+- **How to take it back**: `result.changes` lists what the run changed. `live.undo(result.changes)` puts texts and
+  switches back, newest first, and names each step that has no way back, such as a sent message. A value that somebody
+  changed since then stays.
+- **A proof outside the window**: `until` also takes a check in code: `{kind: "file", ...}`, `{kind: "http", ...}`,
+  `{kind: "page", ...}`, or `{kind: "command", ...}`, which needs `allow_command: true`. The words of the model never
+  count as this proof.
+- **What stays private**: values of password fields, tokens and card numbers are removed from the text and blacked out
+  in the picture. The windows of the apps in `control.privateApps` go to no model outside this Mac. The default list
+  has the password managers. `live.preview(goal, {picture: true})` returns exactly what a model would get.
 - **How it checks**: a harmless press checks its own element only, and the window is read again after two of them.
   `strict: true` checks the whole window before every step. The reasons are in
   [ADR 0087](../../docs/adr/0087-live-step-queue.md).
 - **For timing**, `steps[]` holds the start and the end of each step and how it was sent, and `rounds[]` holds the
   model calls: `firstLineMs`, `sentBytes`, `picture`, and `dropped` for the lines that did not run.
 
-`session` keeps one warm conversation for the whole run on a ChatGPT subscription. `chat` sends the whole prompt each
-time and works with every configured chat model. The default limit is 20 actions, up to 50.
+Use `chat`: it sends the whole prompt each time, works with every configured chat model, and was the faster one in our
+runs. `session` keeps one warm conversation on a ChatGPT subscription, so a long run sends less text, but its first run
+starts slowly. The default limit is 20 actions, up to 50.
+
+`tools control bench` measures all this on test windows: see
+[Measuring the speed](../control/README.md#measuring-the-speed).
 
 #### Predict the next steps while the app works
 

@@ -1,0 +1,173 @@
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { ui } from "@genesiscz/utils/cli/ui";
+import { out } from "@genesiscz/utils/logger";
+import { type Command, InvalidArgumentError, Option } from "commander";
+import type { DriveResult } from "../lib/bench/executors/live-drive";
+import type { DriveModel } from "../lib/computer-use/live-contract";
+
+interface DriveFlags {
+    app: string;
+    window?: number;
+    model: string;
+    warm?: boolean;
+    shareWindow?: boolean;
+    apps?: string[];
+    picture: "auto" | "always" | "never";
+    confirm: "ask" | "refuse";
+    compose?: boolean;
+    instant: boolean;
+    timeout: number;
+    dryRun?: boolean;
+    savePicture?: string;
+    json?: boolean;
+}
+
+function wholeNumber(value: string) {
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < 1) {
+        throw new InvalidArgumentError("a whole number above 0");
+    }
+
+    return number;
+}
+
+function modelFor({ model, warm, shareWindow }: DriveFlags): DriveModel {
+    if (model === "apple") {
+        return { kind: "apple" };
+    }
+    if (!shareWindow) {
+        throw new Error(
+            `${model} runs on another computer and reads the names and texts of this window, and sometimes a picture. Add --share-window to allow it, or --dry-run to see what it would get.`
+        );
+    }
+
+    return { kind: warm ? "session" : "chat", model, share_window: true };
+}
+
+function describe(result: DriveResult) {
+    if (result.pace === "step") {
+        return result.trace.flatMap(({ op, target, elapsedMs }) =>
+            op ? [`${op}${target ? ` ${target}` : ""}, ${Math.round(elapsedMs ?? 0)} ms`] : []
+        );
+    }
+    if (result.pace === "instant") {
+        return result.steps.map(({ step, endMs }) => `${step.op}, without a model, ${Math.round(endMs)} ms`);
+    }
+
+    return result.steps.map((step) => {
+        const time = `${Math.round(step.startMs)} to ${Math.round(step.endMs)} ms`;
+        return step.held ? `${step.line}: not done, ${step.held}` : `${step.line}: ${time}`;
+    });
+}
+
+async function preview(goal: string, flags: DriveFlags) {
+    const { ComputerUse } = await import("../lib/computer-use/session");
+    const computer = new ComputerUse();
+    try {
+        const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
+        const seen = await live.preview(goal, { picture: flags.savePicture !== undefined, apps: flags.apps });
+        const path = seen.picture && flags.savePicture ? resolve(flags.savePicture) : undefined;
+        if (path && seen.picture) {
+            writeFileSync(path, seen.picture);
+        }
+        if (flags.json) {
+            out.result({ ...seen, picture: path });
+            return;
+        }
+        out.println(seen.prompt);
+        ui.info(`${seen.prompt.length} characters. Nothing was sent, and nothing was pressed.`);
+        if (path) {
+            ui.info(`Picture with ${seen.hidden} places blacked out: ${path}`);
+        }
+        if (seen.refused) {
+            ui.warn(seen.refused);
+        }
+    } finally {
+        computer.close_session();
+    }
+}
+
+async function drive(goal: string, flags: DriveFlags) {
+    if (flags.dryRun) {
+        return preview(goal, flags);
+    }
+    const model = modelFor(flags);
+    const { ComputerUse } = await import("../lib/computer-use/session");
+    const computer = new ComputerUse();
+    try {
+        const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
+        const queue = { picture: flags.picture, confirm: flags.confirm, compose: flags.compose, apps: flags.apps };
+        const result = await withInterrupt(
+            (signal) =>
+                live.drive({ goal, model, instant: flags.instant, ...(model.kind === "apple" ? {} : queue) }, signal),
+            { handleTermination: true }
+        );
+        process.exitCode = result.ok ? 0 : 1;
+        if (flags.json) {
+            const { state, ...rest } = { state: undefined, ...result };
+            out.result({ ...rest, window: state?.window.title });
+            return;
+        }
+        for (const line of describe(result)) {
+            ui.dim(line);
+        }
+        if (!result.ok) {
+            ui.err(result.error);
+            if ("needs" in result && result.needs) {
+                ui.info(`It waits for a yes: ${result.needs}`);
+            }
+            return;
+        }
+        if ("answer" in result && result.answer) {
+            out.println(result.answer);
+        }
+        const proof = result.status === "verified" ? "checked" : "reported, not checked";
+        ui.ok(`Done (${proof}): ${result.metrics.actions} actions, ${result.metrics.requests} model calls.`);
+    } finally {
+        computer.close_session();
+    }
+}
+
+export function registerDriveCommand(program: Command): void {
+    program
+        .command("drive")
+        .description(
+            "Do a task in one app from a sentence, in the background. One plain command (scroll down, next tab, click Save, a menu item, in English or Czech) needs no model. A step that cannot be undone asks on screen first."
+        )
+        .argument("<goal>", 'what to do, as in: "Export the sheet as Q4"')
+        .requiredOption("--app <name>", "app name, bundle id or process id")
+        .option("--window <id>", "window id, when the app has several (a wrong one prints the list)", wholeNumber)
+        .option("--model <id>", "apple (on this Mac), or provider/model, such as openai-sub/gpt-6-luna", "apple")
+        .option("--share-window", "allow a model outside this Mac to read this window")
+        .option("--warm", "keep one conversation for the whole run (ChatGPT subscriptions)")
+        .option("--apps <names>", "other apps the run may go to, separated by commas", (value) =>
+            value
+                .split(",")
+                .map((app) => app.trim())
+                .filter(Boolean)
+        )
+        .addOption(
+            new Option("--picture <when>", "when the model gets a picture and not only names and texts")
+                .choices(["auto", "always", "never"])
+                .default("auto")
+        )
+        .addOption(
+            new Option("--confirm <how>", "before a step that cannot be undone")
+                .choices(["ask", "refuse"])
+                .default("ask")
+        )
+        .option("--compose", "allow typed text that is not in the goal")
+        .option("--no-instant", "ask the model also for a plain command")
+        .option("--timeout <seconds>", "end the run after this time", wholeNumber, 60)
+        .option("--dry-run", "print what a model would get, and do nothing")
+        .option("--save-picture <file>", "with --dry-run: save the picture with its secrets blacked out")
+        .option("--json", "print the whole result")
+        .action(async (goal: string, flags: DriveFlags) => {
+            if (flags.savePicture && !flags.dryRun) {
+                throw new Error("--save-picture works with --dry-run.");
+            }
+            await drive(goal, flags);
+        });
+}

@@ -42,8 +42,14 @@ const hues: Array<[number, string]> = [
     [361, "red"],
 ];
 
-/** The colour and the outline of an object in words. The pixels are certain about both, and a small model is not. */
-export function describePatch({ width, height, samples }: Patch) {
+interface Look {
+    /** The mean of the solid pixels. */
+    color: number[];
+    /** Undefined when the outline is none of the plain shapes. */
+    shape?: "square" | "rectangle" | "circle" | "oval" | "triangle";
+}
+
+function lookOf({ width, height, samples }: Patch): Look | undefined {
     const side = Math.sqrt(samples.length / 4);
     const solid = (u: number, v: number) => samples[4 * (v * side + u) + 3] > 0;
     const sum = [0, 0, 0];
@@ -62,29 +68,55 @@ export function describePatch({ width, height, samples }: Patch) {
     });
     const count = rows.reduce((total, filled) => total + filled, 0);
     if (!count) {
-        return "object";
+        return undefined;
     }
-    const [r, g, b] = sum.map((total) => total / count);
-    const max = Math.max(r, g, b);
-    const range = max - Math.min(r, g, b) || 1;
-    const turn = max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
-    const color = hues.find(([end]) => turn * 60 < end)?.[1] ?? "red";
+    const color = sum.map((total) => total / count);
     const fill = count / (side * side);
     const even = Math.abs(width - height) <= Math.max(2, 0.12 * Math.max(width, height));
     const last = side - 1;
     const corners = [solid(0, 0), solid(last, 0), solid(0, last), solid(last, last)].filter(Boolean).length;
     const [top, bottom] = [rows[1], rows[last - 1]];
     if (fill > 0.95) {
-        return `${color} ${even ? "square" : "rectangle"}`;
+        return { color, shape: even ? "square" : "rectangle" };
     }
-    if (corners === 0 && fill > 0.68 && fill < 0.88 && Math.abs(top - bottom) <= 1) {
-        return `${color} ${even ? "circle" : "oval"}`;
+    if (corners === 0 && fill > 0.68 && fill < 0.88 && Math.abs(top - bottom) <= 2) {
+        return { color, shape: even ? "circle" : "oval" };
     }
     if (fill > 0.4 && fill < 0.62 && Math.abs(top - bottom) > side / 2) {
-        return `${color} triangle`;
+        return { color, shape: "triangle" };
     }
 
-    return `${color} object`;
+    return { color };
+}
+
+/** The colour and the outline of an object in words. The pixels are certain about both, and a small model is not. */
+export function describePatch(patch: Patch) {
+    const look = lookOf(patch);
+    if (!look) {
+        return "object";
+    }
+    const [r, g, b] = look.color;
+    const max = Math.max(r, g, b);
+    const range = max - Math.min(r, g, b) || 1;
+    const turn = max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+    const color = hues.find(([end]) => turn * 60 < end)?.[1] ?? "red";
+    return `${color} ${look.shape ?? "object"}`;
+}
+
+/**
+ * The same plain shape, size and colour. A small circle between two pixels has other edge pixels than one that sits
+ * on them, so `distance` calls it another object.
+ */
+function sameShape(a: Patch, b: Patch) {
+    const [one, two] = [lookOf(a), lookOf(b)];
+    const near = (x: number, y: number) => Math.abs(x - y) <= Math.max(1, 0.12 * Math.max(x, y));
+    return (
+        one?.shape !== undefined &&
+        one.shape === two?.shape &&
+        near(a.width, b.width) &&
+        near(a.height, b.height) &&
+        one.color.every((channel, i) => Math.abs(channel - two.color[i]) < 24)
+    );
 }
 
 /** Give unlabelled canvas objects stable positions within this frame. Geometry
@@ -154,7 +186,9 @@ export function trackWindow(state: ComputerState, plan: Drive, targets: Map<stri
               })
             : undefined;
     function matching(patch: Patch) {
-        return objects.filter((t) => t.op === "point" && t.patch && distance(patch, t.patch) < 16);
+        return objects.filter(
+            (t) => t.op === "point" && t.patch && (distance(patch, t.patch) < 16 || sameShape(patch, t.patch))
+        );
     }
     function track(t: Grounded): Tracking | undefined {
         if (!context || t.op !== "point" || !t.patch || matching(t.patch).length !== 1) {
@@ -170,7 +204,7 @@ export function trackWindow(state: ComputerState, plan: Drive, targets: Map<stri
             matches.length === 1 &&
             t.op === "point" &&
             t.patch &&
-            distance(tracker.patch, t.patch) < 6 &&
+            (distance(tracker.patch, t.patch) < 6 || sameShape(tracker.patch, t.patch)) &&
             Math.hypot(tracker.x - t.x, tracker.y - t.y) > 0.03
         ) {
             tracked = t;

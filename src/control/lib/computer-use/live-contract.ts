@@ -98,6 +98,17 @@ export const driveSchema = z
             .max(8)
             .default([])
             .describe("queue: other apps this run may go to, by name. Their windows go to the model too"),
+        earlier: z
+            .array(z.string().trim().min(1).max(1000))
+            .max(4)
+            .default([])
+            .describe("queue: what the user asked before this goal, oldest first. The goal may refer to it"),
+        instant: z
+            .boolean()
+            .default(true)
+            .describe(
+                "Run a goal that names one plain command (scroll down, next tab, click Save, a menu item, in English or Czech) at once and without a model. Not used when until is set"
+            ),
     })
     .strict();
 type DriveInput = z.output<typeof driveSchema>;
@@ -109,6 +120,13 @@ export type Drive = Omit<DriveInput, "until"> & {
     check?: Check;
     max_actions: number;
 };
+/** What a caller hears of a run, and when the run may begin to act. */
+export interface DriveHooks {
+    /** Nothing is pressed before this resolves. A queue plans meanwhile, so a dropped run leaves no trace. */
+    cleared?: Promise<unknown>;
+    /** Each step, when it starts. */
+    onStep?(step: string): void;
+}
 export type StepPlan = Drive & { pace: "step"; model: VisionModel };
 export type QueuePlan = Drive & { pace: "queue"; model: PlannerModel };
 

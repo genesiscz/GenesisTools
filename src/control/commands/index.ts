@@ -13,6 +13,7 @@ import { registerCursorCommands } from "./cursor";
 import { registerDecisionCommands } from "./decision";
 import { registerDiscoveryCommands } from "./discovery";
 import { registerDrawCommand } from "./draw";
+import { registerDriveCommand } from "./drive";
 import { registerFillCommand } from "./fill";
 import { registerInteractCommands } from "./interact";
 import { registerObserveCommand } from "./observe";
@@ -51,6 +52,7 @@ export function registerControlCommands(program: Command): void {
     registerPermissionsCommands(program);
     registerPermissionsRequestCommand(program);
     registerDrawCommand(program);
+    registerDriveCommand(program);
     registerInteractCommands(program);
     registerObserveCommand(program);
     registerFillCommand(program);

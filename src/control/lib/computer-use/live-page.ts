@@ -361,6 +361,8 @@ function describe(control: Control, state: ComputerState) {
 
 export interface PageRequest {
     goal: string;
+    /** What the user asked before, oldest first: "the other one" means nothing without it. */
+    earlier?: string[];
     /** Other apps that `open` may name. */
     apps?: string[];
     /** Where the text that `copy` keeps comes from, and its length. The text itself stays on this Mac. */
@@ -374,7 +376,7 @@ export interface PageRequest {
 }
 
 /** The planner's view of the window: names, values and visible text. No reference and no coordinate that acts. */
-export function pagePrompt({ goal, page, done, problem, question, picture, apps, kept }: PageRequest) {
+export function pagePrompt({ goal, earlier, page, done, problem, question, picture, apps, kept }: PageRequest) {
     const { state } = page;
     const others = (state.windows ?? []).filter(
         (window) => window.windowId !== state.window.id && !window.secondary && window.title
@@ -392,6 +394,9 @@ export function pagePrompt({ goal, page, done, problem, question, picture, apps,
     const controls = relevant(page.controls, goal, CONTROL_LIMIT, ({ name }) => name);
     const left = page.controls.length - controls.length;
     return [
+        earlier?.length
+            ? `THE USER ASKED BEFORE, AND IT IS OVER: ${earlier.map((text) => SafeJSON.stringify(text)).join(", ")}`
+            : undefined,
         `GOAL: ${goal}`,
         question ? "This is a question. The only steps you may write are answer and show." : undefined,
         `APP: ${shorten(state.appName ?? state.app)}${state.window.title ? `, window ${SafeJSON.stringify(shorten(state.window.title, 160))}` : ""}${state.document ? `, page ${SafeJSON.stringify(shorten(state.document.title, 160))}` : ""}`,
