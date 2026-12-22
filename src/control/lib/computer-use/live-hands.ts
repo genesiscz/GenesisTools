@@ -1,23 +1,40 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { Change } from "./live-contract";
+import { frameFor } from "./live-drive";
 import { assertPoint } from "./live-grounding";
-import { type Control, showsText, type Wanted } from "./live-page";
+import { type Control, type Page, showsText, type Wanted } from "./live-page";
+import { samePlace } from "./live-place";
 import { secretField } from "./live-privacy";
 import { Halt, Reach, type Sent, type StepReceipt } from "./live-reach";
 import { foldText, isTrash, riskyKey, riskyText, secretText } from "./live-risk";
-import type { ActionStep, ControlName, ScriptStep, Spot } from "./live-script";
+import type { ActionStep, ClickKind, ControlName, ScriptStep, Spot } from "./live-script";
+import type { ComputerState, ComputerUse } from "./session";
 
 export { Halt, type HandsDriver, type StepReceipt } from "./live-reach";
 
 type Step<Op extends ScriptStep["op"]> = Extract<ScriptStep, { op: Op }>;
 /** The steps that the queue does not handle itself. */
 type Handled = Exclude<ScriptStep, { op: "look" | "done" | "answer" | "stop" }>;
+type ClickOptions = Parameters<ComputerUse["click"]>[0];
 
 /** The longest text that a field takes and that a change can carry. */
 const TEXT_LIMIT = 16_000;
+/** A window that repaints can refuse a place once or twice. */
+const PLACE_TRIES = 3;
+/** How long a page may take to draw after a scroll. A change of the window ends the wait. */
+const PAGE_MS = 120;
 const say = (text: string) => SafeJSON.stringify(text);
 const numbered = ({ name, nth, count }: Control) => ({ name, ...(count > 1 ? { nth } : {}) });
+/** A double click would press these twice. The planner cannot see the kind of a thing that a scroll brings up. */
+const notSelected = new Set(["button", "checkbox", "switch"]);
+const oneClick = new Set([...notSelected, "link"]);
+const clicks: Record<ClickKind, { name: string; options: Partial<ClickOptions> }> = {
+    double: { name: "Double", options: { click_count: 2 } },
+    right: { name: "Right", options: { mouse_button: "right" } },
+    cmd: { name: "Cmd", options: { modifiers: ["cmd"] } },
+    shift: { name: "Shift", options: { modifiers: ["shift"] } },
+};
 const anything: Wanted = { fits: () => true, things: true };
 const nothing = async () => undefined;
 
@@ -43,7 +60,7 @@ function nameSpot(spot: ControlName | Spot) {
 function nameStep(step: ActionStep): string {
     switch (step.op) {
         case "click":
-            return `${step.how === "double" ? "Double click" : step.how === "right" ? "Right click" : "Click"} ${say(step.target.name)}`;
+            return `${step.how ? `${clicks[step.how].name} click` : "Click"} ${say(step.target.name)}`;
         case "type":
             return `Type ${say(step.text)} in ${say(step.target.name)}`;
         case "paste":
@@ -148,15 +165,31 @@ export class Hands extends Reach {
         const { how } = step;
         // A right click only opens a menu. The choice in it is the step that counts.
         const harmful = (control: Control) => control.risky && how !== "right";
-        const find = () =>
-            this.find(step.target, { fits: (control) => how !== undefined || control.pressable, things: true });
+        // An open menu answers a press only when it closes, and the full action knows that.
+        const isChecked = (control: Control) =>
+            how !== undefined ||
+            control.region !== undefined ||
+            !control.pressable ||
+            control.kind === "menu" ||
+            this.plan.strict;
+        const find = async () => {
+            const control = await this.find(
+                step.target,
+                { fits: (candidate) => how !== undefined || candidate.pressable || candidate.editable, things: true },
+                isChecked
+            );
+            if ((how === "cmd" || how === "shift") && notSelected.has(control.kind)) {
+                throw new Halt("hold", `${say(control.name)} is a ${control.kind}, and it takes only a plain click.`);
+            }
+
+            return control;
+        };
         const press = (control?: Control) =>
             this.strict((common) =>
                 this.computer.click({
                     ...common,
                     background: true,
-                    ...(how === "double" ? { click_count: 2 } : {}),
-                    ...(how === "right" ? { mouse_button: "right" } : {}),
+                    ...(how && !(how === "double" && oneClick.has(control?.kind ?? "")) ? clicks[how].options : {}),
                     ...(control?.region ? { region_ref: control.region } : { element_ref: control?.row.ref }),
                 })
             );
@@ -177,9 +210,7 @@ export class Hands extends Reach {
                 // The page changed under the name since the first look.
                 throw new Halt("hold", `${nameStep(step)}: the control changed.`);
             }
-            // An open menu answers a press only when it closes, and the full action knows that.
-            const full = how || control.region || !control.pressable || control.kind === "menu" || this.plan.strict;
-            return full ? press(control) : this.tap(control);
+            return isChecked(control) ? press(control) : this.tap(control);
         });
         this.changed(change);
     }
@@ -200,7 +231,11 @@ export class Hands extends Reach {
 
     private async fill(step: Step<"type" | "paste">, text: string, question?: string) {
         const find = async () => {
-            const control = await this.find(step.target, { fits: (candidate) => candidate.editable });
+            const control = await this.find(
+                step.target,
+                { fits: (candidate) => candidate.editable },
+                () => this.plan.strict
+            );
             if (secretText(`${control.row.label} ${control.row.identifier ?? ""}`)) {
                 throw new Halt("stop", `${say(control.name)} asks for a secret. The user types it.`, nameStep(step));
             }
@@ -263,7 +298,7 @@ export class Hands extends Reach {
         const area = ({ row }: Control) => (row.bounds ? row.bounds.width * row.bounds.height : 0);
         const find = async () => {
             if (step.target) {
-                return this.find(step.target, { fits: (control) => control.scrollable });
+                return this.find(step.target, { fits: (control) => control.scrollable }, () => true);
             }
             const [largest] = (await this.settle()).controls
                 .filter((control) => control.scrollable)
@@ -283,20 +318,43 @@ export class Hands extends Reach {
                     seconds: 0,
                 })
             );
-        return question ? this.final(nameStep(step), find, send, question) : this.deliver(find, send);
+        if (question) {
+            return this.final(nameStep(step), find, send, question);
+        }
+        if (step.until === undefined) {
+            return this.deliver(find, send);
+        }
+        // Words that the planner had to look for in a picture are looked for in pictures here too.
+        const picture = this.seen?.state.visual !== undefined;
+        const words = ({ text, controls, state }: Page) =>
+            [
+                ...text,
+                ...controls.map(({ name }) => name),
+                ...(state.visual?.regions ?? []).map(({ text }) => text),
+            ].join("\n");
+        await this.settle();
+        for (let page = 0; !showsText(this.page, step.until); page++) {
+            const before = words(this.page);
+            if (page === this.patience.pages) {
+                throw new Halt("hold", `${say(step.until)} did not come up in ${page} pages.`);
+            }
+            await this.deliver(find, send);
+            await this.pause(PAGE_MS);
+            await this.observe(picture);
+            if (words(this.page) === before) {
+                throw new Halt("hold", `This is the end, and ${say(step.until)} did not come up.`);
+            }
+        }
     }
 
     /** A place means something only in the picture the planner saw. Returns it on the screen and in the picture. */
     private async spot({ x: thousandthX, y: thousandthY }: Spot) {
-        const { state } = this.page;
-        const { screenshot, window } = state;
         if (!this.plan.allow_points) {
             throw new Halt("hold", "Points are turned off for this run. Use a name.");
         }
-        if (!screenshot || this.seen !== this.page || this.sinceSeen > 0 || !(await this.observer.current())) {
-            throw new Halt("hold", "The window is not the one in your picture any more.");
-        }
         const [x, y] = [thousandthX / 1000, thousandthY / 1000];
+        const { state, screenshot } = await this.unmoved(x, y);
+        const { window } = state;
         const screen = { x: window.x + x * window.width, y: window.y + y * window.height };
         const covered = this.page.controls.find(({ row: { bounds: b }, risky }) => {
             return (
@@ -320,30 +378,70 @@ export class Hands extends Reach {
         return { screen, image: { x: x * screenshot.width, y: y * screenshot.height } };
     }
 
+    /** The window now, when this place looks as it did in the picture that the planner saw. */
+    private async unmoved(x: number, y: number) {
+        const { seen, seenFrame } = this;
+        const before = seen?.state.screenshot;
+        if (!before || !seenFrame) {
+            throw new Halt("hold", "A place needs a picture. Write look first.");
+        }
+        await this.settle();
+        if (!this.page.state.screenshot || !(await this.observer.current())) {
+            await this.observe(true);
+        }
+        const { page } = this;
+        const { state } = page;
+        const { screenshot } = state;
+        if (!screenshot || state.window.id !== seen.state.window.id) {
+            throw new Halt("hold", "The window is not the one in your picture any more.");
+        }
+        if (page !== seen) {
+            const frame = this.frames.get(page) ?? (await frameFor(state, this.computer));
+            this.frames.set(page, frame);
+            const scale = (image: { width: number }, { window }: ComputerState) => image.width / window.width;
+            const same = await samePlace(
+                { ...before, bytes: seenFrame.bytes, scale: scale(before, seen.state) },
+                { ...screenshot, bytes: frame.bytes, scale: scale(screenshot, state) },
+                { x, y }
+            );
+            if (!same) {
+                throw new Halt("hold", "That place does not look as in your picture any more.");
+            }
+        }
+        return { state, screenshot };
+    }
+
     private async point(step: Step<"point">, question?: string) {
-        const { image } = await this.spot(step);
+        await this.spot(step);
         if (question) {
             await this.permission(nameStep(step), undefined, question);
             if (!(await this.observer.current())) {
                 throw new Halt("hold", "The window changed while the user decided.");
             }
         }
-        await this.once(() =>
-            this.strict((common) =>
+        await this.once(async () => {
+            const { image } = await this.spot(step);
+            return this.strict((common) =>
                 this.computer.click({ ...common, ...image, coordinate_space: "image", background: true })
-            )
-        );
+            );
+        });
         this.changed({ kind: "other", step: `${nameStep(step)} (${step.x} ${step.y})` });
     }
 
-    /** Input by place is never tried again: the place may belong to something else by then. */
+    /** Input by place. `send` checks the place each time, and it runs again only when nothing was sent. */
     private async once(send: () => Promise<Sent>) {
         this.driver.budget.take("action");
         const start = performance.now();
-        const sent = await send();
-        this.receipt.sendMs = performance.now() - start;
-        if (!sent.ok) {
-            throw new Halt("hold", `Nothing was sent: ${sent.reason}`);
+        for (let left = PLACE_TRIES; ; ) {
+            const sent = await send();
+            this.receipt.sendMs = performance.now() - start;
+            if (sent.ok) {
+                break;
+            }
+            left--;
+            if (left === 0 || sent.user) {
+                throw new Halt("hold", `Nothing was sent: ${sent.reason}`);
+            }
         }
         this.sinceSeen++;
     }
@@ -400,9 +498,9 @@ export class Hands extends Reach {
             // Both ends are found again below, and a place in the picture is refused when the window changed.
             await this.observe();
         }
-        const { from, to } = await ends();
-        await this.once(() =>
-            this.strict((common) =>
+        await this.once(async () => {
+            const { from, to } = await ends();
+            return this.strict((common) =>
                 this.computer.drag({
                     ...common,
                     from_x: from.x,
@@ -412,8 +510,8 @@ export class Hands extends Reach {
                     coordinate_space: "screen",
                     background: true,
                 })
-            )
-        );
+            );
+        });
         this.changed({ kind: "other", step: nameStep(step) });
     }
 
@@ -480,6 +578,15 @@ export class Hands extends Reach {
                 receipt.reactMs = typeof reply.reactMs === "number" ? reply.reactMs : undefined;
                 this.changed({ kind: "other", step: `Click ${say(target.name)}` });
                 return;
+            }
+            receipt.effect = "none";
+            // The native side watches one window. The text can also be the one that a new window brings.
+            const { page } = this;
+            await this.observe();
+            const { window } = this.page.state;
+            const isNew = window.id !== page.state.window.id;
+            if (isNew && (foldText(window.title).includes(foldText(text)) || showsText(this.page, text))) {
+                return this.click({ op: "click", target });
             }
         }
     }

@@ -6,7 +6,9 @@ import type { ConfirmAdapter } from "./live-confirm";
 import type { Drive, DriveHooks } from "./live-contract";
 import { windowObserver } from "./live-drive";
 import { type Control, findControl, type Page, readPage, type Wanted } from "./live-page";
+import { foldText } from "./live-risk";
 import type { ControlName } from "./live-script";
+import type { VisionFrame } from "./live-vision";
 import type { ComputerState, ComputerUse } from "./session";
 
 export const PATIENCE = {
@@ -19,6 +21,8 @@ export const PATIENCE = {
     whenMs: 60_000,
     /** A window that comes up this long after a step still belongs to it. */
     openMs: 5000,
+    /** `scroll until` ends after this many pages. */
+    pages: 40,
     /** Between the moment an app names a new window and the moment it is on the screen. */
     appearMs: 1000,
     quietMs: 1500,
@@ -126,6 +130,8 @@ export class Reach {
     private aim?: number;
     /** What the planner read. Its numbers (#2) and its points mean something only against this page. */
     protected seen?: Page;
+    protected seenFrame?: VisionFrame;
+    protected readonly frames = new WeakMap<Page, VisionFrame>();
     protected sinceSeen = 0;
     private unchecked = 0;
     private dirty = false;
@@ -161,9 +167,13 @@ export class Reach {
         return observer;
     }
 
-    /** The planner is about to read the current page. */
-    show() {
+    /** The planner is about to read the current page, and this picture of it when there is one. */
+    show(frame?: VisionFrame) {
         this.seen = this.page;
+        this.seenFrame = frame;
+        if (frame) {
+            this.frames.set(this.page, frame);
+        }
         this.sinceSeen = 0;
     }
 
@@ -277,31 +287,44 @@ export class Reach {
         return this.sinceSeen === 0 ? this.patience.findStillMs : this.patience.findMs;
     }
 
-    protected async find(target: ControlName, wanted: Wanted): Promise<Control> {
+    /** A name of the goal is right, so it gets the time that a slow window needs. Another name can be a mistake. */
+    private limitFor(name: string) {
+        const isGiven = this.sinceSeen > 0 && foldText(this.plan.goal).includes(foldText(name));
+        const slow = Math.min(this.patience.expectMs, this.driver.budget.remaining() / 2);
+        return isGiven && this.findLimit > 0 ? Math.max(this.findLimit, slow) : this.findLimit;
+    }
+
+    /** `isChecked`: this control gets the full check, which takes only a control of the window as it is now. */
+    protected async find(
+        target: ControlName,
+        wanted: Wanted,
+        isChecked: (control: Control) => boolean = () => false
+    ): Promise<Control> {
         const start = performance.now();
         await this.keepUp();
-        const limit = this.findLimit;
+        const soon = this.findLimit;
+        const limit = this.limitFor(target.name);
         let looked = false;
         for (;;) {
             const found = findControl(this.page, target, wanted, this.seen);
+            if (this.dirty && (!("control" in found) || isChecked(found.control))) {
+                await this.observe();
+                continue;
+            }
             if ("control" in found) {
                 this.receipt.findMs = performance.now() - start;
                 return found.control;
             }
-            if (this.dirty) {
-                await this.observe();
-                continue;
-            }
-            const left = start + limit - performance.now();
-            if (found.missing && left > 0) {
-                await this.pause(Math.min(200, left));
-                await this.observe();
-                continue;
-            }
-            if (found.missing && !looked && limit > 0) {
+            const spent = performance.now() - start;
+            if (found.missing && !looked && soon > 0 && spent >= soon) {
                 // The words may be there for the eye only.
                 looked = true;
                 await this.observe(true);
+                continue;
+            }
+            if (found.missing && spent < limit) {
+                await this.pause(Math.min(200, limit - spent));
+                await this.observe();
                 continue;
             }
 

@@ -198,9 +198,8 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         await ready;
         const page = await hands.observe(wanted);
         const picture = wanted && page.state.screenshot !== null;
-        const open: { frame?: VisionFrame; hidden?: number } = picture
-            ? await hidePicture(await frameFor(page.state, driver.place().computer), page.state)
-            : {};
+        const whole = picture ? await frameFor(page.state, driver.place().computer) : undefined;
+        const open: { frame?: VisionFrame; hidden?: number } = whole ? await hidePicture(whole, page.state) : {};
         const { kept } = hands;
         const prompt = pagePrompt({
             goal: brief.goal,
@@ -220,7 +219,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         });
         budget.take("request");
         driver.onProgress?.({ kind: "wait", for: "model" });
-        hands.show();
+        hands.show(whole);
         const index = rounds.length;
         const trace: RoundTrace = {
             startMs: clock(),

@@ -239,10 +239,13 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
   one with every list. All of it goes to the selected provider, so `share_window: true` is required.
 - **What the model writes**: one step on each line. Another line stops the list. The model never gets an element
   reference.
-  - Input: `click "Name"`, `double click "Name"`, `right click "Name"`, `type "text" in "Name"`, `key "cmd+f"`,
-    `scroll down in "Name"`, `menu "File > Export…"`, `drag "Name" to "Name"`, `point 512 300`.
+  - Input: `click "Name"`, `double click "Name"`, `right click "Name"`, `cmd click "Name"`, `shift click "Name"`,
+    `type "text" in "Name"`, `key "cmd+f"`, `scroll down in "Name"`, `menu "File > Export…"`, `drag "Name" to "Name"`,
+    `point 512 300`.
+  - Search: `scroll down in "Name" until "Text"` scrolls page by page until the text is there. It stops at the end of
+    the list, or after 40 pages.
   - Time: `expect "Text"` waits for a text. `when "Text" click "Name"` has the press ready and sends it within about
-    0.1 s of the text.
+    0.1 s of the text. The text can also be in a window that opens in the meantime.
   - Text between places: `copy "Name"`, then `paste in "Name"`. The text stays on this Mac, and the model reads only
     its length. The clipboard is not used.
   - Places: `window "Title"` and `open "App"`. A dialog or a window that a step opens is followed without a word, and
@@ -250,8 +253,10 @@ nodeRepl.write({ status: result.status, steps: result.steps, rounds: result.roun
   - For the user: `show "Name"` points at a control and does not press it. `confirm "Question?" click "Name"` asks.
   - The end: `look`, `done`, `answer "Text"` and `stop "reason"`.
 - **Other apps**: `apps: ["Notes", "Mail"]` allows the run to go there. An app that is not in the list is refused.
-- **What stops a list**: a name that fits no control or several, a text that does not appear, a field that keeps
-  another value, a refusal of the native side. The rest of the list is dropped, and the model gets the reason and the
+- **How long a name may take**: 1.5 s after the last step, and 4 s for a name that the goal gives, such as the button of
+  a dialog that opens slowly.
+- **What stops a list**: a name that fits no control or several, a text that does not appear, a place that does not
+  look as in the picture any more, a field that keeps another value, a refusal of the native side. The rest of the list is dropped, and the model gets the reason and the
   new window. Three lists in a row without progress, or the same wrong step twice, end the run.
 - **What needs a yes**: a step whose label says that it sends, buys, deletes, signs or closes, a label in a script the
   filter cannot read, Return outside a search field, and a chord the filter does not know. All earlier steps are
