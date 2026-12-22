@@ -122,7 +122,7 @@ function writeKeptTab(tab: KeptTab | undefined): void {
 }
 
 /** The in-page request runner. It caches one token per page and mints a fresh one after a 403. */
-function pageRequestSource(req: WazeRequest): string {
+export function pageRequestSource(req: WazeRequest): string {
     const payload = SafeJSON.stringify({
         path: req.path,
         method: req.method ?? "GET",
@@ -134,6 +134,9 @@ function pageRequestSource(req: WazeRequest): string {
         retry: req.retry !== false,
     });
     return `async () => {
+        if (location.origin !== "https://www.waze.com") {
+            throw new Error("the waze tab left www.waze.com, so no request was sent");
+        }
         const req = ${payload};
         const cache = (window.__gtWazeToken ??= { promise: null, at: 0, uses: 0 });
         const token = (fresh) => {

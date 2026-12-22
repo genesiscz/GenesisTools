@@ -35,7 +35,14 @@ import {
 } from "./geo";
 import { departuresInWindow, findOperation, USER_REPORTS_HIDDEN_NOTICE } from "./operations";
 import { planRoute } from "./routing";
-import { BrowserTabTransport, LIVE_MAP_URL, type WazeRequest, type WazeResponse, type WazeTransport } from "./session";
+import {
+    BrowserTabTransport,
+    LIVE_MAP_URL,
+    pageRequestSource,
+    type WazeRequest,
+    type WazeResponse,
+    type WazeTransport,
+} from "./session";
 import { WazeStore } from "./store";
 import type { Feed, FeedStats, LatLon, RouteAlternative, WazeAlert, WazeJam } from "./types";
 import { parseInterval, parseWhen } from "./when";
@@ -256,6 +263,35 @@ describe("links, times, exports", () => {
         expect(thinLine(ROAD, -1)).toEqual([]);
         expect(thinLine(ROAD, 1)).toEqual([ROAD[0]]);
         expect(thinLine(ROAD, 10)).toEqual(ROAD);
+    });
+
+    test("csv shows a street that reads as a formula as text, and keeps a negative number", () => {
+        const csv = toCsv({
+            from: { label: "A", lat: 50, lon: 14 },
+            to: { label: "B", lat: 50, lon: 14.1 },
+            route: {
+                source: "waze",
+                name: "D1",
+                distanceM: 7000,
+                durationSec: 300,
+                isFastest: true,
+                isToll: false,
+                withVignette: true,
+                coords: ROAD,
+            },
+            alerts: [{ ...alert("q", -50, 14.05, { street: "=1+1" }), alongM: 3600, offsetM: 10, side: "right" }],
+            jams: [],
+            generatedAt: 0,
+        });
+        expect(csv.split("\n")[1]).toContain(",'=1+1,-50,");
+    });
+
+    test("the in-tab request refuses to send once the tab left www.waze.com", async () => {
+        const sent: string[] = [];
+        const run = new Function("location", "fetch", "window", `return (${pageRequestSource({ path: "/a" })})()`);
+        const fetchSpy = async (url: string) => sent.push(url);
+        await expect(run({ origin: "https://evil.example" }, fetchSpy, {})).rejects.toThrow("left www.waze.com");
+        expect(sent).toEqual([]);
     });
 
     test("csv quotes cells with commas", () => {
