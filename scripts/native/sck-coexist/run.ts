@@ -10,14 +10,17 @@
  * run interleaved (A0, A1, ..., A0, A1, ...) with a gap between runs. The table, every run (runs.jsonl) and
  * summary.json go to --out. README.md beside this file has the arms, the setup and the results.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { withTimeout } from "@genesiscz/utils/async";
 import { ui } from "@genesiscz/utils/cli/ui";
+import { formatLocalDate } from "@genesiscz/utils/date";
+import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { listDayLogs } from "@genesiscz/utils/logger/day-logs";
 import { genesisAppLauncher, isRunningUnderGenesisApp } from "@genesiscz/utils/macos/genesis-app";
 import { listProcesses } from "@genesiscz/utils/process/processes";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
@@ -35,6 +38,12 @@ const WATCH_AFTER_MS = 3000;
 const AX_PIECE_SEC = 5;
 const COMPILE_TIMEOUT_MS = 180_000;
 const START_TIMEOUT_MS = 15_000;
+const AGGRESSOR_TIMEOUT_MS = 30_000;
+/** A child's output is read this much longer than the child lives. */
+const DRAIN_MS = 5000;
+/** A victim or a child gets this long after SIGTERM, then SIGKILL and `KILL_WAIT_MS`. */
+const STOP_WAIT_MS = 10_000;
+const KILL_WAIT_MS = 5000;
 const LAUNCHER_PATH_SUFFIX = "/GenesisTools.app/Contents/MacOS/GenesisTools";
 
 interface Row {
@@ -48,15 +57,32 @@ interface Step {
     at: number;
 }
 
+type StopSignal = "SIGTERM" | "SIGKILL";
+
 /** One victim stream, fed with the JSON lines its process prints. */
-class VictimRecord {
+export class VictimRecord {
     readonly rows: Row[] = [];
     private waiters: Array<{ events: string[]; resolve: (row: Row | null) => void }> = [];
 
     constructor(
         readonly label: string,
-        readonly terminate: () => void
+        private readonly signal: (name: StopSignal) => void
     ) {}
+
+    /** Ends the victim and sees its exit: SIGTERM, then SIGKILL. A victim that outlives both would share the next trial. */
+    async stop(waits = { termMs: STOP_WAIT_MS, killMs: KILL_WAIT_MS }): Promise<void> {
+        this.signal("SIGTERM");
+
+        if (await this.first(["exit"], waits.termMs)) {
+            return;
+        }
+
+        this.signal("SIGKILL");
+
+        if (!(await this.first(["exit"], waits.killMs))) {
+            throw new Error(`victim ${this.label} still runs after SIGKILL`);
+        }
+    }
 
     line(text: string): void {
         const row = parseRow(text);
@@ -124,7 +150,7 @@ const VICTIM_HOSTS: Record<VictimHostKind, (options: HostOptions) => Promise<Vic
             start(label, args) {
                 const child = Bun.spawn([victim, "--label", label, ...args], { stdout: "pipe", stderr: "ignore" });
                 children.add(child);
-                const record = new VictimRecord(label, () => child.kill("SIGTERM"));
+                const record = new VictimRecord(label, (name) => child.kill(name));
                 void forEachLine(child.stdout, (text) => record.line(text));
                 void child.exited.then((code) => {
                     children.delete(child);
@@ -133,9 +159,7 @@ const VICTIM_HOSTS: Record<VictimHostKind, (options: HostOptions) => Promise<Vic
                 return record;
             },
             async close() {
-                for (const child of children) {
-                    child.kill("SIGTERM");
-                }
+                await stopChildren(children);
             },
         };
     },
@@ -253,14 +277,14 @@ const VICTIM_HOSTS: Record<VictimHostKind, (options: HostOptions) => Promise<Vic
 
         return {
             start(label, args) {
-                const record = new VictimRecord(label, () => send({ op: "signal", label }));
+                const record = new VictimRecord(label, (name) => send({ op: "signal", label, signal: name }));
                 records.set(label, record);
                 send({ op: "start", label, args });
                 return record;
             },
             async close() {
                 send({ op: "quit" });
-                await within(peerClosed, 5000);
+                await within(peerClosed, STOP_WAIT_MS + KILL_WAIT_MS + 2000);
                 await boundedRun({ argv: [cmux, "close-workspace", "--workspace", workspace], timeoutMs: 10_000 });
                 server.stop(true);
             },
@@ -291,7 +315,10 @@ interface Arm {
     what: string;
     /** Runs only when `--arms` names it (it needs a setup of its own, as A9's scratch home). */
     optIn?: boolean;
-    run(context: ArmContext): Promise<void>;
+    /** How many displays it needs; the default selection leaves it out on a Mac with fewer. */
+    displays?: number;
+    /** Why the arm did not do all of its step, or null: a victim that survived half a step says nothing. */
+    run(context: ArmContext): Promise<string | null>;
 }
 
 /** Pieces one A8 process rotates through after its first one. */
@@ -306,7 +333,13 @@ let meetingsHome: string | undefined;
 
 /** The arms. */
 const ARMS: Record<string, Arm> = {
-    A0: { what: "control: no aggressor", run: () => Bun.sleep(7000) },
+    A0: {
+        what: "control: no aggressor",
+        run: async () => {
+            await Bun.sleep(7000);
+            return null;
+        },
+    },
     A1: { what: "ax-tool capture, stream", run: (context) => runAxTool(context, ["--frame-source", "stream"]) },
     A2: { what: "ax-tool capture, screenshot", run: (context) => runAxTool(context, ["--frame-source", "screenshot"]) },
     A3: {
@@ -328,6 +361,7 @@ const ARMS: Record<string, Arm> = {
     },
     A10: {
         what: "ax-tool capture, 2 display switches mid-piece",
+        displays: 2,
         run: (context) => {
             const [primary, other] = context.bins.displays;
             return runAxTool(context, ["--frame-source", "stream", "--display-id", String(primary)], {
@@ -346,7 +380,7 @@ async function runAxTool(
     context: ArmContext,
     extra: string[],
     plan: { switches?: number[]; rotates?: number } = {}
-): Promise<void> {
+): Promise<string | null> {
     const switches = plan.switches ?? [];
     const rotates = plan.rotates ?? 0;
     const argv = [
@@ -382,7 +416,8 @@ async function runAxTool(
     const up = new Promise<boolean>((done) => {
         streamUp = () => done(true);
     });
-    const stderr = forEachLine(child.stderr, (text) => {
+    const drain = new AbortController();
+    const onStderr = (text: string) => {
         const row = parseRow(text, Date.now());
 
         if (!row) {
@@ -413,8 +448,10 @@ async function runAxTool(
             seen.add(name);
             context.step(name === "state:recording" ? "stream-up" : name);
         }
-    });
-    const stdout = new Response(child.stdout).text();
+    };
+    const stderr = forEachLine(child.stderr, onStderr, drain.signal);
+    const stdoutLines: string[] = [];
+    const stdout = forEachLine(child.stdout, (line) => stdoutLines.push(line), drain.signal);
     // A follow-focus switch, sent through the control channel 1.5 s apart once the stream is up.
     const switching = (async () => {
         if (!switches.length || !(await within(up, (AX_PIECE_SEC + 20) * 1000))) {
@@ -458,11 +495,49 @@ async function runAxTool(
 
     context.step("exit");
     child.stdin.end();
-    await stderr;
+    await drainReaders(Promise.all([stderr, stdout]), drain);
     // The result has no `event`, so parseRow would drop it and every exit would read as not ok.
-    const result = parseMessage(await stdout);
-    rows.push({ event: "exit", t: Date.now(), code, ok: result ? result.ok !== false : false });
+    const result = parseMessage(stdoutLines.join("\n"));
+    const ok = result ? result.ok !== false : false;
+    const endedEarly = (result?.data as { endedEarly?: string } | undefined)?.endedEarly;
+    rows.push({ event: "exit", t: Date.now(), code, ok });
     context.rows("ax-tool", rows);
+    return axToolFailure({ code, ok, endedEarly, rows, switches: switches.length, rotates });
+}
+
+/** Why an `ax-tool capture` arm did not do all of its step, from its exit, its result and its events. */
+export function axToolFailure(run: {
+    code: number | null;
+    ok: boolean;
+    endedEarly?: string;
+    rows: Row[];
+    switches: number;
+    rotates: number;
+}): string | null {
+    if (run.code === null) {
+        return "ax-tool outlived its deadline";
+    }
+
+    if (run.code !== 0 || !run.ok) {
+        return `ax-tool failed (exit ${run.code})`;
+    }
+
+    if (run.endedEarly) {
+        return `ax-tool ended early: ${run.endedEarly}`;
+    }
+
+    if (!run.rows.some((row) => row.event === "state" && row.state === "recording")) {
+        return "the ax-tool stream never came up";
+    }
+
+    const switched = run.rows.filter((row) => row.event === "display-switch").length;
+
+    if (switched < run.switches) {
+        return `${switched} of ${run.switches} display switches happened`;
+    }
+
+    const rotated = run.rows.filter((row) => row.event === "piece").length;
+    return rotated < run.rotates ? `${rotated} of ${run.rotates} rotates happened` : null;
 }
 
 /**
@@ -471,7 +546,7 @@ async function runAxTool(
  * rows name every ax-tool capture process it ran and the capture path the recorder logged. It refuses to start while
  * the owner's own store records.
  */
-async function runMeetingsRecording(context: ArmContext): Promise<void> {
+async function runMeetingsRecording(context: ArmContext): Promise<string | null> {
     const home = meetingsHome;
 
     if (!home) {
@@ -564,6 +639,12 @@ async function runMeetingsRecording(context: ArmContext): Promise<void> {
     rows.push({ event: "path", t: Date.now(), ...capturePath(home, startedAt) });
     rows.push({ event: "exit", t: Date.now(), code: stop.code, ok: start.code === 0 && stop.code === 0 });
     context.rows("meetings", rows);
+
+    if (stop.code !== 0) {
+        return `record stop failed (exit ${stop.code})`;
+    }
+
+    return seenPieces.size < MEETING_PIECES ? `${seenPieces.size} of ${MEETING_PIECES} pieces appeared` : null;
 }
 
 /** The open piece folders of every recording in a meetings store (`<meeting>/.piece/d<display>-<n>`). */
@@ -607,59 +688,81 @@ function axToolCaptures(): Array<{ pid: number; ppid: number; name: string; unti
 }
 
 /** The capture path the scratch home's recorder logged since `since` (`screen-recorder-session`). */
-function capturePath(home: string, since: number): { path: string } {
-    const day = new Date().toLocaleDateString("sv-SE");
-    const file = genesisToolsDirIn(home, "logs", `${day}.log`);
+export function capturePath(home: string, since: number): { path: string } {
+    const from = formatLocalDate(new Date(since));
+    // Oldest first: a run that crossed midnight logged the line on the earlier day.
+    const days = listDayLogs({ dir: genesisToolsDirIn(home, "logs") })
+        .filter((file) => file.day >= from)
+        .reverse();
 
-    if (!existsSync(file)) {
+    if (!days.length) {
         return { path: "no log" };
     }
 
-    const lines = readFileSync(file, "utf8").split("\n");
-    const logged = lines.flatMap((line) => {
-        const row = parseMessage(line);
-        const at = typeof row?.time === "number" ? row.time : Date.parse(String(row?.time ?? ""));
-        const message = typeof row?.msg === "string" ? row.msg : "";
-        return at >= since && message.startsWith("one capture process per ") ? [message] : [];
-    });
-    return { path: logged.at(-1) ?? "not logged" };
+    let path = "not logged";
+
+    for (const file of days) {
+        for (const line of readLinesSync(file.path)) {
+            const row = parseMessage(line);
+            const at = typeof row?.time === "number" ? row.time : Date.parse(String(row?.time ?? ""));
+            const message = typeof row?.msg === "string" ? row.msg : "";
+
+            if (at >= since && message.startsWith("one capture process per ")) {
+                path = message;
+            }
+        }
+    }
+
+    return { path };
 }
 
 /** aggressor.swift through the launcher; its own JSON lines carry the step times. */
-async function runAggressor(context: ArmContext, args: string[]): Promise<void> {
+async function runAggressor(context: ArmContext, args: string[]): Promise<string | null> {
     context.step("spawn");
-    const child = Bun.spawn([...context.bins.launcher, context.bins.aggressor, ...args], {
-        stdout: "pipe",
-        stderr: "ignore",
-    });
     const rows: Row[] = [];
-    await forEachLine(child.stdout, (text) => {
-        const row = parseRow(text);
+    const { code } = await boundedRun({
+        argv: [...context.bins.launcher, context.bins.aggressor, ...args],
+        timeoutMs: AGGRESSOR_TIMEOUT_MS,
+        onLine: (text) => {
+            const row = parseRow(text);
 
-        if (!row) {
-            return;
-        }
+            if (!row) {
+                return;
+            }
 
-        rows.push(row);
+            rows.push(row);
 
-        if (row.event !== "spawned") {
-            context.step(row.event === "exiting" ? "exit" : row.event, row.t);
-        }
+            if (row.event !== "spawned") {
+                context.step(row.event === "exiting" ? "exit" : row.event, row.t);
+            }
+        },
     });
-    const code = await within(child.exited, 30_000);
-
-    if (code === null) {
-        child.kill("SIGKILL");
-    }
-
+    const failure = aggressorFailure(code, rows);
     rows.push({ event: "exit", t: Date.now(), code });
     context.rows("aggressor", rows);
+    return failure;
+}
+
+/** Why an aggressor did not do all of its step, from its exit and its lines. */
+export function aggressorFailure(code: number | null, rows: Row[]): string | null {
+    if (code === null) {
+        return "the aggressor outlived its deadline";
+    }
+
+    const has = (event: string) => rows.some((row) => row.event === event);
+
+    if (code !== 0 || has("failed") || !has("exiting")) {
+        return `the aggressor failed (exit ${code})`;
+    }
+
+    return has("own-stream-stopped") ? "the aggressor's own stream ended early" : null;
 }
 
 /** The old -3805 rule: a second victim from the SAME path and responsible process streams 5 s and exits. */
-async function runTwin(context: ArmContext): Promise<void> {
+async function runTwin(context: ArmContext): Promise<string | null> {
     context.step("twin-spawn");
     const twin = context.victims.start(`${context.label}-twin`, ["--seconds", "5"]);
+    let failure: string | null = null;
 
     for (const [event, name] of [
         ["started", "twin-started"],
@@ -669,6 +772,7 @@ async function runTwin(context: ArmContext): Promise<void> {
         const row = await twin.first([event, "failed", "stopped", "exit"], START_TIMEOUT_MS);
 
         if (!row || row.event !== event) {
+            failure = `the twin did not reach "${event}"`;
             context.step(`twin-${row?.event ?? "silent"}`, row?.t);
             break;
         }
@@ -676,11 +780,16 @@ async function runTwin(context: ArmContext): Promise<void> {
         context.step(name, row.t);
     }
 
-    await twin.first(["exit"], 5000);
+    if (!(await twin.first(["exit"], 5000))) {
+        failure ??= "the twin did not exit";
+        await twin.stop();
+    }
+
     context.rows(
         "twin",
         twin.rows.filter((row) => row.event !== "frame")
     );
+    return failure;
 }
 
 interface RunRecord {
@@ -691,6 +800,8 @@ interface RunRecord {
     victimResponsible: string;
     steps: Step[];
     killed: boolean;
+    /** The arm did not finish its step and the victim survived, so the run counts as neither. */
+    invalid: string | null;
     stoppedAt: number | null;
     code: number | null;
     message: string | null;
@@ -703,9 +814,13 @@ interface RunRecord {
 }
 
 /** The step a stop followed: the latest step at most KILL_WINDOW_MS before it (or a little after, for an exit). */
-function attributeStop(steps: Step[], stoppedAt: number): { step: string; lagMs: number } | null {
+export function attributeStop(steps: Step[], stoppedAt: number): { step: string; lagMs: number } | null {
     const candidates = steps
-        .filter((step) => step.at <= stoppedAt + EXIT_SLACK_MS && stoppedAt - step.at <= KILL_WINDOW_MS)
+        .filter((step) => {
+            // Only an exit is observed late; every other step must come before the stop.
+            const slack = step.name === "exit" ? EXIT_SLACK_MS : 0;
+            return step.at <= stoppedAt + slack && stoppedAt - step.at <= KILL_WINDOW_MS;
+        })
         .sort((a, b) => b.at - a.at);
     const before = candidates.find((step) => step.at <= stoppedAt) ?? candidates.at(-1);
     return before ? { step: before.name, lagMs: stoppedAt - before.at } : null;
@@ -726,14 +841,14 @@ async function measureOnce(options: {
     const started = await victim.first(["started", "failed", "exit"], START_TIMEOUT_MS);
 
     if (started?.event !== "started") {
-        victim.terminate();
+        await victim.stop();
         throw new Error(`victim ${label} did not start: ${SafeJSON.stringify(started ?? "no line")}`);
     }
 
     const responsible = String(started.responsiblePath ?? "");
 
     if (responsible.endsWith(LAUNCHER_PATH_SUFFIX)) {
-        victim.terminate();
+        await victim.stop();
         throw new Error(
             `victim ${label} runs under the GenesisTools launcher (${responsible}), as the aggressors do; ` +
                 "start the runner from Terminal or pass --victims cmux"
@@ -741,7 +856,7 @@ async function measureOnce(options: {
     }
 
     await Bun.sleep(WARM_UP_MS);
-    await ARMS[armId].run({
+    const failure = await ARMS[armId].run({
         runDir,
         label,
         bins,
@@ -752,8 +867,7 @@ async function measureOnce(options: {
         },
     });
     await Bun.sleep(WATCH_AFTER_MS);
-    victim.terminate();
-    await victim.first(["exit"], 10_000);
+    await victim.stop();
 
     const stopped = victim.rows.find((row) => row.event === "stopped");
     const firstStep = steps[0]?.at ?? Number.POSITIVE_INFINITY;
@@ -766,6 +880,7 @@ async function measureOnce(options: {
         victimResponsible: responsible,
         steps,
         killed: Boolean(stopped),
+        invalid: stopped ? null : failure,
         stoppedAt: stopped?.t ?? null,
         code: typeof stopped?.code === "number" ? stopped.code : null,
         message: typeof stopped?.message === "string" ? stopped.message : null,
@@ -784,9 +899,13 @@ function foreignCaptures(): string[] {
         .map((entry) => `${entry.pid} ${(entry.command ?? "").slice(0, 120)}`);
 }
 
-function summarize(records: RunRecord[], armIds: string[]): string[][] {
+export function summarize(
+    records: Array<Pick<RunRecord, "arm" | "killed" | "invalid" | "followed" | "code" | "lagMs">>,
+    armIds: string[]
+): string[][] {
     return armIds.map((armId) => {
-        const runs = records.filter((record) => record.arm === armId);
+        const all = records.filter((record) => record.arm === armId);
+        const runs = all.filter((record) => !record.invalid);
         const killed = runs.filter((record) => record.killed);
         const followed = countBy(killed.map((record) => record.followed ?? "no step within 2 s"));
         const codes = countBy(killed.map((record) => String(record.code ?? "?")));
@@ -796,6 +915,7 @@ function summarize(records: RunRecord[], armIds: string[]): string[][] {
             ARMS[armId].what,
             String(runs.length),
             String(killed.length),
+            String(all.length - runs.length),
             followed || "-",
             codes || "-",
             lags.length ? `${Math.min(...lags)}..${Math.max(...lags)}` : "-",
@@ -811,6 +931,11 @@ function countBy(values: string[]): string {
     }
 
     return [...counts].map(([value, count]) => `${value} ${count}`).join(", ");
+}
+
+/** The arms a run without `--arms` takes on a Mac with this many displays. */
+export function defaultArms(displays: number): string[] {
+    return Object.keys(ARMS).filter((arm) => !ARMS[arm].optIn && (ARMS[arm].displays ?? 1) <= displays);
 }
 
 async function readDisplays(axTool: string): Promise<number[]> {
@@ -841,12 +966,7 @@ async function main(): Promise<number> {
         args: process.argv.slice(2),
         options: {
             runs: { type: "string", default: "5" },
-            arms: {
-                type: "string",
-                default: Object.keys(ARMS)
-                    .filter((arm) => !ARMS[arm].optIn)
-                    .join(","),
-            },
+            arms: { type: "string" },
             gap: { type: "string", default: "10" },
             out: { type: "string" },
             "ax-tool": { type: "string" },
@@ -856,15 +976,15 @@ async function main(): Promise<number> {
     });
     const runs = Number(values.runs);
     const gapMs = Number(values.gap) * 1000;
-    const armIds = values.arms.split(",").map((arm) => arm.trim().toUpperCase());
-    const unknown = armIds.filter((arm) => !(arm in ARMS));
+    const named = values.arms?.split(",").map((arm) => arm.trim().toUpperCase());
+    const unknown = (named ?? []).filter((arm) => !(arm in ARMS));
 
     if (!Number.isInteger(runs) || runs < 1 || !Number.isFinite(gapMs) || gapMs < 0 || unknown.length) {
         ui.err(`usage: run.ts [--runs N] [--arms ${Object.keys(ARMS).join(",")}] [--gap S] [--out DIR]`);
         return 64;
     }
 
-    if (armIds.includes("A9") && !values["meetings-home"]) {
+    if (named?.includes("A9") && !values["meetings-home"]) {
         ui.err("A9 records a real meeting: pass --meetings-home <scratch GENESIS_TOOLS_HOME>");
         return 64;
     }
@@ -896,10 +1016,12 @@ async function main(): Promise<number> {
         launcher: launcher ? [launcher] : [],
         displays: await readDisplays(axTool),
     };
-    if (armIds.includes("A10") && bins.displays.length < 2) {
+    if (named?.includes("A10") && bins.displays.length < 2) {
         ui.err("A10 switches between two displays; this Mac shows one");
         return 1;
     }
+
+    const armIds = named ?? defaultArms(bins.displays.length);
 
     ui.info(`compiling the victim and the aggressor into ${join(runDir, "bin")}`);
     await Promise.all([compile("victim.swift", bins.victim), compile("aggressor.swift", bins.aggressor)]);
@@ -928,7 +1050,9 @@ async function main(): Promise<number> {
                 appendFileSync(join(runDir, "runs.jsonl"), `${SafeJSON.stringify(record)}\n`);
                 const verdict = record.killed
                     ? `KILLED code=${record.code} after ${record.followed ?? "no step"} (+${record.lagMs ?? "?"} ms)`
-                    : "alive";
+                    : record.invalid
+                      ? `INVALID: ${record.invalid}`
+                      : "alive";
                 ui.raw(`${record.label.padEnd(8)} ${ARMS[armId].what.padEnd(46)} ${verdict}`);
 
                 if (records.length < runs * armIds.length) {
@@ -946,7 +1070,7 @@ async function main(): Promise<number> {
         join(runDir, "summary.json"),
         SafeJSON.stringify({ armIds, runs, gapMs, elapsedSec, victims: kind, aborted, table }, null, 2)
     );
-    out.println(formatTable(table, ["ARM", "WHAT", "RUNS", "KILLED", "FOLLOWED STEP", "CODES", "LAG MS"]));
+    out.println(formatTable(table, ["ARM", "WHAT", "RUNS", "KILLED", "INVALID", "FOLLOWED STEP", "CODES", "LAG MS"]));
     out.println(`${records.length} runs in ${elapsedSec} s; runs.jsonl and summary.json in ${runDir}`);
 
     if (aborted) {
@@ -980,11 +1104,7 @@ async function host(): Promise<number> {
         finished = resolveDone;
     });
     const stopAll = () => {
-        for (const child of children.values()) {
-            child.kill("SIGTERM");
-        }
-
-        finished();
+        void stopChildren(children.values()).then(finished);
     };
     const socket = await Bun.connect<undefined>({
         hostname: "127.0.0.1",
@@ -1010,7 +1130,7 @@ async function host(): Promise<number> {
                             children.delete(label);
                         });
                     } else if (message?.op === "signal") {
-                        children.get(label)?.kill("SIGTERM");
+                        children.get(label)?.kill(message.signal === "SIGKILL" ? "SIGKILL" : "SIGTERM");
                     } else if (message?.op === "quit") {
                         stopAll();
                     }
@@ -1057,12 +1177,24 @@ function parseMessage(text: string): Record<string, unknown> | null {
     }
 }
 
-async function forEachLine(stream: ReadableStream<Uint8Array>, onLine: (text: string) => void): Promise<void> {
+async function forEachLine(
+    stream: ReadableStream<Uint8Array>,
+    onLine: (text: string) => void,
+    stop?: AbortSignal
+): Promise<void> {
     const decoder = new TextDecoder();
+    const reader = stream.getReader();
     let buffered = "";
+    stop?.addEventListener("abort", () => void reader.cancel(), { once: true });
 
-    for await (const chunk of stream) {
-        buffered += decoder.decode(chunk, { stream: true });
+    for (;;) {
+        const { done, value } = await reader.read();
+
+        if (done) {
+            break;
+        }
+
+        buffered += decoder.decode(value, { stream: true });
         const lines = buffered.split("\n");
         buffered = lines.pop() ?? "";
 
@@ -1076,22 +1208,63 @@ async function forEachLine(stream: ReadableStream<Uint8Array>, onLine: (text: st
     }
 }
 
-async function boundedRun(options: {
+/** Waits `drainMs` for the readers of an ended child, then stops them: a process it started can hold a pipe open. */
+async function drainReaders(readers: Promise<unknown>, stop: AbortController, drainMs = DRAIN_MS): Promise<void> {
+    const done = await within(
+        readers.then(() => true),
+        drainMs
+    );
+
+    if (!done) {
+        stop.abort();
+        await readers;
+    }
+}
+
+export async function boundedRun(options: {
     argv: string[];
     timeoutMs: number;
+    drainMs?: number;
     env?: Record<string, string | undefined>;
     cwd?: string;
+    onLine?: (text: string) => void;
 }): Promise<{ code: number | null; stdout: string }> {
     const child = Bun.spawn(options.argv, { stdout: "pipe", stderr: "pipe", env: options.env, cwd: options.cwd });
-    const text = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    const stop = new AbortController();
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const readers = Promise.all([
+        forEachLine(
+            child.stdout,
+            (line) => {
+                stdout.push(line);
+                options.onLine?.(line);
+            },
+            stop.signal
+        ),
+        forEachLine(child.stderr, (line) => stderr.push(line), stop.signal),
+    ]);
     const code = await within(child.exited, options.timeoutMs);
 
     if (code === null) {
         child.kill("SIGKILL");
     }
 
-    const [stdout, stderr] = await text;
-    return { code, stdout: stdout + stderr };
+    await drainReaders(readers, stop, options.drainMs);
+    return { code, stdout: [...stdout, ...stderr].join("\n") };
+}
+
+async function stopChildren(children: Iterable<ReturnType<typeof Bun.spawn>>): Promise<void> {
+    await Promise.all(
+        [...children].map(async (child) => {
+            child.kill("SIGTERM");
+
+            if ((await within(child.exited, STOP_WAIT_MS)) === null) {
+                child.kill("SIGKILL");
+                await within(child.exited, KILL_WAIT_MS);
+            }
+        })
+    );
 }
 
 /** `promise`, or null when it has not settled within `ms`; no timer outlives it (a race with Bun.sleep keeps the process up). */

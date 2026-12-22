@@ -27,7 +27,7 @@ bun scripts/native/sck-coexist/run.ts --runs 1 --arms A0,A7    # a quick check
 Options:
 
 - `--runs <n>`: runs per arm (default 5). The arms interleave: A0, A1, ..., A0, A1, ...
-- `--arms <list>`: the arms to run (default all).
+- `--arms <list>`: the arms to run (default all but the opt-in A9, and without A10 on a Mac with one display).
 - `--gap <s>`: seconds between runs (default 10).
 - `--out <dir>`: the output folder (default `$TMPDIR/sck-coexist/<time>`): `bin/`, `runs.jsonl` (one line per run,
   with every step and every victim event), `summary.json`.
@@ -93,6 +93,9 @@ Every aggressor step is logged with its time: `spawn`, `listed`, `started`, `str
 `state: recording`), `stopping`, `stopped-own`, `display-switch`, `exit`. The victim counts as killed when it
 printed `stopped`. The table names the latest step at most 2 s before the stop (an exit may be up to 300 ms after it,
 since the runner sees an exit late).
+
+A run whose arm did not finish its step (a failed or late child, a missing rotate, switch or piece) and whose victim
+survived is printed as `INVALID`. It counts under `INVALID`, not under `RUNS`.
 
 ## Results
 
