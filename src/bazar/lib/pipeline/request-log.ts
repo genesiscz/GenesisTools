@@ -286,8 +286,10 @@ async function writeArchive(input: {
     line: Record<string, unknown>;
 }): Promise<boolean> {
     try {
-        await mkdir(input.dir, { recursive: true });
-        await writeFile(input.file, await Bun.zstdCompress(Buffer.from(input.text), { level: DEFAULT_ZSTD_LEVEL }));
+        // Response bodies are kept whole, so only this account reads them.
+        await mkdir(input.dir, { recursive: true, mode: 0o700 });
+        const archive = await Bun.zstdCompress(Buffer.from(input.text), { level: DEFAULT_ZSTD_LEVEL });
+        await writeFile(input.file, archive, { mode: 0o600 });
         return true;
     } catch (err) {
         log.warn({ err, ...input.line, file: input.file }, "bazar request file could not be written");
@@ -396,8 +398,8 @@ export function createRequestRecorder(input: {
                         .finally(() => pending.delete(write));
                     pending.add(write);
                 } else {
-                    mkdirSync(dir, { recursive: true });
-                    writeFileSync(file, compressBytes(text));
+                    mkdirSync(dir, { recursive: true, mode: 0o700 });
+                    writeFileSync(file, compressBytes(text), { mode: 0o600 });
                     indexRow();
                 }
 

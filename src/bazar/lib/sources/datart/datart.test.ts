@@ -174,6 +174,7 @@ describe("datart links", () => {
         expect(datartUrl("https://www.datart.cz/a.html")).toBe("https://www.datart.cz/a.html");
         expect(datartUrl("https://www.datart.cz:8443/a.html")).toBeNull();
         expect(datartUrl("http://www.datart.cz/a.html")).toBeNull();
+        expect(datartUrl("blob:https://www.datart.cz/1f0c")).toBeNull();
     });
 });
 
