@@ -12,10 +12,12 @@ import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { writePidFile } from "@genesiscz/utils/process/pidfile";
 import { readFrameFolder } from "@genesiscz/utils/recording-editor/source";
+import { RecordingHandle } from "@genesiscz/utils/repl/toolsets/recorder";
 import type { RecorderSettings } from "@genesiscz/utils/screen-recorder/control";
 import type { OcrRow } from "@genesiscz/utils/screen-recorder/frame-output";
 import { readRecordingManifest } from "@genesiscz/utils/screen-recorder/library";
-import { callRecorder } from "@genesiscz/utils/screen-recorder/live";
+import { callRecorder, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import type { MicrophoneChange } from "@genesiscz/utils/screen-recorder/microphone";
 import { NativeFrameRecorder } from "@genesiscz/utils/screen-recorder/native";
 import type { CaptureRequest, CaptureResult } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
@@ -43,6 +45,7 @@ import { recordingSummary } from "./screen";
 import * as screenBoxes from "./screen-boxes";
 import { meetingScreen, readScreenRows } from "./screen-boxes";
 import { contextScreenIdentifiers, contextSpellingEvidence } from "./screen-leads";
+import { showText } from "./show-text";
 import { audioRowZeroMs, readAudioRows } from "./sound";
 
 /** Three frame pieces on a generated sample clock. Each frame releases the corresponding sound segment. */
@@ -209,6 +212,150 @@ test("an interrupted recorder writes the uncovered sound span and its reason", a
     });
     expect(rows.filter((row) => row.source === "system").every((row) => !row.lostSpans?.length)).toBe(true);
 }, 15_000);
+
+/** A sound-only recording over the fake tool; `during` gets its handle, the levels it can feed and the notices so far. */
+async function soundOnlyRun(
+    capture: Record<string, unknown>,
+    during: (run: {
+        handle: RecordingHandle;
+        folder: string;
+        levels: (atMs: number, micDb: number) => void;
+        notices: Array<{ title: string; message: string }>;
+        argv: string[];
+    }) => Promise<void>
+) {
+    const store = new MeetingStore(new Storage(`sound-only-${crypto.randomUUID()}`));
+    const record = await store.create(
+        { title: "Sound only", start: new Date().toISOString(), createdBy: "record" },
+        { command: "test", change: "fixture" }
+    );
+    const liveDir = mkdtempSync(join(tmpdir(), "sound-only-live-"));
+    const started = Promise.withResolvers<Parameters<NativeFrameRecorder["startAudioSession"]>[0]>();
+    const argv: string[] = [];
+
+    class SoundOnly extends NativeFrameRecorder {
+        override async startAudioSession(options: Parameters<NativeFrameRecorder["startAudioSession"]>[0]) {
+            const session = await super.startAudioSession(options);
+            started.resolve(options);
+            return session;
+        }
+    }
+
+    const notices: Array<{ title: string; message: string }> = [];
+    const running = runRecorder({
+        store,
+        meetingId: record.id,
+        withoutScreen: "the test records no screen",
+        capture: meetingsConfigSchema.parse({ global: { capture } }).global.capture,
+        deps: {
+            recorder: new SoundOnly({
+                axTool: async () => [
+                    process.execPath,
+                    join(moduleDir(import.meta), "../../utils/screen-recorder/__fixtures__/fake-ax-tool.ts"),
+                    "--fixture-microphones",
+                ],
+                launch: (args) => {
+                    argv.push(...args);
+                    return args;
+                },
+            }),
+            liveDir,
+            notify: async (note) => {
+                notices.push(note);
+            },
+        },
+    });
+    const options = await withTimeout(started.promise, 15_000, new Error("the sound session did not start"));
+    const handle = new RecordingHandle(await RecorderClient.connect(meetingLiveId(record.id), { dir: liveDir }));
+    const folder = store.folder(record.id);
+
+    try {
+        await during({
+            handle,
+            folder,
+            argv,
+            notices,
+            levels: (atMs, micDb) =>
+                options.onLevels?.({
+                    atMs,
+                    mic: 10 ** (micDb / 20),
+                    system: 0,
+                    input: "Mac Microphone",
+                    output: "Out",
+                }),
+        });
+    } finally {
+        await handle.stop();
+        await running;
+        handle.client.close();
+    }
+
+    return { folder, store, record: store.read(record.id)! };
+}
+
+test("a meeting keeps the microphones it used, tells each change live, and says why sound is missing", async () => {
+    const changes: MicrophoneChange[] = [];
+    const { record } = await soundOnlyRun({}, async ({ handle, folder, argv }) => {
+        expect(argv[argv.indexOf("--mic-follow") + 1]).toBe("call");
+        expect(argv[argv.indexOf("--call-apps") + 1]?.split(",")).toContain("com.microsoft.teams2");
+        handle.on("microphone", (change) => changes.push(change as MicrophoneChange));
+        await handle.waitFor(() => true);
+        expect(await handle.audio.microphone()).toMatchObject({ name: "Mac Microphone", reason: "default" });
+
+        for (const [index, name] of ["Headphones", undefined, "Mac Microphone"].entries()) {
+            writeFileSync(join(folder, ".piece", `microphone-${index + 1}`), "");
+            await handle.waitFor(() => changes.length === index + 1, { timeoutMs: 15_000 });
+            expect((await handle.audio.microphone())?.name).toBe(name);
+        }
+    });
+    expect(changes.map(({ microphone, cause }) => [microphone?.id ?? null, cause])).toEqual([
+        ["pods", undefined],
+        [null, "Headphones went away"],
+        ["built-in-mic", "Headphones went away"],
+    ]);
+    expect(record.recording?.microphones).toEqual([
+        expect.objectContaining({ id: "built-in-mic", transport: "built-in", reason: "default" }),
+        expect.objectContaining({ id: "pods", name: "Headphones", transport: "bluetooth", reason: "call" }),
+        expect.objectContaining({ id: "built-in-mic", reason: "gone" }),
+    ]);
+    expect(record.recording?.warning).toContain("Headphones went away");
+    expect(showText(record)).toContain("microphone: Recorded with Mac Microphone (the default input of this Mac).");
+}, 60_000);
+
+test("a microphone that hears the person very quietly is marked, and one notice says so", async () => {
+    /** Speech is loud and soft in turn; `minutes` of it, 100 ms a block. */
+    const speak = (levels: (atMs: number, db: number) => void, fromMs: number, minutes: number, db: number) => {
+        for (let block = 0; block < minutes * 600; block++) {
+            levels(fromMs + block * 100, block % 10 < 5 ? db : db - 30);
+        }
+    };
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const minute = 60_000;
+
+    for (const [action, posted, spans] of [
+        ["notify", 1, 2],
+        ["store", 0, 2],
+        ["off", 0, 0],
+    ] as const) {
+        const seen: Array<{ title: string }> = [];
+        const { record } = await soundOnlyRun({ quietMicrophone: action }, async ({ levels, notices }) => {
+            speak(levels, zero, 4, -20);
+            speak(levels, zero + 4 * minute, 5, -45);
+            speak(levels, zero + 9 * minute, 3, -20);
+            speak(levels, zero + 12 * minute, 3, -45);
+            seen.push(...notices);
+        });
+        expect(seen.map(({ title }) => title)).toEqual(
+            Array(posted).fill("The microphone of this Mac hears you very quietly.")
+        );
+        expect(record.recording?.quietSpans?.map(({ from, to, dropDb }) => [from, to, dropDb]) ?? []).toEqual(
+            [
+                ["2026-11-03T12:04:00.000Z", "2026-11-03T12:09:00.000Z", 25],
+                ["2026-11-03T12:12:00.000Z", "2026-11-03T12:15:00.000Z", 25],
+            ].slice(0, spans)
+        );
+    }
+}, 60_000);
 
 // Each wait ends on its event; the bound only has to outlast a loaded full-suite run, where 5 s was too short.
 const SOUND_STEP_MS = 15_000;

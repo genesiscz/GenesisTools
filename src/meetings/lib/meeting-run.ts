@@ -25,7 +25,8 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readJsonlRows } from "@genesiscz/utils/jsonl";
 import { type MeetingsConfig, type NeverCaptureSettings, recorderSettings } from "@genesiscz/utils/meetings/config";
-import type { MeetingRecord, MeetingStore, RecordingBlock } from "@genesiscz/utils/meetings/record";
+import { quietMicrophoneText } from "@genesiscz/utils/meetings/quiet-microphone";
+import type { MeetingRecord, MeetingStore, QuietSpan, RecordingBlock } from "@genesiscz/utils/meetings/record";
 import {
     type AudioCaptureChange,
     type AudioSegment,
@@ -38,6 +39,7 @@ import { AUDIO_SOURCES, type AudioState, type RecorderSettings } from "@genesisc
 import { PolicyDisplays } from "@genesiscz/utils/screen-recorder/display-choice";
 import type { FrameOutput, KeptFrame } from "@genesiscz/utils/screen-recorder/frame-output";
 import { joinWarnings } from "@genesiscz/utils/screen-recorder/live";
+import type { MicrophoneChange, MicrophoneFollow } from "@genesiscz/utils/screen-recorder/microphone";
 import type { FrameRecording, NeverCaptureSetup } from "@genesiscz/utils/screen-recorder/recording";
 import type { PieceTarget } from "@genesiscz/utils/screen-recorder/targets";
 import type { CaptureBlocker, CaptureResult } from "@genesiscz/utils/screen-recorder/types";
@@ -46,6 +48,7 @@ import { CallTimeline } from "./call-timeline";
 import { appendFrameIndex, readFrameIndex } from "./frame-index";
 import { appsOnDisplays, relaunchQuitApps, startNeverCapture } from "./never-capture";
 import { LiveOcrSettings, meetingOcrSettings, OCR_SETTINGS_FILE } from "./ocr-worker";
+import { callAppBundleIds } from "./platforms";
 import { type RecorderStateFile, RecordingRecord } from "./recorder-adapters";
 import { meetingMovieZeroMs } from "./recording-manifest";
 import { AUDIO_FOLDER, type AudioRow, appendAudioRow } from "./sound";
@@ -101,6 +104,8 @@ export class MeetingRun {
     readonly settings: RecorderSettings;
     readonly audio: AudioState;
     readonly audioMode: "pieces" | "session";
+    /** The microphone follows the call, the default input, or stays; unset for a recorder without that setting. */
+    readonly microphoneFollow?: MicrophoneFollow;
     readonly nativeKeys: NativeKeys;
     /** `capture.recorders.native.neverCapture`; unset for a recorder without that block. */
     readonly neverCaptureSettings?: NeverCaptureSettings;
@@ -125,6 +130,8 @@ export class MeetingRun {
     private soundJournalReady = false;
     private zeroMs?: number;
     private microphoneDropped = false;
+    private lastMicrophone?: string;
+    private quietNoticePosted: boolean;
     /** The apps this run quit at its start, started again at its end. */
     private readonly quitForRecording: CaptureBlocker[] = [];
 
@@ -178,6 +185,10 @@ export class MeetingRun {
             muted: { mic: false, system: false },
             ...(audioConfig?.micDevice ? { micDevice: audioConfig.micDevice } : {}),
         };
+        if (audioConfig) {
+            this.microphoneFollow = { mode: audioConfig.follow, callApps: callAppBundleIds() };
+        }
+        this.quietNoticePosted = Boolean(initial?.recording?.quietSpans?.length);
         const policy = options.display ?? capture.displays;
         if (!options.withoutScreen) {
             mkdirSync(this.framesDir, { recursive: true });
@@ -495,6 +506,34 @@ export class MeetingRun {
         this.audioFiles += 1;
         if (this.state.withoutScreen) {
             this.saveState();
+        }
+    }
+
+    /** The microphone of the sound session: the first one, a change, or none. The session noted the lost sound. */
+    noteMicrophone({ microphone }: MicrophoneChange): void {
+        this.state.microphone = microphone ?? undefined;
+        this.saveState();
+
+        if (microphone && microphone.id !== this.lastMicrophone) {
+            this.recordingRecord.addMicrophone(microphone);
+        }
+
+        this.lastMicrophone = microphone?.id;
+    }
+
+    /** Stores quiet speech at the microphone, and says it once for a recording. */
+    async noteQuiet(span: QuietSpan): Promise<void> {
+        this.recordingRecord.addQuietSpan(span);
+
+        if (this.quietNoticePosted) {
+            return;
+        }
+
+        this.quietNoticePosted = true;
+        log.info({ ...span, meeting: this.meetingId }, "the microphone hears the person very quietly");
+
+        if (this.capture.quietMicrophone === "notify") {
+            await this.deps.notify({ ...quietMicrophoneText(span), open: this.folder });
         }
     }
 

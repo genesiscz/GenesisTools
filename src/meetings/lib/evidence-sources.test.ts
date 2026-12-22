@@ -342,7 +342,20 @@ describe("what each source of a meeting gave", () => {
         });
 
         try {
-            const report = await meetingSources({ store, record: { ...record, platform: "teams" }, config });
+            const zeroMs = Date.parse(record.start);
+            const at = (sec: number) => new Date(zeroMs + sec * 1000).toISOString();
+            const recording = {
+                ...record.recording,
+                microphones: [
+                    { at: at(0), id: "mac", name: "Mac Microphone", transport: "built-in", reason: "default" },
+                    { at: at(8), id: "pods", name: "Headphones", transport: "bluetooth", reason: "call" },
+                ],
+                quietSpans: [{ from: at(10), to: at(15), dropDb: 24 }],
+            };
+            const report = await meetingSources({ store, record: { ...record, recording, platform: "teams" }, config });
+            expect(report.sources[0]?.facts.find(({ fact }) => fact === "sound")?.text).toEndWith(
+                "Recorded with Mac Microphone (the default input of this Mac). From 00:08 with Headphones (the call app uses it). From 00:10 to 00:15 the microphone heard the voice very quietly, 24 dB under its usual level."
+            );
 
             expect(report.sources).toMatchObject([{ id: "recorder", ownsWords: false }]);
             expect(report.sources[0]?.facts.find(({ fact }) => fact === "words")?.text).toContain("has no words yet");

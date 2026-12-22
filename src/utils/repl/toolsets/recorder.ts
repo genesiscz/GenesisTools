@@ -18,7 +18,13 @@ import {
     type StopAnswer,
 } from "@genesiscz/utils/screen-recorder/control";
 import { FRAME_NAMINGS, OCR_SINK_KINDS } from "@genesiscz/utils/screen-recorder/frame-output";
-import { type LiveNotification, listLiveRecordings, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import {
+    LIVE_EVENTS,
+    type LiveNotification,
+    listLiveRecordings,
+    RecorderClient,
+} from "@genesiscz/utils/screen-recorder/live";
+import { type RecordedMicrophone, recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
 import {
     FRAME_FLUSHES,
     FRAMES_START_LIMITS,
@@ -100,7 +106,7 @@ export function settingsPatchOf(input: z.input<typeof recorderSetSchema>): Recor
     const { fps, ...rest } = recorderSetSchema.parse(input);
     return { ...rest, ...(fps !== undefined ? { activeFps: fps } : {}) };
 }
-const EVENTS = ["state", "frame", "displays", "warning", "progress", "ended"] as const;
+const EVENTS = LIVE_EVENTS;
 const statusSchema = z.custom<RecorderStatus>();
 const switchTargetSchema = z.union([
     z.strictObject({ window: z.number().int().positive().max(0xffffffff) }),
@@ -272,12 +278,20 @@ const recordingMethods = [
         effect: "reversible",
     }),
     defineMethod({
+        name: "audio.microphone",
+        params: z.object({}),
+        result: recordedMicrophoneSchema.nullable(),
+        resultName: "{ at, id, name, transport, reason } | null",
+        doc: `The microphone that records now, since when and why (call, default, fixed, gone, bluetooth-idle, no-default); null when none records or the recorder does not report it (a meeting does). on("microphone") reports each change. ${recorderCommands.status} is the CLI's view of the take.`,
+        effect: "read",
+    }),
+    defineMethod({
         name: "audio.setInput",
         params: z.object({ deviceId: z.string() }),
         positional: ["deviceId"],
         result: z.unknown(),
         resultName: "AudioState",
-        doc: "Records the microphone from this device.",
+        doc: "Records the microphone from this device; a meeting stops following the call.",
         effect: "reversible",
     }),
     defineMethod({
@@ -303,7 +317,7 @@ const recordingMethods = [
         positional: ["event", "callback"],
         result: z.unknown(),
         resultName: "() => void",
-        doc: "Calls back on each event; returns the unsubscribe function.",
+        doc: 'Calls back on each event; returns the unsubscribe function. "microphone" gives { microphone, at, lostMs?, cause? }: the microphone in use from now on, or null when none records.',
         effect: "read",
     }),
     defineMethod({
@@ -406,6 +420,8 @@ export class RecordingHandle {
         list: () => this.check("audio.list", () => this.client.listAudioDevices()),
         mute: (source: AudioSource) => this.check("audio.mute", () => this.client.muteAudio(source, true)),
         unmute: (source: AudioSource) => this.check("audio.mute", () => this.client.muteAudio(source, false)),
+        microphone: async (): Promise<RecordedMicrophone | null> =>
+            (await this.check("settings.get", () => this.client.getSettings())).audio.microphone ?? null,
         setInput: (deviceId: string) => this.check("audio.setInput", () => this.client.setAudioInput(deviceId)),
     };
     private readonly listeners = new Map<string, Set<(params: unknown) => void>>();

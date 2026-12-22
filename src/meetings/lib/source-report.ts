@@ -22,6 +22,8 @@ export interface ReportedSource {
     failure?: string;
     /** Its own tracks whose files are there. */
     tracks: readonly SoundTrack[];
+    /** What it knows of its microphones, in sentences: which ones it used and where one heard the person badly. */
+    microphones?: readonly string[];
 }
 
 export interface SourceReportInput {
@@ -271,6 +273,11 @@ export function describeSources(input: SourceReportInput): MeetingSourcesReport 
                 : one.source.facts.includes(fact)
                   ? READERS[fact](one, input, amounts)
                   : none(`${one.source.label} cannot tell this.`);
+
+            if (fact === "sound" && one.microphones?.length) {
+                body.text = [body.text, ...one.microphones].join(" ");
+            }
+
             covered.set(fact, [...(covered.get(fact) ?? []), ...(spans ?? [])]);
             return { fact, label: LABELS[fact], ...body };
         });

@@ -216,7 +216,7 @@ describe("meetings config", () => {
         expect(languageSettings(config).ocr).toEqual(["cs-CZ", "en-US"]);
         expect(languageSettings(config, "sk").render.readAloudLabel).toBe("číta z");
         expect(recorderSettings(config.global.capture)).toEqual({
-            audio: { sources: ["mic", "system"], mode: "session" },
+            audio: { sources: ["mic", "system"], mode: "session", follow: "call" },
             neverCapture: {
                 action: "fallback",
                 quitApps: ["com.pointum.hazeover", "com.pointum.hazeover-setapp"],

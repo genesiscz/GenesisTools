@@ -22,6 +22,7 @@ import { captureBlockersStatusSchema } from "@genesiscz/utils/screen-recorder/ca
 import type { AudioSource } from "@genesiscz/utils/screen-recorder/control";
 import { absoluteFrameName, type JpegConverter, sipsJpeg } from "@genesiscz/utils/screen-recorder/frame-output";
 import { liveRecordingId } from "@genesiscz/utils/screen-recorder/live";
+import { recordedMicrophoneSchema } from "@genesiscz/utils/screen-recorder/microphone";
 import { FRAME_RECORDERS } from "@genesiscz/utils/screen-recorder/recorders";
 import { CaptureError, type FrameRecorder } from "@genesiscz/utils/screen-recorder/types";
 import { z } from "zod";
@@ -94,6 +95,8 @@ const recorderStateSchema = z.object({
             z.object({ path: z.literal("pieces"), since: z.string().optional(), reason: z.string().optional() }),
         ])
         .optional(),
+    /** The microphone that records now; absent when none does. */
+    microphone: recordedMicrophoneSchema.optional(),
     stopReason: z.enum(RECORDING_STOP_REASONS).optional(),
     /** The never-capture windows the recording found, the path frames and sound take, and the apps it quit. */
     captureBlockers: captureBlockersStatusSchema.optional(),

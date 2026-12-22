@@ -3,11 +3,13 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingSourceId } from "@genesiscz/utils/meetings/sources";
+import { formatClock } from "@genesiscz/utils/transcribe/clock";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { CallTimeline } from "./call-timeline";
 import { validUntil } from "./evidence-sources";
 import { type EvidencePart, OpenedMeeting } from "./opened-meeting";
 import { MEETING_PLATFORMS } from "./platforms";
+import { microphoneSentences } from "./recorded-microphones";
 import { pieceSpan, type SoundTrack } from "./sound";
 import { describeSources, type SourceReportInput } from "./source-report";
 import type { MeetingSourcesReport } from "./source-report-schema";
@@ -125,6 +127,13 @@ export async function meetingSources(options: {
             evidence,
             ...(failure ? { failure } : {}),
             tracks: tracks.filter((track) => belongsTo(track, source.id)),
+            ...(inRecordFolder(source.id)
+                ? {
+                      microphones: microphoneSentences(record.recording, (iso) =>
+                          formatClock(Math.max(0, (Date.parse(iso) - zeroMs) / 1000))
+                      ),
+                  }
+                : {}),
         })),
     });
 }

@@ -12,6 +12,11 @@ export const MEETING_PLATFORMS: Record<MeetingPlatformId, MeetingPlatform> = {
     "google-meet": googleMeetPlatform,
 };
 
+/** The apps whose use of a microphone can be a call. A browser counts too: what it has open is what the person speaks into. */
+export function callAppBundleIds(): string[] {
+    return Object.values(MEETING_PLATFORMS).flatMap(({ observer }) => [...(observer?.bundleIds ?? [])]);
+}
+
 /** The platform a source names (Wispr's `meta.platform`), if any is known by that name. */
 export function platformOfSourceName(name: string | undefined): MeetingPlatform | undefined {
     return name ? Object.values(MEETING_PLATFORMS).find((platform) => platform.sourceNames.includes(name)) : undefined;

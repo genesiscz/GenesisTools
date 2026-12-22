@@ -7,6 +7,7 @@ import { type MeetingRecord, selfMark } from "@genesiscz/utils/meetings/record";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { formatClock, localTime } from "@genesiscz/utils/transcribe/render";
+import { microphoneSentences } from "./recorded-microphones";
 import { recordingSummary } from "./screen";
 import { TOOL } from "./shared";
 import type { ShowFacts } from "./show-json";
@@ -54,6 +55,12 @@ export function showText(record: MeetingRecord, { lostSound = {}, olderExports =
     }
 
     facts.push(...recordingSummary(record));
+    const microphones = microphoneSentences(record.recording, (iso) => localTime(iso).slice(11));
+
+    if (microphones.length > 0) {
+        facts.push(`microphone: ${microphones.join(" ")}`);
+    }
+
     const lost = AUDIO_SOURCES.flatMap((source) => {
         const seconds = lostSound[source];
         return seconds === undefined ? [] : [`${SOUND_NAMES[source]} ${seconds} s`];

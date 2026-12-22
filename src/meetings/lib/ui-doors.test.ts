@@ -892,6 +892,20 @@ describe("never-capture windows: status, cost, blockers and the setting", () => 
         await expect(setConfigValue(config, `${key}.action`, "kill")).rejects.toThrow();
     });
 
+    test("a config from before the microphone settings gets their defaults, and config set changes them", async () => {
+        const old = meetingsConfigSchema.parse({
+            version: 3,
+            global: { capture: { recorders: { native: { audio: { sources: ["mic"] } } } } },
+        }).global.capture;
+        expect(old.recorders.native.audio).toEqual({ sources: ["mic"], mode: "session", follow: "call" });
+        expect(old.quietMicrophone).toBe("notify");
+        const { config } = stores();
+        await setConfigValue(config, "global.capture.recorders.native.audio.follow", "off");
+        const { capture } = (await setConfigValue(config, "global.capture.quietMicrophone", "store")).global;
+        expect([capture.recorders.native.audio.follow, capture.quietMicrophone]).toEqual(["off", "store"]);
+        await expect(setConfigValue(config, "global.capture.quietMicrophone", "loud")).rejects.toThrow();
+    });
+
     test("the status line names the apps and displays, the frame and sound paths, and what was quit", () => {
         expect(
             captureBlockersStatusLines(

@@ -3,6 +3,7 @@ import { OCR_READS } from "@genesiscz/utils/macos/ocr";
 import { JSON_RPC_ERRORS, RPC_CANCELLED, RpcError } from "@genesiscz/utils/rpc/errors";
 import { z } from "zod";
 import type { CaptureBlockersStatus } from "./capture-blockers";
+import type { RecordedMicrophone } from "./microphone";
 import type { DisplayInfo } from "./types";
 
 /** Every method a recorder can serve, by its JSON-RPC name. A recorder lists the ones it implements in `methods`. */
@@ -108,7 +109,10 @@ export interface AudioDevices {
 export interface AudioState {
     sources: AudioSource[];
     muted: Record<AudioSource, boolean>;
+    /** The microphone a person named; it wins over any follow. */
     micDevice?: string;
+    /** The microphone that records now, as the recorder reports it; absent when none does or it cannot tell. */
+    microphone?: RecordedMicrophone;
 }
 
 /** What OCR reads of a kept frame: all of it, or the area that changed since the last kept frame of its display. */

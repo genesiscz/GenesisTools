@@ -111,6 +111,35 @@ describe("continuous sound over the fake tool", () => {
         }
     });
 
+    test("the microphone follows only with an ax-tool that knows the flag, and a named one goes along", async () => {
+        const argvOf = async (mode?: string) => {
+            const dir = folder();
+            const outDir = join(dir, ".piece", "sound");
+            const recorder = new NativeFrameRecorder({
+                axTool: async () => [process.execPath, fake, ...(mode ? [mode] : [])],
+                launch: (argv) => argv,
+            });
+            const session = await recorder.startAudioSession({
+                folder: dir,
+                outDir,
+                request: { sources: ["mic"], micDeviceId: "built-in-mic" },
+                microphoneFollow: { mode: "call", callApps: ["com.example.call", "com.example.web"] },
+            });
+            await session?.stop();
+            return z.array(z.string()).parse(SafeJSON.parse(readFileSync(join(outDir, "argv.json"), "utf8")));
+        };
+        const argv = await argvOf();
+        expect(argv.slice(argv.indexOf("--mic-device"), argv.indexOf("--call-apps") + 2)).toEqual([
+            "--mic-device",
+            "built-in-mic",
+            "--mic-follow",
+            "call",
+            "--call-apps",
+            "com.example.call,com.example.web",
+        ]);
+        expect(await argvOf("--fixture-no-mic-follow")).not.toContain("--mic-follow");
+    });
+
     test("muted and paused state reaches the process launch before its first samples", async () => {
         const dir = folder();
         const options = {

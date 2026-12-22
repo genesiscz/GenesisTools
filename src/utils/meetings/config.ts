@@ -8,6 +8,7 @@ import {
     NEVER_CAPTURE_ACTIONS,
 } from "@genesiscz/utils/screen-recorder/capture-blockers";
 import { AUDIO_SOURCES, OCR_REGIONS } from "@genesiscz/utils/screen-recorder/control";
+import { MICROPHONE_FOLLOWS } from "@genesiscz/utils/screen-recorder/microphone";
 import { FRAME_RECORDER_IDS, type FrameRecorderId, MAX_CAPTURE_SECONDS } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import {
@@ -178,8 +179,15 @@ const nativeRecorderSchema = z.object({
              * `session`: one more native process, with 60-second sound files.
              */
             mode: z.enum(["pieces", "session"]).default("session"),
-            /** The microphone's device UID (`ax-tool audio-devices`); unset is the system default input. */
+            /** The microphone's device UID (`ax-tool audio-devices`), which wins while it is there; unset follows `follow`. */
             micDevice: z.string().optional(),
+            /**
+             * The microphone while the recording runs (`mode: session`). `call`: the one the call app has open, else the
+             * default input; `system`: the default input; `off`: the one of the start. A device that goes away is
+             * replaced in each case. A Bluetooth microphone that no other app uses is never opened, because that
+             * switches the headphones to the poor telephone sound.
+             */
+            follow: z.enum(MICROPHONE_FOLLOWS).default("call"),
         })
         .prefault({}),
     /**
@@ -212,6 +220,10 @@ const recordersSchema = z.object({
 /** Which notices a recording that keeps trying after failed captures posts (`capture.failureNotices`). */
 export const CAPTURE_FAILURE_NOTICES = ["failing-and-recovered", "failing", "off"] as const;
 export type CaptureFailureNotices = (typeof CAPTURE_FAILURE_NOTICES)[number];
+
+/** What a recording does when it hears the person at this Mac far quieter than before (`capture.quietMicrophone`). */
+export const QUIET_MICROPHONE_ACTIONS = ["notify", "store", "off"] as const;
+export type QuietMicrophoneAction = (typeof QUIET_MICROPHONE_ACTIONS)[number];
 
 const captureSchema = z.object({
     soundWithoutScreen: z.boolean().default(true),
@@ -308,6 +320,11 @@ const captureSchema = z.object({
      * `off` neither. A recording that stops (a refused permission) always says so.
      */
     failureNotices: z.enum(CAPTURE_FAILURE_NOTICES).default("failing-and-recovered"),
+    /**
+     * Speech at the microphone that stays 20 dB or more under its own usual level for two minutes: `notify` stores the
+     * span and posts one silent notification for a recording, `store` only stores it, `off` does not look.
+     */
+    quietMicrophone: z.enum(QUIET_MICROPHONE_ACTIONS).default("notify"),
     recorders: recordersSchema.prefault({}),
 });
 

@@ -4,11 +4,13 @@ import { logger } from "@genesiscz/utils/logger";
 import type {
     MeetingRecord,
     MeetingStore,
+    QuietSpan,
     RecordingBlock,
     RecordingSpan,
     RecordingStopReason,
 } from "@genesiscz/utils/meetings/record";
 import { claimPidFile, clearPidFile } from "@genesiscz/utils/process/pidfile";
+import type { RecordedMicrophone } from "@genesiscz/utils/screen-recorder/microphone";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 
 /**
@@ -164,6 +166,20 @@ export class RecordingRecord {
         });
     }
 
+    /** Adds the microphone the recording uses from `row.at` on, in the background like a pause. */
+    addMicrophone(row: RecordedMicrophone): void {
+        this.inBackground(`microphone "${row.name}"`, (recording) => {
+            recording.microphones = [...(recording.microphones ?? []), row];
+        });
+    }
+
+    /** Adds a stretch of quiet speech; one that grew replaces its shorter self. */
+    addQuietSpan(span: QuietSpan): void {
+        this.inBackground("quiet microphone", (recording) => {
+            recording.quietSpans = [...(recording.quietSpans ?? []).filter((one) => one.from !== span.from), span];
+        });
+    }
+
     /** Finalization waits for status/history writes before publishing the stopped record. */
     async settleStatuses(): Promise<void> {
         await this.statusWrites;
@@ -173,16 +189,16 @@ export class RecordingRecord {
     markStatus(status: "paused" | "recording"): void {
         const change = status === "paused" ? "paused" : "resumed";
         const spans = this.spans.map((span) => ({ ...span }));
+        this.inBackground(change, (recording) => {
+            recording.status = status;
+            recording.spans = spans;
+        });
+    }
+
+    private inBackground(change: string, mutate: (recording: RecordingBlock) => void): void {
         this.statusWrites = this.statusWrites
-            .then(() =>
-                this.update(change, (recording) => {
-                    recording.status = status;
-                    recording.spans = spans;
-                })
-            )
+            .then(() => this.update(change, mutate))
             .then(() => undefined)
-            .catch((err: unknown) =>
-                log.warn({ err }, `${status === "paused" ? "pause" : "resume"} not written to the record`)
-            );
+            .catch((err: unknown) => log.warn({ err }, `"${change}" not written to the record`));
     }
 }

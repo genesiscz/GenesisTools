@@ -21,6 +21,7 @@ import { signalProcessTree } from "@genesiscz/utils/process/processes";
 import { z } from "zod";
 import { type AudioLevelBlock, audioLevelEvent } from "./audio-levels";
 import { AUDIO_SOURCES, type AudioSource } from "./control";
+import { type MicrophoneChange, type MicrophoneFollow, microphoneEventSchemas } from "./microphone";
 import { CaptureError, type CaptureRequest, type FrameRecorder } from "./types";
 
 const { log } = logger.scoped("screen-recorder-audio-session");
@@ -46,8 +47,21 @@ export type AudioSegment = z.infer<typeof audioSegmentSchema>;
 /** Sample clocks establish the loss. These observations can explain it after a recorder restart. */
 export const audioCaptureChangeSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("stop"), atMs: z.number() }),
-    z.object({ kind: z.literal("failure"), atMs: z.number(), reason: z.string() }),
-    z.object({ kind: z.literal("device"), source: z.enum(AUDIO_SOURCES), atMs: z.number(), untilMs: z.number() }),
+    z.object({
+        kind: z.literal("failure"),
+        atMs: z.number(),
+        reason: z.string(),
+        /** Only this source stopped; absent: the whole sound session did. */
+        source: z.enum(AUDIO_SOURCES).optional(),
+    }),
+    z.object({
+        kind: z.literal("device"),
+        source: z.enum(AUDIO_SOURCES),
+        atMs: z.number(),
+        untilMs: z.number(),
+        /** Why the device changed, when the recorder knows. */
+        reason: z.string().optional(),
+    }),
     z.object({ kind: z.literal("mute"), source: z.enum(AUDIO_SOURCES), atMs: z.number(), muted: z.boolean() }),
 ]);
 export type AudioCaptureChange = z.infer<typeof audioCaptureChangeSchema>;
@@ -265,6 +279,7 @@ const eventSchema = z.discriminatedUnion("event", [
     z.object({ event: z.literal("timing"), step: z.string(), sinceSpawnMs: z.number().nullable() }),
     /** Which way the system sound comes, said once at the start: the Core Audio tap, or the display stream and why. */
     z.object({ event: z.literal("audio-path"), path: z.enum(["tap", "stream"]), reason: z.string().optional() }),
+    ...microphoneEventSchemas,
 ]);
 type AudioEvent = z.infer<typeof eventSchema>;
 
@@ -275,6 +290,8 @@ export interface RecorderAudioOptions {
      * stream when the tap cannot start. A tool without the flag records as before.
      */
     preferTap?: boolean;
+    /** The microphone changes with the call or the default input (`--mic-follow`); unset: only `setMic` changes it. */
+    microphoneFollow?: MicrophoneFollow;
     folder: string;
     /** Under the piece folder, so P14's salvage sees any file a killed process left open. */
     outDir: string;
@@ -289,6 +306,8 @@ export interface RecorderAudioOptions {
     onLevels?: (block: AudioLevelBlock) => void;
     /** The way the system sound comes, as the native session says at its start. */
     onSystemPath?: (path: AudioSystemPath, reason?: string) => void;
+    /** The microphone it records from: the first one, each change, and that none records. */
+    onMicrophone?: (change: MicrophoneChange) => void;
 }
 
 export type AudioSystemPath = "tap" | "stream";
@@ -344,6 +363,14 @@ export class AudioSession {
             "--sources",
             options.request.sources.join(","),
             ...(options.request.micDeviceId ? ["--mic-device", options.request.micDeviceId] : []),
+            ...(options.microphoneFollow
+                ? [
+                      "--mic-follow",
+                      options.microphoneFollow.mode,
+                      "--call-apps",
+                      options.microphoneFollow.callApps.join(","),
+                  ]
+                : []),
             ...(options.muted?.length ? ["--muted", options.muted.join(",")] : []),
             ...(options.paused ? ["--paused"] : []),
             ...("outDir" in options ? ["--out", options.outDir] : ["--monitor"]),
@@ -481,6 +508,11 @@ export class AudioSession {
             this.systemPathReason = event.reason;
             log.info({ path: event.path, reason: event.reason }, "system sound path");
             this.options.onSystemPath?.(event.path, event.reason);
+        } else if (event.event === "microphone") {
+            const { event: _, lostMs, cause, ...microphone } = event;
+            this.options.onMicrophone?.({ microphone, at: microphone.at, lostMs, cause });
+        } else if (event.event === "microphone-lost") {
+            this.options.onMicrophone?.({ microphone: null, at: event.at, cause: event.cause });
         } else if (event.event === "warning") {
             this.warnings.push(event.message);
             this.options.onWarning?.(event.message);

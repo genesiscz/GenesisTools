@@ -18,6 +18,7 @@ import {
     RpcError,
 } from "@genesiscz/utils/screen-recorder/control";
 import { callRecorder, RecorderClient } from "@genesiscz/utils/screen-recorder/live";
+import { microphoneReasonText } from "@genesiscz/utils/screen-recorder/microphone";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { formatClock, localTime, parseClock } from "@genesiscz/utils/transcribe/render";
 import { type Command, Option } from "commander";
@@ -370,6 +371,10 @@ async function status(opts: { json?: boolean }): Promise<void> {
         );
     } else if (sound) {
         ui.dim("Sound: inside the screen pieces (the setting)");
+    }
+
+    if (state.microphone) {
+        ui.dim(`Microphone: ${state.microphone.name} (${microphoneReasonText(state.microphone.reason)})`);
     }
 
     const blockers = live?.captureBlockers ?? state.captureBlockers;

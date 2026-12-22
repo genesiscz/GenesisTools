@@ -20,6 +20,7 @@ import {
 import { writeMeetingRecordingManifest } from "@app/meetings/lib/recording-manifest";
 import { withTimeout } from "@genesiscz/utils/async";
 import { MeetingLevels } from "@genesiscz/utils/meetings/levels";
+import { QuietMicrophone } from "@genesiscz/utils/meetings/quiet-microphone";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { AudioLevelBlock } from "@genesiscz/utils/screen-recorder/audio-levels";
 import { RPC_ERRORS } from "@genesiscz/utils/screen-recorder/control";
@@ -61,6 +62,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
         const salvageAbort = new AbortController();
         let began = false;
         const levels = run.capture.levels.enabled ? new MeetingLevels(minSeparation) : undefined;
+        const quiet = run.capture.quietMicrophone === "off" ? undefined : new QuietMicrophone();
         let previousLevels: AudioLevelBlock | undefined;
         let stopLevels: (() => void) | undefined;
 
@@ -83,6 +85,7 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
             settings: run.settings,
             audio: run.audio,
             audioMode: run.audioMode,
+            microphoneFollow: run.microphoneFollow,
             soundOnly: Boolean(state.withoutScreen),
             stopOnSignals: true,
             displays: run.displays,
@@ -126,32 +129,43 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
             },
             hooks: {
                 onAudioChange: (change) => run.noteSoundChange(change),
-                onAudioLevels: levels
-                    ? (block) => {
-                          if (previousLevels) {
-                              for (const [source, device] of [
-                                  ["mic", "input"],
-                                  ["system", "output"],
-                              ] as const) {
-                                  if (
-                                      previousLevels[device] &&
-                                      block[device] &&
-                                      previousLevels[device] !== block[device]
-                                  ) {
-                                      run.noteSoundChange({
-                                          kind: "device",
-                                          source,
-                                          atMs: previousLevels.atMs,
-                                          untilMs: block.atMs,
-                                      });
+                onMicrophone: (change) => run.noteMicrophone(change),
+                onAudioLevels:
+                    levels || quiet
+                        ? (block) => {
+                              if (previousLevels) {
+                                  for (const [source, device] of [
+                                      ["mic", "input"],
+                                      ["system", "output"],
+                                  ] as const) {
+                                      if (
+                                          previousLevels[device] &&
+                                          block[device] &&
+                                          previousLevels[device] !== block[device]
+                                      ) {
+                                          run.noteSoundChange({
+                                              kind: "device",
+                                              source,
+                                              atMs: previousLevels.atMs,
+                                              untilMs: block.atMs,
+                                          });
+                                      }
                                   }
                               }
+                              previousLevels = block;
+                              levels?.observe(block);
+                              const { muted } = recording.audio;
+                              const span = quiet?.observe({
+                                  ...block,
+                                  mic: muted.mic ? null : block.mic,
+                                  system: muted.system ? null : block.system,
+                              });
+                              if (span) {
+                                  void run.noteQuiet(span);
+                              }
+                              callWindow?.noteCallLevel(block.system);
                           }
-                          previousLevels = block;
-                          levels.observe(block);
-                          callWindow?.noteCallLevel(block.system);
-                      }
-                    : undefined,
+                        : undefined,
                 onAudioSegment: (segment) => run.keptSound(segment),
                 onAudioWarning: (warning) => {
                     run.note(warning);
@@ -190,6 +204,10 @@ function meetingRecorderConfig(run: MeetingRun, minSeparation?: number, callWind
                 afterLoop: async () => {
                     stopLevels?.();
                     callWindow?.stop();
+                    const lastQuiet = quiet?.end();
+                    if (lastQuiet) {
+                        await run.noteQuiet(lastQuiet);
+                    }
                     // Every end, a failed start after the quit too, starts the quit apps again.
                     await run.relaunchQuitApps();
                     if (!began) {

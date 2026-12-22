@@ -432,6 +432,59 @@ test("duplicate mute events keep the first boundary until unmuted", () => {
     expect(showText(record)).not.toContain("sound lost");
 });
 
+test("sound lost at a change of the microphone names its cause, and only a microphone that never came back ends the track", () => {
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const lossOf = (changes: audioSession.AudioCaptureChange[]) => {
+        const folder = mkdtempSync(join(tmpdir(), "microphone-loss-"));
+        const files = new Set<string>();
+        for (const [source, start, durationMs] of [
+            ["mic", 0, 1000],
+            ["mic", 4000, 1000],
+            ["system", 0, 8000],
+        ] as const) {
+            const file = `audio/${source}-${start}.m4a`;
+            files.add(file);
+            soundModule.appendAudioRow(folder, {
+                file,
+                source,
+                at: new Date(zero + start).toISOString(),
+                durationMs,
+                mutedSpans: [],
+            });
+        }
+        soundLoss.markMeetingSoundLoss({
+            folder,
+            files,
+            changes,
+            spans: [],
+            stoppedMs: zero + 10_000,
+            sources: ["mic", "system"],
+        });
+        return readAudioRows(folder).map((row) => [row.lostSpans ?? [], row.lostSpanReasons ?? []]);
+    };
+    const reason = "Headphones went away";
+    const gone = { kind: "failure", source: "mic", reason } as const;
+
+    expect(
+        lossOf([
+            // The levels see the new device first, and do not know why.
+            { kind: "device", source: "mic", atMs: zero + 3900, untilMs: zero + 4100 },
+            { ...gone, atMs: zero + 1000 },
+            { kind: "device", source: "mic", atMs: zero + 1000, untilMs: zero + 4000, reason },
+        ])
+    ).toEqual([
+        [[[1000, 4000]], [reason]],
+        [[], []],
+        [[], []],
+    ]);
+    // It went away for good while the call went on: the system track is whole.
+    expect(lossOf([{ ...gone, atMs: zero + 5000 }])).toEqual([
+        [[[1000, 4000]], ["screen piece restarted"]],
+        [[[1000, 6000]], [reason]],
+        [[], []],
+    ]);
+});
+
 test("a failed or cancelled salvage leaves its track in the piece folder for the next pass", async () => {
     const folder = mkdtempSync(join(tmpdir(), "salvage-row-fails-"));
     const piece = join(folder, ".piece");

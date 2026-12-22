@@ -218,6 +218,10 @@ export function mergedRecording(
     const markers = [...(from.markers ?? []), ...(into.markers ?? [])].sort(
         (a, b) => Date.parse(a.at) - Date.parse(b.at)
     );
+    const microphones = [...(from.microphones ?? []), ...(into.microphones ?? [])].sort(
+        (a, b) => Date.parse(a.at) - Date.parse(b.at)
+    );
+    const quietSpans = byTime([...(from.quietSpans ?? []), ...(into.quietSpans ?? [])]);
     const warning = later.warning;
     return {
         ...from,
@@ -234,6 +238,8 @@ export function mergedRecording(
         displaySpans: byTime([...(from.displaySpans ?? []), ...(into.displaySpans ?? [])]),
         ...(clock ? { clock } : {}),
         ...(markers.length > 0 ? { markers } : {}),
+        ...(microphones.length > 0 ? { microphones } : {}),
+        ...(quietSpans.length > 0 ? { quietSpans } : {}),
     };
 }
 

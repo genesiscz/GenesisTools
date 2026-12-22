@@ -45,7 +45,7 @@ if (args[0] === "--help") {
         "capture: [--display-id ID] [--follow-focus] [--max-long-side PX] [--control-stdin] mute/unmute | set-mic | set-fps | set-threshold | set-max-long-side\n  [--audio system,mic] [--mic-device UID] [--audio-sidecar]\n  ax-tool audio-devices\n" +
             (fixtureMode === "--fixture-no-audio-session"
                 ? ""
-                : "  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap] [--monitor] [--levels]\n") +
+                : `  ax-tool audio-record --sources mic,system --segment-sec 60 [--without-screen] [--prefer-tap]${fixtureMode === "--fixture-no-mic-follow" ? "" : " [--mic-follow call]"} [--monitor] [--levels]\n`) +
             (fixtureMode?.startsWith("--fixture-until-stop") ? "  capture [--until-stop] and the rotate command\n" : "")
     );
     process.exit(0);
@@ -204,6 +204,29 @@ if (args[0] === "audio-record") {
         "stderr"
     );
     state();
+    if (fixtureMode === "--fixture-microphones") {
+        // Headphones put on in the call, then taken away, and the Mac's own microphone after two seconds. The first
+        // one is reported at once, each other one when its file appears.
+        const now = Date.now();
+        const mac = { event: "microphone", id: "built-in-mic", name: "Mac Microphone", transport: "built-in" };
+        const at = (ms: number) => ({ at: new Date(now + ms).toISOString() });
+        const cause = "Headphones went away";
+        const changes = [
+            { ...mac, ...at(0), reason: "default" },
+            { ...mac, ...at(20), id: "pods", name: "Headphones", transport: "bluetooth", reason: "call" },
+            { event: "microphone-lost", ...at(40), cause },
+            { ...mac, ...at(2040), reason: "gone", lostMs: 2000, cause },
+        ];
+        const { waitForPath } = await import("@genesiscz/utils/fs/watcher");
+        void (async () => {
+            for (const [index, change] of changes.entries()) {
+                if (index > 0) {
+                    await waitForPath(join(outDir, "..", `microphone-${index}`), { timeoutMs: 15_000 });
+                }
+                print(change, "stderr");
+            }
+        })();
+    }
     if (fixtureMode === "--fixture-audio-exit-open-pipes") {
         // A descendant can keep the pipes open after the process exits. Its lifetime is bounded, not polled.
         Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 1500)"], {

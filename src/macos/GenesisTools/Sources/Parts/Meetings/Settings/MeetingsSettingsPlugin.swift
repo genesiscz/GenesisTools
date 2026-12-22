@@ -196,6 +196,30 @@ struct MeetingsRecordingPage: View {
                                      isOn: Binding(get: { capture.soundWithoutScreen ?? true },
                                                    set: { model.set(["global", "capture", "soundWithoutScreen"], $0) }))
                 Divider()
+                NativeSettingsPicker("Microphone",
+                                     detail: capture.recorders?.native?.audio?.micDevice == nil
+                                         ? "Which microphone a recording uses when you put headphones on or off. A Bluetooth microphone is used only while another app uses it, because opening it makes the headphones sound worse."
+                                         : "A microphone is chosen by name in the configuration. It is used while it is connected, and this choice applies without it.",
+                                     identifier: "meetings.capture.microphoneFollow",
+                                     options: [
+                                         NativeSettingsOption("call", "The one the call uses"),
+                                         NativeSettingsOption("system", "The input of the Sound settings"),
+                                         NativeSettingsOption("off", "The one it started with"),
+                                     ],
+                                     selection: Binding(get: { capture.recorders?.native?.audio?.follow ?? "call" },
+                                                        set: { model.set(["global", "capture", "recorders", "native", "audio", "follow"], $0) }))
+                Divider()
+                NativeSettingsPicker("When the microphone hears you very quietly",
+                                     detail: "Your voice stays far under its usual level for two minutes. The notice is silent and comes once for a recording.",
+                                     identifier: "meetings.capture.quietMicrophone",
+                                     options: [
+                                         NativeSettingsOption("notify", "Notify and mark it in the recording"),
+                                         NativeSettingsOption("store", "Only mark it in the recording"),
+                                         NativeSettingsOption("off", "Do nothing"),
+                                     ],
+                                     selection: Binding(get: { capture.quietMicrophone ?? "notify" },
+                                                        set: { model.set(["global", "capture", "quietMicrophone"], $0) }))
+                Divider()
                 NativeSettingsPicker("Displays", detail: "Which screens a recording records.", identifier: "meetings.capture.displays",
                                      options: [
                                          NativeSettingsOption(DisplayPolicy("all"), "All displays", detail: costText(cost?.displayCost("all"))),

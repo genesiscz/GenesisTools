@@ -65,6 +65,7 @@ export const NATIVE_OPTIONAL_FLAGS = [
     "audio-record",
     "--without-screen",
     "--prefer-tap",
+    "--mic-follow",
     "--monitor",
     "--levels",
     "capture-blockers",
@@ -1347,9 +1348,16 @@ export class NativeFrameRecorder extends FrameRecorder {
             log.debug("this ax-tool has no --prefer-tap; the system sound comes through the display stream");
         }
 
+        const microphoneFollow = this.flags.has("--mic-follow") ? options.microphoneFollow : undefined;
+
+        if (options.microphoneFollow && !microphoneFollow) {
+            log.warn("this ax-tool has no --mic-follow; the recording keeps the microphone of its start");
+        }
+
         return AudioSession.start({
             ...options,
             preferTap,
+            microphoneFollow,
             onLevels: this.flags.has("--levels") ? options.onLevels : undefined,
             argv,
             launch: this.context.launch,

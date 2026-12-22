@@ -23,6 +23,8 @@ const audioInputSchema = z.object({
     appPid: z.number(),
     appBundleId: z.string().optional(),
     app: z.string().optional(),
+    /** The input devices it has open; absent from an older ax-tool. */
+    devices: z.array(z.object({ id: z.string(), name: z.string(), transport: z.string() })).optional(),
 });
 export type AudioInput = z.infer<typeof audioInputSchema>;
 
