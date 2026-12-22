@@ -1,5 +1,6 @@
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
+import { askedInAnother, sharedVoiceSchema } from "../../shared-voices/evidence";
 import { voiceFindingOf, voiceFindingSchema } from "./finding";
 
 /** One anonymous voice of a meeting, and why its lines show the name they show. */
@@ -13,6 +14,8 @@ export const voiceReportSchema = voiceFindingSchema.extend({
     firstLine: z.number().int().optional(),
     /** The open question about the whole voice. */
     question: z.string().optional(),
+    /** The question about this voice is asked in another meeting where the same voice speaks. */
+    askedIn: sharedVoiceSchema.shape.askedIn,
 });
 export type VoiceReport = z.infer<typeof voiceReportSchema>;
 
@@ -56,7 +59,8 @@ export function voiceReports(record: Pick<MeetingRecord, "items">): VoiceReport[
     return [...reports.values()]
         .map((report) => {
             const question = questions.get(report.voice);
-            return question ? { ...report, question } : report;
+            const askedIn = question ? undefined : askedInAnother(record.items, report.voice);
+            return { ...report, ...(question ? { question } : {}), ...(askedIn ? { askedIn } : {}) };
         })
         .sort((a, b) => b.lines - a.lines);
 }

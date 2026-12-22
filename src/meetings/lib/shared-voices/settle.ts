@@ -1,0 +1,242 @@
+import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
+import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import {
+    MEETING_UNCHANGED,
+    type MeetingRecord,
+    type MeetingStore,
+    voiceRootMeeting,
+} from "@genesiscz/utils/meetings/record";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
+import type { JournalEntry } from "../decision-actions";
+import { KeptDetections, type KeptVoices } from "../engine/diarization/KeptDetections";
+import { groupAnonymousVoices, sharedVoiceRule } from "../engine/identity/SharedVoices";
+import { resolveUnknownVoices } from "../engine/learning/guess-sources";
+import type { VoiceFinding } from "../engine/words/finding";
+import { resolveEngineRun } from "../engine-jobs/setting";
+import type { QuestionItem } from "../questions";
+import { VoicesApart } from "./apart";
+import { answeredWith, sharedVoiceOf, shareQuestion, waitsElsewhere } from "./evidence";
+import { type GroupMember, planGroup, type SharedChange } from "./plan";
+import { type MeetingVoice, meetingVoices } from "./read";
+
+const { log } = logger.scoped("meetings-shared-voices");
+
+type ReadKept = (record: MeetingRecord) => Promise<KeptVoices[]>;
+
+/** A question of a voice that still asks or waits, or that nobody answered with a person. */
+const undecided = (question: QuestionItem) => question.status === "suggested" || waitsElsewhere(question);
+
+/** The facts of two meetings that say two voices are two people: other names, or a name that one of them rules out. */
+function factsApart(a: VoiceFinding, b: VoiceFinding): boolean {
+    const people = (finding: VoiceFinding, says: "is" | "is-not") =>
+        (finding.facts ?? []).flatMap((fact) => (fact.says === says ? [fact.person] : []));
+    const has = (names: string[], person: string) => names.some((name) => sameName(name, person));
+    const [isA, isB] = [people(a, "is"), people(b, "is")];
+    return (
+        (isA.length > 0 && isB.length > 0 && !isA.some((person) => has(isB, person))) ||
+        isA.some((person) => has(people(b, "is-not"), person)) ||
+        isB.some((person) => has(people(a, "is-not"), person))
+    );
+}
+
+function isCopy(store: MeetingStore, record: MeetingRecord): boolean {
+    try {
+        return voiceRootMeeting(store, record) !== record.id;
+    } catch (error) {
+        log.debug(
+            { error, meeting: record.id },
+            "the origin of a copied record does not read, so its voices join none"
+        );
+        return true;
+    }
+}
+
+/** A voice that nobody knows for sure: no name at all, or a guess that asks or waits. */
+const isOpenVoice = ({ person, question, seconds }: MeetingVoice) =>
+    seconds >= sharedVoiceRule.minSeconds && (person === undefined || (question !== undefined && undecided(question)));
+
+/** The answer is in, here or in the meeting that asked, and the next run says whom the lines show. */
+const isAnswered = ({ question }: MeetingVoice) =>
+    question !== undefined && (answeredWith(question) ?? sharedVoiceOf(question)?.askedIn?.answer) !== undefined;
+
+/**
+ * The voices of all meetings that nobody knows for sure. A copy of a recording exists to compare two ways of work, so it
+ * takes no part. `answered` adds the voices whose question has an answer that no run has seen yet.
+ */
+export async function openVoices(options: {
+    store: MeetingStore;
+    records?: readonly MeetingRecord[];
+    kept?: ReadKept;
+    answered?: boolean;
+}): Promise<MeetingVoice[]> {
+    const { store } = options;
+    const kept = options.kept ?? ((record) => KeptDetections.of(store.folder(record.id)).heard());
+    const voices: MeetingVoice[] = [];
+    for (const record of options.records ?? store.list()) {
+        // Most records have no such voice, and the vectors are the expensive part.
+        if (record.items.some(({ evidence }) => evidence?.voiceGroup !== undefined) && !isCopy(store, record)) {
+            voices.push(...meetingVoices(record, await kept(record)).filter(isOpenVoice));
+        }
+    }
+
+    return options.answered ? voices : voices.filter((voice) => !isAnswered(voice));
+}
+
+/** The voices that are one unknown person in two meetings or more. */
+export function sharedGroups(store: MeetingStore, voices: readonly MeetingVoice[]): MeetingVoice[][] {
+    const told = new VoicesApart(store.root).check();
+    return groupAnonymousVoices(voices, {
+        apart: (a, b) => told(a, b) || factsApart(a.finding, b.finding),
+    }).filter((group) => new Set(group.map(({ meeting }) => meeting)).size > 1);
+}
+
+const memberOf = ({ meeting, voice, seconds, question }: MeetingVoice): GroupMember => ({
+    meeting,
+    voice,
+    seconds,
+    ...(question ? { item: question } : {}),
+});
+
+/** The group that the question of a voice knows, as the records of its meetings are now. */
+function linkedGroup(store: MeetingStore, question: QuestionItem): GroupMember[] {
+    const records = new Map<string, MeetingRecord | undefined>();
+    return (sharedVoiceOf(question)?.voices ?? []).flatMap((voice): GroupMember[] => {
+        if (!records.has(voice.meeting)) {
+            records.set(voice.meeting, store.read(voice.meeting));
+        }
+
+        const record = records.get(voice.meeting);
+        const item = record?.items.find((one) => one.id === voice.question);
+        return record ? [{ ...voice, ...(item?.kind === "question" ? { item } : {}) }] : [];
+    });
+}
+
+/** Whether a run comes by itself to a meeting whose voice got its name in another one. */
+function rerunsIn(store: MeetingStore, config: MeetingsConfig): (meeting: string) => boolean {
+    return (meeting) => {
+        const record = store.read(meeting);
+        return record !== undefined && resolveEngineRun({ record, config }).otherMeetings.value === "guess";
+    };
+}
+
+/** Writes the changes, one record at a time. Answers the meetings that changed. */
+async function apply(
+    store: MeetingStore,
+    changes: readonly SharedChange[],
+    mayClose: (meeting: string) => boolean
+): Promise<string[]> {
+    const changed: string[] = [];
+    for (const [meeting, own] of Map.groupBy(changes, (change) => change.meeting)) {
+        let wrote = false;
+        await store.update(
+            meeting,
+            { command: "suggest", change: "one question for a voice of several meetings" },
+            (record) => {
+                for (const { question, shared } of own) {
+                    const item = record.items.find((one) => one.id === question);
+                    // Somebody may have answered it since the plan was made.
+                    if (item?.kind !== "question" || !undecided(item)) {
+                        continue;
+                    }
+
+                    if (shared?.askedIn && item.status === "suggested" && !mayClose(meeting)) {
+                        continue;
+                    }
+
+                    const next = structuredClone(item);
+                    shareQuestion(next, shared);
+                    if (!Bun.deepEquals(next, item)) {
+                        Object.assign(item, next);
+                        wrote = true;
+                    }
+                }
+
+                return wrote ? undefined : MEETING_UNCHANGED;
+            }
+        );
+        if (wrote) {
+            changed.push(meeting);
+        }
+    }
+
+    return changed;
+}
+
+export interface SettleOptions {
+    store: MeetingStore;
+    config: MeetingsConfig;
+    /** Whether somebody may look at the open questions now. Then none is closed. */
+    inUse?: () => boolean;
+    kept?: ReadKept;
+}
+
+/**
+ * Brings the questions about unknown voices of all meetings in line: one question for each person, in one meeting. It
+ * reads only what is saved. Answers the meetings that changed. An engine run calls it at its end, and it never throws,
+ * because a run that found its names must not fail over this.
+ */
+export async function settleSharedVoices(options: SettleOptions): Promise<string[]> {
+    const { store, config, inUse } = options;
+    try {
+        const records = store.list();
+        const groups =
+            resolveUnknownVoices(config).value === "once"
+                ? sharedGroups(store, await openVoices({ ...options, records }))
+                : [];
+        const rerun = rerunsIn(store, config);
+        const changes = groups.flatMap((group) => planGroup(group.map(memberOf), { rerun }));
+        const planned = new Set(changes.map(({ meeting, question }) => `${meeting}/${question}`));
+        for (const record of records) {
+            for (const item of record.items) {
+                const shared = item.kind === "question" ? sharedVoiceOf(item) : undefined;
+                if (
+                    item.kind === "question" &&
+                    shared &&
+                    undecided(item) &&
+                    !planned.has(`${record.id}/${item.id}`) &&
+                    // Its answer is in another meeting, and the run that compares the voice again decides.
+                    !(shared.askedIn?.answer && rerun(record.id))
+                ) {
+                    changes.push({ meeting: record.id, question: item.id, shared: undefined });
+                }
+            }
+        }
+
+        const changed = await apply(
+            store,
+            changes,
+            (meeting) => !inUse?.() && !roundRunning(join(store.folder(meeting), ANSWER_LOG_FILE))
+        );
+        log.debug({ groups: groups.length, changed: changed.length }, "looked for one voice in several meetings");
+        return changed;
+    } catch (error) {
+        log.warn({ error }, "the unknown voices of the meetings were not compared, so each meeting asks for itself");
+        return [];
+    }
+}
+
+/**
+ * A person answered, skipped or took back the answer of a question that asks for several meetings. The next meeting asks,
+ * or the others get to know that the answer is there. Answers the meetings that have to compare their voice again.
+ */
+export async function settleAfterDecision(
+    options: Pick<SettleOptions, "store" | "config">,
+    entry: JournalEntry
+): Promise<string[]> {
+    const { store, config } = options;
+    const record = store.read(entry.meeting);
+    const asked = entry.changes.flatMap(({ id }) => {
+        const item = record?.items.find((one) => one.id === id);
+        return item?.kind === "question" && sharedVoiceOf(item) ? [item] : [];
+    });
+    const again: string[] = [];
+    for (const question of asked) {
+        const changes = planGroup(linkedGroup(store, question), { rerun: rerunsIn(store, config) });
+        await apply(store, changes, () => true);
+        again.push(...changes.flatMap(({ meeting, rerun }) => (rerun ? [meeting] : [])));
+    }
+
+    return [...new Set(again)];
+}

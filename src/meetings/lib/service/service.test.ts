@@ -4668,6 +4668,13 @@ async function captureExamples(): Promise<Example[]> {
             "dryRun: read only; a library with no repeated line lists none."
         );
         await ask(window, "voices.recheck", {}, "without apply: read only; a library with no correction finds none.");
+        await ask(
+            window,
+            "voices.unknown",
+            {},
+            "read only; a store without an unknown voice of several meetings lists nobody."
+        );
+        await ask(window, "voices.apart", { voice: "abcdef123456" });
     } finally {
         env.testing.set("GENESIS_TOOLS_HOME", home);
     }
@@ -5525,7 +5532,10 @@ describe("recoverable meeting finish", () => {
             reports.push(report);
             throw new Error("comparison sink closed");
         };
+        const settle = spyOn(await import("../shared-voices/settle"), "settleSharedVoices");
         const first = await finishMeeting(params, { store, excerptTrial, onSelection });
+        expect(settle).toHaveBeenCalledTimes(1);
+        settle.mockRestore();
         expect(first.committed).toBeTrue();
         expect(calls).toBe(1);
         expect(reports[0]).toMatchObject({ status: "compared", selected: [] });

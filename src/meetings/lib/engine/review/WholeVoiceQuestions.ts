@@ -11,6 +11,7 @@ import {
     type RangeItem,
     reviewEvidenceOf,
 } from "../../questions";
+import { answeredAs, sharedVoiceOf, shareQuestion, waitsElsewhere } from "../../shared-voices/evidence";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
 import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
@@ -267,6 +268,10 @@ function questionAbout(
 /**
  * Brings the open questions about whole voices to what this run heard: their lines, candidates and text. It closes a
  * question whose voice is gone, has a sure name now, or has no open line left.
+ *
+ * A question that waits for the answer of another meeting goes on waiting. When that answer came and the voice now has
+ * this name, somebody was asked already, so nobody is asked again. When the voice has another name or none, the question
+ * of this meeting asks after all.
  */
 export function refreshVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): void {
     if (!context.voiceNames) {
@@ -274,15 +279,22 @@ export function refreshVoiceQuestions(items: readonly MeetingItem[], context: Qu
     }
 
     for (const question of items) {
-        if (!aboutVoice(question) || question.status !== "suggested" || question.decision) {
+        const waits = question.kind === "question" && waitsElsewhere(question);
+        if (!aboutVoice(question) || (question.status !== "suggested" && !waits) || question.decision) {
             continue;
         }
 
         const voice = context.voiceNames.voices.get(String(question.evidence?.voiceGroup));
+        if (waits && answeredAs(question, voice?.name.person)) {
+            continue;
+        }
+
+        const shared = sharedVoiceOf(question);
         const now = voice && needsAnswer(voice) ? questionAbout(voice, items, context) : undefined;
         if (now) {
             delete question.clip;
             Object.assign(question, now);
+            shareQuestion(question, shared?.askedIn?.answer === undefined ? shared : undefined);
         } else {
             question.status = "rejected";
             question.evidence = { ...question.evidence, retired: "voice-names" };
@@ -383,10 +395,13 @@ export function settleLineQuestions(items: readonly MeetingItem[], context: Ques
  * no saved sample yet: one answer gives the first one.
  */
 export function wholeVoiceQuestions(items: readonly MeetingItem[], context: QuestionContext): NewQuestion[] {
-    // An open question still asks; a skipped or answered one was a decision about the voice.
+    // An open question still asks, also when it asks in another meeting; a skipped or answered one was a decision about
+    // the voice.
     const asked = new Set(
         items.flatMap((item) =>
-            aboutVoice(item) && item.evidence?.retired === undefined ? [item.evidence?.voiceGroup] : []
+            aboutVoice(item) && (item.evidence?.retired === undefined || waitsElsewhere(item))
+                ? [item.evidence?.voiceGroup]
+                : []
         )
     );
     return [...(context.voiceNames?.voices.values() ?? [])]

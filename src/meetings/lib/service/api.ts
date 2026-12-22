@@ -69,6 +69,7 @@ import { marksCheckParamsSchema, marksCheckReportSchema } from "../own-recording
 import { ownWordsMadeSchema, ownWordsParamsSchema, ownWordsPlanSchema } from "../own-recording/words-schema";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
 import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
+import { LEAST_ID_LENGTH, unknownVoicesSchema } from "../shared-voices/report-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import { meetingSourcesReportSchema } from "../source-report-schema";
@@ -1894,6 +1895,26 @@ export const voicesList = defineMethod({
     doc: "Read project voice samples, their meeting, seat, track, transcript times and words. An attended person without a sample has an empty samples array. mergeHints names two listed owners the people list joins by name while their samples stay apart, with the merge command that joins them. soundsLike and otherLine mark a sample that supports no name; nearHeard counts the samples a person played that decided it. Saves nothing.",
     effect: "read",
 });
+export const voicesUnknown = defineMethod({
+    name: "voices.unknown",
+    params: z.object({ meeting: meetingRef.optional() }).strict(),
+    result: unknownVoicesSchema,
+    doc: "List the unknown people who speak in several meetings: in each meeting the voice's id, what its lines show, how long it speaks and whether its question asks here or waits for another meeting. meeting: only the people of that one. alone counts the unknown voices of one meeting. Saves nothing.",
+    effect: "read",
+});
+export const voicesApart = defineMethod({
+    name: "voices.apart",
+    params: z
+        .object({
+            voice: z.string().min(LEAST_ID_LENGTH),
+            from: z.array(z.string().min(LEAST_ID_LENGTH)).min(1).optional(),
+            undo: z.boolean().optional(),
+        })
+        .strict(),
+    result: z.object({ voice: z.string(), from: z.array(z.string()), changed: z.number().int() }),
+    doc: "Say that a voice of voices.unknown is not the same person as in the other meetings (from: only as in these voices). It is kept, and the voice asks for itself again. undo: true takes it back. changed counts the statements that this added or removed.",
+    effect: "reversible",
+});
 export const voicesPreview = defineMethod({
     name: "voices.preview",
     params: z.object({ meeting: meetingRef }).strict(),
@@ -2288,6 +2309,8 @@ export const VOICES_METHODS = [
     voicesReject,
     voicesUndo,
     voicesRecheck,
+    voicesUnknown,
+    voicesApart,
     voicesRename,
     voicesQuality,
     voiceBackfill,

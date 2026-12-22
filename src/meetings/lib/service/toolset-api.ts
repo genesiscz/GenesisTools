@@ -55,6 +55,7 @@ import {
     momentSave,
     voiceBackfill,
     voiceEnrol,
+    voicesApart,
     voicesApply,
     voicesCorrections,
     voicesDedupe,
@@ -70,6 +71,7 @@ import {
     voicesRename,
     voicesSample,
     voicesUndo,
+    voicesUnknown,
     voicesWithdraw,
 } from "./api";
 
@@ -1352,6 +1354,14 @@ export const voiceLibraryMethods = {
     recheck: defineMethod({
         ...voicesRecheck,
         doc: `Return the names that agents confirmed from the voice alone and that rest on voice samples a correction took from the person since: { status, samples, affected, people, planToken }. Saves nothing; { apply: true } makes them suggestions again after a backup and returns the token for voices.undo. A name a person confirmed never changes. CLI: ${toolCommand("meetings voices recheck")} [--apply] --json.`,
+    }),
+    unknown: defineMethod({
+        ...voicesUnknown,
+        doc: `Return the unknown people who speak in several meetings: { setting, people: [{ seat, meetings, seconds, voices: [{ id, meeting, title, shownAs, seconds, lines, atSec, question?, state }] }], alone }. state says whether the question asks there (asks) or waits for the one of another meeting (waits). { meeting }: only the people of that meeting. CLI: ${toolCommand("meetings voices unknown")} [--meeting <id>] --json.`,
+    }),
+    apart: defineMethod({
+        ...voicesApart,
+        doc: `Say that the voice { voice: id } of voices.unknown is not the same person as in the other meetings, or with { from: [ids] } not as in these; it is kept, and the voice asks for itself again. { undo: true } takes it back. CLI: ${toolCommand("meetings voices apart")} <voice> [<other>...] [--undo] --json.`,
     }),
     rename: defineMethod({
         ...voicesRename,

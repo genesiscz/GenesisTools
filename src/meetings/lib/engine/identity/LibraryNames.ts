@@ -1,6 +1,8 @@
 import type { VoiceLibrarySnapshot, VoiceSample } from "@genesiscz/utils/meetings/voice-library";
 import { groupedOwners } from "@genesiscz/utils/meetings/voice-library";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
+import type { Seat } from "../../sound";
+import { staysOnItsSide } from "../learning/guess-sources";
 import { samePersonOwner } from "../learning/voice-owners";
 import { type GroupCandidate, type GroupName, type GroupVoice, nameGroups } from "./GroupNaming";
 
@@ -8,6 +10,8 @@ import { type GroupCandidate, type GroupName, type GroupVoice, nameGroups } from
 interface HeardVoice extends GroupVoice {
     /** The encoder of the vector. Only samples of the same encoder compare. */
     readonly model?: string;
+    /** The side the voice was heard on. A whole voice that only facts name compares with this side alone. */
+    readonly seat?: Seat;
 }
 
 /**
@@ -40,6 +44,14 @@ function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => stri
     });
 }
 
+interface LibraryNamesInput {
+    groups: readonly HeardVoice[];
+    view: VoiceLibrarySnapshot;
+    listed?: readonly string[];
+    /** The one name a person stands under in this meeting. */
+    personName: (name: string) => string;
+}
+
 /**
  * Names voices with every saved voice that may support a guess, for a recording whose people the seats and the project
  * do not say. Every name is a guess to check.
@@ -47,13 +59,29 @@ function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => stri
  * With `listed` (somebody was seen in the meeting) only those people compete, under the limits of a closed list.
  * Without it everybody in the library does, each voice alone, and a voice under the limits of `openList` stays unnamed.
  */
-export function nameGroupsByLibrary(input: {
-    groups: readonly HeardVoice[];
-    view: VoiceLibrarySnapshot;
-    listed?: readonly string[];
-    /** The one name a person stands under in this meeting. */
-    personName: (name: string) => string;
-}): GroupName[] {
+export function nameGroupsByLibrary(input: LibraryNamesInput): GroupName[] {
+    const { view, groups } = input;
+    const { samples } = view.library;
+    if (!samples.some(({ source }) => staysOnItsSide(source))) {
+        return namesOfOneView(input);
+    }
+
+    return [...Map.groupBy(groups, ({ seat }) => seat)].flatMap(([seat, own]) =>
+        namesOfOneView({
+            ...input,
+            groups: own,
+            view: {
+                ...view,
+                library: {
+                    ...view.library,
+                    samples: samples.filter((sample) => !staysOnItsSide(sample.source) || sample.seat === seat),
+                },
+            },
+        })
+    );
+}
+
+function namesOfOneView(input: LibraryNamesInput): GroupName[] {
     const { view, listed } = input;
     const groups = input.groups.filter((group) => group.model !== undefined && group.model === view.library.model);
     const known = peopleOf(view, input.personName);

@@ -1,7 +1,9 @@
 import {
     type MeetingsConfig,
+    VOICE_UNKNOWN_ASKS,
     VOICE_WITNESS_USES,
     type VoiceGuessSource,
+    type VoiceUnknownAsks,
     type VoiceWitnessUse,
 } from "@genesiscz/utils/meetings/config";
 import type { Origin, SampleSource } from "@genesiscz/utils/meetings/voice-library";
@@ -9,6 +11,9 @@ import { chooseSetting, type Resolved, savedSetting } from "../../settings/level
 
 /** In the blind replay no meeting got a judged line wrong by it, and fewer voices asked (ADR 0125). */
 export const VOICE_WITNESSES_DEFAULT: VoiceWitnessUse = "teach";
+
+/** On the judged voices no group joined two people, and 15 of 64 open questions about voices went away (ADR 0128). */
+export const VOICE_UNKNOWN_DEFAULT: VoiceUnknownAsks = "once";
 
 /** The sample origins a person saved without an answered question. Neither can prove a confirmed item. */
 export type PersonOrigin = Extract<Origin, "enrol" | "assign">;
@@ -24,6 +29,11 @@ export function voiceGuessSource(config: Pick<MeetingsConfig, "meetings">): Voic
     return config.meetings.voices.guessFrom;
 }
 
+function savedWholeVoices(config: Pick<MeetingsConfig, "meetings" | "projects">, project: string | undefined) {
+    const own = project === undefined ? undefined : config.projects[project]?.voices?.wholeVoices;
+    return savedSetting({ project: own, global: config.meetings.voices.wholeVoices }).value;
+}
+
 /**
  * Whether the whole voices of a project teach, and whether its meetings guess from the whole voices of others
  * (`meetings.voices.wholeVoices`, or the project's own value).
@@ -32,8 +42,16 @@ export function wholeVoicesTeach(
     config: Pick<MeetingsConfig, "meetings" | "projects">,
     project: string | undefined
 ): boolean {
-    const own = project === undefined ? undefined : config.projects[project]?.voices?.wholeVoices;
-    return savedSetting({ project: own, global: config.meetings.voices.wholeVoices }).value === "answers";
+    return savedWholeVoices(config, project) === "answers";
+}
+
+/** How the meetings ask about one unknown voice (`meetings.voices.unknown`): one value for every project. */
+export function resolveUnknownVoices(config: Pick<MeetingsConfig, "meetings">): Resolved<VoiceUnknownAsks> {
+    return chooseSetting(
+        "meetings.voices.unknown",
+        { global: config.meetings.voices.unknown },
+        { values: VOICE_UNKNOWN_ASKS, fallback: VOICE_UNKNOWN_DEFAULT, whenUnknown: "each" }
+    );
 }
 
 /** What the facts of a meeting may do with its voices (`meetings.voices.witnesses`): one value for every project. */
@@ -50,13 +68,23 @@ export interface WholeVoiceTeachers {
     readonly answers: boolean;
     /** `meetings.voices.witnesses` at `teach`: one value for every project. */
     readonly facts: boolean;
+    /**
+     * Of the answers only those that nothing else carries on: in a meeting without a project, and about a voice of
+     * several meetings. True unless somebody saved `off`.
+     */
+    readonly stranded?: boolean;
 }
 
 export function wholeVoiceTeachers(
     config: Pick<MeetingsConfig, "meetings" | "projects">,
     project: string | undefined
 ): WholeVoiceTeachers {
-    return { answers: wholeVoicesTeach(config, project), facts: resolveVoiceWitnesses(config).value === "teach" };
+    const answers = savedWholeVoices(config, project);
+    return {
+        answers: answers === "answers",
+        facts: resolveVoiceWitnesses(config).value === "teach",
+        stranded: answers === undefined || answers === "answers",
+    };
 }
 
 /** The line key of a whole voice that only the facts of its meeting name (`wholeVoicesOf`). */

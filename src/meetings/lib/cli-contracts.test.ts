@@ -763,6 +763,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
         expect(tree.aliases()).toContain("voice");
         expect(tree.commands.map((command) => command.name()).sort()).toEqual([
             "add",
+            "apart",
             "apply",
             "backfill",
             "collect",
@@ -783,6 +784,7 @@ test("voices has one tree, the voice alias, and all old and new subcommands", as
             "samples",
             "score",
             "undo",
+            "unknown",
         ]);
     }
 });

@@ -9,8 +9,10 @@ import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-libra
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { OpenedMeeting } from "../../opened-meeting";
+import type { QuestionItem } from "../../questions";
 import { questionView } from "../../questions";
 import { reviewRow } from "../../review-rows";
+import { shareQuestion } from "../../shared-voices/evidence";
 import { showText } from "../../show-text";
 import { saveSourceCopy } from "../../source-copy";
 import { sourceRefOf } from "../../sources";
@@ -1346,6 +1348,49 @@ describe("suggestions from whole voices", () => {
         });
         const left = agreed.questions.filter((question) => question.status === "suggested");
         expect(left.map((question) => question.evidence?.voiceGroup)).toEqual(["C3"]);
+    });
+
+    test("a question that another meeting asks waits, and asks after all when the answer there is not the name here", async () => {
+        const first = await planned();
+        const waiting = (answer?: string) => {
+            const items = structuredClone(first.items);
+            const question = items.find(
+                (item): item is QuestionItem => item.kind === "question" && item.evidence?.voiceGroup === "C3"
+            )!;
+            // The voice had one line less when its question began to wait.
+            question.decides = question.decides.slice(1);
+            shareQuestion(question, {
+                voices: [
+                    { meeting: "planning", voice: "C3", seconds: 60, question: question.id },
+                    { meeting: "retro", voice: "R7", seconds: 600, question: "i4" },
+                ],
+                askedIn: { meeting: "retro", question: "i4", ...(answer ? { answer } : {}) },
+            });
+            return items;
+        };
+        const about = async (items: typeof first.items, person?: string) => {
+            const guessed = HEARD.map((one) =>
+                person && one.group === "C3" ? sound("C3", person, { confidence: 0.6 }) : one
+            );
+            const { questions } = await planned({ items, sound: guessed });
+            const [question, ...more] = questions.filter((item) => item.evidence?.voiceGroup === "C3");
+            expect(more).toEqual([]);
+            return question!;
+        };
+        const span = "This voice speaks in 2 meetings, 11 minutes in all. ";
+        const waits = await about(waiting(), TOMAS);
+        expect([waits.status, waits.evidence?.retired]).toEqual(["rejected", "asked-in-another-meeting"]);
+        // It waits with what this run heard.
+        expect(waits.question).toStartWith(`${span}One voice speaks 4 lines. The voice sounds like ${TOMAS}.`);
+
+        expect((await about(waiting(ALICE), ALICE)).status).toBe("rejected");
+        for (const person of [TOMAS, undefined]) {
+            const asks = await about(waiting(ALICE), person);
+            expect(asks).toMatchObject({ status: "suggested", decides: waits.decides });
+            expect(asks.question).not.toContain("meetings");
+            expect(asks.evidence).not.toHaveProperty("retired");
+            expect(asks.evidence).not.toHaveProperty("sharedVoice");
+        }
     });
 
     test("a voice its own side's samples name for sure asks nothing, unless the words name somebody else", async () => {

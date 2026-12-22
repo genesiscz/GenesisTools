@@ -548,6 +548,8 @@ describe("toolset method names", () => {
             reject: { id, person, reason: "wrong-person" },
             remove: { project: "harbor", person, sample: 1, preview: true },
             recheck: { apply: true },
+            unknown: { meeting: "fixture" },
+            apart: { voice: "abcdef", undo: true },
             undo: { token: "correction-fixture" },
             rename: { from: { name: person }, to: { name: "Wren Example" }, preview: true },
             apply: { meeting: "fixture" },
@@ -564,6 +566,8 @@ describe("toolset method names", () => {
             ["reject", "voices.reject", () => voices.reject(inputs.reject)],
             ["remove", "voices.remove", () => voices.remove(inputs.remove)],
             ["recheck", "voices.recheck", () => voices.recheck(inputs.recheck)],
+            ["unknown", "voices.unknown", () => voices.unknown(inputs.unknown)],
+            ["apart", "voices.apart", () => voices.apart({ voice: "abcdef", undo: true })],
             ["undo", "voices.undo", () => voices.undo(inputs.undo)],
             ["rename", "voices.rename", () => voices.rename(inputs.rename)],
             ["apply", "voices.apply", () => voices.apply(inputs.apply)],
@@ -927,6 +931,7 @@ describe("toolset method names", () => {
                 { value: "run", from: "global" },
                 { value: "off", from: "default" },
                 { key: "meetings.voices.witnesses", value: "teach", from: "default" },
+                { key: "meetings.voices.unknown", value: "once", from: "default" },
             ],
         });
         await meetings.jobs.set({ key: "engine.onBattery", clear: true });

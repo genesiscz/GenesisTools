@@ -1753,6 +1753,9 @@ withFfprobe(
         const { runSuggest } = await import("./suggest-run");
         const model = await import("./engine/words/model");
         const { store, record, kept, detect } = await heardMeeting();
+        // One question for a voice of several meetings is settled at the end of a run that heard its voices.
+        const settle = spyOn(await import("./shared-voices/settle"), "settleSharedVoices");
+        restore.push(() => settle.mockRestore());
         const ask = spyOn(model, "modelWitness").mockImplementation(() => {
             throw new Error("a run after answers asks no model");
         });
@@ -1771,10 +1774,12 @@ withFfprobe(
         expect((await run()).unheard).toMatchObject([{ reason: "not heard yet" }]);
         expect(readFileSync(store.path(record.id))).toEqual(untouched);
         expect(detect).not.toHaveBeenCalled();
+        settle.mockClear();
 
         writeFileSync(kept.file, SafeJSON.stringify({ version: 1, rows: [] }));
         const heard = await run();
         expect(heard.unheard ?? []).toEqual([]);
+        expect(settle).toHaveBeenCalledTimes(1);
         expect(heard.words).toEqual({ witness: "rules", calls: [] });
         // The voice of the call owns no line: it only leads mixed ones, and has a number there.
         expect(heard.voices).toMatchObject({ people: 1, numbers: 1 });

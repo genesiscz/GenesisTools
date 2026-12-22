@@ -248,6 +248,7 @@ describe("the setting", () => {
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
                 { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
                 { key: "meetings.voices.witnesses", value: "teach", from: "default", saved: {}, fallback: "teach" },
+                { key: "meetings.voices.unknown", value: "once", from: "default", saved: {}, fallback: "once" },
             ],
         });
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
@@ -258,6 +259,7 @@ describe("the setting", () => {
             ["wait", "run"],
             ["off", "summary"],
             ["teach", "name", "off"],
+            ["once", "each"],
         ]);
         expect((await engineSettings({ config: store })).settings[0]).toMatchObject({
             value: "guess",
@@ -277,7 +279,7 @@ describe("the setting", () => {
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
         expect(() => parseEngineSettingKey("battery")).toThrow(
-            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.otherMeetings, engine.onBattery, engine.afterFinish, meetings.voices.witnesses"
+            "engine.afterRecording, sources.recorder.words.afterRecording, engine.afterAnswers, engine.otherMeetings, engine.onBattery, engine.afterFinish, meetings.voices.witnesses, meetings.voices.unknown"
         );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
@@ -302,13 +304,14 @@ describe("the setting", () => {
         const teachers = async () => wholeVoiceTeachers(await store.read(), "orchard").facts;
         expect(await teachers()).toBe(true);
         const saved = await setEngineSetting({ config: store, key, value: "name" });
-        expect(saved.settings.at(-1)).toMatchObject({ key, value: "name", from: "global", saved: { global: "name" } });
+        const rowOf = ({ settings }: typeof saved) => settings.find((row) => row.key === key);
+        expect(rowOf(saved)).toMatchObject({ value: "name", from: "global", saved: { global: "name" } });
         expect(await teachers()).toBe(false);
         await expect(setEngineSetting({ config: store, key, value: "off", project: "orchard" })).rejects.toThrow(
             "one value for every meeting"
         );
         const cleared = await setEngineSetting({ config: store, key, clear: true });
-        expect(cleared.settings.at(-1)).toMatchObject({ value: "teach", from: "default", saved: {} });
+        expect(rowOf(cleared)).toMatchObject({ value: "teach", from: "default", saved: {} });
     });
 
     test("the words of our own recording are one value for every meeting, saved and cleared at the same door", async () => {

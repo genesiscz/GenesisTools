@@ -347,7 +347,7 @@ export function registerJobsCommand(program: Command): void {
     jobs.command("set")
         .argument(
             "<key>",
-            "engine.afterRecording (guess, off), sources.recorder.words.afterRecording or ownWords (when-missing, off; for every project), engine.afterAnswers (guess, off), engine.otherMeetings (guess, off), engine.onBattery (wait, run), engine.afterFinish (off, summary) or meetings.voices.witnesses or witnesses (teach, name, off; for every project)"
+            "engine.afterRecording (guess, off), sources.recorder.words.afterRecording or ownWords (when-missing, off; for every project), engine.afterAnswers (guess, off), engine.otherMeetings (guess, off), engine.onBattery (wait, run), engine.afterFinish (off, summary) meetings.voices.witnesses or witnesses (teach, name, off; for every project) or meetings.voices.unknown or unknown (once, each; for every project)"
         )
         .argument("[value]", "the value to save")
         .description("Save one of these settings for every project, or for one")

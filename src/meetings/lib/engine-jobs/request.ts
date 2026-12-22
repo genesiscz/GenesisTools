@@ -8,6 +8,7 @@ import type { JournalEntry } from "../decision-actions";
 import { wantsOwnWords } from "../own-recording/setting";
 import { openQuestions } from "../questions";
 import { launchMeetingsService, meetingsServiceDir } from "../service/launch";
+import { settleAfterDecision } from "../shared-voices/settle";
 import { type EngineJob, type EngineJobTrigger, isActive, KEPT_VOICES_TRIGGERS, quietMs } from "./job";
 import { ownRunSetting, resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
@@ -166,6 +167,10 @@ export async function requestAfterDecision(
         });
     }
 
+    if (entry && isPersonActor(entry.actor.kind)) {
+        await compareElsewhere(store, entry, options);
+    }
+
     if (!entry || !speaks) {
         return undefined;
     }
@@ -185,6 +190,29 @@ export async function requestAfterDecision(
     }
 
     return job;
+}
+
+/**
+ * The question asked for a voice of several meetings: the others go on from its answer (ADR 0128). Their runs have the
+ * rank of the runs for a changed voice, so they wait for the end of the answers and for power. Never throws.
+ */
+async function compareElsewhere(store: MeetingStore, entry: JournalEntry, options: AfterOptions): Promise<void> {
+    try {
+        const config = await (options.config ?? new MeetingsConfigStore()).read();
+        for (const meeting of await settleAfterDecision({ store, config }, entry)) {
+            await requestByItself(
+                store,
+                meeting,
+                {
+                    trigger: "voices",
+                    reason: "The question about a voice of this meeting was answered in another one.",
+                },
+                { ...options, launch: false }
+            );
+        }
+    } catch (error) {
+        log.warn({ error, meeting: entry.meeting }, "the other meetings of an answered voice were not told");
+    }
 }
 
 /** The person ended the round, so the run after the answers of this meeting starts now. Never throws. */
@@ -221,7 +249,7 @@ function launchLater(launch: LaunchEngine | false | undefined): void {
 async function requestByItself(
     store: MeetingStore,
     meeting: string,
-    { trigger, quietUntil }: { trigger: EngineJobTrigger; quietUntil?: string },
+    { trigger, quietUntil, reason }: { trigger: EngineJobTrigger; quietUntil?: string; reason?: string },
     options: AfterOptions
 ): Promise<EngineJob | undefined> {
     try {
@@ -245,6 +273,7 @@ async function requestByItself(
             meeting,
             trigger,
             ...(quietUntil ? { quietUntil } : {}),
+            ...(reason ? { reason } : {}),
             ...(options.jobs ? { jobs: options.jobs } : {}),
             ...(launch === undefined ? {} : { launch }),
         });

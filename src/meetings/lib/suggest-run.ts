@@ -63,6 +63,8 @@ import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingReviewDoor, requestMeetingQuestionReview } from "./person-door";
 import { roomDeviceOffers } from "./room-devices";
 import { errorText } from "./shared";
+import { waitsElsewhere } from "./shared-voices/evidence";
+import { settleSharedVoices } from "./shared-voices/settle";
 import { preparePreviewLabels, proposeSpeakerLabels } from "./speaker-labels";
 import { directoryMatcher, type SamePerson } from "./speaker-scores";
 import {
@@ -260,6 +262,17 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
         }
 
         warnings.push(...saved.warnings);
+
+        if (options.rules.some((rule) => rule !== "terms")) {
+            // A voice that also speaks in other meetings has one question in all of them, so a new one can wait at once.
+            const { questionsInUse: inUse } = options;
+            await settleSharedVoices({ store, config: saved.config, ...(inUse ? { inUse } : {}) });
+            const now = new Map(store.read(record.id)?.items.map((item) => [item.id, item]));
+            saved.fresh = saved.fresh.flatMap((item) => {
+                const after = now.get(item.id) ?? item;
+                return after.kind === "question" && waitsElsewhere(after) ? [] : [after];
+            });
+        }
 
         if (options.actor) {
             using _review = prof.section("review-request");
@@ -760,11 +773,10 @@ function voiceTiers(opened: OpenedMeeting, engine: MeetingEngine, config: Meetin
     const { store, record } = opened;
     const { learn } = engine.mode.parts;
     const source = voiceGuessSource(config);
+    const wholeVoices = (project: string | undefined) => wholeVoiceTeachers(config, project);
     return {
-        own: lazy(() =>
-            RecordingProfiles.read(store, record, learn, source, (project) => wholeVoiceTeachers(config, project))
-        ),
-        everybody: lazy(() => RecordingProfiles.everybody(store, record, learn, source)),
+        own: lazy(() => RecordingProfiles.read(store, record, learn, source, wholeVoices)),
+        everybody: lazy(() => RecordingProfiles.everybody(store, record, learn, source, wholeVoices)),
         library: lazy(() => readVoiceLibrary()),
         profiles: lazy(() => wordProfiles({ store, record, personName: meetingNamer(record, opened.peopleMerges) })),
     };
@@ -853,6 +865,7 @@ async function nameHeardVoices(options: {
     const words = resolveWords({ config, ...(record.project ? { project: record.project } : {}) }).witness.value;
     if (engine.wholeVoices && grouped.groups && enabled && words !== "off") {
         const witness = askModel ? words : "rules";
+        const guess = record.project || options.learning ? read?.guess : tiers.everybody();
         const named = await prof.measureAsync("speakers.words-witness", () =>
             nameMeetingVoices({
                 witness,
@@ -885,7 +898,8 @@ async function nameHeardVoices(options: {
                     mutedCarrySec: evidence?.mutedCarrySec,
                     stays: inputs.presence,
                     sampled: sampledPeople({
-                        views: [tiers.library(), ...(read?.guess ? [read.guess.voiceLibrary()] : [])],
+                        // Without a project the first read gives nothing, and the read of everybody holds the whole voices.
+                        views: [tiers.library(), ...(guess ? [guess.voiceLibrary()] : [])],
                         same: samePerson(opened.peopleMerges),
                     }),
                 },

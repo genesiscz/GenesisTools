@@ -407,6 +407,9 @@ export class MeetingsToolset extends ReplToolset {
                         rename: serviceCall("voices.rename"),
                         sample: resolveSample,
                         undo: serviceCall("voices.undo"),
+                        unknown: (params: MeetingsParams<"voices.unknown"> = {}) =>
+                            withMeetingsClient((client) => client.call("voices.unknown", params)),
+                        apart: serviceCall("voices.apart"),
                     }
                 ),
                 schema: (input: z.input<typeof schemaMethod.params> = {}) =>

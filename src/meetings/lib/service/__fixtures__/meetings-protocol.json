@@ -125,6 +125,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -152,7 +154,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "7b897aa2c735"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -1605,6 +1607,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -1632,7 +1636,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "7b897aa2c735"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -7564,6 +7568,8 @@
             "voices.reject",
             "voices.undo",
             "voices.recheck",
+            "voices.unknown",
+            "voices.apart",
             "voices.rename",
             "voices.quality",
             "voice.backfill",
@@ -7591,7 +7597,7 @@
             "voices.job",
             "job.changed"
           ],
-          "version": "7b897aa2c735"
+          "version": "ff55afb7c3f6"
         }
       }
     },
@@ -8666,12 +8672,59 @@
       }
     },
     {
+      "method": "voices.unknown",
+      "direction": "client→service",
+      "note": "read only; a store without an unknown voice of several meetings lists nobody.",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "method": "voices.unknown",
+        "params": {}
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 147,
+        "result": {
+          "setting": "once",
+          "people": [],
+          "alone": 0
+        }
+      }
+    },
+    {
+      "method": "voices.apart",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "method": "voices.apart",
+        "params": {
+          "voice": "abcdef123456"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 148,
+        "error": {
+          "code": 1100,
+          "message": "No unknown voice has the id abcdef123456.",
+          "data": {
+            "code": "failed"
+          },
+          "stack": "<stack>",
+          "issue": {
+            "tool": "meetings"
+          }
+        }
+      }
+    },
+    {
       "method": "voices.rename",
       "direction": "client→service",
       "note": "preview: read only. A target the people list knows becomes a people merge (undo people.unmerge); a new name re-keys the samples (undo voices.undo).",
       "request": {
         "jsonrpc": "2.0",
-        "id": 147,
+        "id": 149,
         "method": "voices.rename",
         "params": {
           "from": {
@@ -8685,7 +8738,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 147,
+        "id": 149,
         "result": {
           "status": "preview",
           "mechanism": "merge",
@@ -8707,7 +8760,7 @@
       "note": "without apply: read only; no old answer finds none.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 150,
         "method": "items.recheck",
         "params": {
           "meeting": "2026-11-03-1400-retro"
@@ -8715,7 +8768,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 148,
+        "id": 150,
         "result": {
           "status": "preview",
           "items": [],
@@ -8737,7 +8790,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 151,
         "method": "items.undoRecheck",
         "params": {
           "token": "missing"
@@ -8745,7 +8798,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 149,
+        "id": 151,
         "error": {
           "code": 1100,
           "message": "No recheck of answers has the token missing. `items recheck --apply` prints it.",
@@ -8764,7 +8817,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 152,
         "method": "voices.quality",
         "params": {
           "project": "Atlas"
@@ -8772,7 +8825,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 150,
+        "id": 152,
         "result": {
           "learnt": []
         }
@@ -8783,7 +8836,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 152,
+        "id": 154,
         "method": "voices.jobs",
         "params": {
           "project": "Empty-fixture"
@@ -8791,7 +8844,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 152,
+        "id": 154,
         "result": []
       }
     },
@@ -8800,7 +8853,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 155,
         "method": "voices.jobs.cancel",
         "params": {
           "id": "missing"
@@ -8808,7 +8861,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 153,
+        "id": 155,
         "result": null
       }
     },
@@ -8840,7 +8893,7 @@
       "note": "The engine writes the same items now: data.job is the running job.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 156,
         "method": "meeting.finish",
         "params": {
           "ref": "2026-11-03-1000-design-review",
@@ -8849,7 +8902,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 154,
+        "id": 156,
         "error": {
           "code": 1100,
           "message": "The engine still works on this meeting. Step 1 of 5: Not started yet. Follow it: tools meetings jobs follow g0fixture Nothing was changed.",
@@ -8883,7 +8936,7 @@
       "note": "The meeting has an active job, so this joins it.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 157,
         "method": "jobs.start",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -8891,7 +8944,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 155,
+        "id": 157,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -8914,13 +8967,13 @@
       "note": "One job that waits, one that runs, one that failed and one that is done.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 159,
         "method": "jobs.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 157,
+        "id": 159,
         "result": [
           {
             "id": "g3failed",
@@ -9000,7 +9053,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 160,
         "method": "jobs.list",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -9008,7 +9061,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 158,
+        "id": 160,
         "result": [
           {
             "id": "g0fixture",
@@ -9042,7 +9095,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 161,
         "method": "jobs.show",
         "params": {
           "id": "g0fixture"
@@ -9050,7 +9103,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 159,
+        "id": 161,
         "result": {
           "id": "g0fixture",
           "kind": "guess",
@@ -9083,7 +9136,7 @@
       "note": "after: only the lines behind that number.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 160,
+        "id": 162,
         "method": "jobs.log",
         "params": {
           "id": "g0fixture",
@@ -9092,7 +9145,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 160,
+        "id": 162,
         "result": [
           {
             "n": 3,
@@ -9107,7 +9160,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 161,
+        "id": 163,
         "method": "jobs.start",
         "params": {
           "meeting": "nope"
@@ -9115,7 +9168,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 161,
+        "id": 163,
         "error": {
           "code": 1100,
           "message": "No meeting \"nope\" in <meetings>. List them: tools meetings list. Look in the other stores: tools meetings locate nope",
@@ -9134,7 +9187,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 162,
+        "id": 164,
         "method": "jobs.cancel",
         "params": {
           "id": "g1waiting"
@@ -9142,7 +9195,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 162,
+        "id": 164,
         "result": {
           "id": "g1waiting",
           "kind": "guess",
@@ -9166,7 +9219,7 @@
       "note": "An unknown id answers null; a finished job answers unchanged.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 163,
+        "id": 165,
         "method": "jobs.cancel",
         "params": {
           "id": "missing"
@@ -9174,7 +9227,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 163,
+        "id": 165,
         "result": null
       }
     },
@@ -9184,13 +9237,13 @@
       "note": "What the engine does by itself, with every word to show.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 164,
+        "id": 166,
         "method": "jobs.settings",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 164,
+        "id": 166,
         "result": {
           "settings": [
             {
@@ -9344,6 +9397,27 @@
                   "description": "Names come from saved voices, the words and your answers."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9354,7 +9428,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 165,
+        "id": 167,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -9363,7 +9437,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 165,
+        "id": 167,
         "result": {
           "settings": [
             {
@@ -9519,6 +9593,27 @@
                   "description": "Names come from saved voices, the words and your answers."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9529,7 +9624,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 166,
+        "id": 168,
         "method": "jobs.set",
         "params": {
           "key": "engine.onBattery",
@@ -9538,7 +9633,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 166,
+        "id": 168,
         "result": {
           "settings": [
             {
@@ -9692,6 +9787,27 @@
                   "description": "Names come from saved voices, the words and your answers."
                 }
               ]
+            },
+            {
+              "key": "meetings.voices.unknown",
+              "title": "An unknown voice in several meetings",
+              "description": "How often you are asked who a person is when nobody knows the voice yet.",
+              "value": "once",
+              "from": "default",
+              "saved": {},
+              "fallback": "once",
+              "choices": [
+                {
+                  "id": "once",
+                  "title": "Ask once",
+                  "description": "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess."
+                },
+                {
+                  "id": "each",
+                  "title": "Ask in each meeting",
+                  "description": "Every meeting asks for itself."
+                }
+              ]
             }
           ]
         }
@@ -9727,7 +9843,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 167,
+        "id": 169,
         "method": "people.devices.decide",
         "params": {
           "action": "map",
@@ -9737,7 +9853,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 167,
+        "id": 169,
         "result": {
           "changed": true,
           "device": {
@@ -9753,13 +9869,13 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 168,
+        "id": 170,
         "method": "people.devices.list",
         "params": {}
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 168,
+        "id": 170,
         "result": {
           "devices": [
             {
@@ -9776,7 +9892,7 @@
       "direction": "client→service",
       "request": {
         "jsonrpc": "2.0",
-        "id": 169,
+        "id": 171,
         "method": "meeting.finish",
         "params": {
           "ref": "nope",
@@ -9785,7 +9901,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 169,
+        "id": 171,
         "result": {
           "ref": "nope",
           "intent": "finish-fixture",
@@ -9804,7 +9920,7 @@
       "note": "A presence suggestion has no voice withdrawal.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 170,
+        "id": 172,
         "method": "voices.corrections",
         "params": {
           "meeting": "2026-11-03-1000-design-review"
@@ -9812,7 +9928,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 170,
+        "id": 172,
         "result": {
           "meeting": "2026-11-03-1000-design-review",
           "key": "40b970e6557560de6111c3b0036b6401568a59e4551ff4f876dcb1fbdafa5b37",
@@ -9828,7 +9944,7 @@
       "note": "An expired comparison cannot withdraw another suggestion.",
       "request": {
         "jsonrpc": "2.0",
-        "id": 171,
+        "id": 173,
         "method": "voices.withdraw",
         "params": {
           "meeting": "2026-11-03-1000-design-review",
@@ -9838,7 +9954,7 @@
       },
       "reply": {
         "jsonrpc": "2.0",
-        "id": 171,
+        "id": 173,
         "error": {
           "code": 1100,
           "message": "Stale or unknown correction. Compare this meeting again.",

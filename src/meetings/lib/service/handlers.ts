@@ -943,6 +943,10 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
             (await people()).voicesHandlers(storeOf(), deps)["voices.undo"](params, context),
         "voices.recheck": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.recheck"](params, context),
+        "voices.unknown": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.unknown"](params, context),
+        "voices.apart": async (params, context) =>
+            (await people()).voicesHandlers(storeOf(), deps)["voices.apart"](params, context),
         "voices.rename": async (params, context) =>
             (await people()).voicesHandlers(storeOf(), deps)["voices.rename"](params, context),
         "voices.quality": async (params, context) =>

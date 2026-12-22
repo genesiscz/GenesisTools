@@ -6,6 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
+    isPersonActor,
     type MeetingItem,
     type MeetingRecord,
     type MeetingStore,
@@ -19,6 +20,7 @@ import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
 import { recordPeople } from "../../listen-answers";
+import { sharedVoiceOf } from "../../shared-voices/evidence";
 import { standingAssignment } from "../../speaker-assign";
 import { lineOf } from "../../transcript-corrections";
 import { confirmedVoices, singleSpeaker } from "../../voice-samples";
@@ -137,7 +139,7 @@ export function keepHeardVoices(input: {
 }): void {
     const { store, record, config, heard } = input;
     const teach = wholeVoiceTeachers(config, record.project);
-    if (!record.project || !(teach.answers || teach.facts)) {
+    if (!teachesAny(teach)) {
         return;
     }
 
@@ -174,13 +176,14 @@ function readHeardVoices(store: MeetingStore, meeting: string): HeardVoices | un
 const TEACHERS: ReadonlySet<string> = new Set<JournalEntry["actor"]["kind"]>(["window", "cli", "request"]);
 
 export function teachesWholeVoice(entry: JournalEntry): boolean {
-    return (
-        entry.action.kind === "answer" &&
-        !entry.action.knownAnswer &&
-        !entry.copiedFrom &&
-        TEACHERS.has(entry.actor.kind)
-    );
+    return ownAnswer(entry) && TEACHERS.has(entry.actor.kind);
 }
+
+const ownAnswer = ({ action, copiedFrom }: JournalEntry) =>
+    action.kind === "answer" && !action.knownAnswer && !copiedFrom;
+
+/** Whether any whole voice teaches. */
+export const teachesAny = ({ answers, facts, stranded }: WholeVoiceTeachers) => answers || facts || stranded === true;
 
 interface Stretch {
     readonly fromSec: number;
@@ -284,6 +287,9 @@ function answeredGroup(
     return [...spoken].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))[0]?.[0];
 }
 
+/** What the whole voice of a meeting without a project says as its project. No project has this name. */
+export const NO_PROJECT = "no-project";
+
 export interface WholeVoice {
     readonly sample: VoiceSample;
     readonly model: string;
@@ -301,9 +307,9 @@ export function wholeVoicesOf(
     record: MeetingRecord,
     teach: WholeVoiceTeachers = { answers: true, facts: false }
 ): WholeVoice[] {
-    const { project } = record;
-    const heard = project ? readHeardVoices(store, record.id) : undefined;
-    if (!heard || !project) {
+    const { project = NO_PROJECT } = record;
+    const heard = readHeardVoices(store, record.id);
+    if (!heard) {
         return [];
     }
 
@@ -354,10 +360,20 @@ export function wholeVoicesOf(
         taught.splice(known >= 0 ? known : taught.length, 1, { sample, model: voice.model, seconds: voice.seconds });
     };
 
-    if (teach.answers) {
+    if (teach.answers || teach.stranded) {
         const people = recordPeople(record);
         const items = new Map(record.items.map((item) => [item.id, item]));
-        for (const entry of new DecisionJournal({ store }).read(record.id).filter(teachesWholeVoice)) {
+        // Here the whole voice stands for the sample that cannot be saved, so whoever gives a sample gives it.
+        const stranded = (entry: JournalEntry) => {
+            const question = teach.stranded && ownAnswer(entry) ? items.get(entry.question ?? "") : undefined;
+            return (
+                question !== undefined &&
+                isPersonActor(entry.actor.kind) &&
+                (record.project === undefined || sharedVoiceOf(question) !== undefined)
+            );
+        };
+        const taughtBy = (entry: JournalEntry) => (teach.answers && teachesWholeVoice(entry)) || stranded(entry);
+        for (const entry of new DecisionJournal({ store }).read(record.id).filter(taughtBy)) {
             for (const { item, person } of confirmedVoices(entry, people)) {
                 const question = items.get(item);
                 if (

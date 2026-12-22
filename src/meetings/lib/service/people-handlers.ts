@@ -118,6 +118,7 @@ export function voicesHandlers(
         }
         return result;
     }
+    const configOf = async () => deps.config?.() ?? (deps.configStore?.() ?? new MeetingsConfigStore()).read();
     // A missing or ambiguous meeting answers with the typed refusal `meeting.show` gives (`meeting-not-found`,
     // `meeting-ref`), not with the voice library's plain error.
     const knownMeetings = (refs: readonly string[] | undefined) => {
@@ -154,6 +155,15 @@ export function voicesHandlers(
             }
 
             return result;
+        },
+        "voices.unknown": async ({ meeting }) => {
+            const { unknownVoices } = await import("../shared-voices/report");
+            const id = meeting === undefined ? undefined : recordOf(store, meeting).id;
+            return unknownVoices({ store, config: await configOf(), ...(id ? { meeting: id } : {}) });
+        },
+        "voices.apart": async (params) => {
+            const { tellApart } = await import("../shared-voices/report");
+            return tellApart({ store, config: await configOf(), ...params });
         },
         "voices.rename": async (p, context) => {
             const result = await renameVoiceOwner({ ...access, ...p, people: await directoryOf(store, deps) });

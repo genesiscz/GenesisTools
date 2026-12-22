@@ -134,8 +134,11 @@ const engineRunSchema = z.object({
 /**
  * Whether a meeting's whole voices teach a voice guess in other meetings (`meetings.voices.wholeVoices`, a project's own
  * value in `projects.<name>.voices.wholeVoices`):
- * - `off`: never (the default, and the only behaviour before the key existed);
+ * - `off`: never;
  * - `answers`: the voice group that a person's answer names, 30 seconds of speech or more.
+ *
+ * Unset, only the answers teach one that nothing else carries on: in a meeting without a project, which saves no voice
+ * sample, and about a voice that several meetings have (`VOICE_UNKNOWN_ASKS`).
  */
 export const WHOLE_VOICE_SOURCES = ["off", "answers"] as const;
 export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
@@ -149,6 +152,14 @@ export type WholeVoiceSource = (typeof WHOLE_VOICE_SOURCES)[number];
  */
 export const VOICE_WITNESS_USES = ["off", "name", "teach"] as const;
 export type VoiceWitnessUse = (typeof VOICE_WITNESS_USES)[number];
+
+/**
+ * How the meetings ask about one voice that nobody named and that speaks in several of them (`meetings.voices.unknown`):
+ * - `once`: one meeting asks, and the others wait for its answer.
+ * - `each`: every meeting asks for itself.
+ */
+export const VOICE_UNKNOWN_ASKS = ["once", "each"] as const;
+export type VoiceUnknownAsks = (typeof VOICE_UNKNOWN_ASKS)[number];
 
 const projectSchema = z.object({
     dictionary: dictionaryLevelSchema.optional(),
@@ -1023,9 +1034,11 @@ const storedConfigSchema = z
                          */
                         guessFrom: z.enum(VOICE_GUESS_SOURCES).default("answers"),
                         /** Whether an answer also teaches the whole voice it names, for guesses only. See `WHOLE_VOICE_SOURCES`. */
-                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).default("off"),
+                        wholeVoices: z.enum(WHOLE_VOICE_SOURCES).optional(),
                         /** What the facts of a meeting may do with its voices, `teach` when unset. See `VOICE_WITNESS_USES`. */
                         witnesses: z.enum(VOICE_WITNESS_USES).optional(),
+                        /** One question for a voice of several meetings, `once` when unset. See `VOICE_UNKNOWN_ASKS`. */
+                        unknown: z.enum(VOICE_UNKNOWN_ASKS).optional(),
                     })
                     .prefault({}),
             })

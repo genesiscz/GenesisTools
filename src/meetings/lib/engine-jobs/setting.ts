@@ -8,11 +8,17 @@ import {
     ENGINE_OTHER_MEETINGS,
     type MeetingsConfig,
     type MeetingsConfigStore,
+    type VoiceUnknownAsks,
     type VoiceWitnessUse,
 } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { applyConfigEdits } from "../config-edit";
-import { resolveVoiceWitnesses, VOICE_WITNESSES_DEFAULT } from "../engine/learning/guess-sources";
+import {
+    resolveUnknownVoices,
+    resolveVoiceWitnesses,
+    VOICE_UNKNOWN_DEFAULT,
+    VOICE_WITNESSES_DEFAULT,
+} from "../engine/learning/guess-sources";
 import {
     OWN_WORDS_AFTER_RECORDING_DEFAULT,
     type OwnWordsAfterRecording,
@@ -258,6 +264,23 @@ const SETTINGS: Record<EngineSettingKey, EngineSetting> = {
         path: (project) => (project ? undefined : ["meetings", "voices", "witnesses"]),
         saved: (config) => ({ global: config.meetings.voices.witnesses }),
         resolve: resolveVoiceWitnesses,
+    },
+    "meetings.voices.unknown": {
+        name: "unknown",
+        title: "An unknown voice in several meetings",
+        description: "How often you are asked who a person is when nobody knows the voice yet.",
+        choices: {
+            once: {
+                title: "Ask once",
+                description:
+                    "One meeting asks and says in how many meetings the voice speaks. Your answer gives the other meetings a guess.",
+            },
+            each: { title: "Ask in each meeting", description: "Every meeting asks for itself." },
+        } satisfies Record<VoiceUnknownAsks, SettingWords>,
+        fallback: VOICE_UNKNOWN_DEFAULT,
+        path: (project) => (project ? undefined : ["meetings", "voices", "unknown"]),
+        saved: (config) => ({ global: config.meetings.voices.unknown }),
+        resolve: resolveUnknownVoices,
     },
 };
 

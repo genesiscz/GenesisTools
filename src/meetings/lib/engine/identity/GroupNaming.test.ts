@@ -4,6 +4,7 @@ import { groupAnchors, nameGroupsByAnswers } from "./GroupAnchors";
 import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
 import { nameGroupsByLibrary, openList } from "./LibraryNames";
 import { CHANNEL_CONFIDENCE, mainVoiceConfidence } from "./MainVoice";
+import { type AnonymousVoice, groupAnonymousVoices } from "./SharedVoices";
 
 const DIMENSION = 64;
 
@@ -482,10 +483,86 @@ describe("nameGroupsByLibrary", () => {
         ).toEqual([]);
     });
 
+    test("a whole voice that only a fact names is compared with voices of its own side alone", () => {
+        const [first, ...rest] = view.library.samples;
+        const taught = { ...first!, source: { ...first!.source, lineKey: '["fact-v1","g"]' } };
+        const others = rest.filter(({ owner }) => owner.name !== first!.owner.name);
+        const facts = { ...view, library: { ...view.library, samples: [taught, ...others] } };
+        const named = (seat: "call" | "mic", listed?: string[]) =>
+            nameGroupsByLibrary({
+                groups: [{ ...voice("a", heard(alice)), seat }],
+                view: facts,
+                ...(listed ? { listed } : {}),
+                personName: (name) => name,
+            }).map(({ person }) => person);
+        expect(named("call")).toEqual(["Alice Example"]);
+        expect(named("mic")).toEqual([]);
+        expect(named("mic", ["Alice Example"])).toEqual([]);
+    });
+
     test("with a list only the people on it compete, and nobody is named because he is left over", () => {
         expect(names([voice("a", heard(alice)), voice("b", heard(bob))], ["Alice Example", "Karel Example"])).toEqual([
             ["a", "Alice Example", "guess", "any-seat"],
         ]);
+    });
+});
+
+describe("groupAnonymousVoices", () => {
+    const { heard, alice, bob, stranger } = room();
+    const voice = (meeting: string, vector: number[], more: Partial<AnonymousVoice> = {}): AnonymousVoice => ({
+        meeting,
+        recording: "0",
+        voice: `${meeting}-voice`,
+        seat: "call",
+        encoder: "fixture",
+        vector,
+        seconds: 60,
+        ...more,
+    });
+    const groups = (voices: AnonymousVoice[], apart?: (a: AnonymousVoice, b: AnonymousVoice) => boolean) =>
+        groupAnonymousVoices(voices, apart ? { apart } : {}).map((group) => group.map((one) => one.voice));
+
+    test("one unknown person in three meetings is one group, and somebody heard once is in none", () => {
+        const voices = [voice("mon", heard(alice)), voice("wed", heard(alice)), voice("tue", heard(alice))];
+        const all = [["mon-voice", "tue-voice", "wed-voice"]];
+        expect(groups([...voices, voice("fri", heard(bob))])).toEqual(all);
+        expect(groups(voices.toReversed()).map((group) => group.toSorted())).toEqual(all);
+    });
+
+    test("two voices join from a likeness of 90 %, where a guess about a name needs 65 %", () => {
+        const unit = (vector: number[]) => vector.map((value) => value / Math.hypot(...vector));
+        const [near, far] = [unit(alice), unit(stranger)];
+        const like = (cosine: number) =>
+            near.map((value, i) => cosine * value + Math.sqrt(1 - cosine * cosine) * far[i]!);
+        const joined = (cosine: number) => groups([voice("mon", near), voice("tue", like(cosine))]).length;
+        expect([0.81, 0.77, 0.7].map(joined)).toEqual([1, 0, 0]);
+    });
+
+    test("the other side, another encoder and a short voice do not join", () => {
+        for (const more of [{ seat: "mic" }, { encoder: "other" }, { seconds: 29 }] as const) {
+            expect(groups([voice("mon", heard(alice)), voice("tue", heard(alice), more)])).toEqual([]);
+        }
+    });
+
+    test("two voices of one recording stay apart, also when a third voice is near both", () => {
+        const other = voice("mon", heard(alice), { voice: "mon-other" });
+        const found = groups([voice("mon", heard(alice)), other, voice("tue", heard(alice))]);
+        expect(found).toHaveLength(1);
+        expect(found[0]).toHaveLength(2);
+        // The next recording of a joined meeting hears the same person again.
+        expect(groups([voice("mon", heard(alice)), { ...other, recording: "1" }])).toHaveLength(1);
+    });
+
+    test("a pair that somebody told apart splits the group, and a chain of near voices never joins two people", () => {
+        const three = ["mon", "tue", "wed"].map((day) => voice(day, heard(alice)));
+        const found = groups(three, (a, b) => [a.meeting, b.meeting].toSorted().join() === "mon,tue");
+        expect(found).toHaveLength(1);
+        expect(found[0]).toContain("wed-voice");
+        expect(found[0]).toHaveLength(2);
+        const turned = (degrees: number) =>
+            alice.map((_, i) => (i < 2 ? (i === 0 ? Math.cos : Math.sin)((degrees * Math.PI) / 180) : 0));
+        const chain = groups([voice("mon", turned(0)), voice("tue", turned(30)), voice("wed", turned(60))]);
+        expect(chain.map((group) => group.length)).toEqual([2]);
     });
 });
 

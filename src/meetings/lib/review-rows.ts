@@ -42,6 +42,7 @@ import type {
     RowVoice,
     TextPiece,
 } from "./review-row-schema";
+import { askedInAnother, askedInText } from "./shared-voices/evidence";
 import { speakerChoiceScores } from "./speaker-scores";
 
 export * from "./review-row-schema";
@@ -692,6 +693,13 @@ function partsOf(
 
     if (facts.length > 0) {
         parts.push({ kind: "reason", pieces: [{ text: factSentences(facts).join(" ") }] });
+    }
+
+    const elsewhere =
+        finding && item.status === "suggested" ? askedInAnother(record.items, item.evidence?.voiceGroup) : undefined;
+
+    if (elsewhere) {
+        parts.push({ kind: "reason", pieces: [{ text: askedInText(elsewhere, name) }] });
     }
 
     // A name that only the facts give sounds like no saved voice.
