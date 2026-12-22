@@ -64,7 +64,12 @@ export function ownRecordingSource(store: MeetingStore): TranscriptSource {
         // The recorder is taught no words.
         dictionary: async () => [],
         recordingClock: async (id) => ({ startedAt: CallTimeline.stored(recordOf(id)).clock.startedAt }),
-        evidence: async (id) => ownEvidence(store, recordOf(id)),
+        evidence: async (id) => {
+            const folder = store.folder(id);
+            const made = [OWN_CHANNELS_FILE, CALL_READINGS_FILE].filter((name) => existsSync(join(folder, name)));
+            // Most recordings have neither file yet, and reading the record costs a third of an evidence read.
+            return made.length > 0 ? ownEvidence({ folder, record: recordOf(id), made }) : null;
+        },
         // Nothing here sees a running call yet, so no recording starts by itself from this source.
         liveRecording: async () => null,
         calendarEntries: async () => ({ ok: false, from: "recorder", reason: "Our own recording has no calendar." }),
@@ -82,15 +87,19 @@ export function ownRecordingSource(store: MeetingStore): TranscriptSource {
 
 /**
  * The speech on our tracks and the reads of the call's window. The tracks carry their measured correction already, and
- * the reads have a wall time; both are placed on the record's stored clock. Null when neither was made.
+ * the reads have a wall time; both are placed on the record's stored clock. Null when no file in `made` answers.
  */
-function ownEvidence(store: MeetingStore, record: MeetingRecord): MeetingEvidence | null {
-    const folder = store.folder(record.id);
+function ownEvidence(options: {
+    folder: string;
+    record: MeetingRecord;
+    made: readonly string[];
+}): MeetingEvidence | null {
+    const { folder, record, made } = options;
     const timelineZeroMs = CallTimeline.stored(record).zeroMs;
-    const channels = existsSync(join(folder, OWN_CHANNELS_FILE))
+    const channels = made.includes(OWN_CHANNELS_FILE)
         ? readOwnChannels(folder, recorderTracksOf(folder, timelineZeroMs))
         : undefined;
-    const readings = existsSync(join(folder, CALL_READINGS_FILE)) ? readOwnReadings(folder, timelineZeroMs) : undefined;
+    const readings = made.includes(CALL_READINGS_FILE) ? readOwnReadings(folder, timelineZeroMs) : undefined;
 
     if (!channels && !readings) {
         return null;
