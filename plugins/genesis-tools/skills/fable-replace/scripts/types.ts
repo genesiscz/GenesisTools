@@ -376,6 +376,8 @@ export interface ReconRow {
     file: string;
     count: number;
     declares: boolean;
+    /** `12: the text` of each line where a match starts, without its indent. Absent when the report leaves them out. */
+    lines?: string[];
 }
 
 /** What `recon()` answers, and `--find --json` prints: every file that names the pattern. */
@@ -385,6 +387,8 @@ export interface ReconReport {
     roots: string[];
     total: number;
     files: ReconRow[];
+    /** How many lines the pattern stands on, when they are too many to show: then no row has `lines`. */
+    linesLeftOut?: number;
 }
 
 /**

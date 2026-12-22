@@ -95,8 +95,8 @@ A miss means that your picture of the file is old. Read the lines it names, then
   `{ resolve: { "<id>": "ours" | "theirs" | "ours-then-theirs" | "theirs-then-ours" | { text } } }`, and put `edits` beside
   `resolve` for a line outside the blocks (a declaration that is now there twice). The answer names every line that no side
   kept in `lost`: read them. It stages nothing. In a rebase, "ours" is the branch you rebase onto.
-- **Recon:** `genesis_replace_find` (`cwd`, `pattern`, `regex`, `flags`, `roots`, `exts`) counts where a text occurs and marks
-  the files that declare it.
+- **Recon:** `genesis_replace_find` (`cwd`, `pattern`, `regex`, `flags`, `roots`, `exts`) answers where a text occurs:
+  the count and the lines per file (over 60 lines: the counts alone), and the files that declare it. No read is needed.
 - **Rename a module:** `{ renameModule: { file, symbol, to, roots } }` renames the symbol, its file and its imports.
 
 ## Before a sweep over many files

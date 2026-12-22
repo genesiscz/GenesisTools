@@ -546,6 +546,13 @@ const printRecon = (report: ReconReport): void => {
     );
     for (const row of report.files) {
         console.log(`  ${row.file}  ${row.count}${row.declares ? "  declares it" : ""}`);
+        for (const line of row.lines ?? []) {
+            console.log(`    ${line}`);
+        }
+    }
+
+    if (report.linesLeftOut !== undefined) {
+        console.log(`  ${report.linesLeftOut} lines are not shown: narrow --roots to see them`);
     }
 };
 

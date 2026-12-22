@@ -938,8 +938,8 @@ export const GENESIS_REPLACE_INPUT_SCHEMA: Record<string, unknown> = {
 export const GENESIS_REPLACE_FIND_DESCRIPTION =
     "Recon before an edit (read-only): where a literal or a regex occurs under roots, as JSON. In a code-mode REPL " +
     'call it as await tools["mcp__genesis-tools__genesis_replace_find"](input) and JSON.parse the result: ' +
-    "{ v, pattern, roots, total, files: [{ file, count, declares }] }. count and total count occurrences, not lines; " +
-    "declares marks a file that declares an identifier-shaped pattern (its own symbol of that name). A failure " +
+    "{ v, pattern, roots, total, files: [{ file, count, declares, lines: ['12: the text'] }] }. count and total count " +
+    "occurrences; lines are absent over 60 (linesLeftOut says how many), so narrow roots to see them. declares marks a file that declares an identifier-shaped pattern (its own symbol of that name). A failure " +
     "throws, with the report in e.detail. Use it to size a genesis_replace before you write one.";
 
 export const GENESIS_REPLACE_FIND_INPUT_SCHEMA: Record<string, unknown> = {
