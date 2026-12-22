@@ -779,11 +779,14 @@ export interface VoiceTransition {
     notRestored: VoicePrintChange[];
 }
 
+type SpeakerRange = Extract<MeetingItem, { kind: "speaker-range" }>;
+
 /**
  * The samples of an answer about many lines that follow one of its ranges: the answer's own item is the question, which
  * stays as it is when a later decision gives one range to somebody else. `removed` are the samples cut from the lines
  * of that range, and `added` the ones that an Undo gives back. The seconds of a range also hold lines of other labels,
- * which the same answer can have named, so the transcript says which lines are its own. Without it the seconds decide.
+ * which the same answer can have named, so the transcript says which lines are its own. Without it a sample belongs to the
+ * range of the answer that starts last before it.
  */
 function rangeSamples(
     change: JournalEntry["changes"][number],
@@ -807,23 +810,31 @@ function rangeSamples(
     const tokenOf = (item: typeof before, other: typeof before) =>
         item ? (speakerOf(item) === undefined ? undefined : item.decision?.token) : replacedRange(other)?.token;
     // A sample starts inside its line, and the end of a range is the start of its last line.
-    const end = stretchEnd(range);
-    const cutHere = ({ fromSec }: Pick<VoicePrint, "fromSec">) =>
-        fromSec >= range.fromSec - LINE_AT_TOLERANCE_SEC &&
-        (fromSec <= range.toSec + LINE_AT_TOLERANCE_SEC || fromSec < end);
-    const ofOtherLine = ({ source }: VoicePrintChange) => {
+    const cutIn = (row: SpeakerRange, { fromSec }: Pick<VoicePrint, "fromSec">) =>
+        fromSec >= row.fromSec - LINE_AT_TOLERANCE_SEC &&
+        (fromSec <= row.toSec + LINE_AT_TOLERANCE_SEC || fromSec < stretchEnd(row));
+    const ofOtherLine = (
+        { source }: VoicePrintChange,
+        start: Pick<VoicePrint, "fromSec">,
+        others: readonly SpeakerRange[]
+    ) => {
         const saved = source && options.saved();
         const line = saved?.indexOf.get(source!.lineKey);
-        return line !== undefined && !linesOfRange(range, saved!.lines).includes(line);
+        return line === undefined
+            ? others.some((row) => row.fromSec > range.fromSec && cutIn(row, start))
+            : !linesOfRange(range, saved!.lines).includes(line);
     };
     const samples = (token: string | undefined, project?: string) => {
         const answer = token === undefined || token === options.entry.token ? undefined : options.entryOf(token);
+        const others = (answer?.changes ?? []).flatMap(({ after: row }) =>
+            row?.kind === "speaker-range" && row.id !== range.id ? [row] : []
+        );
         return answer?.action.kind === "answer"
             ? journalVoices(answer, undefined, project).filter((voice) => {
                   // The sample of a stretch can start late in its line. Its question starts where the line does.
                   const question = answer.changes.find((one) => one.id === voice.item)?.after;
                   const start = question?.kind === "question" && stretchOf(question) ? question : voice.after;
-                  return voice.item !== range.id && cutHere(start) && !ofOtherLine(voice);
+                  return voice.item !== range.id && cutIn(range, start) && !ofOtherLine(voice, start, others);
               })
             : [];
     };

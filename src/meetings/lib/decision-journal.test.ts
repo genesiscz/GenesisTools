@@ -1189,55 +1189,64 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
-    test("a later decision on one range of an answer takes its own samples only, not those of another label inside its seconds", async () => {
-        const fx = await voiceAnswerFixture(undefined, [
-            speakerRange("i4", 0, { toSec: 10 }),
-            speakerRange("i5", 5, { label: "Other" }),
-            question("i6", {
-                about: "speaker",
-                heard: undefined,
-                fromSec: 0,
-                toSec: 15,
-                choices: ["Alice Example", "Bob Example"],
-                decides: ["i4", "i5"],
-            }),
-        ]);
-        try {
-            const said = await fx.opened.meeting();
-            const transcript = said.transcript.map((line, index) =>
-                index === 1 ? { ...line, speaker: "Other" } : line
-            );
-            const heard = { ...said, transcript };
-            const meeting = spyOn(fx.opened, "meeting").mockResolvedValue(heard);
-            openRestores.push(() => meeting.mockRestore());
-            const ref = { sourceId: "fixture", sourceMeetingId: said.sourceMeetingId };
-            await fx.store.update(fx.meeting.id, { command: "test", change: "source" }, (draft) => {
-                draft.sources.fixture = { meetingId: ref.sourceMeetingId };
-            });
-            saveSourceCopy(fx.store.folder(fx.meeting.id), "meeting", ref, heard);
-            const { entry } = await fx.journal.apply({
-                meeting: fx.meeting.id,
-                actor: person,
-                action: { kind: "answer", question: "i6", answer: "Alice Example" },
-            });
-            await fx.learn(entry!.token);
-            const samples = () =>
-                readVoiceLibrary()
-                    .library.samples.map((one) => one.fromSec)
-                    .toSorted((a, b) => a - b);
-            expect(samples()).toEqual([0, 5, 10]);
-            const later = await fx.journal.apply({
-                meeting: fx.meeting.id,
-                actor: person,
-                action: { kind: "reject", items: ["i4"] },
-            });
-            expect(samples()).toEqual([5]);
-            await fx.journal.revert({ meeting: fx.meeting.id, token: later.entry!.token, actor: person });
-            expect(samples()).toEqual([0, 5, 10]);
-        } finally {
-            fx.restore();
+    test.each([
+        ["with a saved copy of the source", true],
+        ["without one", false],
+    ])(
+        "a later decision on one range of an answer takes its own samples only, not those of another label inside its seconds, %s",
+        async (_, copied) => {
+            const fx = await voiceAnswerFixture(undefined, [
+                speakerRange("i4", 0, { toSec: 10 }),
+                speakerRange("i5", 5, { label: "Other" }),
+                question("i6", {
+                    about: "speaker",
+                    heard: undefined,
+                    fromSec: 0,
+                    toSec: 15,
+                    choices: ["Alice Example", "Bob Example"],
+                    decides: ["i4", "i5"],
+                }),
+            ]);
+            try {
+                const said = await fx.opened.meeting();
+                const transcript = said.transcript.map((line, index) =>
+                    index === 1 ? { ...line, speaker: "Other" } : line
+                );
+                const heard = { ...said, transcript };
+                const meeting = spyOn(fx.opened, "meeting").mockResolvedValue(heard);
+                openRestores.push(() => meeting.mockRestore());
+                const ref = { sourceId: "fixture", sourceMeetingId: said.sourceMeetingId };
+                await fx.store.update(fx.meeting.id, { command: "test", change: "source" }, (draft) => {
+                    draft.sources.fixture = { meetingId: ref.sourceMeetingId };
+                });
+                if (copied) {
+                    saveSourceCopy(fx.store.folder(fx.meeting.id), "meeting", ref, heard);
+                }
+
+                const { entry } = await fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    actor: person,
+                    action: { kind: "answer", question: "i6", answer: "Alice Example" },
+                });
+                await fx.learn(entry!.token);
+                const samples = () =>
+                    readVoiceLibrary()
+                        .library.samples.map((one) => one.fromSec)
+                        .toSorted((a, b) => a - b);
+                expect(samples()).toEqual([0, 5, 10]);
+                const later = await fx.journal.apply({
+                    meeting: fx.meeting.id,
+                    actor: person,
+                    action: { kind: "reject", items: ["i4"] },
+                });
+                expect(samples()).toEqual([5]);
+                await fx.journal.revert({ meeting: fx.meeting.id, token: later.entry!.token, actor: person });
+                expect(samples()).toEqual([0, 5, 10]);
+            } finally {
+                fx.restore();
+            }
         }
-    });
+    );
 
     test("a later decision on the line takes back the sample of an offered part that starts late in it", async () => {
         const fx = await voiceAnswerFixture();

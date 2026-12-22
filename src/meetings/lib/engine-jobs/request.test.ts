@@ -10,7 +10,7 @@ import { EngineJobStore } from "./store";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "engine-jobs-request-"));
 
-test("a recording adds no job until somebody turns the run on, because no service runs the queue yet", async () => {
+test("a recording adds a job by itself, and none once somebody turns the run off", async () => {
     const store = new MeetingStore(new Storage(`engine-request-${process.pid}`));
     const config = new MeetingsConfigStore(new Storage(`engine-request-config-${process.pid}`));
     const jobs = new EngineJobStore({ dir: scratch() });
@@ -23,11 +23,14 @@ test("a recording adds no job until somebody turns the run on, because no servic
         { title: "Planning", start: "2026-11-05T10:00:00.000Z", createdBy: "new" },
         { command: "new", change: "fixture" }
     );
+    await config.update((raw) => {
+        raw.global = { engine: { afterRecording: "off" } };
+    });
     expect(await requestAfterRecording(store, id, { jobs, config, launch })).toBeUndefined();
     expect([jobs.list(), launched]).toEqual([[], 0]);
 
     await config.update((raw) => {
-        raw.global = { engine: { afterRecording: "guess" } };
+        raw.global = {};
     });
     expect(await requestAfterRecording(store, id, { jobs, config, launch })).toMatchObject({ state: "waiting" });
     expect(launched).toBe(1);
