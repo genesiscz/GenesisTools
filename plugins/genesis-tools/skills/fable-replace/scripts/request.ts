@@ -131,9 +131,12 @@ const expandOp = (value: unknown, path: string): unknown => {
             delete op.flags;
         }
 
-        if (op.all === true || op.count === "all") {
-            // A regex takes every match unless it says how many.
+        // A regex takes every match unless it says how many, so a number stays as the guard it is.
+        if (op.all === true) {
             delete op.all;
+        }
+
+        if (op.count === "all") {
             delete op.count;
         }
 

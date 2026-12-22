@@ -76,6 +76,17 @@ describe("the line an op names with atLine", () => {
         expect(results[1]).toMatchObject({ status: "OK", lines: [4] });
     });
 
+    test("refuses after an op that changed the text without saying where, and changes nothing more", () => {
+        const { content, results } = applyOps("drop\nkeep\nx\nx\n", [
+            { kind: "regex", find: /drop\n/g, replace: "" },
+            { find: "x", replace: "y", atLine: 3 },
+        ]);
+
+        expect(results[1]).toMatchObject({ status: "MISS" });
+        expect(results[1].reason).toContain("without saying where");
+        expect(content).toBe("keep\nx\nx\n");
+    });
+
     test("names the lines of the file when it misses", () => {
         const { results } = applyOps("top\nx\nmid\nx\n", [
             { find: "top\n", replace: "top\none\n" },

@@ -62,7 +62,7 @@ interface Kept {
 /** `kept` after the cuts of one op. Both lists ascend, so one pass does it: a sweep can cut at thousands of places. */
 const cutKept = (kept: Kept[], splices: Splice[]): Kept[] => {
     const next: Kept[] = [];
-    const keep = (cur: number, orig: number, length: number): void => {
+    const keep = ({ cur, orig, length }: Kept): void => {
         const last = next.at(-1);
         if (last !== undefined && last.cur + last.length === cur && last.orig + last.length === orig) {
             last.length += length;
@@ -83,7 +83,7 @@ const cutKept = (kept: Kept[], splices: Splice[]): Kept[] => {
         while (index < splices.length && splices[index].at < end) {
             const { at, removed, added } = splices[index];
             if (at > from) {
-                keep(from + shift, part.orig + from - part.cur, at - from);
+                keep({ cur: from + shift, orig: part.orig + from - part.cur, length: at - from });
             }
 
             from = Math.min(at + removed, end);
@@ -97,7 +97,7 @@ const cutKept = (kept: Kept[], splices: Splice[]): Kept[] => {
         }
 
         if (from < end) {
-            keep(from + shift, part.orig + from - part.cur, end - from);
+            keep({ cur: from + shift, orig: part.orig + from - part.cur, length: end - from });
         }
     }
 
@@ -109,7 +109,15 @@ const cutKept = (kept: Kept[], splices: Splice[]): Kept[] => {
  * when an op above wrote a second copy. Answers the offsets that are the file's own, each with its line in the file
  * before the run; null when the ops above left no doubt or no trace.
  */
-const ownPlaces = (offsets: number[], length: number, batch?: BatchContext): { at: number; line: number }[] | null => {
+const ownPlaces = ({
+    offsets,
+    length,
+    batch,
+}: {
+    offsets: number[];
+    length: number;
+    batch?: BatchContext;
+}): { at: number; line: number }[] | null => {
     if (batch === undefined || batch.kept === null || batch.producedBy === undefined) {
         return null;
     }
@@ -134,7 +142,15 @@ const ownPlaces = (offsets: number[], length: number, batch?: BatchContext): { a
 };
 
 /** Where an op's text was found, for a miss: in the file as the caller read it, apart from what this run wrote. */
-const foundWhere = (found: number, lines: number[], own: { line: number }[] | null): string => {
+const foundWhere = ({
+    found,
+    lines,
+    own,
+}: {
+    found: number;
+    lines: number[];
+    own: { line: number }[] | null;
+}): string => {
     if (own === null || own.length === found) {
         return `found ${found} at line(s) ${lineList(own === null ? lines : own.map(({ line }) => line))}`;
     }
@@ -177,7 +193,7 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
     const found = offsets.length;
     const lines = linesAt(content, offsets);
     const want = op.count ?? 1;
-    const own = ownPlaces(offsets, op.find.length, batch);
+    const own = ownPlaces({ offsets, length: op.find.length, batch });
     /** Replace at these offsets of `offsets` and say where. */
     const replaceAt = (at: number[], where: number[], note?: string): AppliedOp => ({
         content: replaceAtOffsets({ content, offsets: at, length: op.find.length, replacement: op.replace }),
@@ -185,6 +201,12 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
         splices: at.map((offset) => ({ at: offset, removed: op.find.length, added: op.replace.length })),
     });
     if (op.atLine !== undefined && op.find !== op.replace && found > 0) {
+        // Without the map to the file as it was read, a line number would pick an occurrence of the changed text.
+        if (batch?.kept === null) {
+            const reason = `atLine ${op.atLine} names a line of the file as it was read, but an op above changed the text without saying where: send this op before that one, or add surrounding context instead`;
+            return { content, result: { status: op.optional ? "SKIP" : "MISS", desc, reason, found, lines } };
+        }
+
         const places = own ?? offsets.map((at, index) => ({ at, line: lines[index] }));
         const here = places.filter(({ line }) => line === op.atLine);
         if (here.length === 1) {
@@ -193,7 +215,7 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
 
         const reason =
             here.length === 0
-                ? `no occurrence starts at line ${op.atLine}; ${foundWhere(found, lines, own)}`
+                ? `no occurrence starts at line ${op.atLine}; ${foundWhere({ found, lines, own })}`
                 : `${here.length} occurrences start at line ${op.atLine} — add surrounding context to disambiguate`;
         return { content, result: { status: op.optional ? "SKIP" : "MISS", desc, reason, found, lines } };
     }
@@ -237,7 +259,7 @@ const applyLiteral = (content: string, op: LiteralOp, batch?: BatchContext): App
         result: {
             status: op.optional ? "SKIP" : "MISS",
             desc,
-            reason: `expected exactly ${want} occurrence(s), ${foundWhere(found, lines, own)} — add surrounding context to disambiguate, or set count to ${found}`,
+            reason: `expected exactly ${want} occurrence(s), ${foundWhere({ found, lines, own })} — add surrounding context to disambiguate, or set count to ${found}`,
             found,
             lines,
         },
@@ -404,7 +426,15 @@ const WORD_CHAR = /[\p{L}\p{N}_$]/u;
  * Where `text` stands as its own token (a word character at its edge does not run on into the file): the first
  * offset and the count. The count stops at `limit`, because the caller only compares it with one expected count.
  */
-const standaloneAt = (content: string, text: string, limit: number): { first: number; count: number } => {
+const standaloneAt = ({
+    content,
+    text,
+    limit,
+}: {
+    content: string;
+    text: string;
+    limit: number;
+}): { first: number; count: number } => {
     let first = -1;
     let count = 0;
     const wordStart = WORD_CHAR.test(text.at(0) ?? "");
@@ -458,7 +488,8 @@ export const nearestHint = ({
         // have left behind, counted where the replacement stands as its own token, reads as a re-run, so "all", which
         // leaves any count, never claims one.
         const want = expected === "all" ? 0 : (expected ?? 1);
-        const standalone = want > 0 ? standaloneAt(content, replacement, want + 1) : { first: -1, count: 0 };
+        const standalone =
+            want > 0 ? standaloneAt({ content, text: replacement, limit: want + 1 }) : { first: -1, count: 0 };
         if (standalone.count > 0 && standalone.count === want) {
             return `the REPLACEMENT is already in the file (first at line ${lineAt(content, standalone.first)}): this edit was probably applied before (make the op optional to allow re-runs).`;
         }
@@ -541,7 +572,7 @@ const applyInsertLines = (content: string, op: InsertLinesOp, batch?: BatchConte
     const desc = repeatsAnchor
         ? `${opDesc(op)} ! the inserted text starts or ends with the anchor line; before/after KEEP the anchor, so it will appear twice`
         : opDesc(op);
-    const own = found > 1 ? ownPlaces(offsets, op.anchor.length, batch) : null;
+    const own = found > 1 ? ownPlaces({ offsets, length: op.anchor.length, batch }) : null;
     if (found !== 1 && own?.length !== 1) {
         const reason =
             found === 0 && raw > 0
@@ -643,7 +674,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
  * Without expectSha256 the op is a preview: the runner refuses it on a real run, so only a dry run gets here, and its
  * report hands the caller the file's hash as sha256Before.
  */
-const applyRewrite = (content: string, op: RewriteOp, opsAbove: number): AppliedOp => {
+const applyRewrite = ({ content, op, opsAbove }: { content: string; op: RewriteOp; opsAbove: number }): AppliedOp => {
     const desc = opDesc(op);
     const current = createHash("sha256").update(content, "utf8").digest("hex");
     const miss = (why: string): AppliedOp => ({
@@ -794,7 +825,7 @@ export const applyOps = (content: string, ops: Op[]): { content: string; results
                 outcome = applyFuzzy(current, op);
                 break;
             case "rewrite":
-                outcome = applyRewrite(current, op, results.length);
+                outcome = applyRewrite({ content: current, op, opsAbove: results.length });
                 break;
             default: {
                 // The script door: a misspelled kind is not a literal op.
