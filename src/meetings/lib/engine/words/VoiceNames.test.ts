@@ -19,7 +19,7 @@ import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
 import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
 import { voiceFindingOf } from "./finding";
 import { wordProfiles } from "./ProfileCache";
-import { possiblePeople } from "./people";
+import { possiblePeople, speechOutputNames } from "./people";
 import { PROFILE_MIN_LINES, profileFeatures, wordProfile } from "./profile";
 import { voiceReportSchema, voiceReports } from "./report";
 import type { WordsName, WordsPerson, WordsRule, WordsWitness } from "./types";
@@ -170,6 +170,34 @@ describe("possiblePeople", () => {
         const spoken = record({ participants: [{ name: OWNER, self: true }, { name: "Mluvící Počítač" }] });
         expect(list(spoken, [TOMAS])).toMatchObject({ from: "project" });
         expect(list(spoken).people.map(({ name }) => name)).toEqual([OWNER]);
+    });
+
+    test("a name that stands only on lines this Mac spoke is its own voice; one line of real speech keeps a person", () => {
+        const line = (at: number, text: string) => ({
+            speaker: "Voice",
+            timestamp: "00:00",
+            startSec: at,
+            endSec: at + 4,
+            text,
+        });
+        const transcript = [line(20, "Sestavení je hotové"), line(60, "Sestavení je hotové"), line(90, "Já to vezmu.")];
+        const named = (person: string, fromSec: number, toSec: number) => ({
+            id: `a${fromSec}`,
+            label: "Voice",
+            fromSec,
+            toSec,
+            person,
+            by: "user",
+            at: START,
+        });
+        const isOutput = speechOutputNames({
+            record: record({
+                speakers: { assignments: [named("Mluvící Počítač", 20, 24), named(TOMAS, 60, 94)] },
+            }),
+            meeting: { transcript, start: START },
+            calls: [20, 60].map((at) => ({ ts: Date.parse(START) + at * 1000, text: "Sestavení je hotové" })),
+        });
+        expect([isOutput("Mluvící Počítač"), isOutput(TOMAS), isOutput(ALICE)]).toEqual([true, false, false]);
     });
 });
 
