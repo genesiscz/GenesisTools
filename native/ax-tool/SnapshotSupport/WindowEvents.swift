@@ -152,6 +152,7 @@ public final class WindowEventFactory {
     public func pressClick(point: CGPoint, button: CGMouseButton, clickCount: Int, modifiers: CGEventFlags,
                            background: Bool, pid: pid_t, gate: SyntheticInputGate,
                            post: @escaping (CGEvent, pid_t?) -> Void = { event, target in
+                               event.markSynthetic()
                                if let target { event.postToPid(target) } else { event.post(tap: .cghidEventTap) }
                            }) throws -> SyntheticInputGate.Held {
         let types: (CGEventType, CGEventType, NSEvent.EventType, NSEvent.EventType)

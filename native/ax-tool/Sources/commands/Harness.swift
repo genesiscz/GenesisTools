@@ -41,7 +41,7 @@ extension CGEvent {
     /// The raw delivery, with no takeover check: only the gate calls this.
     func deliverRouted() {
         guard let raw = argValue("--to-pid") else {
-            self.post(tap: .cghidEventTap)
+            self.markSynthetic().post(tap: .cghidEventTap)
             return
         }
 
@@ -51,7 +51,7 @@ extension CGEvent {
             errorExit("--to-pid must be a positive process id (got \"\(raw)\")")
         }
 
-        self.postToPid(pid)
+        self.markSynthetic().postToPid(pid)
     }
 }
 

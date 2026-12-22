@@ -176,7 +176,7 @@ func postBackgroundRightClick(pid: pid_t, window: (id: Int, bounds: CGRect), poi
             down = try factory.mouse(type: .rightMouseDown, point: point, clickCount: click)
             up = try factory.mouse(type: .rightMouseUp, point: point, clickCount: click)
         } catch { errorExit(error.localizedDescription) }
-        let held = gatedOrExit { try inputGate.press({ down.postToPid(pid) }, release: { up.postToPid(pid) }) }
+        let held = gatedOrExit { try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) }) }
         Thread.sleep(forTimeInterval: 0.03)
         inputGate.release(held)
         Thread.sleep(forTimeInterval: 0.03)

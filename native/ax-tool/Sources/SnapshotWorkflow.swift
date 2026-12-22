@@ -88,8 +88,45 @@ private func workflowFailure(_ error: Error, extras: [String: Any] = [:]) -> Nev
         workflowFailure(takeover.localizedDescription, category: takeover.category, extras: extras)
     }
 
-    let category = (error as? SnapshotError)?.category ?? (error as? SnapshotDispatchError)?.category ?? (error as? VisualCaptureError)?.category ?? .refused
-    workflowFailure(error.localizedDescription, category: category, extras: extras)
+    workflowFailure(error.localizedDescription, category: workflowCategory(error), extras: extras)
+}
+
+/// End this command with a refusal. The process exits, except in a live session whose caller can go on: the
+/// user took over, or nothing was sent at all. The caller returns right after it.
+private func workflowRefuse(_ error: Error, extras: [String: Any] = [:]) {
+    guard liveArguments != nil else { workflowFailure(error, extras: extras) }
+
+    var payload: [String: Any] = ["ok": false, "error": error.localizedDescription]
+    if let takeover = error as? UserTakeoverError {
+        payload["refusal"] = takeover.refusal
+        payload["dispatchState"] = takeover.dispatched ? "uncertain" : "not_started"
+    } else if workflowDispatchState == "not_started", inputGate.posted == 0, !(error is UserActiveError) {
+        payload["refusal"] = "not_started"
+        payload["dispatchState"] = "not_started"
+        payload["cause"] = workflowCategory(error).rawValue
+    } else {
+        workflowFailure(error, extras: extras)
+    }
+    payload.merge(extras) { _, new in new }
+    liveReply(payload)
+}
+
+private func workflowCategory(_ error: Error) -> SnapshotRefusal {
+    (error as? SnapshotError)?.category ?? (error as? SnapshotDispatchError)?.category
+        ?? (error as? VisualCaptureError)?.category ?? .refused
+}
+
+private var liveInputReported = false
+
+/// Print a reply. The first one of a live session says when macOS gave no event tap, so that the caller knows
+/// that only the menu-bar corner stops the session.
+private func liveReply(_ payload: [String: Any]) {
+    var payload = payload
+    if let liveUserInput, !liveInputReported {
+        liveInputReported = true
+        if !liveUserInput.available { payload["userInput"] = "unavailable" }
+    }
+    jsonOutput(payload)
 }
 
 /// A refusal that omits the rectangle it was compared against sends the caller hunting: a window
@@ -150,6 +187,8 @@ func cmdLiveSession(appName: String) {
     // Neither the lifetime nor the caller's SIGTERM may end the process between a down event and its release.
     let shutdown = LiveShutdown(exit: { exit(0) })
     liveShutdown = shutdown
+    let userInput = UserInputMonitor(pid: pid, scope: TakeoverScope(environment: ProcessInfo.processInfo.environment))
+    liveUserInput = userInput
     DispatchQueue.global().asyncAfter(deadline: .now() + 300) { shutdown.expire() }
     // A handler, not SIG_IGN: a child process gets the default action back.
     signal(SIGTERM) { _ in }
@@ -177,8 +216,26 @@ func cmdLiveSession(appName: String) {
             ActionCursor.resetForLiveCommand()
             guard line.utf8.count <= 65536,
                   let request = try? JSONDecoder().decode([String: [String]].self, from: Data(line.utf8)),
-                  let argv = request["args"], let op = argv.first, resolveAppPid(appName) == pid,
-                  workflowLaunch(pid) == launch else {
+                  let argv = request["args"], let op = argv.first else {
+                errorExit("invalid live command or application instance changed")
+            }
+            // Both come before the application check below, which ends the session: a tap compares the
+            // instance itself, and a quiet wait reads nothing from the application.
+            if op == "tap" {
+                liveReply(liveTap(Array(argv.dropFirst()), pid: pid, launch: launch, userInput: userInput))
+                fflush(stdout)
+                return
+            }
+            if op == "quiet", argv.count == 3, let quiet = Int(argv[1]), let limit = Int(argv[2]),
+               (0...5000).contains(quiet), (1...5000).contains(limit) {
+                let wait = userInput.waitUntilQuiet(Double(quiet) / 1000, within: Double(limit) / 1000)
+                var reply: [String: Any] = ["ok": true, "quiet": wait.quiet, "idleMs": Int(min(wait.idle, 1_000_000) * 1000)]
+                if wait.stopped { reply["stopped"] = true }
+                liveReply(reply)
+                fflush(stdout)
+                return
+            }
+            guard resolveAppPid(appName) == pid, workflowLaunch(pid) == launch else {
                 errorExit("invalid live command or application instance changed")
             }
             if argv == ["stop-frames"] {
@@ -209,14 +266,19 @@ func cmdLiveSession(appName: String) {
                     workflowTruncate = token.truncates
                     let tree = try observedTree(window.ax, depth: token.depth, scope: token.effectiveScope)
                     let pixels = try visualPixelHash(image)
-                    try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
-                                        pixelHash: pixels, width: image.width, height: image.height, now: Date().timeIntervalSince1970)
-                    if op == "current", tree.digest == token.digest {
-                        liveNotifications.checkedImage = visual.id
+                    let sameTree = tree.digest == token.digest
+                    do {
+                        try visual.validate(pid: pid, launch: launch, windowID: Int(window.id), bounds: VisualRect(window.bounds),
+                                            pixelHash: pixels, width: image.width, height: image.height, now: Date().timeIntervalSince1970)
+                        if op == "current", sameTree {
+                            liveNotifications.checkedImage = visual.id
+                        }
+                        jsonOutput(sameTree ? ["ok": true, "current": true] : ["ok": true, "current": false, "changed": "tree"])
+                    } catch VisualCaptureError.stale {
+                        // A capture is also stale by age alone, and then nothing in the window changed.
+                        let changed = !sameTree ? "tree" : visual.pixelHash != pixels ? "pixels" : "expired"
+                        jsonOutput(["ok": true, "current": false, "changed": changed])
                     }
-                    jsonOutput(["ok": true, "current": tree.digest == token.digest])
-                } catch VisualCaptureError.stale {
-                    jsonOutput(["ok": true, "current": false])
                 } catch { errorExit("Cannot verify the live observation") }
                 fflush(stdout)
                 return
@@ -248,12 +310,28 @@ func cmdLiveSession(appName: String) {
                 errorExit("observe the live application before acting")
             }
             liveArguments = Array(argv.dropFirst())
-            if op == "see" { cmdSee(appName: appName) }
-            else { cmdAct(appName: appName) }
+            if op == "see" {
+                cmdSee(appName: appName)
+            } else {
+                // The gate is closed at once when the user touched the target since the last observation.
+                if parsed.values["--action"] != "get" { _ = userInput.begin(gate: inputGate) }
+                cmdAct(appName: appName)
+                userInput.end()
+            }
             liveArguments = nil
             fflush(stdout)
         }
     }
+}
+
+private func liveTap(_ argv: [String], pid: pid_t, launch: Double, userInput: UserInputMonitor) -> [String: Any] {
+    guard let request = TapRequest(argv), let liveNotifications else {
+        return ["ok": false, "dispatchState": "not_started", "refusal": "tap_changed", "sequence": liveNotifications?.revision ?? 0,
+                "error": "tap needs an observation and <index> --role r [--label l] [--identifier i] [--ax-action name | --value text]"]
+    }
+    _ = userInput.begin(gate: inputGate)
+    defer { userInput.end() }
+    return liveNotifications.tap(request, pid: pid, launch: launch, gate: inputGate)
 }
 
 /// The caller's deadline (`--budget-ms`), less a margin for printing the result and exiting.
@@ -497,14 +575,18 @@ private func observedTree(_ window: AXUIElement, depth: Int, scope: String) thro
 
 private func workflowTree(_ window: AXUIElement, depth: Int, scope: String) -> ObservedTreeData {
     do {
-        // A streaming window (a hub transcript, a ticking list) drops an element mid-walk: read the
-        // whole tree again (bounded by recoverSnapshotRead) instead of refusing the act.
-        return try recoverSnapshotRead(isTransient: ObservedTreeError.isVanished) {
-            try observedTree(window, depth: depth, scope: scope)
-        }.value
+        return try observedWholeTree(window, depth: depth, scope: scope)
     } catch {
         workflowFailure(error)
     }
+}
+
+/// A streaming window (a hub transcript, a ticking list) drops an element mid-walk: read the
+/// whole tree again (bounded by recoverSnapshotRead) instead of refusing the act.
+private func observedWholeTree(_ window: AXUIElement, depth: Int, scope: String) throws -> ObservedTreeData {
+    try recoverSnapshotRead(isTransient: ObservedTreeError.isVanished) {
+        try observedTree(window, depth: depth, scope: scope)
+    }.value
 }
 
 private struct SnapshotUnstable: Error {
@@ -626,6 +708,14 @@ private func workflowSnapshotOnce(appName: String, pid: pid_t, launch: Double, w
             "vanishedDuringWalk": tree.vanished,
             "unreadableSubtrees": tree.unreadableSubtrees,
             "elements": publicRows]
+    // `app` is what the caller typed. A caller that keeps out of some apps needs the app it really got.
+    let application = NSRunningApplication(processIdentifier: pid)
+    if let bundleId = application?.bundleIdentifier {
+        output["bundleId"] = bundleId
+    }
+    if let name = application?.localizedName {
+        output["appName"] = name
+    }
     if !queryReport.isEmpty {
         output["query"] = queryReport
     }
@@ -877,13 +967,21 @@ private func workflowPermissionFailure(_ grant: PermissionGrant) -> Never {
 }
 
 private func workflowWindowByID(_ id: Int, pid: pid_t) -> ObservedWindow {
+    do {
+        return try observedWindowByID(id, pid: pid)
+    } catch {
+        workflowFailure(error)
+    }
+}
+
+private func observedWindowByID(_ id: Int, pid: pid_t) throws -> ObservedWindow {
     guard let windowID = CGWindowID(exactly: id), windowID > 0 else {
-        workflowFailure("invalid window ID", category: .scopeChanged)
+        throw SnapshotError.refusal(.scopeChanged, "invalid window ID")
     }
     let cgWindows = workflowWindows(pid, matching: windowID)
     guard cgWindows.count == 1, let bounds = cgWindows[0][kCGWindowBounds] as? NSDictionary,
           let frame = CGRect(dictionaryRepresentation: bounds) else {
-        workflowFailure("selected window is closed or offscreen; run see again", category: .scopeChanged)
+        throw SnapshotError.refusal(.scopeChanged, "selected window is closed or offscreen; run see again")
     }
     let matches = axWindows(AXUIElementCreateApplication(pid)).filter {
         let reported = nativeAXWindowID($0)
@@ -892,11 +990,11 @@ private func workflowWindowByID(_ id: Int, pid: pid_t) -> ObservedWindow {
             frameMatches: workflowSameFrame(axFrame($0), frame))
     }
     guard matches.count == 1 else {
-        workflowFailure("selected window identity is missing or ambiguous; run see again", category: .scopeChanged)
+        throw SnapshotError.refusal(.scopeChanged, "selected window identity is missing or ambiguous; run see again")
     }
-    let window = workflowWindow(matches[0], pid: pid)
+    let window = try observedWindow(matches[0], pid: pid)
     guard Int(window.id) == id else {
-        workflowFailure("selected window identity changed; run see again", category: .scopeChanged)
+        throw SnapshotError.refusal(.scopeChanged, "selected window identity changed; run see again")
     }
     return window
 }
@@ -907,10 +1005,16 @@ func cmdSee(appName _: String) {
     workflowPermissions()
     let pid = resolveApp(appName)
     let launch = workflowLaunch(pid)
+    let started = ProcessInfo.processInfo.systemUptime
     let windows = axWindows(AXUIElementCreateApplication(pid))
     let requested = workflowArgument("--window-index")
     guard !windows.isEmpty else {
-        workflowFailure("no AX windows for \(appName); verify permissions and app state")
+        let message = "no AX windows for \(appName); verify permissions and app state"
+        guard liveArguments != nil else { workflowFailure(message) }
+
+        // An application that just started has no window yet: the caller asks again.
+        liveReply(["ok": false, "refusal": "no_window", "error": message])
+        return
     }
     if requested != nil && workflowArgument("--window-id") != nil {
         workflowFailure("choose --window-index or --window-id, not both")
@@ -961,6 +1065,7 @@ func cmdSee(appName _: String) {
             guard CFEqual(liveNotifications.window, window.ax) else { workflowFailure("live window changed") }
         } else {
             liveNotifications = LiveNotifications(pid: pid, window: window.ax, id: window.id)
+            liveUserInput?.watch(windowID: window.id)
         }
     }
     let depth = workflowInteger("--depth", defaultValue: 20)
@@ -989,10 +1094,13 @@ func cmdSee(appName _: String) {
             perception = VisualPerceptionOptions(ocr: true, liveCache: liveNotifications?.ocrCache, crop: crop, width: width,
                                                  reusePath: workflowArgument("--perception-reuse"))
         }
-        jsonOutput(try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
-                                        depth: depth, scope: scope, path: workflowArgument("--path"), settled: nil, captureImage: !workflowFlag("--no-image"), perception: perception))
+        let snapshot = try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
+                                            depth: depth, scope: scope, path: workflowArgument("--path"), settled: nil, captureImage: !workflowFlag("--no-image"), perception: perception)
+        // The caller now knows what the user's input before this observation did.
+        liveUserInput?.observed(from: started)
+        liveReply(snapshot)
     } catch let unstable as SnapshotUnstable {
-        jsonOutput(["ok": false, "error": unstable.message, "changedElements": unstable.changes])
+        liveReply(["ok": false, "error": unstable.message, "changedElements": unstable.changes])
         // A live session stays up: nothing was sent, and its caller reads again.
         if liveArguments == nil { exit(1) }
     } catch {
@@ -1271,7 +1379,7 @@ func cmdAct(appName _: String) {
     // The user stops an agent by putting the pointer in the menu-bar corner. Checked before anything
     // that changes the UI, the activation --prepare does included; the gate checks again per event.
     if action != "get" {
-        do { try inputGate.check() } catch { workflowFailure(error) }
+        do { try inputGate.check() } catch { return workflowRefuse(error) }
     }
     workflowPermissions()
     let pid = resolveApp(appName)
@@ -1290,7 +1398,7 @@ func cmdAct(appName _: String) {
         guard let raw = workflowArgument("--snapshot"), raw.count < 65536,
               let data = Data(base64Encoded: raw),
               let decoded = try? JSONDecoder().decode(SnapshotToken.self, from: data) else {
-            workflowFailure("invalid --snapshot token; run see again")
+            return workflowRefuse(SnapshotError.invalid("invalid --snapshot token; run see again"))
         }
         token = decoded
         workflowQuery = decoded.query
@@ -1301,14 +1409,14 @@ func cmdAct(appName _: String) {
             // Validate the token before walking a tree or converting an untrusted window ID.
             _ = try token.validate(pid: pid, launch: launch, window: token.window, digest: token.digest,
                                    element: elementIndex, count: 4000, now: Date().timeIntervalSince1970)
+            window = try observedWindowByID(token.window, pid: pid)
+            if let liveNotifications, !CFEqual(liveNotifications.window, window.ax) {
+                throw SnapshotError.refusal(.scopeChanged, "live action left its observed window")
+            }
+            tree = try observedWholeTree(window.ax, depth: token.depth, scope: token.effectiveScope)
         } catch {
-            workflowFailure(error)
+            return workflowRefuse(error)
         }
-        window = workflowWindowByID(token.window, pid: pid)
-        if let liveNotifications, !CFEqual(liveNotifications.window, window.ax) {
-            workflowFailure("live action left its observed window")
-        }
-        tree = workflowTree(window.ax, depth: token.depth, scope: token.effectiveScope)
     }
     var rawCoords = workflowArgument("--coords")
     if let region = workflowArgument("--region") {
@@ -1316,7 +1424,7 @@ func cmdAct(appName _: String) {
             guard let visual = token.visual else { throw VisualCaptureError.invalid("snapshot has no visual regions") }
             let point = try visual.center(of: region)
             rawCoords = "\(point.x),\(point.y)"
-        } catch { workflowFailure(error) }
+        } catch { return workflowRefuse(error) }
     }
     var dispatchToken = token
     // The prepared path already re-resolved the target by identity and reissued the token against
@@ -1332,7 +1440,7 @@ func cmdAct(appName _: String) {
                 : try preparedTargetIndex(key:key,rows:tree.rows,ordinal:workflowArgument("--target-ordinal").flatMap(TargetOrdinal.init))
             dispatchToken = SnapshotToken(pid:pid,launch:launch,window:Int(window.id),depth:token.depth,
                 digest:tree.digest,created:token.created,scope:token.effectiveScope,query:token.query,truncate:token.truncates)
-        } catch { workflowFailure(error) }
+        } catch { return workflowRefuse(error) }
     }
     // A page target is checked against the page, not the whole window: browser chrome churns on its
     // own (a tab label's live memory figure). The page must be unchanged and the target keeps its
@@ -1350,7 +1458,7 @@ func cmdAct(appName _: String) {
         _ = try dispatchToken.validate(pid: pid, launch: launch, window: Int(window.id), digest: tree.digest,
                                element: elementIndex, count: tree.elements.count, now: Date().timeIntervalSince1970)
     } catch {
-        workflowFailure(rawCoords == nil ? elementStaleRefusal(error)
+        return workflowRefuse(rawCoords == nil ? elementStaleRefusal(error)
             : coordinateStaleRefusal(error, windowStableKey: tree.rows.first?["stableKey"] as? String))
     }
     let element = tree.elements[elementIndex]
@@ -1362,7 +1470,7 @@ func cmdAct(appName _: String) {
     ActionCursor.describe(element)
     if action != "get", !(action == "focus" && elementIndex == 0) {
         do { try validateModalTarget(rows: tree.rows, target: elementIndex, point: targetPoint(in: window.bounds)) }
-        catch { workflowFailure(error) }
+        catch { return workflowRefuse(error) }
     }
     var prepared = false
     if workflowFlag("--prepare") {
@@ -1473,8 +1581,8 @@ func cmdAct(appName _: String) {
         windowCanBecomeKey: !nonActivatingPanel, operation: operation,
         focusHolder: inputFocused ? nil : describeFocusHolder(focusedInput))
     func validateAfterFeedback() throws {
-        let freshWindow = workflowWindowByID(token.window, pid: pid)
-        let fresh = workflowTree(freshWindow.ax, depth: token.depth, scope: token.effectiveScope)
+        let freshWindow = try observedWindowByID(token.window, pid: pid)
+        let fresh = try observedWholeTree(freshWindow.ax, depth: token.depth, scope: token.effectiveScope)
         // 🛑 The else branch below compares the WHOLE fresh tree digest, so a window with a running
         // clock fails here even after the target was pinned by identity: the second read is a
         // second later. Any caller that pinned an identity gets re-resolved against the fresh tree
@@ -1525,6 +1633,7 @@ func cmdAct(appName _: String) {
             else { workflowFrontWindow(freshWindow, pid: pid, element: element) }
         }
     }
+    var takeoverExtras: [String: Any] = [:]
     do {
     try dispatchSnapshotAction(context: context) {
     workflowDispatchState = "not_started"
@@ -1559,6 +1668,8 @@ func cmdAct(appName _: String) {
     var actionOK = true
     // Set when a right-click's AXShowMenu was seen opening a menu, so --refresh waits for that menu.
     var contextMenuSeen = false
+    // An action that posts no event has no gate of its own, and the checks above took time.
+    if liveArguments != nil, action != "get" { try inputGate.check() }
     workflowDispatchState = "uncertain"
     // A menu-opening action must PROVE it opened a menu. Merging `menuOpened: false` into the
     // extras of an otherwise successful payload reported the failure as metadata, so a caller that
@@ -1912,10 +2023,11 @@ func cmdAct(appName _: String) {
                 // Checked before the warp: once it runs, the pointer is ours and no longer says
                 // where the user put it. A hover takes the user's pointer, so it waits for them too.
                 try checkForegroundAllowed()
+                liveUserInput?.willPostForeground()
                 try inputGate.post { _ = CGWarpMouseCursorPosition(point) }
                 if let moved = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                                        mouseCursorPosition: point, mouseButton: .left) {
-                    try inputGate.post { moved.post(tap: .cghidEventTap) }
+                    try inputGate.post { moved.markSynthetic().post(tap: .cghidEventTap) }
                 }
                 try inputGate.sleepWatching(Double(dwellMs) / 1000.0)
                 let during = workflowAfterState(appName: appName, pid: pid, launch: launch, window: window, token: token)
@@ -1946,7 +2058,7 @@ func cmdAct(appName _: String) {
                     try validateAfterFeedback()
                     _ = try verifyPoint(point, pin: .element)
                     try admitVisualAction()
-                }, dispatch: { try inputGate.post { event.postToPid(pid) } })
+                }, dispatch: { try inputGate.post { event.markSynthetic().postToPid(pid) } })
                 Thread.sleep(forTimeInterval: 0.05)
             } else if action == "scroll" {
                 guard let direction = workflowArgument("--direction"), ["up", "down", "left", "right"].contains(direction) else {
@@ -2011,11 +2123,21 @@ func cmdAct(appName _: String) {
                     let cancellation = try factory.scroll(point: point, deltaX: 0, deltaY: 0)
                     cancellation.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                     cancellation.setIntegerValueField(.scrollWheelEventScrollPhase, value: ScrollMotion.cancelledPhase)
+                    // A gesture that began is held like a button: the gate cancels it when the user takes over.
+                    var gesture: SyntheticInputGate.Held?
+                    func send(_ index: Int) { events[index].markSynthetic().postToPid(pid) }
                     try ScrollMotion.dispatch(count: events.count, interval: interval, remaining: workflowRemaining,
                                               sleep: { Thread.sleep(forTimeInterval: $0) }, cancel: {
-                        inputGate.deliver { cancellation.postToPid(pid) }
+                        if let gesture { inputGate.release(gesture) }
                     }) { index in
-                        try inputGate.post { events[index].postToPid(pid) }
+                        if index == 0, events.count > 1 {
+                            gesture = try inputGate.press({ send(0) }, release: { cancellation.markSynthetic().postToPid(pid) })
+                        } else if index == events.count - 1, let gesture {
+                            try inputGate.check()
+                            inputGate.release(gesture) { send(index) }
+                        } else {
+                            try inputGate.post { send(index) }
+                        }
                     }
                 })
                 Thread.sleep(forTimeInterval: 0.1)
@@ -2045,6 +2167,12 @@ func cmdAct(appName _: String) {
                 try validateAfterFeedback()
                 // The takeover check runs in verify, which precedes every post but the closing
                 // release; the factory posts that release itself when verify throws.
+                if !background { liveUserInput?.willPostForeground() }
+                let drag = GatedDrag(gate: inputGate, holds: liveArguments != nil) { event in
+                    // AppKit's system drag session reads the pointer's event stream, not only
+                    // events addressed to the source window. Background drags stay process-local.
+                    if background { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
+                }
                 let liveBounds: (() -> CGRect?)? = allowOutside ? { onscreenWindowBounds(window.id, pid: pid) } : nil
                 try factory.drag(start: point, points: points, stepDelay: duration / Double(steps), liveBounds: liveBounds,
                                  verify: {
@@ -2059,12 +2187,7 @@ func cmdAct(appName _: String) {
                                      try admitVisualAction()
                                  }, post: { event in
                                      ActionCursor.emit("drag", point: event.location, background: background, target: rawCoords == nil ? "ax" : "pixel", waitForPresentation: false)
-                                     inputGate.deliver {
-                                         // AppKit's system drag session reads the pointer's event stream, not only
-                                         // events addressed to the source window. Background drags stay process-local.
-                                         if background { event.postToPid(pid) }
-                                         else { event.post(tap: .cghidEventTap) }
-                                     }
+                                     drag.post(event)
                                  })
                 Thread.sleep(forTimeInterval: 0.05)
                 if allowOutside {
@@ -2097,7 +2220,7 @@ func cmdAct(appName _: String) {
                             down.flags = modifierFlags
                             up.flags = modifierFlags
                         }
-                        let held = try inputGate.press({ down.postToPid(pid) }, release: { up.postToPid(pid) })
+                        let held = try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) })
                         Thread.sleep(forTimeInterval: 0.03)
                         inputGate.release(held)
                         Thread.sleep(forTimeInterval: 0.03)
@@ -2195,6 +2318,7 @@ func cmdAct(appName _: String) {
                         try admitVisualAction()
                     }, dispatch: {
                         if immediate { postingStarted = ProcessInfo.processInfo.systemUptime }
+                        if !background { liveUserInput?.willPostForeground() }
                         return try factory.pressClick(point: point, button: mouseButton, clickCount: click, modifiers: modifierFlags,
                                                background: background, pid: pid, gate: inputGate)
                     })
@@ -2224,7 +2348,7 @@ func cmdAct(appName _: String) {
             }
             down.flags = .maskCommand
             up.flags = .maskCommand
-            let held = try inputGate.press({ down.postToPid(pid) }, release: { up.postToPid(pid) })
+            let held = try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) })
             Thread.sleep(forTimeInterval: 0.05)
             inputGate.release(held)
             Thread.sleep(forTimeInterval: 0.05)
@@ -2286,6 +2410,10 @@ func cmdAct(appName _: String) {
             }
         } catch let failure as ClipboardPasteError {
             termination.cancel()
+            if liveArguments != nil, let takeover = failure.takeover {
+                takeoverExtras = ["clipboardRestore": failure.clipboardRestore, "pasteDispatched": failure.dispatched]
+                throw takeover
+            }
             // A takeover after cmd+a posted it, so that paste is uncertain even without cmd+v.
             let partial = failure.dispatched || failure.takeover?.dispatched == true
             workflowDispatchState = partial ? "uncertain" : "not_started"
@@ -2302,6 +2430,10 @@ func cmdAct(appName _: String) {
         workflowFrontWindow(window, pid: pid, element: element)
         let typedBefore = axStringAttribute(element, "AXValue")
         defer {
+            // The user is at the keyboard: reply at once, and leave the field alone.
+            if inputGate.isInterrupted { actionOK = false } else { readBackTypedText() }
+        }
+        func readBackTypedText() {
             // Read back what landed, so the result says verified only when it was; the keys were
             // posted either way, so this changes the status, never the dispatch state.
             var typedAfter = axStringAttribute(element, "AXValue")
@@ -2336,7 +2468,7 @@ func cmdAct(appName _: String) {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
             // Checked before every character, so a takeover mid-text stops at the next one.
-            inputGate.release(try inputGate.press({ down.postToPid(pid) }, release: { up.postToPid(pid) }))
+            inputGate.release(try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) }))
             Thread.sleep(forTimeInterval: 0.01)
         }
     case "key":
@@ -2363,7 +2495,7 @@ func cmdAct(appName _: String) {
             workflowFailure(refusal)
         }
         workflowDispatchState = "uncertain"
-        let held = try inputGate.press({ down.postToPid(pid) }, release: { up.postToPid(pid) })
+        let held = try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) })
         Thread.sleep(forTimeInterval: 0.05)
         inputGate.release(held)
         Thread.sleep(forTimeInterval: 0.05)
@@ -2448,7 +2580,57 @@ func cmdAct(appName _: String) {
         }
         // A right-click that failed after its dispatch (an AX error from AXShowMenu) may still have
         // let the target activate itself, so the front goes back before the failure is reported.
-        workflowFailure(error, extras: contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:])
+        workflowRefuse(error, extras: takeoverExtras.merging(
+            contextMenuAction ? secondaryClickFrontGuard(before: activeBefore, target: pid) : [:]) { _, new in new })
+    }
+}
+
+/// A drag whose button the gate knows is down, so a takeover releases it from any thread, where it last was.
+/// The drag's own checks run in its verify step; after a takeover only the release goes out.
+private final class GatedDrag {
+    private let gate: SyntheticInputGate
+    /// Only a live session has a second thread that can take over; a one-shot drag ends in its own release.
+    private let holds: Bool
+    private let send: (CGEvent) -> Void
+    private var held: SyntheticInputGate.Held?
+    private let last = LastEvent()
+
+    /// Written by the dragging thread and read by the one that releases.
+    private final class LastEvent: @unchecked Sendable {
+        private let lock = NSLock()
+        private var event: CGEvent?
+        func set(_ event: CGEvent) { lock.withLock { self.event = event } }
+        func release() -> CGEvent? {
+            let up = lock.withLock { event?.copy() }
+            up?.type = .leftMouseUp
+            // The copy keeps the stamp of the step it was made from, which is before the user's own event.
+            up?.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            return up
+        }
+    }
+
+    init(gate: SyntheticInputGate, holds: Bool, send: @escaping (CGEvent) -> Void) {
+        self.gate = gate
+        self.holds = holds
+        self.send = send
+    }
+
+    func post(_ event: CGEvent) {
+        event.markSynthetic()
+        guard holds else { return gate.deliver { send(event) } }
+
+        switch event.type {
+        case .leftMouseDown:
+            last.set(event)
+            held = gate.pressVerified({ self.send(event) }, release: { [last, send] in last.release().map(send) })
+        case .leftMouseUp:
+            if let held { gate.release(held) { self.send(event) } }
+        default:
+            gate.deliver {
+                self.send(event)
+                self.last.set(event)
+            }
+        }
     }
 }
 

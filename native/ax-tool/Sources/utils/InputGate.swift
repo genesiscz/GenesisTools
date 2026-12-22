@@ -55,7 +55,7 @@ private let foregroundAllowed = foregroundAllowedByArguments(CommandLine.argumen
     || foregroundAllowedByEnvironment(foregroundEnvironment)
 
 /// Seconds since the last key, click, pointer move or scroll the window server saw.
-private func inputIdleSeconds() -> TimeInterval {
+func inputIdleSeconds() -> TimeInterval {
     let types: [CGEventType] = [.keyDown, .flagsChanged, .mouseMoved, .leftMouseDown, .rightMouseDown,
                                 .otherMouseDown, .leftMouseDragged, .scrollWheel]
     return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
