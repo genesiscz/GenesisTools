@@ -19,6 +19,8 @@ import { type Doc, type GateView, renderRows, renderText } from "./rebase-semant
 import { loadLedger, releaseGuard, takeGuard, updateLedger, writeJson } from "./rebase-semantics/state";
 
 const SCRIPT = join(import.meta.dir, "rebase-semantics.ts");
+/** This checkout's own launcher: a CI runner has no `tools` on its PATH, and a Mac's one runs another checkout. */
+const TOOLS = join(import.meta.dir, "..", "..", "..", "..", "..", "tools");
 
 /** Each case builds a repository and runs the CLI two to five times as real processes. */
 setDefaultTimeout(30_000);
@@ -122,7 +124,7 @@ async function run(
     args: string[],
     extraEnv: Record<string, string> = {}
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-    const env = { ...isolatedGitEnv(), ...extraEnv };
+    const env: Record<string, string | undefined> = { ...isolatedGitEnv(), GT_SEMANTICS_TOOLS: TOOLS, ...extraEnv };
     delete env.GT_SEMANTICS_STATE_DIR;
     const proc = Bun.spawn([process.execPath, SCRIPT, ...args, "-C", repo.dir], {
         env,
@@ -381,7 +383,7 @@ describe("run file and the layer invariant", () => {
                 repo.dir,
             ],
             {
-                env: { ...isolatedGitEnv(), GT_SEMANTICS_STATE_DIR: "" },
+                env: { ...isolatedGitEnv(), GT_SEMANTICS_TOOLS: TOOLS, GT_SEMANTICS_STATE_DIR: "" },
                 cwd: import.meta.dir,
                 stdout: "pipe",
                 stderr: "pipe",
