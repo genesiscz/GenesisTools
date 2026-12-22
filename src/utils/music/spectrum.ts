@@ -59,18 +59,20 @@ export function bandLevels(buffer: Stereo, from = 0, to = buffer.left.length): B
     const size = 16384;
     const mid = new Float64Array(BANDS.length);
     const side = new Float64Array(BANDS.length);
-    const window = Float64Array.from({ length: size }, (_, n) => 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / size));
+    // Audio shorter than one transform is read whole, under a window of its own length.
+    const span = Math.min(size, to - from);
+    const window = Float64Array.from({ length: span }, (_, n) => 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / span));
     const bandOf = Int16Array.from({ length: size / 2 }, (_, bin) => {
         const index = Math.round(Math.log2(((bin || 1e-9) * RATE) / size / 1000) * 3) + 16;
         return index >= 0 && index < BANDS.length ? index : -1;
     });
 
-    for (let start = from; start + size <= to; start += size / 2) {
+    for (let start = from; span > 0 && start + span <= to; start += size / 2) {
         // The mid is the real part and the side is the imaginary part, so one transform reads both.
         const re = new Float64Array(size);
         const im = new Float64Array(size);
 
-        for (let n = 0; n < size; n++) {
+        for (let n = 0; n < span; n++) {
             re[n] = (buffer.left[start + n] + buffer.right[start + n]) * 0.5 * window[n];
             im[n] = (buffer.left[start + n] - buffer.right[start + n]) * 0.5 * window[n];
         }

@@ -22,7 +22,8 @@ export interface Plan {
     bars: number;
 }
 
-export type SongLength = "short" | "full";
+export const SONG_LENGTHS = ["full", "short"] as const;
+export type SongLength = (typeof SONG_LENGTHS)[number];
 
 const LENGTHS: Record<SongLength, number[]> = {
     short: [16, 8, 32, 16, 8, 32, 16],

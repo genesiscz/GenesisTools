@@ -1,4 +1,4 @@
-import { Crossover, type Curve, gain, RATE, type Stereo, Svf } from "./dsp";
+import { Crossover, type Curve, gain, RATE, type Stereo, Svf, stereo } from "./dsp";
 import { compress, crush, delay, each, equalize, filterPass, saturate, scale, widen } from "./effects";
 import { hall } from "./hall";
 import { loudness } from "./loudness";
@@ -126,7 +126,8 @@ class Leveller {
 
 function multiband(buffer: Stereo, device: DeviceOf<"ott">): void {
     const total = buffer.left.length;
-    const bands = [0, 1, 2].map(() => ({ left: new Float32Array(total), right: new Float32Array(total) }));
+    // The buffer itself holds the high band. The loop reads each sample before it writes there.
+    const bands = [stereo(total), stereo(total), buffer];
 
     for (const side of ["left", "right"] as const) {
         const split = new Crossover(120);
@@ -144,8 +145,6 @@ function multiband(buffer: Stereo, device: DeviceOf<"ott">): void {
         }
     }
 
-    buffer.left.fill(0);
-    buffer.right.fill(0);
     const tilt = [device.low ?? 0, device.mid ?? 0, device.high ?? 0];
     const times: [number, number][] = [
         [12, 160],
@@ -153,7 +152,8 @@ function multiband(buffer: Stereo, device: DeviceOf<"ott">): void {
         [3, 60],
     ];
 
-    for (const [index, band] of bands.entries()) {
+    for (const index of [2, 1, 0]) {
+        const band = bands[index];
         const reference = 20 * Math.log10(activeLevel(band) + 1e-9);
         const leveller = new Leveller(...times[index]);
         let factor = 1;
@@ -165,8 +165,13 @@ function multiband(buffer: Stereo, device: DeviceOf<"ott">): void {
                 factor = gain(move * device.depth + tilt[index]);
             }
 
-            buffer.left[n] += band.left[n] * factor;
-            buffer.right[n] += band.right[n] * factor;
+            if (band === buffer) {
+                buffer.left[n] *= factor;
+                buffer.right[n] *= factor;
+            } else {
+                buffer.left[n] += band.left[n] * factor;
+                buffer.right[n] += band.right[n] * factor;
+            }
         }
     }
 }

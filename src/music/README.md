@@ -190,7 +190,8 @@ already mixed.
 
 A score that only names SoundFont programs renders in one FluidSynth pass, byte for byte as before. Any synth
 part, effect, lane or room switches the render to stems: one FluidSynth pass per SoundFont part, the synth parts
-in Bun, then one mix. A stem score may hold 64 parts. The stems render on up to eight threads (`--threads`), and the
+in Bun, then one mix. A stem score may hold 64 parts. Files from `--stems` all lie 12 dB under their level in
+the mix, so that no peak clips. The stems render on up to eight threads (`--threads`), and the
 sound does not depend on their number. A synth render repeats sample for sample.
 
 `master` sets the loudness of a score: `{ "lufs": -9, "peak": -1, "limiter": true, "clip": 3 }`. With the

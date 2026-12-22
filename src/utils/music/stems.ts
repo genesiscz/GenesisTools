@@ -15,6 +15,7 @@ export function needsStems(score: Score): boolean {
     return (
         score.room !== undefined ||
         score.buses !== undefined ||
+        (score.master?.chain?.length ?? 0) > 0 ||
         score.parts.length > MIDI_PARTS ||
         score.parts.some(
             (part) =>
@@ -116,10 +117,11 @@ export async function mixScore(options: {
             );
         }
 
-        const summed = [...buses.values()].map(({ bus, buffer }) => ({
-            bus,
-            done: pool.run({ kind: "bus", bus, buffer, triggers: triggers(bus.effects) }),
-        }));
+        const summed = [...buses.values()].map(({ bus, buffer }) => {
+            const done = pool.run({ kind: "bus", bus, buffer, triggers: triggers(bus.effects) });
+            done.catch(() => undefined);
+            return { bus, done };
+        });
 
         for (const { bus, done } of summed) {
             const buffer = await done;

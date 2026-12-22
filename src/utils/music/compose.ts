@@ -53,13 +53,11 @@ export function grid<Name extends string>(bpm: number, names: readonly Name[]) {
                 }
             });
         },
-        /** The parts as `scoreSchema` reads them, in the order of the names. A part with no notes is left out. */
+        /** The parts as `scoreSchema` reads them, in the order of the names. A part with no notes stays: a duck may name it. */
         parts: (setup: Record<Name, PartSetup>) =>
-            names
-                .filter((name) => notes[name].length > 0)
-                .map((name) => {
-                    const { pan, ...rest } = setup[name];
-                    return { name, volume: 127, notes: notes[name], ...(pan === undefined ? {} : { pan }), ...rest };
-                }),
+            names.map((name) => {
+                const { pan, ...rest } = setup[name];
+                return { name, volume: 127, notes: notes[name], ...(pan === undefined ? {} : { pan }), ...rest };
+            }),
     };
 }

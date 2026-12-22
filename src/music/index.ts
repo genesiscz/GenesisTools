@@ -2,6 +2,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { runTool } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -24,7 +25,7 @@ import {
     renderScore,
     resolvePatch,
     type Score,
-    type SongLength,
+    SONG_LENGTHS,
     STYLE_NAMES,
     STYLES,
     SYNTH_PRESETS,
@@ -40,7 +41,7 @@ import {
     withMusicSignal,
 } from "@genesiscz/utils/music";
 import { publishAudio } from "@genesiscz/utils/music/process";
-import { Command, InvalidArgumentError, Option } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 
 const program = new Command("music").description("Reproducible offline music and effects, mastered by loudness");
 
@@ -190,7 +191,7 @@ interface SongOptions extends Omit<MasterOptions, "out"> {
     out?: string;
     seed: number;
     key?: string;
-    length: SongLength;
+    length?: string | boolean;
 }
 
 masterOptions(
@@ -199,16 +200,25 @@ masterOptions(
         .argument("<style>", STYLE_NAMES.join(", "))
         .option("--seed <n>", "Another number is another song in the same style", number, 1)
         .option("--key <note>", "Root note, such as F or F#; default: the seed picks one")
-        .addOption(
-            new Option("--length <length>", "full is over five minutes, short is about three")
-                .choices(["full", "short"])
-                .default("full")
-        )
+        .option("--length [length]", "full (default) is over five minutes, short is about three")
         .option("--out <file>", "New .wav or .m4a output; without it the score is printed as JSON")
 )
     .description("Compose a whole drum and bass song, with every sound made by a program")
     .action(async (style: string, options: SongOptions) => {
-        const score = composeSong({ style, ...options });
+        const length = await pickEnumFlag({
+            tool: "tools music",
+            subcommand: ["song", style],
+            flag: "--length",
+            given: options.length,
+            values: SONG_LENGTHS,
+            fallback: "full",
+        });
+
+        if (length === null) {
+            return;
+        }
+
+        const score = composeSong({ ...options, style, length });
         const { out: output } = options;
 
         if (output === undefined) {

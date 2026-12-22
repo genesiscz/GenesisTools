@@ -102,7 +102,22 @@ export function saturate(buffer: Stereo, options: NonNullable<Effects["drive"]>)
     const drive = gain(options.amount);
     const mix = options.mix ?? 1;
     const shape = SHAPES[options.shape ?? "tanh"];
-    each(buffer, (channel) => shapeOversampled(channel, (x) => x * (1 - mix) + shape(x * drive) * mix));
+
+    if (mix === 0) {
+        return;
+    }
+
+    each(buffer, (channel) => {
+        // The dry part stays out of the oversampling filters, which take a little off the top.
+        const dry = mix < 1 ? channel.slice() : undefined;
+        shapeOversampled(channel, (x) => shape(x * drive));
+
+        if (dry) {
+            for (let n = 0; n < channel.length; n++) {
+                channel[n] = dry[n] * (1 - mix) + channel[n] * mix;
+            }
+        }
+    });
     const after = rms(buffer);
 
     if (after > 0 && before > 0) {
