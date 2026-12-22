@@ -418,6 +418,11 @@ which new items it makes: the tasks of a handoff only with `scope.handoffTasks: 
 syncs. The tracker connector sends an item's parent as the outside task's parent, its links as task links (a link the item
 drops is deleted outside when the connector made it; a link made by hand there stays), and cuts a title over `settings.titleLimit` (500) with the full title at the top of the body.
 
+- **Links.** `linkTemplate` (beside `settings`) is the web address of one outside item: `{key}` is the item's key,
+  and any other `{name}` is a value of `settings`, for example
+  `https://tracker.example/w/{workspace}/p/{project}/t/{key}`. Each pairing of `show`, `list`, `tree` and `triage`
+  then carries `url`, and each `paired` row of `changes` carries `pairing` (the tracker's name, the key, the address),
+  so the web shows the outside item as a link (`PairingLink`). Without it, or when a value is missing, the key is text.
 - **The way to the tracker.** `settings.transport` names it. `mcp` calls the tools of an MCP server of the registry
   (`settings.mcp.server`); the gateway of mcp-manager holds the login. `api` calls the tracker's own HTTP API
   (`settings.api.baseUrl` and `settings.api.token`, a pointer into the vault, never the token itself). Without

@@ -20,7 +20,13 @@ interface StoredRow {
     note: string | null;
 }
 
-type ConnectorDetails = Pick<PairingRow, "displayName" | "enabled">;
+/** What the config of one project says about the outside items of one connector: the tracker's name, and where one item is. */
+interface ConnectorFace {
+    enabled: boolean;
+    displayName?: string;
+    /** The web address of the outside item with this key; undefined when the config gives no `linkTemplate` for it. */
+    urlOf(remoteKey: string): string | undefined;
+}
 
 /** The name of the MCP server in a connector's settings: `mcp.server`, or the flat `server` of an older section. */
 function serverNameOf(settings: unknown): string | undefined {
@@ -39,16 +45,7 @@ function serverNameOf(settings: unknown): string | undefined {
     return "server" in settings && typeof settings.server === "string" ? settings.server : undefined;
 }
 
-export function connectorDetails(layers: readonly RuleLayerInput[], connector: string): ConnectorDetails {
-    const config = connectorConfigOf(layers, connector).config;
-    const enabled = config?.enabled === true;
-    // The section's own name wins: the name of an MCP server is only a stand-in, and the API way has none.
-    const displayName = config?.name ?? serverNameOf(config?.settings);
-
-    return displayName === undefined ? { enabled } : { enabled, displayName };
-}
-
-function connectorFace(layers: readonly RuleLayerInput[], connector: string): ConnectorFace {
+export function connectorFace(layers: readonly RuleLayerInput[], connector: string): ConnectorFace {
     const config = connectorConfigOf(layers, connector).config;
     const settings = config?.settings;
     const template = config?.linkTemplate;
@@ -58,8 +55,11 @@ function connectorFace(layers: readonly RuleLayerInput[], connector: string): Co
             template === undefined ? undefined : (pairingLinkFor(template, { key: remoteKey, settings }) ?? undefined),
     };
 
-    if (settings && typeof settings === "object" && "server" in settings && typeof settings.server === "string") {
-        face.displayName = settings.server;
+    // The section's own name wins: the name of an MCP server is only a stand-in, and the API way has none.
+    const displayName = config?.name ?? serverNameOf(settings);
+
+    if (displayName !== undefined) {
+        face.displayName = displayName;
     }
 
     return face;
