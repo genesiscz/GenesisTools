@@ -16,7 +16,7 @@ import {
     utimesSync,
     writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import {
@@ -3987,13 +3987,22 @@ describe("the disk reserve for a full disk", () => {
         expect(existsSync(path)).toBe(false);
     });
 
-    test("a sandbox home keeps none, so a scratch home of an agent takes no space for it", async () => {
+    test("a sandbox home keeps none only while the real home's reserve is on its volume", async () => {
+        const realReserve = join(dir("disk-reserve-real"), "disk-reserve.bin");
+        writeFileSync(realReserve, "x");
+
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: dir("disk-reserve-home") }, () => {
-            expect(wantedDiskReserveMB(128)).toBe(0);
+            expect(wantedDiskReserveMB(128, { realReserve })).toBe(0);
+            // No real reserve to release, or one on another volume (devfs), frees nothing for this home.
+            expect(wantedDiskReserveMB(128, { realReserve: `${realReserve}.missing` })).toBe(128);
+            expect(wantedDiskReserveMB(128, { realReserve: "/dev/null" })).toBe(128);
         });
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: undefined }, () => {
-            expect(wantedDiskReserveMB(128)).toBe(128);
-        });
+
+        for (const home of [undefined, homedir(), `${homedir()}/`]) {
+            await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, () => {
+                expect(wantedDiskReserveMB(128, { realReserve })).toBe(128);
+            });
+        }
     });
 
     test("a run on a nearly full disk deletes it before it writes, and a run with room keeps it", () => {
