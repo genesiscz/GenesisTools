@@ -644,3 +644,9 @@ describe("sessions names the sessions of the store and of the machine (work UX r
         }
     });
 });
+
+test("a connector's key cannot write terminal controls into the pairing line", () => {
+    const pairing = { item: "w_a", connector: "tracker", remoteKey: "1\u001b[2J\n2" };
+    const data = { pairing, push: { pushed: 0, held: 0, failed: 0 } } as never;
+    expect(workFormatters().pair.text(data, { tty: false, width: 120 })[0]).toBe("w_a  tracker  1\\u001b[2J\\u000a2");
+});

@@ -211,6 +211,23 @@ describe("review regressions", () => {
         expect(selectPairings(db, { item: id }).map((pairing) => pairing.connector)).toEqual(["fake"]);
     });
 
+    test("--all makes nothing on a second connector for an item that was only reordered", async () => {
+        const first = await spot("s1", "bug", "first");
+        const second = await spot("s1", "bug", "second");
+        await runSyncOnce(deps());
+        const other = new FakeConnector();
+        await setWorkConfigValue({
+            configPath,
+            path: "global.rules.connectors.other",
+            value: { enabled: true, createTypes: ["bug"] },
+        });
+        expect((await write(ctx("s1"), { verb: "move", ref: second, before: first })).ok).toBe(true);
+        const both = { ...deps(), connectors: { fake, other } };
+        expect((await previewSync(both, { all: true })).preview?.create).toEqual([]);
+        await runSyncOnce(both, { all: true });
+        expect(other.pushed).toEqual([]);
+    });
+
     test("a failed parent holds its child for retry", async () => {
         fake.can.parents = true;
         const parent = await spot("s1", "bug", "parent");
