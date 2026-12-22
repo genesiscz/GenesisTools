@@ -45,6 +45,19 @@ test("the control the goal names is offered, however late it comes in the window
     expect(text).toContain("and 280 more");
 });
 
+test("the buttons of the window are offered before those that repeat in the rows of a list", () => {
+    const rows = Array.from({ length: 150 }, (_, i) => [
+        { role: "AXRow", label: "", depth: 3, actions: [] },
+        { label: `${i} unread`, depth: 4 },
+    ]).flat();
+    const state = windowOf([...rows, { label: "New Message", depth: 2 }]);
+    const text = pagePrompt({ goal: "Write a letter to Anna", page: readPage(state), done: [], picture: false });
+    expect(text).toContain('button "New Message"');
+    expect(text).toContain('button "0 unread"');
+    expect(text).not.toContain('button "149 unread"');
+    expect(text).toContain("and 31 more");
+});
+
 test("with 300 controls the wanted one is offered for each of 20 goals", async () => {
     const goals = [
         ["Open the monthly report", "Report for March"],
