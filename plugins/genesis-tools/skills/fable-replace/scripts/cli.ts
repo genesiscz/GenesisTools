@@ -362,6 +362,15 @@ if (doors.length > 1) {
     await refuse(`one door per call, but ${doors.join(" and ")} were given. Nothing was done.`);
 }
 
+// These doors read no run flag, so one would be dropped without a word: "--undo <id> --dry" restored the files.
+const otherDoors = doors.filter((name) => ["--undo", "--prove", "--conflicts"].includes(name));
+const runOnly = ["--dry", "--verify", "--verify-control", "--partial", "--check"].filter(
+    (name) => (flags.has(name) || values.has(name)) && !(name === "--check" && value(name) === "none")
+);
+if (otherDoors.length > 0 && runOnly.length > 0) {
+    await refuse(`${otherDoors.join(" and ")} does not take ${runOnly.join(" or ")}. Nothing was done.`);
+}
+
 const notWithJson = NOT_WITH_JSON.filter((name) => flags.has(name) || values.has(name));
 if ((jsonMode || values.has("--find") || values.has("--find-json")) && notWithJson.length > 0) {
     await refuse(`--json answers a run or --find, not ${notWithJson.join(" or ")}. Nothing was done.`);
@@ -595,8 +604,10 @@ const readDoorJson = async (source: string): Promise<unknown> =>
 
 /** Prints the answer of a door that is no run: as JSON, or as the lines a person reads. */
 const answerWith = async (code: 0 | 1 | 2 | 3, answer: object): Promise<never> => {
-    console.log(JSON.stringify(answer, null, 2));
-    return finish(code, answer);
+    // exitCode is this process's status in every answer; a command's own status has its own name.
+    const full = { ...answer, exitCode: code };
+    console.log(JSON.stringify(full, null, 2));
+    return finish(code, full);
 };
 
 /** What a dead temporary run left changed goes back first, so no door reads or edits content that nobody meant. */
@@ -641,6 +652,7 @@ const undoDoor = async (id: string): Promise<never> => {
         return finish(ok ? 0 : 1, {
             v: 1,
             ok,
+            exitCode: ok ? 0 : 1,
             restored,
             ...(drifted.length > 0 ? { changedSince: drifted } : {}),
             ...(failed.length > 0 ? { failed } : {}),
@@ -897,10 +909,11 @@ const runDoor = async (): Promise<void> => {
                 expect: expectValue === "fail" ? "fail" : "pass",
             });
             entry.outcome = "temporary";
-            const { restored, blocked, ...rest } = result;
+            const { restored, blocked, exitCode: commandExit, ...rest } = result;
             return await answerWith(blocked.length > 0 ? 3 : result.ok ? 0 : 1, {
                 v: 1,
                 ...rest,
+                commandExit,
                 restored: restored.length,
                 ...(blocked.length > 0 ? { blocked } : {}),
                 ...(specWarnings.length > 0 ? { warnings: specWarnings } : {}),

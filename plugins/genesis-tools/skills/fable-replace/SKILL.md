@@ -38,6 +38,7 @@ await replace({ file: "src/a.ts", find: "limit = 10", replace: "limit = 20" });
 - `find` must occur exactly once. More than one: `count: 3`, `all: true`, or `at: 12` (the one that starts on line 12 of
   the file as it was before the call).
 - `find: { source: "foo(\\d+)", flags: "g" }` is a regex; `replace` may use `$1` (`$$` is a literal dollar).
+  A regex replaces every match unless it says how many: `count: 1`.
 - `{ file, insertAfter: "<text of a line>", text: "whole lines\n" }`, the same with `insertBefore`, and
   `{ file, append: "lines\n" }`. The anchor line stays; never repeat it in `text`.
 
@@ -88,7 +89,7 @@ A miss means that your picture of the file is old. Read the lines it names, then
 - **Undo:** `{ undo: "<id>" }` with the `undo` of an answer. A file that changed since is left alone and named. Never use
   `git checkout --` for this: it destroys uncommitted work.
 - **Try a change:** `{ edits, temporarily: "bun test a.test.ts" }` applies the edits, runs the command and puts every file
-  back, also after a crash. `temporarily: { command, expect: "fail" }` when the command must fail.
+  back, also after a crash. A file the command rewrote stays changed and is named in `blocked`. `temporarily: { command, expect: "fail" }` when the command must fail.
 - **Prove a test:** `{ prove: { test: "<command>", without: ["src/a.ts"] } }` runs the test with the committed content of
   those files (it must fail) and with the current one (it must pass).
 - **Merge conflicts:** `{ conflicts: true }` lists each block with an id, both sides and the symbol around it; an array of

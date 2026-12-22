@@ -73,6 +73,29 @@ function detailOf(answer: Awaited<ReturnType<typeof handleGenesisReplace>>): Rec
 }
 
 describe("genesis_replace with a fake spawner", () => {
+    test("after a failed temporary run or resolve, the next step matches what is on disk and what the tool takes", async () => {
+        const failed = async (report: Record<string, unknown>, args: Record<string, unknown>): Promise<string> => {
+            const { spawn } = fakeSpawner({ exitCode: 1, stdout: SafeJSON.stringify({ v: 1, ok: false, ...report }) });
+            return answerOf(await handleGenesisReplace({ cwd: CWD, ...args }, { spawn })).text;
+        };
+        const temporary = { edits: EDITS, temporarily: "bun test" };
+        const restored = await failed({ exitCode: 1, commandExit: 3, restored: 1 }, temporary);
+        expect(restored).toContain("Every file is back as it was. The command exited 3");
+        expect(restored).not.toContain("stay written");
+        const blocked = await failed(
+            { exitCode: 3, commandExit: 0, blocked: [{ file: "a.ts", reason: "it changed during the run" }] },
+            temporary
+        );
+        expect(blocked).toContain("The files in blocked stay changed");
+
+        const resolve = await failed(
+            { exitCode: 1, retry: "/tmp/retry/resolve.json" },
+            { resolve: { "c1-0a1b": "ours" }, edits: EDITS }
+        );
+        expect(resolve).toContain("with resolve and edits inline");
+        expect(resolve).not.toContain("editsFile");
+    });
+
     test("a dry edits call sends the edits on stdin and answers the child's report as structuredContent", async () => {
         const report = runReport();
         const { calls, spawn } = fakeSpawner({ stdout: SafeJSON.stringify(report), stderr: "spec: 1 file(s)\n" });
