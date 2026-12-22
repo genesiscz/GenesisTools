@@ -556,6 +556,15 @@ struct RunRulesButton: View {
     let compact: Bool
     @State private var open = false
 
+    /// The way to the run that writes this meeting's items now; nil while none does.
+    private var showProgress: (() -> Void)? {
+        guard let jobs = detail.window?.jobs, let job = jobs.blocking(detail.id) else { return nil }
+        return {
+            open = false
+            jobs.showLog(meeting: detail.id, job: job.id)
+        }
+    }
+
     var body: some View {
         Button { open.toggle() } label: {
             ItemsBarLabel(title: "Run the rules again…", symbol: "arrow.clockwise", compact: compact)
@@ -566,7 +575,7 @@ struct RunRulesButton: View {
         .accessibilityLabel("Run the rules again")
         .accessibilityIdentifier("meetings.items.runRules")
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            RunRulesPopover(cancel: { open = false }) {
+            RunRulesPopover(cancel: { open = false }, showProgress: showProgress) {
                 open = false
                 detail.suggest()
             }
@@ -577,6 +586,8 @@ struct RunRulesButton: View {
 /// What a second run does to the items there are, before it starts: the rule a reader needs to trust it.
 struct RunRulesPopover: View {
     let cancel: () -> Void
+    /// Set while a run of the engine writes the same items: the question gives way to the reason and the way to the run.
+    var showProgress: (() -> Void)?
     let run: () -> Void
 
     static let lines = [
@@ -597,12 +608,17 @@ struct RunRulesPopover: View {
                     .font(.system(size: 12))
                 }
             }
-            Text("A run on a long meeting can take a minute; its progress shows above the list, with Cancel.")
-                .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let showProgress {
+                EngineGateNote(showProgress: showProgress)
+            } else {
+                Text("A run on a long meeting can take a minute; its progress shows above the list, with Cancel.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 Button("Run the rules", action: run).keyboardShortcut(.defaultAction)
+                    .disabled(showProgress != nil)
                     .accessibilityIdentifier("meetings.items.runRules.confirm")
             }
         }

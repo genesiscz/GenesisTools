@@ -677,6 +677,32 @@ final class MeetingsServiceTests: XCTestCase {
                     let names = try MeetingsService.decode(MeetingsAPI.RuleNames.Result.self, result).names
                     XCTAssertEqual(names["E3"], "The call shows who is speaking.", label)
                 }
+            case MeetingsAPI.JobsList.name:
+                try roundTrip(MeetingsAPI.JobsList.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.JobsList.Result.self, result) }
+            case MeetingsAPI.JobsLog.name:
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.JobsLog.Result.self, result) }
+            case MeetingsAPI.JobsStart.name:
+                try roundTrip(MeetingsAPI.JobsStart.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.JobsStart.Result.self, result) }
+            case MeetingsAPI.JobsCancel.name:
+                try roundTrip(MeetingsAPI.JobsCancel.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.JobsCancel.Result.self, result) }
+            case MeetingsAPI.JobsSettings.name, MeetingsAPI.ModelsSettings.name:
+                try roundTrip(EngineSettingsScope.self, params, label)
+                if let result { XCTAssertFalse(try MeetingsService.decode(EngineSettingsReport.self, result).settings.isEmpty, label) }
+            case MeetingsAPI.JobsSet.name, MeetingsAPI.ModelsSet.name:
+                try roundTrip(EngineSettingChange.self, params, label)
+                if let result { XCTAssertFalse(try MeetingsService.decode(EngineSettingsReport.self, result).settings.isEmpty, label) }
+            case MeetingsAPI.ModelsCalls.name:
+                try roundTrip(MeetingsAPI.ModelsCalls.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.ModelsCalls.Result.self, result) }
+            case MeetingsAPI.ModelsCall.name:
+                try roundTrip(MeetingsAPI.ModelsCall.Params.self, params, label)
+                if let result { _ = try MeetingsService.decode(MeetingsAPI.ModelsCall.Result.self, result) }
+            case MeetingsAPI.jobChanged:
+                let notification = try XCTUnwrap((example["notification"] as? [String: Any])?["params"])
+                XCTAssertFalse(try MeetingsService.decode(EngineJob.self, notification).sentence.isEmpty, label)
             default:
                 // A method the window does not mirror (b-people's people.*): nothing to decode.
                 continue

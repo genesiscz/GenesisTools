@@ -33,8 +33,19 @@ enum MeetingsCLI {
         }
     }
 
+    /// Whether a call may start a process. A test runs only the command it names (`GENESIS_TOOLS_BIN`): before
+    /// 2026-12-22 each run of the window's tests asked the user's own `tools` for made-up meetings.
+    static func mayRun(environment: [String: String] = ProcessInfo.processInfo.environment,
+                       inTest: Bool = NSClassFromString("XCTestCase") != nil) -> Bool {
+        !inTest || environment["GENESIS_TOOLS_BIN"]?.isEmpty == false
+    }
+
     /// Runs `tools meetings <args>`; stdout on success. A nonzero exit throws its last stderr line as the sentence.
     static func run(_ args: [String], timeoutSeconds: Int = 60) async throws -> Data {
+        guard mayRun() else {
+            throw Failure(sentence: "The meetings command did not start.",
+                          detail: "A test started tools meetings \(args.joined(separator: " ")) without a command of its own.")
+        }
         let span = HubPerf.begin("meetings.cli", args.prefix(2).joined(separator: " "))
         let result: ToolsRunResult
         do {

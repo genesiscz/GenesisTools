@@ -290,6 +290,7 @@ enum MeetingsAPI {
         CommentSent.name: { .commentSent(try MeetingsService.decode(CommentSent.self, $0)) },
         CommentChanged.name: { .commentChanged(try MeetingsService.decode(CommentChanged.self, $0)) },
         PeopleChanged.name: { .peopleChanged(try MeetingsService.decode(PeopleChanged.self, $0)) },
+        jobChanged: { .engineJob(try MeetingsService.decode(EngineJob.self, $0)) },
         VoiceJob.event: { .voiceJob(try MeetingsService.decode(VoiceJob.self, $0)) },
         WordTimingsChanged.name: { .wordTimingsChanged(try MeetingsService.decode(WordTimingsChanged.self, $0)) },
     ]
@@ -299,7 +300,7 @@ enum MeetingsAPI {
         static let name = "people.changed"
     }
 
-    static let windowEvents = [MeetingChanged.name, DecisionApplied.name, DecisionReverted.name, CommentSent.name, CommentChanged.name, PeopleChanged.name, WordTimingsChanged.name, VoiceJob.event]
+    static let windowEvents = [MeetingChanged.name, DecisionApplied.name, DecisionReverted.name, CommentSent.name, CommentChanged.name, PeopleChanged.name, WordTimingsChanged.name, VoiceJob.event, jobChanged]
 }
 
 /// One event of the Meetings service, as the window hears it.
@@ -311,6 +312,7 @@ enum MeetingsEvent: Equatable {
     case commentChanged(MeetingsAPI.CommentChanged)
     case peopleChanged(MeetingsAPI.PeopleChanged)
     case voiceJob(VoiceJob)
+    case engineJob(EngineJob)
     case wordTimingsChanged(MeetingsAPI.WordTimingsChanged)
 
     /// The meeting the event is about.
@@ -324,6 +326,7 @@ enum MeetingsEvent: Equatable {
         case .commentChanged(let event): return event.meeting
         case .peopleChanged: return nil
         case .voiceJob(let job): return job.meeting
+        case .engineJob(let job): return job.meeting
         }
     }
 
@@ -332,7 +335,7 @@ enum MeetingsEvent: Equatable {
         switch self {
         case .decisionApplied(let event): return event.entry
         case .decisionReverted(let event): return event.entry
-        case .meetingChanged, .commentSent, .commentChanged, .peopleChanged, .wordTimingsChanged, .voiceJob: return nil
+        case .meetingChanged, .commentSent, .commentChanged, .peopleChanged, .wordTimingsChanged, .voiceJob, .engineJob: return nil
         }
     }
 }
@@ -675,6 +678,12 @@ final class MeetingsService {
     func offers(_ method: String) -> Bool {
         if case .connected(let methods, _) = state { return methods.contains(method) }
         return true
+    }
+
+    /// `offers` after a connection was tried: a service of an older version is not asked for what it cannot answer.
+    func answers(_ method: String) async -> Bool {
+        _ = await connection()
+        return offers(method)
     }
 
     /// Older services list project rows and expose only the original numbered playback selector.

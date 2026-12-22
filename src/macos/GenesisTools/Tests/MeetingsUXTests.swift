@@ -31,6 +31,14 @@ final class MeetingsUXTests: XCTestCase {
         }
         XCTAssertEqual(titles, ["Beta Project  (7 points)", "Alpha Project", "No project ✓"], "a proposed project is listed once, with its points")
         XCTAssertEqual(picked, ["Beta Project", "Alpha Project", nil], "each pick writes its project, and No project clears it")
+        let sent = #"{"proposals":{"projects":[{"project":"Beta Project","score":60,"because":["in wisprflow folder \"Beta\""]},{"project":"Alpha Project","score":8}],"likely":"Beta Project","labels":[]}}"#
+        let read = try JSONDecoder().decode(AssignProposals.self, from: Data(sent.utf8)).proposals
+        func notes(current: String?) -> [String] {
+            MeetingProjectPicker.items(current: current, proposed: read.projects, likely: read.likely, reading: false, known: [], select: { _ in })
+                .compactMap { if case .note(let text) = $0 { text.trimmingCharacters(in: .whitespaces) } else { nil } }
+        }
+        XCTAssertEqual(notes(current: nil), ["This looks like Beta Project", #"in wisprflow folder "Beta""#])
+        XCTAssertEqual(notes(current: "Alpha Project").first, "Proposed", "a meeting with a project gets no guess")
         for width in [300.0, 600.0] {
             // Drawn in a window: the menu button holds an AppKit view, which an ImageRenderer picture leaves out.
             let text = try MeetingQuestionPicture.text(ItemsTab(detail: detail, projectPicker: AnyView(picker)).frame(height: 240),
@@ -121,6 +129,20 @@ final class MeetingsUXTests: XCTestCase {
         XCTAssertEqual(model.place, .all)
         MeetingsMenuTarget.shared.showNeeds(nil)
         XCTAssertEqual(model.place, .needs)
+    }
+
+    // MARK: a test never asks the user's own tools
+
+    func testAModelInATestStartsNoCommandOfTheUser() async {
+        XCTAssertFalse(MeetingsCLI.mayRun(environment: [:], inTest: true))
+        XCTAssertTrue(MeetingsCLI.mayRun(environment: ["GENESIS_TOOLS_BIN": "/tmp/tools"], inTest: true))
+        XCTAssertTrue(MeetingsCLI.mayRun(environment: [:], inTest: false))
+        do {
+            _ = try await MeetingsCLI.run(["rows", "a", "--json"])
+            XCTFail("the command ran")
+        } catch {
+            XCTAssertEqual((error as? MeetingsCLI.Failure)?.sentence, "The meetings command did not start.")
+        }
     }
 
     // MARK: MU2 nothing is cut off at the smallest size

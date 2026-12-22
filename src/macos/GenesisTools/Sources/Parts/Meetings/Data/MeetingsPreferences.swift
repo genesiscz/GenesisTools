@@ -458,6 +458,12 @@ extension MeetingsPreferences {
             key: "meetings.screen.height", defaultValue: 150, choices: [100, 150, 200],
             title: "Screen height in the dock", detail: "Points the frame beside the sound takes.")
 
+        /// How a run of the engine ended stays under its meeting until it is closed; a failed one always shows.
+        static let engineResult = MeetingsWindowSetting(
+            key: "meetings.engine.showResult", defaultValue: true, choices: [true, false],
+            title: "Show how an engine run ended",
+            detail: "The new guesses and questions stand under the meeting until you close them. Off: only a run that works, waits or failed shows.")
+
         static let frameBoxes = MeetingsWindowSetting(
             key: "meetings.screen.viewer.boxes", defaultValue: true, choices: [true, false],
             title: "Boxes in the frame viewer", detail: "Outline the text recognized in a recording frame.")

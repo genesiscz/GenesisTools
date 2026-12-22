@@ -229,6 +229,8 @@ struct MeetingRecordView: Decodable, Equatable {
     var title: String
     var seats: MeetingSeats? = nil
     var project: String?
+    /// The engine mode saved on this meeting (`meeting.mode`); nil: its project's, else each command's default.
+    var mode: String? = nil
     var labels: [String]
     let start: String
     let end: String?
@@ -512,10 +514,17 @@ struct ScreenTimeline: Decodable, Equatable {
 // MARK: - Project proposals (`tools meetings assign proposals <id> --json`)
 
 struct AssignProposals: Decodable, Equatable {
-    struct Project: Decodable, Equatable, Hashable { let project: String; let score: Double }
+    struct Project: Decodable, Equatable, Hashable {
+        let project: String
+        let score: Double
+        /// Why it is proposed, one sentence each, the strongest first. An older tool does not send it.
+        var because: [String]?
+    }
     struct Label: Decodable, Equatable, Hashable { let project: String; let label: String }
     struct Body: Decodable, Equatable {
         let projects: [Project]
+        /// The project the reasons point to clearly. It is a guess: only a pick sets the project.
+        var likely: String?
         let labels: [Label]
     }
 
@@ -893,6 +902,15 @@ enum MeetingsFormat {
         let out = DateFormatter()
         out.locale = Locale(identifier: "en_GB")
         out.dateFormat = "HH:mm"
+        return out.string(from: date)
+    }
+
+    /// "18:32:07": when a line of a log was written, in local time.
+    static func clockTime(_ text: String?) -> String {
+        guard let date = date(text) else { return "" }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "en_GB")
+        out.dateFormat = "HH:mm:ss"
         return out.string(from: date)
     }
 

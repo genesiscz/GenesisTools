@@ -66,6 +66,8 @@ struct MeetingDetailView: View {
                 // playing dock, and an answer's Undo was never seen while the next row played.
                 tabContent
                     .noticeStack(detail.notices, alignment: window.noticePlace.alignment)
+                    // A status bar under the content: the rows and the header keep their place when it comes and goes.
+                    .safeAreaInset(edge: .bottom, spacing: 0) { MeetingEngineStrip(detail: detail, window: window) }
                     .safeAreaPadding(.bottom, dockInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frameProbe("meetings.detail.content")
@@ -88,6 +90,7 @@ struct MeetingDetailView: View {
         .overlay { ReachOverlay(detail: detail) }
         .sheet(item: $detail.history) { history in HistorySheetView(detail: detail, history: history) }
         .modifier(MenuSheets(detail: detail, seatsOpen: $seatsOpen, voiceToolsOpen: $voiceToolsOpen))
+        .sheet(item: Bindable(window.jobs).openLog) { log in engineLog(log) }
         .onChange(of: window.meeting(detail.id)?.id) { _, _ in detail.listLanded(window.meeting(detail.id)) }
         .onChange(of: detail.rows.value?.rows, initial: true) { _, rows in openRows = rows.map { $0.lazy.filter(\.isOpen).count } }
         .onChange(of: CopySourceKey(source: detail.record.value?.copySource, meetings: window.overview.value?.meetings.count ?? 0),
@@ -126,6 +129,28 @@ struct MeetingDetailView: View {
         }
     }
 
+    // MARK: The engine
+
+    /// The engine's part of the "…" menu: a run on request while the meeting has none, and the log.
+    static func engineItems(jobs: EngineJobsModel, meeting: String) -> [MenuButtonItem] {
+        guard jobs.isSupported else { return [] }
+        var items: [MenuButtonItem] = [.divider]
+        if jobs.newest(of: meeting)?.isActive != true {
+            items.append(.action("Let the engine guess", enabled: !jobs.starting.contains(meeting)) { jobs.start(meeting) })
+        }
+        items.append(.action("Engine log…") { jobs.showLog(meeting: meeting) })
+        return items
+    }
+
+    private func engineLog(_ log: EngineLogModel) -> some View {
+        let jobs = window.jobs
+        return EngineLogSheet(log: log, runs: jobs.jobs(of: log.meeting),
+                              meetingTitle: window.meeting(log.meeting)?.displayTitle ?? "",
+                              isCancelling: log.job.map(jobs.cancelling.contains) ?? false,
+                              cancel: { jobs.cancel($0) }, close: { jobs.openLog = nil })
+            .meetingsLook()
+    }
+
     // MARK: Header
 
     @ViewBuilder
@@ -149,11 +174,12 @@ struct MeetingDetailView: View {
                      .action("Seats and microphones…", enabled: record != nil) { seatsOpen = true },
                      .action("Voice tools…", enabled: record != nil) { voiceToolsOpen = true },
                      .action("Voices…", enabled: record != nil) { detail.voices.open = true }]
+                        + Self.engineItems(jobs: window.jobs, meeting: detail.id)
                 }) {
                     Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(.secondary)
                         .frame(width: 24, height: 22).contentShape(Rectangle())
                 }
-                .instantTooltip("More: open in a new window, duplicate, rename, seats and microphones, voice tools, voices")
+                .instantTooltip("More: open in a new window, duplicate, rename, seats and microphones, voice tools, voices, the engine")
                 .accessibilityLabel("More meeting actions")
                 .accessibilityIdentifier("meetings.detail.more")
                 if overview?.hasRecording == true, AppParts.isLinked("recorder") {
@@ -362,7 +388,8 @@ struct MeetingProjectPicker: View {
         MenuButton(items: {
             // A meeting with a project reads its proposals only now (or on the hover before): say so in the menu.
             detail.ensureProposals()
-            return Self.items(current: current, proposed: detail.proposals.value?.proposals.projects ?? [],
+            let read = detail.proposals.value?.proposals
+            return Self.items(current: current, proposed: read?.projects ?? [], likely: read?.likely,
                               reading: detail.proposals.isLoading, known: known, select: select)
         }) {
             MeetingDetailView.pickerLabel(symbol: "folder", text: current ?? "No project", warn: current == nil)
@@ -373,8 +400,9 @@ struct MeetingProjectPicker: View {
         .accessibilityLabel("Project: \(current ?? "none")")
     }
 
-    /// The menu at the click: the proposed projects with their points, the other known projects, then "No project".
-    static func items(current: String?, proposed: [AssignProposals.Project], reading: Bool, known: [String],
+    /// The menu at the click: the proposed projects with their points and the first one's reasons, the other known
+    /// projects, then "No project".
+    static func items(current: String?, proposed: [AssignProposals.Project], likely: String? = nil, reading: Bool, known: [String],
                       select: @escaping (String?) -> Void) -> [MenuButtonItem] {
         var items: [MenuButtonItem] = []
         if proposed.isEmpty, reading {
@@ -382,11 +410,12 @@ struct MeetingProjectPicker: View {
             items.append(.divider)
         }
         if !proposed.isEmpty {
-            items.append(.note("Proposed"))
-            items += proposed.map { proposal in
-                .action("\(proposal.project)  (\(Int(proposal.score.rounded())) points)", checked: proposal.project == current) {
+            items.append(.note(current == nil ? likely.map { "This looks like \($0)" } ?? "Proposed" : "Proposed"))
+            for (index, proposal) in proposed.enumerated() {
+                items.append(.action("\(proposal.project)  (\(Int(proposal.score.rounded())) points)", checked: proposal.project == current) {
                     select(proposal.project)
-                }
+                })
+                if index == 0 { items += (proposal.because ?? []).prefix(3).map { .note("     \(Self.short($0))") } }
             }
             items.append(.divider)
         }
@@ -397,6 +426,9 @@ struct MeetingProjectPicker: View {
         items.append(.action("No project", checked: current == nil) { select(nil) })
         return items
     }
+
+    /// A menu is as wide as its longest line, and a reason can list many people.
+    private static func short(_ text: String) -> String { text.count > 80 ? String(text.prefix(78)) + "…" : text }
 }
 
 /// What the copy chip's title depends on: the source id and the list it is looked up in.

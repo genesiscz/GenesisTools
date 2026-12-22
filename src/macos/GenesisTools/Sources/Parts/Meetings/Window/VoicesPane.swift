@@ -63,7 +63,7 @@ final class VoicesModel {
 
     /// The voice model's names as suggestions on the record (`voices.apply`). They stay suggestions with their score.
     func apply() {
-        guard running == nil, let service else { return }
+        guard running == nil, let service, detail?.engineBlocks() != true else { return }
         start(.apply)
         runTask = Task {
             defer { finish() }
@@ -77,7 +77,8 @@ final class VoicesModel {
             } catch where Task.isCancelled || error is CancellationError {
                 detail?.notices.push(StackedNotice(text: "Stopped naming by voice; nothing was saved"))
             } catch {
-                detail?.notices.push(.meetingsFailure(error) { [weak self] in self?.apply() })
+                detail?.notices.push(detail?.window?.jobs.gateNotice(error, meeting: meeting)
+                    ?? .meetingsFailure(error) { [weak self] in self?.apply() })
             }
         }
     }
@@ -328,19 +329,24 @@ struct VoicesPane: View {
                     .accessibilityIdentifier("meetings.voices.preview")
                 Button("Apply") { model.apply() }
                     .buttonStyle(.kit(.ghost, size: .small))
-                    .disabled(model.running != nil || detail.service == nil)
+                    .disabled(model.running != nil || detail.service == nil || blocking != nil)
                     .instantTooltip("Name the lines by voice on this meeting. Each name stays a suggestion until you confirm it.")
                     .accessibilityIdentifier("meetings.voices.apply")
                 Spacer(minLength: 0)
             }
             if let run = model.running {
                 VoicesRunView(run: run, progress: model.progress) { model.cancelRun() }
+            } else if let blocking {
+                EngineGateNote { detail.window?.jobs.showLog(meeting: detail.id, job: blocking.id) }
             } else {
                 Text("Preview reads the voices and lists what Apply would name. Nothing changes until Apply.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+
+    /// The run that writes this meeting's guesses now; Apply writes the same ones and waits for it.
+    private var blocking: EngineJob? { detail.window?.jobs.blocking(detail.id) }
 
     /// "12 lines wait for one sample of Dana" once a preview counted them; before, how to count them.
     static func waitingText(_ person: String, preview: VoicesPreviewSummary?) -> String {

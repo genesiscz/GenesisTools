@@ -393,6 +393,7 @@ enum SidePanelCatalog {
                 .requiring(Panes.screenBesidePlayback.key, [.flag(true)], "Off while the screen is not beside the sound."),
             row(Panes.transcriptPane, value: Panes.transcriptPane.value(defaults)),
             row(Panes.autoHideSidebar, value: Panes.autoHideSidebar.value(defaults)),
+            row(Panes.engineResult, value: Panes.engineResult.value(defaults)),
             row(Panes.frameBoxes, value: Panes.frameBoxes.value(defaults)),
             row(Panes.frameFocusSingle, value: Panes.frameFocusSingle.value(defaults)),
             row(Panes.frameAutoDisplay, value: Panes.frameAutoDisplay.value(defaults)),
@@ -516,7 +517,7 @@ enum SidePanelCatalog {
                          value: .text(text(["tone", "onMissing"]) ?? "beep"), defaultValue: .text("beep"))
                 .requiring(toneOn, [.flag(true)], "Off while Tone is off."),
             numberRow(key: "longestClipSec", title: "Longest clip",
-                      detail: "A longer item or speaker turn plays only its first part, this long.",
+                      detail: "A longer speaker question plays the line it asks about, with the same voice around it. Other long items play their first part.",
                       choices: [15, 30, 60, 120], value: number(["longestClipSec"]) ?? 30, defaultValue: 30,
                       store: .engine(path: "\(listenPath).longestClipSec")),
         ] + thresholdRows, footnote: thresholdRows.isEmpty ? "Applies from the next clip. The clip that plays keeps its sound."
