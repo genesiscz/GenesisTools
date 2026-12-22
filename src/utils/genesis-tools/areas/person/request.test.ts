@@ -1042,6 +1042,17 @@ test("the list returns the newest requests by post time and reads a settled jour
     expect(() => journal.list({ limit: -1 })).toThrow("zero or more");
 });
 
+test("pending requests come in post order, whatever order the folder lists their digest names in", async () => {
+    let minute = 0;
+    const journal = createRequestJournal({ dir: scratch(), now: () => new Date(Date.UTC(2026, 10, 17, 12, minute++)) });
+    const ids = Array.from({ length: 12 }, (_, index) => `notice:${index}`);
+
+    for (const id of ids) {
+        await journal.post({ input: { ...input, id } });
+    }
+
+    expect(journal.pending().map((view) => view.id)).toEqual(ids);
+});
 test("a list reads a settled journal again once the view cache dropped it, and keeps the post-time order", () => {
     const dir = scratch();
     const ids = Array.from({ length: SETTLED_VIEWS_KEPT + 2 }, (_, index) => `notice:old-${index}`);
