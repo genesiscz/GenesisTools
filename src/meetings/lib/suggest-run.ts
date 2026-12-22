@@ -265,6 +265,8 @@ export async function runSuggest(options: RunSuggestOptions): Promise<{
             ...suggestDeviceOffers(opened, options.rules, saved.config),
             mode: saved.mode,
             ...(saved.words ? { words: saved.words } : {}),
+            ...(saved.unheard ? { unheard: saved.unheard } : {}),
+            ...(saved.voices ? { voices: saved.voices } : {}),
         };
     }
 }
