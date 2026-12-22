@@ -4173,6 +4173,53 @@ describe("round 22 external Swift products", () => {
         }
     });
 
+    test("a package reached through a symlink still finds the built modules of the main checkout", () => {
+        const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "babysit-swift-link-")));
+        const repo = join(dir, "repo");
+        const main = join(dir, "main");
+        const modules = join(main, "Pkg/.build/out/Products/Debug");
+        fs.mkdirSync(join(repo, "Pkg/Sources/Kit"), { recursive: true });
+        fs.writeFileSync(join(repo, "Pkg/Sources/Kit/Fixture.swift"), "// mocked compiler fixture\n");
+        fs.mkdirSync(modules, { recursive: true });
+        fs.symlinkSync(repo, join(dir, "link"));
+        fs.writeFileSync(join(dir, "run.json"), SafeJSON.stringify({ repo: "fixture/repo", main }));
+        const success = Bun.spawnSync([process.execPath, "-e", ""], {
+            stdout: "pipe",
+            stderr: "pipe",
+            env: env.getProcessEnv(),
+        });
+        const commands: string[][] = [];
+        const spawn = spyOn(Bun, "spawnSync").mockImplementation((command) => {
+            const words = Array.from(command, String);
+            if (words[1] === "package") {
+                const dump = SafeJSON.stringify({ targets: [{ name: "Kit", type: "regular" }] });
+                return { ...success, stdout: Buffer.from(dump) };
+            }
+            if (words[1] === "swiftc") {
+                commands.push(words);
+            }
+            return { ...success, stdout: Buffer.from(repo) };
+        });
+        const argv = process.argv;
+        process.argv = [
+            process.execPath,
+            "swift-typecheck.ts",
+            "--package",
+            join(dir, "link/Pkg"),
+            "--run",
+            dir,
+            "--out",
+            join(dir, "out"),
+        ];
+        try {
+            expect(typecheckPackage()).toBe(0);
+            expect(commands[0]).toContain(modules);
+        } finally {
+            spawn.mockRestore();
+            process.argv = argv;
+        }
+    });
+
     test("local targets are ordered by dependency, and Swift cycles and missing targets are refused", () => {
         const dump = (...targets: { name: string; type: string; dependencies?: unknown[] }[]) =>
             SafeJSON.stringify({ targets });
