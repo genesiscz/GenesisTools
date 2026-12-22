@@ -347,6 +347,36 @@ describe("Twitch clip placement", () => {
     });
 });
 
+describe("a Twitch clip without a named broadcaster", () => {
+    it.each([
+        ["https://clips.twitch.tv/SomeSlug", ""],
+        ["https://www.twitch.tv/somechannel/clip/SomeSlug", "somechannel"],
+    ])("takes the channel of %s only from a URL that names it", async (url, channel) => {
+        const fake = spyOn(globalThis, "fetch").mockImplementation(
+            stubFetch(async () =>
+                Response.json({
+                    data: {
+                        clip: {
+                            id: "1",
+                            slug: "SomeSlug",
+                            title: "a clip",
+                            url,
+                            durationSeconds: 30,
+                            viewCount: 1,
+                            createdAt: "2026-01-01T00:00:00Z",
+                        },
+                    },
+                })
+            )
+        );
+        try {
+            expect((await CLIP_PROVIDERS.twitch.fetchClip("SomeSlug")).channel).toBe(channel);
+        } finally {
+            fake.mockRestore();
+        }
+    });
+});
+
 describe("rowsFromFiles", () => {
     it("reads a clip saved in two qualities from the site once", async () => {
         const dir = mkdtempSync(join(tmpdir(), "clips-backfill-"));

@@ -233,7 +233,8 @@ function literal(value: string): string {
 }
 
 function toClip(raw: z.infer<typeof clipSchema>): Clip {
-    const login = raw.broadcaster?.login ?? raw.url.split("/")[3] ?? "";
+    // Only `twitch.tv/<login>/clip/<slug>` names the channel; `clips.twitch.tv/<slug>` names the clip alone.
+    const login = raw.broadcaster?.login ?? raw.url.match(/\/\/(?:www\.)?twitch\.tv\/([^/?#]+)\/clip\//i)?.[1] ?? "";
     return {
         provider: "twitch",
         id: raw.slug,
