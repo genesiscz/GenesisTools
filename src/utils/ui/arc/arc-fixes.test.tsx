@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -143,6 +143,22 @@ describe("arc kit review fixes", () => {
 
         expect(htmlToMarkdown("<p># one</p>")).toBe("\\# one");
         expect(htmlToMarkdown("<p>*a*</p>")).toBe("*a\\*");
+    });
+
+    it("writes a long paragraph of Markdown characters without judging every backslash, and it still reads back", () => {
+        const win = install();
+        const paragraph = win.document.createElement("p");
+        paragraph.textContent = "snake_case_name 2 * 3 [x] *star* `tick` ~~no~~ ".repeat(400).trim();
+        const html = paragraph.outerHTML;
+        const split = spyOn(String.prototype, "split");
+        const saved = htmlToMarkdown(html);
+        // One conversion splits the text into lines once, so the count of those calls is the count of conversions.
+        const conversions = split.mock.calls.filter(([separator]) => String(separator) === "\n").length;
+        split.mockRestore();
+        expect(conversions).toBeLessThan(12);
+        const reopened = win.document.createElement("div");
+        reopened.innerHTML = markdownToHtml(saved);
+        expect(reopened.innerHTML).toBe(html);
     });
 
     it("keeps inline code that holds backticks", () => {
