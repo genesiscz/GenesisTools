@@ -27,7 +27,7 @@ import {
     writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -128,11 +128,19 @@ function holdsCommit(folder: string, sha: string): boolean {
         .some((file) => /\.([cm]?[jt]sx?|jsonc?|css|sh)$/.test(file));
 }
 
-/** The identity of every file the stages can read in `folder`: any write moves a file's change time. */
+/**
+ * The identity of every file the stages can read in `folder`: any write moves a file's change time. The folders count
+ * too, because a file that came and went during the run is in no list, but it moved the change time of its folder. The root
+ * does not: the stages themselves write beside it.
+ */
 function filesState(folder: string): string {
     const hash = createHash("sha256");
 
-    for (const file of git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\0")) {
+    const files = git(folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .split("\0")
+        .filter(Boolean);
+
+    for (const file of [...files, ...new Set(files.map((name) => dirname(name)).filter((name) => name !== "."))]) {
         const status = file ? lstatSync(join(folder, file), { bigint: true, throwIfNoEntry: false }) : undefined;
         hash.update(
             `${file}\0${status ? `${status.ino}:${status.size}:${status.mtimeNs}:${status.ctimeNs}` : "gone"}\0`

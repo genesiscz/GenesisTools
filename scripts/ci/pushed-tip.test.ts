@@ -319,5 +319,11 @@ describe("pre-push hook reads the pushed commit", () => {
         expect(push(root, good, base).code).toBe(0);
         expect(git("status", "--porcelain")).toBe("");
         expect(push(root, good, base).output).not.toContain("already passed every stage");
+
+        put("scripts/ci/other-process.sh", "echo x > src/helper.ts && unlink src/helper.ts\n");
+        const helped = commitAll(git, "a file comes and goes");
+        expect(push(root, helped, base).code).toBe(0);
+        expect(git("status", "--porcelain")).toBe("");
+        expect(push(root, helped, base).output).not.toContain("already passed every stage");
     }, 60_000);
 });
