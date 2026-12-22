@@ -750,7 +750,7 @@ function factsChangedOutside(pairing: Pick<Pairing, "note">): SyncedFact[] {
 export function noteStandingDrift(db: Database, report: SyncReport): SyncReport {
     const drifted = db
         .query<{ item: ItemId }, []>(
-            "SELECT item FROM pairings WHERE state = 'drift' OR (state = 'failed' AND instr(origin, 'changed outside, owned here:') > 0) ORDER BY updated_ts"
+            "SELECT item FROM pairings WHERE state = 'drift' OR (state = 'failed' AND instr(origin, 'changed outside, owned here:') > 0) GROUP BY item ORDER BY MIN(updated_ts)"
         )
         .all()
         .map(({ item }) => item);
@@ -922,8 +922,9 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
         const retryBefore = new Date(Date.parse(now) - RETRY_AFTER_MS).toISOString();
         // The retries first, in pages: every held item (and with --all every paired one) gets its turn, and the pass
         // loads one page of items at a time. An item pushed here carries its newest state, so the journal pages below
-        // skip it; for that the pass keeps the id of each item it pushed (an id, never the item).
-        const retried = new Set<ItemId>();
+        // skip it, unless it changed after the retry read it; for that the pass keeps the id of each item it pushed
+        // with the newest journal seq its snapshot holds (never the item).
+        const retried = new Map<ItemId, number>();
         let after = "";
 
         for (;;) {
@@ -942,6 +943,8 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
                         .get(id, cursor)
                 )
             );
+            // Read before the items: an edit after this is one the retry push may not carry.
+            const covered = journalHead(db);
             await pushItems({
                 deps,
                 items: page.map((id) => selectItem(db, id)).filter((item) => item !== null),
@@ -958,7 +961,7 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
             });
 
             for (const id of page) {
-                retried.add(id);
+                retried.set(id, covered);
             }
 
             if (!renewLease(db, lease, deps.now())) {
@@ -975,13 +978,16 @@ export async function runSyncOnce(deps: SyncDeps, options: SyncOptions = {}): Pr
             for (const change of changes) {
                 // A change a connector made (a pull, a pairing) is not pushed back.
                 // A new place in the manual order is not sent: the order stays on this side.
-                if (change.origin.via !== "connector" && change.kind !== "ranked") {
+                if (
+                    change.origin.via !== "connector" &&
+                    change.kind !== "ranked" &&
+                    change.seq > (retried.get(change.item) ?? 0)
+                ) {
                     touched.add(change.item);
                 }
             }
 
-            const ids = [...touched].filter((id) => !retried.has(id));
-            const items = ids.map((id) => selectItem(db, id)).filter((item) => item !== null);
+            const items = [...touched].map((id) => selectItem(db, id)).filter((item) => item !== null);
             await pushItems({
                 deps,
                 items,

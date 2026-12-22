@@ -69,6 +69,8 @@ class FakeConnector implements Connector<unknown> {
     can = { create: true, pull: true, labels: true, comments: false, parents: false, links: false };
     pushed: PushIntent[] = [];
     unavailable = false;
+    /** Runs inside a push, for what another writer does while the outside call is in flight. */
+    onPush?: () => Promise<void>;
     failure = "temporarily unavailable";
     batches: { context: ConnectorContext; titles: string[] }[] = [];
     keptAlive: (boolean | undefined)[] = [];
@@ -86,6 +88,9 @@ class FakeConnector implements Connector<unknown> {
         this.batches.push({ context, titles: intents.map(({ item }) => item.title) });
         this.keptAlive.push(context.keepAlive?.());
         this.pushed.push(...intents);
+        const during = this.onPush;
+        this.onPush = undefined;
+        await during?.();
 
         if (this.unavailable) {
             return intents.map(() => ({ ok: false as const, error: this.failure }));
@@ -388,6 +393,40 @@ describe("the sync consumer", () => {
         expect(fake.pushed.map(({ item }) => item.title)).toEqual(["already synced", "retry this", "retry this"]);
     });
 
+    test("an edit made while a retry push is in flight is pushed too", async () => {
+        const start = deps();
+        const now = Date.parse(start.now());
+        const id = await spot("s1", "bug", "before");
+        fake.unavailable = true;
+        await runSyncOnce({ ...start, now: () => new Date(now).toISOString() });
+        fake.unavailable = false;
+        fake.onPush = async () => {
+            await write(ctx("s1"), { verb: "edit", ref: id, title: "after" });
+        };
+
+        await runSyncOnce({ ...start, now: () => new Date(now + 31_000).toISOString() });
+
+        expect(fake.remote.get(`R-${id}`)?.title).toBe("after");
+    });
+
+    test("a pairing that drifts on two connectors is one item in the standing note", async () => {
+        const id = await spot("s1", "bug", "first");
+        const other = new FakeConnector();
+        await setWorkConfigValue({
+            configPath,
+            path: "global.rules.connectors.other",
+            value: { enabled: true, createTypes: ["bug"] },
+        });
+        const both = { ...deps(), connectors: { fake, other } };
+        await runSyncOnce(both);
+        fake.editedOutside.set(`R-${id}`, "outside");
+        other.editedOutside.set(`R-${id}`, "outside");
+        await write(ctx("s1"), { verb: "edit", ref: id, title: "here" });
+        const report = noteStandingDrift(db, await runSyncOnce(both));
+
+        expect(report.notes?.at(-1)).toContain(`1 item(s) differ outside and here (${id})`);
+    });
+
     test("a pass from App loads each project once and pushes each batch with that project's settings", async () => {
         for (const [project, type] of [
             ["App", "bug"],
@@ -506,6 +545,7 @@ describe("the sync consumer", () => {
     });
 
     test("a move under another parent by any session is pushed, not held", async () => {
+        fake.can.parents = true;
         const top = await write(ctx("owner-s", "owner"), { verb: "add", title: "top", type: "epic" });
         const sub = await write(ctx("owner-s", "owner"), { verb: "add", title: "sub", type: "epic" });
         const topId = top.ok ? top.data.items[0].id : asItemId("none");
@@ -516,6 +556,7 @@ describe("the sync consumer", () => {
         const report = await runSyncOnce(deps());
         expect(report.held).toBe(0);
         expect(report.pushed).toBe(1);
+        expect(fake.pushed.at(-1)).toMatchObject({ parentKey: `R-${topId}` });
     });
 
     test("a title edited outside is not overwritten: the pairing drifts, every pass names it, and resolve settles it", async () => {
