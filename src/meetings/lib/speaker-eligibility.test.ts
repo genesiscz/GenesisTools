@@ -595,3 +595,23 @@ test("the current pass's echo and each line's own confidence hold a saved name a
     const weak = new Map([[0, { confidence: 0.7 }]]);
     expect(policy.judge(supported, { ...context, findings: weak }).evidence?.reviewOnly).toBe(true);
 });
+
+test("a muted account leaves a person who is in the call with a second account a candidate", async () => {
+    const { speakersFor } = await eligibility();
+    const [work, personal] = ["work@shop", "personal@shop"];
+    const stay = (name: string, toSec = 80) => ({ name, fromSec: 0, toSec });
+    const choices = (muted: string[], callStays = [stay(work), stay(personal)]) =>
+        speakersFor(line, {
+            people: [remote],
+            micShare: 0,
+            energyMic: 0,
+            speaking: {},
+            callStays,
+            muted,
+            personName: (name) => (name === work || name === personal ? remote : name),
+        }).choices;
+    expect(choices([work])).toEqual([remote]);
+    expect(choices([work, personal])).toEqual([]);
+    // The second account had left before the line, so it cannot carry the voice.
+    expect(choices([work], [stay(work), stay(personal, 10)])).toEqual([]);
+});

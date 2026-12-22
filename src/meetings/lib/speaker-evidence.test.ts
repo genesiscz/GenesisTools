@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { type LineEvidence, SELF } from "@genesiscz/utils/transcribe/evidence";
+import { SharedMicrophone } from "./engine/evidence/SharedMicrophone";
+import type { Hearing } from "./engine/input/RecordingObservations";
 import {
     type EvidenceInput,
     evidenceItems,
     independentIndicatorLines,
+    LineSpeakers,
     retireContradictedSeats,
     speakerEvidence,
 } from "./speaker-evidence";
@@ -340,4 +344,117 @@ test("the private publication comparison detects a wrong reader, silent policy a
         authority: "provisional",
         x5: { confirmation: "pending", ranking: 0.95, display: { transcript: { kind: "caveated" } } },
     });
+});
+
+describe("several voices at a microphone without seats", () => {
+    const flo = "Flo Example";
+    const own = (index: number, group: string, extra: Partial<Hearing> = {}): Hearing => ({
+        index,
+        fromSec: index * 10,
+        toSec: index * 10 + 8,
+        side: "mic",
+        verified: true,
+        kind: "single",
+        digest: "d",
+        samples: 1,
+        group,
+        main: { group, share: 1, seconds: 8 },
+        share: 0.4,
+        seconds: 80,
+        ...extra,
+    });
+    /** Two guests speak ten lines each, and a third voice two lines. */
+    const hearings = [
+        ...Array.from({ length: 20 }, (_, index) => own(index, index % 2 ? "guest-one" : "guest-two")),
+        own(20, "brief"),
+        own(21, "brief"),
+    ];
+    const groups = [
+        { group: "guest-one", seconds: 80 },
+        { group: "guest-two", seconds: 80 },
+        { group: "brief", seconds: 16 },
+    ];
+    const lines = hearings.map(
+        ({ index, fromSec, toSec }): LineEvidence => ({
+            index,
+            startSec: fromSec,
+            endSec: toSec,
+            label: eli,
+            text: "A sentence.",
+            micShare: 0.9,
+            energyMic: 0.9,
+            winner: SELF,
+            speaking: {},
+        })
+    );
+    const said = (id: string, speaker: string, fromSec: number, toSec = fromSec) => ({
+        id,
+        kind: "speaker-range",
+        status: "confirmed",
+        label: eli,
+        speaker,
+        fromSec,
+        toSec,
+        confidence: 1,
+        rules: [MeetingRule.User],
+        suggestedAt: start,
+    });
+    const heardBy = (items: unknown[], rows = hearings, transcript = lines) => {
+        const record = meetingRecordSchema.parse({ ...scene(transcript).record, items });
+        const microphone = SharedMicrophone.of({ record, hearings: rows, groups, transcript, selfName: dana });
+        return { record, microphone };
+    };
+
+    test("an answer makes a voice the owner's however short it is, and no answer leaves a short voice alone", () => {
+        const { microphone } = heardBy([said("i1", dana, 200)]);
+        expect(microphone?.at(20)).toMatchObject({ voice: "owner" });
+        expect(microphone?.excludesOwner(21)).toBe(false);
+        expect(microphone?.voices.get("brief")).toMatchObject({ voice: "owner", name: { person: dana } });
+        expect(microphone?.at(0)?.voice).toBe("other");
+        expect(heardBy([]).microphone?.at(20)?.voice).toBe("unknown");
+    });
+
+    test("one answer that names many lines of a voice counts once for how sure the voice is", () => {
+        // One act names all ten lines of the voice, a second one agrees and a third one does not.
+        const { microphone } = heardBy([said("i1", eli, 0, 190), said("i2", eli, 0), said("i3", flo, 20)]);
+        expect(microphone?.voices.get("guest-two")?.name).toMatchObject({ person: eli, confidence: 3 / 5 });
+    });
+
+    test("a line that its voice names still asks for a listen when the two channels disagree", () => {
+        const disputed = lines.map((line) => (line.index === 2 ? { ...line, micShare: 0.3 } : line));
+        const { record, microphone } = heardBy([said("i1", eli, 0)], hearings, disputed);
+        const input = { ...scene(disputed), record };
+        const speakers = new LineSpeakers({ ...input, selfName: dana, microphone });
+        const found = speakerEvidence({ ...input, speakers }).labels[0]!.outcomes;
+        expect(speakers.eligibility.get(2)?.channel.side).toBe("mixed");
+        expect(found[2]).toMatchObject({ finding: { speaker: eli, listen: true, conflict: true } });
+        expect(found[4]).toMatchObject({ finding: { speaker: eli } });
+        expect(found[4]).not.toHaveProperty("finding.listen");
+    });
+});
+
+test("a voice saved under a merged name names the person of the meeting, and nobody else's voice does", () => {
+    const alias = "Elias Sample";
+    const voice = (person: string) => ({
+        person,
+        quality: "matched" as const,
+        reason: "matched" as const,
+        model: "fixture",
+        candidates: [],
+    });
+    const run = (person: string, how: "line" | "matches") => {
+        const line = { ...callLine(0, 0), ...(how === "line" ? { voice: voice(person) } : {}) };
+        const input = scene([line]);
+        const merges: PeopleMerge[] = [{ token: "m1", people: [{ name: eli }, { name: alias }], name: eli, at: start }];
+        const speakers = new LineSpeakers({ ...input, selfName: dana, people: [alias, person], merges });
+        return speakerEvidence({
+            ...input,
+            speakers,
+            ...(how === "matches" ? { voiceMatches: { "0": voice(person) } } : {}),
+        }).labels[0]!.outcomes[0];
+    };
+    expect(run(alias, "line")).toMatchObject({ finding: { speaker: eli, rules: [MeetingRule.Voice] } });
+    expect(run(alias, "matches")).toMatchObject({ kind: "direct", item: { speaker: eli } });
+    const other = run("Flo Example", "matches");
+    expect(other).not.toMatchObject({ item: { speaker: eli } });
 });

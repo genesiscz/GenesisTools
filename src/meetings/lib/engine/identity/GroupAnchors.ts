@@ -127,7 +127,8 @@ export function nameGroupsByAnswers(input: {
         }
 
         // A compared group has no answer of its own: it needs more answers of its person than an answered group.
-        const count = answers(best.person).length;
+        // An answer without a vector was no part of the comparison.
+        const count = answers(best.person).filter((anchor) => anchor.vector).length;
         const compared = Math.max(0, count + rule.sureAnswers - rule.sureCompared);
         const confidence = lone
             ? Math.min(rule.merged, answeredShare(count, count, rule))

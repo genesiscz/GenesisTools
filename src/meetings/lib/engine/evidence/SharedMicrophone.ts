@@ -180,8 +180,13 @@ export class SharedMicrophone {
             }
 
             const isOwner = (person: string) => same(person, selfName);
-            const owned = ownersVoices(voices, answers, isOwner);
             const own = groups.filter((row) => row.recording === recording);
+            // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
+            const said = own.flatMap(({ group }) => {
+                const answer = answers.get(group);
+                return answer && isOwner(answer.person) ? [group] : [];
+            });
+            const owned = new Set([...ownersVoices(voices, answers, isOwner), ...said]);
             const here = new Set(own.map((row) => row.group));
             for (const row of own) {
                 all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
@@ -355,7 +360,8 @@ function answeredVoices(input: {
                           group,
                           sure(
                               person,
-                              own.map((vote) => vote.person)
+                              // One act on twenty lines is one answer, as `majority` counts it.
+                              [...new Map(own.map((vote) => [`${vote.act}\n${vote.person}`, vote.person])).values()]
                           ),
                       ] as const,
                   ]

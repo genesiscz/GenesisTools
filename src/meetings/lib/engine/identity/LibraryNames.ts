@@ -22,7 +22,8 @@ function peopleOf(view: VoiceLibrarySnapshot, personName: (name: string) => stri
     const directory = groupedOwners(view);
     const people: VoiceSample[][] = [];
     for (const sample of view.library.samples) {
-        const known = people.find(([first]) => same(first!.owner, sample.owner));
+        // Somebody saved without an address fits two namesakes whose addresses differ, and must not join those two.
+        const known = people.find((samples) => samples.every((one) => same(one.owner, sample.owner)));
         if (known) {
             known.push(sample);
         } else {

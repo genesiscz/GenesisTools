@@ -159,7 +159,7 @@ export class LineSpeakers {
 
         // Without seats the microphone allows the owner alone, so a person's answer about the voice brings its own name.
         const named = this.microphone.at(line.index)?.named?.person;
-        const choices = named ? [named] : eligible.choices.filter((name) => !sameName(name, selfName));
+        const choices = named ? [this.personName(named)] : eligible.choices.filter((name) => !this.isOwner(name));
         return !named && choices.length === eligible.choices.length
             ? eligible
             : {
@@ -217,7 +217,12 @@ export class LineSpeakers {
 
     isOwner(name: string): boolean {
         const { selfName } = this.facts;
-        return !!selfName && sameName(name, selfName);
+        return !!selfName && this.isPerson(name, selfName);
+    }
+
+    /** Whether two names stand for one person here. The choices of a line hold only the name `personName` gives. */
+    isPerson(name: string, other: string): boolean {
+        return sameName(this.personName(name), this.personName(other));
     }
 
     isRoomDevice(name: string): boolean {
@@ -261,7 +266,7 @@ export class LineSpeakers {
             eligible.channel.side === "mixed" && line.energyMic !== undefined
                 ? this.resolve({ ...line, micShare: undefined })
                 : eligible;
-        return track.channel.strong && track.choices.some((name) => sameName(name, person));
+        return track.channel.strong && track.choices.some((name) => this.isPerson(name, person));
     }
 
     linesFor(range: SourceRange): LineEvidence[] {
@@ -510,9 +515,13 @@ function findingFor(options: {
     ownLabelNearby: string[];
     /** The platform named the line's label after a person. */
     platformLabel: boolean;
+    /** The name among the choices that stands for a person (`LineSpeakers.personName`). */
+    personName: (name: string) => string;
 }): EvidenceFinding | undefined {
     const { line, selfName, isSelfLabel, ownLabelNearby } = options;
-    const voicePerson = line.voice?.quality === "matched" ? line.voice.person : undefined;
+    // The voice library can know a person under a name that the people book merged into another one.
+    const matched = line.voice?.quality === "matched" ? line.voice.person : undefined;
+    const voicePerson = matched && options.personName(matched);
     if (voicePerson && options.eligible.choices.some((name) => sameName(name, voicePerson))) {
         return {
             speaker: voicePerson,
@@ -995,6 +1004,33 @@ function microphoneVoices(lines: LineEvidence[], selfName: string, platformLabel
     return { ...(top ? { owner: top[0] } : {}), ownerLeads, others };
 }
 
+/** The segments give the line to one channel and the calibrated energy gives it to the other. */
+function channelsDisagree(line: LineEvidence, { channel }: Eligibility): boolean {
+    return (
+        channel.side === "mixed" &&
+        line.micShare !== undefined &&
+        line.energyMic !== undefined &&
+        (line.micShare - 0.5) * (line.energyMic - 0.5) < 0
+    );
+}
+
+/**
+ * Whether such a line must be listened to. Without a seat or another platform identity to reconcile, a coarse segment
+ * adds no speaker evidence against R4.3's calibrated reply. Full-line eligibility still filters the result.
+ */
+function channelsConflict(options: {
+    line: LineEvidence;
+    eligible: Eligibility;
+    hasSeats: boolean;
+    platformLabel: boolean;
+    isSelfLabel: boolean;
+}): boolean {
+    return (
+        channelsDisagree(options.line, options.eligible) &&
+        (options.hasSeats || (options.platformLabel && !options.isSelfLabel))
+    );
+}
+
 /**
  * R18 and R19 over the finding of one line. Where the channels fail, only the microphone's own label stands for the
  * user (0.5, to listen). A second person's sure microphone line is not the user's: the people in the call are the
@@ -1029,17 +1065,11 @@ function localVoiceFinding(options: {
         return found;
     }
 
-    if (
-        options.eligible.channel.side === "mixed" &&
-        line.micShare !== undefined &&
-        line.energyMic !== undefined &&
-        (line.micShare - 0.5) * (line.energyMic - 0.5) < 0
-    ) {
-        // Without a seat or another platform identity to reconcile, a coarse segment adds no speaker evidence
-        // against R4.3's calibrated reply. Full-line eligibility still filters the result.
-        if (!options.hasSeats && (!options.platformLabel || options.isSelfLabel)) {
+    if (channelsDisagree(line, options.eligible)) {
+        if (!channelsConflict(options)) {
             return found;
         }
+
         return {
             candidates: options.eligible.choices,
             rules: [MeetingRule.Channel, MeetingRule.Energy],
@@ -1372,13 +1402,19 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
         for (const line of labelLines) {
             const heard = speakers.microphoneLine(line.index);
             if (heard?.voice === "other" || heard?.voice === "unknown") {
-                const { choices } = speakers.eligibility.get(line.index)!;
+                const eligible = speakers.eligibility.get(line.index)!;
+                const { choices } = eligible;
+                const platformLabel = platformLabels.has(label);
                 const finding: EvidenceFinding = {
                     microphoneVoice: heard,
                     ...(heard.named
-                        ? { speaker: heard.named.person, confidence: heard.named.confidence }
+                        ? { speaker: speakers.personName(heard.named.person), confidence: heard.named.confidence }
                         : { ...(choices.length ? { candidates: choices } : {}), confidence: STRANGER_CONFIDENCE }),
                     rules: [MeetingRule.Channel, MeetingRule.LocalVoice],
+                    // The voice names the line, and still nothing says which channel the line is from.
+                    ...(channelsConflict({ line, eligible, hasSeats, platformLabel, isSelfLabel })
+                        ? { listen: true, conflict: true }
+                        : {}),
                 };
                 outcomes.push({ kind: "finding", line, finding, nearby: [] });
                 continue;
@@ -1410,7 +1446,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                     label,
                     fromSec: line.startSec,
                     toSec: line.startSec,
-                    speaker: voice.person,
+                    speaker: speakers.personName(voice.person),
                     confidence: 0.8,
                     rules: [MeetingRule.VoiceEmbedding],
                     evidence: {
@@ -1439,6 +1475,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
                 platformLabel: platformLabels.has(label),
                 ownLabelNearby: nearby,
                 eligible,
+                personName: (name) => speakers.personName(name),
             });
             // A confirmed voice match (its presence and mute checks passed in findingFor) names the person outright: the
             // channel and label fallbacks of R18 and R19 never replace it.
@@ -1490,7 +1527,7 @@ export function speakerEvidence(options: EvidenceInput): EvaluatedEvidence {
             if (
                 finding.speaker &&
                 (speakers.isRoomDevice(finding.speaker) ||
-                    !eligible.choices.some((name) => sameName(name, finding.speaker!)))
+                    !eligible.choices.some((name) => speakers.isPerson(name, finding.speaker!)))
             ) {
                 outcomes.push({ kind: "none", line, reason: "ineligible-speaker" });
                 continue;

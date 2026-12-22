@@ -523,9 +523,14 @@ describe("auto account", () => {
     test("runWithAutoAccount moves to the next account when one refuses, and disposes each binding", async () => {
         const { candidates, disposed } = await fakeCandidates();
         const asked: string[] = [];
+        const named: unknown[] = [];
         const result = await runWithAutoAccount({
             candidates,
             app: "test",
+            refusalText: (error) => {
+                named.push(error);
+                return "429";
+            },
             run: async (resolved) => {
                 asked.push(resolved.account.id);
                 if (resolved.account.id === "acc_max") {
@@ -537,6 +542,7 @@ describe("auto account", () => {
         });
 
         expect(result).toBe("ok");
+        expect(named).toHaveLength(1);
         expect(asked).toEqual(["acc_max", "acc_max2"]);
         expect(disposed).toEqual(["acc_max", "acc_max2"]);
     });

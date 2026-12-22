@@ -6,6 +6,7 @@ import {
     limits,
     type Profile,
     type Result,
+    spelled,
     type VoiceNamesRequest,
     voiceNamesRequest,
     type WireVoiceName,
@@ -40,8 +41,6 @@ export function voiceNamesSystem({
 }: Pick<VoiceNamesRequest, "system" | "voices" | "people">): string {
     return `${system}\n\n${RULES}\nVoice ids: ${SafeJSON.stringify(voices, { strict: true })}\nNames: ${SafeJSON.stringify(people, { strict: true })}`;
 }
-
-const spelled = (text: string) => text.trim().normalize("NFC");
 
 /** Keeps the entries that name a voice and a person of the lists, as positions in them, and counts the others. */
 function checkedNames(raw: z.infer<typeof rawVoiceNames>, request: VoiceNamesRequest) {

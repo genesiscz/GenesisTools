@@ -31,6 +31,7 @@ const APP = "meetings";
 /** What the log file learns while the call runs. */
 export interface CallFacts extends Partial<Pick<ModelCall, "account" | "model" | "tokens" | "costUsd">> {
     sent: boolean;
+    /** The raw answer, or what the provider said instead of one. It is kept with the call's texts only. */
     answer?: string;
     refusal?: { code: ModelRefusal; text: string };
 }
@@ -93,6 +94,25 @@ const FAULTS = {
     failed: "failed",
 } as const satisfies Record<ModelRefusal, Fault>;
 
+/** The error behind the SDK's retries. */
+function causeOf(error: unknown): unknown {
+    return RetryError.isInstance(error) ? error.lastError : error;
+}
+
+/** What went wrong without the provider's words: they can quote the request, and this text is always logged and kept. */
+function kindOfFailure(error: unknown): string {
+    const cause = causeOf(error);
+    const status = APICallError.isInstance(cause) ? cause.statusCode : undefined;
+    return String(status ?? (cause instanceof Error ? cause.name : "unknown error"));
+}
+
+/** The provider's words, for the texts of the call: `models.log` decides whether those are kept. */
+function providerWords(error: unknown): string | undefined {
+    return error instanceof ModelAccessError
+        ? undefined
+        : redactSecretsInText(errorMessage(causeOf(error))).slice(0, 300);
+}
+
 function refusalOf(error: unknown, settings: ResolvedModels): { code: ModelRefusal; text: string } {
     if (error instanceof ModelAccessError) {
         return accessRefusal(error.code, settings, error.message);
@@ -102,16 +122,15 @@ function refusalOf(error: unknown, settings: ResolvedModels): { code: ModelRefus
         return { code: "bad-answer", text: "The model's answer does not have the asked shape." };
     }
 
-    const cause = RetryError.isInstance(error) ? error.lastError : error;
-    // A provider can quote the request in its message, so a credential in it is masked and the text is cut.
-    const said = redactSecretsInText(errorMessage(cause)).slice(0, 300);
-    const status = APICallError.isInstance(cause) ? cause.statusCode : undefined;
+    const kind = kindOfFailure(error);
+    const where =
+        settings.log.value === "full"
+            ? "The log of the call keeps the provider's own words."
+            : "The provider's own words were not kept, because models.log is off.";
 
-    if (status === 429) {
-        return { code: "limit", text: `The account has no room left in its plan: ${said}` };
-    }
-
-    return { code: "failed", text: `The model call failed${status ? ` (${status})` : ""}: ${said}` };
+    return kind === "429"
+        ? { code: "limit", text: `The account has no room left in its plan (429). ${where}` }
+        : { code: "failed", text: `The model call failed (${kind}). ${where}` };
 }
 
 function tokensOf(usage: LanguageModelUsage | undefined): ModelCall["tokens"] {
@@ -198,7 +217,12 @@ export function accountAsk(options: AccountAskOptions): (request: ModelAsk) => P
                 ...(options.snapshots ? { snapshots: options.snapshots } : {}),
             });
             // No SDK retries: a full account answers 429 for hours, and the next account is the better retry.
-            return runWithAutoAccount({ candidates, app: APP, run: (resolved) => askOne(resolved, request, 0) });
+            return runWithAutoAccount({
+                candidates,
+                app: APP,
+                run: (resolved) => askOne(resolved, request, 0),
+                refusalText: kindOfFailure,
+            });
         }
 
         const target = await resolveAllowedTarget({ ...common, app: APP, account: settings.account.value });
@@ -221,6 +245,7 @@ export function accountAsk(options: AccountAskOptions): (request: ModelAsk) => P
             const refusal = refusalOf(error, settings);
             log.warn({ code: refusal.code, text: refusal.text }, "a meetings model call gave no answer");
             facts.refusal = refusal;
+            facts.answer ??= providerWords(error);
             throw new ModelAskError(FAULTS[refusal.code], refusal.text);
         }
     };

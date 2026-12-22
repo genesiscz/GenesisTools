@@ -175,7 +175,11 @@ export class EngineJobStore {
                     // Forty answers of a round are one request, not forty lines.
                     ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),
                 });
-                return { job: job ?? active, joined: true };
+
+                // Without one, the process that ran the job ended a moment ago and the job is failed now.
+                if (job) {
+                    return { job, joined: true };
+                }
             }
 
             const at = this.now().toISOString();

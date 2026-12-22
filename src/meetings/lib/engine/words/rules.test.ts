@@ -129,3 +129,16 @@ describe("Czech names and verbs in recognised speech", () => {
         expect(speakerGender("Poslala mi mail, škola volala.")).toEqual({ female: 0, male: 0 });
     });
 });
+
+test("an answer counts once, and only between two people, whichever of the two voices speaks more", () => {
+    // The second voice answers every call and speaks more, so it is placed before the voice that calls it.
+    const script = (more: string) => `C1: Vašku, máš to?
+         C2: Mám to.
+         ${more}: Dobře.
+         ${more}: Jasně.
+         ${more}: Tak jo.`;
+    const people = ["Bob Vzorný", "Vašek Ukázka", "Tomáš Zkušební"];
+    const confidence = (more: string) =>
+        nameByRules(meeting(people, script(more))).find(({ voice }) => voice === "C2")!.confidence;
+    expect(confidence("C2")).toBeCloseTo(confidence("C1"), 6);
+});

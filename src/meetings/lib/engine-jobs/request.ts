@@ -97,10 +97,15 @@ export async function requestAfterProject(
     meeting: string,
     options: AfterOptions = {}
 ): Promise<EngineJob | undefined> {
-    const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
-    return ended.length > 0 && ended.every((job) => !isActive(job) || job.trigger === "answers")
-        ? requestByItself(store, meeting, { trigger: "project-set" }, options)
-        : undefined;
+    try {
+        const ended = (options.jobs ?? new EngineJobStore()).list({ meeting });
+        return ended.length > 0 && ended.every((job) => !isActive(job) || job.trigger === "answers")
+            ? await requestByItself(store, meeting, { trigger: "project-set" }, options)
+            : undefined;
+    } catch (error) {
+        log.warn({ error, meeting }, "the engine's jobs do not read, so its run after the project was not added");
+        return undefined;
+    }
 }
 
 /** The decisions that can say who speaks. A skip, a new wording, a renamed label and an added guess say nothing new. */

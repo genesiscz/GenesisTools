@@ -65,8 +65,14 @@ export function profileScores(input: WordsInput): ReadonlyMap<string, readonly (
 
     const spoken = new Map<string, string[]>();
     for (const { voice, text } of input.lines) {
-        if (voice !== undefined) {
-            spoken.set(voice, [...(spoken.get(voice) ?? []), ...profileFeatures(text)]);
+        if (voice === undefined) {
+            continue;
+        }
+
+        const features = spoken.get(voice) ?? [];
+        spoken.set(voice, features);
+        for (const feature of profileFeatures(text)) {
+            features.push(feature);
         }
     }
 
