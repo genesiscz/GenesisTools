@@ -5603,6 +5603,32 @@ test("finish reports the same partial and complete receipts from the CLI and the
     }
 });
 
+test("finish on a meeting with no project warns once and names the command for one line", async () => {
+    using _guard = isolatedRoutes();
+    const { store, record } = await makeCall({ scenario: ordinary });
+    await store.update(record.id, { command: "test", change: "No project" }, (current) => {
+        delete current.project;
+    });
+    const settings = meetingsConfigSchema.parse({
+        projects: { orchard: { dictionary: { entries: [{ type: "term", value: "Orchard" }] } } },
+    });
+    const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+    const config = spyOn(MeetingsConfigStore.prototype, "read").mockResolvedValue(settings);
+    const warn = spyOn(ui, "warn").mockImplementation(() => {});
+    try {
+        const client = new InProcessMeetingsClient({ deps: { store: () => store } });
+        const receipt = await client.call("meeting.finish", { ref: record.id, intent: "finish-unnamed" });
+        const warned = warn.mock.calls.filter((call) => String(call[0]).includes("has no project"));
+        expect(warned).toHaveLength(1);
+        expect(receipt.reasons).toContain(
+            `To name one line: tools meetings people assign ${record.id} '<person>' --line '<time>'`
+        );
+    } finally {
+        config.mockRestore();
+        warn.mockRestore();
+    }
+});
+
 test("finish publishes a partial document when an action owner remains unresolved", async () => {
     using _guard = isolatedRoutes();
     const { store, record } = await makeCall({ scenario: ordinary });

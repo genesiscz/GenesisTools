@@ -122,6 +122,9 @@ A missing meeting names only the store that was searched. To find which store ho
 scratch folders stops at its folder bound, it says so (REPL: `{ stopped: { folders, roots } }`) instead of "No store holds":
 search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate <id>`.
 
+To name one line, run `tools meetings people assign <meeting> <person> --line <time>` (REPL:
+`meeting.speakers.assign("<person>", ["12:34"])`). `tools meetings finish` prints this command when lines have no name.
+
 ## Procedure (three-pass)
 
 1. **Export raw, never edit it.** `tools wisprflow meetings export <id> --dir <topic>/meetings/<date>-wisprflow

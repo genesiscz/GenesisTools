@@ -3341,12 +3341,16 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const { meetings } = (await new MeetingsToolset().load(ctx)) as {
             meetings: {
                 open(ref: string): {
-                    speakers: { rename(label: string, name: string): Promise<{ token: string | null }> };
+                    speakers: {
+                        rename(label: string, name: string): Promise<{ token: string | null }>;
+                        assign(person: string, lines: string[]): Promise<unknown>;
+                    };
                     items: { reopen(input: unknown): Promise<{ reopened: string[]; skipped: unknown[] }> };
                 };
             };
         };
         const meeting = meetings.open(record.id);
+        await expect(meeting.speakers.assign("Alex Example", ["soon"])).rejects.toThrow("start time");
         const renamed = await meeting.speakers.rename("Speaker 2", "Alex Example");
 
         const journal = new DecisionJournal({ store });

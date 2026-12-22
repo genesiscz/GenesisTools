@@ -38,6 +38,7 @@ import {
     type applySeats,
     assignApply,
     assignAsk,
+    assignLines,
     audioApply,
     audioPlan,
     autostartMethod,
@@ -964,6 +965,24 @@ export class MeetingsToolset extends ReplToolset {
                         actor: callerActor(),
                     });
                     return { ...describe(current()), token: entry?.token ?? null };
+                },
+                assign: async (person: string, lines: string[], options: { reason?: string } = {}) => {
+                    const parsed = assignLines.params.parse({ person, lines, ...options });
+                    const stretchLines = parsed.lines.map((value) => {
+                        const atSec = parseClock(value);
+                        if (atSec === undefined) {
+                            throw new Error(`a line is named by its start time, "12:34" (got "${value}")`);
+                        }
+
+                        return { atSec };
+                    });
+                    return withMeetingsClient((client) =>
+                        client.call("decision.apply", {
+                            meeting: id,
+                            action: { kind: "assign", person: parsed.person, lines: stretchLines },
+                            ...(parsed.reason ? { reason: parsed.reason } : {}),
+                        })
+                    );
                 },
             },
             assign: {

@@ -77,6 +77,8 @@ export interface AutomaticPolishResult {
     status: "complete" | "partial";
     markdown: string;
     speakerCoverage?: string;
+    /** Lines of the transcript that carry no name. */
+    unnamedLines?: number;
     reasons: readonly string[];
     claims: readonly AutomaticClaim[];
 }
@@ -387,7 +389,8 @@ function speakerCoverage(input: AutomaticPolishInput, passages: readonly Automat
             }
         }
     }
-    return `The transcript has ${confirmed} confirmed, ${automatic} automatic and ${unnamed} unnamed ${unnamed === 1 ? "line" : "lines"}, including ${unasked} without a speaker question.`;
+    const sentence = `The transcript has ${confirmed} confirmed, ${automatic} automatic and ${unnamed} unnamed ${unnamed === 1 ? "line" : "lines"}, including ${unasked} without a speaker question.`;
+    return { sentence, unnamed };
 }
 
 /** Authorless local build. Files, provider credentials and executable authored content are outside this operation. */
@@ -395,10 +398,11 @@ export function buildAutomaticPolished(input: AutomaticPolishInput): AutomaticPo
     const { passages, claims, reasons } = deriveDocument(input);
     const coverage = speakerCoverage(input, passages);
     return {
-        speakerCoverage: coverage,
+        speakerCoverage: coverage?.sentence,
+        unnamedLines: coverage?.unnamed,
         status: reasons.length ? "partial" : "complete",
         reasons,
         claims,
-        markdown: renderAutomaticPolished({ input, passages, claims, reasons, coverage }),
+        markdown: renderAutomaticPolished({ input, passages, claims, reasons, coverage: coverage?.sentence }),
     };
 }

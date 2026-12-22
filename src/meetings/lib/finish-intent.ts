@@ -1,9 +1,11 @@
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import {
     type MeetingRecord,
     type MeetingStore,
@@ -109,15 +111,18 @@ function readReceipt(file: string): Receipt | undefined {
     return parsed.data;
 }
 
-async function sourceSnapshot(store: MeetingStore, record: MeetingRecord) {
+/** `config` is passed by a second read of the same meeting, so what the config warns about is printed once. */
+async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?: MeetingsConfig) {
     const linked = await localCompletionSource(record, store);
     const { source } = linked;
     const words = await source.dictionary();
     const clock = await source.recordingClock(linked.sourceMeetingId);
-    const opened = OpenedMeeting.of(store, record, {
-        ...linked,
-        source: { ...source, dictionary: async () => words, recordingClock: async () => clock },
-    });
+    const opened = OpenedMeeting.of(
+        store,
+        record,
+        { ...linked, source: { ...source, dictionary: async () => words, recordingClock: async () => clock } },
+        known
+    );
     const meeting = await opened.meeting();
     const config = await opened.config();
     const evidence = await opened.evidence();
@@ -453,6 +458,11 @@ export async function runFinishIntent(
         if (document.speakerCoverage) {
             warnings.push(document.speakerCoverage);
         }
+        if (document.unnamedLines) {
+            warnings.push(
+                `To name one line: ${toolCommand("meetings people assign", ref, "<person>", "--line", "<time>")}`
+            );
+        }
 
         const documentDigest = digest(document.markdown);
         const change = { command: "finish", change: `${label} ${sha256Json([request, documentDigest])}` };
@@ -463,7 +473,8 @@ export async function runFinishIntent(
                 signal?.throwIfAborted();
                 if (
                     !Bun.deepEquals(current, record) ||
-                    (await sourceSnapshot(store, current)).revision !== source.revision
+                    (await sourceSnapshot(store, current, await new MeetingsConfigStore().read())).revision !==
+                        source.revision
                 ) {
                     throw new StaleSuggestionError(ref);
                 }

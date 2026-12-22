@@ -477,6 +477,25 @@ export const rename = defineMethod({
     effect: "reversible",
     doc: 'Name a speaker label ("Speaker 2" → "Alice"): this meeting\'s transcripts use the name from now on. A label the linked transcript does not have is refused, with the labels it has.',
 });
+export const assignLines = defineMethod({
+    name: "speakers.assign",
+    params: z
+        .object({
+            person: z.string().min(1),
+            /** The start time of each line, "12:34" or "1:02:03". */
+            lines: z.array(z.string().min(1)).min(1),
+            reason: z.string().min(1).optional(),
+        })
+        .strict(),
+    positional: ["person", "lines"],
+    result: z.unknown(),
+    resultName: "{ entry?, skipped, warnings? }",
+    effect: "reversible",
+    doc:
+        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). `entry.token` undoes it with items.reopen. CLI twin: ' +
+        toolCommand("meetings people assign") +
+        " <meeting> <person> --line <time> [--reason <text>] --json.",
+});
 export const set = defineMethod({
     name: "set",
     params: z
@@ -1352,6 +1371,7 @@ export const meetingsToolsetApi = defineApi({
                 reopen,
                 speakers,
                 rename,
+                assignLines,
                 set,
                 meetingModeMethod,
                 recordingSettings,
