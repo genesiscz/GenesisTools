@@ -1098,6 +1098,41 @@ describe("a whole song from a style and a number", () => {
         }
     });
 
+    test("a long sung or belled note belongs to the chord that plays under it", () => {
+        for (const style of ["liquid", "jungle"]) {
+            for (const length of ["full", "short"] as const) {
+                const score = composeSong({ style, seed: 5, length });
+                const step = 60 / score.bpm / 4;
+                const notesOf = (name: string) => score.parts.find((part) => part.name === name)?.notes ?? [];
+                const strings = notesOf("strings");
+                const long = [...notesOf("voice"), ...notesOf("glass")].filter((note) => note.duration > step * 4.5);
+                const wrong = long.filter((note) => {
+                    const at = note.at + step / 2;
+                    const chord = strings.filter((tone) => tone.at <= at && tone.at + tone.duration > at);
+                    return chord.length > 0 && !chord.some((tone) => (tone.midi - note.midi) % 12 === 0);
+                });
+                expect(long.length).toBeGreaterThan(10);
+                expect(wrong).toEqual([]);
+            }
+        }
+    });
+
+    test("a passage of a song keeps each word on its note", () => {
+        const score = composeSong({ style: "liquid", seed: 5 });
+        const sung = (from: number) => {
+            const part = excerpt(score, { from, to: from + 30 }).parts.find(({ name }) => name === "voice");
+
+            if (part?.source.kind !== "singer") {
+                throw new Error("no singer");
+            }
+
+            const { words } = part.source;
+            return part.notes.map((note, i) => `${(note.at + from).toFixed(2)} ${words[i % words.length]}`);
+        };
+        const whole = sung(100);
+        expect(sung(112).slice(0, 5)).toEqual(whole.filter((line) => Number.parseFloat(line) >= 112).slice(0, 5));
+    });
+
     test("a singer gets one word for each note", () => {
         for (const style of STYLE_NAMES) {
             const sung = composeSong({ style, seed: 2 }).parts.filter((part) => part.source.kind === "singer");

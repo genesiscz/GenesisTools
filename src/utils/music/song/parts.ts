@@ -261,6 +261,25 @@ export function nearest(midi: number, tones: number[]): number {
     return midi;
 }
 
+/**
+ * The chords of a song as they are played. They count from the start of each stretch, and a tune can enter in the
+ * middle of one. So a tune asks here for the chord under a bar, and never counts from its own first bar.
+ */
+export class Harmony {
+    private readonly starts: number[] = [];
+
+    /** `chordAt` answers the chord at a bar of a stretch. */
+    constructor(readonly chordAt: (bar: number) => number[]) {}
+
+    /** The chords start again at this bar of the song. */
+    begin(bar: number): void {
+        this.starts.push(bar);
+    }
+
+    /** The chord that plays at a bar of the song. */
+    under = (bar: number): number[] => this.chordAt(bar - Math.max(0, ...this.starts.filter((start) => start <= bar)));
+}
+
 /** A sung line: its syllables, where they fall in sixteenths, and the way the tune goes, in scale degrees. */
 export interface Lyric {
     /** The words as a listener should hear them. */

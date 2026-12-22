@@ -6,6 +6,7 @@ import {
     drums,
     GHOSTS,
     HATS,
+    Harmony,
     type Lyric,
     land,
     lift,
@@ -197,7 +198,10 @@ export const liquid: Style = {
             effects: { reverb: 0.3 },
         });
 
+        const chords = new Harmony(chordAt);
         const harmony = (from: number, bars: number, options: { strings?: boolean; keys?: number }) => {
+            chords.begin(from);
+
             for (let i = 0; i < bars; i += 2) {
                 const tones = chordAt(i);
 
@@ -237,7 +241,7 @@ export const liquid: Style = {
                     singLine(song, "voice", from + i, {
                         lyric: LYRICS[(i / 2 / every) % LYRICS.length],
                         centre: 57,
-                        chordAt: (bar) => chordAt(bar - from),
+                        chordAt: chords.under,
                     });
                 }
             }
@@ -247,7 +251,7 @@ export const liquid: Style = {
                 playMotif(song, "glass", from + i, {
                     motif: i % 8 === 6 ? answer : tune,
                     centre: 77,
-                    chordAt: (bar) => chordAt(bar - from),
+                    chordAt: chords.under,
                 });
             }
         };
@@ -333,8 +337,8 @@ export const liquid: Style = {
             { beats: [{ kick, hats }], layer: { name: "break", wild: 0.05 } }
         );
         harmony(outro.from, outro.bars, { keys: 84, strings: true });
-        const last = nearest(key.near(77, 0), chordAt(0));
-        song.put("glass", outro.from + outro.bars - 1, 0, 16, last, 90);
+        const lastBar = outro.from + outro.bars - 1;
+        song.put("glass", lastBar, 0, 16, nearest(key.near(77, 0), chords.under(lastBar)), 90);
 
         for (const name of ["keys", "strings"]) {
             song.lane(name, "lowpass", [

@@ -97,7 +97,8 @@ function report(options: { file: string; buffer: Stereo; target: number[]; refer
     const whole = loudness(buffer);
     const seconds = buffer.left.length / RATE;
     const hops = Math.min(whole.shortTerm.length, PASSAGE_SECONDS * 10);
-    const from = loudestStart(whole.shortTerm, hops) / 10;
+    // Each short-term value belongs to the three seconds that end there, so its audio starts 29 hops earlier.
+    const from = Math.max(0, loudestStart(whole.shortTerm, hops) - 29) / 10;
     const cut = (channel: Float32Array) => channel.slice(from * RATE, (from + hops / 10) * RATE);
     const passage = { left: cut(buffer.left), right: cut(buffer.right) };
     let power = 0;

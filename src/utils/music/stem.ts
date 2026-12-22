@@ -72,7 +72,7 @@ const MAX_SAMPLE_SECONDS = 600;
  * stops decoding there. With `maxSamples` and no `samples`, it stops one second past that and a longer file is refused.
  * The scratch file goes away on success, on failure and on cancellation.
  */
-export async function readFloat(file: string, samples?: number, maxSamples?: number): Promise<Stereo> {
+export async function readFloat(file: string, samples?: number, maxSamples?: number, from = 0): Promise<Stereo> {
     const bytes = await withMusicScratch(async (folder) => {
         const raw = join(folder, "audio.f32");
         // One sample more than asked, so rounding of the duration never comes up a sample short.
@@ -91,6 +91,7 @@ export async function readFloat(file: string, samples?: number, maxSamples?: num
             "-v",
             "error",
             "-y",
+            ...(from > 0 ? ["-ss", `${from}`] : []),
             "-i",
             file,
             ...limit,
