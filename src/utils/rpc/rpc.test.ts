@@ -333,11 +333,10 @@ describe("the JSON-RPC socket server, both directions", () => {
     test("progress restarts the caller's deadline and reaches it; a cancel stops the other side's work", async () => {
         const { socket, connections } = serve(async () => null);
         const started = Promise.withResolvers<void>();
-        let sawAbort = false;
+        const stopped = Promise.withResolvers<void>();
         const client = await connect(socket, async (incoming, context) => {
             if (incoming.method === "slow") {
                 for (const fraction of [0.25, 0.5]) {
-                    await Bun.sleep(30);
                     context.progress({ fraction, label: "rendering" });
                 }
 
@@ -346,21 +345,60 @@ describe("the JSON-RPC socket server, both directions", () => {
 
             started.resolve();
             await new Promise((resolve) => context.signal.addEventListener("abort", resolve, { once: true }));
-            sawAbort = true;
+            stopped.resolve();
             return { late: true };
         });
         await client.call("subscribe", {});
         const [connection] = connections;
         const updates: RpcProgress[] = [];
+        // Which deadlines run, not how long the work takes: a margin of a few milliseconds fails on a busy Mac.
+        const DEADLINE_MS = 60_003;
+        const running: unknown[] = [];
+        const seen: Array<{ started: number; running: number }> = [];
+        let begun = 0;
+        const [start, end] = [globalThis.setTimeout, globalThis.clearTimeout];
+        const starts = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+            const timer = start(run, ms);
 
-        // 60 ms of work against a 45 ms deadline: only the progress notifications keep it alive.
-        expect(
-            await connection.request<unknown>(
+            if (ms === DEADLINE_MS) {
+                begun++;
+                running.push(timer);
+            }
+
+            return timer;
+        }) as typeof setTimeout);
+        const ends = spyOn(globalThis, "clearTimeout").mockImplementation(((timer?: Timer) => {
+            if (running.includes(timer)) {
+                running.splice(running.indexOf(timer), 1);
+            }
+
+            end(timer);
+        }) as typeof clearTimeout);
+
+        try {
+            const slow = connection.request<unknown>(
                 "slow",
                 {},
-                { timeoutMs: 45, onProgress: (update) => updates.push(update) }
-            )
-        ).toEqual({ done: true });
+                {
+                    timeoutMs: DEADLINE_MS,
+                    onProgress: (update) => {
+                        updates.push(update);
+                        seen.push({ started: begun, running: running.length });
+                    },
+                }
+            );
+            expect(await slow).toEqual({ done: true });
+        } finally {
+            starts.mockRestore();
+            ends.mockRestore();
+        }
+
+        // Each progress ended the deadline before it and began a new one, and the answer ended the last.
+        expect(seen).toEqual([
+            { started: 2, running: 1 },
+            { started: 3, running: 1 },
+        ]);
+        expect(running).toEqual([]);
         expect(updates).toEqual([
             { fraction: 0.25, label: "rendering" },
             { fraction: 0.5, label: "rendering" },
@@ -371,8 +409,7 @@ describe("the JSON-RPC socket server, both directions", () => {
         await started.promise;
         controller.abort();
         await expect(waiting).rejects.toMatchObject({ code: RPC_CANCELLED });
-        await Bun.sleep(20);
-        expect(sawAbort).toBe(true);
+        await stopped.promise;
     });
 
     test("a client's cancel answers its running call with 1013 and the next call still runs", async () => {
