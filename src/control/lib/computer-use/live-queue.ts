@@ -436,7 +436,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
     const isWhole =
         ending.status !== "stopped" &&
         !ending.answer &&
-        rounds.every(({ held }) => held === undefined) &&
+        steps.every(({ held }) => held === undefined) &&
         brief.goal === plan.goal;
     if (memory && first && !first.lines && isWhole) {
         await memory.keep(
