@@ -94,8 +94,8 @@ code mode (a REPL or a tool call reads the answer as data):
                          files (exit 3, the files stay). It costs what the project's own checks cost: once, at the end
                          of a change, not after each batch.
        --time-limit-ms <n>   for a caller that stops waiting: counted from the start of the run, the checks of
-                         --check full, a verify, a temporary run and a proof end by then, and one that did not finish
-                         is unknown.
+                         --check fast and full, a verify, a temporary run and a proof end by then, and one that did
+                         not finish is unknown. The write and the undo never depend on it.
        One door per call: --edits, --spec (or a spec on stdin), --rename-module, --resolve, --prove, --conflicts or
        --find. An edits item may be flat: {"file","find","replace"}, {"file","insertAfter","text"}, {"file","append"}.
        printf '%s' "$json" | bun cli.ts --edits - --json --dry --cwd <dir>

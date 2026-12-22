@@ -328,9 +328,74 @@ describe("an import the edit removed", () => {
         const result = await run(root, "u.ts", 'import { b } from "./lib";\n\nexport const x = a + b;\n');
 
         expect(result.size).toBe(0);
-        expect(result.warnings.join()).toContain("a is not declared or imported");
+        expect(result.warnings).toEqual([
+            'a was imported from "./lib", which no longer exports it: not imported, add the one you mean',
+        ]);
         expect(result.lines).toEqual([]);
     });
+
+    test("comes back from its own module, not from the one another file takes the name from", async () => {
+        const root = repo({
+            "left.ts": "export const a = 1;\nexport const b = 2;\n",
+            "right.ts": "export const a = 3;\n",
+            "other.ts": 'import { a } from "./right";\n\nexport const y = a;\n',
+            "u.ts": 'import { a, b } from "./left";\n\nexport const x = a + b;\n',
+        });
+        const result = await run(root, "u.ts", 'import { b } from "./left";\n\nexport const x = a + b;\n');
+
+        expect(result.content).toBe('import { a, b } from "./left";\n\nexport const x = a + b;\n');
+        expect(result.warnings).toEqual([]);
+    });
+
+    test("is not replaced by another module's name once its own module lost it", async () => {
+        const root = repo({
+            "left.ts": "export const b = 2;\n",
+            "right.ts": "export const a = 3;\n",
+            "other.ts": 'import { a } from "./right";\n\nexport const y = a;\n',
+            "u.ts": 'import { a, b } from "./left";\n\nexport const x = a + b;\n',
+        });
+        const result = await run(root, "u.ts", 'import { b } from "./left";\n\nexport const x = a + b;\n');
+
+        expect(result.size).toBe(0);
+        expect(result.warnings.join()).toContain("no longer exports it");
+    });
+
+    test("keeps its alias, and passes through a barrel", async () => {
+        const root = repo({
+            "lib/a.ts": "export const one = 1;\nexport const two = 2;\n",
+            "lib/index.ts": 'export * from "./a";\n',
+            "u.ts": 'import { one as first, two } from "./lib";\n\nexport const x = first + two;\n',
+        });
+        const result = await run(root, "u.ts", 'import { two } from "./lib";\n\nexport const x = first + two;\n');
+
+        expect(result.content).toContain("one as first");
+        expect(result.warnings).toEqual([]);
+    });
+
+    test("a type-only default and named import come back as two statements", async () => {
+        const root = repo({
+            "lib.ts": "export default interface Foo {}\nexport interface Bar {}\n",
+            "c.ts": "export interface Baz {}\n",
+            "u.ts": "1;\n",
+        });
+        const imports = 'import type Foo from "./lib";\nimport type { Bar } from "./lib";\n';
+        const rest = 'import type { Baz } from "./c";\n\nexport const x = (a: Foo, b: Bar, c: Baz) => 1;\n';
+        const result = await run(root, "u.ts", rest, `${imports}${rest}`);
+
+        expect(result.content).toContain('import type Foo from "./lib";');
+        expect(result.content).toContain('import type { Bar } from "./lib";');
+    });
+});
+
+test("past the time limit a file stays as given and is named as unknown", async () => {
+    const root = repo({ "src/a.ts": JSON_USER, "src/b.ts": "export const x = 1;\n" });
+    const input = plan(root, "src/b.ts", 'export const x = SafeJSON.parse("1");\n');
+    const result = await fixImports({ ...input, deadline: Date.now() - 1 });
+
+    expect(result.contents.size).toBe(0);
+    expect(result.warnings.map((note) => note.text)).toEqual([
+        "imports unknown: the time limit of the run ran out, so it is written as you gave it",
+    ]);
 });
 
 test("two defaults of one module each get their own statement", async () => {

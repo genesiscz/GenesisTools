@@ -185,6 +185,14 @@ describe("formatFiles with the real Biome", () => {
         expect(sixteen.contents.size).toBe(16);
     });
 
+    test("past the time limit a file stays as given and is named as unknown", async () => {
+        const dir = project();
+        const files = [planned(dir, "a.ts", null, MESSY)];
+        const result = await formatFiles({ cwd: dir, files, deadline: Date.now() - 1 });
+        expect(result.contents.size).toBe(0);
+        expect(result.warnings[0].text).toContain("format unknown");
+    });
+
     test("17 files that Biome does not handle are no reason for a warning", async () => {
         const dir = project();
         const files = Array.from({ length: 17 }, (_, i) => planned(dir, `f${i}.md`, null, "x"));

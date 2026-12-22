@@ -13,11 +13,15 @@ export interface PlannedFile {
     before: string | null;
     /** Its content after the ops, and after the checks that ran earlier. */
     after: string;
+    /** The content before is in another format or holds conflict markers, so it excuses no broken data. */
+    judgedAlone?: true;
 }
 
 export interface CheckInput {
     cwd: string;
     files: PlannedFile[];
+    /** Epoch ms. A file that a check has not reached by then stays as given and is named as unknown. */
+    deadline?: number;
 }
 
 /** One line the caller reads: something the tool did that the request did not say, or something that looks wrong. */

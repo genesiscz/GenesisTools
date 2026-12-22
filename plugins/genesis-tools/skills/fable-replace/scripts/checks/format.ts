@@ -251,7 +251,7 @@ interface Outcome {
     warning?: CheckNote;
 }
 
-const formatOne = async (file: PlannedFile, biome: Biome, timeoutMs: number): Promise<Outcome> => {
+const formatOne = async (file: PlannedFile, biome: Biome, limit: () => number): Promise<Outcome> => {
     const notFormatted = (why: string): Outcome => ({
         warning: { file: file.file, text: `not formatted: ${why}` },
     });
@@ -261,7 +261,7 @@ const formatOne = async (file: PlannedFile, biome: Biome, timeoutMs: number): Pr
 
     let clean = true;
     if (file.before !== null) {
-        const before = await formatText(biome, file.abs, file.before, timeoutMs);
+        const before = await formatText(biome, file.abs, file.before, limit());
         if ("skipped" in before) {
             return {};
         }
@@ -273,7 +273,7 @@ const formatOne = async (file: PlannedFile, biome: Biome, timeoutMs: number): Pr
         clean = before.text === file.before;
     }
 
-    const after = await formatText(biome, file.abs, file.after, timeoutMs);
+    const after = await formatText(biome, file.abs, file.after, limit());
     if ("skipped" in after) {
         return {};
     }
@@ -325,10 +325,27 @@ export const formatFiles = async (
 
     const outcomes: Outcome[] = [];
     let next = 0;
+    const { deadline = Number.POSITIVE_INFINITY } = input;
+    const late = (): boolean => Date.now() >= deadline;
+    // At least 1 ms: a timer of 0 or less would be no limit for some callers.
+    const limit = (): number => Math.max(1, Math.min(timeoutMs, deadline - Date.now()));
+    const unknown = (file: PlannedFile): Outcome => ({
+        warning: {
+            file: file.file,
+            text: "format unknown: the time limit of the run ran out, so it is written as you gave it",
+        },
+    });
     const worker = async (): Promise<void> => {
         while (next < jobs.length) {
             const index = next++;
-            outcomes[index] = await formatOne(jobs[index].file, jobs[index].biome, timeoutMs);
+            const { file, biome } = jobs[index];
+            if (late()) {
+                outcomes[index] = unknown(file);
+                continue;
+            }
+
+            const outcome = await formatOne(file, biome, limit);
+            outcomes[index] = outcome.warning !== undefined && late() ? unknown(file) : outcome;
         }
     };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));

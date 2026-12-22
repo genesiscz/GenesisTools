@@ -41,12 +41,17 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 /** Why a data file may not be written, or null. A file that was already broken is not this run's fault. */
 const brokenData = (planned: PlannedFile): string | null => {
     const after = dataSyntaxError(planned.abs, planned.after);
-    if (after === null || (planned.before !== null && dataSyntaxError(planned.abs, planned.before) !== null)) {
+    const prior = planned.judgedAlone ? null : planned.before;
+    if (after === null || (prior !== null && dataSyntaxError(planned.abs, prior) !== null)) {
         return null;
     }
 
-    return planned.before === null
-        ? `the created content does not parse: ${after}`
+    if (planned.before === null) {
+        return `the created content does not parse: ${after}`;
+    }
+
+    return prior === null
+        ? `the new content does not parse: ${after}`
         : `it parsed before this run and does not parse after it: ${after}`;
 };
 
@@ -82,7 +87,7 @@ export const prewriteChecks = async ({
     ];
     for (const { what, check } of rewrite ? rewrites : []) {
         try {
-            const outcome = await check({ cwd: input.cwd, files });
+            const outcome = await check({ cwd: input.cwd, files, deadline: input.deadline });
             result.changes.push(...outcome.changes);
             result.warnings.push(...outcome.warnings);
             for (const [abs, content] of outcome.contents) {
