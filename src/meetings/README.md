@@ -14,6 +14,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `new --source wisprflow:<id>` | Create it from a source's meeting: title, times, people, the calendar entry |
 | `list [--project <name>] [--limit <n>] [--json [--full]]`, `show <meeting> [--json]` | The records, newest first. `list --json` prints one row per meeting (`id`, `title`, `start`, `end`, `project`, `labels`, `sources`, `context`, `items` counts, `recording`); `--full` prints the whole records, as `show --json` prints one. `--limit` keeps the newest n, after `--project` |
 | `search <words...> [--project <name>] [--person <name>] [--since <date>] [--until <date>] [--limit <n>] [--copies] [--json]` | What was said, across meetings: every line that holds all the words (case and accents do not count; quote a phrase), with names and terms corrected, newest meeting first, each with the command that plays it. It reads local transcripts, writes nothing and keeps no index. Duplicates of a meeting are left out unless `--copies`. REPL: `meetings.search(words)` |
+| `summary <meeting> [--json]`, `summary <meeting> --make [-y]` | The saved summary: decisions, asks with their owner, open questions, each with the lines that show it. `--make` asks a model for a new one, after a preview of the cost. See [A summary of a meeting](#a-summary-of-a-meeting). REPL: `meetings.summary({ meeting })`, `.summaryPreview`, `.summaryMake` |
 | `set <meeting> --project <name> \| --title <text>` | Change a field |
 | `set <meeting> [--unset-seats] [--unset-speaker-labels] [--unset-assignments]` | Clear the specified speaker decisions in one reversible step. Unsetting seats restores the missing value, distinct from an explicitly empty room. Meeting tags stay. Use `journal <meeting>` and `reopen <meeting> --token <token>` for Undo. |
 | `link <meeting> wisprflow:<id>` | Attach a source's meeting to an existing record. A source meeting that another record holds is refused with `[source-linked]` and the `merge` command, because two records would split one call. When the call started before the record (a record made when a screen recording started), the record's start becomes the call's, so its times match the transcript |
@@ -38,7 +39,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `decide <meeting> --action '<json>' [--reason <text>] [--plan] [--json]` | Plan or apply any typed journal action, including respell, assign and scoped/replacement answers, through the service or the same in-process adapter. `--plan` writes nothing. Applying refuses a decision already made by another caller. |
 | `journal <meeting> [--item i42\|Q12] [--limit <n>] [--json]` | Who decided what in the meeting, when and why, newest first: one entry per decision (a person in the window, a person in `listen`, a person at the command line, an agent with its harness and session, a rule), with its reason and the items it changed. An Undo names the entry it undid. Comments sent to the listening agent are entries too (kind `comment`). `--json` prints `{ meeting, entries }` |
 | `jobs [list] [--meeting <m>] [--active] [--json]`, `jobs show\|log\|follow\|cancel <job>`, `jobs start <meeting> [--follow]` | What the engine does by itself after a recording (see "After a recording"): each job, why it waits, its step and what it said. `follow` prints the lines live and exits 0 when the job is done, 1 when it failed or was cancelled. `<job>` is an id, a unique start of it, or a meeting id. REPL: `meetings.jobs.list/show/log/start/cancel` |
-| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`) and `engine.onBattery` (`wait`, `run`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
+| `jobs settings [--project <name>] [--json]`, `jobs set <key> [value] [--clear] [--project <name>]` | Read or save `engine.afterRecording` (`guess`, `off`), `engine.onBattery` (`wait`, `run`) and `engine.afterFinish` (`off`, `summary`), for every project or for one. REPL: `meetings.jobs.settings`, `meetings.jobs.set` |
 | `serve [--detach] [--status] [--stop] [--no-idle]` | The Meetings service: the one owner of the meetings store while it runs, which the window, the CLI and agents reach over `<genesis-tools>/meetings-service/service.sock` (`service.json` beside it names its pid and checkout). A command finds it by itself and answers in its own process when none runs, with the same output. It exits after 10 minutes with no connection and when its code changes. `--stop` stops it (none running is no failure). The settings page's library is on it too: `projects.add`, `projects.rename`, `projects.remove`, `projects.labels`, `projects.unpair`, `projects.preview`, `dictionary.show`, `dictionary.add`, `dictionary.remove`, `dictionary.test` and `config.edit`, which `projects`, `dictionary` and `config edit` call with the same output |
 | `reopen <meeting> --actor agent --since <time> [--plan] [--json]` | Preview with `--plan` first. The command undoes active agent journal decisions since an inclusive date, timestamp or local time, newest first. It skips copied history, prior Undo entries, comments and library corrections. It cannot rewind unjournaled model runs. Each token commits separately. A concurrent change can stop the sequence. |
 | `reopen <meeting> <ids…> [--token <token>] [--reason <text>] [--json]` | Put confirmed or rejected items back to suggested (the Undo of confirm and reject). `--token` undoes one decision, by the token that `confirm --json` or `reject --json` printed; when another decision changed one of its items since, it is refused with `[item-changed]`. A question is reopened only by `listen`, and a confirm's line in the corrections ledger stays |
@@ -139,7 +140,7 @@ saved mode, else `automatic`. It adds suggested items and applies none. The job 
 Mac is on battery, and until the transcript is there. A recording that starts during a run stops the run, and the job
 starts again after it. `tools meetings jobs` lists the jobs, `jobs follow <job>` prints one live.
 
-`show`, `items`, `rows`, `transcript`, `speakers stats`, `export`, `overview` and `polish build` print one line on
+`show`, `items`, `rows`, `transcript`, `summary`, `speakers stats`, `export`, `overview` and `polish build` print one line on
 stderr while a job of the meeting waits or runs, and put `job` into their `--json` (a list keeps its shape, and the job
 goes to stderr as JSON). `suggest`, `finish`, `voices apply` and `items by-channel` write the same items, so they refuse
 with `job-running` while it runs. `--wait` on any of them waits for the job first, up to an hour.
@@ -260,7 +261,8 @@ returns the same `voices`. Turn the words off with `tools meetings models set wi
 
 ### Asking a language model
 
-The meetings engine can ask a language model who each voice is, from the words alone. Every such call goes through one
+The meetings engine can ask a language model who each voice is, from the words alone, and it can ask for a
+[summary](#a-summary-of-a-meeting). Every such call goes through one
 door with the settings below. Each key can be saved for every project and again on one project, which wins.
 
 | Key | Values | Default |
@@ -293,6 +295,24 @@ with the reason. With `all`, an API account is used only when `models.account` n
 Each call is one file in the meeting's `model-calls/` folder, which only you can read. It is written before the text is
 sent, and also for a call that is refused, fails or is cancelled. It is deleted with the meeting. The files hold no
 credential. The design is in [the decision](../../docs/adr/0099-meetings-model-door.md).
+
+### A summary of a meeting
+
+`tools meetings summary <meeting>` shows the saved summary and asks no model. `--make` asks one, through the door above:
+it first shows how many lines go to which account and model, the most tokens and the highest list price, and then asks for
+a yes. Without a terminal it sends nothing unless you add `--yes`. A new summary replaces the old one. When the model gives
+no answer, the old one stays.
+
+- Each point shows its lines with time, speaker and words. A point that cites no line, or a line that does not exist, is
+  left out and counted.
+- `[Name]` is a guess. A guessed speaker goes to the model without the guessed name, and the owner of an ask is also a
+  guess when no cited line shows the name.
+- When the transcript changed after the summary was made, it says "Made from an older version of the transcript." A new
+  title changes nothing.
+
+`tools meetings jobs set engine.afterFinish summary` (`--project <name>` for one project) makes a summary by itself after
+`finish` in automatic mode, and only when the saved one is not current. It is off by default. The file is `summary.json` in
+the meeting's folder. The design is in [ADR 0112](../../docs/adr/0112-meetings-summary-cites-its-lines.md).
 
 ### Comparing local implementations
 

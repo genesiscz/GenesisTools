@@ -55,6 +55,7 @@ const TREES: LazyRegistrar[] = [
     { names: ["people"], load: async () => (await import("./commands/people")).registerPeopleCommand },
     { names: ["assign"], load: async () => (await import("./commands/assign")).registerAssignCommands },
     { names: ["dictionary"], load: async () => (await import("./commands/dictionary")).registerDictionaryCommand },
+    { names: ["summary"], load: async () => (await import("./commands/summary")).registerSummaryCommand },
     { names: ["finish", "polish"], load: async () => (await import("./commands/polish")).registerPolishCommands },
     {
         names: ["window", "overview", "export"],

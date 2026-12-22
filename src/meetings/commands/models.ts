@@ -82,7 +82,7 @@ function outcomeText({ outcome }: ModelCallFacts): string {
         case "started":
             return "started, and its process ended before an answer";
         case "ok":
-            return `${outcome.named} named${outcome.dropped > 0 ? `, ${outcome.dropped} dropped` : ""}`;
+            return `${"named" in outcome ? `${outcome.named} named` : `${outcome.points} points`}${outcome.dropped > 0 ? `, ${outcome.dropped} dropped` : ""}`;
         case "refused":
             return `${outcome.code}: ${outcome.text}`;
         default: {

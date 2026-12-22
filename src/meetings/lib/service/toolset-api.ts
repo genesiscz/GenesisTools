@@ -38,6 +38,9 @@ import {
     listenPrepare,
     meetingFinish,
     meetingPeopleEdit,
+    meetingSummaryMake,
+    meetingSummaryPreview,
+    meetingSummaryRead,
     meetingsMethod,
     meetingsSearch,
     meetingVoice,
@@ -110,6 +113,21 @@ export const search = defineMethod({
     positional: ["words"],
     doc: `Find what was said, across meetings: meetings.search(["release", "friday"]) or {words, project?, person?, since?, until?, limit?, copies?}. Every word must be in one line; case and accents do not count. Each hit has the meeting, its time, the corrected speaker and line, and the command that plays it. CLI twin: ${toolCommand("meetings", "search")} <words...>.`,
 });
+export const summary = defineMethod({
+    ...meetingSummaryRead,
+    name: "summary",
+    doc: `The saved summary of a meeting, meetings.summary({ meeting: "last" }): decisions, asks and questions, each { text, lines } with the cited lines (line index, time, speaker, words). An ask can have an owner { name, guess }; guess: true means that no cited line shows the name, so never repeat it as a fact. state older means the transcript changed after it was made. It asks no model. CLI twin: ${toolCommand("meetings", "summary")} <meeting>.`,
+});
+export const summaryPreview = defineMethod({
+    ...meetingSummaryPreview,
+    name: "summaryPreview",
+    doc: `What a new summary of a meeting would send and cost, meetings.summaryPreview({ meeting }): lines, account, model, estimated tokens, the highest list price, the summary it would replace, and refusal { code, text } when the settings do not allow it. It asks no model. CLI twin: ${toolCommand("meetings", "summary")} <meeting> --make, which shows it before it asks.`,
+});
+export const summaryMake = defineMethod({
+    ...meetingSummaryMake,
+    name: "summaryMake",
+    doc: `Send a meeting's transcript to the model that the meetings model settings allow and save the summary, meetings.summaryMake({ meeting, replace? }). Only when the user asked for a summary; read summaryPreview first. Without replace: true a saved summary stays and nothing is sent. { made: false, code, text } says why there is none. CLI twin: ${toolCommand("meetings", "summary")} <meeting> --make --yes.`,
+});
 export const open = defineMethod({
     name: "open",
     params: ref,
@@ -122,7 +140,7 @@ export const open = defineMethod({
 export const finish = defineMethod({
     ...meetingFinish,
     name: "finish",
-    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref, mode "three-pass" set explicitly, and review {packetId, sourceRevision, observations} copied from that packet. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> [--intent <id>] [--mode automatic|three-pass] [--review <file>] --json.`,
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref, mode "three-pass" set explicitly, and review {packetId, sourceRevision, observations} copied from that packet. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, document {path, digest, version} or packet when available, and summary {state, text} when engine.afterFinish makes one. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> [--intent <id>] [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -1328,6 +1346,9 @@ export const meetingsToolsetApi = defineApi({
         ...Object.values(jobsMethods),
         list,
         search,
+        summary,
+        summaryPreview,
+        summaryMake,
         levels,
         schemaMethod,
         open,

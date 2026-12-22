@@ -479,6 +479,11 @@ describe("toolset method names", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.search")).toContain("meetings search");
+        for (const name of ["summary", "summaryPreview", "summaryMake"]) {
+            expect(describeMethod([api], `meetings.${name}`)).toContain("meetings summary");
+        }
+        expect(api.methods.find((method) => method.name === "summary")?.effect).toBe("read");
+        expect(api.methods.find((method) => method.name === "summaryMake")?.effect).toBe("destructive");
         expect(describeMethod([api], "meetings.polish.check")).toContain("meetings polish build");
         expect(describeMethod([api], "meetings.polish.check")).toContain("--check");
         expect(describeMethod([api], "meetings.polish.init")).toContain("meetings polish init");
@@ -875,6 +880,7 @@ describe("toolset method names", () => {
             settings: [
                 { value: "guess", from: "default" },
                 { value: "run", from: "global" },
+                { value: "off", from: "default" },
             ],
         });
         await meetings.jobs.set({ key: "engine.onBattery", clear: true });

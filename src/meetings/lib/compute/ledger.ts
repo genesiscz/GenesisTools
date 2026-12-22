@@ -18,7 +18,7 @@ import {
 const receipt = statusSchema.safeExtend({
     owner: hash,
     createdMs: z.number().int(),
-    operation: z.enum(["turns", "select", "name-voices"]),
+    operation: z.enum(["turns", "select", "name-voices", "summarize"]),
     forgetMs: z.number().int(),
 });
 export type Receipt = z.infer<typeof receipt>;

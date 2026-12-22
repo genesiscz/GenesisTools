@@ -1,5 +1,8 @@
 import type { ModelRuns } from "@genesiscz/utils/meetings/config";
-import { z } from "zod";
+import type { Job, Profile, Result } from "../compute/contract";
+import type { WorkerBinding } from "../compute/local";
+import type { ModelWorkerOptions } from "../compute/model-ask";
+import type { AnsweredTask, TaskFacts } from "./call-log";
 
 /** Why a model call gave no answer. A refusal is a value: the engine goes on without the model. */
 export const MODEL_REFUSALS = [
@@ -21,17 +24,34 @@ export const MODEL_REFUSALS = [
 ] as const;
 export type ModelRefusal = (typeof MODEL_REFUSALS)[number];
 
-/** One bounded question. `voices` and `people` are the closed lists the answer is checked against. */
-export interface ModelTask<T> {
-    readonly kind: "name-voices";
+/** The words of a question, before its kind adds its rules and closed lists. */
+export interface TaskText {
     readonly system: string;
     readonly prompt: string;
-    /** Anonymous voice ids, as the prompt writes them. */
-    readonly voices: readonly string[];
-    /** Every name an answer may use. */
-    readonly people: readonly string[];
-    readonly answer: z.ZodType<T>;
     readonly maxOutputTokens: number;
+}
+
+/** One bounded question (`tasks.ts` makes them). `plan` binds its words to its kind for one run. */
+export interface ModelTask<T> extends TaskText {
+    readonly plan: (text: TaskText) => TaskPlan<T>;
+}
+
+/** All the door needs of a question's kind, so it names none itself. */
+export interface TaskPlan<T> {
+    /** The kind and its counts, for the call's log file. */
+    readonly facts: TaskFacts;
+    /** The whole system text the model reads, for the log. */
+    readonly system: string;
+    readonly maxBytes: number;
+    readonly lifetimeMs: number;
+    /** Why there is nothing to ask, or what the contract refuses. */
+    readonly problem?: string;
+    job(profile: string): Job;
+    /** The profile of the worker on this Mac. `route` is the account and the model the settings name. */
+    profile(route: unknown): Profile;
+    worker(options: ModelWorkerOptions): WorkerBinding;
+    /** The checked answer in the client's own words; undefined for the answer of another kind. */
+    read(output: Result["output"]): { value: T; log: AnsweredTask } | undefined;
 }
 
 export interface ModelScope {
@@ -51,27 +71,4 @@ export type ModelOutcome<T> =
 export interface ModelRunner {
     readonly id: ModelRuns;
     run<T>(task: ModelTask<T>, scope: ModelScope): Promise<ModelOutcome<T>>;
-}
-
-/** What a `name-voices` answer holds once it is checked. A voice without `person` is one the model could not name. */
-export const namedVoicesSchema = z.object({
-    names: z.array(
-        z.object({
-            voice: z.string(),
-            person: z.string().optional(),
-            confidence: z.number().min(0).max(1),
-            /** The lines of the prompt that show it. */
-            lines: z.array(z.number().int().nonnegative()),
-        })
-    ),
-    /** Entries the check took out: a voice or a name outside the lists, a voice twice, a confidence outside 0 to 1. */
-    dropped: z.number().int().nonnegative(),
-});
-export type NamedVoices = z.infer<typeof namedVoicesSchema>;
-
-/** The task the words witness asks: who is each of these voices, from these people. */
-export function nameVoicesTask(
-    input: Pick<ModelTask<NamedVoices>, "system" | "prompt" | "voices" | "people"> & { maxOutputTokens?: number }
-): ModelTask<NamedVoices> {
-    return { kind: "name-voices", answer: namedVoicesSchema, ...input, maxOutputTokens: input.maxOutputTokens ?? 4096 };
 }

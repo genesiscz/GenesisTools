@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { settingsReportSchema } from "../settings/report-schema";
 
-export const ENGINE_SETTING_KEYS = ["engine.afterRecording", "engine.onBattery"] as const;
+export const ENGINE_SETTING_KEYS = ["engine.afterRecording", "engine.onBattery", "engine.afterFinish"] as const;
 export type EngineSettingKey = (typeof ENGINE_SETTING_KEYS)[number];
 
 export const engineSettingsReportSchema = settingsReportSchema(ENGINE_SETTING_KEYS);

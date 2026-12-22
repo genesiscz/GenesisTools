@@ -26,6 +26,20 @@ hold all the words, without case or accents, with names and terms corrected. Nar
 `--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
 `tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
 
+## The summary of a meeting
+
+`tools meetings summary <meeting> --json` (REPL: `meetings.summary({ meeting })`) reads the saved summary: `decisions`,
+`asks` with an `owner`, and `questions`, each with the transcript lines it cites. It asks no model.
+
+- 🛑 `--make` sends the whole transcript to a language model. Run it only when the user asked for a summary of that
+  meeting. Read the preview first (`--make` without `--yes`, or `meetings.summaryPreview({ meeting })`), then
+  `--make --yes` or `meetings.summaryMake({ meeting, replace: true })`. A refusal names its reason: tell the user, and do
+  not change a model setting to get past it.
+- `[Name]`, or `owner.guess: true`, is a guess. Never repeat it as a fact, and never confirm a speaker from a summary.
+- `state: "older"` means that the transcript changed after the summary was made. Say so when you quote it.
+- `jobs set engine.afterFinish summary` makes one after each automatic finish. It is off by default; change it only when
+  the user asks. The receipt of `finish` then has `summary: { state, text }`.
+
 ## Explicit local finish
 
 When asked to run the local finish operation on an existing meeting, use `tools meetings finish <meeting> --json`
@@ -55,7 +69,7 @@ recent meeting, check whether that run is over: `tools meetings jobs --meeting <
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
 command. Never cancel a job the user did not ask you to cancel. A read (`show`, `items`, `transcript`, `export`) works, but
-its answer lacks the new guesses; the line on stderr and `job` in `--json` say so. Change the two settings only when the
+its answer lacks the new guesses; the line on stderr and `job` in `--json` say so. Change these settings only when the
 user asks for it.
 
 ## Engine mode per project and meeting

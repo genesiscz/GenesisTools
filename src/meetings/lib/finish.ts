@@ -38,6 +38,8 @@ export const finishResultSchema = z.strictObject({
         .strictObject({ path: z.string().min(1), digest: z.string().regex(/^[a-f0-9]{64}$/), version: z.literal(1) })
         .optional(),
     packet: blindReviewPacketSchema.optional(),
+    /** What `engine.afterFinish` did after this finish; absent when it is off or the mode is not automatic. */
+    summary: z.strictObject({ state: z.enum(["made", "kept", "refused"]), text: z.string() }).optional(),
 });
 
 export type FinishParams = z.infer<typeof finishParamsSchema>;

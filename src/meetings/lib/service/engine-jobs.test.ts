@@ -122,15 +122,20 @@ describe("the setting", () => {
         expect(resolveEngineRun({ record: {}, config: config({}) })).toEqual({
             afterRecording: { value: "guess", from: "default" },
             onBattery: { value: "wait", from: "default" },
+            afterFinish: { value: "off", from: "default" },
         });
         expect(
             resolveEngineRun({
                 record: { project: "work" },
-                config: config({ afterRecording: "guess", onBattery: "run" }, { afterRecording: "off" }),
+                config: config(
+                    { afterRecording: "guess", onBattery: "run", afterFinish: "off" },
+                    { afterRecording: "off", afterFinish: "summary" }
+                ),
             })
         ).toEqual({
             afterRecording: { value: "off", from: "project" },
             onBattery: { value: "run", from: "global" },
+            afterFinish: { value: "summary", from: "project" },
         });
     });
 
@@ -140,10 +145,14 @@ describe("the setting", () => {
 
     test("a value a newer version saved runs as the careful choice and is named", () => {
         expect(
-            resolveEngineRun({ record: {}, config: config({ afterRecording: "finish", onBattery: "half" }) })
+            resolveEngineRun({
+                record: {},
+                config: config({ afterRecording: "finish", onBattery: "half", afterFinish: "translate" }),
+            })
         ).toEqual({
             afterRecording: { value: "off", from: "global", unknown: "finish" },
             onBattery: { value: "wait", from: "global", unknown: "half" },
+            afterFinish: { value: "off", from: "global", unknown: "translate" },
         });
     });
 
@@ -165,11 +174,13 @@ describe("the setting", () => {
                     fallback: "guess",
                 },
                 { key: "engine.onBattery", value: "wait", from: "default", saved: {} },
+                { key: "engine.afterFinish", value: "off", from: "default", saved: {}, fallback: "off" },
             ],
         });
         expect(saved.settings.map((row) => row.choices?.map((choice) => choice.id))).toEqual([
             ["guess", "off"],
             ["wait", "run"],
+            ["off", "summary"],
         ]);
         expect((await engineSettings({ config: store })).settings[0]).toMatchObject({
             value: "guess",
@@ -188,7 +199,9 @@ describe("the setting", () => {
         const store = new MeetingsConfigStore();
         const key = parseEngineSettingKey("onBattery");
         expect(key).toBe("engine.onBattery");
-        expect(() => parseEngineSettingKey("battery")).toThrow("engine.afterRecording, engine.onBattery");
+        expect(() => parseEngineSettingKey("battery")).toThrow(
+            "engine.afterRecording, engine.onBattery, engine.afterFinish"
+        );
         await expect(setEngineSetting({ config: store, key, value: "never" })).rejects.toThrow(
             "The values: wait, run."
         );

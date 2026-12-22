@@ -8,7 +8,7 @@ import {
     ModelAccessError,
     resolveAllowedTarget,
 } from "@genesiscz/utils/ai/core/model-access";
-import type { ResolvedBinding } from "@genesiscz/utils/ai/core/types";
+import type { ResolvedBinding, ResolvedTarget } from "@genesiscz/utils/ai/core/types";
 import type { AccountUsageSnapshot } from "@genesiscz/utils/ai/providers/account-features";
 import {
     usageCacheReadTokens,
@@ -20,7 +20,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { redactSecretsInText } from "@genesiscz/utils/transclude/redact";
 import { APICallError, type LanguageModelUsage, NoObjectGeneratedError, RetryError } from "ai";
 import type { Fault } from "../compute/contract";
-import { type VoiceAsk, VoiceAskError } from "../compute/voice-naming";
+import { type ModelAsk, ModelAskError } from "../compute/model-ask";
 import type { ModelCall } from "./call-log";
 import { changeCommand, type ResolvedModels } from "./settings";
 import type { ModelRefusal } from "./types";
@@ -127,14 +127,34 @@ function tokensOf(usage: LanguageModelUsage | undefined): ModelCall["tokens"] {
     };
 }
 
+/** The account and model the next call would try first. It reads no credential and sends nothing. */
+export async function firstTarget(
+    options: Pick<AccountAskOptions, "settings" | "accounts" | "snapshots">
+): Promise<{ target: ResolvedTarget } | { refusal: { code: ModelRefusal; text: string } }> {
+    const { settings, accounts: store, snapshots } = options;
+    const model = settings.name.value;
+    const common = { access: settings.access.value, ...(model ? { model } : {}), ...(store ? { store } : {}) };
+
+    try {
+        if (settings.account.value !== "auto") {
+            return { target: await resolveAllowedTarget({ ...common, app: APP, account: settings.account.value }) };
+        }
+
+        const [first] = await allowedAutoAccounts({ ...common, ...(snapshots ? { snapshots } : {}) });
+        return { target: first!.target };
+    } catch (error) {
+        return { refusal: refusalOf(error, settings) };
+    }
+}
+
 /** Asks the owner's own accounts. The policy is checked before a credential is read, and again right before the call. */
-export function accountAsk(options: AccountAskOptions): (request: VoiceAsk) => Promise<unknown> {
+export function accountAsk(options: AccountAskOptions): (request: ModelAsk) => Promise<unknown> {
     const { settings, facts, accessNow, accounts: store } = options;
     const access = settings.access.value;
     const model = settings.name.value;
     const callModel = options.call ?? callLLMStructured;
 
-    const askOne = async (resolved: ResolvedBinding, request: VoiceAsk, maxRetries: number) => {
+    const askOne = async (resolved: ResolvedBinding, request: ModelAsk, maxRetries: number) => {
         const now = await accessNow();
         checkModelAccess(resolved, access);
         checkModelAccess(resolved, now);
@@ -169,7 +189,7 @@ export function accountAsk(options: AccountAskOptions): (request: VoiceAsk) => P
         }
     };
 
-    const ask = async (request: VoiceAsk) => {
+    const ask = async (request: ModelAsk) => {
         const common = { access, ...(model ? { model } : {}), ...(store ? { store } : {}) };
 
         if (settings.account.value === "auto") {
@@ -201,7 +221,7 @@ export function accountAsk(options: AccountAskOptions): (request: VoiceAsk) => P
             const refusal = refusalOf(error, settings);
             log.warn({ code: refusal.code, text: refusal.text }, "a meetings model call gave no answer");
             facts.refusal = refusal;
-            throw new VoiceAskError(FAULTS[refusal.code], refusal.text);
+            throw new ModelAskError(FAULTS[refusal.code], refusal.text);
         }
     };
 }

@@ -68,6 +68,8 @@ import { errorText } from "../shared";
 import { saveSourceCopy } from "../source-copy";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { SUMMARY_FILE } from "../summary";
+import type { MeetingSummary } from "../summary-schema";
 import { isolatedRoutes, publicCall } from "../testing/public-drivers";
 import { makeCall, ordinary } from "../testing/scenarios";
 import { correctTranscript } from "../transcript-corrections";
@@ -4191,6 +4193,34 @@ async function captureExamples(): Promise<Example[]> {
         texts: { system: "Name the voices.", prompt: "v1: Thanks, Alice.", answer: '{"names":[]}' },
     });
     await ask(window, "models.calls", { meeting: REVIEW.id }, "The model calls of a meeting, without their texts.");
+    await ask(window, "meeting.summary", { meeting: REVIEW.id }, "No summary yet: note says how to make one.");
+    const cited = { line: 1, startSec: 9, at: "00:09", speaker: "Speaker 2", text: "The button moved to the right." };
+    const summary: MeetingSummary = {
+        version: 1,
+        meeting: REVIEW.id,
+        madeAt: "2026-11-03T15:00:00.000Z",
+        transcript: { revision: "0".repeat(64), lines: 2 },
+        call: "20261103T150000-a1b2c3",
+        model: "claude-sonnet-5-6",
+        decisions: [{ text: "The button moves to the right.", lines: [cited] }],
+        asks: [{ text: "Check the checkout.", lines: [cited], owner: { name: "Dana Example", guess: true } }],
+        questions: [],
+        dropped: 1,
+    };
+    writeFileSync(join(store.folder(REVIEW.id), SUMMARY_FILE), SafeJSON.stringify(summary, { strict: true }));
+    await ask(
+        window,
+        "meeting.summary",
+        { meeting: REVIEW.id },
+        "older: the transcript changed since. An owner that no cited line shows is a guess."
+    );
+    await ask(
+        window,
+        "meeting.summary.preview",
+        { meeting: REVIEW.id },
+        "Before a new one: what it sends, what it replaces, and why the model would not be asked."
+    );
+    await ask(window, "meeting.summary.make", { meeting: "nope" });
     await ask(
         window,
         "models.call",
@@ -4501,7 +4531,7 @@ async function captureExamples(): Promise<Example[]> {
         { id: "missing" },
         "An unknown id answers null; a finished job answers unchanged."
     );
-    await ask(window, "jobs.settings", {}, "The two settings of the run after a recording, with every word to show.");
+    await ask(window, "jobs.settings", {}, "What the engine does by itself, with every word to show.");
     await ask(window, "jobs.set", { key: "engine.onBattery", value: "run" });
     await ask(window, "jobs.set", { key: "engine.onBattery", clear: true });
     examples.push({

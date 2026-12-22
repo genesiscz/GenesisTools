@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import {
+    ENGINE_AFTER_FINISH,
     ENGINE_AFTER_RECORDING,
     ENGINE_ON_BATTERY,
     type MeetingsConfig,
@@ -27,10 +28,12 @@ const { log } = logger.scoped("meetings-engine-jobs");
 
 type AfterRecording = (typeof ENGINE_AFTER_RECORDING)[number];
 type OnBattery = (typeof ENGINE_ON_BATTERY)[number];
+type AfterFinish = (typeof ENGINE_AFTER_FINISH)[number];
 
 export interface ResolvedEngineRun {
     readonly afterRecording: Resolved<AfterRecording>;
     readonly onBattery: Resolved<OnBattery>;
+    readonly afterFinish: Resolved<AfterFinish>;
 }
 
 interface EngineConfig {
@@ -38,10 +41,10 @@ interface EngineConfig {
     readonly projects: MeetingsConfig["projects"];
 }
 
-export const ENGINE_RUN_DEFAULTS = { afterRecording: "guess", onBattery: "wait" } as const;
+export const ENGINE_RUN_DEFAULTS = { afterRecording: "guess", onBattery: "wait", afterFinish: "off" } as const;
 
 /**
- * The one rule for the engine's run after a recording, used by the end of a recording, the service and every command:
+ * The one rule for what the engine does by itself, used by the end of a recording, the service and every command:
  * the meeting's project, else `global.engine`, else `ENGINE_RUN_DEFAULTS`. Each key resolves on its own.
  */
 export function resolveEngineRun(input: {
@@ -62,8 +65,13 @@ export function resolveEngineRun(input: {
             { project: project?.onBattery, global: global.onBattery },
             { values: ENGINE_ON_BATTERY, fallback: ENGINE_RUN_DEFAULTS.onBattery, whenUnknown: "wait" }
         ),
+        afterFinish: chooseSetting(
+            "engine.afterFinish",
+            { project: project?.afterFinish, global: global.afterFinish },
+            { values: ENGINE_AFTER_FINISH, fallback: ENGINE_RUN_DEFAULTS.afterFinish, whenUnknown: "off" }
+        ),
     };
-    log.debug({ project: record.project, resolved }, "engine run after a recording resolved");
+    log.debug({ project: record.project, resolved }, "engine settings resolved");
     return resolved;
 }
 
@@ -89,6 +97,19 @@ const SETTINGS = {
             wait: { title: "Wait for power", description: "The work starts when the Mac is on the power adapter." },
             run: { title: "Work on battery too", description: "The work starts at once and uses the battery." },
         } satisfies Record<OnBattery, SettingWords>,
+    },
+    "engine.afterFinish": {
+        title: "After an automatic finish",
+        description: "What happens by itself when a meeting is finished in automatic mode.",
+        name: "afterFinish",
+        choices: {
+            off: { title: "Do nothing", description: "A summary is made only when you ask for it." },
+            summary: {
+                title: "Make a summary",
+                description:
+                    "It sends the transcript to the model your model settings allow, and saves decisions, asks and open questions.",
+            },
+        } satisfies Record<AfterFinish, SettingWords>,
     },
 } as const satisfies Record<
     EngineSettingKey,

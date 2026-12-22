@@ -328,12 +328,15 @@ export function registerJobsCommand(program: Command): void {
         .option("--json", "print the job as JSON")
         .action(cancel);
     jobs.command("settings")
-        .description("What the engine does after a recording and on battery, and which level says so")
+        .description("What the engine does after a recording, on battery and after a finish, and which level says so")
         .option("--project <name>", "the settings the meetings of this project run with")
         .option("--json", "print { project?, settings } as JSON")
         .action(settings);
     jobs.command("set")
-        .argument("<key>", "engine.afterRecording (guess, off) or engine.onBattery (wait, run)")
+        .argument(
+            "<key>",
+            "engine.afterRecording (guess, off), engine.onBattery (wait, run) or engine.afterFinish (off, summary)"
+        )
         .argument("[value]", "the value to save")
         .description("Save one of these settings for every project, or for one")
         .option("--clear", "remove the saved value, so the next level applies")
