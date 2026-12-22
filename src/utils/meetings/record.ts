@@ -862,6 +862,20 @@ export type MeetingRecord = z.infer<typeof meetingRecordSchema>;
 export function selfMark(record: Pick<MeetingRecord, "recordedBy">): string {
     return record.recordedBy ? " (recorded the call)" : " (you)";
 }
+
+/**
+ * The participants with `self` on the user alone. In a meeting that somebody else recorded the mark is on the person at
+ * that microphone: right for the lines of the meeting, wrong for every question about who the user is.
+ */
+export function participantsForUser(
+    record: Pick<MeetingRecord, "participants" | "recordedBy">
+): Array<{ name: string; self?: true }> {
+    return record.participants.map(({ name, self }) => ({
+        name,
+        ...(self && !record.recordedBy ? { self: true as const } : {}),
+    }));
+}
+
 export type MeetingCalendar = z.infer<typeof calendarSchema>;
 export type MeetingParticipant = z.infer<typeof participantSchema>;
 export type MeetingContext = z.infer<typeof contextSchema>;

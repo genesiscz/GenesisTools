@@ -1310,6 +1310,18 @@ describe("the values the project rules offer, and the people of a project's meet
         }),
     ];
 
+    test("a guest whose recording was imported is still listed, and the owner in that meeting is not", () => {
+        const imported = meeting("m3", "2026-11-05T09:00:00.000Z", {
+            participants: [{ name: "Alice Example", self: true }, { name: "Owner Example" }],
+            recordedBy: { owner: false, person: "Alice Example", from: "wisprflow" },
+        });
+        const people = projectMeetingPeople({ records: [...records, imported], config, project: "shop" });
+        expect(people.map(({ name, meetings }) => [name, meetings])).toEqual([
+            ["Alice Example", 3],
+            ["Carol Example", 1],
+        ]);
+    });
+
     test("lists who is not paired yet, how often, and the last meeting; the owner and paired people are left out", () => {
         expect(projectMeetingPeople({ records, config, project: "shop" })).toEqual([
             {

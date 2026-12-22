@@ -5,7 +5,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "./config";
 import { mappedRoomDevices, nameKey, type PersonRef, roomDeviceAccountKeys, rosterAccountKey } from "./people";
 import { type AddedPerson, PeopleBook, type PeopleMerge, type PersonRefValue } from "./people-book";
-import type { MeetingRecord, MeetingStore } from "./record";
+import { type MeetingRecord, type MeetingStore, participantsForUser } from "./record";
 
 const { log } = logger.scoped("meetings-people");
 
@@ -439,8 +439,8 @@ export function peopleOfMeeting(record: MeetingRecord, options: { calendar: bool
         known.appearance = merged.get(record.id) ?? known.appearance;
     };
 
-    for (const person of record.participants) {
-        sighting({ name: person.name, ...(person.self ? { self: true } : {}) }, "participant");
+    for (const person of participantsForUser(record)) {
+        sighting(person, "participant");
     }
 
     for (const person of record.attendance?.people ?? []) {

@@ -2,7 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { type PairedBy, type PersonRef, samePerson, withoutSelf } from "@genesiscz/utils/meetings/people";
 import { peopleOfMeeting } from "@genesiscz/utils/meetings/people-directory";
-import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingRecord, participantsForUser } from "@genesiscz/utils/meetings/record";
 
 const { log } = logger.scoped("meetings-project-people");
 
@@ -31,7 +31,7 @@ function found(options: {
     // The owner is marked in some meetings only (a participant or attendee with `self`); a named speaker carries no
     // mark, so the owner's name from any meeting is left out everywhere.
     const selves = options.records.flatMap((record) =>
-        [...record.participants, ...(record.attendance?.people ?? []), ...(record.calendar?.people ?? [])]
+        [...participantsForUser(record), ...(record.attendance?.people ?? []), ...(record.calendar?.people ?? [])]
             .filter((person) => person.self)
             .map((person) => ({ name: person.name }))
     );
