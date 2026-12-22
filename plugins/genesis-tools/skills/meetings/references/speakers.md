@@ -130,8 +130,9 @@ For project voice naming, follow the seats and voices step in pass 1 of the skil
 `voice` field of raw evidence. When exactly one person on the seat has no sample, the voice pass can propose them
 by exclusion. The person must be present throughout the line. The voice must sound different from every enrolled
 seat-mate there, and the proposed lines must form one voice. Listen to confirm the name.
-While a person with no sample is present, a line needs `speakerLabels.voice.gate.unsampledScore` (0.55) instead of
-`gate.score` (0.45), or it waits for their sample (`unsampled-present`). A remote person whom the call's speaking
+While a person with no sample is present, a line needs `speakerLabels.voice.gate.unsampledScore` (0.55) on top of
+the ordinary gates (`gate.score` 0.45 and the margin, or `gate.loneScore` when one person has a sample), or it waits
+for their sample (`unsampled-present`). A remote person whom the call's speaking
 indicator never shows speaking in the whole meeting does not count: they hold no line back and are never proposed by
 exclusion, so such a line follows the ordinary gates. This needs an indicator that shows at least one other remote
 person speaking in the meeting. A person shown speaking even once, and everybody in a meeting with no such reads,
