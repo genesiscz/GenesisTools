@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as converter from "@genesiscz/utils/audio/converter";
 import { env } from "@genesiscz/utils/env";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -1429,6 +1430,12 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
         { side: "mic", reason: "deadline" },
         { side: "call", reason: "deadline" },
     ]);
+    const decode = spyOn(converter, "toFloat32AudioTrack").mockRejectedValue(
+        new converter.AudioDecodeStalledError(180_000)
+    );
+    const slow = await RecordingInputs.prepare(request).finally(() => decode.mockRestore());
+    // A decoder without time is no changed file: the note of the job says that it took too long.
+    expect(slow.report.unheard).toEqual([{ reason: "deadline" }]);
     expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
     const voiceOfLine = heard.report.hearings[0]!.main!;
     expect(heard.report.energyHearings).toHaveLength(1);
