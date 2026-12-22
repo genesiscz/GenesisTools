@@ -1,5 +1,5 @@
 import type { Seat, TrackKind } from "../../sound";
-import type { LineSpan } from "../../speaker-eligibility";
+import type { GuessChannel, LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
@@ -18,8 +18,8 @@ import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } 
 
 export interface Hearing extends LineSpan {
     side: Seat;
-    /** The recorder and the sound disagree about the channel, and the sound chose `side`. For a guess only. */
-    channel?: "energy";
+    /** The recorder's times and the sound disagree about the channel, and this chose `side`. For a guess only. */
+    channel?: GuessChannel;
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
     opposite?: "speech" | "clear" | "edge";

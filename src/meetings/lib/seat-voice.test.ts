@@ -1414,7 +1414,16 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
                 // The recorder puts these on the call. The sound of the first is on the microphone, the other's is on both.
                 { ...line, index: 1, startSec: 1, endSec: 4, micShare: 0, energyMic: 0.9 },
                 { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
+                // The sound of this one is on both too, and the microphone's own segment holds its words.
+                { ...line, index: 3, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6, text: "Three red apples." },
             ],
+            evidence: {
+                segments: [
+                    { startSec: 2, endSec: 5, channel: "mic", text: "three red apples" },
+                    { startSec: 2, endSec: 5, channel: "system", text: "something else entirely" },
+                ],
+                speaking: [],
+            },
         },
     } as unknown as Parameters<typeof RecordingInputs.prepare>[0];
     const heard = await RecordingInputs.prepare(request);
@@ -1438,13 +1447,22 @@ test("a line whose recorder and sound disagree is heard where its sound is, and 
     expect(slow.report.unheard).toEqual([{ reason: "deadline" }]);
     expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
     const voiceOfLine = heard.report.hearings[0]!.main!;
-    expect(heard.report.energyHearings).toHaveLength(1);
-    expect(heard.report.energyHearings[0]).toMatchObject({ index: 1, side: "mic", channel: "energy" });
-    expect(heard.report.energyHearings[0]).not.toHaveProperty("window");
-    expect(heard.report.energyHearings[0]).not.toHaveProperty("wholeVoice");
+    expect(heard.report.energyHearings).toMatchObject([
+        { index: 1, side: "mic", channel: "energy" },
+        { index: 3, side: "mic", channel: "words" },
+    ]);
+    for (const row of heard.report.energyHearings) {
+        expect(row).not.toHaveProperty("window");
+        expect(row).not.toHaveProperty("wholeVoice");
+    }
+
     const { lines, turns, mains } = heard.voiceGroups();
-    expect(lines.has(1) || turns.has(1)).toBe(false);
-    expect([...mains]).toEqual([[1, { group: voiceOfLine.group, share: 1, seconds: 3, channel: "energy" }]]);
+    expect([1, 3].some((index) => lines.has(index) || turns.has(index))).toBe(false);
+    const lent = { group: voiceOfLine.group, share: 1, seconds: 3 };
+    expect([...mains]).toEqual([
+        [1, { ...lent, channel: "energy" }],
+        [3, { ...lent, channel: "words" }],
+    ]);
 });
 
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {

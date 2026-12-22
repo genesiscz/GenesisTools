@@ -113,7 +113,7 @@ export function microphoneGroups(input: {
 interface MicrophoneInput {
     record: MeetingRecord;
     hearings: readonly Hearing[];
-    /** Lines that only the sound puts on the microphone (`RecordingReport.energyHearings`). They say nothing of a voice. */
+    /** Lines put on the microphone for a guess only (`RecordingReport.energyHearings`). They say nothing of a voice. */
     energyHearings?: readonly Hearing[];
     groups: readonly MicrophoneGroup[];
     transcript: readonly LineEvidence[];
@@ -223,7 +223,7 @@ export class SharedMicrophone {
                 }
             }
 
-            // Where only the sound chose the microphone, another voice takes the owner's name away and may lend its own.
+            // Where the microphone is chosen for a guess only, another voice takes the owner's name away and may lend its own.
             // The owner's voice does not make him more certain there: the line stays as unclear as it was.
             for (const row of input.energyHearings ?? []) {
                 const line = row.side === "mic" && row.kind !== "echo" ? verdict(row, undefined) : undefined;

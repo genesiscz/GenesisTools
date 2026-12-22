@@ -40,6 +40,31 @@ test("where the recorder and the sound disagree, only a clear sound says where t
     }
 });
 
+test("the recorder's own words choose where to listen before the sound, and a disagreement chooses nothing", async () => {
+    const { guessSideFor } = await eligibility();
+    const quiet = { micShare: 0.7, energyMic: 0.4 };
+    const onCall = { micShare: 0.7, energyMic: 0.1 };
+    const said = (mic: number, call: number, words = 5) => ({ words, mic, call });
+    for (const [readings, words, chosen] of [
+        [quiet, said(0.1, 0.9), { side: "call", channel: "words" }],
+        [quiet, said(0.9, 0.2), { side: "mic", channel: "words" }],
+        [onCall, said(0, 1), { side: "call", channel: "words" }],
+        // Both channels hold the words (an echo), neither does, or the line is too short: the sound decides alone.
+        [onCall, said(0.8, 0.9), { side: "call", channel: "energy" }],
+        [onCall, said(0.2, 0.55), { side: "call", channel: "energy" }],
+        [onCall, said(0, 1, 2), { side: "call", channel: "energy" }],
+        [onCall, undefined, { side: "call", channel: "energy" }],
+        [quiet, said(0, 1, 2), undefined],
+        [onCall, said(1, 0), undefined],
+        [onCall, said(1, 0, 1), undefined],
+        // A line with a channel keeps it.
+        [{ micShare: 0.9, energyMic: 0.9 }, said(0, 1), undefined],
+        [{}, said(0, 1), undefined],
+    ] as const) {
+        expect(guessSideFor(readings, words)).toEqual(chosen);
+    }
+});
+
 test("channel provenance and the call-majority and naming thresholds agree on a complete line", async () => {
     const { speakersFor, isPredominantlyCall, isStrongCallForNaming } = await eligibility();
     for (const [readings, side, source, majority, strong] of [

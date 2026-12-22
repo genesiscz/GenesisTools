@@ -20,12 +20,13 @@ import {
 } from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
+import { channelWords } from "@genesiscz/utils/transcribe/channel-words";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { probeAudio } from "../../audio";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { Seat } from "../../sound";
 import { recordSourceAudio } from "../../source-audio";
-import { channelFor, energySideFor } from "../../speaker-eligibility";
+import { channelFor, type GuessChannel, guessSideFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
@@ -101,8 +102,9 @@ export interface RecordingReport {
     unheard: UnheardSound[];
     hearings: Hearing[];
     /**
-     * Lines without a channel, heard where their sound clearly is (`energySideFor`). They stand apart from `hearings`,
-     * because only a guess may read them: no sample, no support of a name, no vote for a voice.
+     * Lines without a channel, heard where the recorder wrote their words down, or else where their sound clearly is
+     * (`guessSideFor`; `Hearing.channel` says which). They stand apart from `hearings`, because only a guess may read
+     * them: no sample, no support of a name, no vote for a voice.
      */
     energyHearings: Hearing[];
 }
@@ -245,6 +247,13 @@ export class RecordingInputs {
     private lose(sound: UnheardSound) {
         this.report.unheard.push(sound);
         this.report.unavailable.push(sound.side ? `${sound.side} detector returned ${sound.reason}` : sound.reason);
+    }
+
+    /** The channel to listen on for a line that `channelFor` leaves mixed. */
+    private guessChannel(line: LineEvidence): { side: Seat; channel: GuessChannel } | undefined {
+        return channelFor(line).side === "mixed"
+            ? guessSideFor(line, channelWords(line, this.request.inputs.evidence?.segments ?? []))
+            : undefined;
     }
 
     private countLine(reason: string, lines = 1) {
@@ -433,7 +442,10 @@ export class RecordingInputs {
         const zeroSec = piece.offsetMs / 1000;
         const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
         const lines = inPiece.filter((line) => channelFor(line).side === seat);
-        const byEnergy = inPiece.filter((line) => energySideFor(line) === seat);
+        const guessed = inPiece.flatMap((line) => {
+            const chosen = this.guessChannel(line);
+            return chosen?.side === seat ? [{ line, channel: chosen.channel }] : [];
+        });
         // A side with no line of its own is still the other side's opposite. Without its turns, every line of a
         // meeting that one side alone spoke in stays "opposite-unmeasured" and offers no clean window.
         if (!inPiece.length) {
@@ -516,12 +528,12 @@ export class RecordingInputs {
                 opposite.set(line.index, activity);
             }
         }
-        for (const line of byEnergy) {
+        for (const { line, channel } of guessed) {
             const span = { index: line.index, fromSec: line.startSec, toSec: line.endSec };
             const hearing = observation.observe(span, engine.sampler, echoes(line));
             if (hearing) {
                 const { window: _window, wholeVoice: _whole, ...heard } = hearing;
-                this.report.energyHearings.push({ ...heard, channel: "energy" });
+                this.report.energyHearings.push({ ...heard, channel });
             }
         }
 
@@ -563,8 +575,8 @@ export class RecordingInputs {
 
     /**
      * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, the turns of
-     * each line heard as several voices, and the main voice of each line without a group of its own. A line that only
-     * the sound gave a channel has a main voice and never a group.
+     * each line heard as several voices, and the main voice of each line without a group of its own. A line whose
+     * channel is chosen for a guess only has a main voice and never a group.
      */
     voiceGroups(): {
         voices: ReadonlyMap<string, GroupVoiceRow>;
@@ -588,7 +600,7 @@ export class RecordingInputs {
                 ),
                 ...this.report.energyHearings.flatMap((row) =>
                     row.main && lendsItsName(row.main)
-                        ? [[row.index, { ...row.main, channel: "energy" as const }] as const]
+                        ? [[row.index, { ...row.main, channel: row.channel }] as const]
                         : []
                 ),
             ]),

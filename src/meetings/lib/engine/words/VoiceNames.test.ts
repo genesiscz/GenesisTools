@@ -17,7 +17,7 @@ import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
-import { ENERGY_CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
+import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
 import { MeetingEngine } from "../MeetingEngine";
 import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
 import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
@@ -346,7 +346,7 @@ describe("nameVoices", () => {
         const { names } = await name({ sound: HEARD, groups });
         const [sure, less] = voiceLabels([], names, groups).filter(({ index }) => index >= clear);
         expect([sure!.person, sure!.channel, less!.person, less!.channel]).toEqual([TOMAS, undefined, TOMAS, "energy"]);
-        expect(less!.score).toBeCloseTo(sure!.score! * ENERGY_CHANNEL_CONFIDENCE, 6);
+        expect(less!.score).toBeCloseTo(sure!.score! * CHANNEL_CONFIDENCE.energy, 6);
     });
 
     test("the rules are silent in a language they do not know, and the sound stands", async () => {

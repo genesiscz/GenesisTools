@@ -1,3 +1,4 @@
+import type { GuessChannel } from "../../speaker-eligibility";
 import type { SamplingInterval } from "../sampling/VoiceSampler";
 
 /** The voice group that speaks most of a line, and how much of the line's speech is its own. */
@@ -9,9 +10,9 @@ export interface MainVoice {
     readonly seconds: number;
 }
 
-/** A main voice that lends its line a name. `energy`: only the sound chose the channel it was heard on. */
+/** A main voice that lends its line a name. `channel`: what chose the channel it was heard on, when nothing certain did. */
 export interface LentVoice extends MainVoice {
-    readonly channel?: "energy";
+    readonly channel?: GuessChannel;
 }
 
 export interface MainVoiceRule {
@@ -50,10 +51,11 @@ export function mainVoiceOf(
 }
 
 /**
- * How often the sound chose the right channel for a line whose recorder says otherwise: 74 of the 80 lines whose words
- * decide it (ADR 0092). On the wrong channel the main voice is another person, or an echo.
+ * How often each witness chose the right channel for a line whose recorder and sound disagree. On the wrong channel the
+ * main voice is another person, or an echo. `energy`: 74 of the 80 lines whose words decide it (ADR 0092). `words`: 107
+ * of the 111 lines of three words or more whose sound is clear (ADR 0093).
  */
-export const ENERGY_CHANNEL_CONFIDENCE = 0.92;
+export const CHANNEL_CONFIDENCE: Readonly<Record<GuessChannel, number>> = Object.freeze({ words: 0.96, energy: 0.92 });
 
 /**
  * The confidence of a line that takes its group's name from its main voice. The rest of the speech is another person
@@ -61,7 +63,7 @@ export const ENERGY_CHANNEL_CONFIDENCE = 0.92;
  * claims 94.5 % on average where 45 lines (95.7 %) were right; the plain share claims 89 %, and no loss 100 %.
  */
 export function mainVoiceConfidence(group: number, { share, channel }: Pick<LentVoice, "share" | "channel">): number {
-    return group * ((1 + share) / 2) * (channel === "energy" ? ENERGY_CHANNEL_CONFIDENCE : 1);
+    return group * ((1 + share) / 2) * (channel ? CHANNEL_CONFIDENCE[channel] : 1);
 }
 
 /** Whether a line's main voice is clear enough to lend the line its group's name as a guess. */

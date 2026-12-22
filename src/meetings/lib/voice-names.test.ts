@@ -17,7 +17,7 @@ import { journalEntrySchema } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { identifiedDepartures } from "./departure";
 import { duplicateMeeting } from "./duplicate";
-import { ENERGY_CHANNEL_CONFIDENCE } from "./engine/identity/MainVoice";
+import { CHANNEL_CONFIDENCE } from "./engine/identity/MainVoice";
 import { transcriptMarkdown } from "./export";
 import { itemWhat } from "./item-text";
 import { lineSpeakerFacts } from "./look";
@@ -2095,8 +2095,21 @@ test("group naming: a line where a second voice is heard for a moment takes a gu
     });
     expect(byEnergy[4]!.person).toBeUndefined();
     // The channel can be the wrong one, and the certainty says so.
-    expect(byEnergy[3]!.score).toBeCloseTo(labels[3]!.score! * ENERGY_CHANNEL_CONFIDENCE, 6);
+    expect(byEnergy[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.energy, 6);
     expect(labels[3]!.channel).toBeUndefined();
+    // The recorder's words choose the channel better than the sound does, so the same line is more certain.
+    const byWords = nameByVoice({
+        ...input,
+        lines: [
+            ...single,
+            shared(3, 0.9, {
+                eligible: [],
+                mainVoice: { group: "s1", share: 0.9, channel: "words", eligible: ["Alice Example"] },
+            }),
+        ],
+    });
+    expect(byWords[3]).toMatchObject({ person: "Alice Example", reviewOnly: true, channel: "words" });
+    expect(byWords[3]!.score).toBeCloseTo(labels[3]!.score! * CHANNEL_CONFIDENCE.words, 6);
 
     // A line a person decided gets no label, and a shared one is no answer for its main voice's group.
     const answered = new Map([[3, "Bob Example"]]);
