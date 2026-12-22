@@ -147,6 +147,13 @@ describe("shownRefs", () => {
         ]);
     });
 
+    it("keeps the file and drops a line number too large to hold exactly", () => {
+        const value = "src/layout.ts:99999999999999999999";
+        expect(shownRefs({ refs: [{ type: "file", value }], context, deps: routed })).toEqual([
+            { type: "file", value, path: "/fixture/work/src/layout.ts" },
+        ]);
+    });
+
     it("opens a plan like a file, relative to the checkout or absolute", () => {
         expect(
             shownRefs({
