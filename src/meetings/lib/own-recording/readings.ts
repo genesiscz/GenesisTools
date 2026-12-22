@@ -6,6 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type CallReading, callReadingSchema } from "@genesiscz/utils/meetings/call-reading";
 import { isRosterControl } from "@genesiscz/utils/meetings/people";
 import type { MeetingPlatformId } from "@genesiscz/utils/meetings/platform";
+import type { EvidenceSpan } from "@genesiscz/utils/meetings/sources";
 import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 
 const { log } = logger.scoped("meetings-call-readings");
@@ -17,12 +18,6 @@ export const LIFE_SIGN_MS = 60_000;
 const LONGEST_GAP_MS = LIFE_SIGN_MS * 1.25;
 /** How long a row still holds when nothing followed it. */
 const LONE_ROW_MS = 2_000;
-
-/** A stretch of the recording, in seconds on the transcript clock. */
-export interface EvidenceSpan {
-    fromSec: number;
-    toSec: number;
-}
 
 export interface OwnReadings {
     speaking: SpeakingObservation[];

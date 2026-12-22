@@ -727,6 +727,10 @@ Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class na
   minute and nobody is marked, so the app uses a mark that this version does not know; the day log then names the
   class names that changed). `null` without a reason is a pause or the end of the recording.
 - A read never holds up the capture. After three failures in a row it tries again every 10 s.
+- `sources.recorder.observe.enabled` (on) turns the reader off, and `sources.recorder.observe.everyMs` (1000) is the time
+  between two reads.
+- The engine uses these readings where no other source answers. When Wispr Flow read the same call, its readings come
+  first and ours fill the gaps it left (`global.sources.prefer.speaking`).
 
 `tools meetings call-window` shows the same reading now; in the node REPL it is `meetings.callWindow()`.
 

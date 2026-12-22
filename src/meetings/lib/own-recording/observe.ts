@@ -17,13 +17,6 @@ import { appendCallReading, LIFE_SIGN_MS } from "./readings";
 
 const { log } = logger.scoped("meetings-call-window");
 
-/** `sources.recorder.observe`: whether a recording reads the call window, and how often. */
-export interface ObserveSettings {
-    enabled: boolean;
-    everyMs: number;
-}
-export const OBSERVE_DEFAULTS: ObserveSettings = { enabled: true, everyMs: 1000 };
-
 /** After this many failed reads in a row, one read in `SLOW_MS`. */
 const MAX_FAILURES = 3;
 const SLOW_MS = 10_000;
@@ -43,7 +36,8 @@ const UNREAD = { speaking: null, muted: null, people: null };
 
 export interface CallWindowReaderOptions {
     folder: string;
-    everyMs?: number;
+    /** `sources.recorder.observe.everyMs`. */
+    everyMs: number;
     port?: CallWindowPort;
     /** Something the user must hear, once: the missing Accessibility grant. */
     onNote?: (text: string) => void;
@@ -104,7 +98,7 @@ export class CallWindowReader {
     constructor(private readonly options: CallWindowReaderOptions) {
         this.port = options.port ?? new NativeCallWindow({ pinned: true });
         this.now = options.now ?? Date.now;
-        this.everyMs = Math.max(250, options.everyMs ?? OBSERVE_DEFAULTS.everyMs);
+        this.everyMs = options.everyMs;
     }
 
     start(): void {
