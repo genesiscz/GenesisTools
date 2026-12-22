@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { getEventListeners } from "node:events";
-import { mkdtempSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer as createNetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1288,7 +1288,8 @@ describe("the serve process's working folder", () => {
     it("moves to a folder of its own, so a starter folder that is removed later cannot break a door's spawn", () => {
         const before = process.cwd();
         const starter = mkdtempSync(join(tmpdir(), "hub-starter-"));
-        const own = join(mkdtempSync(join(tmpdir(), "hub-own-")), "server", "cwd");
+        const ownRoot = mkdtempSync(join(tmpdir(), "hub-own-"));
+        const own = join(ownRoot, "server", "cwd");
         try {
             process.chdir(starter);
             enterHubServerWorkingDir(own);
@@ -1300,6 +1301,8 @@ describe("the serve process's working folder", () => {
             expect(realpathSync(spawned.stdout.toString().trim())).toBe(realpathSync(own));
         } finally {
             process.chdir(before);
+            rmSync(starter, { recursive: true, force: true });
+            rmSync(ownRoot, { recursive: true, force: true });
         }
     });
 });
