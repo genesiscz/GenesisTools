@@ -16,6 +16,8 @@ const program = new Command()
 const WORK_REGISTRARS: LazyRegistrar[] = [
     { names: ["dashboard", "ui"], load: async () => (await import("./commands/dashboard")).registerDashboardCommand },
     { names: ["connector"], load: async () => (await import("./commands/connector")).registerConnectorCommand },
+    { names: ["client"], load: async () => (await import("./commands/client")).registerClientCommand },
+    { names: ["serve"], load: async () => (await import("./commands/serve")).registerServeCommand },
 ];
 
 registerWorkCommands(program);

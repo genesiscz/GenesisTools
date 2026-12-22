@@ -33,6 +33,7 @@ import {
     telegramBotWebhookStartCommand,
     telegramBotWebhookTunnelCommand,
     workDashboardCommand,
+    workServeCommand,
     youtubeExtensionDevCommand,
     youtubeServerCommand,
     youtubeUiCommand,
@@ -483,6 +484,18 @@ export const WEB_SERVICES = {
         serviceKind: "http-api",
         note: `Bind 127.0.0.1 only. The tunnel rule for the webhook path points here (\`${telegramBotWebhookTunnelCommand()}\`).`,
         matchProcess: matchGenesisTool("telegram-bot"),
+    },
+    "work-server": {
+        key: "work-server",
+        name: "Work Server",
+        description: "The work store as a server for people: the HTTP door, the people entry and the web client.",
+        port: 3079,
+        launch: workServeCommand(),
+        portOverride: { flag: "--port" },
+        serviceKind: "http-api",
+        note: "The work tool's serve command; --port is saved as listen.port in work/server/config.json. Binds 127.0.0.1 unless the config names another host (put it behind an https proxy).",
+        matchProcess: ({ fullCommand, command }) =>
+            /(?:^|[\s/\\])src[/\\]work[/\\]index\.ts["']?\s+serve(?:\s|$)/i.test(fullCommand ?? command),
     },
     "mcp-oauth-callback": {
         key: "mcp-oauth-callback",
