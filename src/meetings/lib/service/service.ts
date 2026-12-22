@@ -1,9 +1,13 @@
+import { SerialLane } from "@genesiscz/utils/async";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
+import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { JSON_RPC_ERRORS, RpcError } from "@genesiscz/utils/rpc/errors";
 import { type ServiceEntry, type ServiceHost, startServiceHost } from "@genesiscz/utils/rpc/service-host";
 import type { RpcConnection } from "@genesiscz/utils/rpc/socket-server";
+import { engineJobFacts } from "../engine-jobs/readiness";
+import { EngineJobStore } from "../engine-jobs/store";
 import {
     MEETINGS_PROTOCOL,
     type MeetingsEvent,
@@ -14,10 +18,10 @@ import {
     subscribeParamsSchema,
 } from "./api";
 import { helloAnswer, meetingsServiceDir, subscriptionHears } from "./client";
+import { MeetingEngineJobs, type MeetingEngineJobsOptions } from "./engine-jobs";
 import { MeetingsFolderWatch } from "./folder-watch";
 import { asRefusal, type MeetingsHandlerDeps, meetingsTable, refusal } from "./handlers";
 import { MEETINGS_CALL_BEAT_MS, progressBeat } from "./progress";
-
 import { MeetingVoiceJobs } from "./voice-jobs";
 
 const { log } = logger.scoped("meetings-service");
@@ -55,6 +59,8 @@ export interface MeetingsServiceOptions extends MeetingsHandlerDeps {
      * `false` for none (a test that writes its own files), or a fake event source and coalescing time.
      */
     watch?: false | { subscribe?: WatcherOptions["subscribe"]; coalesceMs?: number };
+    /** Replaces parts of the engine's queue; a test passes its own readings and run. */
+    engine?: Partial<MeetingEngineJobsOptions>;
 }
 
 /** One connected caller, as the service knows it. */
@@ -105,7 +111,25 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
         host?.emit(event, { ...params }, (connection) => subscriptionHears(connection.state, event, params));
     };
 
+    const lane = new SerialLane();
+    const readConfig = () => options.config?.() ?? (options.configStore?.() ?? new MeetingsConfigStore()).read();
+    const engine = new MeetingEngineJobs({
+        jobs: new EngineJobStore(),
+        store,
+        config: readConfig,
+        facts: engineJobFacts({
+            store,
+            config: readConfig,
+            linkedSource: options.linkedSource,
+            sources: options.sources,
+        }),
+        lane,
+        notify: (job) => emit("job.changed", job),
+        ...(options.watch === false ? { watch: false } : {}),
+        ...options.engine,
+    });
     const jobs = new MeetingVoiceJobs({
+        lane,
         store,
         config: options.config,
         linkedSource: options.linkedSource,
@@ -117,7 +141,7 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
         },
         named: (meeting) => emit("meeting.changed", { meeting, parts: ["show", "speakers", "transcript"] }),
     });
-    const table = meetingsTable({ ...options, voiceJobs: jobs });
+    const table = meetingsTable({ ...options, voiceJobs: jobs, engineJobs: engine });
     const discover = (record: ReturnType<typeof store.read>) => {
         if (record) {
             void Promise.resolve()
@@ -198,8 +222,12 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
         checkEveryMs: options.checkEveryMs,
         sourceRoot: options.sourceRoot,
         rivalWaitMs: options.rivalWaitMs,
-        keepAlive: { idle: () => jobs.busy },
-        onStopping: () => jobs.stop(),
+        // A waiting job may leave with the service (it is on disk); a running one never does, not even for new code.
+        keepAlive: { idle: () => jobs.busy || engine.holds, codeChange: () => engine.busy },
+        onStopping: () => {
+            jobs.stop();
+            engine.stop();
+        },
         onStopped: options.onStopped,
         // The next row's click cuts its Moment; the older cut it replaces stops at once (G-PLAY-10).
         supersedes: (method) => (method === "moment.clip" ? method : undefined),
@@ -236,6 +264,8 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
             log.warn({ error }, "the meetings folder is not watched; outside writes tell no meeting.changed");
         }
     }
+
+    await engine.start().catch((error: unknown) => log.warn({ error }, "the engine's queue did not start"));
 
     for (const record of store.listBounded({ where: (record) => !!record.project }).records) {
         discover(record);

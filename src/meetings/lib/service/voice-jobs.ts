@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { KeyedRerun } from "@genesiscz/utils/async";
+import { KeyedRerun, SerialLane } from "@genesiscz/utils/async";
 import { JobRegistry } from "@genesiscz/utils/jobs";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
@@ -22,6 +22,8 @@ interface Options extends VoicesAccess {
     notify: (job: VoiceJob) => void;
     named?: (meeting: string) => void;
     nameMeeting?: typeof applyVoices;
+    /** Shared with the engine's runs after a recording, so the two never do heavy work at the same time. */
+    lane?: SerialLane;
 }
 
 interface Run {
@@ -43,10 +45,12 @@ export class MeetingVoiceJobs {
         onError: (meeting, error) => log.debug({ error, meeting }, "voice naming job ended"),
     });
     private readonly namingFor = new Map<string, { project: string; delaySec: number }>();
-    private tail: Promise<void> = Promise.resolve();
+    private readonly lane: SerialLane;
     private closed = false;
 
-    constructor(private readonly options: Options) {}
+    constructor(private readonly options: Options) {
+        this.lane = options.lane ?? new SerialLane();
+    }
 
     list(project?: string): VoiceJob[] {
         return [...this.runs.values()]
@@ -397,7 +401,7 @@ export class MeetingVoiceJobs {
         const run = { row, controller: new AbortController(), suppressRetry };
         this.runs.set(id, run);
         this.update(run, {});
-        const done = this.tail.then(async () => {
+        const done = this.lane.run(async () => {
             run.controller.signal.throwIfAborted();
             const runningStep = starting?.();
             this.update(run, {
@@ -420,11 +424,8 @@ export class MeetingVoiceJobs {
                 throw error;
             }
         });
-        this.tail = done
-            .then(
-                () => {},
-                () => {}
-            )
+        void done
+            .catch(() => {})
             .then(() => {
                 const finished = [...this.runs.values()].filter(
                     ({ row }) => row.state !== "running" && row.state !== "queued"

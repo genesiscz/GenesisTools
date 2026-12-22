@@ -3,6 +3,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { channelEnergy, ENERGY_BLOCKS_PER_SEC } from "@genesiscz/utils/meetings/energy";
+import { meetingNamer } from "@genesiscz/utils/meetings/meeting-names";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
@@ -20,6 +21,7 @@ import { DecisionJournal } from "../decision-journal";
 import { type DecidedLine, decidedLines, itemLines, personPresent } from "../listen-answers";
 import { localSpeechDuring } from "../local-speech";
 import { attendanceDetail, attendanceWarning, OpenedMeeting } from "../opened-meeting";
+import { openQuestions } from "../questions";
 import { compactEvidence, rawMeeting } from "../raw";
 import { screenTimeline } from "../screen-timeline";
 import { configShowRead, overviewRead, rowsRead, speakerStatsRead } from "../window-reads";
@@ -109,6 +111,9 @@ export async function readRows(
     }
 
     const lines = new TranscriptLines(transcript.transcript);
+    // A line's speaker reads as the transcript shows the person: a merged person's old label under the merge's name.
+    const shownName = meetingNamer(record, opened.peopleMerges);
+    const shown = (rows: DecidedLine[]) => rows.map((line) => ({ ...line, speaker: shownName(line.speaker) }));
     const questions = record.items.filter((item) => item.kind === "question");
     const decidedById = new Map(
         questions.map((question) => [question.id, decidedLines({ record, question, transcript: lines })])
@@ -123,7 +128,7 @@ export async function readRows(
         return question.id;
     };
     const doubts = new Map<string, Set<number>>();
-    for (const question of questions.filter((one) => one.status === "suggested")) {
+    for (const question of openQuestions(record)) {
         const key = doubtKey(question);
         const indexes = doubts.get(key) ?? new Set<number>();
         for (const line of decidedById.get(question.id) ?? []) {
@@ -178,7 +183,7 @@ export async function readRows(
         return [
             {
                 id: row.id,
-                decidedLines: decided,
+                decidedLines: shown(decided),
                 impact: {
                     lines: decided.length,
                     words: decided.reduce((total, line) => total + line.text.trim().split(/\s+/u).length, 0),
@@ -186,8 +191,10 @@ export async function readRows(
                 },
                 ...(entry?.action.kind === "answer"
                     ? {
-                          raisedLines: [...new Map(raised.map((line) => [line.index, line])).values()].sort(
-                              (a, b) => a.index - b.index
+                          raisedLines: shown(
+                              [...new Map(raised.map((line) => [line.index, line])).values()].sort(
+                                  (a, b) => a.index - b.index
+                              )
                           ),
                       }
                     : {}),

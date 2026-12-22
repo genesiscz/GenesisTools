@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { ensureWidgetRunning } from "@app/hub/lib/widget/autostart";
+import { createEngineWaker } from "@app/meetings/lib/engine-jobs/wake";
 import { ensureWatcher } from "@app/meetings/lib/watcher";
 import { withTimeout } from "@genesiscz/utils/async";
 import { configureLogger, logger } from "@genesiscz/utils/logger";
@@ -26,6 +27,8 @@ const STALE_TAKEOVER_MAX_ATTEMPTS = 3;
 const STALE_TAKEOVER_RETRY_MS = 50;
 /** How often the daemon checks that the meetings watcher runs (a pid file read; it starts one only when it is gone). */
 const WATCHER_CHECK_MS = 60_000;
+/** How often the daemon looks for an engine job of meetings whose reason to wait is over (one folder read when none waits). */
+const ENGINE_JOBS_CHECK_MS = 60_000;
 
 // The atomic stale-takeover protocol now lives in the shared pidfile util;
 // re-exported so daemon.test.ts (and older callers) keep their import path.
@@ -85,6 +88,29 @@ export function superviseMeetingsWatcher(intervalMs = WATCHER_CHECK_MS): () => v
     return () => clearInterval(timer);
 }
 
+/** Brings the Meetings service back for a job that waited longer than the service lives (ADR 0087). */
+export function superviseEngineJobs(wake = createEngineWaker(), intervalMs = ENGINE_JOBS_CHECK_MS): () => void {
+    let looking = false;
+    const check = async () => {
+        if (looking) {
+            return;
+        }
+
+        looking = true;
+
+        try {
+            await wake();
+        } catch (err) {
+            log.warn({ err }, "[daemon] check of the waiting engine jobs failed");
+        } finally {
+            looking = false;
+        }
+    };
+    void check();
+    const timer = setInterval(() => void check(), intervalMs);
+    return () => clearInterval(timer);
+}
+
 export async function startDaemon(): Promise<void> {
     const pidFile = getPidFile();
     mkdirSync(dirname(pidFile), { recursive: true });
@@ -99,6 +125,7 @@ export async function startDaemon(): Promise<void> {
         .catch((err) => log.warn({ err }, "[daemon] widget start check failed"));
 
     const stopWatchingMeetings = superviseMeetingsWatcher();
+    const stopWakingEngine = superviseEngineJobs();
 
     // Legacy battery minimums move into the power rules; until it succeeds the scheduler still reads them.
     await withTimeout(
@@ -111,6 +138,7 @@ export async function startDaemon(): Promise<void> {
 
     const cleanup = () => {
         stopWatchingMeetings();
+        stopWakingEngine();
         // Guarded: a daemon that lost its claim must not delete the winner's file.
         clearPidFile(pidFile);
         log.info("[daemon] stopped");

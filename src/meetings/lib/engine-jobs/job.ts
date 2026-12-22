@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { z } from "zod";
 
 /** The engine's steps in the order they run. The text is shown as it is: a sentence part, no code word. */
@@ -74,6 +75,10 @@ export function isActive(job: Pick<EngineJob, "state">): boolean {
     return ACTIVE.has(job.state);
 }
 
+export function followCommand(job: Pick<EngineJob, "id">): string {
+    return toolCommand("meetings jobs follow", job.id);
+}
+
 /** Where the job stands, as one sentence for a person. */
 export function describeJob(job: EngineJob): string {
     switch (job.state) {
@@ -99,5 +104,5 @@ export function jobLine(job: EngineJob): string {
         job.state === "running"
             ? "The engine still works on this meeting."
             : "The engine has yet to work on this meeting.";
-    return `${now} ${describeJob(job)}`;
+    return `${now} ${describeJob(job)} Follow it: ${followCommand(job)}`;
 }

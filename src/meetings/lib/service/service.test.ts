@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ENGINE_STEPS, ENGINE_WAIT_TEXT } from "@app/meetings/lib/engine-jobs/job";
+import { CUT_OFF_TEXT, EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { withTimeout } from "@genesiscz/utils/async";
@@ -56,6 +58,7 @@ import { ocrPath } from "../frame-index";
 import { joinedCopyRef } from "../joined-source";
 import { lookMeeting } from "../look";
 import { screenTextChanges } from "../look-screen";
+import { writeModelCall } from "../models/call-log";
 import { OpenedMeeting } from "../opened-meeting";
 import { confirmVoiceSample } from "../person-door";
 import { projectRequired } from "../project";
@@ -437,6 +440,20 @@ test("look suppresses a global name where a confirmed label is meaningless", asy
         ]);
     } finally {
         open.mockRestore();
+    }
+
+    // A name a people-book merge joins reads as the merge's name, as the transcript and the review rows show it.
+    await new PeopleBook({ storage: store.storage }).merge({
+        people: [{ name: "Sam Example" }, { name: "Samuel Example" }],
+        name: "Samuel Example",
+    });
+    const merged = spyOn(OpenedMeeting, "of").mockReturnValue(OpenedMeeting.of(store, record, linkedSource(record)));
+    try {
+        const result = await lookMeeting(store, { meeting: record.id, from: 0, to: 25 });
+        expect(result.lines.at(-1)?.confirmedName).toBe("Samuel Example");
+        expect(result.lines.at(-1)?.label).toBe("Speaker 1");
+    } finally {
+        merged.mockRestore();
     }
 });
 
@@ -1204,9 +1221,11 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
     });
     closing.push(() => propose.mockRestore());
     const suggest = await import("../suggest-run");
-    const run = spyOn(suggest, "runSuggest").mockImplementation(async ({ onProgress }) => {
+    const modes: Array<string | undefined> = [];
+    const run = spyOn(suggest, "runSuggest").mockImplementation(async ({ onProgress, mode }) => {
+        modes.push(mode);
         onProgress?.(4, 4);
-        return { fresh: [], retired: [], warnings: [] };
+        return { fresh: [], retired: [], warnings: [], mode: { command: "suggest", mode: "legacy", from: "default" } };
     });
     closing.push(() => run.mockRestore());
     await table.call("voices.preview", { meeting: REVIEW.id }, context);
@@ -1215,6 +1234,13 @@ test("voices.workers answers what auto means from the CPU sample; voices.preview
         { fraction: 1, label: "Voices: 3 of 3 lines" },
         { fraction: 1, label: "Voices: 4 of 4 lines" },
     ]);
+
+    // Without a project the pass runs too, in the mode that only guesses.
+    await store.update(REVIEW.id, { command: "fixture", change: "no project" }, (record) => {
+        delete record.project;
+    });
+    await table.call("voices.apply", { meeting: REVIEW.id }, context);
+    expect(modes).toEqual([undefined, "automatic"]);
 });
 
 test("a running call repeats its newest step every beat, so a client's deadline measures silence, never length", async () => {
@@ -1378,6 +1404,18 @@ test("question impact counts distinct lines and words and includes unasked range
         words: 72,
         sameDoubtLines: 4,
     });
+});
+
+test("a question whose line got a confirmed name since it was asked adds nothing to the lines of the same doubt", async () => {
+    const { store, deps } = await questionRowsFixture();
+    await store.update(REVIEW.id, { command: "fixture", change: "a name for the line of i6" }, (record) => {
+        const asked = Date.parse(record.items.find((item) => item.id === "i6")!.suggestedAt);
+        record.items = record.items.map((item) =>
+            item.id === "i3" ? { ...item, status: "confirmed", decidedAt: new Date(asked + 1000).toISOString() } : item
+        );
+    });
+    const result = await readRows({ meeting: REVIEW.id }, store, deps);
+    expect(result.questionDetails?.find((row) => row.id === "i5")?.impact.sameDoubtLines).toBe(3);
 });
 
 test("answered rows name the lines actually raised by that answer after reopening the journal", async () => {
@@ -1731,6 +1769,7 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
             fresh: [],
             retired: [],
             warnings: ["Fixture warning"],
+            mode: { command: "suggest", mode: "legacy", from: "default" },
         });
         closing.push(() => run.mockRestore());
         const record = meetingRecordSchema.parse({ ...REVIEW, project: undefined });
@@ -1769,7 +1808,12 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
             } finally {
                 clock.mockRestore();
             }
-            return { fresh: [], retired: [], warnings: [] };
+            return {
+                fresh: [],
+                retired: [],
+                warnings: [],
+                mode: { command: "suggest", mode: "legacy", from: "default" },
+            };
         });
         closing.push(() => run.mockRestore());
         const updates: Array<{ fraction?: number; label?: string }> = [];
@@ -1802,7 +1846,12 @@ describe.each(Object.keys(ADAPTERS) as Array<keyof typeof ADAPTERS>)("the Meetin
                     { once: true }
                 );
             });
-            return { fresh: [], retired: [], warnings: [] };
+            return {
+                fresh: [],
+                retired: [],
+                warnings: [],
+                mode: { command: "suggest", mode: "legacy", from: "default" },
+            };
         });
         closing.push(() => run.mockRestore());
         const controller = new AbortController();
@@ -3720,6 +3769,7 @@ async function captureExamples(): Promise<Example[]> {
     await ask(window, "hello", { role: "window", protocol: MEETINGS_PROTOCOL }, "The window sends no code.");
     await ask(window, "meetings.list", {});
     await ask(window, "meetings.list", { project: "Atlas", full: true }, "full: the whole records.");
+    await ask(window, "meetings.search", { words: ["button"] });
     await ask(window, "meeting.show", { ref: REVIEW.id });
     await ask(window, "meeting.people.edit", { meeting: "nope", action: "add", name: "Dana Example" });
     await ask(window, "meeting.voice", { meeting: "nope" });
@@ -4099,6 +4149,56 @@ async function captureExamples(): Promise<Example[]> {
     );
     await ask(
         window,
+        "projects.mode",
+        { project: "Atlas", mode: "automatic" },
+        "The project's picker: a save answers the saved mode, the modes to pick from and each command's default."
+    );
+    await ask(window, "meeting.mode", { meeting: REVIEW.id }, "A meeting that saves no mode runs its project's.");
+    await ask(window, "meeting.mode", { meeting: REVIEW.id, mode: "three-pass" }, "Saved on the meeting, it wins.");
+    await ask(window, "meeting.mode", { meeting: REVIEW.id, clear: true }, "Same as project again.");
+    await ask(window, "projects.mode", { project: "Atlas", clear: true }, "Each command runs its default again.");
+    await ask(
+        window,
+        "models.settings",
+        { meeting: REVIEW.id },
+        "A settings page's rows: the value that runs, the level it came from and the values to pick from."
+    );
+    await ask(
+        window,
+        "models.set",
+        { key: "models.log", value: "off", project: "Atlas" },
+        "One key saved on a project; the others still come from the global level or the default."
+    );
+    await ask(window, "models.set", { key: "models.log", clear: true, project: "Atlas" }, "Back to the next level.");
+    await ask(window, "models.set", { key: "models.access", value: "everything" }, "A value nobody knows is refused.");
+    writeModelCall(store, {
+        id: "20261102T140000-a1b2c3",
+        at: "2026-11-02T14:00:00.000Z",
+        task: "name-voices",
+        meeting: REVIEW.id,
+        project: "Atlas",
+        runs: "here",
+        access: "subscriptions",
+        log: "full",
+        account: { id: "work", provider: "anthropic-sub", billing: "subscription" },
+        model: "claude-sonnet-5-6",
+        sent: true,
+        voices: 2,
+        people: 2,
+        tokens: { input: 900, output: 60, cacheRead: 0, cacheWrite: 0 },
+        ms: 4200,
+        outcome: { state: "ok", named: 1, dropped: 0 },
+        texts: { system: "Name the voices.", prompt: "v1: Thanks, Alice.", answer: '{"names":[]}' },
+    });
+    await ask(window, "models.calls", { meeting: REVIEW.id }, "The model calls of a meeting, without their texts.");
+    await ask(
+        window,
+        "models.call",
+        { meeting: REVIEW.id, id: "last" },
+        "One call with its texts; a call whose log was off has none."
+    );
+    await ask(
+        window,
         "config.edit",
         {
             edits: [
@@ -4329,6 +4429,86 @@ async function captureExamples(): Promise<Example[]> {
         direction: "service→client",
         notification: window.lines.find((line) => line.method === "voices.job"),
     });
+    // One job per state a window draws; nothing here starts the engine.
+    let engineJobId = "g0fixture";
+    const engineJobs = new EngineJobStore({ now: () => NOW, id: () => engineJobId });
+    const { job: engineJob } = await engineJobs.request({ meeting: REVIEW.id, trigger: "recording-end" });
+    await engineJobs.change(engineJob.id, { set: { state: "running", startedAt: NOW.toISOString() } });
+    await ask(
+        window,
+        "meeting.finish",
+        { ref: REVIEW.id, intent: "finish-while-the-engine-works" },
+        "The engine writes the same items now: data.job is the running job."
+    );
+    await ask(window, "jobs.start", { meeting: REVIEW.id }, "The meeting has an active job, so this joins it.");
+    engineJobId = "g1waiting";
+    await engineJobs.request({ meeting: "m-fixture-waiting", trigger: "recording-end" });
+    await engineJobs.change("g1waiting", {
+        set: { waitsFor: { code: "transcript", text: ENGINE_WAIT_TEXT.transcript } },
+        line: ENGINE_WAIT_TEXT.transcript,
+    });
+    engineJobId = "g2running";
+    await engineJobs.request({ meeting: "m-fixture-running", trigger: "person" });
+    await engineJobs.change("g2running", {
+        set: {
+            state: "running",
+            startedAt: NOW.toISOString(),
+            progress: { done: 3, total: 5, step: ENGINE_STEPS.match },
+        },
+        line: `Step 4 of 5: ${ENGINE_STEPS.match}.`,
+    });
+    engineJobId = "g3failed";
+    await engineJobs.request({ meeting: "m-fixture-failed", trigger: "agent" });
+    await engineJobs.change("g3failed", {
+        set: { state: "failed", endedAt: NOW.toISOString(), error: CUT_OFF_TEXT },
+        line: CUT_OFF_TEXT,
+    });
+    const doneJob = await engineJobs.change(engineJob.id, {
+        set: {
+            state: "done",
+            startedAt: NOW.toISOString(),
+            endedAt: NOW.toISOString(),
+            progress: { done: 5, total: 5, step: "Finished" },
+            result: {
+                guesses: 3,
+                questions: 1,
+                mode: "automatic",
+                words: "off",
+                notes: ["No people are seated, so the names come from who may be in the call."],
+            },
+        },
+        line: "Done. New guesses: 3. New questions: 1. Mode: automatic.",
+    });
+    await window.request(SUBSCRIBE, { events: ["job.changed"], meeting: REVIEW.id });
+    service.emit("job.changed", {
+        ...doneJob!,
+        state: "waiting",
+        waitsFor: { code: "battery", text: "It waits until the Mac is on power." },
+        progress: { done: 0, total: 5, step: "Not started yet" },
+        startedAt: undefined,
+        endedAt: undefined,
+        result: undefined,
+    });
+    await ask(window, "jobs.list", {}, "One job that waits, one that runs, one that failed and one that is done.");
+    await ask(window, "jobs.list", { meeting: REVIEW.id });
+    await ask(window, "jobs.show", { id: engineJob.id });
+    await ask(window, "jobs.log", { id: engineJob.id, after: 2 }, "after: only the lines behind that number.");
+    await ask(window, "jobs.start", { meeting: "nope" });
+    await ask(window, "jobs.cancel", { id: "g1waiting" });
+    await ask(
+        window,
+        "jobs.cancel",
+        { id: "missing" },
+        "An unknown id answers null; a finished job answers unchanged."
+    );
+    await ask(window, "jobs.settings", {}, "The two settings of the run after a recording, with every word to show.");
+    await ask(window, "jobs.set", { key: "engine.onBattery", value: "run" });
+    await ask(window, "jobs.set", { key: "engine.onBattery", clear: true });
+    examples.push({
+        method: "job.changed",
+        direction: "service→client",
+        notification: window.lines.find((line) => line.method === "job.changed"),
+    });
     await ask(window, "people.devices.decide", { action: "map", account: "Boardroom PC", group: "table" });
     await ask(window, "people.devices.list", {});
     await ask(window, "meeting.finish", { ref: "nope", intent: "finish-fixture" });
@@ -4377,6 +4557,8 @@ function normalized(examples: Example[]): unknown {
             .replaceAll(realpathSync(temp), "/<tmp>")
             .replaceAll(temp, "/<tmp>")
             .replace(/"meetingsRoot":"[^"]*"/g, '"meetingsRoot":"<meetings>"')
+            // The service ends a cancelled job by its own clock.
+            .replace(/"endedAt":"[^"]*"/g, `"endedAt":"${now}"`)
             .replace(/ in \/[^ "]*?\. List them/g, " in <meetings>. List them")
             .replace(
                 /"(show|transcript|speakers|timeline)":"([0-9a-z]+)"/g,
@@ -4542,6 +4724,7 @@ describe("the protocol fixture (__fixtures__/meetings-protocol.json)", () => {
                 "dictionary-exists",
                 "project-in-use",
                 "failed",
+                "job-running",
                 "unplayable",
                 "unknown-comment",
                 "already-sent",
@@ -5231,6 +5414,37 @@ describe("recoverable meeting finish", () => {
         },
         15000
     );
+
+    test("finish runs the saved mode without a flag and refuses a saved mode it cannot run, before any write", async () => {
+        using _guard = isolatedRoutes();
+        const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+        const { meetingMode, projectMode } = await import("../engine/modes/resolve");
+        const { store, params, saved, record } = await fixture();
+        const config = new MeetingsConfigStore();
+        await config.addProject("finish-work");
+        await projectMode({ config, project: "finish-work", mode: "legacy" });
+        await store.update(record.id, { command: "set", change: "project finish-work" }, (current) => {
+            current.project = "finish-work";
+        });
+        const before = saved();
+
+        await expect(finishMeeting(params, { store })).rejects.toThrow(
+            "finish cannot run mode legacy, saved on project finish-work"
+        );
+        await expect(finishMeeting(params, { store })).rejects.toThrow("meetings projects mode finish-work automatic");
+        expect(saved()).toEqual(before);
+        // Refused before the intent lock: no receipt claims the intent.
+        expect(existsSync(join(store.root, ".finish"))).toBe(false);
+
+        await meetingMode({ store, config, record: store.read(record.id)!, mode: "three-pass" });
+        // The meeting's own mode wins over the project's legacy, so the same intent now runs.
+        expect(await finishMeeting(params, { store })).toMatchObject({ mode: "three-pass" });
+        const flagged = await finishMeeting(
+            { ref: record.id, intent: crypto.randomUUID(), mode: "automatic" },
+            { store }
+        );
+        expect(flagged).toMatchObject({ mode: "automatic", committed: true });
+    });
 
     test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
         using _guard = isolatedRoutes();

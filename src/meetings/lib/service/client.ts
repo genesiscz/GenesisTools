@@ -6,7 +6,6 @@ import { classifyPid } from "@genesiscz/utils/process-identity";
 import { JSON_RPC_ERRORS, RPC_CANCELLED, RpcError } from "@genesiscz/utils/rpc/errors";
 import { readLiveServiceEntry, type ServiceEntry } from "@genesiscz/utils/rpc/service-entry";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
-import { toolDataDir } from "@genesiscz/utils/storage/root";
 import {
     MEETINGS_EVENTS,
     MEETINGS_METHODS,
@@ -33,6 +32,7 @@ import {
     refusalCode,
 } from "./handlers";
 
+import { meetingsServiceDir } from "./launch";
 import { MEETINGS_CALL_BEAT_MS, progressBeat } from "./progress";
 
 const { log } = logger.scoped("meetings-client");
@@ -75,10 +75,7 @@ export interface MeetingsEventMessage {
     params: unknown;
 }
 
-/** `<genesis-tools root>/meetings-service`: service.json, the socket and the pid claim (the store's folder is records only). */
-export function meetingsServiceDir(): string {
-    return toolDataDir("meetings-service");
-}
+export { meetingsServiceDir };
 
 interface SubscriptionFilter<E extends string = string> {
     meeting?: string;

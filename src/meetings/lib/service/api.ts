@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { callerRecordSchema } from "@genesiscz/utils/agent/identity/caller-record";
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { genesisToolsSourceRoot as meetingsSourceRoot } from "@genesiscz/utils/genesis-tools/service/clients";
-import { TONE_PRESET_NAMES, toneSoundSettingSchema } from "@genesiscz/utils/meetings/config";
+import { meetingsModeSchema, TONE_PRESET_NAMES, toneSoundSettingSchema } from "@genesiscz/utils/meetings/config";
 import { MEETINGS_CONFLICT_CODES, MEETINGS_STATE_CODES } from "@genesiscz/utils/meetings/conflict";
 import { echoMetricSchema } from "@genesiscz/utils/meetings/echo";
 import { pairedBySchema, roomDeviceOfferSchema, roomDeviceSchema } from "@genesiscz/utils/meetings/people";
@@ -34,6 +34,10 @@ import type { SpeakerHint, SpeakerLeave } from "@genesiscz/utils/transcribe/spea
 import { z } from "zod";
 import { commentListenerSchema, meetingCommentSchema } from "../comment-schema";
 import { decisionActionSchema, journalEntrySchema, skipSchema } from "../decision-actions";
+import { meetingModeReportSchema, projectModeReportSchema } from "../engine/modes/report-schema";
+import { voiceReportSchema } from "../engine/words/report";
+import { engineJobLineSchema, engineJobSchema } from "../engine-jobs/job";
+import { ENGINE_SETTING_KEYS, engineSettingsReportSchema } from "../engine-jobs/settings-schema";
 import { finishParamsSchema, finishResultSchema } from "../finish";
 import {
     configEditSchema,
@@ -50,6 +54,9 @@ import {
     unpairedSchema,
 } from "../library-schema";
 import { matchDraftSchema } from "../match-preview";
+import { modelCallSchema, modelCallsSchema } from "../models/call-log";
+import { modelSettingsReportSchema } from "../models/report-schema";
+import { MODEL_SETTING_KEYS } from "../models/setting-keys";
 import {
     MOMENT_ERROR_CODES,
     MOMENT_STATE_CODES,
@@ -59,6 +66,7 @@ import {
 } from "../moment-schema";
 import type { MeetingsOverview } from "../overview";
 import { reviewRowSchema, reviewRowsPatchSchema, reviewRowsSchema } from "../review-row-schema";
+import { meetingSearchParamsSchema, meetingSearchResultSchema } from "../search-schema";
 import { TRACK_KINDS } from "../sound";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import { thresholdsResultSchema, thresholdValuesSchema } from "../threshold-schema";
@@ -87,6 +95,9 @@ export type MeetingsRole = (typeof MEETINGS_ROLES)[number];
 
 /** A meeting as a command names it: an id, a unique prefix, `last`, or `wisprflow:<id>`. */
 const meetingRef = z.string().min(1);
+
+/** Read, save or clear: `mode` saves one, `clear` removes the saved one, neither only reads. */
+const modeChange = { mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() };
 
 export const helloParamsSchema = z.object({
     role: z.enum(MEETINGS_ROLES),
@@ -157,8 +168,12 @@ export const transcriptLineSchema = z.object({
     sourceIndex: z.number().int().nonnegative().optional(),
     questioned: z.boolean().optional(),
     speakerReviewOnly: z.boolean().optional(),
+    /** The voice an open guess names the line by: its entry in the answer's `voices` says why. */
+    voiceGroup: z.string().optional(),
     guess: z.boolean().optional(),
     band: z.enum(["confirmed", "applied", "guess", "open"]).optional(),
+    /** Who stands behind the name shown; `agent` and `provider` are the names the documents mark as unconfirmed. */
+    authority: z.enum(["direct", "agent", "derived", "automatic", "provider"]).optional(),
     /** An open speaker question: the label it is about and the answers on offer (the window draws "Who is this?"). */
     unclear: z.object({ label: z.string(), readings: z.array(z.string()) }).optional(),
     /** The voices a confirmed answer heard together on this line. */
@@ -203,6 +218,15 @@ const list = defineMethod({
     result: z.union([z.array(meetingListRowSchema), z.array(meetingRecordSchema)]),
     resultName: "MeetingListRow[] | MeetingRecord[]",
     doc: "The meetings, newest first, as `list --json` prints them; full: true answers the whole records (`list --json --full`).",
+    effect: "read",
+});
+
+export const meetingsSearch = defineMethod({
+    name: "meetings.search",
+    params: meetingSearchParamsSchema,
+    result: meetingSearchResultSchema,
+    resultName: "{ hits, total, searched, withoutTranscript, skippedCopies, unreadable }",
+    doc: "Find the lines of every meeting that hold all the words, names and terms corrected; each hit has its meeting, time, speaker, text and the command that plays it. CLI twin: meetings search.",
     effect: "read",
 });
 
@@ -261,9 +285,11 @@ const transcript = defineMethod({
         entries: z.array(transcriptLineSchema),
         previews: z.array(z.object({ threshold: z.number(), entries: z.array(transcriptLineSchema) })).optional(),
         wordTimings: wordTimingMetadataSchema.optional(),
+        /** Why each anonymous voice shows its name: the state, what the sound and the words say, and the lines. */
+        voices: z.array(voiceReportSchema).optional(),
     }),
-    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[] }",
-    doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. A meeting without a transcript source: `no-transcript-source`.",
+    resultName: "{ meeting, entries: { id?, startSec?, speakerId?, speaker, text }[], voices? }",
+    doc: "The corrected transcript, as `transcript <meeting> --format json` prints it. voices says why each anonymous voice shows its name. A meeting without a transcript source: `no-transcript-source`.",
     effect: "read",
 });
 
@@ -1351,6 +1377,15 @@ const projectsLabels = defineMethod({
     effect: "reversible",
 });
 
+const projectsMode = defineMethod({
+    name: "projects.mode",
+    params: z.object({ project: projectName, ...modeChange }).strict(),
+    result: projectModeReportSchema,
+    resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
+    doc: "A project's engine mode, as `projects mode --json` prints it: the saved mode, what each command runs on a meeting of the project that saves none, every mode to pick from (id, title, description) and each command's default. mode saves one; clear removes it. An unknown project is refused.",
+    effect: "reversible",
+});
+
 const projectsUnpair = defineMethod({
     name: "projects.unpair",
     params: z
@@ -1551,6 +1586,58 @@ const meetingSuggest = defineMethod({
     effect: "reversible",
 });
 
+const meetingMode = defineMethod({
+    name: "meeting.mode",
+    params: z.object({ meeting: meetingRef, ...modeChange }).strict(),
+    result: meetingModeReportSchema,
+    resultName:
+        "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish }, choices, defaults }",
+    doc: "The engine mode of one meeting, as `meetings mode --json` prints it: what the meeting and its project save, the mode suggest and finish run now with where it came from, every mode to pick from (id, title, description) and each command's default. mode saves one on the meeting; clear removes it, so its project's applies again. Nothing runs until the next suggest or finish.",
+    effect: "reversible",
+});
+
+const modelsSettings = defineMethod({
+    name: "models.settings",
+    params: z.object({ meeting: meetingRef.optional(), project: projectName.optional() }).strict(),
+    result: modelSettingsReportSchema,
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    doc: "Which witness reads the words, and how meetings may ask a model, as `models show --json` prints it: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    effect: "read",
+});
+const modelsSet = defineMethod({
+    name: "models.set",
+    params: z
+        .object({
+            key: z.enum(MODEL_SETTING_KEYS),
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: projectName.optional(),
+        })
+        .strict(),
+    result: modelSettingsReportSchema,
+    resultName: "{ project?, settings }",
+    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. An account takes a name or an id. An API account is refused until models.access is all.",
+    effect: "reversible",
+});
+const modelsCalls = defineMethod({
+    name: "models.calls",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: modelCallsSchema,
+    resultName: "{ meeting, calls, unreadable }",
+    doc: "The model calls of one meeting, newest first, without their texts: when, where it ran, account id, model, tokens, cost and outcome.",
+    effect: "read",
+});
+const modelsCall = defineMethod({
+    name: "models.call",
+    params: z.object({ meeting: meetingRef, id: z.string().min(1) }).strict(),
+    result: modelCallSchema,
+    resultName: "{ …facts, texts?: { system, prompt, answer? } }",
+    doc: "One model call with its whole system text, prompt and raw answer. id is the call's id, a unique start of it, or last.",
+    effect: "read",
+});
+const MODELS_METHODS = [modelsSettings, modelsSet, modelsCalls, modelsCall] as const;
+
 /** Time to wait for a finish reply or service heartbeat. */
 export const MEETINGS_FINISH_TIMEOUT_MS = 60_000;
 
@@ -1648,9 +1735,15 @@ const voiceSampleRowSchema = z.object({
     project: z.string(),
     title: z.string().optional(),
     transferred: z.boolean(),
-    origin: z.enum(["answer", "confirm", "enrol", "legacy"]),
+    origin: z.enum(["answer", "confirm", "enrol", "assign", "legacy"]),
     acquiredBy: z.enum(["live", "backfill", "migration", "manual"]),
     source: sourceSchema,
+    /** The journal entry and the item or assignment that taught the sample, from its learn receipt. */
+    decision: z.object({ token: z.string(), item: z.string() }).optional(),
+    /** The other person this sample sounds like: it supports no name until a person corrects it. */
+    soundsLike: z.string().optional(),
+    /** Its answer was about other lines: it supports no name. */
+    otherLine: z.literal(true).optional(),
     sample: z.number().int().positive(),
     meeting: z.string(),
     seat: z.enum(["mic", "call"]),
@@ -2042,6 +2135,68 @@ type VoiceMethodNamed<M extends VoicesMethod> = Extract<(typeof VOICES_METHODS)[
 export type VoicesParams<M extends VoicesMethod> = z.output<VoiceMethodNamed<M>["params"]>;
 export type VoicesResult<M extends VoicesMethod> = z.output<VoiceMethodNamed<M>["result"]>;
 
+/** The engine's own runs after a recording (ADR 0087); the queue and each log are on disk, so a read needs no service. */
+export const jobsList = defineMethod({
+    name: "jobs.list",
+    params: z.object({ meeting: meetingRef.optional(), active: z.boolean().optional() }).strict(),
+    result: z.array(engineJobSchema),
+    doc: "List the engine's jobs, newest first: what each one waits for as a sentence, how far a running one is, and what a finished one left. active: true lists only the ones that wait or run.",
+    effect: "read",
+});
+export const jobsShow = defineMethod({
+    name: "jobs.show",
+    params: z.object({ id: z.string().min(1) }).strict(),
+    result: engineJobSchema.nullable(),
+    doc: "One engine job by its id; an unknown id returns null.",
+    effect: "read",
+});
+export const jobsLog = defineMethod({
+    name: "jobs.log",
+    params: z.object({ id: z.string().min(1), after: z.number().int().nonnegative().default(0) }).strict(),
+    result: z.array(engineJobLineSchema),
+    doc: "What an engine job said, one numbered line each. after: only the lines behind that number.",
+    effect: "read",
+});
+export const jobsStart = defineMethod({
+    name: "jobs.start",
+    params: z.object({ meeting: meetingRef }).strict(),
+    result: engineJobSchema,
+    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording, never for power.",
+    effect: "reversible",
+});
+export const jobsCancel = defineMethod({
+    name: "jobs.cancel",
+    params: z.object({ id: z.string().min(1) }).strict(),
+    result: engineJobSchema.nullable(),
+    doc: "End an engine job that waits or runs and return it. A finished one returns unchanged, an unknown id null.",
+    effect: "reversible",
+});
+export const jobsSettings = defineMethod({
+    name: "jobs.settings",
+    params: z.object({ meeting: meetingRef.optional(), project: projectName.optional() }).strict(),
+    result: engineSettingsReportSchema,
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    doc: "What the engine does after a recording and on battery: each setting's words, the value that runs, the level it came from, what each level saves and the values to pick from. A meeting shows its project's; neither shows the global level.",
+    effect: "read",
+});
+export const jobsSet = defineMethod({
+    name: "jobs.set",
+    params: z
+        .object({
+            key: z.enum(ENGINE_SETTING_KEYS),
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: projectName.optional(),
+        })
+        .strict(),
+    result: engineSettingsReportSchema,
+    resultName: "{ project?, settings }",
+    doc: "Save one setting on a project, or on the global level without one; clear removes it, so the next level applies. Waiting jobs follow it at once: off ends the ones a recording asked for.",
+    effect: "reversible",
+});
+export const JOBS_METHODS = [jobsList, jobsShow, jobsLog, jobsStart, jobsCancel, jobsSettings, jobsSet] as const;
+
 export const meetingsApi = defineApi({
     id: "meetings-service",
     global: "meetings",
@@ -2051,6 +2206,7 @@ export const meetingsApi = defineApi({
     methods: [
         hello,
         list,
+        meetingsSearch,
         show,
         listenPrepare,
         voiceEnrol,
@@ -2060,6 +2216,7 @@ export const meetingsApi = defineApi({
         meetingVoice,
         meetingSuggest,
         meetingFinish,
+        meetingMode,
         meetingSeatsSuggest,
         meetingThresholdsPreview,
         transcript,
@@ -2115,6 +2272,7 @@ export const meetingsApi = defineApi({
         projectsRemove,
         projectsRestore,
         projectsLabels,
+        projectsMode,
         projectsUnpair,
         projectsPreview,
         projectsSuggestions,
@@ -2124,7 +2282,9 @@ export const meetingsApi = defineApi({
         dictionaryAdd,
         dictionaryRemove,
         dictionaryTest,
+        ...MODELS_METHODS,
         ...VOICES_METHODS,
+        ...JOBS_METHODS,
     ],
     notes: [
         "`subscribe { meeting?, events? }` (answered by the transport) starts the notifications; no events: all of them, no meeting: every meeting's.",
@@ -2175,6 +2335,7 @@ export const MEETINGS_EVENTS = [
     "comment.changed",
     "people.changed",
     "voices.job",
+    "job.changed",
 ] as const;
 export type MeetingsEvent = (typeof MEETINGS_EVENTS)[number];
 
@@ -2190,6 +2351,8 @@ export const subscribeResultSchema = z.object({ events: z.array(z.string()) });
 
 export const NOTIFICATION_SCHEMAS = {
     "voices.job": voiceJobSchema,
+    /** An engine job was added or changed, by whoever: the whole row. */
+    "job.changed": engineJobSchema,
     "meeting.wordTimings.changed": z.object({ meeting: z.string(), revision: z.string() }),
     "people.changed": z.object({}),
     "comment.changed": z.object({ meeting: z.string(), comment: meetingCommentSchema.optional() }),
@@ -2226,6 +2389,8 @@ export const MEETINGS_ERROR_CODES = [
     "meeting-ref",
     /** Suggestions need a project so they can use its dictionary. */
     "project-required",
+    /** The engine writes the same items now: data `{ code, job }`, the running job. */
+    "job-running",
     /** `hello` named another protocol number. */
     "protocol-mismatch",
     /** `hello` named another checkout's code, or the service's code changed since it started. */

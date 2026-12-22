@@ -3,13 +3,19 @@ import { unsetSpeakerFields } from "@app/meetings/lib/decision-actions";
 import { FINDING_KINDS, findingSchema } from "@app/meetings/lib/findings";
 import { lineDecisionSchema } from "@app/meetings/lib/from-decisions";
 import { matchDraftSchema } from "@app/meetings/lib/match-preview";
+import { MODEL_SETTING_KEYS } from "@app/meetings/lib/models/setting-keys";
 import { MEETING_OUTPUT_NAMES, SCHEMA_FORMATS } from "@app/meetings/lib/output-types";
 import { SUGGEST_RULES } from "@app/meetings/lib/suggest";
 import { WORD_CHECKS } from "@app/meetings/lib/word-check";
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { OCR_BOX_LEVELS } from "@genesiscz/utils/macos/ocr-boxes";
-import { EXPORT_IF_EDITED, MEETING_PLAYERS } from "@genesiscz/utils/meetings/config";
+import {
+    EXPORT_IF_EDITED,
+    MEETING_PLAYERS,
+    MEETINGS_MODES,
+    meetingsModeSchema,
+} from "@genesiscz/utils/meetings/config";
 import { ITEM_STATUSES } from "@genesiscz/utils/meetings/record";
 import {
     RECORDER_SET_SETTINGS_DOC,
@@ -22,10 +28,18 @@ import { z } from "zod";
 import { meetingTimeRangeSchema } from "../moment-schema";
 import { sourceAudioPlanSchema } from "../source-audio-discovery";
 import {
+    jobsCancel,
+    jobsList,
+    jobsLog,
+    jobsSet,
+    jobsSettings,
+    jobsShow,
+    jobsStart,
     listenPrepare,
     meetingFinish,
     meetingPeopleEdit,
     meetingsMethod,
+    meetingsSearch,
     meetingVoice,
     momentSave,
     voiceBackfill,
@@ -90,6 +104,12 @@ export const list = defineMethod({
     effect: "read",
     doc: "The stored meetings, newest first, optionally of one project. `seconds` is the meeting's length (null while it has no end); `open` counts the suggested items nobody decided yet.",
 });
+export const search = defineMethod({
+    ...meetingsSearch,
+    name: "search",
+    positional: ["words"],
+    doc: `Find what was said, across meetings: meetings.search(["release", "friday"]) or {words, project?, person?, since?, until?, limit?, copies?}. Every word must be in one line; case and accents do not count. Each hit has the meeting, its time, the corrected speaker and line, and the command that plays it. CLI twin: ${toolCommand("meetings", "search")} <words...>.`,
+});
 export const open = defineMethod({
     name: "open",
     params: ref,
@@ -102,7 +122,7 @@ export const open = defineMethod({
 export const finish = defineMethod({
     ...meetingFinish,
     name: "finish",
-    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Mode defaults to automatic. Three-pass can return a blind review packet. Submit it with a new intent, the same ref, mode "three-pass" set explicitly, and review {packetId, sourceRevision, observations} copied from that packet. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> --intent <id> [--mode automatic|three-pass] [--review <file>] --json.`,
+    doc: `Finish a stored meeting with {ref, intent, mode?, review?}. Without mode it runs the meeting's saved mode, else its project's, else automatic (meetings.open(ref).mode() shows it). A saved legacy or guarded mode is refused with the command that changes it. Three-pass can return a blind review packet. Submit it with a new intent, the same ref, mode "three-pass" set explicitly, and review {packetId, sourceRevision, observations} copied from that packet. Return one {targetId, answer} per target. An unclear answer is {kind: "unclear"}. The result gives status (complete, partial, conflict, cancelled or review), reasons, committed, and document {path, digest, version} or packet when available. Reuse the intent with the same payload after an interruption. CLI twin: ${toolCommand("meetings", "finish")} <meeting> [--intent <id>] [--mode automatic|three-pass] [--review <file>] --json.`,
 });
 export const look = defineMethod({
     name: "look",
@@ -292,9 +312,9 @@ export const lines = defineMethod({
         })
         .strict(),
     result: z.unknown(),
-    resultName: "{ lines: { at, speaker, text }[], speakers, guesses, unattributed, notApplied }",
+    resultName: "{ lines: { at, speaker, text }[], voices, speakers, guesses, unattributed, notApplied }",
     effect: "read",
-    doc: "The transcript with the speaker renames, the confirmed items and the dictionary applied, as the transcript command prints it. withSuggested: true also applies the suggested items (a preview); dictionary: false leaves the dictionary out. `speakers` counts the lines of each named person, `guesses` the lines shown as a guess `[Name: NN %]` per person guessed, `unattributed` the source labels nobody named. Each line can include band, speakerReviewOnly, nameSource, nameScore, questioned, unclear and voices. A rule score is an estimate. A voice match score is a cosine. `notApplied` names each correction that found no line.",
+    doc: "The transcript with the speaker renames, the confirmed items and the dictionary applied, as the transcript command prints it. withSuggested: true also applies the suggested items (a preview); dictionary: false leaves the dictionary out. `speakers` counts the lines of each named person, `guesses` the lines shown as a guess `[Name: NN %]` per person guessed, `unattributed` the source labels nobody named. Each line can include band, speakerReviewOnly, nameSource, nameScore, questioned, unclear, voices and voiceGroup. The result's `voices` says why each anonymous voice (voiceGroup) shows its name: state (agreed, voice-only, words-only, conflict, neither), what the sound and the words say, the rules with up to three line numbers, and the open question (the CLI's evidence --raw prints the same list). A rule score is an estimate. A voice match score is a cosine. `notApplied` names each correction that found no line.",
 });
 export const voiceFeatures = defineMethod({
     name: "voiceFeatures",
@@ -457,6 +477,25 @@ export const rename = defineMethod({
     effect: "reversible",
     doc: 'Name a speaker label ("Speaker 2" → "Alice"): this meeting\'s transcripts use the name from now on. A label the linked transcript does not have is refused, with the labels it has.',
 });
+export const assignLines = defineMethod({
+    name: "speakers.assign",
+    params: z
+        .object({
+            person: z.string().min(1),
+            /** The start time of each line, "12:34" or "1:02:03". */
+            lines: z.array(z.string().min(1)).min(1),
+            reason: z.string().min(1).optional(),
+        })
+        .strict(),
+    positional: ["person", "lines"],
+    result: z.unknown(),
+    resultName: "{ entry?, skipped, warnings? }",
+    effect: "reversible",
+    doc:
+        'Name single transcript lines by their start times (`speakers.assign("Alice", ["12:34"])`). `entry.token` undoes it with items.reopen. CLI twin: ' +
+        toolCommand("meetings people assign") +
+        " <meeting> <person> --line <time> [--reason <text>] --json.",
+});
 export const set = defineMethod({
     name: "set",
     params: z
@@ -473,6 +512,68 @@ export const set = defineMethod({
     resultName: recordDoc,
     effect: "reversible",
     doc: "Change the meeting's title, project, labels or seats. Room and remote seats accept names or half-open intervals {name, fromSec?, toSec?}. A new project or label joins the known ones. unlabel removes labels. unset accepts seats, speaker-labels or assignments. Undo restores those fields.",
+});
+
+export const meetingModeMethod = defineMethod({
+    name: "mode",
+    params: z.object({ mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() }).strict(),
+    result: z.unknown(),
+    resultName:
+        "{ meeting, project?, saved: { meeting?, project? }, commands: { suggest, finish }, choices, defaults }",
+    effect: "reversible",
+    doc: `The engine mode of this meeting. With no argument it only reads: what is saved on the meeting and on its project, and the mode suggest and finish run now, each with from (flag, meeting, project or default), every mode to pick from as choices (id, title, description) and each command's defaults. mode saves one on the meeting (it wins over the project's); clear removes it. CLI twin: ${toolCommand("meetings mode")} <meeting> [${MEETINGS_MODES.join("|")}] [--clear].`,
+});
+export const projectsMode = defineMethod({
+    name: "projects.mode",
+    params: z
+        .object({ project: z.string().min(1), mode: meetingsModeSchema.optional(), clear: z.literal(true).optional() })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ project, mode?, commands: { suggest, finish }, choices, defaults }",
+    effect: "reversible",
+    doc: `A project's engine mode: every step (suggest, finish, the voice refresh, enrolment) of its meetings runs it unless the meeting saves its own. With only project it reads; mode saves; clear removes it, so each command runs its default again (suggest legacy, finish automatic). The answer lists every mode as choices (id, title, description) and the defaults. An unknown project is refused. CLI twin: ${toolCommand("meetings projects mode")} <project> [${MEETINGS_MODES.join("|")}] [--clear].`,
+});
+
+const modelSettingKey = z.enum(MODEL_SETTING_KEYS);
+export const modelsSettings = defineMethod({
+    name: "models.settings",
+    params: z.object({ meeting: z.string().min(1).optional(), project: z.string().min(1).optional() }).strict(),
+    result: z.unknown(),
+    resultName:
+        "{ project?, settings: { key, title, description, value?, from, unknown?, saved, fallback?, choices? }[] }",
+    effect: "read",
+    doc: `Which witness reads the words (words.witness), whether a line that the room and the call share is cut in two (words.cutLines), and how meetings may ask a model (models.access, account, name, runs, log): each value with the level it came from (project, global or default), what each level saves and the values to pick from. A meeting shows its project's; with no argument, the global level. CLI twin: ${toolCommand("meetings models show")} [meeting] [--project <name>] --json.`,
+});
+export const modelsSet = defineMethod({
+    name: "models.set",
+    params: z
+        .object({
+            key: modelSettingKey,
+            value: z.string().min(1).optional(),
+            clear: z.literal(true).optional(),
+            project: z.string().min(1).optional(),
+        })
+        .strict(),
+    result: z.unknown(),
+    resultName: "{ project?, settings }",
+    effect: "reversible",
+    doc: `Save one setting on a project, or on the global level without one; clear removes it. models.access all lets an API account be used, which can cost money: change it only when the user asks. CLI twin: ${toolCommand("meetings models set")} <key> [value] [--project <name>] [--clear].`,
+});
+export const modelsCalls = defineMethod({
+    name: "models.calls",
+    params: z.object({ meeting: z.string().min(1) }).strict(),
+    result: z.unknown(),
+    resultName: "{ meeting, calls, unreadable }",
+    effect: "read",
+    doc: `The model calls of a meeting, newest first, without their texts: at, runs, account, model, tokens, costUsd, sent and outcome. CLI twin: ${toolCommand("meetings models calls")} <meeting> --json.`,
+});
+export const modelsCall = defineMethod({
+    name: "models.call",
+    params: z.object({ meeting: z.string().min(1), id: z.string().min(1) }).strict(),
+    result: z.unknown(),
+    resultName: "{ …facts, texts?: { system, prompt, answer? } }",
+    effect: "read",
+    doc: `One model call with its whole system text, prompt and raw answer; id is the call's id, a unique start of it, or last. CLI twin: ${toolCommand("meetings models call")} <meeting> <id> --json.`,
 });
 
 export const person = z.object({ name: z.string().min(1), email: z.string().min(1).optional() });
@@ -535,9 +636,9 @@ export const assignProposals = defineMethod({
     name: "assign.proposals",
     params: z.object({}),
     result: z.unknown(),
-    resultName: "{ proposals: { projects, labels, calendars, folder }, calendarNotes, skipped }",
+    resultName: "{ proposals: { projects, likely?, labels, calendars, folder }, calendarNotes, skipped }",
     effect: "read",
-    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry, title words of earlier meetings), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
+    doc: "The ranked project proposals of this meeting, each with its reasons (folder rule, calendar name, title rule, paired people of an overlapping entry or among the recognised voices, people and title words of earlier meetings, words of its dictionary that were said), the project the meeting clearly looks like (likely: a guess, nothing is set), the overlapping calendar entries, label proposals and the Wispr folder step. calendarNotes names each calendar that could not be read.",
 });
 export const assignAsk = defineMethod({
     name: "assign.ask",
@@ -1165,6 +1266,40 @@ export const voiceLibraryMethods = {
     }),
 };
 
+export const jobsMethods = {
+    list: defineMethod({
+        ...jobsList,
+        doc: `Return the engine's own jobs after recordings, newest first: state, waitsFor.text, progress, result. { meeting?, active? }. CLI: ${toolCommand("meetings jobs list")} [--meeting <m>] [--active] --json.`,
+    }),
+    show: defineMethod({
+        ...jobsShow,
+        positional: ["id"],
+        doc: `Return one engine job by id, or null. CLI: ${toolCommand("meetings jobs show")} <job> --json.`,
+    }),
+    log: defineMethod({
+        ...jobsLog,
+        positional: ["id"],
+        doc: `Return what an engine job said as [{ n, at, text }]. CLI: ${toolCommand("meetings jobs log")} <job> [--after <n>] --json.`,
+    }),
+    start: defineMethod({
+        ...jobsStart,
+        doc: `Let the engine guess for { meeting } and return its job; a meeting with an active job returns that one. Guesses stay suggested. CLI: ${toolCommand("meetings jobs start")} <meeting> --json.`,
+    }),
+    cancel: defineMethod({
+        ...jobsCancel,
+        positional: ["id"],
+        doc: `End an engine job that waits or runs and return it, or null for an unknown id. CLI: ${toolCommand("meetings jobs cancel")} <job> --json.`,
+    }),
+    settings: defineMethod({
+        ...jobsSettings,
+        doc: `Return what the engine does after a recording and on battery as { project?, settings: [{ key, value, from, saved, choices, … }] }, for the global level, { project } or { meeting }. CLI: ${toolCommand("meetings jobs settings")} [--project <name>] --json.`,
+    }),
+    set: defineMethod({
+        ...jobsSet,
+        doc: `Save { key: "engine.afterRecording" | "engine.onBattery", value } or remove it with { key, clear: true }, globally or for { project }, and return the settings. CLI: ${toolCommand("meetings jobs set")} <key> [value] [--clear] [--project <name>] --json.`,
+    }),
+};
+
 export const meetingsToolsetApi = defineApi({
     id: "meetings",
     global: "meetings",
@@ -1190,7 +1325,9 @@ export const meetingsToolsetApi = defineApi({
         joinRepair,
         confirmRelayed,
         ...Object.values(voiceLibraryMethods),
+        ...Object.values(jobsMethods),
         list,
+        search,
         levels,
         schemaMethod,
         open,
@@ -1200,6 +1337,11 @@ export const meetingsToolsetApi = defineApi({
         locate,
         overview,
         projectsLabels,
+        projectsMode,
+        modelsSettings,
+        modelsSet,
+        modelsCalls,
+        modelsCall,
         projectsPair,
         projectsUnpair,
         projectsPeople,
@@ -1258,7 +1400,9 @@ export const meetingsToolsetApi = defineApi({
                 reopen,
                 speakers,
                 rename,
+                assignLines,
                 set,
+                meetingModeMethod,
                 recordingSettings,
                 setRecordingSettings,
                 recordingMark,

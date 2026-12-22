@@ -240,7 +240,7 @@ async function confirmedActor(
     store: MeetingStore,
     deps: MeetingsHandlerDeps
 ): Promise<DecisionActor> {
-    const { relayedActor } = await import("../relayed");
+    const { ratificationOf, relayedActor } = await import("../relayed");
     const requests =
         deps.requests?.() ??
         (await import("@genesiscz/utils/genesis-tools/areas/person/journal")).createRequestJournal();
@@ -255,15 +255,7 @@ async function confirmedActor(
               ? action.items.map((ref) => itemIdOf(record, ref))
               : [];
     return relayedActor({
-        request: view
-            ? {
-                  id: view.id,
-                  rows: view.request.rows,
-                  status: view.outcome.status,
-                  picked: view.outcome.picked,
-                  via: view.outcome.via ?? null,
-              }
-            : null,
+        request: view ? ratificationOf(view) : null,
         meeting: record.id,
         items,
         earlier,
@@ -308,6 +300,7 @@ function splitInputsOf(store: MeetingStore, deps: MeetingsHandlerDeps): SplitInp
                 config: await (deps.config ?? (() => new MeetingsConfigStore().read()))(),
             }),
         micShare: async (record) => (await (await opened(record)).energy()).share,
+        segments: async (record) => (await (await opened(record)).evidence())?.segments ?? [],
         // An answer may name a person by the current name (a people merge, a participant's alias) and stores it.
         names: (record) => meetingNamer(record, new PeopleBook({ storage: store.storage }).read().merges),
     };
