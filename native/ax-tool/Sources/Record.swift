@@ -503,6 +503,8 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var focusedDisplayID: CGDirectDisplayID?
     private(set) var displaySwitches = 0
     private(set) var heartbeatFrames = 0
+    /// Frames kept from the held buffer (a focus change, a heartbeat, a rotate), which `captured` does not count again.
+    private var reusedFrames = 0
     /// `pause`: frames are counted but neither sampled, kept nor written to the movie.
     private var paused = false
     let stopped = DispatchSemaphore(value: 0)
@@ -619,7 +621,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let decision = candidate.consider(signature)
             guard decision.keep else { return }
             let nowMs = elapsedMs(CMClockGetTime(CMClockGetHostTimeClock()))
-            _ = keep(buffer, timestampMs: nowMs, decision: decision, candidate: candidate)
+            _ = keepHeld(buffer, timestampMs: nowMs, decision: decision, candidate: candidate)
         }
     }
 
@@ -674,9 +676,17 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard heartbeat.due(nowMs: nowMs, lastKeptMs: lastKeptMs), let signature = signature(of: buffer) else { return }
         var candidate = policy
         guard let beat = candidate.heartbeat(signature) else { return }
-        if keep(buffer, timestampMs: nowMs, decision: beat, candidate: candidate) {
+        if keepHeld(buffer, timestampMs: nowMs, decision: beat, candidate: candidate) {
             heartbeatFrames += 1
         }
+    }
+
+    /// `keep` for a buffer that was already delivered once.
+    private func keepHeld(_ pixelBuffer: CVPixelBuffer, timestampMs: Int, decision: KeepPolicy.Decision,
+                          candidate: KeepPolicy) -> Bool {
+        guard keep(pixelBuffer, timestampMs: timestampMs, decision: decision, candidate: candidate) else { return false }
+        reusedFrames += 1
+        return true
     }
 
     private func signature(of pixelBuffer: CVPixelBuffer) -> FrameSignature? {
@@ -924,17 +934,21 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let bytesWritten: Int
         let displaySwitches: Int
         let heartbeatFrames: Int
+        let reusedFrames: Int
         let warnings: [String]
         /// The host time of the piece's time 0; nil before the run's first frame.
         let origin: CMTime?
         let firstFrameEpochMs: Double?
+
+        /// Frames that could have been kept and were not.
+        var droppedFrames: Int { captured + reusedFrames - kept.count }
     }
 
     /// On `queue`.
     private func currentTally() -> PieceTally {
         PieceTally(outDir: outDir, kept: kept, captured: captured, writtenFrames: writtenFrames,
                    bytesWritten: policy.bytesWritten, displaySwitches: displaySwitches, heartbeatFrames: heartbeatFrames,
-                   warnings: warnings, origin: firstTimestamp, firstFrameEpochMs: firstFrameEpoch)
+                   reusedFrames: reusedFrames, warnings: warnings, origin: firstTimestamp, firstFrameEpochMs: firstFrameEpoch)
     }
 
     /// The open piece as it stands. At the end of a run, read it after `drainFrames` and `finishVideo`.
@@ -942,6 +956,14 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The open piece's folder.
     var pieceDir: String { queue.sync { outDir } }
+
+    /// The receiver of the first sound an `unmute` adds (`addSource`), paused when the recording is.
+    func newAudio() -> NativeAudio {
+        let (directory, paused) = queue.sync { (outDir, self.paused) }
+        let audio = NativeAudio(sources: [], movieInputs: [:], sidecarDirectory: URL(fileURLWithPath: directory))
+        audio.setPaused(paused)
+        return audio
+    }
 
     /// `--until-stop`: closes the open piece and opens the next one in `nextDir` on the same stream, between two frames
     /// on this queue. The next piece counts its time from now, starts with `warnings`, and takes the newest frame as
@@ -962,6 +984,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             encoderBehind = 0
             displaySwitches = 0
             heartbeatFrames = 0
+            reusedFrames = 0
             warnings = next
             byteCapWarned = false
             lastKeptMs = nil
@@ -978,7 +1001,7 @@ final class NativeRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 var candidate = policy
                 let decision = candidate.consider(signature)
                 if decision.keep {
-                    keep(buffer, timestampMs: 0, decision: decision, candidate: candidate)
+                    _ = keepHeld(buffer, timestampMs: 0, decision: decision, candidate: candidate)
                 }
             }
             return closed
@@ -1490,6 +1513,12 @@ func cmdCaptureScreen() {
         }
 
         host.onRotate = { next in
+            // A refused folder leaves the open piece recording: nothing has changed yet.
+            if let problem = rotateTargetProblem(next, open: recorder.pieceDir) {
+                recorder.warn(problem)
+                CaptureEvents.error("invalid-argument", problem)
+                return
+            }
             do {
                 try FileManager.default.createDirectory(atPath: next, withIntermediateDirectories: true)
             } catch {
@@ -1583,6 +1612,27 @@ func cmdCaptureScreen() {
     if !recorder.videoSucceeded { exit(1) }
 }
 
+/// Why a rotate must not write into `next`, or nil: it is the open piece's folder under any name, or it already
+/// holds a recording, whose frames and metadata the new piece would overwrite.
+func rotateTargetProblem(_ next: String, open: String) -> String? {
+    let files = FileManager.default
+    func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    func identity(_ path: String) -> [Int]? {
+        guard let attributes = try? files.attributesOfItem(atPath: resolved(path)),
+              let device = attributes[.systemNumber] as? Int, let file = attributes[.systemFileNumber] as? Int else { return nil }
+        return [device, file]
+    }
+    if resolved(next) == resolved(open) || identity(next).map({ $0 == identity(open) }) == true {
+        return "rotate refused: \(next) is the open piece's folder"
+    }
+    let taken = ((try? files.contentsOfDirectory(atPath: next)) ?? []).contains { name in
+        ["metadata.json", "contact.png", "movie-start.json"].contains(name)
+            || (name.hasPrefix("keep-") && name.hasSuffix(".png"))
+            || (name.hasPrefix("audio-") && name.hasSuffix(".m4a"))
+    }
+    return taken ? "rotate refused: \(next) already holds a recording" : nil
+}
+
 /// How a piece began: the stream size, the display and the frame source then. Its result reports them.
 private struct PieceStart {
     let at: Date
@@ -1664,7 +1714,7 @@ private func pieceResult(_ piece: ClosedPiece, options: RecordOptions, reportsFr
         "frames": frames,
         "stats": withMovieLength(["durationMs": piece.durationMs, "capturedFrames": tally.captured,
                                   "writtenFrames": tally.writtenFrames, "keptFrames": tally.kept.count,
-                                  "droppedFrames": tally.captured - tally.kept.count, "bytesWritten": tally.bytesWritten,
+                                  "droppedFrames": tally.droppedFrames, "bytesWritten": tally.bytesWritten,
                                   "displaySwitches": tally.displaySwitches, "heartbeatFrames": tally.heartbeatFrames],
                                  piece.movieMs),
         "warnings": tally.warnings,
@@ -1993,8 +2043,7 @@ private final class ScreenStreamHost {
             return
         }
         let created = self.audio == nil
-        let audio = self.audio ?? NativeAudio(sources: [], movieInputs: [:],
-                                             sidecarDirectory: URL(fileURLWithPath: recorder.pieceDir))
+        let audio = self.audio ?? self.recorder.newAudio()
         let micDevice = self.micDevice
         let recorder = self.recorder
         func capture(_ on: Bool) -> SCStreamConfiguration {
@@ -2013,7 +2062,8 @@ private final class ScreenStreamHost {
         func undo() {
             try? stream.removeStreamOutput(audio, type: type)
             audio.remove(source)
-            if created {
+            // A second `unmute` can have joined the receiver this one created, so only an unused one goes.
+            if audio.sources.isEmpty {
                 self.audio = nil
                 recorder.audio = nil
             }

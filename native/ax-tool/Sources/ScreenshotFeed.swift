@@ -67,6 +67,8 @@ final class ScreenshotFeed: CaptureFeed {
     /// Which screenshot is on its way, so one that a tick gave up on cannot end a later one's turn.
     private var shotNumber = 0
     private var failures = 0
+    /// `stopCapture` ran: a screenshot still on its way must not end the recording another feed now carries.
+    private var stopped = false
     /// Screenshots a tick gave up on whose requests are still pending, so a stalled service cannot gather them without end.
     private var abandoned = 0
     /// Counts filter and size changes: a screenshot asked for before one and arriving after it shows the old display.
@@ -120,6 +122,9 @@ final class ScreenshotFeed: CaptureFeed {
 
     func stopCapture() async throws {
         queue.sync {
+            stopped = true
+            // A picture that arrives from now on is dropped.
+            generation += 1
             timer?.cancel()
             timer = nil
         }
@@ -227,7 +232,8 @@ final class ScreenshotFeed: CaptureFeed {
     }
 
     /// On `queue`.
-    private func failed(_ error: Error) {
+    func failed(_ error: Error) {
+        guard !stopped else { return }
         failures += 1
         guard failures >= Self.failuresToEnd else { return }
         timer?.cancel()
