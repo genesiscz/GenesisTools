@@ -12,6 +12,20 @@
    dialog rendered full-bleed: its max-w-[min(94vw,560px)] was never generated. */
 @source '../../ui/components';
 
+/* A shadow root takes `rem` from the page's <html>, and YouTube sets that to 10px: every rem size came out at
+   5/8 of what it was designed for (24px buttons drawn at 15px). The scale is therefore stated in pixels. */
+@theme {
+    --spacing: 4px;
+    --container-3xs: 256px;
+    --container-2xs: 288px;
+    --container-xs: 320px;
+    --container-sm: 384px;
+    --container-md: 448px;
+    --container-lg: 512px;
+    --container-xl: 576px;
+    --container-2xl: 672px;
+}
+
 /* Phase 5: the user's theme choice (system→resolved to light/dark by JS) sets
    data-theme on the extension roots. Light overrides the dark token defaults +
    flips color-scheme; the tokens cascade to every Tailwind color utility
