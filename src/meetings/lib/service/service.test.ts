@@ -11,7 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { runGuess } from "@app/meetings/lib/engine-jobs/guess";
 import { ENGINE_STEPS, ENGINE_WAIT_TEXT } from "@app/meetings/lib/engine-jobs/job";
+import { windowIsOpen } from "@app/meetings/lib/engine-jobs/open-window";
 import { CUT_OFF_TEXT, EngineJobStore } from "@app/meetings/lib/engine-jobs/store";
 import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
@@ -70,6 +72,7 @@ import { errorText } from "../shared";
 import { saveSourceCopy } from "../source-copy";
 import type { LinkedSource } from "../sources";
 import { assignmentConflicts } from "../speaker-assign";
+import { runSuggest } from "../suggest-run";
 import { SUMMARY_FILE } from "../summary";
 import type { MeetingSummary } from "../summary-schema";
 import { engineStaysQuiet, isolatedRoutes, publicCall } from "../testing/public-drivers";
@@ -1717,6 +1720,7 @@ async function startService(
         dir?: string;
         watch?: MeetingsServiceOptions["watch"];
         deps?: Partial<MeetingsHandlerDeps>;
+        engine?: MeetingsServiceOptions["engine"];
         beatMs?: number;
     } = {}
 ) {
@@ -1732,6 +1736,7 @@ async function startService(
         idleMs: 0,
         code: CODE,
         watch: options.watch ?? false,
+        ...(options.engine ? { engine: options.engine } : {}),
         ...(options.beatMs === undefined ? {} : { beatMs: options.beatMs }),
         ...quietDeps,
         ...options.deps,
@@ -3550,6 +3555,76 @@ describe("the Meetings service's connections", () => {
         expect(raw.lines.filter((line) => line.method === "meeting.changed")).toEqual([
             { jsonrpc: "2.0", method: "meeting.changed", params: { meeting: REVIEW.id, parts: ["show"] } },
         ]);
+    });
+
+    test("a question that a window shows stays, also when the window opened in the middle of a run", async () => {
+        const dir = serviceDir();
+        const { store, record } = await makeCall({ scenario: ordinary });
+        const suggestedAt = NOW.toISOString();
+        const base = { label: "Speaker 2", fromSec: 10, status: "suggested", confidence: 0.4, rules: ["presence"] };
+        // An earlier run gave the asked line another guess, so this run closes the question.
+        const items = [
+            { ...base, id: "i1", kind: "speaker-range", toSec: 10, speaker: "Dana Oak", suggestedAt },
+            {
+                ...base,
+                id: "i2",
+                kind: "question",
+                about: "speaker",
+                question: "Is Dana Oak speaking here?",
+                why: "Two names fit.",
+                priority: 5,
+                toSec: 20,
+                candidates: ["Dana Oak", "Alice Example"],
+                decides: ["i1", "i4"],
+                suggestedAt,
+            },
+            {
+                ...base,
+                id: "i4",
+                kind: "speaker-range",
+                toSec: 10,
+                speaker: "Robin Vale",
+                status: "rejected",
+                evidence: { retired: "seat changed" },
+                suggestedAt,
+            },
+        ];
+
+        const run = async (duringTheRun: () => Promise<void>) => {
+            await store.update(record.id, { command: "test", change: "an open question" }, (current) => {
+                current.items = meetingRecordSchema.shape.items.parse(items);
+            });
+            await runGuess({
+                store,
+                meeting: record.id,
+                trigger: "recording-end",
+                windowOpen: () => windowIsOpen(dir),
+                own: async () => ({ lines: true, notes: [] }),
+                signal: new AbortController().signal,
+                tell: () => {},
+                suggest: async (options) => {
+                    await duringTheRun();
+                    return runSuggest({ ...options, rules: ["speakers", "evidence"] });
+                },
+            });
+            return store.read(record.id)?.items.find((item) => item.id === "i2")?.status;
+        };
+
+        const { service } = await startService({ dir });
+        const window = await SocketMeetingsClient.connect(service.entry, {
+            role: "window",
+            protocol: MEETINGS_PROTOCOL,
+        });
+        expect(await run(async () => {})).toBe("rejected");
+        expect(await run(async () => void (await window.subscribe({}, () => {})))).toBe("suggested");
+
+        window.close();
+
+        while (windowIsOpen(dir)) {
+            await Bun.sleep(5);
+        }
+
+        expect(await run(async () => {})).toBe("rejected");
     });
 
     test("a second start in the folder answers the running service", async () => {

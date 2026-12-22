@@ -6,6 +6,7 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { JSON_RPC_ERRORS, RpcError } from "@genesiscz/utils/rpc/errors";
 import { type ServiceEntry, type ServiceHost, startServiceHost } from "@genesiscz/utils/rpc/service-host";
 import type { RpcConnection } from "@genesiscz/utils/rpc/socket-server";
+import { markWindowOpen } from "../engine-jobs/open-window";
 import { engineJobFacts } from "../engine-jobs/readiness";
 import { EngineJobStore } from "../engine-jobs/store";
 import {
@@ -98,6 +99,7 @@ export type MeetingsServiceStart =
 export async function startMeetingsService(options: MeetingsServiceOptions = {}): Promise<MeetingsServiceStart> {
     const code = options.code ?? meetingsCodeStamp();
     const store = options.store?.() ?? new MeetingStore();
+    const serviceDir = options.dir ?? meetingsServiceDir();
     let lastId = 0;
     // `host` is set once it listens; no call reaches `hello` before.
     let host: ServiceHost<ConnectionState> | undefined;
@@ -131,7 +133,6 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
         }),
         lane,
         notify: (job) => emit("job.changed", job),
-        windowOpen: () => host?.connections.some(isOpenWindow) ?? false,
         ...(options.watch === false ? { watch: false } : {}),
         ...options.engine,
     });
@@ -181,7 +182,7 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
     };
 
     const start = await startServiceHost<ConnectionState>({
-        dir: options.dir ?? meetingsServiceDir(),
+        dir: serviceDir,
         label: "meetings service",
         logScope: "meetings-service",
         protocol: MEETINGS_PROTOCOL,
@@ -225,10 +226,16 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
 
             connection.state.meeting = parsed.data.meeting;
             connection.state.project = parsed.data.project;
+
+            // Before the answer, so a run that goes on knows of the window before the window shows a question.
+            if (connection.state.hello.role === "window") {
+                markWindowOpen(true, serviceDir);
+            }
         },
         onClose: (connection) => {
             // The user is done answering when the last window closes.
             if (isOpenWindow(connection) && !host?.connections.some((one) => one !== connection && isOpenWindow(one))) {
+                markWindowOpen(false, serviceDir);
                 void engine.endAnswerWaits();
             }
         },

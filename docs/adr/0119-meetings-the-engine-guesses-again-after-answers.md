@@ -28,7 +28,10 @@ user had to press the button or run `suggest`.
    evidence, not terms. When a voice of the recording is not kept, it writes nothing, and the result says so.
 6. **A question that somebody may look at stays as it is.** While a `listen` round runs in the meeting or a Meetings
    window is open, an automatic run changes no text, choice or clip of an open question, closes none, and keeps the
-   lines it decides. The guess and the percentage of these lines still change.
+   lines it decides. The guess and the percentage of these lines still change. The run asks for this at the moment it
+   writes, under the lock of the record, and not at its start: a window that opens in the middle of a run shows the
+   question too. The service marks an open window in a file (`window-open.pid`) before it answers the window's
+   `subscribe`, because the run is another process.
 7. **A line that a person decided never changes.** That is the rule of every run.
 
 A worked example with invented people. Alice and Bob share a microphone. The owner answers three questions in 40 seconds

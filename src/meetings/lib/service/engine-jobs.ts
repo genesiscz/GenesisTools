@@ -47,8 +47,6 @@ export interface MeetingEngineJobsOptions {
     /** Shared with voice learning, so the two never do heavy work at the same time. */
     lane: SerialLane;
     notify: (job: EngineJob) => void;
-    /** Whether a Meetings window is open, so an automatic run leaves the open questions alone. */
-    windowOpen?: () => boolean;
     execute?: ExecuteGuess;
     /** The changes of voice samples that the other meetings have not heard of yet. */
     rounds?: VoiceRounds;
@@ -472,7 +470,6 @@ export class MeetingEngineJobs {
             const result = await (this.options.execute ?? executeGuess)({
                 meeting: job.meeting,
                 trigger: job.trigger,
-                windowOpen: this.options.windowOpen?.() ?? false,
                 signal: run.controller.signal,
                 tell: steps.hear,
             });

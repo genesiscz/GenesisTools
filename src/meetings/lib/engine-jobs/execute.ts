@@ -33,8 +33,6 @@ export type ExecuteGuess = (options: {
     meeting: string;
     /** Who asked for the run, which decides what it may do (`runGuess`). */
     trigger: EngineJobTrigger;
-    /** A Meetings window may show an open question of the meeting now. */
-    windowOpen: boolean;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
 }) => Promise<GuessResult>;
@@ -74,12 +72,11 @@ export const executeVoicePlan: ExecuteVoicePlan = async ({ signal }) => {
  * answering, and a kill frees every buffer. `worker.ts` sets its own priority.
  * It answers after the process is gone, so nothing heavy runs on when a recording took its place.
  */
-export const executeGuess: ExecuteGuess = async ({ meeting, trigger, windowOpen, signal, tell }) => {
+export const executeGuess: ExecuteGuess = async ({ meeting, trigger, signal, tell }) => {
     signal.throwIfAborted();
-    const { guessEventSchema, WINDOW_OPEN } = await import("./guess");
+    const { guessEventSchema } = await import("./guess");
     const worker = fileURLToPath(new URL("./worker.ts", import.meta.url));
-    const args = [meeting, trigger, ...(windowOpen ? [WINDOW_OPEN] : [])];
-    const child = Bun.spawn([process.execPath, worker, ...args], {
+    const child = Bun.spawn([process.execPath, worker, meeting, trigger], {
         env: env.getProcessEnv(),
         stdin: "pipe",
         stdout: "pipe",

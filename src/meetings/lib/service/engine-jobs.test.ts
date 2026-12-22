@@ -102,17 +102,15 @@ async function rig(options: Partial<MeetingEngineJobsOptions> = {}) {
     const runs: Array<{
         meeting: string;
         trigger: EngineJobTrigger;
-        windowOpen: boolean;
         finish: () => void;
         fail: (text: string) => void;
         stopped: boolean;
     }> = [];
-    const execute: ExecuteGuess = ({ meeting, trigger, windowOpen, signal, tell }) => {
+    const execute: ExecuteGuess = ({ meeting, trigger, signal, tell }) => {
         const { promise, resolve, reject } = Promise.withResolvers<typeof RESULT>();
         const run = {
             meeting,
             trigger,
-            windowOpen,
             finish: () => resolve(RESULT),
             fail: (text: string) => reject(new Error(text)),
             stopped: false,
@@ -1154,7 +1152,7 @@ describe("after answers", () => {
         pass(1);
         await engine.wake();
         await running(1);
-        expect(runs[0]).toMatchObject({ trigger: "answers", windowOpen: false });
+        expect(runs[0]).toMatchObject({ trigger: "answers" });
         runs[0]!.finish();
         await engine.settled();
         expect(jobs.list().map((job) => job.state)).toEqual(["done"]);
@@ -1305,7 +1303,7 @@ describe("after answers", () => {
 
     test("the last window that closes ends the waits, except where a round still runs", async () => {
         const { answer, meeting, store, jobs, active } = await answering();
-        const engine = (await rig({ jobs, windowOpen: () => true })).engine;
+        const engine = (await rig({ jobs })).engine;
         const later = new Date(Date.now() + 60_000).toISOString();
         const log = join(store.folder(meeting), ANSWER_LOG_FILE);
         await answer(1);

@@ -19,6 +19,7 @@ import {
     type EngineStep,
     KEPT_VOICES_TRIGGERS,
 } from "./job";
+import { windowIsOpen } from "./open-window";
 import { resolveEngineRun } from "./setting";
 
 const resultSchema = z.object({
@@ -42,9 +43,6 @@ export const guessEventSchema = z.discriminatedUnion("kind", [
 ]);
 export type GuessEvent = z.output<typeof guessEventSchema>;
 export type GuessResult = z.output<typeof resultSchema>;
-
-/** The worker's last argument when a Meetings window is open. */
-export const WINDOW_OPEN = "window-open";
 
 /** What a meeting lacks for a full run, and what that costs. The run goes on without it. */
 export function missingNotes(record: Pick<MeetingRecord, "project" | "seats">): string[] {
@@ -136,7 +134,8 @@ export async function runGuess(options: {
     store: MeetingStore;
     meeting: string;
     trigger?: EngineJobTrigger;
-    windowOpen?: boolean;
+    /** Whether a Meetings window is open, asked at the moment of the write. */
+    windowOpen?: () => boolean;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
     suggest?: (options: RunSuggestOptions) => ReturnType<typeof runSuggest>;
@@ -186,7 +185,8 @@ export async function runGuess(options: {
 
     const notes = keptVoicesOnly ? [] : [...own.notes, ...missingNotes(record)];
     const answerLog = join(store.folder(record.id), ANSWER_LOG_FILE);
-    const questionsInUse = () => options.windowOpen === true || roundRunning(answerLog);
+    const windowOpen = options.windowOpen ?? windowIsOpen;
+    const questionsInUse = () => windowOpen() || roundRunning(answerLog);
 
     for (const text of notes.slice(own.notes.length)) {
         tell({ kind: "note", text });
