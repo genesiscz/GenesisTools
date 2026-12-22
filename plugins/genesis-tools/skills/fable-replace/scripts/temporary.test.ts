@@ -312,6 +312,26 @@ describe("runTemporarily", () => {
         expect(bytes("a.txt")).toBe("old\n");
     }, 90_000);
 
+    test("a file of the batch that does not change is held while the command runs", async () => {
+        put("a.txt", "old\n");
+        put("same.txt", "original\n");
+        const other = path.join(root, "other.ts");
+        fs.writeFileSync(
+            other,
+            `import { runTemporarily } from ${JSON.stringify(MODULE)};
+const edits = [{ file: "same.txt", ops: [{ find: "original", replace: "temporary" }] }];
+await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: "true", edits });
+`
+        );
+        const result = await runTemporarily({
+            cwd: dir,
+            edits: [swap("a.txt", "old", "temporary"), swap("same.txt", "original", "original")],
+            run: `"${process.execPath}" "${other}"`,
+        });
+        expect(result.output.join("\n")).toContain("already holds");
+        expect(result.ok).toBe(false);
+    }, 90_000);
+
     test("a killed command that is still listed keeps its files for a later start, with no wait", async () => {
         put("a.txt", "old\n");
         const { child, exited } = await startChild("touch started && sleep 5");
