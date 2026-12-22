@@ -20,6 +20,12 @@ import { Badge, Button, Card, Hero, Page, Section, SegmentedControl } from "@art
 import { useEffect, useRef, useState } from "react";
 import raw from "./RoomTruth.items.json";
 
+/** A name as the store shows it. `name` is empty when the store names nobody, and `note` says how sure it is. */
+interface SavedName {
+    name: string;
+    note?: string;
+}
+
 interface Item {
     line: number;
     from: number;
@@ -30,7 +36,9 @@ interface Item {
     lead: number;
     audio: string;
     /** The name that is saved for this sound now. The page says when the answer is another one. */
-    saved?: string;
+    saved?: SavedName;
+    /** The name before the last change of the store, for a page that asks whether that change was right. */
+    savedBefore?: SavedName;
 }
 
 interface Meeting {
@@ -51,6 +59,9 @@ interface PageData {
     about?: string;
     /** What the answers are for, when it is more than the score of a voice grouping. */
     purpose?: string;
+    /** What stands before the two saved names of a card. */
+    savedLabel?: string;
+    savedBeforeLabel?: string;
     meetings: Meeting[];
 }
 
@@ -70,10 +81,20 @@ const OTHER = [
 
 const keyOf = (meeting: string, line: number) => `${meeting}#${line}`;
 const time = (s: number) => new Date(1000 * s).toISOString().slice(11, 19);
-const label = (name: string) => (name === data.me ? `${name} (me)` : name);
-const differs = (item: Item, answer: string | undefined) =>
-    !!answer && item.saved !== undefined && answer !== item.saved && answer !== "cannot-tell";
-const hasSaved = data.meetings.some((m) => m.items.some((item) => item.saved !== undefined));
+const label = (name: string) =>
+    name === data.me ? `${name} (me)` : (OTHER.find((other) => other.value === name)?.label ?? name);
+const comparable = (saved: SavedName | undefined, answer: string | undefined) =>
+    !!answer && answer !== "cannot-tell" && !!saved?.name;
+const matches = (saved: SavedName | undefined, answer: string | undefined) =>
+    comparable(saved, answer) && answer === saved?.name;
+const differs = (saved: SavedName | undefined, answer: string | undefined) =>
+    comparable(saved, answer) && answer !== saved?.name;
+const changed = (item: Item) => item.savedBefore !== undefined && item.savedBefore.name !== (item.saved?.name ?? "");
+const every = data.meetings.flatMap((m) => m.items.map((item) => ({ item, key: keyOf(m.meeting, item.line) })));
+const hasSaved = every.some(({ item }) => item.saved !== undefined);
+const hasBefore = every.some(({ item }) => item.savedBefore !== undefined);
+const SAVED = data.savedLabel ?? (hasBefore ? "Saved after" : "Saved as");
+const SAVED_BEFORE = data.savedBeforeLabel ?? "Saved before";
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
 const minutes = data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + i.to - i.from, 0), 0) / 60;
 
@@ -190,6 +211,16 @@ function Choice({
     );
 }
 
+function Saved({ title, saved, answer }: { title: string; saved: SavedName; answer: string }) {
+    return (
+        <p className="flex flex-wrap items-center gap-2" data-saved={saved.name}>
+            <span>{`${title}: ${saved.name ? label(saved.name) : "nobody"}${saved.note ? ` (${saved.note})` : ""}`}</span>
+            {differs(saved, answer) && <Badge tone="err">Not this name</Badge>}
+            {matches(saved, answer) && <Badge tone="ok">Matches</Badge>}
+        </p>
+    );
+}
+
 export default function RoomTruth() {
     const [answers, setAnswers] = useState<Answers>(load);
     const [view, setView] = useState("all");
@@ -207,10 +238,12 @@ export default function RoomTruth() {
                 : [];
         })
     );
-    const different = data.meetings.reduce(
-        (sum, m) => sum + m.items.filter((item) => differs(item, answers[keyOf(m.meeting, item.line)])).length,
-        0
-    );
+    const tally = (of: (item: Item) => SavedName | undefined) => ({
+        right: every.filter(({ item, key }) => matches(of(item), answers[key])).length,
+        wrong: every.filter(({ item, key }) => differs(of(item), answers[key])).length,
+    });
+    const now = tally((item) => item.saved);
+    const before = tally((item) => item.savedBefore);
     const output = JSON.stringify({ check: "room-truth-v1", answers: rows }, null, 2);
 
     function answer(meeting: string, line: number, value: string) {
@@ -243,6 +276,7 @@ export default function RoomTruth() {
                             options={[
                                 { value: "all", label: "All lines" },
                                 { value: "open", label: "Unanswered" },
+                                ...(hasBefore ? [{ value: "changed", label: "The name changed" }] : []),
                                 ...(hasSaved ? [{ value: "different", label: "Not the saved name" }] : []),
                             ]}
                             value={view}
@@ -261,8 +295,11 @@ export default function RoomTruth() {
                                     {meeting.items.map((item) => {
                                         number += 1;
                                         const value = answers[keyOf(meeting.meeting, item.line)] ?? "";
-                                        const other = differs(item, value);
-                                        if ((view === "open" && value) || (view === "different" && !other)) {
+                                        if (
+                                            (view === "open" && value) ||
+                                            (view === "changed" && !changed(item)) ||
+                                            (view === "different" && !differs(item.saved, value))
+                                        ) {
                                             return null;
                                         }
 
@@ -275,12 +312,15 @@ export default function RoomTruth() {
                                                 <p className="font-semibold">
                                                     {`${number}. ${meeting.date}, ${time(item.from)}`}
                                                 </p>
-                                                {item.saved !== undefined && (
-                                                    <p className="flex flex-wrap items-center gap-2">
-                                                        <span>{`Saved as ${label(item.saved)}`}</span>
-                                                        {other && <Badge tone="err">Not the saved name</Badge>}
-                                                        {value === item.saved && <Badge tone="ok">Matches</Badge>}
-                                                    </p>
+                                                {item.savedBefore && (
+                                                    <Saved
+                                                        title={SAVED_BEFORE}
+                                                        saved={item.savedBefore}
+                                                        answer={value}
+                                                    />
+                                                )}
+                                                {item.saved && (
+                                                    <Saved title={SAVED} saved={item.saved} answer={value} />
                                                 )}
                                                 <Player item={item} number={number} />
                                                 <Choice
@@ -301,7 +341,10 @@ export default function RoomTruth() {
                     <Card kicker="Private · Local only" title={`${rows.length} of ${total} answered`}>
                         <div className="space-y-4">
                             <p>Answer as many as you like, then export. The file holds every answered line.</p>
-                            {hasSaved && <p>{`Answers that are not the saved name: ${different}`}</p>}
+                            {hasBefore && (
+                                <p>{`${SAVED_BEFORE}: ${before.right} right, ${before.wrong} wrong by your answers`}</p>
+                            )}
+                            {hasSaved && <p>{`${SAVED}: ${now.right} right, ${now.wrong} wrong by your answers`}</p>}
                             <Button variant="primary" disabled={!rows.length} onClick={exportAnswers}>
                                 Export answers
                             </Button>
