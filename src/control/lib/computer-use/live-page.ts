@@ -419,7 +419,10 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
         ...done.slice(-20),
         problem
             ? `PROBLEM: ${hideText(problem)} Continue from the window as it is now. Do not repeat a step that ran.`
-            : undefined,
+            : done.length
+              ? // Not every window shows what a click did, and then the click looks as if it never happened.
+                "Each of these steps ran, also when the window looks the same. Write only what the goal still needs. When that is nothing, write done."
+              : undefined,
     ]
         .filter((line) => line !== undefined)
         .join("\n");
