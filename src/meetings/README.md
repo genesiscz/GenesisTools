@@ -55,7 +55,7 @@ for every source. The design is the vault note `GenesisTools/2026-11-02-MeetingT
 | `ocr <meeting> [--follow] [--retry-failed] [--reread-empty-since <time>] [--json]` | Read the screen text of the meeting's kept frames that have no `ocr.jsonl` row yet (the recorder starts it with `--follow`, and the watcher starts it again for a recent meeting with frames left). `--retry-failed` reads the rows marked `failed` again, `--reread-empty-since 15:56` (local time of the meeting's day, or a full date) the rows with no text from then on; both rewrite `ocr.jsonl` in place, in its order |
 | `frames compress [meetings...] [--due] [--all] [--dry-run] [--jobs <n>] [--background] [--json]` | Encode the JPEG frames of meetings as WebP with `capture.frameCompression.maxKb` (400) as the size target (a frame over it even at the lowest quality is installed anyway and counted), each at its own size in pixels, point the rows of `frames.jsonl`, `ocr.jsonl` and `recording.json` at them, and remove the JPEGs. A meeting is taken only once its recorder stopped, every kept frame has its OCR row and no failed read has a try left; `--due` also waits `capture.frameCompression.afterMinutes` (60), `--all` does not. `--dry-run` lists each meeting's frames and why one waits. The watcher starts this by itself with `--due --background`. REPL: `meetings.frames.compress({ meetings, due, dryRun })` |
 | `screen-note <meeting> [--out <note.md>]` | Write the screen OCR as a note: one section per frame whose text changed on its display, with its picture and its text (default `<meeting folder>/<id>.ScreenOCR.md`). Each picture is an APFS clone in `<note name>.frames/` beside the note (no extra disk space; a plain copy where the volume cannot clone, and the log says so), linked by a relative path, so Genesis Markdown shows it in a vault note. A second run adds nothing, and an `--out` that is another note is refused |
-| `autostart on\|off\|status` | Record the screen whenever Wispr Flow records a meeting (default off) |
+| `autostart on\|off\|status [--source wisprflow\|recorder]` | Record whenever Wispr Flow records a meeting (the default source) or whenever a call runs in Teams or Google Meet (`recorder`). Both are off by default |
 | `watch [--once]` | The watcher behind autostart and "ask each time"; the daemon starts it at login when autostart is on or a project question waits |
 | `attendance <meeting> [--from <platform>\|<file>]` | Store who was in the call and when, and the sections derived from it (one per join or leave); suggest, speakers stats and evidence read them when no `--attendance` is given. A file is read in a platform's export format: `teams:<file>` names it, a bare path is read in the meeting's platform's format, else in the one format its text fits (Teams: `tools ms-teams meetings attendance --json` output). Second 0 is the source's transcript clock. A Teams call that lists its people without join or leave times (its call-ended message) counts them present for the whole call, and the note says how many. A Teams meeting whose title finds no call gets the one call that started within 10 minutes of it, and the note says so. A fresh home needs `tools ms-teams sync` first |
 | `listen <meeting> [--item Q12] [--reason <text>]` | Answer the open questions by ear, one at a time. A speaker question whose lines all got a confirmed name since it was asked is left out (an undo of the name brings it back). Each range is cut with ffmpeg (padding `playback.listen.padBeforeSec` before it and `padAfterSec` after it, asked once on the first run for both sides), with a short tone just before the asked words (`playback.listen.tone`: `enabled`, `leadSec`, and its `sound`: a sine `{ hz, sec, volume }`, a preset `{ preset, volume? }` or a sound file `{ file, volume }`, see "The tone's sound"), and played `delaySec` (2) after the question shows, then again after each `repeat.gapSec` (1) pause until the question is answered (`repeat.enabled`, on by default), also while a "Something else…" answer is typed. A word question shows the line its heard words are in, with the words marked and the lines before and after it. When the round already answered the same heard words at another time, that answer is the first choice and the question says when it was given. A speaker question shows each name's score beside it (`72 %`, see "Speaker candidate scores"); a name without one shows none. Esc goes back one step: from the comment to the choices, from the choices to the previous question, whose answer is undone. "Enough for now", or Esc on the first question, ends the round; the next `listen` goes on from there. Undo reverts only what that answer changed, so an item added meanwhile stays. `--item Q12` (or `12`, or the id `i42`) asks only that question and, after "Several voices", its parts. `--item Q12 --answer "<text>"` answers without audio, in a round of its own, or inside the round a person is listening to. `--reason` is kept in the decision journal with each answer |
@@ -173,8 +173,8 @@ A score alone cannot make this a speaker assignment or a voice sample.
 `show --json` lists the screen pauses with their start, duration and reported source.
 `overview` shows the latest gap. Older recordings can have an unknown cause.
 These gaps concern the screen and do not establish that the call transcript stopped.
-The watcher alerts once per pause while the same provider meeting remains live.
-Set `sources.wisprflow.autoRecord.pauseReminderSec` to change the default 120 seconds,
+The watcher alerts once per pause while the meeting it follows still runs.
+Set `sources.<source>.autoRecord.pauseReminderSec` (`wisprflow` or `recorder`) to change the default 120 seconds,
 or set it to zero to disable the reminder. The source's notification switch also applies.
 
 ### When a recording has no seats
@@ -737,17 +737,42 @@ Meet (in Chrome, Brave, Edge and Arc), each by a table of the words and class na
 
 ### Autostart
 
-`tools meetings autostart on` sets `sources.wisprflow.autoRecord.enabled` and starts the watcher; the daemon starts
-it at every login while it is on. The watcher follows the first source in the source registry (`lib/sources.ts`)
-whose `sources.<id>.autoRecord` is on, today Wispr Flow. Every 15 s the watcher asks Wispr Flow for a meeting it has not ended whose live
-transcript changed in the last `liveWithinSec` (30). It then runs `record start --source wisprflow:<id> --yes` and
-posts a notification (`notify`, default on). It stops only the recordings it started, when Wispr Flow ends the
-meeting. Silence never stops one, since a listener who stays quiet is still in the meeting. A start that failed (no grant) notifies once and is not
-retried for the same meeting. A recorder that stopped on its own while the meeting runs (`stopReason: "failed"` or
-`"error"`) is started again 2 min after it stopped, with `record start --meeting <id> --yes`, and every 2 min after
-that; the recorder posts the notice. A stop the user asked for stays stopped. A stop that failed keeps the watcher's
-claim, so the next look stops it again. When Wispr Flow ends the meeting, the watcher links it again (title, end,
-people) on each look until the record has an end, for up to 10 min.
+A recording can start by itself. Each source has its own switch, `sources.<id>.autoRecord.enabled`, and both are off:
+
+```sh
+tools meetings autostart on                      # when Wispr Flow records a meeting
+tools meetings autostart on --source recorder    # when a call runs in Teams or Google Meet, without Wispr Flow
+tools meetings autostart off --source recorder
+tools meetings autostart status                  # each source with on or off, the watcher and the last failed start
+```
+
+In the node REPL it is `meetings.autostart("on", "recorder")`. The switches are also in the Meetings settings under
+Recording. `on` starts the watcher, and the daemon starts it at every login while a source is on.
+
+Every 15 s the watcher asks each source that is on, in the order of the source registry (`lib/sources.ts`), and takes
+the first one that sees a meeting now.
+
+- **Wispr Flow** answers with a meeting it has not ended whose live transcript changed in the last `liveWithinSec` (30).
+  The watcher runs `record start --source wisprflow:<id> --yes`.
+- **Our own recorder** answers with a call: an app of a known platform (Teams, Google Meet) uses a microphone. In a
+  browser the page must be a Meet call, and the browser's window is read only while the browser uses a microphone
+  (this needs Accessibility). The watcher runs `record start --yes`, so the calendar names the meeting.
+
+One call gives one recording. When Wispr Flow's meeting appears while our own start already records, the watcher links
+it to that recording, so its lines come in. The recording goes on until no source sees the meeting any more.
+
+The watcher stops only the recordings it started. Silence never stops one, since a listener who stays quiet is still in
+the meeting. Wispr Flow says itself when its meeting ends. Our own recorder says so when no known app uses the
+microphone and the call window is gone, both for two looks. A muted app may give the microphone back, so the window
+counts too, also a covered or minimized one (`call-readings.jsonl`, see above). When nobody can read the window
+(`sources.recorder.observe.enabled` is off, or Accessibility is missing), the microphone decides alone after 60 s.
+
+A start posts a notification (`notify`, default on). A start that failed (no grant) notifies once and is not retried for
+the same meeting. A recorder that stopped on its own while the meeting runs (`stopReason: "failed"` or `"error"`) is
+started again 2 min after it stopped, with `record start --meeting <id> --yes`, and every 2 min after that; the recorder
+posts the notice. A stop the user asked for stays stopped until the call ends. A stop that failed keeps the watcher's
+claim, so the next look stops it again. When Wispr Flow ended the meeting, the watcher links it again (title, end,
+people) on each look until the record has an end, for up to 10 min. A recording without Wispr Flow has nothing to link.
 
 ## Items
 

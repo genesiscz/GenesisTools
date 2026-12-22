@@ -1,5 +1,6 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { readLastLines } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readJsonlRows } from "@genesiscz/utils/jsonl";
 import { logger } from "@genesiscz/utils/logger";
@@ -30,6 +31,48 @@ export interface OwnReadings {
 export function appendCallReading(folder: string, reading: CallReading): void {
     mkdirSync(folder, { recursive: true });
     appendFileSync(join(folder, CALL_READINGS_FILE), `${SafeJSON.stringify(reading)}\n`, { mode: 0o600 });
+}
+
+/** What is known of the call's window: it is there (also covered or minimized), it is gone, or nobody read it. */
+export type CallSight = "seen" | "gone" | "unread";
+
+/**
+ * What the reader beside the recording says of the call's window now. Only a fresh row counts, because a reader that
+ * lives writes one a minute while it has a call.
+ */
+export function lastCallSight(folder: string, options: { platform: MeetingPlatformId; now: number }): CallSight {
+    const path = join(folder, CALL_READINGS_FILE);
+
+    if (!existsSync(path)) {
+        return "unread";
+    }
+
+    const rows = readLastLines(path).lines.flatMap((line) => {
+        try {
+            const row = callReadingSchema.parse(SafeJSON.parse(line, { strict: true }));
+            return row.platform === options.platform ? [row] : [];
+        } catch (error) {
+            log.debug({ error, folder }, "skipped a damaged call reading");
+            return [];
+        }
+    });
+    const newest = rows.at(-1);
+
+    if (!newest || options.now - newest.at > LONGEST_GAP_MS) {
+        return "unread";
+    }
+
+    // A failed read says nothing of the window, so the last one that answered counts. When none ever did (no
+    // Accessibility grant), the window is unknown: such a row comes every minute, also long after the call.
+    const told = rows.findLast((row) => row.reason !== "read-failed");
+
+    if (!told) {
+        return "unread";
+    }
+
+    // No list and no reason: the reader stopped at the end of the call.
+    const ended = !told.reason && !told.speaking && !told.muted && !told.people;
+    return ended || told.reason === "no-window" ? "gone" : "seen";
 }
 
 function savedRows(folder: string): CallReading[] {

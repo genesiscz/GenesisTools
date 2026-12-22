@@ -16,7 +16,7 @@ import { gateCommands, JobRunningError, refuseWhileJobRuns, withJob } from "../e
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
 import { missingNotes, runGuess, unheardNotes, voiceNote } from "../engine-jobs/guess";
 import { ENGINE_STEPS, type EngineJob, jobLine } from "../engine-jobs/job";
-import { type EngineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
+import { type EngineJobFacts, engineJobFacts, TRANSCRIPT_WITHIN_MS } from "../engine-jobs/readiness";
 import { requestAfterProject, requestAfterRecording } from "../engine-jobs/request";
 import { engineSettings, parseEngineSettingKey, resolveEngineRun, setEngineSetting } from "../engine-jobs/setting";
 import { CUT_OFF_TEXT, EngineJobStore } from "../engine-jobs/store";
@@ -878,4 +878,19 @@ describe("the gate before a dependent command", () => {
             expect([path, command?.options.some((option) => option.long === "--wait")]).toEqual([path, true]);
         }
     });
+});
+
+test("only a provider is asked for a running recording, so a job starts no look at the call apps", async () => {
+    const { store } = await rig();
+    const asked: string[] = [];
+    const facts = engineJobFacts({
+        store,
+        config: async () => meetingsConfigSchema.parse({ sources: { recorder: { autoRecord: { enabled: true } } } }),
+        sources: async (id) => {
+            asked.push(id);
+            throw new Error("not read in this test");
+        },
+    });
+    expect(await facts.recording()).toBe(false);
+    expect(asked).toEqual(["wisprflow"]);
 });

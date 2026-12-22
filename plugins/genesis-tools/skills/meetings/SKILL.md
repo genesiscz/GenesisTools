@@ -15,7 +15,8 @@ every command. The judgement lives here.
 Compare two copies of one saved source with `tools meetings diff <left> <right>` or `meetings.diff({ left, right })`.
 Cut an exact track range with `tools meetings play <id> --track <kind> --at <t> --to <t> --save` or `meetings.play({ meeting, track, atSec, toSec, save: true })`.
 Start capture with `tools meetings record start` or `meetings.recordStart({ meeting })` in the node REPL.
-`tools meetings autostart` and `meetings.autostart()` report the latest failed or partial start, its time and delivery.
+`tools meetings autostart` and `meetings.autostart()` say which sources start a recording, and report the latest failed or partial start, its time and delivery.
+`tools meetings autostart on --source recorder` or `meetings.autostart("on", "recorder")` records each call in Teams or Google Meet, without Wispr Flow. Without a source it is Wispr Flow's switch. Turn one on or off only when the user asks.
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 

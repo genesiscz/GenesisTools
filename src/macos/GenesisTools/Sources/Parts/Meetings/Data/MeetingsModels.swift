@@ -675,6 +675,8 @@ struct MeetingsSettings: Decodable, Equatable {
 
     var projectNames: [String] { projects.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
     var wispr: Source? { sources["wisprflow"] }
+    /// Nil from a CLI that has no source of its own recorder.
+    var recorder: Source? { sources["recorder"] }
     var meetingLanguage: Language? { languages[global.language] }
 }
 

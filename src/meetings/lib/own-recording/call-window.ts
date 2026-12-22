@@ -206,10 +206,25 @@ export function callWindowIds(observer: CallObserver, read: WindowTree): number[
 
 /** The call that runs on this Mac now, by its app and (in a browser) its address; undefined when none does. */
 export async function runningCall(port: CallWindowPort): Promise<CallApp | undefined> {
-    for (const app of callApps(await port.inputs())) {
-        if (!app.observer.url || (await port.tree({ pid: app.pid, url: app.observer.url })).url) {
-            return app;
+    return firstCall(port, callApps(await port.inputs()));
+}
+
+/** The first of the apps that is in a call. A browser whose page cannot be read does not hide a call in another app. */
+export async function firstCall(port: CallWindowPort, apps: readonly CallApp[]): Promise<CallApp | undefined> {
+    let unread: { error: unknown } | undefined;
+
+    for (const app of apps) {
+        try {
+            if (!app.observer.url || (await port.tree({ pid: app.pid, url: app.observer.url })).url) {
+                return app;
+            }
+        } catch (error) {
+            unread ??= { error };
         }
+    }
+
+    if (unread) {
+        throw unread.error;
     }
 
     return undefined;

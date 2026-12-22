@@ -84,7 +84,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as ocr from "@genesiscz/utils/macos/ocr";
-import { MEETINGS_MODES } from "@genesiscz/utils/meetings/config";
+import { MEETINGS_MODES, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
@@ -3707,7 +3707,7 @@ describe("live recording settings from the movies and meetings toolsets", () => 
         const { meetings } = (await new MeetingsToolset().bootstrap()) as {
             meetings: {
                 recordStart: (input: { audio: string }) => Promise<unknown>;
-                autostart: () => ReturnType<typeof recordingAutostart>;
+                autostart: (mode?: "off", source?: "recorder") => ReturnType<typeof recordingAutostart>;
             };
         };
         const home = mkdtempSync(join(tmpdir(), "repl-meeting-failure-"));
@@ -3729,6 +3729,12 @@ describe("live recording settings from the movies and meetings toolsets", () => 
 
                 const status = await meetings.autostart();
                 expect(typeof status.enabled).toBe("boolean");
+                await new MeetingsConfigStore().setAutoRecord(true);
+                await new MeetingsConfigStore().setAutoRecord(true, "recorder");
+                expect((await meetings.autostart("off", "recorder")).sources).toMatchObject([
+                    { id: "wisprflow", enabled: true },
+                    { id: "recorder", enabled: false },
+                ]);
                 expect(status.lastFailure).toMatchObject({
                     meeting: "Atlas review",
                     problem: "Microphone permission denied",

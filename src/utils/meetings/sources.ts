@@ -104,6 +104,11 @@ export interface LiveRecording {
     startedAt: string;
     /** When the source last wrote to it; a recording silent for long has stopped. */
     liveChangedAt: string;
+    /**
+     * The source does not see it in this look, and that is no proof of its end: it ended when it stays unseen for this
+     * long. Absent: the source sees it now.
+     */
+    unseen?: { endsAfterMs: number };
 }
 
 /**
