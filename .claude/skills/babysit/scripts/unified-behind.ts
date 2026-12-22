@@ -39,7 +39,8 @@ export interface BehindRef {
 export function behindUnified(options: { cwd: string; branch: string; refs: string[] }): BehindRef[] {
     const { cwd, branch, refs } = options;
     const must = (args: string[], okCodes = [0]) => {
-        const result = mustGit(args, { cwd, okCodes });
+        // A name that git quotes (any byte outside ASCII) matches no path of the unquoted lists below.
+        const result = mustGit(["-c", "core.quotePath=false", ...args], { cwd, okCodes });
         return { code: result.exitCode, out: result.stdout.toString() };
     };
     const behind: BehindRef[] = [];
@@ -107,7 +108,7 @@ export function behindUnified(options: { cwd: string; branch: string; refs: stri
     return behind;
 }
 
-/** The files of `files` whose version at `ref` some commit of `base..branch` wrote: one tree read and one log. */
+/** The files of `files` whose content and mode at `ref` the first-parent line of `base..branch` once wrote. */
 function alreadyHeld({
     must,
     base,
@@ -127,13 +128,16 @@ function alreadyHeld({
         const [meta, file] = entry.split("\t");
 
         if (file) {
-            atRef.set(file, meta.split(" ")[2]);
+            const [mode, , oid] = meta.split(" ");
+            atRef.set(file, `${mode} ${oid}`);
         }
     }
 
     const held = new Set<string>();
     const log = must([
         "log",
+        // Only what the integration branch itself held: a merged side branch's versions are not its own.
+        "--first-parent",
         "-m",
         "--no-renames",
         "--no-abbrev",
@@ -147,7 +151,13 @@ function alreadyHeld({
     for (const line of log.split("\n")) {
         const [meta, file] = line.split("\t");
 
-        if (file && meta.split(" ")[3] === atRef.get(file)) {
+        if (!file) {
+            continue;
+        }
+
+        const [, mode, , oid] = meta.split(" ");
+
+        if (`${mode} ${oid}` === atRef.get(file)) {
             held.add(file);
         }
     }

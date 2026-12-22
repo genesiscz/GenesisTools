@@ -33,7 +33,7 @@ export interface Thread {
     line: number | null;
     resolved: boolean;
     resolvedBy?: string;
-    /** The opening comment, then the newest 20. */
+    /** Every comment, the opening one first. */
     comments: Comment[];
 }
 
@@ -108,22 +108,27 @@ interface RawThread {
     isResolved: boolean;
     resolvedBy: { login: string } | null;
     opening: { nodes: RawComment[] };
-    latest: { nodes: RawComment[] };
+    latest: { nodes: RawComment[]; pageInfo: { hasPreviousPage: boolean } };
 }
 
 interface RawReview extends RawComment {
     state: string;
     commit: { oid: string } | null;
-    comments: { nodes: Array<{ replyTo: { id: string } | null }> };
+    comments: Connection<RawReviewComment>;
+}
+
+interface RawReviewComment {
+    replyTo: { id: string } | null;
 }
 
 interface RawCheck {
+    id?: string;
     name?: string;
     status?: string;
     conclusion?: string | null;
     title?: string | null;
     checkSuite?: { app: { slug: string } | null } | null;
-    annotations?: { nodes: RawAnnotation[] } | null;
+    annotations?: Connection<RawAnnotation> | null;
     state?: string;
 }
 
@@ -164,14 +169,16 @@ interface Reply<T> {
 const EXPECTED_MS = 7 * 24 * 60 * 60 * 1000;
 const PAGE = "pageInfo{hasNextPage endCursor}";
 const COMMENT = "id author{__typename login} createdAt body";
+const REPLY_TO = "replyTo{id}";
+const ANNOTATION = "annotationLevel message path location{start{line}}";
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$threads:String,$reviews:String,$comments:String,$checks:String){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$n){
  number title state isDraft mergedAt baseRefName headRefName headRefOid isCrossRepository mergeable additions deletions
- reviewThreads(first:100,after:$threads){${PAGE} nodes{id path line isResolved resolvedBy{login} opening:comments(first:1){nodes{${COMMENT}}} latest:comments(last:20){nodes{${COMMENT}}}}}
- reviews(first:100,after:$reviews){${PAGE} nodes{id author{__typename login} createdAt:submittedAt body state commit{oid} comments(first:1){nodes{replyTo{id}}}}}
+ reviewThreads(first:100,after:$threads){${PAGE} nodes{id path line isResolved resolvedBy{login} opening:comments(first:1){nodes{${COMMENT}}} latest:comments(last:20){pageInfo{hasPreviousPage} nodes{${COMMENT}}}}}
+ reviews(first:100,after:$reviews){${PAGE} nodes{id author{__typename login} createdAt:submittedAt body state commit{oid} comments(first:1){${PAGE} nodes{${REPLY_TO}}}}}
  comments(first:100,after:$comments){${PAGE} nodes{${COMMENT}}}
- commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100,after:$checks){${PAGE} nodes{... on CheckRun{name status conclusion title checkSuite{app{slug}} annotations(first:20){nodes{annotationLevel message path location{start{line}}}}} ... on StatusContext{state}}}}}}}
+ commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100,after:$checks){${PAGE} nodes{... on CheckRun{id name status conclusion title checkSuite{app{slug}} annotations(first:20){${PAGE} nodes{${ANNOTATION}}}} ... on StatusContext{state}}}}}}}
  timelineItems(last:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}}}}}`;
-const RECENT_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{reviews(last:100){nodes{author{__typename login} state body submittedAt}}}}}}`;
+const RECENT_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{reviews(last:100){nodes{id author{__typename login} state body submittedAt}}}}}}`;
 
 /** `gh` until a deadline: a call gets at most 30 s of the time that is left, and a child that passes it is killed. */
 export function ghUntil(deadline: number, command = ["gh"]): Gh {
@@ -225,6 +232,54 @@ export async function graphql<T>(gh: Gh, query: string, variables: Record<string
     return reply.data;
 }
 
+/** The pages of one node's connection that follow `after`, or all of them without it. */
+async function readNodePages<T>({
+    gh,
+    id,
+    type,
+    field,
+    selection,
+    after,
+}: {
+    gh: Gh;
+    id: string;
+    type: string;
+    field: string;
+    selection: string;
+    after?: string | null;
+}): Promise<T[]> {
+    const query = `query($id:ID!,$cursor:String){node(id:$id){... on ${type}{page:${field}(first:100,after:$cursor){${PAGE} nodes{${selection}}}}}}`;
+    const all: T[] = [];
+    let cursor = after ?? undefined;
+
+    for (;;) {
+        const variables: Record<string, string> = cursor ? { id, cursor } : { id };
+        const { node } = await graphql<{ node: { page: Connection<T> } | null }>(gh, query, variables);
+
+        if (!node) {
+            throw new Error(`GitHub has no ${type} ${id}`);
+        }
+
+        const { nodes, pageInfo } = node.page;
+        all.push(...nodes);
+
+        if (!pageInfo.hasNextPage) {
+            return all;
+        }
+
+        if (!pageInfo.endCursor || pageInfo.endCursor === cursor) {
+            throw new Error(`the ${field} of ${id} have a next page without a cursor`);
+        }
+
+        cursor = pageInfo.endCursor;
+    }
+}
+
+/** False for the review object GitHub makes around replies to threads. */
+function isReal(state: string, body: string, comments: readonly RawReviewComment[]): boolean {
+    return state !== "COMMENTED" || body.trim() !== "" || comments.some((entry) => entry.replyTo === null);
+}
+
 export function repoVariables(repo: string): { owner: string; name: string } {
     const [owner, name] = repo.split("/");
     return { owner, name };
@@ -250,10 +305,7 @@ function thread(raw: RawThread): Thread {
 }
 
 function review(raw: RawReview): Review {
-    const real =
-        raw.state !== "COMMENTED" ||
-        raw.body.trim() !== "" ||
-        raw.comments.nodes.some((entry) => entry.replyTo === null);
+    const real = isReal(raw.state, raw.body, raw.comments.nodes);
     return { ...comment(raw), state: raw.state, commit: raw.commit?.oid ?? "", real };
 }
 
@@ -336,6 +388,50 @@ export async function readPr({ repo, pr, gh }: { repo: string; pr: string | numb
         );
     } while (finished.size < 4);
 
+    // The connections inside a node are read further only when GitHub says they are cut.
+    for (const entry of threads) {
+        if (entry.latest.pageInfo.hasPreviousPage) {
+            entry.latest.nodes = await readNodePages<RawComment>({
+                gh,
+                id: entry.id,
+                type: "PullRequestReviewThread",
+                field: "comments",
+                selection: COMMENT,
+            });
+        }
+    }
+
+    for (const entry of reviews) {
+        const { id, state, body, comments: inline } = entry;
+
+        if (!isReal(state, body, inline.nodes) && inline.pageInfo.hasNextPage) {
+            const rest = await readNodePages<RawReviewComment>({
+                gh,
+                id,
+                type: "PullRequestReview",
+                field: "comments",
+                selection: REPLY_TO,
+                after: inline.pageInfo.endCursor,
+            });
+            inline.nodes.push(...rest);
+        }
+    }
+
+    for (const { id, conclusion, annotations } of checks) {
+        // Only a green job's annotations are read, by hiddenFailure.
+        if (id && conclusion === "SUCCESS" && annotations?.pageInfo.hasNextPage) {
+            const rest = await readNodePages<RawAnnotation>({
+                gh,
+                id,
+                type: "CheckRun",
+                field: "annotations",
+                selection: ANNOTATION,
+                after: annotations.pageInfo.endCursor,
+            });
+            annotations.nodes.push(...rest);
+        }
+    }
+
     const { me, raw } = first;
     const submitted = reviews.filter((entry) => entry.state !== "PENDING").map(review);
     const heads = checks.map((check) => ({
@@ -369,8 +465,17 @@ export async function readPr({ repo, pr, gh }: { repo: string; pr: string | numb
 }
 
 /** When each bot last reviewed one of the 30 PRs of the repository that changed last. */
-export async function readRecentReviewers({ repo, gh }: { repo: string; gh: Gh }): Promise<Map<string, string>> {
+export async function readRecentReviewers({
+    repo,
+    gh,
+    now = Date.now(),
+}: {
+    repo: string;
+    gh: Gh;
+    now?: number;
+}): Promise<Map<string, string>> {
     interface Recent {
+        id: string;
         author: RawComment["author"];
         state: string;
         body: string;
@@ -381,14 +486,71 @@ export async function readRecentReviewers({ repo, gh }: { repo: string; gh: Gh }
         repository: { pullRequests: { nodes: Array<{ reviews: { nodes: Recent[] } }> } };
     }>(gh, RECENT_QUERY, repoVariables(repo));
     const recent = new Map<string, string>();
+    const saw = (login: string, at: string) => {
+        if (at > (recent.get(login) ?? "")) {
+            recent.set(login, at);
+        }
+    };
+    const expected = (at: string | undefined) => at !== undefined && now - Date.parse(at) <= EXPECTED_MS;
+    let unsure: Array<{ id: string; login: string; at: string }> = [];
 
     for (const entry of data.repository.pullRequests.nodes.flatMap((node) => node.reviews.nodes)) {
-        const { author, state, body, submittedAt } = entry;
-        const real = state !== "COMMENTED" || body.trim() !== "";
+        const { id, author, state, body, submittedAt } = entry;
 
-        if (author?.__typename === "Bot" && real && submittedAt && submittedAt > (recent.get(author.login) ?? "")) {
-            recent.set(author.login, submittedAt);
+        if (author?.__typename !== "Bot" || !submittedAt) {
+            continue;
         }
+
+        if (isReal(state, body, [])) {
+            saw(author.login, submittedAt);
+        } else if (expected(submittedAt)) {
+            unsure.push({ id, login: author.login, at: submittedAt });
+        }
+    }
+
+    // A review without body text is real when it opens a thread. Its comments are read apart, and only for a bot
+    // that nothing else shows as active: inside the query above they would multiply its cost about thirtyfold.
+    unsure = unsure.filter(({ login }) => !expected(recent.get(login))).sort((a, b) => b.at.localeCompare(a.at));
+
+    while (unsure.length > 0) {
+        const batch = unsure.slice(0, 100);
+        const ids = SafeJSON.stringify(
+            batch.map(({ id }) => id),
+            { strict: true }
+        );
+        const { nodes } = await graphql<{
+            nodes: Array<{ id: string; comments: Connection<RawReviewComment> } | null>;
+        }>(
+            gh,
+            `query{nodes(ids:${ids}){... on PullRequestReview{id comments(first:20){${PAGE} nodes{${REPLY_TO}}}}}}`,
+            {}
+        );
+
+        for (const { id, login, at } of batch) {
+            const inline = nodes.find((node) => node?.id === id)?.comments;
+
+            if (!inline || expected(recent.get(login))) {
+                continue;
+            }
+
+            if (!isReal("COMMENTED", "", inline.nodes) && inline.pageInfo.hasNextPage) {
+                const rest = await readNodePages<RawReviewComment>({
+                    gh,
+                    id,
+                    type: "PullRequestReview",
+                    field: "comments",
+                    selection: REPLY_TO,
+                    after: inline.pageInfo.endCursor,
+                });
+                inline.nodes.push(...rest);
+            }
+
+            if (isReal("COMMENTED", "", inline.nodes)) {
+                saw(login, at);
+            }
+        }
+
+        unsure = unsure.slice(100).filter(({ login }) => !expected(recent.get(login)));
     }
 
     return recent;
@@ -422,16 +584,17 @@ export function reviewersOf(pr: ReviewSnapshot, recent: ReadonlyMap<string, stri
         const objection =
             opinion?.state === "CHANGES_REQUESTED" && (!bot || saw(opinion)) ? { objection: opinion } : {};
         const base = { login, bot, expected, reviewedPr: mine.length > 0, ...objection };
+        const runs = pr.checks.filter((check) => check.app === login);
+
+        // Before the review of the head: a bot can review the same head a second time.
+        if (runs.some((check) => check.running)) {
+            return { ...base, head: "running", text: "reviews the head now" };
+        }
+
         const atHead = mine.findLast(saw);
 
         if (atHead) {
             return { ...base, head: "reviewed", text: `${atHead.state} ${local(atHead.at)}` };
-        }
-
-        const runs = pr.checks.filter((check) => check.app === login);
-
-        if (runs.some((check) => check.running)) {
-            return { ...base, head: "running", text: "reviews the head now" };
         }
 
         const run = runs.at(-1);

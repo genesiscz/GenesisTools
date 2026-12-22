@@ -16,12 +16,14 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { RoundIO } from "@app/github/lib/round/io";
 import { postRound, postSummary } from "@app/github/lib/round/post";
 import { parseRoundReplies, type RoundReplies } from "@app/github/lib/round/reply-file";
 import { renderRoundSummary } from "@app/github/lib/round/summary";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { isObject } from "@genesiscz/utils/object";
+import { shellWord } from "@genesiscz/utils/shell/quote";
 import { appendEvent } from "./ledger";
 import { testFilesOf } from "./pr-scope";
 import { probeAddedLines } from "./probe";
@@ -104,9 +106,9 @@ function loadReplies(options: { source: string; shaMap: Array<[string, string]>;
         text = text.replaceAll(from, to);
     }
 
-    let data: { judge?: string; items?: Array<Record<string, unknown>> };
+    let data: unknown;
     try {
-        data = SafeJSON.parse(text, { strict: true }) as typeof data;
+        data = SafeJSON.parse(text, { strict: true });
     } catch (error) {
         console.error(
             `✖ ${options.source} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
@@ -114,9 +116,12 @@ function loadReplies(options: { source: string; shaMap: Array<[string, string]>;
         process.exit(2);
     }
 
-    data.judge = options.judge;
+    // A wrong shape is left as it is: parseRoundReplies below names it.
+    if (isObject(data)) {
+        data.judge = options.judge;
+    }
 
-    for (const item of data.items ?? []) {
+    for (const item of isObject(data) && Array.isArray(data.items) ? data.items.filter(isObject) : []) {
         if (typeof item.model === "string" && item.model.startsWith(options.judge)) {
             delete item.model;
         }
@@ -183,9 +188,27 @@ async function main(): Promise<void> {
     must(["git", "fetch", "-q", "origin", branch, baseRefName], "fetch");
     const remote = must(["git", "rev-parse", `origin/${branch}`], "rev-parse");
     const worktreeHead = must(["git", "rev-parse", "HEAD"], "rev-parse HEAD");
-    const alreadyPushed = record.head === remote && record.oldHead !== undefined;
-    const head = alreadyPushed ? remote : worktreeHead;
+    // A round pushes only the head it first judged: the record holds it, also after others pushed on top.
+    const judged = record.oldHead === undefined ? undefined : record.head;
+    const alreadyPushed =
+        judged !== undefined &&
+        (judged === remote || exec(["git", "merge-base", "--is-ancestor", judged, remote]).code === 0);
+
+    if (!alreadyPushed && record.pushed) {
+        console.log(
+            `✖ this round pushed ${judged?.slice(0, 9)}, and origin/${branch} ${remote.slice(0, 9)} no longer holds it: judge the new state in a new round`
+        );
+        process.exit(1);
+    }
+
+    const head = alreadyPushed ? judged : worktreeHead;
     const oldHead = alreadyPushed ? (record.oldHead as string) : remote;
+
+    if (alreadyPushed && remote !== head) {
+        console.log(
+            `= origin/${branch} moved to ${remote.slice(0, 9)} after the push of ${head.slice(0, 9)}: nothing more is pushed in this round`
+        );
+    }
 
     if (alreadyPushed && worktreeHead !== head) {
         console.log(
@@ -254,8 +277,10 @@ async function main(): Promise<void> {
             });
         replies = loadReplies({ source, shaMap, judge: run.judge });
 
-        if (replies.pr !== Number(pr)) {
-            console.error(`✖ ${source} is for PR #${replies.pr}, not #${pr}`);
+        if (replies.pr !== Number(pr) || replies.round !== round.round) {
+            console.error(
+                `✖ ${source} is for PR #${replies.pr} round ${replies.round}, not #${pr} round ${round.round}`
+            );
             process.exit(2);
         }
 
@@ -372,6 +397,32 @@ async function main(): Promise<void> {
     process.exitCode = failed === 0 ? 0 : 1;
 }
 
+/** The gates run no Swift: name the Swift test files, and the command that runs each package's suite. */
+function reportSwiftTests(files: string[], wt: string): void {
+    if (files.length === 0) {
+        return;
+    }
+
+    const packages = new Set<string>();
+    console.log(`gates: ${files.length} Swift test file(s) NOT run here:`);
+
+    for (const file of files) {
+        console.log(`  ${file}`);
+        let dir = dirname(file);
+
+        while (dir !== "." && !existsSync(join(wt, dir, "Package.swift"))) {
+            dir = dirname(dir);
+        }
+
+        packages.add(dir);
+    }
+
+    for (const dir of packages) {
+        const slot = shellWord(join(import.meta.dir, "swift-slot.ts"));
+        console.log(`  run in ${shellWord(wt)}: bun ${slot} -- swift test --package-path ${shellWord(dir)}`);
+    }
+}
+
 /** The tests of the PR's files; this repository's guards only when the push hook will not run them. */
 function gates(options: {
     must: (cmd: string[], label: string) => string;
@@ -386,12 +437,17 @@ function gates(options: {
         must(["git", "diff", "--name-only", "-z", "--diff-filter=d", range], "changed files")
             .split("\0")
             .filter(Boolean);
-    let tests = testFilesOf(names(`origin/${baseRefName}...${head}`), wt);
+    // bun test cannot run a Swift file: it reads the path as a name filter and fails when nothing matches.
+    const swift = (file: string) => file.endsWith(".swift");
+    const all = testFilesOf(names(`origin/${baseRefName}...${head}`), wt);
+    let tests = all.filter((file) => !swift(file));
 
     if (tests.length > MAX_TEST_FILES) {
         console.log(`gates: ${tests.length} test files in the PR; running only those of the round's commits`);
-        tests = testFilesOf(names(`${from}..${head}`), wt);
+        tests = testFilesOf(names(`${from}..${head}`), wt).filter((file) => !swift(file));
     }
+
+    reportSwiftTests(all.filter(swift), wt);
 
     const commits = must(["bun", "scripts/git/check-commits.ts", `${from}..${head}`], "check-commits");
 

@@ -8,6 +8,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { isObject } from "@genesiscz/utils/object";
 import { flag } from "./run";
 
 interface ReplyItem {
@@ -51,6 +52,12 @@ if (repliesPath) {
         intro: string;
         items: ReplyItem[];
     };
+
+    if (!isObject(r) || !Array.isArray(r.items) || !r.items.every(isObject)) {
+        console.error(`✖ ${repliesPath}: expected an object with an "items" array of objects`);
+        process.exit(2);
+    }
+
     out.push(`# Claims: PR #${r.pr} round ${r.round} by ${r.model}`, "", r.intro, "");
     const flagged: string[] = [];
 
@@ -86,11 +93,13 @@ if (repliesPath) {
 
 /**
  * A child PR's round may start by merging its parent: the parent's commits are not this round's work. The claims
- * are the range's own commits (`--first-parent --no-merges`), and the diff starts at the last merge.
+ * are the range's own commits (`--first-parent --no-merges`), the diff starts at the last merge, and every merge in
+ * the range shows its own resolution.
  */
 const [start, end = "HEAD"] = range.split("..");
 const claims = git(["log", "--first-parent", "--no-merges", "--format=%h %s", range]);
-const merge = git(["rev-list", "--first-parent", "--merges", "-n1", range]).trim();
+const merges = git(["rev-list", "--first-parent", "--merges", "--reverse", range]).split("\n").filter(Boolean);
+const merge = merges.at(-1);
 const diffRange = `${merge || start}..${end}`;
 out.push(`# Diff ${diffRange}`, "", "```", claims, git(["diff", "--stat", diffRange]), "```", "");
 
@@ -98,8 +107,8 @@ if (merge) {
     const before = git(["rev-list", "--first-parent", "--no-merges", `${start}..${merge}`])
         .split("\n")
         .filter(Boolean);
-    out.push("## The merge of the parent: what its resolution changed", "", "```diff");
-    out.push(git(["show", "--remerge-diff", "--format=%h %s", merge]), "```", "");
+    out.push("## The merges of the parent: what each resolution changed", "", "```diff");
+    out.push(...merges.map((sha) => git(["show", "--remerge-diff", "--format=%h %s", sha])), "```", "");
 
     if (before.length > 0) {
         out.push("## Own commits from before that merge", "", "```diff");

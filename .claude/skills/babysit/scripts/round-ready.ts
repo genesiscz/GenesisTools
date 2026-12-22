@@ -6,7 +6,8 @@
  *   bun round-ready.ts --run <dir> [--wait <minutes>] <N> [<N> ...]
  *
  * --wait reads every 2 minutes until each PR is ready for its next round: every reviewer that is expected reviewed the
- * head or refused it. Then it prints the lines and exits 0; at the deadline it prints the last lines and exits 3.
+ * head or refused it. Then it prints the lines and exits 0; at the deadline it reads once more, and when a PR is still
+ * not ready it exits 3. A read gets at least 30 s, so the run can end that much after the deadline.
  */
 import { mapPool } from "@genesiscz/utils/async";
 import {
@@ -84,6 +85,30 @@ export async function readRounds({ repo, prs, gh }: { repo: string; prs: string[
     });
 }
 
+/** Reads now, then every 2 minutes until every PR is ready or the whole wait has passed. */
+export async function waitForRounds({
+    minutes,
+    read,
+    now = Date.now,
+    sleep = Bun.sleep,
+}: {
+    minutes: number;
+    read: (readDeadline: number) => Promise<Round[]>;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<unknown>;
+}): Promise<Round[]> {
+    const deadline = now() + minutes * 60_000;
+    const readOnce = () => read(Math.max(deadline, now() + (minutes > 0 ? 30_000 : 120_000)));
+    let rounds = await readOnce();
+
+    for (let left = deadline - now(); left > 0 && !rounds.every(({ ready }) => ready); left = deadline - now()) {
+        await sleep(Math.min(120_000, left));
+        rounds = await readOnce();
+    }
+
+    return rounds;
+}
+
 if (import.meta.main) {
     const prs = prArgs({
         usage: "usage: round-ready.ts --run <dir> [--wait <minutes>] <N> [<N> ...]",
@@ -97,19 +122,10 @@ if (import.meta.main) {
     }
 
     const { repo } = loadRun();
-    const deadline = Date.now() + (minutes > 0 ? minutes * 60_000 : 120_000);
-    const read = () => readRounds({ repo, prs, gh: ghUntil(deadline) });
-    let rounds = await read();
-
-    // The last read starts 30 s before the deadline, so it can finish.
-    for (let left = deadline - Date.now() - 30_000; minutes > 0 && left > 0; left = deadline - Date.now() - 30_000) {
-        if (rounds.every(({ ready }) => ready)) {
-            break;
-        }
-
-        await Bun.sleep(Math.min(120_000, left));
-        rounds = await read();
-    }
+    const rounds = await waitForRounds({
+        minutes,
+        read: (readDeadline) => readRounds({ repo, prs, gh: ghUntil(readDeadline) }),
+    });
 
     console.log(rounds.map(({ line }) => line).join("\n"));
 

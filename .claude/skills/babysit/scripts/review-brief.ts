@@ -130,10 +130,30 @@ export function reviewBrief({
     return `${lines.join("\n")}\n`;
 }
 
+const OPENING_CHARS = 600;
+const REPLY_CHARS = 300;
+const REPLIES_SHOWN = 5;
+
+/** A comment on one line, without the bots' folded blocks and hidden comments. A cut is always marked. */
+function excerpt(body: string, max: number): string {
+    const text = body
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<details>[\s\S]*?<\/details>/g, " ")
+        .replace(/<\/?(details|summary)>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    return text.length > max ? `${text.slice(0, max)} [truncated]` : text;
+}
+
 function threadLine({ path, line, resolved, comments }: Thread): string {
-    const [opening] = comments;
-    const first = opening?.body.split("\n").find((text) => text.trim() !== "") ?? "";
-    return `- ${path}:${line ?? "?"} (${resolved ? "resolved" : "open"}, ${opening?.author.login ?? "?"}) ${first.trim().slice(0, 200)}`;
+    const [opening, ...replies] = comments;
+    const shown = replies.slice(-REPLIES_SHOWN);
+    const omitted = replies.length - shown.length;
+    return [
+        `- ${path}:${line ?? "?"} (${resolved ? "resolved" : "open"}, ${opening?.author.login ?? "?"}) ${excerpt(opening?.body ?? "", OPENING_CHARS)}`,
+        ...(omitted > 0 ? [`  - [${omitted} earlier replies omitted]`] : []),
+        ...shown.map(({ author, body }) => `  - reply by ${author.login}: ${excerpt(body, REPLY_CHARS)}`),
+    ].join("\n");
 }
 
 /** The base a merged PR's review diffs from, after a check that the diff still holds every file the PR changed. */
