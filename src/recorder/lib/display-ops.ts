@@ -194,10 +194,14 @@ export function displayOpOverrides(
 
                 const before = current[index - 1]?.displayId;
                 const after = current[index + 1]?.displayId;
-                const other = [...firstUs.entries()].find(([id, first]) => id !== op.display && first < pieceTo)?.[0];
-                const replacement = [before, after, other].find(
-                    (id) => id !== undefined && id !== op.display && (firstUs.get(id) ?? Infinity) < pieceTo
+                const candidates = [before, after, ...firstUs.keys()].filter(
+                    (id): id is number =>
+                        id !== undefined && id !== op.display && (firstUs.get(id) ?? Infinity) < pieceTo
                 );
+                // One with a picture from the start of the piece, so no stretch is left with nothing to show.
+                const replacement =
+                    candidates.find((id) => (firstUs.get(id) ?? Infinity) <= pieceFrom + SWITCH_REACH_US) ??
+                    candidates[0];
 
                 if (replacement === undefined) {
                     throw new Error(
@@ -240,13 +244,13 @@ export function displayOpOverrides(
             const crossed = boundaries.find(
                 (boundary) =>
                     boundary !== nearest &&
-                    boundary.atUs > Math.min(nearest.atUs, toUs) &&
-                    boundary.atUs < Math.max(nearest.atUs, toUs)
+                    boundary.atUs >= Math.min(nearest.atUs, toUs) &&
+                    boundary.atUs <= Math.max(nearest.atUs, toUs)
             );
 
             if (crossed) {
                 throw new Error(
-                    `moveDisplaySwitch: the switch at ${seconds(nearest.atUs)} s cannot pass the one at ${seconds(crossed.atUs)} s; move it to a time between them, or use switchDisplay`
+                    `moveDisplaySwitch: the switch at ${seconds(nearest.atUs)} s cannot reach or pass the one at ${seconds(crossed.atUs)} s; move it to a time between them, or use switchDisplay`
                 );
             }
 
