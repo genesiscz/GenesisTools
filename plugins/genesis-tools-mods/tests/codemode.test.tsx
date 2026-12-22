@@ -636,6 +636,25 @@ test("after a reload of the mod an edit of a run draws its own row: the run's re
     expect(await textOf(result)).toBe("engine result hunks:1 adds:own");
 });
 
+test("past the kept rows, an edit still follows the call that ran before it", async (_$, on) => {
+    engine(on, CODE_ON, []);
+    const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
+    noteScriptSent("main", "toolu_s1", { description: "many calls", code: "await edit(p, [...])" });
+    const input = { file_path: "/work/app/a.ts", old_string: "o", new_string: "n" };
+
+    for (let n = 1; n <= 399; n++) {
+        noteScriptCall(ctx, call({ tool: "Bash", tool_use_id: `repl_${n}`, command: `echo ${n}` }));
+    }
+
+    noteScriptCall(ctx, call({ tool: "Edit", tool_use_id: "repl_e400", ...input }));
+    noteScriptCall(ctx, call({ tool: "Bash", tool_use_id: "repl_401", command: "date" }));
+    const later = noteScriptCall(ctx, call({ tool: "Edit", tool_use_id: "repl_e402", ...input }));
+    await settledScripts();
+
+    // The Bash call between the two edits ends the run, though no row of it is kept.
+    expect(later?.runOf).toBeUndefined();
+});
+
 test("an edit after a first edit that failed starts no run; an edit after one that did not joins it", async (_$, on) => {
     engine(on, CODE_ON, []);
     const ctx = context(fakeHost([]), settingsWith(CODE_ON), []);
