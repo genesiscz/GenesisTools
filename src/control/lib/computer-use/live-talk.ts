@@ -47,12 +47,14 @@ const EARLIER = 4;
 /** Fewer words are a name or the start of a sentence, and not worth a plan. */
 const DRAFT_WORDS = 3;
 
-/** What the Czech recognizer of macOS writes for spoken commands. Each left side is no command by itself. */
+/** What the recognizers of macOS write for spoken commands. Each left side is no command by itself. */
 const misheard: Array<[RegExp, string]> = [
     [/^sjet (?=dolů|níž)/iu, "sjeď "],
     [/^vyjet (?=nahoru|výš)/iu, "vyjeď "],
     [/^(?:jediná|jedí na|je) (?=(?:začátek|konec)\W*$)/iu, "jdi na "],
     [/^vyplní (?=\p{L})/iu, "vyplň "],
+    [/^cl (?=\p{L})/iu, "click "],
+    [/^export is (?=\p{L}+\W*$)/iu, "export as "],
 ];
 const correction = /^(.+?)[\s,.]+(?:no|wait|sorry|ne|vlastně|pardon)[\s,.]+(.+)$/iu;
 
@@ -74,6 +76,18 @@ export function meant(heard: string): string {
     const words = misheard.reduce((text, [form, right]) => text.replace(form, right), heard.trim());
     const [, before, after] = correction.exec(words) ?? [];
     return before && plainStep(meant(before)) && plainStep(meant(after)) ? meant(after) : words;
+}
+
+/** A longer sentence that another language hears as a command is a chance, and not what was said. */
+const SHORT = 4;
+
+/** The words to act on. The language that is surest can be the wrong one: "click Save" is "kolik safe" to a Czech ear. */
+export function reading(text: string, others: readonly string[] = []): string {
+    const words = meant(text);
+    if (plainStep(words) || isStop(words) || count(words) > SHORT) {
+        return words;
+    }
+    return others.map(meant).find((other) => count(other) <= SHORT && plainStep(other)) ?? words;
 }
 
 /**
@@ -110,10 +124,10 @@ export class Talk {
         }
     }
 
-    /** A short silence after these words. They may be the whole sentence. */
-    pause(text: string) {
+    /** A short silence after these words. They may be the whole sentence. `others`: as other languages hear them. */
+    pause(text: string, others?: readonly string[]) {
         this.partial(text);
-        const words = meant(text);
+        const words = reading(text, others);
         if (this.run?.cleared || (this.run && bare(this.run.goal) === bare(words))) {
             return;
         }
@@ -131,8 +145,8 @@ export class Talk {
     }
 
     /** The words of one sentence, for good. */
-    final(text: string) {
-        const words = meant(text);
+    final(text: string, others?: readonly string[]) {
+        const words = reading(text, others);
         const early = this.early;
         this.early = undefined;
         this.awake = false;

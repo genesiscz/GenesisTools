@@ -133,10 +133,10 @@ await withScratch("talk", (folder) =>
                     talk.partial(event.text);
                 } else if (event.kind === "speech_end") {
                     heard.push(`? ${event.text}`);
-                    talk.pause(event.text);
+                    talk.pause(event.text, event.others);
                 } else if (event.kind === "final") {
-                    heard.push(event.text);
-                    talk.final(event.text);
+                    heard.push([event.text, ...(event.others ?? [])].join(" | "));
+                    talk.final(event.text, event.others);
                 } else if (event.kind === "error") {
                     throw new Error(event.error);
                 }
