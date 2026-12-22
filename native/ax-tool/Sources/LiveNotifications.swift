@@ -9,6 +9,7 @@ final class LiveNotifications: @unchecked Sendable {
     private var pending = false
     private var sequence = 0
     private let observer: AXObserver?
+    let pid: pid_t
     let window: AXUIElement
 
     let windowID: CGWindowID
@@ -42,6 +43,7 @@ final class LiveNotifications: @unchecked Sendable {
 
     init(pid: pid_t, window: AXUIElement, id: CGWindowID) {
         windowID = id
+        self.pid = pid
         self.window = window
         var source: AXObserver?
         let status = AXObserverCreate(pid, { _, _, _, context in
@@ -60,7 +62,7 @@ final class LiveNotifications: @unchecked Sendable {
                 AXObserverAddNotification(source, root, name as CFString, context)
             }
         }
-        // Exactly one window for the process lifetime. Its run loop dies with the worker.
+        // One per window the session visited, and few of them. The run loops die with the worker.
         Thread.detachNewThread { [self] in
             guard let observer else { return }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -177,7 +179,7 @@ struct TapRequest: Equatable {
 }
 
 /// Why a tap sent nothing. The caller observes again; the session stays open.
-private struct TapChanged: Error {
+struct TapChanged: Error {
     let message: String
 }
 
@@ -191,18 +193,50 @@ extension LiveNotifications {
             let element = try tapTarget(request, pid: pid, launch: launch)
             defer { AXUIElementSetMessagingTimeout(element, 0) }
             try gate.check()
+            let reply: [String: Any]
             switch request.effect {
-            case .perform(let action): return perform(action, on: element, role: rows[request.index]["role"] as? String)
-            case .write(let value): return try write(value, to: element)
+            case .perform(let action): reply = perform(action, on: element, role: rows[request.index]["role"] as? String)
+            case .write(let value): reply = try write(value, to: element)
             }
-        } catch let takeover as UserTakeoverError {
+            if reply["ok"] as? Bool == true {
+                // After the action, so that the person sees it and the action does not wait for the picture of it.
+                feedback(request.effect == .perform("AXPress") ? "press" : "set", index: request.index)
+            }
+            return reply
+        } catch {
+            return refusal(error)
+        }
+    }
+
+    /// Points the drawn cursor at an observed element. The real pointer stays where it is, and nothing is pressed.
+    func show(_ index: Int) -> [String: Any] {
+        guard rows.indices.contains(index) else {
+            return refusal(TapChanged(message: "the last observation has no element \(index)"))
+        }
+        feedback("move", index: index)
+        return ["ok": true, "shown": ActionCursor.enabled]
+    }
+
+    /// Reads the observation only. A control without a frame has no place to show.
+    private func feedback(_ verb: String, index: Int) {
+        let row = rows[index]
+        let frame = ["x", "y", "width", "height"].compactMap { (row[$0] as? NSNumber)?.doubleValue }
+        guard ActionCursor.enabled, frame.count == 4, frame[2] > 0, frame[3] > 0 else { return }
+
+        let identity = TapIdentity(row: row)
+        ActionCursor.describe(role: identity.role, name: identity.label, pid: pid)
+        ActionCursor.emit(verb, point: CGPoint(x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2), background: true)
+    }
+
+    /// Nothing was sent. The caller reads the window again, and the session stays open.
+    func refusal(_ error: Error) -> [String: Any] {
+        if let takeover = error as? UserTakeoverError {
             return ["ok": false, "dispatchState": takeover.dispatched ? "uncertain" : "not_started",
                     "refusal": takeover.refusal, "error": takeover.localizedDescription, "sequence": revision]
-        } catch {
-            let message = (error as? TapChanged)?.message ?? error.localizedDescription
-            return ["ok": false, "dispatchState": "not_started", "refusal": "tap_changed",
-                    "error": message + "; observe again", "sequence": revision]
         }
+        let message = (error as? TapChanged)?.message ?? error.localizedDescription
+        return ["ok": false, "dispatchState": "not_started", "refusal": "tap_changed",
+                "error": message + "; observe again", "sequence": revision]
     }
 
     private func tapTarget(_ request: TapRequest, pid: pid_t, launch: Double) throws -> AXUIElement {
@@ -295,10 +329,31 @@ extension LiveNotifications {
                                           returnWaitMs: 150, menuAppeared: { true })
             if case .failed(let code) = outcome { result = AXError(rawValue: code) ?? .failure } else { result = .success }
         } else {
-            AXUIElementSetMessagingTimeout(element, 2)
-            result = AXUIElementPerformAction(element, action as CFString)
+            return press(element, action: action, sequence: before)
         }
         return outcome(result, of: action, since: start, sequence: before)
+    }
+
+    /// The press of a control or a menu item that may answer with a dialog.
+    func press(_ element: AXUIElement, action: String = "AXPress", sequence before: Int) -> [String: Any] {
+        let start = ProcessInfo.processInfo.systemUptime
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        let known = Set(axWindows(app) + axChildren(window))
+        let result = pressWatching(perform: {
+            AXUIElementSetMessagingTimeout(element, 2)
+            return AXUIElementPerformAction(element, action as CFString)
+        }, opened: { [window] in
+            axWindows(app).contains { !known.contains($0) }
+                || axChildren(window).contains { !known.contains($0) && axStringAttribute($0, "AXRole") == "AXSheet" }
+        })
+        switch result {
+        case .returned(let error): return outcome(error, of: action, since: start, sequence: before)
+        case .opened:
+            var reply = outcome(.success, of: action, since: start, sequence: before)
+            reply["opened"] = "dialog"
+            return reply
+        }
     }
 
     private func write(_ value: String, to element: AXUIElement) throws -> [String: Any] {
@@ -322,7 +377,7 @@ extension LiveNotifications {
         return reply
     }
 
-    private func outcome(_ result: AXError, of name: String, since start: TimeInterval, sequence: Int) -> [String: Any] {
+    func outcome(_ result: AXError, of name: String, since start: TimeInterval, sequence: Int) -> [String: Any] {
         var reply: [String: Any] = ["dispatchMs": (ProcessInfo.processInfo.systemUptime - start) * 1000, "sequence": sequence]
         switch result {
         case .success:

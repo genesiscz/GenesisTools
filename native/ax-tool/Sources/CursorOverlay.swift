@@ -105,6 +105,14 @@ enum ActionCursor {
         targetApp = NSRunningApplication(processIdentifier: pid)?.localizedName
     }
 
+    /// The same names from an observation, so that nothing asks the app again.
+    static func describe(role: String?, name: String?, pid: pid_t) {
+        describe(pid: pid)
+        targetRole = role
+        targetName = name
+        targetSecure = role == "AXSecureTextField"
+    }
+
     /// Names the element an act goes to: its role and title, never its value, which can be a password.
     static func describe(_ element: AXUIElement) {
         var pid: pid_t = 0

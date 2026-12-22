@@ -173,6 +173,9 @@ private func onscreenWindowBounds(_ id: CGWindowID, pid: pid_t) -> CGRect? {
 private var workflowInput: WorkflowArguments?
 private var liveArguments: [String]?
 private var liveNotifications: LiveNotifications?
+/// Every window this session visited. An observer thread keeps an unowned pointer, so none is released.
+private var liveVisited: [LiveNotifications] = []
+private var liveFramesRunning = false
 /// A single request can verify the same window many times. Share only the
 /// permission preflight within that request, never the window evidence itself.
 private var livePreflightPassed = false
@@ -226,6 +229,21 @@ func cmdLiveSession(appName: String) {
                 fflush(stdout)
                 return
             }
+            if op == "show", argv.count == 2, let index = Int(argv[1]), let liveNotifications {
+                liveReply(liveNotifications.show(index))
+                fflush(stdout)
+                return
+            }
+            if op == "menu" || op == "react" {
+                _ = userInput.begin(gate: inputGate)
+                defer { userInput.end() }
+                let rest = Array(argv.dropFirst())
+                guard let liveNotifications else { errorExit("observe the live application before acting") }
+                liveReply(op == "menu" ? liveNotifications.menu(rest, launch: launch, gate: inputGate)
+                    : liveNotifications.react(rest, launch: launch, gate: inputGate))
+                fflush(stdout)
+                return
+            }
             if op == "quiet", argv.count == 3, let quiet = Int(argv[1]), let limit = Int(argv[2]),
                (0...5000).contains(quiet), (1...5000).contains(limit) {
                 let wait = userInput.waitUntilQuiet(Double(quiet) / 1000, within: Double(limit) / 1000)
@@ -241,6 +259,7 @@ func cmdLiveSession(appName: String) {
             if argv == ["stop-frames"] {
                 frames?.stop()
                 frames = nil
+                liveFramesRunning = false
                 jsonOutput(["ok": true])
                 fflush(stdout)
                 return
@@ -291,6 +310,7 @@ func cmdLiveSession(appName: String) {
                     do { try capture.start(pid: pid, id: id, fps: fps) }
                     catch { errorExit(error.localizedDescription) }
                     frames = capture
+                    liveFramesRunning = true
                 }
                 guard let frames else { errorExit("window capture unavailable") }
                 jsonOutput(frames.report())
@@ -999,6 +1019,28 @@ private func observedWindowByID(_ id: Int, pid: pid_t) throws -> ObservedWindow 
     return window
 }
 
+private func windowCandidates(_ windows: [AXUIElement]) -> [WindowCandidate] {
+    windows.enumerated().map { index, window in
+        WindowCandidate(index: index, windowID: nativeAXWindowID(window).map { Int($0) },
+                        title: axStringAttribute(window, "AXTitle") ?? "",
+                        subrole: axStringAttribute(window, "AXSubrole"), height: Double(axFrame(window).height),
+                        minimized: (axAttribute(window, "AXMinimized") as? NSNumber)?.boolValue == true)
+    }
+}
+
+/// The windows of the app, front to back, so that a live caller sees a new one and can go there.
+private func liveWindows(_ windows: [AXUIElement], _ candidates: [WindowCandidate]) -> [[String: Any]] {
+    candidates.compactMap { candidate in
+        guard let id = candidate.windowID, !candidate.minimized else { return nil }
+
+        let window = windows[candidate.index]
+        let frame = axFrame(window)
+        return ["windowId": id, "title": candidate.title, "secondary": candidate.secondary,
+                "modal": windows.count > 1 && (axAttribute(window, "AXModal") as? NSNumber)?.boolValue == true,
+                "width": Double(frame.width), "height": Double(frame.height)]
+    }
+}
+
 func cmdSee(appName _: String) {
     let appName = workflowParse("see")
     workflowTruncate = workflowFlag("--truncate")
@@ -1019,12 +1061,7 @@ func cmdSee(appName _: String) {
     if requested != nil && workflowArgument("--window-id") != nil {
         workflowFailure("choose --window-index or --window-id, not both")
     }
-    let candidates = windows.enumerated().map { index, window in
-        WindowCandidate(index: index, windowID: nativeAXWindowID(window).map { Int($0) },
-                        title: axStringAttribute(window, "AXTitle") ?? "",
-                        subrole: axStringAttribute(window, "AXSubrole"), height: Double(axFrame(window).height),
-                        minimized: (axAttribute(window, "AXMinimized") as? NSNumber)?.boolValue == true)
-    }
+    let candidates = windowCandidates(windows)
     // A popup (a translate bubble, a hover card) is a window too; it must not make the one real
     // window ambiguous. Anything else stays the caller's choice, named by window ID.
     var chosenIndex: Int?
@@ -1048,7 +1085,16 @@ func cmdSee(appName _: String) {
     let index: Int
     let window: ObservedWindow
     if workflowArgument("--window-id") != nil {
-        window = workflowWindowByID(workflowInteger("--window-id"), pid: pid)
+        do {
+            window = try observedWindowByID(workflowInteger("--window-id"), pid: pid)
+        } catch {
+            guard liveArguments != nil else { workflowFailure(error) }
+
+            // The window closed, or macOS shows it on another space. The session goes on in a window that is there.
+            liveReply(["ok": false, "refusal": "window_gone", "error": error.localizedDescription,
+                       "windows": liveWindows(windows, candidates)])
+            return
+        }
         guard let found = windows.firstIndex(where: { CFEqual($0, window.ax) }) else {
             workflowFailure("window list changed during selection; inspect again")
         }
@@ -1061,10 +1107,18 @@ func cmdSee(appName _: String) {
         window = workflowWindow(windows[index], pid: pid)
     }
     if liveArguments != nil {
-        if let liveNotifications {
-            guard CFEqual(liveNotifications.window, window.ax) else { workflowFailure("live window changed") }
-        } else {
-            liveNotifications = LiveNotifications(pid: pid, window: window.ax, id: window.id)
+        if liveNotifications.map({ CFEqual($0.window, window.ax) }) != true {
+            // Only a caller that names the other window goes there, and never under a running frame stream.
+            guard liveNotifications == nil || (workflowArgument("--window-id") != nil && !liveFramesRunning) else {
+                workflowFailure("live window changed")
+            }
+            if let visited = liveVisited.first(where: { CFEqual($0.window, window.ax) }) {
+                liveNotifications = visited
+            } else {
+                let notifications = LiveNotifications(pid: pid, window: window.ax, id: window.id)
+                liveVisited.append(notifications)
+                liveNotifications = notifications
+            }
             liveUserInput?.watch(windowID: window.id)
         }
     }
@@ -1094,8 +1148,9 @@ func cmdSee(appName _: String) {
             perception = VisualPerceptionOptions(ocr: true, liveCache: liveNotifications?.ocrCache, crop: crop, width: width,
                                                  reusePath: workflowArgument("--perception-reuse"))
         }
-        let snapshot = try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
+        var snapshot = try workflowSnapshot(appName: appName, pid: pid, launch: launch, window: window, index: index,
                                             depth: depth, scope: scope, path: workflowArgument("--path"), settled: nil, captureImage: !workflowFlag("--no-image"), perception: perception)
+        if liveArguments != nil { snapshot["windows"] = liveWindows(windows, candidates) }
         // The caller now knows what the user's input before this observation did.
         liveUserInput?.observed(from: started)
         liveReply(snapshot)
@@ -2538,9 +2593,13 @@ func cmdAct(appName _: String) {
         // a sheet the action opened can make the window's tree slow enough to eat the caller's
         // whole deadline, and the dispatched result must still come back.
         workflowPhaseDeadline = ProcessInfo.processInfo.systemUptime + (opensMenu || contextMenu ? 5 : 4)
-        let after = workflowAfterState(appName: appName, pid: pid, launch: launch, window: window, token: token,
+        var after = workflowAfterState(appName: appName, pid: pid, launch: launch, window: window, token: token,
                                        awaiting: awaiting)
         let refreshed = (after["ok"] as? Bool) ?? false
+        if liveArguments != nil {
+            let windows = axWindows(AXUIElementCreateApplication(pid))
+            after["windows"] = liveWindows(windows, windowCandidates(windows))
+        }
         payload["refreshRequired"] = !refreshed
         payload["after"] = after
 
