@@ -19,7 +19,7 @@ import { parseLoudness, probeMedia } from "./measure";
 import { encodeMidi } from "./midi";
 import { mixMusic, musicFilterGraph, placeMusic } from "./mix";
 import { publishAudio, runAudio, withMusicSignal } from "./process";
-import { fluidSynthArgs, renderScore, searchBoost } from "./render";
+import { audioCodec, fluidSynthArgs, renderScore, searchBoost } from "./render";
 import { setsToInstall } from "./samples";
 import { builtinScore, TRACK_KEYS } from "./scores";
 import { sing } from "./singer";
@@ -493,6 +493,23 @@ describe("measurement, effects and publishing", () => {
         });
         try {
             expect(await probeMedia("fixture.mp4")).toEqual({ seconds: 1, video: true, audio: true });
+        } finally {
+            exec.mockRestore();
+        }
+    });
+
+    test("an AAC file uses Apple's encoder where FFmpeg has it, and never the noise that lifts the peaks", async () => {
+        const listed = {
+            success: true,
+            exitCode: 0,
+            stderr: "",
+            stdout: " A..... aac_at               aac (AudioToolbox)",
+        };
+        const exec = spyOn(Executor.prototype, "exec").mockResolvedValue(listed);
+        try {
+            expect((await audioCodec("song.m4a")).join(" ")).toContain("-c:a aac_at");
+            exec.mockResolvedValue({ ...listed, stdout: " A....D aac                  AAC (Advanced Audio Coding)" });
+            expect((await audioCodec("song.m4a")).join(" ")).toContain("-c:a aac -aac_pns 0");
         } finally {
             exec.mockRestore();
         }
