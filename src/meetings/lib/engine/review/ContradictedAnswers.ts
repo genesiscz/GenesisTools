@@ -257,7 +257,11 @@ function textOf(lines: readonly ContradictedLine[], { voice, answer, source }: O
     const byPerson = lines.every(
         ({ range }) => isPersonActor(range.decision?.actor?.kind) || range.rules.includes(MeetingRule.User)
     );
-    const given = byPerson ? `You gave ${spoken} to ${answer}` : `${spoken} ${are} confirmed as ${answer}`;
+    // Nobody heard these lines: an answer about another line named them.
+    const copied = lines.every(({ range }) => actOf(range)?.copied);
+    const given = !byPerson
+        ? `${spoken} ${are} confirmed as ${answer}`
+        : `${copied ? "Your answer about another line" : "You"} gave ${spoken} to ${answer}`;
     const heard =
         source === "answers"
             ? `your other answers give the voice in ${them} to ${voice}`

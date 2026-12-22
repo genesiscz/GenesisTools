@@ -900,7 +900,23 @@ describe("suggestions from whole voices", () => {
                     evidence: { transcriptLine: line, endSec: line * 10 + 8, propagatedFrom: "i90" },
                 })
             );
-            expect(lines(await run({ items: copied }))).toEqual([[1, 5]]);
+            const result = await run({ items: copied });
+            expect(lines(result)).toEqual([[1, 5]]);
+            expect(about(result)[0]!.question).toStartWith(
+                `Your answer about another line gave 2 lines to ${ALICE}, and`
+            );
+            // The transcript shows what it showed until somebody answers.
+            const shown = correctTranscript({
+                record: result.record,
+                transcript: meeting.transcript,
+                config: meetingsConfigSchema.parse({}),
+                format: "json",
+                withSuggested: true,
+            }).entries;
+            expect([1, 5].map((line) => [shown[line]!.speaker, shown[line]!.questioned])).toEqual([
+                [ALICE, undefined],
+                [ALICE, undefined],
+            ]);
             const ear = heard(Object.fromEntries([1, 5, 9].map((line) => [line, { earNamed: ALICE }])));
             expect(
                 about(await run({ hearings: ear, withoutAnswers: [sound("C1", TOMAS, { confidence: 0.7 })] }))
