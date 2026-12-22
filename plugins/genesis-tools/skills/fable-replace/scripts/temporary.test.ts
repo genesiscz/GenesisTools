@@ -17,6 +17,21 @@ const BOM = "\uFEFF";
 let root = "";
 let dir = "";
 let previousHome: string | undefined;
+// A run inside a git hook inherits these, and a fixture's commit would then write the outer repository.
+const REPO_KEYS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"];
+const outer = REPO_KEYS.map((key) => [key, process.env[key]] as const);
+beforeEach(() => {
+    for (const key of REPO_KEYS) {
+        delete process.env[key];
+    }
+});
+afterEach(() => {
+    for (const [key, value] of outer) {
+        if (value !== undefined) {
+            process.env[key] = value;
+        }
+    }
+});
 
 beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fr-temporary-")));
@@ -284,6 +299,55 @@ describe("runTemporarily", () => {
         expect(bytes("a.txt")).toBe("mine\n");
     }, 90_000);
 
+    test("recovery stops the command a killed run left behind, so it cannot write after the restore", async () => {
+        put("a.txt", "old\n");
+        const { child, exited } = await startChild("touch started && sleep 1 && printf late > a.txt");
+        const named = () =>
+            pending().some((f) =>
+                fs.readFileSync(path.join(journalHome(), "pending", f), "utf8").includes('"command"')
+            );
+        while (!named()) {
+            await Bun.sleep(100);
+        }
+
+        child.kill("SIGKILL");
+        await exited;
+        expect(restorePending()).toEqual({ restored: [at("a.txt")], blocked: [] });
+        await Bun.sleep(1500);
+        expect(bytes("a.txt")).toBe("old\n");
+    }, 90_000);
+
+    test("a held file is refused before it is read, so no edit is planned on another run's content", async () => {
+        put("a.txt", "old\n");
+        const { child, exited } = await startChild("touch started && sleep 5");
+        // The needle is only in the original: read first, this run would answer MISS from the other run's bytes.
+        await expect(runTemporarily({ cwd: dir, edits: [swap("a.txt", "old", "x")], run: "true" })).rejects.toThrow(
+            "already holds"
+        );
+        child.kill("SIGTERM");
+        await exited;
+        expect(pending()).toEqual([]);
+    }, 90_000);
+
+    test("a rename of a symlink, onto one, or a write through a dangling one is refused", async () => {
+        put("target.txt", "old\n");
+        fs.symlinkSync(at("target.txt"), at("link.txt"));
+        fs.symlinkSync(at("nowhere.txt"), at("dangling.txt"));
+        const attempts = [
+            [{ file: "link.txt", renameTo: "other.txt" }],
+            [{ file: "target.txt", renameTo: "dangling.txt" }],
+            [{ file: "dangling.txt", createWith: "x\n" }],
+        ];
+        for (const edits of attempts) {
+            await expect(runTemporarily({ cwd: dir, edits, run: "true" })).rejects.toThrow();
+        }
+
+        expect(fs.lstatSync(at("link.txt")).isSymbolicLink()).toBe(true);
+        expect(fs.lstatSync(at("dangling.txt")).isSymbolicLink()).toBe(true);
+        expect(bytes("target.txt")).toBe("old\n");
+        expect(pending()).toEqual([]);
+    });
+
     test("SIGTERM restores before the process ends", async () => {
         put("a.txt", "old\n");
         const { child, exited } = await startChild("touch started && sleep 5");
@@ -439,6 +503,17 @@ describe("prove", () => {
         await expect(prove({ cwd: dir, test: "true; true", without: ["sum.ts"] })).rejects.toThrow("chain");
     });
 
+    test("a summary that a test printed itself does not say that no test ran", async () => {
+        fixture();
+        put("sum.ts", FIXED);
+        const nested = 'console.log(" 0 pass\\n 1 fail\\nRan 0 tests across 1 file. [1.00ms]");';
+        put("sum.test.ts", testFile(`${nested}\n    expect(sum(2, 3)).toBe(5);`));
+        const result = await prove({ cwd: dir, test: BUN_TEST, without: ["sum.ts"] });
+
+        expect(result.reason).toContain("passes with it");
+        expect(result.proven).toBe(true);
+    });
+
     test("a green run in which every test was skipped is not a proof", async () => {
         fixture();
         put("sum.ts", FIXED);
@@ -459,12 +534,14 @@ test.skipIf(sum(1, 1) === 2)("sum adds", () => {
 
     test("a removed executable script is executable again for the run", async () => {
         repo();
-        put("check.sh", "#!/bin/sh\nexit 1\n");
+        put("check.sh", "#!/bin/sh\nexit 3\n");
         fs.chmodSync(at("check.sh"), 0o755);
         commitAll();
         fs.rmSync(at("check.sh"));
-        const result = await prove({ cwd: dir, test: "./check.sh", without: ["check.sh"] });
-        expect(result.without.exitCode).toBe(1);
+        // The shell reads the file, so macOS never checks an executable that is gone a moment later. The mode is
+        // checked on its own: without it the command ends with 1, not with the script's 3.
+        const result = await prove({ cwd: dir, test: "test -x check.sh && sh check.sh", without: ["check.sh"] });
+        expect(result.without.exitCode).toBe(3);
         expect(result.proven).toBe(false);
         expect(fs.existsSync(at("check.sh"))).toBe(false);
     });
