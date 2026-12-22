@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,9 @@ import type { VoicePrintChange } from "../voice-samples";
 import type { VoiceJob } from "./api";
 
 const directActor = { kind: "cli" } as const;
+/** A child that loads the meetings tool can need more than 4 s on a loaded Mac. The limit only ends one that hangs. */
+const CHILD_LIMIT_MS = 30_000;
+setDefaultTimeout(CHILD_LIMIT_MS + 10_000);
 
 let previousHome: string;
 beforeEach(() => {
@@ -313,8 +316,8 @@ test.each(["before library", "after library", "after journal"] as const)(
             }
         );
         // A regression that stalls publication before the crash point must not leave the child holding the fixture's
-        // locks: the deadline is below the 5 s test timeout, and the child is killed and reaped when it passes.
-        const deadlineMs = 4_000;
+        // locks: the child is killed and reaped when the limit passes.
+        const deadlineMs = CHILD_LIMIT_MS;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const reached = await Promise.race([
             child.exited.then(() => true),
@@ -512,7 +515,7 @@ test("T6 restart reconciles two committed prints after only the first receipt wa
             env: { ...process.env, GENESIS_TOOLS_HOME: env.tools.getHome() },
         }
     );
-    const deadline = setTimeout(() => child.kill("SIGKILL"), 4_000);
+    const deadline = setTimeout(() => child.kill("SIGKILL"), CHILD_LIMIT_MS);
     try {
         await child.exited;
     } finally {
