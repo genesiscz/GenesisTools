@@ -1,6 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { json2md } from "@genesiscz/utils/json2md";
-import { escapeInline, escapeUrl } from "@genesiscz/utils/json2md/escape";
+import { escapeCell, escapeInline, escapeUrl } from "@genesiscz/utils/json2md/escape";
 import {
     type MeetingsPolishedConfig,
     POLISHED_SECTIONS,
@@ -72,9 +72,9 @@ function shortText(text: string): string {
 }
 
 function table(header: string[], align: string[], rows: string[][]): string {
-    return [`| ${header.join(" | ")} |`, `|${align.join("|")}|`, ...rows.map((row) => `| ${row.join(" | ")} |`)].join(
-        "\n"
-    );
+    // An author may have escaped a pipe already, so it is taken back before every pipe is escaped once.
+    const cells = (row: string[]) => row.map((cell) => escapeCell(cell.replaceAll("\\|", "|"))).join(" | ");
+    return [`| ${header.join(" | ")} |`, `|${align.join("|")}|`, ...rows.map((row) => `| ${cells(row)} |`)].join("\n");
 }
 
 function details(summary: string, body: string): string {
