@@ -1145,7 +1145,8 @@ describe("speaker answers and their project voice prints", () => {
             // The same person's second voice on that side: one sample, of the longer voice.
             keep(60, config("answers"), ["voice-b"]);
             await answer({ kind: "request", request: "fixture" }, "i5", "Alice Example");
-            expect(taught().map((one) => one.source.lineKey)).toEqual(['["voice-v1","voice-b"]']);
+            // Its clip is a line of that voice: the first line of the meeting is as long, and it is the other voice's.
+            expect(taught()).toMatchObject([{ source: { lineKey: '["voice-v1","voice-b"]' }, fromSec: 10, toSec: 15 }]);
             keep(29);
             expect(taught()).toEqual([]);
             keep(60);

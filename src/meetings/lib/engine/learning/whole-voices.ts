@@ -279,10 +279,11 @@ export function wholeVoicesOf(store: MeetingStore, record: MeetingRecord): Whole
 
             const group = answeredGroup(record, question, heard);
             const voice = heard.voices.find((one) => one.group === group);
-            const clip = heard.lines
+            // The longest line of the voice is what `voices` plays.
+            const [clip] = heard.lines
                 .filter((line) => line.group === group)
-                .reduce((a, b) => (b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a), heard.lines[0]!);
-            if (!voice || claims.get(voice.group)?.some((name) => !same(name, person))) {
+                .sort((a, b) => b.toSec - b.fromSec - (a.toSec - a.fromSec));
+            if (!voice || !clip || claims.get(voice.group)?.some((name) => !same(name, person))) {
                 continue;
             }
 
