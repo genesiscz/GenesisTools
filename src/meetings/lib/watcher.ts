@@ -5,8 +5,9 @@ import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisAppLauncherPath } from "@genesiscz/utils/macos/genesis-app";
-import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { MeetingsConfigStore, preservesSourceAudio } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { claimPidFile, clearPidFile, inspectPidFile } from "@genesiscz/utils/process/pidfile";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { hasOpenAssignSteps } from "./assign";
@@ -134,7 +135,7 @@ async function startWatcher(): Promise<"started" | "running" | "disabled"> {
 
     const store = new MeetingStore();
     if (
-        !Object.values(config.sources).some((source) => source.preserveAudio) &&
+        !MEETING_SOURCE_IDS.some((id) => preservesSourceAudio(config, id)) &&
         !config.sources[watchedSourceId(config)].autoRecord.enabled &&
         !hasOpenAssignSteps(store) &&
         !hasRecordingToWatch(store) &&

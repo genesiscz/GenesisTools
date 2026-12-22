@@ -14,7 +14,7 @@ import type { PeopleSource } from "@genesiscz/utils/meetings/people-directory";
 import { type MeetingRecord, MeetingStore, missingMeetingText, parseSourceRef } from "@genesiscz/utils/meetings/record";
 import { editMeetingPerson } from "@genesiscz/utils/meetings/room-people";
 import { meetingRuleSentences } from "@genesiscz/utils/meetings/rules";
-import { MEETING_SOURCE_IDS, type MeetingSourceId, type TranscriptSource } from "@genesiscz/utils/meetings/sources";
+import type { MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import type { VoiceProgress } from "@genesiscz/utils/meetings/voice";
 import type { voiceFrames } from "@genesiscz/utils/meetings/voice-features";
 import { RpcError, type RpcErrorOptions } from "@genesiscz/utils/rpc/errors";
@@ -34,7 +34,14 @@ import type { SuggestionReads } from "../project-suggestions";
 import { missingMeetingMessage, TOOL } from "../shared";
 import { recordSourceAudio } from "../source-audio";
 import type { LocalSourceAudioAccess } from "../source-audio-backfill";
-import { isMeetingSourceId, type LinkedSource, linkedSource, meetingSource, sourceRefOf } from "../sources";
+import {
+    isMeetingSourceId,
+    type LinkedSource,
+    linkedSource,
+    meetingSource,
+    providerSourceIds,
+    sourceRefOf,
+} from "../sources";
 import { LineSpeakers } from "../speaker-evidence";
 import { assessIndicator } from "../speaker-indicator";
 import { correctTranscript } from "../transcript-corrections";
@@ -545,7 +552,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
 
             const meetings: MeetingsResult<"meeting.sources.near">["meetings"] = [];
             const unavailable: string[] = [];
-            for (const id of MEETING_SOURCE_IDS) {
+            for (const id of providerSourceIds()) {
                 const source = await (deps.sources ?? meetingSource)(id);
                 const found = await source.meetingsBetween(range);
                 if (!found) {

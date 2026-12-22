@@ -5,7 +5,12 @@ import { execTool } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { type NotificationAction, sendNotification } from "@genesiscz/utils/macos/notifications";
-import { type MeetingsConfig, MeetingsConfigStore, type SourceSettings } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingsConfig,
+    MeetingsConfigStore,
+    preservesSourceAudio,
+    type SourceSettings,
+} from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord, MeetingStore, RecordingBlock } from "@genesiscz/utils/meetings/record";
 import { type LiveRecording, MEETING_SOURCE_IDS, type MeetingSourceId } from "@genesiscz/utils/meetings/sources";
 import { releaseLock, tryAcquireLock } from "@genesiscz/utils/storage/file-lock";
@@ -22,7 +27,7 @@ import { checkRecordingGrants, showRecordingGrantCard } from "./recording-prefli
 import { pruneCapturesDaily } from "./retention";
 import { preservedSourceAudio } from "./source-audio";
 import { discoverSourceAudio } from "./source-audio-discovery";
-import { liveSourceMeetingId, localSourceAudio, meetingSource, sourceRefOf } from "./sources";
+import { inRecordFolder, liveSourceMeetingId, localSourceAudio, meetingSource, sourceRefOf } from "./sources";
 import { deliverStartFailures, hasPendingStartAlerts, startFailureDelivery } from "./start-failures";
 import {
     type AutoRecording,
@@ -372,13 +377,16 @@ async function refreshEnded(options: {
 
 /** Missing linked source media needs the watcher even when automatic screen capture is off. No provider I/O. */
 export function hasSourceAudioToWatch(store: MeetingStore): boolean {
-    return store.list().some((record) => sourceRefOf(record) !== undefined && !preservedSourceAudio(record));
+    return store.list().some((record) => {
+        const owner = sourceRefOf(record);
+        return owner !== undefined && !inRecordFolder(owner.sourceId) && !preservedSourceAudio(record);
+    });
 }
 
 /** Discover only local files. Missing historical files never trigger evidence parsing or warning spam. */
 export async function archiveAvailableSourceAudio(store: MeetingStore): Promise<boolean> {
     const config = await new MeetingsConfigStore().read();
-    const enabled = MEETING_SOURCE_IDS.filter((id) => config.sources[id].preserveAudio);
+    const enabled = MEETING_SOURCE_IDS.filter((id) => preservesSourceAudio(config, id));
     for (const id of enabled) {
         try {
             const source = await localSourceAudio(id);

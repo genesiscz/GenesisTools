@@ -490,7 +490,7 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
 
         if (ref && !preservedSourceAudio(record)) {
             try {
-                const source = await meetingSource(ref.sourceId);
+                const source = await meetingSource(ref.sourceId, store);
                 const live = await source.liveRecording();
                 const path =
                     live?.sourceMeetingId === ref.sourceMeetingId
@@ -527,7 +527,7 @@ export async function joinMeetings(request: JoinRequest): Promise<JoinResult> {
             await syncSourceAudio({
                 store,
                 record,
-                source: await meetingSource(ref.sourceId),
+                source: await meetingSource(ref.sourceId, store),
                 sourceMeetingId: ref.sourceMeetingId,
             }).catch((error: unknown) =>
                 log.warn({ error, meeting: record.id }, "join: the source sound could not be kept")

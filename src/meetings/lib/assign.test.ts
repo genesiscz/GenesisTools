@@ -104,6 +104,7 @@ function setup(
     };
     const source: TranscriptSource = {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => null,
@@ -994,6 +995,7 @@ test("folder questions persist before posting and recover the same choices and i
             sourceMeetingId: "fixture",
             source: {
                 id: "wisprflow",
+                facts: ["words", "channels", "speaking", "participants", "sound", "live"],
                 label: "Fixture",
                 load: async () => {
                     throw new Error("unused");

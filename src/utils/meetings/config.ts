@@ -339,12 +339,35 @@ const wisprflowSourceSchema = z.object({
     preserveAudio: z.boolean().default(true),
 });
 
+/** The block of our own recorder as a source. Its sound is in the meeting folder already, so nothing preserves it. */
+const recorderSourceSchema = z.object({
+    ...sourceBaseShape,
+    /** While a recording runs, read who the call's window shows as speaking and who is muted. */
+    observe: z
+        .object({
+            enabled: z.boolean().default(true),
+            /** Milliseconds between two reads. */
+            everyMs: z.number().int().min(200).max(60_000).default(1000),
+        })
+        .prefault({}),
+});
+
 /** One block per transcript source. A new source is one entry here (MEETING_SOURCE_IDS) and one implementation. */
 const sourcesSchema = z.object({
     wisprflow: wisprflowSourceSchema.prefault({}),
+    recorder: recorderSourceSchema.prefault({}),
 }) satisfies z.ZodType<Record<MeetingSourceId, object>>;
 
 export type SourceSettings = z.infer<typeof wisprflowSourceSchema>;
+
+/** Which source is asked first for a fact that several can give; the next ones fill only the gaps it leaves. */
+const sourcePreferenceSchema = z.array(z.enum(MEETING_SOURCE_IDS)).default(["wisprflow", "recorder"]);
+
+/** Whether a copy of the source's finished recording is kept in the meeting folder. */
+export function preservesSourceAudio(config: MeetingsConfig, source: MeetingSourceId): boolean {
+    const settings = config.sources[source];
+    return "preserveAudio" in settings && settings.preserveAudio;
+}
 
 /** The players `tools meetings play` can start at a time, in the order it tries them. */
 export const MEETING_PLAYERS = ["vlc", "ffplay"] as const;
@@ -955,6 +978,18 @@ const storedConfigSchema = z
                 language: z.string().trim().min(1).default("cs"),
                 capture: captureSchema.prefault({}),
                 playback: playbackSchema.prefault({}),
+                sources: z
+                    .object({
+                        prefer: z
+                            .object({
+                                /** Who was at the microphone and who was in the call, per stretch of speech. */
+                                channels: sourcePreferenceSchema,
+                                /** Whom the call's window showed as speaking or muted. */
+                                speaking: sourcePreferenceSchema,
+                            })
+                            .prefault({}),
+                    })
+                    .prefault({}),
                 summary: summarySchema.prefault({}),
                 suggest: z
                     .object({

@@ -150,18 +150,20 @@ async function readShard(ids: string[]): Promise<Row[]> {
     return rows;
 }
 
-async function readAll(jobs: number): Promise<Row[]> {
+/** `known`: the rows of an earlier run, whose times share the meetings out better than the size of a transcript. */
+async function readAll(jobs: number, known: Row[] = []): Promise<Row[]> {
     const store = new MeetingStore();
+    const times = new Map(known.map((row) => [row.id, row.ms]));
     const weights = store.list().map(({ id }) => {
         const copy = join(store.folder(id), SOURCE_COPY_FOLDER, "meeting.json");
-        return { id, bytes: existsSync(copy) ? statSync(copy).size : 0 };
+        return { id, weight: times.get(id) ?? (existsSync(copy) ? statSync(copy).size : 0) };
     });
-    const shards = Array.from({ length: jobs }, () => ({ ids: [] as string[], bytes: 0 }));
+    const shards = Array.from({ length: jobs }, () => ({ ids: [] as string[], weight: 0 }));
 
-    for (const { id, bytes } of weights.sort((a, b) => b.bytes - a.bytes)) {
-        const lightest = shards.reduce((least, one) => (one.bytes < least.bytes ? one : least));
+    for (const { id, weight } of weights.sort((a, b) => b.weight - a.weight)) {
+        const lightest = shards.reduce((least, one) => (one.weight < least.weight ? one : least));
         lightest.ids.push(id);
-        lightest.bytes += bytes;
+        lightest.weight += weight;
     }
 
     const rows = await Promise.all(
@@ -218,15 +220,17 @@ if (!file || (values.save && values.compare)) {
     throw new Error("Give one of --save <file> or --compare <file>.");
 }
 
+const before = values.compare
+    ? rowsSchema.parse(SafeJSON.parse(await Bun.file(resolve(file)).text(), { strict: true }))
+    : [];
 const started = performance.now();
-const rows = await readAll(Number(values.jobs));
+const rows = await readAll(Number(values.jobs), before);
 const seconds = Math.round((performance.now() - started) / 1000);
 
 if (values.save) {
     await Bun.write(resolve(file), `${SafeJSON.stringify(rows)}\n`);
     out.result({ saved: resolve(file), seconds, ...summary(rows) });
 } else {
-    const before = rowsSchema.parse(SafeJSON.parse(await Bun.file(resolve(file)).text(), { strict: true }));
     const now = new Map(rows.map((row) => [row.id, row]));
     const differences = before.flatMap((old) => {
         const row = now.get(old.id);

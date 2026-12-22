@@ -38,7 +38,7 @@ import type { FinishContext, FinishParams, FinishResult } from "./finish";
 import { OpenedMeeting } from "./opened-meeting";
 import { automaticCorrectionRecord } from "./polish/automatic";
 import { errorText } from "./shared";
-import { localCompletionSource } from "./sources";
+import { localCompletionSource, otherSources } from "./sources";
 import {
     applySuggestionChanges,
     StaleSuggestionError,
@@ -122,7 +122,10 @@ async function sourceSnapshot(store: MeetingStore, record: MeetingRecord, known?
     const opened = OpenedMeeting.of(
         store,
         record,
-        { ...linked, source: { ...source, dictionary: async () => words, recordingClock: async () => clock } },
+        [
+            { ...linked, source: { ...source, dictionary: async () => words, recordingClock: async () => clock } },
+            ...(await otherSources(record, store, { local: true, saveCopy: false })),
+        ],
         known
     );
     const meeting = await opened.meeting();

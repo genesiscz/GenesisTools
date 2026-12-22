@@ -480,6 +480,7 @@ export function copyOnlySource(
     return {
         id: sourceId,
         label: `${sourceId} (the record's copy)`,
+        facts: ["words", "channels", "speaking", "participants"],
         load: async (id) => {
             const saved = readSourceCopy(folder, "meeting", { sourceId, sourceMeetingId: id });
 

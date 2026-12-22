@@ -1,0 +1,429 @@
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { MeetingEvidence, MeetingSourceId, TranscriptSource } from "@genesiscz/utils/meetings/sources";
+import { Storage } from "@genesiscz/utils/storage/storage";
+import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
+import { linkSource } from "./link";
+import { mergeMeetings } from "./merge";
+import { OpenedMeeting } from "./opened-meeting";
+import * as ownReadings from "./own-recording/readings";
+import { ownRecordingSource } from "./own-recording/source";
+import { readSourceCopy } from "./source-copy";
+import { type LinkedSource, linkedSource, linkedSources, sourceRefOf, sourceRefsOf } from "./sources";
+import { hasSourceAudioToWatch } from "./watch";
+
+const WISPR_FIRST: Record<"channels" | "speaking", readonly MeetingSourceId[]> = {
+    channels: ["wisprflow", "recorder"],
+    speaking: ["wisprflow", "recorder"],
+};
+const RECORDER_FIRST: typeof WISPR_FIRST = {
+    channels: ["recorder", "wisprflow"],
+    speaking: ["recorder", "wisprflow"],
+};
+
+function part(source: MeetingSourceId, evidence: Partial<MeetingEvidence>): SourceEvidence {
+    return { source, evidence: { segments: [], speaking: [], files: [], ...evidence } };
+}
+
+const heard = (startSec: number, endSec: number, channel: "mic" | "system") => ({ startSec, endSec, channel });
+
+describe("combinedEvidence", () => {
+    test("one part, or a second part that gives nothing, is the same object", () => {
+        const wispr = part("wisprflow", {
+            segments: [heard(0, 5, "mic")],
+            speaking: [
+                { tSec: 0, speaking: ["Alice Example"] },
+                { tSec: 5, speaking: [], speakingUnknown: true, reason: "no-window" },
+            ],
+        });
+        const nothing = part("recorder", { coverage: { channels: [], speaking: [] } });
+
+        expect(combinedEvidence([], WISPR_FIRST)).toBeNull();
+        expect(combinedEvidence([wispr], RECORDER_FIRST)).toBe(wispr.evidence);
+        expect(combinedEvidence([wispr, nothing], WISPR_FIRST)).toBe(wispr.evidence);
+        expect(combinedEvidence([wispr, nothing], RECORDER_FIRST)).toBe(wispr.evidence);
+    });
+
+    test("a source that covers the whole meeting is never added to, so no moment counts twice", () => {
+        const speaking = [0, 5, 10, 15].map((tSec) => ({ tSec, speaking: ["Bob Example"] }));
+        const wispr = part("wisprflow", { segments: [heard(0, 20, "system")], speaking });
+        const own = part("recorder", {
+            segments: [heard(0, 20, "system")],
+            speaking,
+            coverage: { channels: [{ fromSec: 0, toSec: 20 }], speaking: [{ fromSec: 0, toSec: 20 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both).toBe(wispr.evidence);
+        const [line] = lineEvidence([{ speaker: "Speaker 1", startSec: 2, endSec: 18, text: "Hello." }], both!);
+        expect(line?.speaking).toEqual({ "Bob Example": 4 });
+    });
+
+    test("the preferred source answers inside its spans and the next one fills both sides of each gap", () => {
+        const own = part("recorder", {
+            segments: [heard(10, 20, "mic"), heard(40, 45, "system")],
+            coverage: {
+                channels: [
+                    { fromSec: 10, toSec: 30 },
+                    { fromSec: 40, toSec: 50 },
+                ],
+            },
+        });
+        const wispr = part("wisprflow", { segments: [heard(5, 12, "system"), heard(25, 42, "mic")] });
+        const both = combinedEvidence([wispr, own], RECORDER_FIRST);
+
+        expect(both?.segments).toEqual([
+            heard(5, 10, "system"),
+            heard(10, 20, "mic"),
+            heard(30, 40, "mic"),
+            heard(40, 45, "system"),
+        ]);
+        expect(both?.origins?.channels).toEqual([
+            { fromSec: 0, toSec: 10, source: "wisprflow" },
+            { fromSec: 10, toSec: 30, source: "recorder" },
+            { fromSec: 30, toSec: 40, source: "wisprflow" },
+            { fromSec: 40, toSec: 50, source: "recorder" },
+        ]);
+        expect(both?.coverage?.channels).toBeUndefined();
+    });
+
+    test("a failed reading is a gap: the other source answers it, from the state it saw before", () => {
+        const wispr = part("wisprflow", {
+            speaking: [
+                { tSec: 0, speaking: ["Alice Example"], validUntilSec: 10 },
+                { tSec: 10, speaking: [], speakingUnknown: true, reason: "covered", validUntilSec: 14 },
+                { tSec: 14, speaking: [], speakingUnknown: true, reason: "covered", validUntilSec: 20 },
+                { tSec: 20, speaking: ["Alice Example"], validUntilSec: 30 },
+            ],
+        });
+        const own = part("recorder", {
+            speaking: [
+                { tSec: 8, speaking: ["Bob Example"], validUntilSec: 16 },
+                { tSec: 16, speaking: ["Carol Example"], validUntilSec: 26 },
+                { tSec: 24, speaking: ["Carol Example"], validUntilSec: 34 },
+            ],
+            coverage: { speaking: [{ fromSec: 0, toSec: 60 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.speaking).toEqual([
+            { tSec: 0, speaking: ["Alice Example"], validUntilSec: 10 },
+            { tSec: 10, speaking: ["Bob Example"], validUntilSec: 16 },
+            { tSec: 16, speaking: ["Carol Example"], validUntilSec: 20 },
+            { tSec: 20, speaking: ["Alice Example"], validUntilSec: 30 },
+        ]);
+        expect(both?.origins?.speaking?.map(({ source }) => source)).toEqual(["wisprflow", "recorder", "wisprflow"]);
+    });
+
+    test("where no source read the call, the failed reading and its reason stay", () => {
+        const wispr = part("wisprflow", {
+            speaking: [
+                { tSec: 0, speaking: ["Alice Example"], validUntilSec: 10 },
+                { tSec: 10, speaking: [], speakingUnknown: true, reason: "no-window", validUntilSec: 20 },
+                { tSec: 30, speaking: ["Alice Example"], validUntilSec: 40 },
+            ],
+        });
+        const own = part("recorder", {
+            speaking: [{ tSec: 12, speaking: ["Bob Example"], validUntilSec: 22 }],
+            coverage: { speaking: [{ fromSec: 12, toSec: 18 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.speaking).toEqual([
+            { tSec: 0, speaking: ["Alice Example"], validUntilSec: 10 },
+            { tSec: 10, speaking: [], speakingUnknown: true, reason: "no-window", validUntilSec: 12 },
+            { tSec: 12, speaking: ["Bob Example"], validUntilSec: 18 },
+            { tSec: 18, speaking: [], speakingUnknown: true, reason: "no-window", validUntilSec: 20 },
+            { tSec: 30, speaking: ["Alice Example"], validUntilSec: 40 },
+        ]);
+        const lines = lineEvidence([{ speaker: "Speaker 1", startSec: 14, endSec: 17, text: "Hello." }], both!);
+        expect(lines[0]).toMatchObject({ speaking: { "Bob Example": 1 }, speakingUnknown: false });
+    });
+
+    test("a mute list that a failed reading still read stays when another source says who speaks", () => {
+        const wispr = part("wisprflow", {
+            speaking: [
+                { tSec: 0, speaking: [], muted: [] },
+                { tSec: 10, speaking: [], speakingUnknown: true, reason: "covered", muted: ["Dana Example"] },
+            ],
+        });
+        const own = part("recorder", {
+            speaking: [
+                { tSec: 12, speaking: ["Bob Example"] },
+                { tSec: 18, speaking: [] },
+            ],
+            coverage: { speaking: [{ fromSec: 0, toSec: 60 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.speaking.filter((reading) => reading.muted?.length)).toEqual([
+            { tSec: 12, speaking: ["Bob Example"], muted: ["Dana Example"] },
+        ]);
+        const lines = lineEvidence([{ speaker: "Speaker 1", startSec: 13, endSec: 17, text: "Hello." }], both!);
+        expect(lines[0]?.muted).toEqual(["Dana Example"]);
+    });
+
+    test("people and the platform come from the owner of the lines, else from the next source", () => {
+        const wispr = part("wisprflow", {
+            platform: "teams",
+            segments: [heard(0, 5, "mic")],
+            files: [{ name: "a", bytes: 1 }],
+        });
+        const own = part("recorder", {
+            platform: "google_meet",
+            participants: [{ name: "Bob Example", from: ["platform-roster"] }],
+            files: [{ name: "b", bytes: 2 }],
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.platform).toBe("teams");
+        expect(both?.participants?.map(({ name }) => name)).toEqual(["Bob Example"]);
+        expect(both?.origins?.participants).toEqual([{ fromSec: 0, toSec: 5, source: "recorder" }]);
+        expect(both?.files).toHaveLength(2);
+    });
+});
+
+let stores = 0;
+
+async function meeting(sources: Record<string, { meetingId: string }>, options: { recorded?: boolean } = {}) {
+    stores += 1;
+    const store = new MeetingStore(new Storage(`meetings-evidence-sources-${process.pid}-${stores}`));
+    const record = await store.create(
+        {
+            title: "Planning",
+            start: "2026-11-02T15:00:00.000Z",
+            createdBy: "new",
+            participants: [{ name: "Alice Example", self: true, from: ["fake"] }],
+            sources,
+        },
+        { command: "new", change: "test" }
+    );
+
+    if (options.recorded) {
+        mkdirSync(store.folder(record.id), { recursive: true });
+        writeFileSync(join(store.folder(record.id), "audio.jsonl"), "");
+    }
+
+    return { store, record };
+}
+
+function fake(options: {
+    id: MeetingSourceId;
+    startedAt: string | null;
+    evidence: () => Promise<MeetingEvidence | null>;
+}): TranscriptSource {
+    return {
+        ...ownRecordingSource(new MeetingStore()),
+        id: options.id,
+        label: "Fake",
+        load: async () => ({
+            sourceMeetingId: "abc",
+            title: "Planning",
+            start: "2026-11-02T14:59:00.000Z",
+            participants: [],
+            observations: [{ tSec: 1, speaking: ["Bob Example"] }],
+            speakers: [],
+            transcript: [{ speaker: "Speaker 1", startSec: 0, endSec: 20, text: "Hello." }],
+            folders: [],
+        }),
+        describe: () => ({ meetingId: "abc" }),
+        recordingClock: async () => (options.startedAt ? { startedAt: options.startedAt } : null),
+        evidence: options.evidence,
+    };
+}
+
+describe("the sources of a meeting", () => {
+    test("the first block owns the lines, and our recording is known by its files", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } }, { recorded: true });
+
+        expect(sourceRefsOf(record, { ownRecording: false })).toEqual([
+            { sourceId: "wisprflow", sourceMeetingId: "abc" },
+        ]);
+        expect(sourceRefsOf(record, { ownRecording: true })).toEqual([
+            { sourceId: "wisprflow", sourceMeetingId: "abc" },
+            { sourceId: "recorder", sourceMeetingId: record.id },
+        ]);
+        expect((await linkedSources(record, store)).map(({ source }) => source.id)).toEqual(["wisprflow", "recorder"]);
+        const ownWords = {
+            ...record,
+            sources: { recorder: { meetingId: record.id }, wisprflow: { meetingId: "abc" } },
+        };
+        expect(sourceRefsOf(ownWords, { ownRecording: true }).map(({ sourceId }) => sourceId)).toEqual([
+            "recorder",
+            "wisprflow",
+        ]);
+    });
+
+    test("a recording without words is a source, and the meeting still has no lines", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+
+        expect((await linkedSources(record, store)).map(({ source }) => source.id)).toEqual(["recorder"]);
+        await expect(linkedSource(record, store)).rejects.toThrow("has no source with a transcript");
+        await expect(OpenedMeeting.of(store, record).evidence()).rejects.toThrow("has no source with a transcript");
+    });
+
+    test("another source's evidence moves by the difference of the two clocks", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } });
+        const owner: LinkedSource = {
+            source: fake({
+                id: "wisprflow",
+                startedAt: "2026-11-02T15:00:10.000Z",
+                evidence: async () => part("wisprflow", { segments: [heard(0, 20, "mic")] }).evidence,
+            }),
+            sourceMeetingId: "abc",
+        };
+        const own: LinkedSource = {
+            source: fake({
+                id: "recorder",
+                startedAt: "2026-11-02T15:00:00.000Z",
+                evidence: async () =>
+                    part("recorder", {
+                        speaking: [{ tSec: 12, speaking: ["Bob Example"], validUntilSec: 22 }],
+                        coverage: { speaking: [{ fromSec: 10, toSec: 30 }] },
+                    }).evidence,
+            }),
+            sourceMeetingId: record.id,
+        };
+        const evidence = await OpenedMeeting.of(store, record, [owner, own]).sourceEvidence();
+
+        expect(evidence?.speaking).toEqual([{ tSec: 2, speaking: ["Bob Example"], validUntilSec: 12 }]);
+        expect(evidence?.coverage).toEqual({ speaking: [{ fromSec: 0, toSec: 20 }] });
+        expect(evidence?.segments).toEqual([heard(0, 20, "mic")]);
+    });
+
+    test("a second source that fails, or has no clock, is left out and says why", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } });
+        const ownerEvidence = part("wisprflow", { segments: [heard(0, 20, "mic")] }).evidence;
+        const owner = {
+            source: fake({
+                id: "wisprflow",
+                startedAt: "2026-11-02T15:00:00.000Z",
+                evidence: async () => ownerEvidence,
+            }),
+            sourceMeetingId: "abc",
+        };
+        const broken = [
+            fake({
+                id: "recorder",
+                startedAt: null,
+                evidence: async () => part("recorder", { segments: [heard(0, 1, "mic")] }).evidence,
+            }),
+            fake({ id: "recorder", startedAt: null, evidence: () => Promise.reject(new Error("unreadable")) }),
+        ];
+        const opened = OpenedMeeting.of(store, record, [
+            owner,
+            ...broken.map((source) => ({ source, sourceMeetingId: record.id })),
+        ]);
+
+        expect(await opened.sourceEvidence()).toBe(ownerEvidence);
+        expect((await opened.evidenceParts()).map(({ failure }) => failure)).toEqual([
+            undefined,
+            "Fake keeps no clock, so its evidence has no place on the transcript.",
+            "unreadable",
+        ]);
+    });
+
+    test("our own readings reach the evidence of a meeting whose lines another source owns", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } }, { recorded: true });
+        writeFileSync(join(store.folder(record.id), ownReadings.CALL_READINGS_FILE), "{}\n");
+        const read = spyOn(ownReadings, "readOwnReadings").mockReturnValue({
+            speaking: [{ tSec: 3, speaking: ["Bob Example"] }],
+            coverage: [{ fromSec: 0, toSec: 20 }],
+            platform: "google-meet",
+            people: ["Bob Example"],
+        });
+
+        try {
+            const evidence = await OpenedMeeting.of(store, record, {
+                source: fake({
+                    id: "wisprflow",
+                    startedAt: "2026-11-02T15:00:00.000Z",
+                    evidence: async () => null,
+                }),
+                sourceMeetingId: "abc",
+            }).sourceEvidence();
+
+            expect(read).toHaveBeenCalledWith(store.folder(record.id), Date.parse(record.start));
+            expect(evidence).toMatchObject({
+                platform: "google_meet",
+                speaking: [{ tSec: 3, speaking: ["Bob Example"] }],
+                participants: [{ name: "Bob Example" }],
+            });
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    test("a source linked to a record with our own words changes neither the lines' owner, clock nor saved copy", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+        const own = await store.update(record.id, { command: "test", change: "own words" }, (next) => {
+            next.sources.recorder = { meetingId: next.id };
+        });
+        const { record: linked } = await linkSource({
+            store,
+            config: new MeetingsConfigStore(store.storage),
+            sourceRef: "wisprflow:abc",
+            meetingRef: own.id,
+            command: "link",
+            createdBy: "link",
+            quiet: true,
+            source: fake({ id: "wisprflow", startedAt: "2026-11-02T14:59:00.000Z", evidence: async () => null }),
+        });
+
+        expect(sourceRefOf(linked)).toEqual({ sourceId: "recorder", sourceMeetingId: record.id });
+        expect(linked.start).toBe(record.start);
+        expect(linked.evidence?.indicator).toBeUndefined();
+        const folder = store.folder(record.id);
+        expect(existsSync(join(folder, "source-copy", "meeting.json"))).toBe(false);
+        expect(
+            readSourceCopy(join(folder, "source-copy", "recordings", "abc"), "meeting", {
+                sourceId: "wisprflow",
+                sourceMeetingId: "abc",
+            })?.value.title
+        ).toBe("Planning");
+        expect((await linkedSources(linked, store, { saveCopy: false })).map(({ source }) => source.id)).toEqual([
+            "recorder",
+            "wisprflow",
+        ]);
+    });
+
+    test("a recording belongs to its own meeting: it links to no other, and its lines never move in a merge", async () => {
+        const { store, record } = await meeting({}, { recorded: true });
+        await store.update(record.id, { command: "test", change: "own words" }, (next) => {
+            next.sources = { recorder: { meetingId: next.id } };
+        });
+        const other = await store.create(
+            { title: "Other", start: "2026-11-02T15:01:00.000Z", createdBy: "new", sources: {} },
+            { command: "new", change: "test" }
+        );
+
+        await expect(
+            linkSource({
+                store,
+                config: new MeetingsConfigStore(store.storage),
+                sourceRef: `recorder:${record.id}`,
+                meetingRef: other.id,
+                command: "link",
+                createdBy: "link",
+                quiet: true,
+            })
+        ).rejects.toThrow("belongs to it alone");
+        await expect(mergeMeetings({ store, fromId: record.id, intoId: other.id, dryRun: true })).rejects.toThrow(
+            "merge the other way"
+        );
+    });
+
+    test("a meeting with our own words has no provider's sound to wait for", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } });
+
+        expect(hasSourceAudioToWatch(store)).toBe(true);
+        await store.update(record.id, { command: "test", change: "own words" }, (next) => {
+            next.sources = { recorder: { meetingId: next.id } };
+        });
+        expect(hasSourceAudioToWatch(store)).toBe(false);
+    });
+});

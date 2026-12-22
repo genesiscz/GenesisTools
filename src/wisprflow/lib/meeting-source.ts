@@ -170,6 +170,7 @@ function toSourceMeeting(loaded: Sourced<Meeting>): SourceMeeting {
 
 export const wisprflowSource: TranscriptSource = {
     id: "wisprflow",
+    facts: ["words", "channels", "speaking", "participants", "sound", "live"],
     // The upload encoder interleaves mic.pcm as channel 0 and system.pcm as channel 1.
     sourceLayout: "left-mic",
     label: "Wispr Flow",

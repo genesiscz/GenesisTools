@@ -2,7 +2,7 @@ import { type LinkGate, linkGate } from "@genesiscz/utils/browser-router/link-ga
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
-import type { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
+import { type MeetingsConfigStore, preservesSourceAudio } from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
 import { absorbNames, sameParticipant } from "@genesiscz/utils/meetings/participant-names";
 import {
@@ -20,7 +20,7 @@ import { resolveProject } from "./project";
 import { type SourceAudioSync, syncSourceAudio } from "./source-audio";
 import { withSourceAudioRecordLock } from "./source-audio-discovery";
 import { captureSourceCopy } from "./source-copy";
-import { meetingSource } from "./sources";
+import { inRecordFolder, meetingSource, sourceCopyHolder, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-link");
 
@@ -119,8 +119,11 @@ export function applySource(options: {
         options.refresh && meeting.title.trim() && !titledByHand ? meeting.title : record.title || meeting.title;
     record.end = options.refresh ? (meeting.end ?? record.end) : laterEnd(record.end, meeting.end);
 
-    // A record made when a screen recording started began after the call did: the call's start is the meeting's.
-    if (meeting.start && Date.parse(meeting.start) < Date.parse(record.start)) {
+    const ownsLines = sourceRefOf(record)?.sourceId === options.sourceId;
+
+    // A record made when a screen recording started began after the call did: the call's start is the meeting's. A
+    // source beside the owner of the lines changes no clock: the lines, and every item on them, keep their seconds.
+    if (ownsLines && meeting.start && Date.parse(meeting.start) < Date.parse(record.start)) {
         record.start = meeting.start;
     }
 
@@ -141,7 +144,7 @@ export function applySource(options: {
     } else if (atMicrophone.size > 0 && record.recordedBy?.from === options.sourceId) {
         delete record.recordedBy;
     }
-    if (meeting.observations) {
+    if (ownsLines && meeting.observations) {
         record.evidence ??= {};
         record.evidence.indicator = meeting.observations;
     }
@@ -203,7 +206,14 @@ async function linkSourceUnlocked(options: {
         throw new Error(`"${options.sourceRef}" is not a source reference; write it as wisprflow:<meeting id>`);
     }
 
-    const source = options.source ?? (await meetingSource(ref.source));
+    const source = options.source ?? (await meetingSource(ref.source, options.store));
+
+    const holder = options.meetingRef && options.store.resolve(options.meetingRef);
+
+    if (inRecordFolder(ref.source) && (!holder || holder.id !== ref.id)) {
+        throw new Error(`${options.sourceRef} is the recording of the meeting ${ref.id} and belongs to it alone.`);
+    }
+
     const meeting = await source.load(ref.id);
     const block = source.describe(meeting);
     const existing = options.meetingRef
@@ -269,14 +279,19 @@ async function linkSourceUnlocked(options: {
     log.debug({ source: ref.source, id: meeting.sourceMeetingId, existing: existing?.id, project }, "link source");
     // The source's "preserve audio" setting decides whether a link or a refresh keeps a copy of its recording; an
     // explicit `audio apply` still copies it.
-    const preserveAudio = (await options.config.read()).sources[source.id].preserveAudio;
+    const preserveAudio = preservesSourceAudio(await options.config.read(), source.id);
     const linked = async (record: MeetingRecord, created: boolean): Promise<LinkResult> => {
         // The record keeps its own copy of the transcript: the source is one driver, and it may not answer later.
-        await captureSourceCopy({ folder: options.store.folder(record.id), source, meeting }).catch(
-            (error: unknown) => {
-                log.warn({ error, meeting: record.id }, "the record's source copy could not be saved");
-            }
-        );
+        await captureSourceCopy({
+            folder: sourceCopyHolder(options.store, record, {
+                sourceId: source.id,
+                sourceMeetingId: meeting.sourceMeetingId,
+            }),
+            source,
+            meeting,
+        }).catch((error: unknown) => {
+            log.warn({ error, meeting: record.id }, "the record's source copy could not be saved");
+        });
 
         if (!preserveAudio) {
             return { record, created };

@@ -42,13 +42,14 @@ import {
     storeCalibration,
 } from "./energy";
 import type { ChannelEvidence } from "./engine/signal/ChannelEvidence";
+import { combinedEvidence, type SourceEvidence } from "./evidence-sources";
 import { clockMove, movedValue, toJoinedSec, toPartSec } from "./join-clock";
 import { personStays, presenceOf, rosterPresence, speechAfter } from "./person-stays";
 import { MEETING_PLATFORMS, platformOfSourceName, speakingEvidence } from "./platforms";
 import { missingProjectWarning } from "./project";
 import { loadMeetingSound, type MeetingSound, readSoundInputs, type SoundInputs } from "./sound";
 import { recordSourceAudio, withPreservedSourceAudio } from "./source-audio";
-import { type LinkedSource, linkedSource, recordingSource, type SourceRef, sourceRefOf } from "./sources";
+import { type LinkedSource, linkedSource, otherSources, recordingSource, type SourceRef, sourceRefOf } from "./sources";
 import { assessIndicator } from "./speaker-indicator";
 import { configuredWordChecks, type WordCheckChoice, wordCheckFor } from "./word-check";
 
@@ -108,6 +109,15 @@ interface JoinedPartView {
     fromSec: number;
     untilSec: number;
     opened: OpenedMeeting;
+}
+
+/** What one source of a meeting answered, its times on the transcript clock (`OpenedMeeting.evidenceParts`). */
+export interface EvidencePart {
+    linked: LinkedSource;
+    /** Null: the source keeps no evidence of this meeting. */
+    evidence: MeetingEvidence | null;
+    /** Why a source beside the owner of the lines is left out. */
+    failure?: string;
 }
 
 /** One recording of a joined record as it was before the join (`OpenedMeeting.recordingReading`). */
@@ -223,6 +233,9 @@ export class OpenedMeeting {
     private devicesOnce?: RoomDevice[];
     private linkedOnce?: Promise<LinkedSource>;
     private meetingOnce?: Promise<SourceMeeting>;
+    /** The evidence of the source that owns the lines, and of every other source. */
+    private ownerEvidenceOnce?: Promise<MeetingEvidence | null>;
+    private otherPartsOnce?: Promise<EvidencePart[]>;
     private evidenceOnce?: Promise<MeetingEvidence | null>;
     private energyOnce?: Promise<MicEnergy>;
     private timelineOnce?: Promise<CallTimeline>;
@@ -233,24 +246,33 @@ export class OpenedMeeting {
     private readonly attendanceOnce = new Map<string, ReturnType<typeof loadPresence>>();
     /** Opens the source on the first read: the record's linked source, or one recording's own (`recordingReading`). */
     private openLinked: () => Promise<LinkedSource> = () => linkedSource(this.current, this.store);
+    /** Opens the sources beside the owner of the lines; a recording of a joined record has none of its own. */
+    private openOthers: () => Promise<readonly LinkedSource[]> = () => otherSources(this.current, this.store);
 
     private constructor(
         readonly store: MeetingStore,
         record: MeetingRecord,
-        linked: LinkedSource | undefined
+        linked: LinkedSource | readonly LinkedSource[] | undefined
     ) {
         this.current = record;
 
-        if (linked) {
+        if (linked && !("source" in linked)) {
+            const [owner, ...others] = linked;
+            this.linkedOnce = owner && Promise.resolve(owner);
+            this.openOthers = async () => others;
+        } else if (linked) {
             this.linkedOnce = Promise.resolve(linked);
         }
     }
 
-    /** Opens a record. `linked` replaces the source the record names (a fake source in tests). */
+    /**
+     * Opens a record. `linked` replaces the source that owns the lines (a fake source in tests); a list replaces every
+     * source, the owner of the lines first (the finish, which reads only from this Mac).
+     */
     static of(
         store: MeetingStore,
         record: MeetingRecord,
-        linked?: LinkedSource,
+        linked?: LinkedSource | readonly LinkedSource[],
         config?: MeetingsConfig
     ): OpenedMeeting {
         const opened = new OpenedMeeting(store, record, linked);
@@ -312,7 +334,7 @@ export class OpenedMeeting {
             : undefined;
     }
 
-    /** The linked source and its meeting id. Throws a message ready to print when none is linked. */
+    /** The source that owns the lines and its meeting id. Throws a message ready to print when none is linked. */
     linked(): Promise<LinkedSource> {
         this.linkedOnce ??= this.openLinked();
         return this.linkedOnce;
@@ -328,11 +350,82 @@ export class OpenedMeeting {
     }
 
     /**
-     * The source's speaker evidence, every reading included. Its segments are on the clock of the sound: where the
-     * saved energy proves that the recorder lost its clock, `segmentShifts` says what moved.
+     * The speaker evidence of every source of the meeting as one, every reading included (`combinedEvidence`). With one
+     * source that gives any, it is that source's own object.
      */
     sourceEvidence(): Promise<MeetingEvidence | null> {
-        this.evidenceOnce ??= this.linked().then(async ({ source, sourceMeetingId }) => {
+        this.evidenceOnce ??= this.ownerEvidence().then((evidence) => this.combined(evidence));
+        return this.evidenceOnce;
+    }
+
+    private async combined(owner: MeetingEvidence | null): Promise<MeetingEvidence | null> {
+        const others = (await this.otherParts()).flatMap(({ linked, evidence }) =>
+            evidence ? [{ source: linked.source.id, evidence }] : []
+        );
+
+        if (others.length === 0) {
+            return owner;
+        }
+
+        const { source } = await this.linked();
+        const own: SourceEvidence = { source: source.id, evidence: owner ?? { segments: [], speaking: [], files: [] } };
+        const combined = combinedEvidence([own, ...others], (await this.config()).global.sources.prefer);
+        return combined === own.evidence ? owner : combined;
+    }
+
+    /** What each source of the meeting answered, the owner of the lines first, before they are read as one. */
+    async evidenceParts(): Promise<EvidencePart[]> {
+        const [linked, evidence, others] = await Promise.all([this.linked(), this.ownerEvidence(), this.otherParts()]);
+        return [{ linked, evidence }, ...others];
+    }
+
+    private otherParts(): Promise<EvidencePart[]> {
+        this.otherPartsOnce ??= this.openOthers().then((others) =>
+            Promise.all(
+                others.map(async (linked): Promise<EvidencePart> => {
+                    try {
+                        return { linked, evidence: await this.onTranscriptClock(linked) };
+                    } catch (error) {
+                        log.warn(
+                            { error, meeting: this.current.id, source: linked.source.id },
+                            "a second source cannot be read; the meeting is read without it"
+                        );
+                        return {
+                            linked,
+                            evidence: null,
+                            failure: error instanceof Error ? error.message : String(error),
+                        };
+                    }
+                })
+            )
+        );
+        return this.otherPartsOnce;
+    }
+
+    /** Another source's evidence moved by the difference of its clock and the clock of the lines. */
+    private async onTranscriptClock({ source, sourceMeetingId }: LinkedSource): Promise<MeetingEvidence | null> {
+        const evidence = await source.evidence(sourceMeetingId);
+
+        if (!evidence) {
+            return null;
+        }
+
+        const clock = await source.recordingClock(sourceMeetingId);
+
+        if (!clock) {
+            throw new Error(`${source.label} keeps no clock, so its evidence has no place on the transcript.`);
+        }
+
+        const offsetMs = Date.parse(clock.startedAt) - (await this.timeline()).zeroMs;
+        return offsetMs === 0 ? evidence : movedValue(evidence, clockMove(offsetMs));
+    }
+
+    /**
+     * The speaker evidence of the source that owns the lines. Its segments are on the clock of the sound: where the
+     * saved energy proves that the recorder lost its clock, `segmentShifts` says what moved.
+     */
+    private ownerEvidence(): Promise<MeetingEvidence | null> {
+        this.ownerEvidenceOnce ??= this.linked().then(async ({ source, sourceMeetingId }) => {
             const evidence = withPreservedSourceAudio(
                 this.current,
                 await source.evidence(sourceMeetingId).catch((error: unknown) => {
@@ -347,7 +440,7 @@ export class OpenedMeeting {
                 ? alignedEvidence(this.store, this.current, evidence, await this.calibrationOptions())
                 : evidence;
         });
-        return this.evidenceOnce;
+        return this.ownerEvidenceOnce;
     }
 
     private async calibrationOptions(): Promise<ChannelCalibrationOptions> {
@@ -615,7 +708,7 @@ export class OpenedMeeting {
         if (!backend.measure || !audio || audio.pieces || (await this.energy()).calibration) {
             return;
         }
-        const evidence = await this.sourceEvidence();
+        const evidence = await this.ownerEvidence();
         if (!evidence || evidence.audioPath !== audio.path) {
             return;
         }
@@ -625,9 +718,11 @@ export class OpenedMeeting {
         }
         const options = await this.calibrationOptions();
         const aligned = alignedEvidence(this.store, this.current, evidence, options, measured);
-        const energy = await energyMicShareFor(this.store, this.current, aligned, options, measured);
+        const combined = await this.combined(aligned);
+        const energy = await energyMicShareFor(this.store, this.current, combined, options, measured);
         signal?.throwIfAborted();
-        this.evidenceOnce = Promise.resolve(aligned);
+        this.ownerEvidenceOnce = Promise.resolve(aligned);
+        this.evidenceOnce = Promise.resolve(combined);
         this.energyOnce = Promise.resolve(energy);
     }
 
@@ -764,6 +859,8 @@ export class OpenedMeeting {
 
         const opened = new OpenedMeeting(new JoinedPartStore(this.store), partRecord(this.current, part), undefined);
         opened.configOnce = this.config();
+        // Our own tracks of this recording are in the joined folder, on the joined clock.
+        opened.openOthers = async () => [];
         // The recording's own source meeting: reading it never writes a copy into the joined record's folder.
         opened.openLinked = async () => ({
             source: await recordingSource(this.store, part, this.current.id),
@@ -808,6 +905,7 @@ export class OpenedMeeting {
         const opened = new OpenedMeeting(view.opened.store, record, undefined);
         opened.configOnce = this.config();
         opened.openLinked = () => view.opened.linked();
+        opened.openOthers = async () => [];
         return {
             opened,
             offsetMs,
@@ -863,6 +961,7 @@ export class OpenedMeeting {
         if (evidence?.audioPath) {
             await channelEnergy(evidence.audioPath, join(this.store.folder(this.current.id), "evidence", "energy.bin"));
             // The segments are checked against the energy just written.
+            this.ownerEvidenceOnce = undefined;
             this.evidenceOnce = undefined;
             this.energyOnce = undefined;
         }

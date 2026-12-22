@@ -32,7 +32,7 @@ import { CallTimeline } from "./call-timeline";
 import { MODEL_CALLS_FOLDER } from "./models/call-log";
 import { readRecorderState } from "./recorder-shared";
 import { localStamp } from "./shared";
-import { sourceRefOf } from "./sources";
+import { inRecordFolder, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-merge");
 
@@ -98,6 +98,10 @@ function refusal(from: MeetingRecord, into: MeetingRecord, store: MeetingStore):
         (fromRef.sourceId !== intoRef.sourceId || fromRef.sourceMeetingId !== intoRef.sourceMeetingId)
     ) {
         return `${from.id} and ${into.id} hold different source meetings (${fromRef.sourceId}:${fromRef.sourceMeetingId}, ${intoRef.sourceId}:${intoRef.sourceMeetingId}); only records of one call merge. Two recordings of one meeting join: ${toolCommand("meetings", "join", from.id, into.id)}`;
+    }
+
+    if (fromRef && inRecordFolder(fromRef.sourceId)) {
+        return `${from.id} has lines made from its own recording, which stay in its folder; merge the other way: ${toolCommand("meetings", "merge", into.id, "--into", from.id)}`;
     }
 
     if (from.items.length > 0) {

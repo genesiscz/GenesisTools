@@ -877,6 +877,7 @@ function fakeSource(audioPath: string, entries = transcript): TranscriptSource {
     const evidence: MeetingEvidence = { audioPath, segments: [], speaking: [], files: [] };
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => sourceMeeting,
         revision: async () => null,

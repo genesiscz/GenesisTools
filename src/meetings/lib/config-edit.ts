@@ -1,8 +1,14 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { type MeetingsConfig, MeetingsConfigStore, meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
+import {
+    type MeetingsConfig,
+    MeetingsConfigStore,
+    meetingsConfigSchema,
+    preservesSourceAudio,
+} from "@genesiscz/utils/meetings/config";
 import { MeetingsConflictError } from "@genesiscz/utils/meetings/conflict";
+import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { closestName } from "@genesiscz/utils/transclude/registry";
 import { z } from "zod";
 import { configEditSchema } from "./library-schema";
@@ -276,7 +282,7 @@ export async function applyConfigEdits(store: MeetingsConfigStore, edits: Config
     if (
         preservationChanged &&
         store.path === new MeetingsConfigStore().path &&
-        Object.values(config.sources).some((source) => source.preserveAudio)
+        MEETING_SOURCE_IDS.some((id) => preservesSourceAudio(config, id))
     ) {
         await (await import("./watcher"))
             .ensureWatcher()

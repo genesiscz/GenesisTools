@@ -43,6 +43,7 @@ function fakeSource(options: { evidence?: MeetingEvidence | null; clock?: string
 
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => null,

@@ -660,6 +660,7 @@ function fakeSource(): TranscriptSource {
 
     return {
         id: "wisprflow",
+        facts: ["words", "channels", "speaking", "participants", "sound", "live"],
         label: "Fake",
         load: async () => meeting,
         revision: async () => "rev-7",

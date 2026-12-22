@@ -2,7 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, matchProjects } from "@genesiscz/utils/meetings/config";
 import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { MEETING_SOURCE_IDS, type MeetingSourceId, type SourceMeeting } from "@genesiscz/utils/meetings/sources";
-import { sourceRefOf } from "./sources";
+import { providerSourceIds, sourceRefOf } from "./sources";
 
 const { log } = logger.scoped("meetings-project-suggestions");
 
@@ -12,8 +12,8 @@ const { log } = logger.scoped("meetings-project-suggestions");
  * from a read it could not make.
  */
 export interface ProjectSuggestions {
-    /** Per source, its folders: its own list with the folders its meetings sit in (`from: "source"`), or only the latter when it keeps no list. */
-    folders: Record<MeetingSourceId, { values: string[]; from: "source" | "meetings"; reason?: string }>;
+    /** Per source, its folders: its own list with the folders its meetings sit in (`from: "source"`), or only the latter when it keeps no list. Our own recording has no folders and no entry. */
+    folders: Partial<Record<MeetingSourceId, { values: string[]; from: "source" | "meetings"; reason?: string }>>;
     /** The calendars of the Calendar app, then the ones the meetings and the rules name. */
     calendars: { values: string[]; reason?: string };
     /** The title words the rules use, then the words most frequent in meeting titles. */
@@ -132,9 +132,9 @@ export async function projectSuggestions(options: {
     reads: SuggestionReads;
 }): Promise<ProjectSuggestions> {
     const { records, config, reads } = options;
-    const folders = {} as ProjectSuggestions["folders"];
+    const folders: ProjectSuggestions["folders"] = {};
 
-    for (const source of MEETING_SOURCE_IDS) {
+    for (const source of providerSourceIds()) {
         const ruled = Object.values(config.sources[source]?.match ?? {}).flatMap((match) => match?.folders ?? []);
         const fromMeetings = records.flatMap((record) => recordFolders(record, source));
         const own = await reads.sourceFolders(source).catch((err: unknown) => {

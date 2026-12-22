@@ -6,8 +6,18 @@ import type { MeetingCalendar, MeetingParticipant } from "./record";
 import type { SegmentClockShift } from "./segment-clock";
 
 /** The sources a meeting's transcript can come from. A new source is one entry here and one implementation. */
-export const MEETING_SOURCE_IDS = ["wisprflow"] as const;
+export const MEETING_SOURCE_IDS = ["wisprflow", "recorder"] as const;
 export type MeetingSourceId = (typeof MEETING_SOURCE_IDS)[number];
+
+/** What a source can tell about a meeting. `words` are the transcript lines, and one source owns them. */
+export const SOURCE_FACTS = ["words", "channels", "speaking", "participants", "sound", "live"] as const;
+export type SourceFact = (typeof SOURCE_FACTS)[number];
+
+/** A stretch of the transcript clock. */
+export interface EvidenceSpan {
+    fromSec: number;
+    toSec: number;
+}
 
 /** What a source knows about one of its meetings, in the shape every meeting command reads. */
 export interface SourceMeeting {
@@ -76,6 +86,15 @@ export interface MeetingEvidence {
     audioPath?: string;
     /** The files the evidence came from, with their sizes, for a doctor view. */
     files: Array<{ name: string; bytes: number }>;
+    /**
+     * Where the source listened, per fact. Silence inside a span is a fact; outside it nothing is known. Absent: the
+     * source covers the whole meeting (Wispr Flow today).
+     */
+    coverage?: { channels?: EvidenceSpan[]; speaking?: EvidenceSpan[] };
+    /** Which source gave which part, when more than one did. Absent with one source, so its bytes stay the same. */
+    origins?: Partial<
+        Record<"channels" | "speaking" | "participants", Array<EvidenceSpan & { source: MeetingSourceId }>>
+    >;
 }
 
 /** A recording the source is making right now. */
@@ -93,6 +112,8 @@ export interface LiveRecording {
  */
 export interface TranscriptSource {
     readonly id: MeetingSourceId;
+    /** The facts this source can give at all. A meeting may still lack one (null, or an empty list). */
+    readonly facts: readonly SourceFact[];
     /** Physical order, if the source's stereo encoder specifies one. Also applies to preserved copies of its audio. */
     readonly sourceLayout?: Exclude<ChannelLayout, "unknown">;
     /** A short name for messages. */

@@ -755,7 +755,7 @@ export class MeetingRun {
         const sourceClock = ref
             ? await (async () =>
                   CallTimeline.sourceClock({
-                      source: await meetingSource(ref.sourceId),
+                      source: await meetingSource(ref.sourceId, store),
                       sourceMeetingId: ref.sourceMeetingId,
                   }))().catch((err: unknown) => {
                   log.warn({ err, meetingId }, "source clock unavailable; finalizing without it");
