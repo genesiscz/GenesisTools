@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,7 +69,8 @@ interface DocJson {
 
 const repos: TestRepo[] = [];
 
-afterEach(() => {
+// The cases run beside each other, so no case may remove the repositories of another one.
+afterAll(() => {
     for (const r of repos.splice(0)) {
         r.cleanup();
     }
@@ -170,7 +171,7 @@ const classes = (d: DocJson): string[] => d.findings.map((f) => `${f.class}:${f.
 
 const SRC = "export const a = 1;\nexport function f(): number {\n    return 2;\n}\n";
 
-describe("plan: a move with no overlap", () => {
+describe.concurrent("plan: a move with no overlap", () => {
     test("prints PASS, zero findings, exit 0", async () => {
         const fx = await build({
             o: { "a.ts": SRC, "b.ts": SRC },
@@ -190,7 +191,7 @@ describe("plan: a move with no overlap", () => {
     });
 });
 
-describe("3.A the file table on R", () => {
+describe.concurrent("3.A the file table on R", () => {
     test("the clean twin: R equals M prints no rows", async () => {
         const fx = await build({
             o: { "a.ts": SRC, "b.ts": SRC },
@@ -298,7 +299,7 @@ describe("3.A the file table on R", () => {
     });
 });
 
-describe("run file and the layer invariant", () => {
+describe.concurrent("run file and the layer invariant", () => {
     async function stack(
         leak: boolean,
         withOldBase = true
@@ -400,7 +401,7 @@ describe("run file and the layer invariant", () => {
     });
 });
 
-describe("exit 3: bad input", () => {
+describe.concurrent("exit 3: bad input", () => {
     test("an unknown ref", async () => {
         const fx = await build({ o: { "a.ts": SRC }, b: {}, t: {} });
         const r = await run(fx.repo, ["plan", "--base", "nope", "--branch", "feat"]);
@@ -417,7 +418,7 @@ describe("exit 3: bad input", () => {
     });
 });
 
-describe("3.B reverse lookups (plan)", () => {
+describe.concurrent("3.B reverse lookups (plan)", () => {
     const plan = ["plan", "--base", "master", "--branch", "feat"];
 
     test("RELIED_ON module-gone: a base-added import and jest.mock of a module the branch moved, with movedTo", async () => {
@@ -540,7 +541,7 @@ describe("3.B reverse lookups (plan)", () => {
     });
 });
 
-describe("3.E the triple store and transfer", () => {
+describe.concurrent("3.E the triple store and transfer", () => {
     const C_O = "export const one = 1;\nexport const two = 2;\nexport const three = 3;\n";
     const OLD = "export const x = 1;\n";
 
@@ -663,7 +664,7 @@ describe("3.E the triple store and transfer", () => {
     });
 });
 
-describe("4 tiers, the ledger, gates and exit codes", () => {
+describe.concurrent("4 tiers, the ledger, gates and exit codes", () => {
     const o =
         "export const keep = 2;\nexport const gap1 = 0;\nexport const gap2 = 0;\nexport const gap3 = 0;\nexport const tail = 3;\n";
     const b = o.replace("keep = 2", "keep = 20");
@@ -977,7 +978,7 @@ describe("4 tiers, the ledger, gates and exit codes", () => {
     });
 });
 
-describe("3.C the forward walk, unit grain and BOTH", () => {
+describe.concurrent("3.C the forward walk, unit grain and BOTH", () => {
     const plan = ["plan", "--base", "master", "--branch", "feat"];
 
     test("uses are read from M, not T: an import the base repointed in a cleanly joined file is not DANGLING; its twin is", async () => {
@@ -1208,7 +1209,7 @@ describe("3.C the forward walk, unit grain and BOTH", () => {
     });
 });
 
-describe("3.D ambient", () => {
+describe.concurrent("3.D ambient", () => {
     const plan = ["plan", "--base", "master", "--branch", "feat"];
     const config = JSON.stringify({
         git: {
@@ -1280,7 +1281,7 @@ describe("3.D ambient", () => {
     });
 });
 
-describe("plan --run with no --layer", () => {
+describe.concurrent("plan --run with no --layer", () => {
     test("prints one row per branch and puts the branch whose conflict triples cover the most others first", async () => {
         const repo = await TestRepo.create();
         repos.push(repo);
@@ -1322,7 +1323,7 @@ describe("plan --run with no --layer", () => {
     });
 });
 
-describe("--result worktree", () => {
+describe.concurrent("--result worktree", () => {
     test("judges the working tree through a temporary index; the real index and the files stay as they were", async () => {
         const fx = await build({
             o: { "a.ts": SRC, "b.ts": SRC },
@@ -1350,7 +1351,7 @@ describe("--result worktree", () => {
     });
 });
 
-describe("verify reads the site of a base-side row from R", () => {
+describe.concurrent("verify reads the site of a base-side row from R", () => {
     const old = "export const x = 1;\n";
     const gone = {
         o: { "lib/old.ts": old, "lib/keep.ts": "export const k = 1;\n" },
@@ -1466,7 +1467,7 @@ describe("verify reads the site of a base-side row from R", () => {
     });
 });
 
-describe("the state folder", () => {
+describe.concurrent("the state folder", () => {
     test("a state file is written to a temporary file and renamed into place", async () => {
         const repo = await TestRepo.create();
         repos.push(repo);
@@ -1568,7 +1569,7 @@ describe("the state folder", () => {
     });
 });
 
-describe("PR 881 review: references, resolution and unit matching", () => {
+describe.concurrent("PR 881 review: references, resolution and unit matching", () => {
     const view = (files: Record<string, string>): TreeView => ({
         name: "B",
         files: new Map(Object.keys(files).map((p) => [p, p])),
@@ -1621,7 +1622,7 @@ describe("PR 881 review: references, resolution and unit matching", () => {
     });
 });
 
-describe("PR 881 review: the forward walk", () => {
+describe.concurrent("PR 881 review: the forward walk", () => {
     const plan = ["plan", "--base", "master", "--branch", "feat"];
 
     test("a re-export depends on the names it passes on; each finding lists only the files that take that name", async () => {
@@ -1670,7 +1671,7 @@ describe("PR 881 review: the forward walk", () => {
     });
 });
 
-describe("PR 821 review: two mock calls on one line", () => {
+describe.concurrent("PR 821 review: two mock calls on one line", () => {
     test("reads the factory of the call for the asked module, not the first call on the line", () => {
         const text = 'jest.mock("./a", () => ({ alpha: 1 })); jest.mock("./b", () => ({ beta: 2 }));\n';
 
@@ -1687,7 +1688,7 @@ describe("PR 821 review: two mock calls on one line", () => {
     });
 });
 
-describe("PR 890 review: trailing commas, clean markers and the reclaim guard", () => {
+describe.concurrent("PR 890 review: trailing commas, clean markers and the reclaim guard", () => {
     test("a trailing comma goes only outside strings", () => {
         const text = '{ "paths": { "@a/*": ["src/a,}/*",], }, "list": [1, 2,], "note": "x,]" , }';
 
