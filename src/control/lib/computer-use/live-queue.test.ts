@@ -190,7 +190,9 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
                     row.value = value;
                 } else if (row) {
                     app.log.push("strict");
-                    press(row, args.includes("--double") ? "double " : "");
+                    const held = flag(args, "--modifiers");
+                    const isRight = flag(args, "--button") === "right";
+                    press(row, args.includes("--double") ? "double " : held ? `${held} ` : isRight ? "right " : "");
                 }
                 return { ok: true, dispatchState: "dispatched", after: snapshot() };
             }
@@ -352,6 +354,53 @@ test("a wrong name sends nothing, and the planner reads why", async () => {
     expect(result).toMatchObject({ ok: true, completed: 1, rounds: [{ dropped: 1 }, { dropped: 0 }] });
     expect(w.prompts[1]).toContain('PROBLEM: There is no control named "Exprt".');
     expect(w.app.sent).toEqual(["Export"]);
+});
+
+test("a name that the goal gives gets the time of a slow window, and another name does not", async () => {
+    const goal = "Open the report and press Mark as read";
+    const press = (label: string, app: App) => {
+        if (label === "Open") {
+            setTimeout(() => app.others.push({ id: 11, title: "Report", rows: [button("Mark as read")] }), 1900);
+        }
+    };
+    const w = world({ rows: ["Open"], goal, press, script: ['click "Open"\nclick "Mark as read"\ndone'] });
+    // The window comes later than any other name may take.
+    const other = world({ rows: ["Open"], goal, press, script: ['click "Open"\nclick "Archive"\ndone', 'stop "no"'] });
+    const [given, guessed] = await Promise.all([w.run(), other.run()]);
+    expect(given).toMatchObject({ ok: true, completed: 2, rounds: [{}] });
+    expect(guessed).toMatchObject({ ok: false, rounds: [{ held: 'There is no control named "Archive".' }, {}] });
+});
+
+/** A list of 30 lines that shows five of them, and what a scroll does to it. */
+function longList() {
+    let top = 0;
+    const page = () => [
+        { role: "AXScrollArea", label: "Invoices" },
+        ...Array.from({ length: 5 }, (_, i) => button(`Invoice ${top + i}`)),
+    ];
+    const native = (args: string[], app: App) => {
+        if (args[0] !== "act" || flag(args, "--action") !== "scroll") {
+            return undefined;
+        }
+        top = Math.min(25, top + 5);
+        app.sent.push("scroll");
+        app.rows = page();
+        return { ok: true, dispatchState: "dispatched" };
+    };
+    return { rows: page(), native };
+}
+
+test("one step scrolls through a long list until the text is there, and the end of the list ends it", async () => {
+    const found = world({
+        ...longList(),
+        script: ['scroll down in "Invoices" until "Invoice 17"\nclick "Invoice 17"\ndone'],
+    });
+    expect(await found.run()).toMatchObject({ ok: true, completed: 2, rounds: [{}] });
+    expect(found.app.sent).toEqual(["scroll", "scroll", "scroll", "Invoice 17"]);
+    const missing = world({ ...longList(), script: ['scroll down until "Invoice 99"', 'stop "not in the list"'] });
+    const result = await missing.run();
+    expect(result.rounds[0].held).toBe('This is the end, and "Invoice 99" did not come up.');
+    expect(missing.app.sent).toHaveLength(6);
 });
 
 test("the same wrong name twice ends the run without any input", async () => {
@@ -874,7 +923,21 @@ test("names without an action are dragged and opened with the mouse, and a drag 
     });
     expect(await w.run()).toMatchObject({ ok: false, completed: 2 });
     expect(w.app.sent).toEqual(["drag 60,18 to 60,38", "double Archive"]);
+    const once = world({ rows: ["Invoice 1"], script: ['double click "Invoice 1"\ndone'] });
+    await once.run();
+    // The row is a button, which a double click would press twice.
+    expect(once.app.sent).toEqual(["Invoice 1"]);
     expect(w.questions).toMatchObject([{ steps: [{ label: 'Drag "Report" to "Trash"' }] }]);
+});
+
+test("a click with the mouse right after a quick press takes the control of the new window state", async () => {
+    const w = world({
+        rows: ["Refresh", said("Report"), said("Archive")],
+        script: ['click "Refresh"\ncmd click "Archive"\nright click "Report"\ncmd click "Refresh"', "done"],
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 3 });
+    expect(w.app.sent).toEqual(["Refresh", "cmd Archive", "right Report"]);
+    expect(w.prompts[1]).toContain('"Refresh" is a button, and it takes only a plain click.');
 });
 
 test("when presses the moment its text is there, and never something that needs a yes", async () => {
@@ -892,6 +955,23 @@ test("when presses the moment its text is there, and never something that needs 
     expect(await w.run()).toMatchObject({ ok: true, completed: 1, steps: [{}, { via: "react", reactMs: 4 }] });
     expect(w.prompts[1]).toContain('"Send" needs a yes from the user');
     expect(w.app.sent).toEqual(["Join"]);
+});
+
+test("when also sees the text that a new window brings", async () => {
+    let waits = 0;
+    const w = world({
+        rows: ["Open report"],
+        script: ['click "Open report"\nwhen "Report" click "Mark as read"\ndone'],
+        native(args, app) {
+            if (args[0] === "react" && ++waits === 2) {
+                app.others.push({ id: 11, title: "Report", rows: [button("Mark as read")] });
+                return { ok: true, fired: false };
+            }
+            return undefined;
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { requests: 1 } });
+    expect(w.app.sent).toEqual(["Open report", "Mark as read"]);
 });
 
 test("new words end a wait for something that never comes", async () => {

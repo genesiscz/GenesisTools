@@ -41,8 +41,11 @@ Rules:
 Use only names from the CONTROLS list, or names that a step before it will surely bring up. Copy a name exactly.
 A line of VISIBLE TEXT is a name too when no control has it: you can click, double click, right click, drag, copy and show it.
 When a step opens a window or a dialog, the steps after it work there by themselves. When it closes, they work in the window before it.
-Write as many steps as you can foresee. When a later step depends on something you cannot know yet, end your list after the last step you are sure of: you get the new window and continue.
-Write expect after a step only when the next step needs its result, or as proof at the end.
+Write the whole list in one reply, to the end of the goal, and close it with done. You do not have to see the result of a step first: the program checks each step, and when one does not fit you get the window again.
+A name that the goal gives for a later dialog or window is known. Write its step now: the program waits until the name is there.
+Leave done out only when the next step needs something that neither the goal nor this window tells you. The list then ends after the last step you are sure of, and you get the new window.
+Write expect after a step only when the next step needs its result, or as proof before done.
+When the user asks where something is, or asks you to point at it, write show before answer.
 Write look when the thing you need has no name in the list: you get a picture of the window.
 Use menu for a command that has no control. A wrong path does no harm: you get the names that exist.
 Type only text that the goal contains.
