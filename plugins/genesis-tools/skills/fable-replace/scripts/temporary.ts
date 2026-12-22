@@ -109,12 +109,17 @@ const readOrNull = (abs: string): Buffer | null => {
     }
 };
 
+/** Null when `ps` gave no answer. It exits 1 and prints nothing for a process that does not exist. */
 const processInfo = (pid: number): { dead: boolean; started: string } | null => {
     // lint-rules-ignore: the skill folder runs without this repository, so the kernel readers cannot be imported
     const ps = spawnSync("ps", ["-o", "state=,lstart=", "-p", String(pid)], {
         encoding: "utf8",
         env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
     });
+    if (ps.status === 1 && ps.stdout === "" && ps.stderr === "") {
+        return { dead: true, started: "" };
+    }
+
     const line = ps.status === 0 ? ps.stdout.trim() : "";
     const at = line.indexOf(" ");
     return at < 0 ? null : { dead: line.startsWith("Z"), started: line.slice(at).trim() };
@@ -124,14 +129,6 @@ const processInfo = (pid: number): { dead: boolean; started: string } | null => 
 const ownerAlive = (record: PendingRecord): boolean => {
     if (record.finished) {
         return false;
-    }
-
-    try {
-        process.kill(record.pid, 0);
-    } catch (err) {
-        if (errorCode(err) === "ESRCH") {
-            return false;
-        }
     }
 
     const info = processInfo(record.pid);
@@ -296,6 +293,7 @@ const killGroup = (pid: number): void => {
         if (process.platform === "win32") {
             spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
         } else {
+            // pid-verified: negative pid = the process group of the child this run just spawned
             process.kill(-pid, "SIGKILL");
         }
     } catch (err) {
@@ -512,6 +510,7 @@ const runSwapped = async ({
         release();
         // With no other listener the signal must still end this process, as it would have.
         if (process.listenerCount(signal) === 0) {
+            // pid-verified: this process
             process.kill(process.pid, signal);
         }
     };

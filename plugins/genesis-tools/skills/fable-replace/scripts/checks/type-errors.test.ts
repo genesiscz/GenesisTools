@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { FableReplaceError } from "../internal";
 import { run as sweep } from "../sweep-many-files";
 import { checkTypes } from "./type-errors";
@@ -199,7 +200,7 @@ describe("checkTypes: no verdict is unknown, never clean", () => {
         expect(result.unknown).toContain("timed out");
         const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8"));
         await Bun.sleep(200);
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(isProcessAlive(pid)).toBe(false);
     });
 
     test("a compiler that leaves a child running still answers", async () => {

@@ -160,6 +160,7 @@ const runBiome = (biome: Biome, abs: string, input: string, timeoutMs: number): 
         const kill = (): void => {
             try {
                 if (grouped && child.pid !== undefined) {
+                    // pid-verified: negative pid = the process group of the child spawned above
                     process.kill(-child.pid, "SIGKILL");
                 } else {
                     child.kill("SIGKILL");
