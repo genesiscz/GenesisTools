@@ -173,22 +173,20 @@ struct MeetingsRecordingPage: View {
                                      detail: "When Wispr Flow records a meeting, the screen is recorded too: frames when it changes, with OCR.",
                                      identifier: "meetings.autostart",
                                      isOn: Binding(get: { auto?.enabled ?? false }, set: { model.setAutostart($0) }))
-                Divider()
-                Group {
-                    NativeSettingsToggle("Notify when it starts", detail: auto?.enabled == true ? "A notification says a recording began by itself."
-                                                                                              : "Turn on recording with Wispr Flow first.",
-                                         identifier: "meetings.autostart.notify",
-                                         isOn: Binding(get: { auto?.notify ?? true },
-                                                       set: { model.set(["sources", "wisprflow", "autoRecord", "notify"], $0) }))
+                autostartOptions("wisprflow", auto, identifier: "meetings.autostart",
+                                 whenOff: "Turn on recording with Wispr Flow first.")
+            }
+            if let recorder = settings.recorder {
+                NativeSettingsCard("Autostart without Wispr Flow") {
+                    NativeSettingsToggle("Record calls in Teams and Google Meet",
+                                         detail: "A recording starts when one of them uses the microphone and stops when the call ends, also when no other app records it.",
+                                         identifier: "meetings.autostart.recorder",
+                                         isOn: Binding(get: { recorder.autoRecord.enabled },
+                                                       set: { model.set(["sources", "recorder", "autoRecord", "enabled"], $0,
+                                                                        done: $0 ? "Calls are recorded by themselves" : "Calls are not recorded by themselves") }))
+                    autostartOptions("recorder", recorder.autoRecord, identifier: "meetings.autostart.recorder",
+                                     whenOff: "Turn on the recording of calls first.")
                 }
-                .disabled(auto?.enabled != true)
-                Divider()
-                NativeSettingsToggle("Show missing permissions in the widget",
-                                     detail: "Checks at watcher startup and every hour while autostart is on.",
-                                     identifier: "meetings.autostart.permissionCard",
-                                     isOn: Binding(get: { auto?.permissionCard ?? true },
-                                                   set: { model.set(["sources", "wisprflow", "autoRecord", "permissionCard"], $0) }))
-                    .disabled(auto?.enabled != true)
             }
 
             NativeSettingsCard("Capture", subtitle: costLine(model.cost)) {
@@ -250,6 +248,26 @@ struct MeetingsRecordingPage: View {
     /// every slow check.
     private func costText(_ seconds: Double?, when: String = "while the screen keeps changing") -> String? {
         seconds.map { "Up to \(MeetingsFormat.cpu($0)) \(when)." }
+    }
+
+    /// The two choices each source of the autostart has: `sources.<id>.autoRecord.notify` and `.permissionCard`.
+    @ViewBuilder
+    private func autostartOptions(_ source: String, _ auto: MeetingsSettings.Source.AutoRecord?, identifier: String,
+                                  whenOff: String) -> some View {
+        let on = auto?.enabled == true
+        Divider()
+        NativeSettingsToggle("Notify when it starts", detail: on ? "A notification says a recording began by itself." : whenOff,
+                             identifier: "\(identifier).notify",
+                             isOn: Binding(get: { auto?.notify ?? true },
+                                           set: { model.set(["sources", source, "autoRecord", "notify"], $0) }))
+            .disabled(!on)
+        Divider()
+        NativeSettingsToggle("Show missing permissions in the widget",
+                             detail: "Checks at watcher startup and every hour while autostart is on.",
+                             identifier: "\(identifier).permissionCard",
+                             isOn: Binding(get: { auto?.permissionCard ?? true },
+                                           set: { model.set(["sources", source, "autoRecord", "permissionCard"], $0) }))
+            .disabled(!on)
     }
 
     private func costLine(_ state: Loadable<CaptureCost>) -> String {
