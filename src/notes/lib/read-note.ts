@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { copyToFreeName } from "@genesiscz/utils/fs/copy-free-name";
 import { type ComposeInput, composeNote, type NoteWindow } from "./compose";
 import { resolveMediaFile } from "./media";
@@ -48,7 +49,7 @@ export function pickNote(store: NoteStore, ref: string): NoteSummary {
     const candidates = store.findNotes(ref);
 
     if (candidates.length === 0) {
-        throw new Error(`No note matches "${ref}". Try: tools notes list --query "${ref}"`);
+        throw new Error(`No note matches "${ref}". Try: ${toolCommand("notes list", "--query", ref)}`);
     }
 
     if (candidates.length > 1) {

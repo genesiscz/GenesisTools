@@ -43,7 +43,7 @@ export async function enableSampler(every: string): Promise<SamplerStatus> {
         timeoutMs: 60_000,
         priority: "low",
         retention: { maxAgeDays: 3, minRuns: 20 },
-        description: `One power reading into tools metrics (${command})`,
+        description: `One power reading into ${toolCommand("metrics")} (${command})`,
     });
     log.debug({ task: SAMPLE_TASK_NAME, every, command }, "power: sampler task registered");
     return samplerStatus();

@@ -1,3 +1,4 @@
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger, out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
 import { formatLocal } from "../lib/dates";
@@ -22,7 +23,7 @@ export function listCommand(options: ListOptions): void {
 
         if (notes.length === 0) {
             out.log.warn(
-                "No notes matched. An empty result can also mean a missing privacy grant: run tools macos permissions."
+                `No notes matched. An empty result can also mean a missing privacy grant: run ${toolCommand("macos permissions")}.`
             );
             return;
         }

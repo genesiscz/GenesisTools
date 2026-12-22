@@ -294,7 +294,7 @@ export function registerConfigCommand(program: Command): void {
                 return;
             }
 
-            await saveEditedTask(edited, "tools daemon config add");
+            await saveEditedTask(edited, toolCommand("daemon config add"));
             p.log.success(`Task "${edited.task.name}" created`);
         });
 
