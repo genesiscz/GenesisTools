@@ -43,6 +43,7 @@ import {
     captureBlockersStatusLines,
     neverCaptureCostLines,
     quitCaptureBlockersNow,
+    startNeverCapture,
 } from "./never-capture";
 import { meetingBadges, meetingsOverview } from "./overview";
 import { removeProject, renameProject, restoreProject } from "./project-admin";
@@ -971,6 +972,20 @@ describe("never-capture windows: status, cost, blockers and the setting", () => 
         expect(unlisted.listed).toBe(false);
         expect(unlisted.apps).toBeUndefined();
         expect(neverCaptureCostLines(unlisted)[0]).toContain("the recorder cannot list them");
+    });
+
+    test("a recording without system sound names no sound path; the others name the tap or the display stream", async () => {
+        const settings = meetingsConfigSchema.parse({}).global.capture.recorders.native.neverCapture;
+        const status = async (systemSound: "session" | "pieces" | "none") =>
+            (await startNeverCapture({ recorder: new BlockerRecorder([dimmer]), settings, systemSound }))?.setup.status;
+
+        expect((await status("session"))?.sound).toBe("tap");
+        expect((await status("pieces"))?.sound).toBe("stream");
+        const silent = await status("none");
+        expect(silent?.sound).toBe("none");
+        expect(captureBlockersStatusLines(silent!, true)).toEqual([
+            "Never-capture windows: Dimmer on displays 1, 2 and 4. Frames come by screenshot.",
+        ]);
     });
 
     test("blockers --quit quits only the allow-listed app and names the config key for the others", async () => {

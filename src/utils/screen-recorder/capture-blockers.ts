@@ -72,7 +72,8 @@ export const captureBlockersStatusSchema = z.object({
     apps: z.array(z.object({ name: z.string(), bundleId: z.string().optional(), displays: z.array(z.number()) })),
     action: z.enum(NEVER_CAPTURE_ACTIONS),
     frames: z.enum(["screenshot", "stream"]),
-    sound: z.enum(["tap", "stream"]),
+    /** The path of the system sound; `none` for a recording that takes no system sound. */
+    sound: z.enum(["tap", "stream", "none"]),
     quit: z.array(z.object({ name: z.string(), bundleId: z.string().optional(), path: z.string().optional() })),
     /** Set while the frames are on the stream although the recording may take screenshots. */
     streamReason: z.enum(STREAM_REASONS).optional(),

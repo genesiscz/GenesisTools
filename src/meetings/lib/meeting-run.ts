@@ -328,13 +328,11 @@ export class MeetingRun {
             return;
         }
 
+        const takesSystemSound = this.deps.recorder.supports.audio && this.audio.sources.includes("system");
         const start = await startNeverCapture({
             recorder: this.deps.recorder,
             settings,
-            soundSession:
-                this.deps.recorder.supports.audio &&
-                this.audioMode === "session" &&
-                this.audio.sources.includes("system"),
+            systemSound: takesSystemSound ? this.audioMode : "none",
             onQuit: (apps) => this.quitForRecording.push(...apps),
         });
 
