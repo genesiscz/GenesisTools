@@ -229,6 +229,7 @@ export async function getCommand(input: string, options: GetOptions): Promise<vo
         out.printlnErr(chalk.dim("  https://raw.githubusercontent.com/owner/repo/ref/path"));
         out.printlnErr(chalk.dim("  https://github.com/owner/repo/commit/SHA"));
         out.printlnErr(chalk.dim("  Any of the above with #L10 or #L10-L20 line references"));
+        await out.flush();
         process.exit(1);
     }
 
