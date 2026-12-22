@@ -94,12 +94,21 @@ export function reasonToRun({
         return "shared config";
     }
 
-    const key = (file: string) => resolve(file).toLowerCase();
-    if (changes.files.some((file) => program.has(key(file)))) {
+    if (changes.files.some((file) => program.has(programKey(file)))) {
         return "in its program";
     }
 
-    return changes.added.some((file) => TS_FILE.test(file) && !program.has(key(file))) ? "new file" : null;
+    return changes.added.some((file) => TS_FILE.test(file) && !program.has(programKey(file))) ? "new file" : null;
+}
+
+/**
+ * One spelling per file. macOS keeps /tmp and /var under /private, and the compiler records whichever of the two the
+ * shell's PWD had, while git answers with the other: in a worktree under /tmp no changed file was ever found.
+ */
+export function programKey(file: string): string {
+    return resolve(file)
+        .toLowerCase()
+        .replace(/^\/private(?=\/(?:tmp|var)\/)/, "");
 }
 
 function git(args: string[], cwd?: string): string | null {
@@ -253,9 +262,7 @@ export function programFiles(buildInfo: string): Set<string> | null {
 
     const base = dirname(buildInfo);
     return new Set(
-        names
-            .filter((name): name is string => typeof name === "string")
-            .map((name) => resolve(base, name).toLowerCase())
+        names.filter((name): name is string => typeof name === "string").map((name) => programKey(resolve(base, name)))
     );
 }
 
