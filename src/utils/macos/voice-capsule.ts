@@ -70,7 +70,7 @@ export function openVoiceCapsule(options: OpenVoiceCapsuleOptions = {}): VoiceCa
         argv.push("--screen", options.screen);
     }
 
-    log.info({ argv }, "spawning the voice capsule face");
+    log.debug({ argv }, "spawning the voice capsule face");
     const stopSpawn = prof.start("capsule-spawn");
     const child = Bun.spawn(argv, { stdin: "pipe", stdout: "inherit", stderr: "pipe" });
     stopSpawn();
@@ -88,7 +88,7 @@ function watchExit(child: CapsuleChild): void {
     void child.exited
         .then(async (code) => {
             const stderr = child.stderr ? await new Response(child.stderr as ReadableStream).text() : "";
-            log.info({ pid: child.pid, code, stderr: stderr.trim().slice(0, 500) }, "voice capsule face exited");
+            log.debug({ pid: child.pid, code, stderr: stderr.trim().slice(0, 500) }, "voice capsule face exited");
         })
         .catch((error: unknown) => {
             log.debug({ error }, "voice capsule exit watch failed");
