@@ -17,6 +17,9 @@ import {
 import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
 import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } from "../signal/VerifiedPcm";
 
+/** What one side of a recording does in a span: it speaks, it is silent, or only the end of a turn reaches in. */
+export type SideActivity = (span: Pick<LineSpan, "fromSec" | "toSec">) => Hearing["opposite"];
+
 export interface Hearing extends LineSpan {
     side: Seat;
     /** The recorder's times and the sound disagree about the channel, and this chose `side`. For a guess only. */
@@ -132,37 +135,45 @@ export class RecordingObservations {
         }));
     }
 
-    activityAt(line: Pick<LineSpan, "fromSec" | "toSec">): Hearing["opposite"] {
-        const { pcm, clock, route, verified } = this.track;
-        const span = transcriptToSamples(clock, line);
-        if (!verified || !span || !containsSamples(pcm.address, span)) {
-            return undefined;
-        }
-        const overlaps = (turn: PhysicalSpan) => turn.fromSample < span.toSample && turn.toSample > span.fromSample;
-        if (route.overlapWarnings.some(overlaps)) {
-            return "speech";
-        }
-        // Whole-second transcript times can include the other speaker's last phoneme.
-        // Count only turns at the two edges. Even a brief interruption inside is speech.
-        const margin = Math.min(pcm.address.sampleRate / 2, (span.toSample - span.fromSample) / 20);
-        let head = 0;
-        let tail = 0;
-        for (const turn of route.result.turns) {
-            if (!overlaps(turn)) {
-                continue;
+    /** Reads what this side does in a span. The reader outlives the observation and holds none of its audio. */
+    activity(): SideActivity {
+        const {
+            pcm: { address },
+            clock,
+            route,
+            verified,
+        } = this.track;
+        return (line) => {
+            const span = transcriptToSamples(clock, line);
+            if (!verified || !span || !containsSamples(address, span)) {
+                return undefined;
             }
-            if (turn.fromSample <= span.fromSample && turn.toSample - span.fromSample <= margin) {
-                head = Math.max(head, turn.toSample - span.fromSample);
-            } else if (turn.toSample >= span.toSample && span.toSample - turn.fromSample <= margin) {
-                tail = Math.max(tail, span.toSample - turn.fromSample);
-            } else {
+            const overlaps = (turn: PhysicalSpan) => turn.fromSample < span.toSample && turn.toSample > span.fromSample;
+            if (route.overlapWarnings.some(overlaps)) {
                 return "speech";
             }
-        }
-        if (head + tail > margin) {
-            return "speech";
-        }
-        return head || tail ? "edge" : "clear";
+            // Whole-second transcript times can include the other speaker's last phoneme.
+            // Count only turns at the two edges. Even a brief interruption inside is speech.
+            const margin = Math.min(address.sampleRate / 2, (span.toSample - span.fromSample) / 20);
+            let head = 0;
+            let tail = 0;
+            for (const turn of route.result.turns) {
+                if (!overlaps(turn)) {
+                    continue;
+                }
+                if (turn.fromSample <= span.fromSample && turn.toSample - span.fromSample <= margin) {
+                    head = Math.max(head, turn.toSample - span.fromSample);
+                } else if (turn.toSample >= span.toSample && span.toSample - turn.fromSample <= margin) {
+                    tail = Math.max(tail, span.toSample - turn.fromSample);
+                } else {
+                    return "speech";
+                }
+            }
+            if (head + tail > margin) {
+                return "speech";
+            }
+            return head || tail ? "edge" : "clear";
+        };
     }
 
     /** The grouping's turns inside a line, in order of their start; empty when the line is outside the track. */

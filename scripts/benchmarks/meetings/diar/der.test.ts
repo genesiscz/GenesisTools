@@ -29,6 +29,7 @@ import {
     type HearingDump,
     measureSamples,
     measureWindows,
+    offeredGroup,
     type Piece,
     type SAMPLE_GUARDS,
     windowRules,
@@ -499,6 +500,16 @@ describe("sample windows", () => {
             heard(6, [clean(0, 32_000, "g1")], { kind: "echo" }),
         ],
     };
+
+    it("offers the part of a line in which the other side is silent, and never the whole line", () => {
+        const [whole, part] = windowRules(["exclusive-turn", "dominant-stretch"], false).map((rule) => rule.sampler);
+        const pieces = [clean(0, 40_000, "g1"), clean(40_000, 44_000, "g2")];
+        const spoken = { refusal: "opposite-speech" };
+        expect(offeredGroup(heard(7, pieces, spoken), part!, 16_000)).toBeUndefined();
+        expect(offeredGroup(heard(7, pieces, { ...spoken, cleanWindow: true }), part!, 16_000)).toBe("g1");
+        const single = heard(8, [clean(0, 32_000, "g1")], { ...spoken, cleanWindow: true });
+        expect(offeredGroup(single, whole!, 16_000)).toBeUndefined();
+    });
 
     const ear = (person: string): PersonTruth => ({ person, kind: "ear", strong: true });
     const truth = new Map<number, PersonTruth>([

@@ -83,7 +83,10 @@ export interface HeardLine {
     /** The voice group of the window that the replay's sampler offered. */
     readonly window?: string;
     readonly cleanWindow: boolean;
-    /** The first refusal of the line's clean window that does not depend on the sampler. */
+    /**
+     * The first refusal of the whole line that does not depend on the sampler. A line can have it and a clean window:
+     * the other side speaks in the line and is silent in the part that the replay's sampler offered.
+     */
     readonly refusal?: string;
     readonly pieces: readonly Piece[];
 }
@@ -166,7 +169,7 @@ export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: numbe
     const intervals = intervalsOf(line);
     const first = intervals[0];
     const last = intervals.at(-1);
-    if (!line.verified || line.kind === "echo" || line.refusal || !first || !last) {
+    if (!line.verified || line.kind === "echo" || (line.refusal && !line.cleanWindow) || !first || !last) {
         return undefined;
     }
 
@@ -183,7 +186,11 @@ export function offeredGroup(line: HeardLine, sampler: VoiceSampler, rate: numbe
     // The engine's rule (`offersAnotherVoice`): a part of a line counts only when its voice leads the line.
     const { fromSample, toSample, group } = offer.window;
     const whole = fromSample === first.fromSample && toSample === last.toSample;
-    return whole || mainGroup(line, rate) === group ? group : undefined;
+    if (whole) {
+        return line.refusal ? undefined : group;
+    }
+
+    return mainGroup(line, rate) === group ? group : undefined;
 }
 
 /** The exclusive seconds of each voice group on each ear-named line, as samples. */

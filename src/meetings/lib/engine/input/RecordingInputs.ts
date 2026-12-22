@@ -37,7 +37,7 @@ import { KeptDetections } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
 import type { HeardPart } from "../identity/ChannelCuts";
 import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
-import { earNamedVoices, offersAnotherVoice, sampleProof } from "../learning/heard-voice";
+import { earNamedVoices, offersAnotherVoice, oppositeOfSample, sampleProof } from "../learning/heard-voice";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
@@ -49,6 +49,7 @@ import {
     type Hearing,
     RecordingObservations,
     type SamplingTally,
+    type SideActivity,
 } from "./RecordingObservations";
 
 const scope = profiler.scope("meetings-parts");
@@ -371,11 +372,12 @@ export class RecordingInputs {
                 }
                 const opposite = new Map<number, NonNullable<Hearing["opposite"]>>();
                 const start = this.report.hearings.length;
+                const activity: Partial<Record<Seat, SideActivity>> = {};
                 for (const seat of ["mic", "call"] as const) {
                     const channel = channelForSeat({ seat, layout: pieceLayout });
                     if (channel !== undefined) {
                         stage = seat;
-                        await this.measureChannel({ piece: bound, seat, channel, opposite });
+                        activity[seat] = await this.measureChannel({ piece: bound, seat, channel, opposite });
                     }
                 }
                 for (const [index, status] of opposite) {
@@ -399,9 +401,9 @@ export class RecordingInputs {
                             : this.request.measurements
                               ? "measured-clock"
                               : undefined;
-                    const after =
-                        status !== "clear"
-                            ? `opposite-${status ?? "unmeasured"}`
+                    const refusalAt = (other: Hearing["opposite"]) =>
+                        other !== "clear"
+                            ? `opposite-${other ?? "unmeasured"}`
                             : !key || !line
                               ? "no-line-key"
                               : line.tie
@@ -415,6 +417,7 @@ export class RecordingInputs {
                                       : row.side === "mic" && !(line.echoOfCall !== undefined && line.echoOfCall <= 0.1)
                                         ? "echo-of-call"
                                         : undefined;
+                    const after = refusalAt(status);
                     const otherRefusal = before ?? after;
                     if (otherRefusal) {
                         row.otherRefusal = otherRefusal;
@@ -424,7 +427,7 @@ export class RecordingInputs {
                         ? `whole-${row.notWhole ?? "unknown"}`
                         : offersAnotherVoice(row)
                           ? "stretch-not-main"
-                          : after;
+                          : refusalAt(oppositeOfSample(row, activity[row.side === "mic" ? "call" : "mic"]));
                     const refused = before ?? offered;
                     this.countLine(refused ?? "clean-window");
                     if (!refused && physical !== undefined && key && row.window) {
@@ -485,7 +488,7 @@ export class RecordingInputs {
         seat: Seat;
         channel: 0 | 1;
         opposite: Map<number, NonNullable<Hearing["opposite"]>>;
-    }) {
+    }): Promise<SideActivity | undefined> {
         const { engine, inputs, signal } = this.request;
         const zeroSec = piece.offsetMs / 1000;
         const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
@@ -497,7 +500,7 @@ export class RecordingInputs {
         // A side with no line of its own is still the other side's opposite. Without its turns, every line of a
         // meeting that one side alone spoke in stays "opposite-unmeasured" and offers no clean window.
         if (!inPiece.length) {
-            return;
+            return undefined;
         }
         const { clock, pcm, clamped, sampleCount } = await decodeTrack({
             piece,
@@ -543,7 +546,7 @@ export class RecordingInputs {
             });
         if (!route) {
             this.countLine("no-detector-result", lines.length);
-            return;
+            return undefined;
         }
         const observation = new RecordingObservations({
             pcm,
@@ -552,6 +555,7 @@ export class RecordingInputs {
             seat,
             verified: piece.verified && engine.diarizer.needsProjection,
         });
+        const activityAt = observation.activity();
         const echoes = (line: LineEvidence) =>
             seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5);
         for (const line of inputs.measuredLines!) {
@@ -574,7 +578,7 @@ export class RecordingInputs {
                 }
                 continue;
             }
-            const activity = observation.activityAt({ fromSec: line.startSec, toSec: line.endSec });
+            const activity = activityAt({ fromSec: line.startSec, toSec: line.endSec });
             if (activity) {
                 opposite.set(line.index, activity);
             }
@@ -635,6 +639,8 @@ export class RecordingInputs {
                 this.observations.set(line.index, { track: observation, hearing, file: piece.path });
             }
         }
+
+        return activityAt;
     }
 
     /**

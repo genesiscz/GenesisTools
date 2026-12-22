@@ -8,7 +8,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import type { Seat } from "../../sound";
 import { mergeMatcher } from "../../speaker-scores";
 import { lendsItsName } from "../identity/MainVoice";
-import type { Hearing } from "../input/RecordingObservations";
+import type { Hearing, SideActivity } from "../input/RecordingObservations";
 import { type CleanWindow, stretchOf, type VoiceStretch, windowKey } from "./material";
 
 /**
@@ -111,6 +111,17 @@ export function heardVoiceOf(hearing: Hearing): HeardVoice | undefined {
 /** Whether the sampler offers a part of the line that is not spoken by the voice that leads the line. */
 export function offersAnotherVoice({ window, wholeVoice, main }: Hearing): boolean {
     return !!window && !wholeVoice && !(main && lendsItsName(main) && main.group === window.group);
+}
+
+/**
+ * What the other side does in the seconds of a line's sample. That side can speak in the line and be silent in the part
+ * that the sampler offers, so the part is asked on its own.
+ */
+export function oppositeOfSample(
+    { window, wholeVoice, opposite }: Pick<Hearing, "window" | "wholeVoice" | "opposite">,
+    other: SideActivity | undefined
+): Hearing["opposite"] {
+    return window && !wholeVoice && opposite !== "clear" ? other?.(window) : opposite;
 }
 
 /** The proof of a line's offered sample. It binds the offered seconds, so a whole line cannot claim a part's proof. */

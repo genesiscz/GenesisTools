@@ -1394,14 +1394,15 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     const read = (index: number, fromSec: number, toSec: number, echo = false) =>
         measured.observe({ index, fromSec, toSec }, engine.sampler, echo);
     const clean = read(0, 3, 7);
-    expect(measured.activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
-    expect(measured.activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
+    const activityAt = measured.activity();
+    expect(activityAt({ fromSec: 3, toSec: 4 })).toBe("speech");
+    expect(activityAt({ fromSec: 14, toSec: 15 })).toBe("clear");
     // A word ending 30 ms into the next second is boundary evidence, never clean silence.
-    expect(measured.activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
-    expect(measured.activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
-    expect(measured.activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
+    expect(activityAt({ fromSec: 13.97, toSec: 14.97 })).toBe("edge");
+    expect(activityAt({ fromSec: 13.91, toSec: 14.91 })).toBe("speech");
+    expect(activityAt({ fromSec: 14, toSec: 16 })).toBeUndefined();
     const provisional = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: false });
-    expect(provisional.activityAt({ fromSec: 14, toSec: 15 })).toBeUndefined();
+    expect(provisional.activity()({ fromSec: 14, toSec: 15 })).toBeUndefined();
     expect(clean).toMatchObject({ index: 0, side: "mic", kind: "single", verified: true });
     expect(clean?.samples).toBeGreaterThan(0);
     expect(clean?.wholeVoice).toBe(true);
@@ -1423,7 +1424,7 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(stretch?.notWhole).toBeUndefined();
     expect(stretch?.window?.toSec).toBeCloseTo(7, 6);
     // The voice that leads the line speaks the stretch, so its proof keeps the stretch's own seconds under its own key.
-    const { offersAnotherVoice, sampleProof } = await import("./engine/learning/heard-voice");
+    const { offersAnotherVoice, oppositeOfSample, sampleProof } = await import("./engine/learning/heard-voice");
     const source = { sourceSha: "a".repeat(64), lineKey: "line", channel: 0 as const };
     expect(offersAnotherVoice(stretch!)).toBe(false);
     expect(offersAnotherVoice(clean!)).toBe(false);
@@ -1438,6 +1439,14 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(offersAnotherVoice({ ...stretch!, window: { fromSec, toSec, group: "another" } })).toBe(true);
     expect(offersAnotherVoice({ ...stretch!, main: undefined })).toBe(true);
     expect(offersAnotherVoice({ ...stretch!, main: { ...stretch!.main!, share: 0.5 } })).toBe(true);
+    // The other side speaks at 7.2 s: in the line, and not in its stretch. A whole line is asked as the line it is.
+    const other = (span: { fromSec: number; toSec: number }) =>
+        span.fromSec < 7.4 && span.toSec > 7.2 ? ("speech" as const) : ("clear" as const);
+    expect(other({ fromSec: 3, toSec: 7.5 })).toBe("speech");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, other)).toBe("clear");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, () => "edge")).toBe("edge");
+    expect(oppositeOfSample({ ...stretch!, opposite: "speech" }, undefined)).toBeUndefined();
+    expect(oppositeOfSample({ ...clean!, opposite: "speech" }, () => "clear")).toBe("speech");
     // The line has no voice group of its own, so it gives no sample and supports no name. Its main voice is the first
     // one, with 4 s of its 4.5 s of speech.
     expect(read(5, 3, 7.5)?.group).toBeUndefined();
