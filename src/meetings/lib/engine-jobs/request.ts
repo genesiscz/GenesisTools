@@ -44,6 +44,7 @@ export async function requestEngineJob(options: {
     meeting: string;
     trigger: EngineJobTrigger;
     quietUntil?: string;
+    onPower?: boolean;
     jobs?: EngineJobStore;
     launch?: LaunchEngine | false;
 }): Promise<{ job: EngineJob; joined: boolean; launch?: ServiceLaunch }> {
@@ -54,6 +55,7 @@ export async function requestEngineJob(options: {
         trigger: options.trigger,
         ...(project ? { project } : {}),
         ...(options.quietUntil ? { quietUntil: options.quietUntil } : {}),
+        ...(options.onPower ? { onPower: true } : {}),
     });
 
     if (options.launch === false) {

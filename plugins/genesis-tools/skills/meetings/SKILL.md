@@ -88,6 +88,7 @@ minutes after the end, with other lines and other speakers. Do not decide lines 
 |---|---|
 | `jobs follow <job>` (live, exit 0 done, 1 failed or cancelled) | `meetings.jobs.log(id, after)` and `meetings.jobs.show(id)` |
 | `jobs start <meeting>` | `meetings.jobs.start({ meeting })` |
+| `jobs start <meeting> --on-power` (many meetings: only on power, after every other job) | `meetings.jobs.start({ meeting, onPower: true })` |
 | `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
 | `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
 | `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
@@ -144,6 +145,8 @@ about themselves, how the person talks in confirmed lines of other meetings). No
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
   answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A voice with too little speech asks nothing. Read the quoted lines before you answer
   such a question yourself, and never answer it from the percentage.
+- A run closes an older question about single lines (`evidence.retired: "voice-decides"`) when the lines have a decided
+  name, or their voice has a sure name or a question of its own. A later run opens it again when that ends.
 - A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
   while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
   the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen

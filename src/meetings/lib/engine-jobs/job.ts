@@ -43,6 +43,8 @@ export const engineJobSchema = z.object({
     /** `done` steps of `total` are finished; `step` is the one that runs now, or what the job did last. */
     progress: z.object({ done: count, total: count, step: z.string() }),
     queuedAt: z.string(),
+    /** One of many that somebody started and waits for none of: it runs only on power, and after every other job. */
+    onPower: z.boolean().optional(),
     /** An automatic run starts no earlier: each new answer about a speaker moves it (ADR 0119). */
     quietUntil: z.string().optional(),
     startedAt: z.string().optional(),

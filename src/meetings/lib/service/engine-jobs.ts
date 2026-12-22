@@ -168,7 +168,15 @@ export class MeetingEngineJobs {
         if (waiting.length > 0) {
             const config = await this.options.config();
 
-            for (const job of waiting) {
+            // Seventy meetings started at once are one queue behind the others: only its first job is looked at.
+            const batch = waiting.filter((job) => job.onPower);
+
+            for (const job of [...waiting.filter((job) => !job.onPower), ...batch]) {
+                if (job.onPower && (job !== batch[0] || this.run || this.options.lane.busy)) {
+                    await this.waits(job, "other-job");
+                    continue;
+                }
+
                 const ready = await jobReadiness({ job, store, config, facts, now: this.now() });
 
                 if (this.closed) {

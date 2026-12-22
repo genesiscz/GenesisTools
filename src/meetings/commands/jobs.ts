@@ -203,9 +203,11 @@ async function follow(ref: string, opts: JsonFlag): Promise<void> {
     process.exitCode = ended?.state === "done" ? 0 : 1;
 }
 
-async function start(ref: string, opts: JsonFlag & { follow?: boolean }): Promise<void> {
+async function start(ref: string, opts: JsonFlag & { follow?: boolean; onPower?: boolean }): Promise<void> {
     try {
-        const job = await withMeetingsClient((client) => client.call("jobs.start", { meeting: ref }));
+        const job = await withMeetingsClient((client) =>
+            client.call("jobs.start", { meeting: ref, onPower: opts.onPower })
+        );
 
         if (opts.follow) {
             await follow(job.id, opts);
@@ -320,6 +322,7 @@ export function registerJobsCommand(program: Command): void {
         .argument("<meeting>", "a meeting id, a unique prefix, last, or wisprflow:<id>")
         .description("Let the engine guess for a meeting now, or join the job it has")
         .option("--follow", "follow the job until it ends")
+        .option("--on-power", "for many meetings at once: run only on power, and after every other job")
         .option("--json", "print the job as JSON")
         .action(start);
     jobs.command("cancel")

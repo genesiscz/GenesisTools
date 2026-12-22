@@ -2313,9 +2313,9 @@ export const jobsLog = defineMethod({
 });
 export const jobsStart = defineMethod({
     name: "jobs.start",
-    params: z.object({ meeting: meetingRef }).strict(),
+    params: z.object({ meeting: meetingRef, onPower: z.boolean().optional() }).strict(),
     result: engineJobSchema,
-    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording, never for power.",
+    doc: "Let the engine guess for a meeting: it adds suggested items and applies none. A meeting with an active job returns that job. It still waits for a running recording. onPower: for many meetings at once; the job runs only on power, after every other job. CLI: tools meetings jobs start <meeting> --on-power.",
     effect: "reversible",
 });
 export const jobsCancel = defineMethod({

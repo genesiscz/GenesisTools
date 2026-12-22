@@ -144,8 +144,8 @@ export type EngineJobReadiness =
 
 /**
  * The one rule for a job that has not started. The cheap checks come first, so a job behind a long recording never
- * reads its transcript. A run a person or an agent asked for also starts on battery, because someone waits for it; it
- * still waits for a recording.
+ * reads its transcript. A run a person or an agent asked for also starts on battery, because someone waits for it, unless
+ * they asked for power (`onPower`); it still waits for a recording.
  */
 export async function jobReadiness(input: {
     job: EngineJob;
@@ -182,7 +182,9 @@ export async function jobReadiness(input: {
         return { kind: "wait", code: "recording" };
     }
 
-    if (automatic && setting.onBattery.value === "wait" && (await facts.onBattery())) {
+    const needsPower = job.onPower === true || (automatic && setting.onBattery.value === "wait");
+
+    if (needsPower && (await facts.onBattery())) {
         return { kind: "wait", code: "battery" };
     }
 

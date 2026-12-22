@@ -152,6 +152,7 @@ export class EngineJobStore {
         project?: string;
         trigger: EngineJobTrigger;
         quietUntil?: string;
+        onPower?: boolean;
     }): Promise<{ job: EngineJob; joined: boolean }> {
         return this.locked(() => {
             const active = this.activeFor(input.meeting);
@@ -162,6 +163,8 @@ export class EngineJobStore {
                     set: {
                         ...(rank(input.trigger) > rank(active.trigger) ? { trigger: input.trigger } : {}),
                         ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
+                        // Somebody waits for it now, or its meeting has a new recording.
+                        ...(active.onPower && !input.onPower && input.trigger !== "answers" ? { onPower: false } : {}),
                     },
                     // Forty answers of a round are one request, not forty lines.
                     ...(again ? {} : { line: `Asked for again by ${ASKED_BY[input.trigger]}. This job answers both.` }),
@@ -180,6 +183,7 @@ export class EngineJobStore {
                 progress: { done: 0, total: ENGINE_STEP_ORDER.length, step: "Not started yet" },
                 queuedAt: at,
                 ...(input.quietUntil ? { quietUntil: input.quietUntil } : {}),
+                ...(input.onPower ? { onPower: true } : {}),
             };
             this.write({ version: 1, job, log: [{ n: 1, at, text: `Asked for by ${ASKED_BY[input.trigger]}.` }] });
             this.dropOld();

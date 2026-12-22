@@ -35,6 +35,7 @@ export async function startJob(
         jobs,
         meeting: recordOf(store, params.meeting).id,
         trigger: actorOfCall(context).kind === "agent" ? "agent" : "person",
+        onPower: params.onPower,
         ...(deps.engineJobs ? { launch: false } : {}),
     });
     await deps.engineJobs?.wake();

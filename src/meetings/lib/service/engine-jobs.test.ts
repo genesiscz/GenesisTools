@@ -588,6 +588,40 @@ describe("the queue", () => {
         expect(jobs.read(second.job.id)?.state).toBe("done");
     });
 
+    test("meetings started for later run only on power, after every other job, and a new request takes one out", async () => {
+        const { create, is, jobs, engine, runs, running, pass } = await rig();
+        is.battery = true;
+        const start = async (title: string, onPower: boolean) => {
+            pass(1000);
+            return (await jobs.request({ meeting: (await create(title)).id, trigger: "person", onPower })).job;
+        };
+        const first = await start("First", true);
+        const second = await start("Second", true);
+        const third = await start("Third", true);
+        await engine.wake();
+        const waitsFor = (id: string) => jobs.read(id)?.waitsFor?.code;
+        expect([first, second, third].map(({ id }) => waitsFor(id))).toEqual(["battery", "other-job", "other-job"]);
+        expect(runs).toHaveLength(0);
+        // Somebody waits for these two now, so neither needs power.
+        const now = await start("Now", false);
+        await jobs.request({ meeting: third.meeting, trigger: "person" });
+        await engine.wake();
+        await running(1);
+        expect(runs[0]!.meeting).toBe(third.meeting);
+        runs[0]!.finish();
+        await running(2);
+        expect(runs[1]!.meeting).toBe(now.meeting);
+        is.battery = false;
+        runs[1]!.finish();
+        await running(3);
+        expect(runs[2]!.meeting).toBe(first.meeting);
+        runs[2]!.finish();
+        await running(4);
+        expect(runs[3]!.meeting).toBe(second.meeting);
+        runs[3]!.finish();
+        await engine.settled();
+    });
+
     test("work of voice learning in the shared lane holds the engine back", async () => {
         const lane = new SerialLane();
         const { create, jobs, engine, runs, running } = await rig({ lane });
