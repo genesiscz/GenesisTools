@@ -642,7 +642,11 @@ export function voiceLabeler(options: {
                           : {
                                 ...line,
                                 ...(group === undefined ? {} : { group }),
-                                ...(main === undefined ? {} : { mainVoice: main }),
+                                ...(main === undefined
+                                    ? {}
+                                    : {
+                                          mainVoice: { ...main, eligible: contextLines.get(line.index)?.guessEligible },
+                                      }),
                                 ...(sourceLabel === undefined ? {} : { sourceLabel }),
                             };
                   })

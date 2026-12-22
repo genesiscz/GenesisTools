@@ -2164,6 +2164,40 @@ describe("several voices at a microphone that no seat describes", () => {
         expect(entries[12]!.confidence ?? 1).toBeGreaterThan(0.9);
     });
 
+    test("where only the sound chose the microphone, another voice takes the owner's name away and nothing more", async () => {
+        const { data } = scene();
+        const hearings = data.hearings!.filter((row) => row.index !== 9);
+        const heard = (group: string, kind: "multiple" | "echo" = "multiple") => ({
+            ...data,
+            hearings,
+            energyHearings: [
+                {
+                    ...data.hearings![9]!,
+                    kind,
+                    group: undefined,
+                    main: { group, share: 0.8, seconds: 3 },
+                    channel: "energy" as const,
+                },
+            ],
+        });
+        const unmeasured = await run({ ...data, hearings });
+        // The owner's own voice, or the far side in the loudspeaker, leaves the line as unclear as it was.
+        expect((await run(heard("mine"))).record.items).toEqual(unmeasured.record.items);
+        expect((await run(heard("theirs", "echo"))).record.items).toEqual(unmeasured.record.items);
+
+        const other = await run(heard("theirs"));
+        expect(other.entries[9]!.speaker).toContain("another person at the microphone");
+        expect(other.entries[9]!.suggestedSpeaker).toBeUndefined();
+        expect(other.open).toHaveLength(1);
+        // The line is no part of the question, so an answer decides the voice's own lines and lends this one a guess.
+        expect(other.open[0]!.decides).toHaveLength(unmeasured.open[0]!.decides.length);
+        const guessed = await run({
+            ...heard("theirs"),
+            record: await answered(other.record, other.open[0]!.id, guest),
+        });
+        expect(guessed.entries[9]).toMatchObject({ band: "guess", suggestedSpeaker: guest });
+    });
+
     test("one answer names every line of the voice, and nothing is asked again", async () => {
         const { data, voiceAt } = scene();
         const first = await run(data);

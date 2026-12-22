@@ -330,6 +330,8 @@ export interface SuggestInputs {
     /** Measurements shared with the sampled questions of the same run, on the source labels. */
     measuredLines?: LineEvidence[];
     hearings?: readonly Hearing[];
+    /** Lines whose channel only the sound chose. A guess may read them, and nothing else. */
+    energyHearings?: readonly Hearing[];
     /** The voices of the microphone against the owner's samples. Without them a microphone line is the owner's. */
     microphoneGroups?: readonly MicrophoneGroup[];
     /** Optional candidates only. Never feed an alternate channel to a learning or occupancy rule. */
@@ -589,6 +591,7 @@ function buildSuggestions(
                 ? SharedMicrophone.of({
                       record,
                       hearings: options.hearings,
+                      energyHearings: options.energyHearings,
                       groups: options.microphoneGroups,
                       transcript: sourceLines,
                       selfName: selfNameForDeparture,

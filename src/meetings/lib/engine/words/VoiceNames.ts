@@ -172,9 +172,9 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
             continue;
         }
 
-        const share = groups.lines.has(index) ? undefined : groups.mains?.get(index)?.share;
+        const main = groups.lines.has(index) ? undefined : groups.mains?.get(index);
         const { person, agreement } = named.name;
-        const score = share === undefined ? named.name.confidence : mainVoiceConfidence(named.name.confidence, share);
+        const score = main ? mainVoiceConfidence(named.name.confidence, main) : named.name.confidence;
         const answered = named.finding.sound?.basis === "answered";
         const sure = agreement === "agreed" || soundIsSure(named);
         byLine.set(index, {
@@ -184,7 +184,8 @@ export function voiceLabels(labels: readonly LineLabel[], names: VoiceNames, gro
             ...(person === undefined ? {} : { person, score }),
             band: sure && score >= SURE_CONFIDENCE ? "sure" : "check",
             voiceGroup: voice,
-            ...(share === undefined ? {} : { mainVoice: share }),
+            ...(main ? { mainVoice: main.share } : {}),
+            ...(main?.channel ? { channel: main.channel } : {}),
             ...(answered ? { groupBasis: "answered" as const } : {}),
             // The line's own sound for another person stays beside the name of the voice.
             ...(old?.voiceGroup === voice && old.next && person !== undefined ? { next: old.next } : {}),

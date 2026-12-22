@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -1370,6 +1370,63 @@ test("a real recording recipe drives the detector and sampled excerpts from the 
     expect(
         () => new RecordingObservations({ pcm, clock: { ...clock, id: "other" }, route, seat: "mic", verified: true })
     ).toThrow("clock");
+});
+
+test("a line whose recorder and sound disagree is heard where its sound is, and offers nothing but its main voice", async () => {
+    const { RecordingInputs } = await import("./engine/input/RecordingInputs");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { store, record } = await fixture([
+        { share: 1, embedding: [] },
+        { share: 1, embedding: [], at: 1 },
+        { share: 0.5, embedding: [], at: 2 },
+    ]);
+    const path = join(store.folder(record.id), "recording.wav");
+    await writePcm16(path, [noise(8 * DECODE_RATE, 5), noise(8 * DECODE_RATE, 6)]);
+    const opened = OpenedMeeting.of(store, record);
+    spyOn(opened, "energy").mockResolvedValue({
+        calibration: { layout: "left-mic", segments: { mic: 1, system: 1 } },
+        share: Object.assign(() => undefined, { raw: () => undefined }),
+    });
+    const line = { label: "Speaker 1", text: "One line." };
+    const heard = await RecordingInputs.prepare({
+        engine: MeetingEngine.named("guarded"),
+        opened,
+        inputs: {
+            record: {
+                ...record,
+                audio: {
+                    sources: {
+                        wisprflow: {
+                            sourceMeetingId: "garden-review",
+                            path,
+                            sha256: await sha256FileAsync(path),
+                            bytes: statSync(path).size,
+                            savedAt: start,
+                        },
+                    },
+                },
+            },
+            meeting: await opened.meeting(),
+            measuredLines: [
+                { ...line, index: 0, startSec: 0, endSec: 6, micShare: 1, energyMic: 1, liveVoiceId: 1 },
+                // The recorder puts these on the call. The sound of the first is on the microphone, the other's is on both.
+                { ...line, index: 1, startSec: 1, endSec: 4, micShare: 0, energyMic: 0.9 },
+                { ...line, index: 2, startSec: 2, endSec: 5, micShare: 0, energyMic: 0.6 },
+            ],
+        },
+    } as unknown as Parameters<typeof RecordingInputs.prepare>[0]);
+
+    // Nobody speaks on the call here.
+    expect(heard.report.unavailable).toEqual(["call detector returned none-observed"]);
+    expect(heard.report.hearings.map((row) => row.index)).toEqual([0]);
+    const voiceOfLine = heard.report.hearings[0]!.main!;
+    expect(heard.report.energyHearings).toHaveLength(1);
+    expect(heard.report.energyHearings[0]).toMatchObject({ index: 1, side: "mic", channel: "energy" });
+    expect(heard.report.energyHearings[0]).not.toHaveProperty("window");
+    expect(heard.report.energyHearings[0]).not.toHaveProperty("wholeVoice");
+    const { lines, turns, mains } = heard.voiceGroups();
+    expect(lines.has(1) || turns.has(1)).toBe(false);
+    expect([...mains]).toEqual([[1, { group: voiceOfLine.group, share: 1, seconds: 3, channel: "energy" }]]);
 });
 
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {

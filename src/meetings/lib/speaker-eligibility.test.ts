@@ -20,6 +20,26 @@ const facts: SpeakerFacts = {
     speaking: {},
 };
 
+test("where the recorder and the sound disagree, only a clear sound says where to listen", async () => {
+    const { energySideFor } = await eligibility();
+    for (const [readings, side] of [
+        [{ micShare: 0, energyMic: 1 }, "mic"],
+        [{ micShare: 0.7, energyMic: 0.2 }, "call"],
+        [{ micShare: 0.7, energyMic: 0.21 }, undefined],
+        // The raw share is the sound as recorded: the shares without echo leave out the lines that need this answer.
+        [{ micShare: 0, energyMic: 0.6, energyMicRaw: 0.9 }, "mic"],
+        [{ micShare: 0, energyMic: 0.9, energyMicRaw: 0.6 }, undefined],
+        // A line with a channel keeps it, and a line without the recorder's segments has the sound's own answer.
+        [{ micShare: 0.9, energyMic: 0.9 }, undefined],
+        [{ energyMic: 0.9 }, undefined],
+        [{ energyMicRaw: 0.9 }, undefined],
+        [{ micShare: 0.5 }, undefined],
+        [{}, undefined],
+    ] as const) {
+        expect(energySideFor(readings)).toBe(side);
+    }
+});
+
 test("channel provenance and the call-majority and naming thresholds agree on a complete line", async () => {
     const { speakersFor, isPredominantlyCall, isStrongCallForNaming } = await eligibility();
     for (const [readings, side, source, majority, strong] of [

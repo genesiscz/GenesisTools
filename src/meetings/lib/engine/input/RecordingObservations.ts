@@ -18,6 +18,8 @@ import { acousticDigest, containsSamples, type PhysicalSpan, type VerifiedPcm } 
 
 export interface Hearing extends LineSpan {
     side: Seat;
+    /** The recorder and the sound disagree about the channel, and the sound chose `side`. For a guess only. */
+    channel?: "energy";
     verified: boolean;
     /** Absent when the other channel has no independently verified observation. */
     opposite?: "speech" | "clear" | "edge";

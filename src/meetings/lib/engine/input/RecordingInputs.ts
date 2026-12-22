@@ -20,16 +20,17 @@ import {
 } from "@genesiscz/utils/meetings/seats";
 import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
+import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { probeAudio } from "../../audio";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { Seat } from "../../sound";
 import { recordSourceAudio } from "../../source-audio";
-import { channelFor } from "../../speaker-eligibility";
+import { channelFor, energySideFor } from "../../speaker-eligibility";
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
-import { lendsItsName, type MainVoice } from "../identity/MainVoice";
+import { type LentVoice, lendsItsName } from "../identity/MainVoice";
 import { earNamedVoices } from "../learning/heard-voice";
 import { windowKey } from "../learning/material";
 import type { MeetingEngine } from "../MeetingEngine";
@@ -91,6 +92,11 @@ export interface RecordingReport {
     tracks: Array<{ side: Seat; revision: string; seconds: number; clamped: number; verified: boolean }>;
     unavailable: string[];
     hearings: Hearing[];
+    /**
+     * Lines without a channel, heard where their sound clearly is (`energySideFor`). They stand apart from `hearings`,
+     * because only a guess may read them: no sample, no support of a name, no vote for a voice.
+     */
+    energyHearings: Hearing[];
 }
 
 type Request = {
@@ -191,6 +197,7 @@ export class RecordingInputs {
             tracks: [],
             unavailable: [],
             hearings: [],
+            energyHearings: [],
         };
     }
 
@@ -358,6 +365,7 @@ export class RecordingInputs {
                 this.groupVoices.clear();
                 this.lineTurns.clear();
                 this.report.hearings = [];
+                this.report.energyHearings = [];
                 this.report.tracks = [];
                 unavailable.push(
                     `source unreadable or changed during ${stage} (${error instanceof Error ? error.name : "unknown"})`
@@ -366,6 +374,7 @@ export class RecordingInputs {
             }
         }
         this.report.hearings.sort((a, b) => a.index - b.index);
+        this.report.energyHearings.sort((a, b) => a.index - b.index);
         const named = earNamedVoices({
             assignments: inputs.record.speakers.assignments,
             hearings: this.report.hearings,
@@ -391,6 +400,7 @@ export class RecordingInputs {
         const zeroSec = piece.offsetMs / 1000;
         const inPiece = inputs.measuredLines!.filter((line) => line.startSec >= zeroSec && line.endSec <= piece.until);
         const lines = inPiece.filter((line) => channelFor(line).side === seat);
+        const byEnergy = inPiece.filter((line) => energySideFor(line) === seat);
         // A side with no line of its own is still the other side's opposite. Without its turns, every line of a
         // meeting that one side alone spoke in stays "opposite-unmeasured" and offers no clean window.
         if (!inPiece.length) {
@@ -442,6 +452,8 @@ export class RecordingInputs {
             seat,
             verified: piece.verified && engine.diarizer.needsProjection,
         });
+        const echoes = (line: LineEvidence) =>
+            seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5);
         for (const line of inputs.measuredLines!) {
             if (channelFor(line).side === seat || line.startSec < zeroSec || line.endSec > piece.until) {
                 continue;
@@ -455,7 +467,7 @@ export class RecordingInputs {
                 const alternate = observation.observe(
                     { index: line.index, fromSec: line.startSec, toSec: line.endSec },
                     engine.sampler,
-                    seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5)
+                    echoes(line)
                 );
                 if (alternate?.verified) {
                     this.alternatives.set(line.index, alternate);
@@ -467,6 +479,15 @@ export class RecordingInputs {
                 opposite.set(line.index, activity);
             }
         }
+        for (const line of byEnergy) {
+            const span = { index: line.index, fromSec: line.startSec, toSec: line.endSec };
+            const hearing = observation.observe(span, engine.sampler, echoes(line));
+            if (hearing) {
+                const { window: _window, wholeVoice: _whole, ...heard } = hearing;
+                this.report.energyHearings.push({ ...heard, channel: "energy" });
+            }
+        }
+
         for (const voice of lines.length ? observation.groupVoices() : []) {
             this.groupVoices.set(voice.group, voice);
         }
@@ -480,11 +501,10 @@ export class RecordingInputs {
         });
         using _selection = scope.section("select.recording");
         for (const line of lines) {
-            const echo = seat === "mic" && ((line.echoOfCall ?? 0) >= 0.5 || (line.echo ?? 0) >= 0.5);
             const hearing = observation.observe(
                 { index: line.index, fromSec: line.startSec, toSec: line.endSec },
                 engine.sampler,
-                echo,
+                echoes(line),
                 this.report.sampling
             );
             if (!hearing) {
@@ -506,13 +526,14 @@ export class RecordingInputs {
 
     /**
      * The anonymous voice groups with the grouping's vectors, the group of each line heard as one voice, the turns of
-     * each line heard as several voices, and the main voice of each line without a group of its own.
+     * each line heard as several voices, and the main voice of each line without a group of its own. A line that only
+     * the sound gave a channel has a main voice and never a group.
      */
     voiceGroups(): {
         voices: ReadonlyMap<string, GroupVoiceRow>;
         lines: ReadonlyMap<number, string>;
         turns: ReadonlyMap<number, readonly HeardTurn[]>;
-        mains: ReadonlyMap<number, MainVoice>;
+        mains: ReadonlyMap<number, LentVoice>;
     } {
         return {
             voices: this.groupVoices,
@@ -522,13 +543,18 @@ export class RecordingInputs {
                     row.group === undefined ? [] : [[row.index, row.group] as const]
                 )
             ),
-            mains: new Map(
-                this.report.hearings.flatMap((row) =>
+            mains: new Map([
+                ...this.report.hearings.flatMap((row) =>
                     row.group === undefined && row.main && lendsItsName(row.main)
                         ? [[row.index, row.main] as const]
                         : []
-                )
-            ),
+                ),
+                ...this.report.energyHearings.flatMap((row) =>
+                    row.main && lendsItsName(row.main)
+                        ? [[row.index, { ...row.main, channel: "energy" as const }] as const]
+                        : []
+                ),
+            ]),
         };
     }
 

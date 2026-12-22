@@ -22,7 +22,7 @@ import {
     nameGroups,
     poolVoice,
 } from "./engine/identity/GroupNaming";
-import { type MainVoice, mainVoiceConfidence } from "./engine/identity/MainVoice";
+import { type LentVoice, mainVoiceConfidence } from "./engine/identity/MainVoice";
 import type { HeardTurn } from "./engine/input/RecordingObservations";
 import type { Seat, TrackKind } from "./sound";
 import type { LabelContext, LineLabel } from "./speaker-labels/types";
@@ -39,7 +39,10 @@ export type VoiceLine = LineEmbedding & {
     /** The voice group of the recording that speaks this line, when the recording was grouped. */
     group?: string;
     /** The voice group that speaks most of a line without `group`: it lends the line its name as a guess only. */
-    mainVoice?: Pick<MainVoice, "group" | "share">;
+    mainVoice?: Omit<LentVoice, "seconds"> & {
+        /** Who may have spoken the line, where its own `eligible` is empty because its channel is not certain. */
+        eligible?: string[];
+    };
     /** The source's own speaker label of the line: the provider's grouping, which answers can confirm. */
     sourceLabel?: string;
 };
@@ -52,7 +55,7 @@ export interface VoiceGroups {
     /** The grouping's turns of each line heard as several voices, by line index. */
     readonly turns?: ReadonlyMap<number, readonly HeardTurn[]>;
     /** The main voice of each line without a group of its own, by line index. */
-    readonly mains?: ReadonlyMap<number, MainVoice>;
+    readonly mains?: ReadonlyMap<number, LentVoice>;
 }
 
 /** A line the grouping heard as several voices: its turns, and the words a segment starts at. */
@@ -560,7 +563,7 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                 group: name.group,
                 person: name.person,
                 outcome: name.outcome,
-                confidence: mainVoiceConfidence(name.confidence, line.mainVoice!.share),
+                confidence: mainVoiceConfidence(name.confidence, line.mainVoice!),
                 dissent: undefined,
                 share: line.mainVoice!.share,
             }))
@@ -574,14 +577,15 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
             const line = byIndex.get(named.line)!;
             const person = named.person;
             // A line that only some people can have spoken keeps its own label when the group names somebody else.
-            if (person && line.eligible && !line.eligible.some((name) => sameName(name, person))) {
+            const eligible = named.share === undefined ? line.eligible : (line.mainVoice!.eligible ?? line.eligible);
+            if (person && eligible && !eligible.some((name) => sameName(name, person))) {
                 continue;
             }
             const group = byGroup.get(named.group)!;
             const base = {
                 labeler: "voice" as const,
                 index: line.index,
-                seat: line.seat,
+                seat: sample.seat,
                 score: named.confidence,
                 band:
                     group.basis === "answered" && named.dissent
@@ -589,6 +593,7 @@ function nameByVoiceGroup(options: NamingInputs): { lines: Map<number, LineLabel
                         : groupBand(named.share === undefined ? group : { ...group, confidence: named.confidence }),
                 voiceGroup: named.group,
                 ...(named.share === undefined ? {} : { mainVoice: named.share }),
+                ...(named.share !== undefined && line.mainVoice!.channel ? { channel: line.mainVoice!.channel } : {}),
                 ...(group.basis === "answered" ? { groupBasis: "answered" as const } : {}),
             };
             const next = named.dissent ? { next: { person: named.dissent.person, score: named.dissent.lead } } : {};

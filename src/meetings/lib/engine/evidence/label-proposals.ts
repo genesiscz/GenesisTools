@@ -305,6 +305,7 @@ export function labeledItems(options: {
                 ...(label.band ? { band: label.band } : {}),
                 ...(label.voiceGroup === undefined ? {} : { voiceGroup: label.voiceGroup }),
                 ...(label.mainVoice === undefined ? {} : { mainVoice: label.mainVoice }),
+                ...(label.channel ? { chosenBy: label.channel } : {}),
                 ...(label.groupBasis ? { groupBasis: label.groupBasis } : {}),
                 ...(label.witnesses ? { witnesses: label.witnesses } : {}),
                 ...(label.voiceSupport ? { voiceSupport: label.voiceSupport } : {}),

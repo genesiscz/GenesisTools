@@ -9,6 +9,11 @@ export interface MainVoice {
     readonly seconds: number;
 }
 
+/** A main voice that lends its line a name. `energy`: only the sound chose the channel it was heard on. */
+export interface LentVoice extends MainVoice {
+    readonly channel?: "energy";
+}
+
 export interface MainVoiceRule {
     /** Under this share the line has no main voice to guess from. */
     readonly share: number;
@@ -45,12 +50,18 @@ export function mainVoiceOf(
 }
 
 /**
+ * How often the sound chose the right channel for a line whose recorder says otherwise: 74 of the 80 lines whose words
+ * decide it (ADR 0092). On the wrong channel the main voice is another person, or an echo.
+ */
+export const ENERGY_CHANNEL_CONFIDENCE = 0.92;
+
+/**
  * The confidence of a line that takes its group's name from its main voice. The rest of the speech is another person
  * or a mistake of the grouping, so half of its share is lost. On 47 ear-named lines of the owner's meetings this
  * claims 94.5 % on average where 45 lines (95.7 %) were right; the plain share claims 89 %, and no loss 100 %.
  */
-export function mainVoiceConfidence(group: number, share: number): number {
-    return group * ((1 + share) / 2);
+export function mainVoiceConfidence(group: number, { share, channel }: Pick<LentVoice, "share" | "channel">): number {
+    return group * ((1 + share) / 2) * (channel === "energy" ? ENERGY_CHANNEL_CONFIDENCE : 1);
 }
 
 /** Whether a line's main voice is clear enough to lend the line its group's name as a guess. */

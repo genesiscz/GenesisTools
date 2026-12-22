@@ -15,6 +15,7 @@ import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
 import type { GroupName } from "../identity/GroupNaming";
+import { ENERGY_CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
 import { MeetingEngine } from "../MeetingEngine";
 import { ASK_MIN_SECONDS } from "../review/WholeVoiceQuestions";
 import { AGREED_MOST, joinWitnesses, WORDS_MOST } from "./agreement";
@@ -316,6 +317,22 @@ describe("nameVoices", () => {
         });
         expect(refused.notes).toEqual(["No account may run the model."]);
         expect(states(refused.names)).toEqual(states((await name({ sound: HEARD })).names));
+    });
+
+    test("a line that only the sound put on a channel takes its voice's name with less certainty", async () => {
+        const [clear, doubtful] = [PLANNING.transcript.length, PLANNING.transcript.length + 1];
+        const main: LentVoice = { group: "C1", share: 0.9, seconds: 4 };
+        const groups: VoiceGroups = {
+            ...PLANNING.groups,
+            mains: new Map([
+                [clear, main],
+                [doubtful, { ...main, channel: "energy" }],
+            ]),
+        };
+        const { names } = await name({ sound: HEARD, groups });
+        const [sure, less] = voiceLabels([], names, groups).filter(({ index }) => index >= clear);
+        expect([sure!.person, sure!.channel, less!.person, less!.channel]).toEqual([TOMAS, undefined, TOMAS, "energy"]);
+        expect(less!.score).toBeCloseTo(sure!.score! * ENERGY_CHANNEL_CONFIDENCE, 6);
     });
 
     test("the rules are silent in a language they do not know, and the sound stands", async () => {

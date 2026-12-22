@@ -651,6 +651,7 @@ async function readSuggestInputs(
         });
         inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
         inputs.hearings = recording.report.hearings;
+        inputs.energyHearings = recording.report.energyHearings;
         const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
         inputs.microphoneGroups =
             selfName === undefined

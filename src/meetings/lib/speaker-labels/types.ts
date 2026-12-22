@@ -36,6 +36,8 @@ export interface LineLabel {
      * guess is shown and asks nothing: an answer about the group does not decide a line two people may share.
      */
     mainVoice?: number;
+    /** The recorder and the sound disagree about the line's channel, and the sound chose where it was heard. */
+    channel?: "energy";
     /** Group naming: the name comes from lines of this meeting that a person named, not from saved samples. */
     groupBasis?: "answered";
     /** Group naming with the words witness: what the sound and the words say about the voice of this line. */
@@ -81,6 +83,8 @@ export interface LabelContext {
         seat: Seat;
         energyMic?: number;
         eligible?: string[];
+        /** Who may have spoken a line whose channel is not certain. Only a guess from its main voice reads this. */
+        guessEligible?: string[];
         rosterOnly?: boolean;
     }[];
     /** People who attended, with the seat each holds in this meeting and the time they were there. */

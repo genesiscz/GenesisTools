@@ -52,6 +52,22 @@ export function channelFor({ micShare, energyMic, energyMicRaw }: Shares): Resol
     return { side: "mixed", strong: false, source };
 }
 
+/** From this share of the sound on one channel, the energy alone says where a line was spoken. */
+const CLEAR_ENERGY_SHARE = 0.8;
+
+/**
+ * The channel to listen on for a line whose sources disagree (`channelFor` answers `mixed`), when its sound is clearly
+ * on one of them. It serves a guess only: a sample, a certain name and the mute of an account ask `channelFor`.
+ */
+export function energySideFor(shares: Shares): "mic" | "call" | undefined {
+    const energy = shares.energyMicRaw ?? shares.energyMic;
+    if (energy === undefined || channelFor(shares).side !== "mixed") {
+        return undefined;
+    }
+
+    return energy >= CLEAR_ENERGY_SHARE ? "mic" : 1 - energy >= CLEAR_ENERGY_SHARE ? "call" : undefined;
+}
+
 export function isPredominantlyCall(channel: ChannelReading): boolean {
     return channel.side === "call";
 }

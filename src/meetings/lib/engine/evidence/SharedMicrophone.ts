@@ -113,6 +113,8 @@ export function microphoneGroups(input: {
 interface MicrophoneInput {
     record: MeetingRecord;
     hearings: readonly Hearing[];
+    /** Lines that only the sound puts on the microphone (`RecordingReport.energyHearings`). They say nothing of a voice. */
+    energyHearings?: readonly Hearing[];
     groups: readonly MicrophoneGroup[];
     transcript: readonly LineEvidence[];
     selfName: string;
@@ -185,19 +187,29 @@ export class SharedMicrophone {
                 all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
             }
 
-            for (const row of heard) {
-                const clear = row.group ?? (row.main && lendsItsName(row.main) ? row.main.group : undefined);
+            const verdict = (row: Hearing, single: string | undefined) => {
+                const clear = single ?? (row.main && lendsItsName(row.main) ? row.main.group : undefined);
                 const group = clear ?? row.main?.group;
-                if (group === undefined || here.has(group)) {
-                    const answer = clear ? answers.get(clear) : undefined;
-                    const named =
-                        answer && !isOwner(answer.person)
-                            ? {
-                                  person: answer.person,
-                                  confidence: mainVoiceConfidence(answer.confidence, row.group ? 1 : row.main!.share),
-                              }
-                            : undefined;
-                    lines.set(row.index, lineOf({ single: row.group, clear, named }, owned));
+                if (group !== undefined && !here.has(group)) {
+                    return undefined;
+                }
+
+                const answer = clear ? answers.get(clear) : undefined;
+                const named =
+                    answer && !isOwner(answer.person)
+                        ? {
+                              person: answer.person,
+                              confidence: single
+                                  ? answer.confidence
+                                  : mainVoiceConfidence(answer.confidence, { ...row.main!, channel: row.channel }),
+                          }
+                        : undefined;
+                return lineOf({ single, clear, named }, owned);
+            };
+            for (const row of heard) {
+                const line = verdict(row, row.group);
+                if (line) {
+                    lines.set(row.index, line);
                 }
             }
 
@@ -208,6 +220,15 @@ export class SharedMicrophone {
                     if (!measured.has(index)) {
                         lines.set(index, lineOf({}, owned));
                     }
+                }
+            }
+
+            // Where only the sound chose the microphone, another voice takes the owner's name away and may lend its own.
+            // The owner's voice does not make him more certain there: the line stays as unclear as it was.
+            for (const row of input.energyHearings ?? []) {
+                const line = row.side === "mic" && row.kind !== "echo" ? verdict(row, undefined) : undefined;
+                if (line?.voice === "other") {
+                    lines.set(row.index, line);
                 }
             }
 

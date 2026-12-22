@@ -163,6 +163,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0089 | [A sample that sounds like another person counts for nobody, and migrated, moved and joined samples support guesses](0089-meetings-doubtful-and-older-samples.md) | Accepted | 2026-12-22 | A new meeting used 2 or 3 of the owner's 30 samples, and one saved sample in four sounds like somebody else |
 | 0090 | [With several voices at a microphone and no seats, only the owner's own voice keeps the owner's name](0090-meetings-voices-at-a-shared-microphone.md) | Accepted | 2026-12-22 | On three recordings, 698 lines of another voice had the owner's name at 80 % or more |
 | 0091 | [A line takes a guess from its main voice, ear truth is the gate, and a contradicted line teaches no voice](0091-meetings-main-voice-guess-and-ear-truth.md) | Accepted | 2026-12-21 | 31 of 141 lines named by ear had no name in a blind replay, and wrong record truth refused good changes |
+| 0092 | [The energy of the sound moves the recorder's segments back, and it chooses a channel for a guess only](0092-meetings-energy-moves-segments-and-chooses-a-channel-for-guesses.md) | Accepted | 2026-12-22 | On seven benchmark meetings 997 lines had no channel, because the recorder's segments and the sound disagreed. A certain offset is taken out where the segments are read. Where they still disagree, a clear sound gives a guess and nothing more. |
 
 ## Live computer use
 

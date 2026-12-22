@@ -258,7 +258,9 @@ async function labelContext({
                         toSec,
                         seat: share > ENERGY_CALL_LEANS ? "mic" : "call",
                         energyMic,
-                        eligible: eligibility.channel.side === "mixed" ? [] : eligibility.choices,
+                        ...(eligibility.channel.side === "mixed"
+                            ? { eligible: [], guessEligible: eligibility.choices }
+                            : { eligible: eligibility.choices }),
                         rosterOnly: guarded
                             ? !seatSupportsName(eligibility, line.energyMic)
                             : eligibility.channel.side === "call" &&
