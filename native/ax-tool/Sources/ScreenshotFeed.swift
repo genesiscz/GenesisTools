@@ -33,8 +33,9 @@ private func screenshotError(_ message: String) -> NSError {
 /// policy, the heartbeat, the events and the PNG files stay as they are. A screenshot's sample buffer carries a host
 /// clock time (checked 2026-11-22: it is the moment the picture was made, 130 to 190 ms after the call).
 ///
-/// It times each screenshot and stretches its interval while they are slow (`ScreenshotPace`), so it never keeps the
-/// capture service busy for more than a tenth of the time; `onPace` hears the pace when it changes.
+/// It times each screenshot and stretches its interval while they are slow (`ScreenshotPace`), so it aims to keep the
+/// capture service busy for a tenth of the time at most (`ScreenshotPace.longestInterval` wins); `onPace` hears the
+/// pace when it changes.
 @available(macOS 14.0, *)
 final class ScreenshotFeed: CaptureFeed {
     /// A screenshot takes 130 to 280 ms to arrive, and each one is a full draw of the display.

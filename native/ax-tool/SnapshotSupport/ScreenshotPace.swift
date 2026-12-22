@@ -3,8 +3,8 @@ import Foundation
 /// How often a screenshot feed may take a screenshot. Every ScreenCaptureKit screenshot passes through replayd, which
 /// waits twice on systemstatusd (the privacy-indicator daemon). Measured 2026-11-23 on one Mac where that daemon was
 /// CPU-bound: 0.5 to 0.8 s per screenshot, 22 to 25 s for a burst of 28, and while its queue was full another app could
-/// not start a screen share (its request waited 15 to 20 s). So a feed spends at most `busyShare` of the time taking
-/// screenshots, and still takes one at least every `longestInterval`.
+/// not start a screen share (its request waited 15 to 20 s). So a feed aims to spend at most `busyShare` of the time
+/// taking screenshots, but still takes one at least every `longestInterval`: above 3 s per screenshot the share is higher.
 public enum ScreenshotPace {
     public static let busyShare = 0.1
     public static let longestInterval: TimeInterval = 30
