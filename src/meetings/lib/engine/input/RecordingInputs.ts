@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
 import { toFloat32AudioTrack } from "@genesiscz/utils/audio/converter";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
+import { logger } from "@genesiscz/utils/logger";
 import {
     type ChannelCalibration,
     type ChannelLayout,
@@ -351,6 +352,7 @@ export class RecordingInputs {
                 }
             } catch (error) {
                 signal?.throwIfAborted();
+                logger.warn({ error, stage, meeting: opened.record.id }, "meeting recording analysis stopped");
                 this.observations.clear();
                 this.alternatives.clear();
                 this.groupVoices.clear();
