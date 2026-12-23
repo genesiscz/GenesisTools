@@ -121,6 +121,15 @@ describe("LiveTalkHost", () => {
         expect(opened.map(({ app }) => app)).toEqual(["7", "9"]);
     });
 
+    test("a sentence that waited goes to the app that was in front when it was said", async () => {
+        const { host, opened, desk } = setup();
+        const said = host.wake();
+        desk.front = mail;
+        host.wake();
+        await host.drive("tidy this up", [], new AbortController().signal, {}, said);
+        expect(opened.map(({ app }) => app).at(-1)).toBe("7");
+    });
+
     test("open <app> brings a running app to the front and drives no window", async () => {
         const { host, opened, activated, say } = setup();
         host.wake();

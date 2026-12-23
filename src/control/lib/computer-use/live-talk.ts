@@ -25,19 +25,22 @@ export type TalkStatus =
     | { kind: "stop"; goal: string }
     | { kind: "end"; goal: string; result: TalkResult };
 
-export interface TalkHost {
+/** `Scene`: what was in front when a sentence began. Only the host reads it. */
+export interface TalkHost<Scene = unknown> {
     /** A model that writes a list can plan before the sentence is final. */
     plansAhead: boolean;
     /** The user began to speak: time to look which app is in front. */
-    wake?(): void;
-    drive(goal: string, earlier: string[], signal: AbortSignal, hooks: DriveHooks): Promise<TalkResult>;
+    wake?(): Scene;
+    /** `scene`: from the `wake` of this sentence, which can have waited while the user went to another app. */
+    drive(goal: string, earlier: string[], signal: AbortSignal, hooks: DriveHooks, scene?: Scene): Promise<TalkResult>;
     /** False when the run under way takes no new words. */
     steer(words: string): boolean;
     onStatus(status: TalkStatus): void;
 }
 
-interface Run {
+interface Run<Scene> {
     goal: string;
+    scene?: Scene;
     stop: AbortController;
     /** The sentence is final, so its steps may run. */
     cleared: boolean;
@@ -117,17 +120,18 @@ export function reading(text: string, others: readonly string[] = []): string {
  * Turns live speech into runs. Three things start before the sentence is final: the look at the window, the plan of
  * the model, and a command that only moves the view. Everything else waits for the final words.
  */
-export class Talk {
-    private run?: Run;
+export class Talk<Scene = unknown> {
+    private run?: Run<Scene>;
     private over: Promise<void> = Promise.resolve();
     private awake = false;
+    private scene?: Scene;
     /** A command that ran before its final text came. */
     private early?: { step: InstantStep; words: string };
     /** Sentences that wait for the end of the run under way, oldest first. */
-    private waiting: string[] = [];
+    private waiting: Array<{ words: string; scene?: Scene }> = [];
     private readonly earlier: string[] = [];
 
-    constructor(private readonly host: TalkHost) {}
+    constructor(private readonly host: TalkHost<Scene>) {}
 
     /** The words so far. They may still change. */
     partial(text: string) {
@@ -137,7 +141,7 @@ export class Talk {
         }
         if (!this.awake) {
             this.awake = true;
-            this.host.wake?.();
+            this.scene = this.host.wake?.();
         }
         if (this.run?.cleared) {
             if (isStop(words)) {
@@ -226,7 +230,7 @@ export class Talk {
         } else if (this.host.steer(words)) {
             this.host.onStatus({ kind: "steer", words });
         } else {
-            this.waiting.push(words);
+            this.waiting.push({ words, scene: this.scene });
             this.host.onStatus({ kind: "next", goal: words });
         }
     }
@@ -236,13 +240,14 @@ export class Talk {
         this.run = undefined;
     }
 
-    private start(goal: string): Run {
+    private start(goal: string, scene = this.scene): Run<Scene> {
         const before = this.over;
         const stop = new AbortController();
         const { promise: cleared, resolve } = Promise.withResolvers<void>();
         const earlier = [...this.earlier];
-        const run: Run = {
+        const run: Run<Scene> = {
             goal,
+            scene,
             stop,
             cleared: false,
             clear: () => {
@@ -258,20 +263,21 @@ export class Talk {
         return run;
     }
 
-    private async play(run: Run, earlier: string[], cleared: Promise<void>) {
-        const { goal, stop } = run;
+    private async play(run: Run<Scene>, earlier: string[], cleared: Promise<void>) {
+        const { goal, stop, scene } = run;
         const { signal } = stop;
         let result: TalkResult;
         try {
             signal.throwIfAborted();
-            result = await this.host.drive(goal, earlier, signal, {
+            const hooks: DriveHooks = {
                 cleared,
                 onProgress: (progress) => {
                     if (progress.kind === "step") {
                         this.host.onStatus(progress);
                     }
                 },
-            });
+            };
+            result = await this.host.drive(goal, earlier, signal, hooks, scene);
         } catch (error) {
             log.debug({ error }, "a run failed");
             result = { ok: false, error: error instanceof Error ? error.message : "The run failed" };
@@ -287,7 +293,7 @@ export class Talk {
         this.host.onStatus({ kind: "end", goal, result });
         const next = this.waiting.shift();
         if (next !== undefined) {
-            this.start(next).clear();
+            this.start(next.words, next.scene).clear();
         }
     }
 }
