@@ -81,7 +81,7 @@ final class CallTreeTests: XCTestCase {
         var walk = CallTreeWalk<FakeElement>(maxNodes: 100, maxDepth: 10, expired: { false }, read: { $0.read() },
                                              enters: { element, _, inPage in
             let role = element.label.hasPrefix("web:") ? "AXWebArea" : element.label == "bar" ? "AXToolbar" : "AXGroup"
-            return callPageEntry(role: role, inPage: inPage, wanted: "call\\.example") { String(element.label.dropFirst(4)) }
+            return callPageEntry(role: role, inPage: inPage, wanted: "call\\.example") { .url(String(element.label.dropFirst(4))) }
         })
         func labels(_ row: [String: Any]?) -> [String] {
             guard let row else { return [] }
@@ -89,6 +89,38 @@ final class CallTreeTests: XCTestCase {
         }
         XCTAssertEqual(labels(walk.node(window)),
                        ["window", "web:https://call.example.com/x", "web:https://ads.example.com", "inside frame"])
+    }
+
+    /// A page whose address could not be read may be the call's page: leaving it out is a cut.
+    func testAPageWithAnUnreadableAddressCutsTheTreeAndOneWithoutAnAddressDoesNot() {
+        for (status, cut) in [(AXError.cannotComplete, CallTreeCut.failed), (.failure, .failed), (.noValue, nil),
+                              (.attributeUnsupported, nil)] {
+            var walk = CallTreeWalk<FakeElement>(maxNodes: 100, maxDepth: 10, expired: { false }, read: { $0.read() },
+                                                 enters: { element, _, inPage in
+                callPageEntry(role: element.label == "page" ? "AXWebArea" : "AXGroup", inPage: inPage,
+                              wanted: "call") { callPageAddress(status: status, value: nil) }
+            })
+            XCTAssertNotNil(walk.node(FakeElement("window", [FakeElement("page")])))
+            XCTAssertEqual(walk.cut, cut, "\(status.rawValue)")
+        }
+    }
+
+    func testAWindowWithoutThePageOfTheCallIsNotItsWindow() {
+        XCTAssertFalse(callWindowBelongs(webURL: "call", page: nil))
+        XCTAssertTrue(callWindowBelongs(webURL: "call", page: "https://call.example.com"))
+        XCTAssertTrue(callWindowBelongs(webURL: nil, page: nil))
+    }
+
+    func testTheAnswerLimitIsSetForTheWholeProcessAndPutBack() {
+        var set: [(systemWide: Bool, seconds: Float)] = []
+        for seconds in [0.8, 0] {
+            limitCallAnswers(seconds) { element, value in
+                set.append((CFEqual(element, AXUIElementCreateSystemWide()), value))
+                return .success
+            }
+        }
+        XCTAssertEqual(set.map(\.systemWide), [true, true])
+        XCTAssertEqual(set.map(\.seconds), [0.8, 0])
     }
 
     func testARowKeepsOnlyWhatTheElementHas() {
