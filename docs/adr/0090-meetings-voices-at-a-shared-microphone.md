@@ -122,3 +122,20 @@ the owner on another microphone, and the other half are other people. The distan
 
 The clip of a question about a voice at the microphone is now a line that sounds like the voice, when there is one
 ([0129](0129-meetings-a-line-is-judged-by-its-own-sound.md)).
+
+## One lasting voice, and a person who says that it is not the owner's (2026-12-23 13:06)
+
+Decision 1 starts this rule at two lasting voices. With one, every voice of the microphone was the owner's at 95 %, whatever
+a person had said. A guest who speaks alone at the owner's microphone, while the owner only listens, had the owner's name on
+every line. Somebody who named the guest on one line changed that line and no other one.
+
+11. **A person's word starts the rule for one lasting voice too** (`doubtOfLone`). When they named that voice as somebody
+    else, its lines take the name as in decision 5, and the owner is looked for among the short voices. When they gave a
+    short voice to the owner and said nothing of the lasting one, the lasting one is doubtful as in decision 9: the
+    owner's name at 50 %, and one question.
+12. **The owner's samples stand against both.** A voice at 0.55 or more stays the owner's beside a short one that is also
+    his. Against a person's name for the voice itself they need 0.7, because one line of somebody else can lie inside the
+    owner's voice. One meeting of the store has such a line, in a voice at 0.92.
+
+No meeting of the owner's store changes by this today: of 20 meetings without seats and with at most one lasting voice,
+two have a second short voice, and nobody named one of them.

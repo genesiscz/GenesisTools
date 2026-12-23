@@ -2888,6 +2888,72 @@ describe("several voices at a microphone that no seat describes", () => {
         ).toHaveLength(2);
     });
 
+    test("the one voice that lasts is the owner's until a person says otherwise, and his samples stand against that", async () => {
+        /** The owner says five lines, too few to last. The other voice says twenty, `near` to the owner's samples. */
+        const shown = async (near: number | undefined, line?: number, speaker?: string) => {
+            const { data, voiceAt } = scene({
+                microphoneGroups: [
+                    { group: "mine", seconds: 20, ...(near === undefined ? {} : { owner: 0.84 }) },
+                    { group: "theirs", seconds: 200, ...(near === undefined ? {} : { owner: near }) },
+                ],
+            });
+            const hearings = data.hearings!.filter((row) => row.group !== "mine" || row.index < 13);
+            const record = structuredClone(data.record);
+            if (line !== undefined) {
+                const fromSec = line * 5;
+                record.items.push(
+                    meetingItemSchema.parse({
+                        id: "i900",
+                        kind: "speaker-range",
+                        status: "confirmed",
+                        label: data.meeting.transcript[line]!.speaker,
+                        speaker,
+                        fromSec,
+                        toSec: fromSec,
+                        confidence: 1,
+                        rules: [MeetingRule.User],
+                        suggestedAt: now,
+                    })
+                );
+            }
+
+            const { entries, open } = await run({ ...data, hearings, record });
+            const namesOf = (voice: string | undefined) => {
+                const rows = entries.filter((_, index) => index < 13 && voiceAt(index) === voice && index !== line);
+                const names = rows.map((row) => `${row.suggestedSpeaker ?? row.speaker} ${row.confidence ?? 1}`);
+                return [...new Set(names)].sort();
+            };
+            return {
+                names: namesOf("theirs"),
+                own: namesOf("mine"),
+                unclear: namesOf(undefined),
+                asked: open.map((question) => question.decides.length),
+            };
+        };
+
+        const before = await shown(0.2);
+        expect(before.names.every((name) => name.startsWith(owner))).toBe(true);
+        expect(before.asked).toEqual([]);
+        // The guest is named once: his other lines take the name, with samples of the owner and without them.
+        for (const near of [0.2, undefined, 0.6]) {
+            const { names, own, unclear, asked } = await shown(near, 1, guest);
+            expect(names).toEqual([expect.stringMatching(new RegExp(`^${guest} 0\\.6`))]);
+            // What he does not say is the owner's: his short voice for sure, and a line without a clear voice as a guess.
+            expect(own.every((name) => name.startsWith(owner))).toBe(true);
+            expect(unclear).toEqual([`${owner} 0.5`]);
+            expect(asked).toEqual([]);
+        }
+
+        // Only the owner's short voice is named: the long one can be his too, so one question asks.
+        for (const near of [0.2, undefined]) {
+            expect(await shown(near, 0, owner)).toMatchObject({ names: [`${owner} 0.5`], asked: [20] });
+        }
+
+        // The samples say that the long voice is the owner's. One line of somebody else inside it changes no other line.
+        expect(await shown(0.84, 1, guest)).toEqual(await shown(0.84));
+        expect(await shown(0.6, 0, owner)).toEqual(await shown(0.6));
+    });
+
     test("one person at the microphone, a short second voice, or a declared seat changes nothing", async () => {
         const plan = async (data: SuggestInputs) => (await run(data)).record.items;
         const alone = scene({ voices: ["mine", "mine", undefined] }).data;

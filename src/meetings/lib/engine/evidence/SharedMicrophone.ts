@@ -236,7 +236,10 @@ export class SharedMicrophone {
         readonly unnamed: readonly UnnamedVoice[]
     ) {}
 
-    /** Undefined when the seats say who is at the microphone, or when one voice at most lasts on it. */
+    /**
+     * Undefined when the seats say who is at the microphone, or when one voice at most lasts on it and nothing that a
+     * person said speaks against the owner (`doubtOfLone`).
+     */
     static of(input: MicrophoneInput): SharedMicrophone | undefined {
         const { groups, selfName } = input;
         if (seated(input.record)) {
@@ -262,22 +265,28 @@ export class SharedMicrophone {
         const all = new Map<string, MicrophoneVoice>();
         const open: UnnamedVoice[] = [];
         for (const [recording, voices] of Map.groupBy(lasting, (row) => row.recording)) {
-            if (voices.length < 2) {
-                continue;
-            }
-
             const own = groups.filter((row) => row.recording === recording);
             // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
             const said = own.flatMap(({ group }) => {
                 const answer = answers.get(group);
                 return answer && isOwner(answer.person) ? [group] : [];
             });
-            const owned = new Set([...ownersVoices(voices, answers, said), ...said]);
+            const lone = voices.length === 1 ? voices[0]! : undefined;
+            const doubt = lone && doubtOfLone(lone, answers, said);
+            if (lone && !doubt) {
+                continue;
+            }
+
+            // Beside one lasting voice of somebody else, a short voice can be all that the owner said.
+            const owned = new Set([...ownersVoices(lone ? own : voices, answers, said), ...said]);
             const here = new Set(own.map((row) => row.group));
             // A voice with many lines of its own is another person's, however it sounds beside the owner's.
             const doubtful = new Set(
                 own.flatMap((row) =>
-                    beside.doubtful.has(row.group) && !answers.has(row.group) && !persists(row) ? [row.group] : []
+                    (doubt === "unclear" && row === lone) ||
+                    (beside.doubtful.has(row.group) && !answers.has(row.group) && !persists(row))
+                        ? [row.group]
+                        : []
                 )
             );
             for (const row of own) {
@@ -364,6 +373,27 @@ export class SharedMicrophone {
         const voice = this.at(index)?.voice;
         return voice === "other" || voice === "unknown";
     }
+}
+
+/**
+ * The one voice that lasts at a microphone is the owner's, as the channel says, until a person says something else: they
+ * named it (`other`), or they gave another voice there to the owner (`unclear`). It keeps the owner when his samples match
+ * it: one line of another voice can be in it. A person's name for the voice itself stands against a weak match.
+ */
+function doubtOfLone(
+    { group, owner = -1 }: MicrophoneGroup,
+    answers: ReadonlyMap<string, NamedVoice>,
+    said: readonly string[]
+): "other" | "unclear" | undefined {
+    if (said.includes(group)) {
+        return undefined;
+    }
+
+    if (answers.has(group)) {
+        return owner < STRANGER.own ? "other" : undefined;
+    }
+
+    return said.length > 0 && owner < groupAnchors.loneFloor ? "unclear" : undefined;
 }
 
 function wholeVoice(
