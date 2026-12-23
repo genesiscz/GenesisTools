@@ -3353,6 +3353,7 @@ describe("a name that the source program wrote is one witness", () => {
                 })),
                 people: [alice, bob],
                 labels,
+                same: (name, other) => name === other,
                 voices: { voices: new Map(), lines },
                 microphone: [],
                 sideOf: () => "mic",
@@ -3424,6 +3425,36 @@ describe("a name that the source program wrote is one witness", () => {
             format: "txt",
             withSuggested: true,
         }).entries.map((line) => line.speaker);
+
+    test("a line that brings another spelling of a person takes no name away from the other lines of the voice", () => {
+        // The call knows an account, and the saved samples of the same person have the full name.
+        const account = "bob.e";
+        const joined: SuggestInputs["peopleMerges"] = [
+            { token: "m1", people: [{ name: account }, { name: bob }], name: bob, at: now },
+        ];
+        const seats = { room: [{ name: alice }], remote: [{ name: account }, { name: "Dana Example" }] };
+        const segments = texts.map((_, index) => ({
+            channel: "system" as const,
+            startSec: index * 10,
+            endSec: index * 10 + 9,
+        }));
+        const seated = (index: number, person: string): LineLabel => ({
+            ...heard(index, person, 0.6),
+            seat: "call",
+            witnesses: { state: "voice-only", people: "seats" },
+        });
+        const names = (second: string) =>
+            shown(
+                run(planned([], { participants: [{ name: alice }, { name: account }], seats }), {
+                    labels: [seated(0, account), seated(1, second), seated(2, account)],
+                    voiceNames: { voices: new Map(), lines: new Map(), people: [alice, account] },
+                    peopleMerges: joined,
+                    evidence: { speaking: [], segments, files: [], selfName: alice },
+                })
+            ).slice(0, 3);
+        expect(names(account)).toEqual(Array(3).fill(`[${account}: 60 %]`));
+        expect(names(bob)).toEqual(Array(3).fill(`[${bob}: 60 %]`));
+    });
 
     test("the transcript shows the guess, and a name that a person confirmed stays plain", () => {
         const guesses = ["[Bob Example: 60 %]", alice, "[Alice Example: 40 %]", "[Alice Example: 50 %]"];

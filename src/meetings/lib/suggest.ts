@@ -31,7 +31,7 @@ import type { TaughtSpelling } from "./dictionary-suggest";
 import { type TermSelection, termSelectors } from "./engine/context/TermSelection";
 import { type AttributionPolicy, tiedSpeakerRows } from "./engine/evidence/AttributionPolicy";
 import type { AttributionMode } from "./engine/evidence/attribution";
-import { labeledItems } from "./engine/evidence/label-proposals";
+import { inOneSpelling, labeledItems } from "./engine/evidence/label-proposals";
 import { OccupancyDraft } from "./engine/evidence/OccupancyDraft";
 import { ProposalReconciler, retireGoneVoices } from "./engine/evidence/ProposalReconciler";
 import { supportForRecord } from "./engine/evidence/RecordingSupport";
@@ -634,6 +634,8 @@ function buildSuggestions(
         presence: options.presence,
         people: options.labels?.flatMap((row) => (row.person ? speakerVoices(row.person) : [])),
     });
+    // A voice can bring a name in another spelling than the line's choices hold.
+    const labels = options.labels?.map((label) => inOneSpelling(label, (name) => speakers.personName(name)));
     const activity =
         assignment.activity && options.hearings
             ? new assignment.activity({
@@ -791,7 +793,7 @@ function buildSuggestions(
 
     found.splice(0, found.length, ...found.map(unlabeled.restore));
 
-    if (options.labels && (options.rules.includes("speakers") || options.rules.includes("evidence"))) {
+    if (labels && (options.rules.includes("speakers") || options.rules.includes("evidence"))) {
         retireContradictedSeats({
             record,
             lines: sourceLines,
@@ -800,8 +802,8 @@ function buildSuggestions(
         });
     }
 
-    if (options.labels?.length && (options.rules.includes("speakers") || options.rules.includes("evidence"))) {
-        const eligible = options.labels.filter((label) => {
+    if (labels?.length && (options.rules.includes("speakers") || options.rules.includes("evidence"))) {
+        const eligible = labels.filter((label) => {
             const choices = speakers.eligibility.get(label.index)?.choices;
             return (
                 !choices ||
@@ -828,6 +830,7 @@ function buildSuggestions(
                         lines: sourceLines,
                         people: [...record.participants, ...options.meeting.participants].map((person) => person.name),
                         labels: eligible,
+                        same: (name, other) => speakers.isPerson(name, other),
                         voices: options.voiceNames,
                         microphone: options.microphoneGroups ?? [],
                         sideOf: (index) => speakers.eligibility.get(index)?.channel.side,
@@ -850,7 +853,7 @@ function buildSuggestions(
         findings: lineFindings,
         heard: options.hearings && new Map(options.hearings.map((row) => [row.index, row])),
         support: options.hearings && supportForRecord({ record, lines: sourceLines, heard: options.hearings }),
-        labels: options.labels && new Map(options.labels.map((label) => [label.index, label])),
+        labels: labels && new Map(labels.map((label) => [label.index, label])),
     };
     const applyAbove = options.applyAbove ?? DEFAULT_APPLY_ABOVE;
     proposals.reconcile(found, assignment, attribution, {
@@ -860,7 +863,7 @@ function buildSuggestions(
     });
     const { taken } = proposals;
     // The sides that this run heard, or every line when an older labeler compared the lines by themselves.
-    const byLine = !options.hearings?.length && options.labels?.some((label) => label.labeler === "voice");
+    const byLine = !options.hearings?.length && labels?.some((label) => label.labeler === "voice");
     retireLostGuesses(taken, (line) => byLine || attribution.heard?.has(line) === true);
     if (options.voiceNames?.voices.size) {
         const sides = new Set(options.hearings?.map(({ side }) => side));

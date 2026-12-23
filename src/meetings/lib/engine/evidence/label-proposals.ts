@@ -4,7 +4,7 @@ import {
     DEFAULT_SPEAKER_FUSION,
 } from "@genesiscz/utils/meetings/config";
 import { agreeingKey, RangeStrength, rangeStrength } from "@genesiscz/utils/meetings/range-strength";
-import type { MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { type MeetingRecord, VOICE_JOIN } from "@genesiscz/utils/meetings/record";
 import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import { activeSeatPeople } from "@genesiscz/utils/meetings/seats";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
@@ -90,6 +90,23 @@ function unnamedVoice(
 /** When a stored item was suggested; a finding of this run has no time yet and sorts first. */
 function madeAt(item: NewItem): string {
     return "suggestedAt" in item && typeof item.suggestedAt === "string" ? item.suggestedAt : "";
+}
+
+/**
+ * The label with its people in the one spelling that `nameOf` gives, each voice of a joined name for itself. The sound
+ * brings a person's saved name and the call an account's, and a line's choices hold one of them.
+ */
+export function inOneSpelling(label: LineLabel, nameOf: (name: string) => string): LineLabel {
+    const spell = (person: string) => person.split(VOICE_JOIN).map(nameOf).join(VOICE_JOIN);
+    const { person, next, turns } = label;
+    return {
+        ...label,
+        ...(person === undefined ? {} : { person: spell(person) }),
+        ...(next ? { next: { ...next, person: spell(next.person) } } : {}),
+        ...(turns
+            ? { turns: { ...turns, segments: turns.segments.map((part) => ({ ...part, person: spell(part.person) })) } }
+            : {}),
+    };
 }
 
 /** Reconcile line proposals here, where the old rules already meet; labelers never create or save items. */

@@ -30,6 +30,8 @@ interface SourceNameInput {
     /** The people of the meeting. A label that names none of them is not a name. */
     readonly people: readonly string[];
     readonly labels: readonly LineLabel[];
+    /** Whether two names stand for one person of the meeting. */
+    readonly same: (name: string, other: string) => boolean;
     readonly voices: Pick<VoiceNames, "voices" | "lines">;
     readonly microphone: readonly MicrophoneGroup[];
     readonly sideOf: (index: number) => Seat | "mixed" | "unknown" | undefined;
@@ -79,7 +81,7 @@ export function sourceDoubts(input: SourceNameInput): ReadonlyMap<number, Source
     const doubts = new Map<number, SourceDoubt>();
     for (const { index, label: source, startSec } of input.lines) {
         // A person who named the label named its lines.
-        if (Object.hasOwn(record.speakers.labels, source) || !input.people.some((name) => sameName(name, source))) {
+        if (Object.hasOwn(record.speakers.labels, source) || !input.people.some((name) => input.same(name, source))) {
             continue;
         }
 
@@ -94,7 +96,7 @@ export function sourceDoubts(input: SourceNameInput): ReadonlyMap<number, Source
 
         const heard = label?.person;
         const confidence = label?.score ?? 0;
-        if (heard !== undefined && !sameName(heard, source)) {
+        if (heard !== undefined && !input.same(heard, source)) {
             doubts.set(index, { reason: "other-voice", person: heard, confidence });
             continue;
         }
