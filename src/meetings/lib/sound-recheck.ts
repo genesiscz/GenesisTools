@@ -1,16 +1,19 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { joinAliases, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
 import { readVoiceLibrary } from "@genesiscz/utils/meetings/voice-library";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
 import { CallTimeline } from "./call-timeline";
 import { OpenedMeeting } from "./opened-meeting";
 import { measureSoundClock, readAudioRows, readSoundInputs, SAME_PLACE_SEC } from "./sound";
 import {
+    type ClockCorrections,
     hasClockStep,
+    holeShift,
     LineClock,
     measuredCorrection,
     readSoundClock,
@@ -63,6 +66,40 @@ function movedTracks(before: SoundClock | undefined, after: SoundClock): Found["
     );
 }
 
+/** What `now` did not measure clearly stays as `was` had it, moved by a hole that lies between the two. */
+function keptIn(was: ClockCorrections, now: ClockCorrections, shiftSec = 0): ClockCorrections {
+    const kept = { ...now };
+
+    for (const source of AUDIO_SOURCES) {
+        const old = was[source];
+
+        if (old && old.clear > 0 && measuredCorrection({ sources: now }, source) === undefined) {
+            kept[source] = { ...old, correctionSec: old.correctionSec + shiftSec };
+        }
+    }
+
+    return kept;
+}
+
+/** A comparison that fails for a track, or for all of them, must not replace a correction that was measured. */
+function keptCorrections(before: SoundClock | undefined, after: SoundClock): SoundClock {
+    if (!before) {
+        return after;
+    }
+
+    const sources = keptIn(before.sources, after.sources);
+    let previous = sources;
+    const later = after.later?.map((entry) => {
+        const joined = before.later?.find((one) => one.lostFrom === undefined && one.from === entry.from);
+        previous =
+            entry.lostFrom === undefined
+                ? keptIn(joined?.sources ?? {}, entry.sources)
+                : keptIn(previous, entry.sources, holeShift({ sources: previous }, entry));
+        return { ...entry, sources: previous };
+    });
+    return { ...after, sources, ...(later ? { later } : {}) };
+}
+
 /** Undefined for a meeting without tracks of ours, or whose clock has its steps already. */
 async function recheckOne(
     store: MeetingStore,
@@ -82,9 +119,13 @@ async function recheckOne(
     }
 
     const measured = await measureSoundClock(inputs);
-    return measured
-        ? { ...(before ? { before } : {}), clock: measured.clock, moved: movedTracks(before, measured.clock) }
-        : { reason: "its source keeps no sound to compare with" };
+
+    if (!measured) {
+        return { reason: "its source keeps no sound to compare with" };
+    }
+
+    const clock = keptCorrections(before, measured.clock);
+    return { ...(before ? { before } : {}), clock, moved: movedTracks(before, clock) };
 }
 
 /** Every voice sample that was ever cut from our own tracks of a meeting, also one that a correction took away. */
@@ -107,12 +148,21 @@ function ownTrackSamples(record: MeetingRecord): string[] {
 async function saveClockAndStays(store: MeetingStore, record: MeetingRecord, { before, clock }: Found): Promise<void> {
     const folder = store.folder(record.id);
     const path = join(folder, SOUND_CLOCK_FILE);
-    const old = existsSync(path) ? readFileSync(path) : undefined;
+    let old: Buffer | undefined;
+    // Both ways run under the record's lock. Another apply may have saved its clock since this run read it, and its
+    // stays moved with that one: a second move cannot be taken back, so this run stops.
     const beside = {
-        write: () => saveSoundClock(folder, clock),
+        write: () => {
+            if (!Bun.deepEquals(readSoundClock(folder), before)) {
+                throw new Error("its saved clock changed while this run compared it; run the command again");
+            }
+
+            old = existsSync(path) ? readFileSync(path) : undefined;
+            saveSoundClock(folder, clock);
+        },
         undo: () => {
             if (old !== undefined) {
-                writeFileSync(path, old);
+                atomicWriteFileSync(path, old);
             } else if (existsSync(path)) {
                 unlinkSync(path);
             }
@@ -132,7 +182,7 @@ async function saveClockAndStays(store: MeetingStore, record: MeetingRecord, { b
         }
     }
 
-    beside.write();
+    await store.withRecords({ ids: [record.id], fn: async () => beside.write() });
 }
 
 /**

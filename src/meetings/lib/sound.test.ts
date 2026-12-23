@@ -6,6 +6,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -19,7 +20,7 @@ import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
-import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { MEETING_FILE, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import * as voice from "@genesiscz/utils/meetings/voice";
 import { changeVoiceLearning, sourceForVoicePrint, type VoicePrint } from "@genesiscz/utils/meetings/voice-library";
 import * as audioSession from "@genesiscz/utils/screen-recorder/audio-session";
@@ -1924,6 +1925,8 @@ test("the recheck saves a clock only for a recording with a step, and only when 
             history: [],
         });
         mkdirSync(store.folder(id), { recursive: true });
+        // The apply takes the record's lock, so the record is in the store.
+        writeFileSync(join(store.folder(id), MEETING_FILE), SafeJSON.stringify(record));
         saveSoundClock(store.folder(id), old);
         return record;
     });
@@ -2167,6 +2170,57 @@ test("an apply that fails leaves clock and stays old and says what was saved, an
         await recheckSoundClocks({ store, records: [byHand], apply: true });
         expect(store.read(byHand.id)?.attendance).toEqual({ from: "user", people });
         expect(readSoundClock(store.folder(byHand.id))?.later).toEqual(after.later);
+    } finally {
+        inputs.mockRestore();
+        measure.mockRestore();
+    }
+});
+
+test("the recheck keeps what a failed comparison did not measure, and stops when the clock changed under it", async () => {
+    const store = new MeetingStore(new Storage(`meetings-sound-kept-${process.pid}`));
+    const at = (sec: number) => new Date(Date.parse("2026-11-03T12:00:00.000Z") + sec * 1000).toISOString();
+    const by = (correctionSec: number, clear = 3) => ({ correctionSec, pieces: 3, clear });
+    const before: SoundClock = { version: 1, sources: { mic: by(-2), system: by(1) } };
+    const { id } = await store.create(
+        { title: "Kept", start: at(0), createdBy: "record" },
+        { command: "new", change: "fixture" }
+    );
+    const record = store.read(id)!;
+    const folder = store.folder(id);
+    appendAudioRow(folder, { file: "audio/mic.m4a", source: "mic", at: at(0), durationMs: 60_000, mutedSpans: [] });
+    saveSoundClock(folder, before);
+    const inode = () => statSync(join(folder, "evidence", "sound-clock.json")).ino;
+    const first = inode();
+    saveSoundClock(folder, before);
+    // Replaced in one step, never rewritten in place.
+    expect(inode()).not.toBe(first);
+
+    let found: SoundClock = { version: 1, sources: { mic: by(0, 0), system: by(1, 0) } };
+    let meanwhile = () => {};
+    const inputs = spyOn(soundModule, "readSoundInputs").mockImplementation(async () => ({
+        folder,
+        timelineZeroMs: 0,
+        rows: [],
+        tracks: "best",
+    }));
+    const measure = spyOn(soundModule, "measureSoundClock").mockImplementation(async () => {
+        meanwhile();
+        return { clock: found, pieces: [] };
+    });
+
+    try {
+        expect((await recheckSoundClocks({ store, records: [record], apply: true })).meetings).toEqual([]);
+
+        found = { version: 1, sources: { mic: by(0, 0), system: by(6) } };
+        meanwhile = () => saveSoundClock(folder, { version: 1, sources: { mic: by(-2), system: by(3) } });
+        await expect(recheckSoundClocks({ store, records: [record], apply: true })).rejects.toThrow(
+            /saved clock changed/
+        );
+        expect(readSoundClock(folder)?.sources.system).toEqual(by(3));
+
+        meanwhile = () => {};
+        await recheckSoundClocks({ store, records: [record], apply: true });
+        expect(readSoundClock(folder)?.sources).toEqual({ mic: by(-2), system: by(6) });
     } finally {
         inputs.mockRestore();
         measure.mockRestore();

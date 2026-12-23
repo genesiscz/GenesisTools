@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { AUDIO_SOURCES } from "@genesiscz/utils/screen-recorder/control";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 
 const { log } = logger.scoped("meetings-sound-clock");
@@ -69,7 +70,8 @@ export function readSoundClock(folder: string): SoundClock | undefined {
 export function saveSoundClock(folder: string, clock: SoundClock): void {
     const path = join(folder, SOUND_CLOCK_FILE);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${SafeJSON.stringify(clock, null, 2)}\n`);
+    // Replaced in one step: a reader of a half written file would place everything by the stamps.
+    atomicWriteFileSync(path, `${SafeJSON.stringify(clock, null, 2)}\n`);
 }
 
 /** Whether the source closed a hole inside one recording (`SoundClock.later` with `lostFrom`). */
@@ -112,7 +114,7 @@ interface Stretch {
  * How long the hole before `after` is, as a shift of the clock. Each track also has its own small delay of the sound,
  * which a picture or a reading of the call window has not, so the difference on one track counts.
  */
-function holeShift(before: { sources: ClockCorrections }, after: { sources: ClockCorrections }): number {
+export function holeShift(before: { sources: ClockCorrections }, after: { sources: ClockCorrections }): number {
     const shifts = AUDIO_SOURCES.flatMap((source) => {
         const now = measuredCorrection(after, source);
         const was = measuredCorrection(before, source);
