@@ -120,10 +120,9 @@ private actor Listener {
     }
 
     private func begin(_ time: Double) {
-        // One that never ended holds only noise. Two ended ones stay for the results that come late.
         let before = sentences.last
         let next = HeardSentence((before?.number ?? -1) + 1, from: time, languages: languages)
-        sentences = sentences.filter { $0.end < .infinity }.suffix(2) + [next]
+        sentences = sentencesKept(sentences) + [next]
         if let before, before.end == .infinity { send(nil, of: before, last: true) }
         send(["kind": "start"], of: next)
     }
@@ -162,6 +161,7 @@ private actor Listener {
         // With one silence, and that at the end, the quick ear heard the whole sentence too.
         let heard = sentence.careful.merging(sentence.pauses == 1 ? sentence.quick : [:]) { surer($0, $1) }
         last = tell("final", heard, of: sentence, last: true) ?? last
+        sentence.reported = true
     }
 
     @discardableResult

@@ -173,5 +173,21 @@ final class LiveSpeechTests: XCTestCase {
         XCTAssertEqual(surer(words("Click save.", 0.9), words("Click the save.", 0.8)).text, "Click save.")
         XCTAssertEqual(surer(words("sjeď dolů", nil), words("svět dolů", nil)).text, "sjeď dolů")
         XCTAssertEqual(surer(words("", nil), words("přibliž", nil)).text, "přibliž")
+        // The other way round: the careful ear is right and the quick one heard noise, however sure it is.
+        XCTAssertEqual(surer(words("Open the next tab.", 0.8), words("to..", 0.9)).text, "Open the next tab.")
+        XCTAssertEqual(surer(words("přibliž", nil), words("", nil)).text, "přibliž")
+    }
+
+    func testAnEndedSentenceStaysUntilItIsReported() {
+        let ended = (0..<4).map { number in
+            let sentence = HeardSentence(number, from: Double(number), languages: ["en"])
+            sentence.end = Double(number) + 0.5
+            return sentence
+        }
+        let noise = HeardSentence(4, from: 4, languages: ["en"])
+        XCTAssertEqual(sentencesKept(ended + [noise]).map(\.number), [0, 1, 2, 3])
+        ended.forEach { $0.reported = true }
+        ended[0].reported = false
+        XCTAssertEqual(sentencesKept(ended).map(\.number), [0, 2, 3])
     }
 }
