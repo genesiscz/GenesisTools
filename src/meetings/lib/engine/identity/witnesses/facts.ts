@@ -68,7 +68,9 @@ export function markedAlone({ marks, personOf }: Pick<MeetingFacts, "marks" | "p
         }
 
         const toSec = Math.min(mark.validUntilSec ?? mark.tSec + MARK_SECONDS, ordered[at + 1]?.tSec ?? Infinity);
-        spans.set(person, [...(spans.get(person) ?? []), { fromSec: mark.tSec, toSec }]);
+        const own = spans.get(person) ?? [];
+        own.push({ fromSec: mark.tSec, toSec });
+        spans.set(person, own);
     }
 
     return new Map([...spans].map(([person, own]) => [person, joinSpans(own)]));
@@ -105,7 +107,9 @@ export function mutedSpans(
             span.toSec = mark.tSec + carrySec;
             if (!open.has(person)) {
                 open.set(person, span);
-                spans.set(person, [...(spans.get(person) ?? []), span]);
+                const own = spans.get(person) ?? [];
+                own.push(span);
+                spans.set(person, own);
             }
         }
     }
