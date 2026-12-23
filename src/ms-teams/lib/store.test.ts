@@ -320,7 +320,10 @@ describe("TeamsCache retained history", () => {
         };
 
         try {
-            new TeamsCache(path).close();
+            // Rows are there before the column is dropped, so the next sync fills it on rows it already has.
+            const seeded = new TeamsCache(path);
+            seeded.ingestDump(dump);
+            seeded.close();
             const legacy = new Database(path);
             legacy.run("ALTER TABLE messages DROP COLUMN client_message_id");
             legacy.close();

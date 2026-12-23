@@ -153,14 +153,30 @@ function findImageAttachment(attachments: Attachment[], src: string, itemId: str
     });
 }
 
-/** A fenced block (from its fence, so a list marker before it is still tidied) or an inline code span. */
+/**
+ * A fenced block (from its fence, so a list marker before it is still tidied) or an inline code span. A fence closes
+ * only at the quote depth it opened in: a "> ```" line inside a top-level block is code.
+ */
 const MARKDOWN_CODE =
-    /(?<=^[ \t>]*(?:(?:[-*+]|\d+\.)[ \t]+)?)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t>]*\1[ \t]*$|(?<![\\`])(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/gm;
+    /(?<=^((?:[ \t]*>)*)[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*\2[ \t]*$|(?<![\\`])(`+)(?!`)[^\n]*?(?<!`)\3(?!`)/gm;
+
+/** A private-use character the text does not hold, so a placeholder is never confused with message text. */
+function unusedMark(text: string): string {
+    let code = 0xe000;
+
+    while (text.includes(String.fromCharCode(code))) {
+        code += 1;
+    }
+
+    return String.fromCharCode(code);
+}
 
 /** Tidies the prose only: code goes out as Turndown wrote it, with its backslashes and blank lines. */
 function tidyMarkdown(markdown: string): string {
     const code: string[] = [];
-    const prose = markdown.replace(MARKDOWN_CODE, (block) => `\uE000${code.push(block) - 1}\uE000`);
+    const codeMark = unusedMark(markdown);
+    const breakMark = unusedMark(markdown + codeMark);
+    const prose = markdown.replace(MARKDOWN_CODE, (block) => `${codeMark}${code.push(block) - 1}${codeMark}`);
 
     return (
         prose
@@ -170,12 +186,12 @@ function tidyMarkdown(markdown: string): string {
             .replace(/^(\s*)-(\s{2,})/gm, "$1- ")
             .replace(/^(\s*)(\d+)\.(\s{2,})/gm, "$1$2. ")
             // Two trailing spaces before another line of text are a hard break: without them both lines render as one.
-            .replace(/(?<![ \t\n])[ \t]{2,}\n(?![ \t]*\n)/g, "\uE001")
+            .replace(/(?<![ \t\n])[ \t]{2,}\n(?![ \t]*\n)/g, breakMark)
             .replace(/[ \t]+\n/g, "\n")
-            .replaceAll("\uE001", "  \n")
+            .replaceAll(breakMark, "  \n")
             .replace(/\n{3,}/g, "\n\n")
             .trim()
-            .replace(/\uE000(\d+)\uE000/g, (_match, index: string) => code[Number(index)])
+            .replace(new RegExp(`${codeMark}(\\d+)${codeMark}`, "g"), (_match, index: string) => code[Number(index)])
     );
 }
 
