@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withTimeout } from "@genesiscz/utils/async";
 import type { PlannerModel } from "./live-contract";
 import type { LivePlanner, PlanRequest } from "./live-planner";
 import { PlannerKeeper } from "./live-planner-kept";
@@ -171,6 +172,17 @@ describe("SecondRequestPlanner", () => {
         const { read } = await ask(writer("first", LATE * 2).planner, second.planner);
         expect(read).toEqual(["first"]);
         expect(second.calls[0].signal.aborted).toBe(true);
+    });
+
+    test("a cancel ends a second request that still waits for its planner to open", async () => {
+        const second = writer("second", 1);
+        const stuck: LivePlanner = { ...second.planner, prepare: () => new Promise<void>(() => {}) };
+        const planner = new SecondRequestPlanner(writer("first", Number.POSITIVE_INFINITY).planner, stuck, LATE);
+        await planner.prepare({ signal: new AbortController().signal, timeoutMs: 1000 });
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(new Error("the user stopped it")), LATE * 3);
+        const planned = planner.plan(request({ signal: stop.signal }));
+        await expect(withTimeout(planned, 1000, new Error("still waiting"))).rejects.toThrow("the user stopped it");
     });
 
     test("a failure of both is the failure of the first, and a cancel ends both", async () => {

@@ -303,9 +303,10 @@ export class SessionPlanner implements LivePlanner {
         limit.addEventListener("abort", cancel, { once: true });
 
         try {
+            const thread = this.thread;
             client
                 .request("turn/start", {
-                    threadId: this.thread,
+                    threadId: thread,
                     input: [
                         ...(picture ? [{ type: "image", url: picture.url, detail: "original" }] : []),
                         { type: "text", text: prompt, text_elements: [] },
@@ -314,7 +315,8 @@ export class SessionPlanner implements LivePlanner {
                 .then((reply) => {
                     turn.id.resolve(turnReply.parse(reply).turn.id);
 
-                    if (picture) {
+                    // A late reply for a thread that was given up says nothing about the new one.
+                    if (picture && this.thread === thread) {
                         picture.sent = true;
                     }
                 })

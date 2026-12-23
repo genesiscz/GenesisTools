@@ -158,6 +158,8 @@ function fakeCodex(on: Record<string, (params: Params) => unknown> = {}) {
         },
     };
     return {
+        answers,
+        note,
         transport,
         requests,
         started,
@@ -338,6 +340,48 @@ test("when the interrupt fails, a new thread takes over with the newest picture"
     expect(pictures(turns[1])).toEqual(pictures(turns[0]));
 });
 
+test("a late reply for a given-up thread does not count the picture as sent to the new one", async () => {
+    const codex = fakeCodex();
+    const held: Array<() => void> = [];
+    const start = codex.transport.start.bind(codex.transport);
+    let turns = 0;
+    codex.transport.start = (options) => {
+        const server = start(options);
+        const write = server.stdin.write.bind(server.stdin);
+        // The first turn/start is answered late, after the planner moved to a new thread.
+        server.stdin.write = (line) => {
+            if (String(line).includes('"turn/start"') && turns++ === 0) {
+                held.push(() => write(line));
+                codex.note("turn/started", { threadId: "thread-1", turn: { id: "turn-late", status: "inProgress" } });
+                return 1;
+            }
+
+            return write(line);
+        };
+        return server;
+    };
+    codex.answers["turn/interrupt"] = () => {
+        throw new Error("not now");
+    };
+    const planner = await openPlanner(codex);
+    const controller = new AbortController();
+    const picture = await png(64, 64);
+    const first = planned(planner, { signal: controller.signal, frame: picture });
+    await until(() => held.length === 1);
+    controller.abort();
+    await expect(first.receipt).rejects.toThrow();
+    await until(() => codex.of("thread/start").length === 2);
+    await Bun.sleep(5);
+    held[0]();
+    await Bun.sleep(5);
+    const second = planned(planner);
+    await until(() => codex.of("turn/start").length === 2);
+    codex.say("done");
+    codex.done("completed");
+    await second.receipt;
+    expect(pictures(codex.of("turn/start")[1])).toHaveLength(1);
+});
+
 test("a reader that throws cancels the turn with its own error", async () => {
     const codex = fakeCodex();
     const planner = await openPlanner(codex);
@@ -356,7 +400,7 @@ test("a reader that throws cancels the turn with its own error", async () => {
 test("a plan past its deadline is cancelled", async () => {
     const codex = fakeCodex();
     const planner = await openPlanner(codex);
-    await expect(planned(planner, { timeoutMs: 20 }).receipt).rejects.toThrow("timed out");
+    await expect(planned(planner, { timeoutMs: 300 }).receipt).rejects.toThrow("timed out");
     await until(() => codex.of("turn/interrupt").length === 1);
 });
 
