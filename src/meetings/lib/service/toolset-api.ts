@@ -1012,9 +1012,9 @@ export const screen = defineMethod({
         .strict(),
     result: z.unknown(),
     resultName:
-        "{ zeroMs, recorded, frames: { file, at, displayId, text, meetingSec }[], boxes?: { file, selection, boxes: { text, x, y, width, height }[], annotated, crops }[] }",
+        "{ zeroMs, recorded, frames: { file, at, displayId, text, meetingSec? }[], boxes?: { file, selection, boxes: { text, x, y, width, height }[], annotated, crops }[] }",
     effect: "reversible",
-    doc: 'The screen frames at a transcript time (at, windowSec) or that show a text (match, limit), from the recording\'s ocr.jsonl. With boxes: { outDir }, each frame\'s OCR boxes in frame pixels (level "block" default, or "line"): the ones holding match, or without match the ones that changed since the display\'s earlier frame, drawn numbered on the frame plus one PNG crop each in outDir.',
+    doc: 'The screen frames at a transcript time (at, windowSec) or that show a text (match, limit), from the recording\'s ocr.jsonl. With boxes: { outDir }, each frame\'s OCR boxes in frame pixels (level "block" default, or "line"): the ones holding match, or without match the ones that changed since the display\'s earlier frame, drawn numbered on the frame plus one PNG crop each in outDir. A frame taken while the source had stopped has no meetingSec.',
 });
 export const editorProject = defineMethod({
     name: "editorProject",
