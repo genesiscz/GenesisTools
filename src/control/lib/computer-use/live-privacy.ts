@@ -30,9 +30,9 @@ function secretsIn(text: string) {
         return [];
     }
 
-    // A card number with dashes is short words too, so only a token may pass as a name.
+    // Only the long-run match may pass as a name: a key with a known prefix has short words too.
     return findPrivateText(text).filter(
-        ({ kind, value }) => hiddenKinds.has(kind) && !(kind === "token" && wordy(value))
+        ({ kind, value, generic }) => hiddenKinds.has(kind) && !(generic && wordy(value))
     );
 }
 

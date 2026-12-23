@@ -77,6 +77,9 @@ function looksRandom(value: string): boolean {
     return /[A-Za-z]/.test(body) && /\d/.test(body) && !/^[0-9a-f]+$/.test(body);
 }
 
+/** Fits any long run of letters and digits, a file name too. */
+const LONG_RUN = /\b[A-Za-z0-9_-]{32,}\b/g;
+
 /** In priority order: a match that overlaps an earlier kind's match is left to that kind. */
 export const PRIVATE_PATTERNS: readonly PrivatePattern[] = [
     {
@@ -105,7 +108,7 @@ export const PRIVATE_PATTERNS: readonly PrivatePattern[] = [
             /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
             /-----BEGIN [A-Z ]*PRIVATE KEY-----/g,
             /\b(?:api[_-]?key|token|secret|password|passwd|bearer)\b["']?\s*[:=]\s*["']?[^\s"']{8,}/gi,
-            /\b[A-Za-z0-9_-]{32,}\b/g,
+            LONG_RUN,
         ],
         valid: (value) => !/^[A-Za-z0-9_-]{32,}$/.test(value) || looksRandom(value),
     },
@@ -136,6 +139,8 @@ export interface PrivateMatch {
     start: number;
     end: number;
     value: string;
+    /** Only the pattern that takes any long random run matched, not the shape of a known key. */
+    generic?: true;
 }
 
 /** Every private match in one line of text, without overlaps, in text order. */
@@ -157,7 +162,7 @@ export function findPrivateText(text: string): PrivateMatch[] {
                     continue;
                 }
 
-                found.push({ kind: pattern.kind, start, end, value });
+                found.push({ kind: pattern.kind, start, end, value, ...(regex === LONG_RUN ? { generic: true } : {}) });
             }
         }
     }

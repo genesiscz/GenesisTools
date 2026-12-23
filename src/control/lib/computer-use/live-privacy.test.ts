@@ -136,6 +136,20 @@ test("names, addresses, file names and commit ids stay readable", () => {
     }
 });
 
+test("a key with a known prefix is hidden, however short its parts are", () => {
+    const short = ["abcdefghijklmno", "pqrstuvwxyz01"].join("-");
+    for (const prefix of [
+        ["sk", "proj", ""],
+        ["sk", ""],
+        ["glpat", ""],
+        ["xoxb", ""],
+    ]) {
+        const key = `${prefix.join("-")}${short}`;
+        expect(hideText(`Use ${key} now`)).toBe("Use [hidden] now");
+    }
+    expect(hideText("meeting-notes-for-the-quarter-final-v2")).toBe("meeting-notes-for-the-quarter-final-v2");
+});
+
 test("a picture without a secret is not drawn again", async () => {
     const before = await white();
     expect(await hidePicture(before, windowWith([element(0, { label: "Hello" })]))).toEqual({
