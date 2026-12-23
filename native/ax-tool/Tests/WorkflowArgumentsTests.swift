@@ -339,6 +339,21 @@ extension WorkflowArgumentsTests {
 }
 
 extension WorkflowArgumentsTests {
+    func testPlusIsFoundOnTheShiftLayerOfAnotherKey() throws {
+        // As on a Swiss German layout: Shift and "1" type "+".
+        let layout: (UInt16, CGEventFlags) -> String? = { code, flags in
+            code == 18 ? (flags.contains(.maskShift) ? "+" : "1") : nil
+        }
+        let chord = try NativeKeyChord("plus", characterForKey: layout)
+        XCTAssertEqual(chord.code, 18)
+        XCTAssertEqual(chord.flags, .maskShift)
+        let shortcut = try NativeKeyChord("cmd+plus", characterForKey: layout)
+        XCTAssertEqual(shortcut.code, 18)
+        XCTAssertEqual(shortcut.flags, [.maskCommand, .maskShift])
+    }
+}
+
+extension WorkflowArgumentsTests {
     func testRecordedPhysicalKeyCodesBypassTheCurrentKeyboardLayout() throws {
         for code: UInt16 in [0, 12, 16, 18, 43, 124] {
             let chord = try NativeKeyChord("cmd+shift+code:\(code)", characterForKey: { _, _ in

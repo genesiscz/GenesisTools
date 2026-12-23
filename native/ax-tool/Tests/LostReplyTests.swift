@@ -37,6 +37,33 @@ final class LostReplyTests: XCTestCase {
         XCTAssertEqual(counter.asked, 1)
     }
 
+    func testRequestsThatNeverCameBackStopNewOnesUntilTheyDo() {
+        let counter = Counter()
+        let unanswered = UnansweredRequests(limit: 2)
+        let hung = DispatchSemaphore(value: 0)
+        let ended = DispatchSemaphore(value: 0)
+        let stall: () -> String? = {
+            _ = counter.next()
+            _ = hung.wait(timeout: .now() + 30)
+            ended.signal()
+            return "late"
+        }
+        XCTAssertNil(askAgain(limits: [0.02, 0.02, 0.02], unanswered: unanswered, stall))
+        XCTAssertNil(askAgain(limits: [0.02], unanswered: unanswered, stall))
+        XCTAssertEqual(counter.asked, 2)
+        hung.signal()
+        hung.signal()
+        XCTAssertEqual(ended.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(ended.wait(timeout: .now() + 2), .success)
+        // A request gives its place back just after it returns.
+        let deadline = Date().addingTimeInterval(2)
+        var value: String?
+        while value == nil, Date() < deadline {
+            value = askAgain(limits: [1], unanswered: unanswered) { "answered" }
+        }
+        XCTAssertEqual(value, "answered")
+    }
+
     func testAServiceThatNeverAnswersEndsAfterTheLimits() {
         let start = Date()
         let value: String? = askAgain(limits: [0.05, 0.05]) {

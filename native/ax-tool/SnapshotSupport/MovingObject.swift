@@ -10,9 +10,12 @@ public struct ChaseRequest: Equatable {
 
     public init?(_ argv: [String]) {
         guard argv.count == 5, let ms = Int(argv[0]), (1...2000).contains(ms), argv[1] == "--color", argv[3] == "--size" else { return nil }
-        let color = argv[2].split(separator: ",", omittingEmptySubsequences: false).compactMap { Int($0) }
-        let size = argv[4].split(separator: ",", omittingEmptySubsequences: false).compactMap { Double($0) }
-        guard color.count == 3, color.allSatisfy({ (0...255).contains($0) }),
+        let colorParts = argv[2].split(separator: ",", omittingEmptySubsequences: false)
+        let sizeParts = argv[4].split(separator: ",", omittingEmptySubsequences: false)
+        let color = colorParts.compactMap { Int($0) }
+        let size = sizeParts.compactMap { Double($0) }
+        // A part that is no number is a wrong request, not a part to leave out.
+        guard color.count == colorParts.count, size.count == sizeParts.count, color.count == 3, color.allSatisfy({ (0...255).contains($0) }),
               size.count == 2, size.allSatisfy({ $0 > 0 && $0 < 1 }) else { return nil }
         milliseconds = ms
         self.color = color

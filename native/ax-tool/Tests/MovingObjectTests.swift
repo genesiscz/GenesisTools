@@ -23,7 +23,8 @@ final class MovingObjectTests: XCTestCase {
         XCTAssertEqual(ChaseRequest(["300", "--color", "175,82,222", "--size", "0.05,0.1"])?.size, CGSize(width: 0.05, height: 0.1))
         for bad in [["300", "--color", "175,82", "--size", "0.05,0.1"], ["300", "--color", "175,82,300", "--size", "0.05,0.1"],
                     ["0", "--color", "175,82,222", "--size", "0.05,0.1"], ["300", "--color", "175,82,222", "--size", "0,0.1"],
-                    ["300", "--color", "175,82,222", "--size", "5,10"], ["300", "--color", "175,82,222"]] {
+                    ["300", "--color", "175,82,222", "--size", "5,10"], ["300", "--color", "175,82,222"],
+                    ["300", "--color", "168,bad,88,215", "--size", "0.05,0.1"], ["300", "--color", "175,82,222", "--size", "0.05,,0.1"]] {
             XCTAssertNil(ChaseRequest(bad), "\(bad)")
         }
     }
