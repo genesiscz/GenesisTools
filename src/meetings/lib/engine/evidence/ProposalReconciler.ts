@@ -12,6 +12,7 @@ import { CHANNEL_CUT_RETIREMENT } from "../identity/ChannelCuts";
 import { voiceFindingOf } from "../words/finding";
 import { type AttributionContext, type AttributionPolicy, eligibleRanges } from "./AttributionPolicy";
 import { guardedSpeakerReview } from "./attribution";
+import { microphoneVoiceOf } from "./SharedMicrophone";
 import { SOURCE_NAME_RETIREMENT } from "./SourceNames";
 import type { FusionSettings } from "./SpeakerAgreement";
 
@@ -237,7 +238,7 @@ export class ProposalReconciler {
                 confidence: ceiling,
                 evidence: {
                     ...judged.evidence,
-                    microphoneVoice: { voice: "unclear" },
+                    microphoneVoice: microphoneVoiceOf(judged) ?? { voice: "unclear" },
                     ...(scores.length && judged.speaker
                         ? { candidateScores: anchorScores(scores, judged.speaker, ceiling) }
                         : {}),

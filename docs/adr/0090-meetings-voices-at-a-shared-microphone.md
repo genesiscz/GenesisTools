@@ -105,3 +105,20 @@ What it costs: the seats also limit how many voices a microphone can have, so th
 listens to the sound twice (114 seconds for a meeting of 136 minutes). Both results are kept. A run on kept voices only
 changes nothing in such a meeting until a full run has listened for an open room. The preview of settings in the window
 still shows such a meeting with its seats.
+
+## A voice between the owner's and a stranger's (2026-12-23 08:05)
+
+Rule 7 leaves a gap. A person judged two lines of a meeting that showed the owner at 95 and 98 %, and somebody else spoke
+on both. Their voice is 0.38 farther from the owner's samples than the owner's own voice, so it was no stranger, and it
+says too few lines to last by decision 1. Of the judged voices of the store that are 0.2 to 0.4 farther, about half are
+the owner on another microphone, and the other half are other people. The distance cannot decide there.
+
+9. **From 0.2 on such a voice is doubtful** (`STRANGER.doubt`), when it speaks for 30 seconds or more, does not last by
+   decision 1, and no person's decision names it. Its lines keep the owner's name as a guess of 50 % at most, as an
+   unclear voice does (decision 3). One question asks: "This voice at your microphone does not sound like you. Is it you,
+   or who is it?" The owner stays the last choice, and the answer decides the lines as in decision 5.
+10. **It never counts as a second person in the room.** Seats that put the owner there alone stay in force beside it
+    (decision 8 needs a stranger).
+
+The clip of a question about a voice at the microphone is now a line that sounds like the voice, when there is one
+([0129](0129-meetings-a-line-is-judged-by-its-own-sound.md)).

@@ -139,3 +139,10 @@ from 70 % of the shown lines, and one wrong under it.
   and the sound decides alone.
 - Two people with one voice, or a voice cut in two by the grouping, still get one name for each group. The question
   about the voice cannot repair that.
+
+## The words alone (2026-12-23 08:05)
+
+`WORDS_MOST` was 0.85, from 18 right lines of 21. A page of 2026-12-23 judged three more lines of such voices, and all
+three were wrong, so it is 18 of 24. The store has 22 voices that only the words name, and 12 of them were at 80 % or more.
+**The words alone now say 75 % at the most.** Their voice asks its question as
+before (decision 5), and an answer or a sample takes the place of the guess.

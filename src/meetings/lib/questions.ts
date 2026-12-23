@@ -17,6 +17,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { z } from "zod";
 import type { MutedCallLines } from "./call-mutes";
 import { microphoneVoiceOf, voiceId } from "./engine/evidence/SharedMicrophone";
+import { typicalOfItsVoice } from "./engine/identity/LineVoice";
 import { actionMentions } from "./engine/review/ActionMentions";
 import { contradictionOf } from "./engine/review/contradiction";
 import type { VoiceNames } from "./engine/words/VoiceNames";
@@ -614,7 +615,10 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
             continue;
         }
 
-        const heard = voice.lines.reduce((a, b) => (b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a));
+        const typical = voice.lines.filter((line) => typicalOfItsVoice(line.main));
+        const heard = (typical.length ? typical : voice.lines).reduce((a, b) =>
+            b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a
+        );
         const clip = { fromSec: heard.fromSec, toSec: heard.toSec };
         const people = speakerChoices(context.candidates ?? [], undefined, [], context.speakers);
         const isOwner = (name: string) => context.speakers?.isOwner(name) ?? false;
@@ -628,9 +632,11 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
             toSec: Math.max(
                 ...ranges.map(({ evidence, toSec }) => (typeof evidence?.endSec === "number" ? evidence.endSec : toSec))
             ),
-            question: voice.ownerKnown
-                ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
-                : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
+            question: voice.maybeOwner
+                ? `This voice at your microphone does not sound like you, on ${length} lines. Is it you, or who is it?`
+                : voice.ownerKnown
+                  ? `Another person speaks at your microphone, on ${length} lines. Who is it?`
+                  : `Several people speak at your microphone. Who is this one, on ${length} lines?`,
             // The owner stays a choice: the grouping can hear one person as two voices.
             choices: [...people.filter((name) => !isOwner(name)), ...people.filter(isOwner)],
             decides: ranges.map((range) => range.id),
@@ -638,7 +644,10 @@ export function microphoneVoiceQuestion(items: MeetingItem[], context: QuestionC
             confidence: ranges[0]!.confidence,
             rules: ranges[0]!.rules,
             evidence: {
-                microphoneVoice: { voice: voice.ownerKnown ? "other" : "unknown", group },
+                microphoneVoice: {
+                    voice: voice.maybeOwner ? "unclear" : voice.ownerKnown ? "other" : "unknown",
+                    group,
+                },
                 review: { rank: 2, consequential: true, representative: clip },
             },
         };

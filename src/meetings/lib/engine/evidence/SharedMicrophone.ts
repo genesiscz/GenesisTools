@@ -32,8 +32,8 @@ const microphoneLine = z.object({
 
 /**
  * What the voices say of one microphone line. `owner`: the owner's voice. `other`: another person's voice, or a line
- * that such a voice speaks for the most part (then without `group`). `unclear`: no one clear voice, so the owner is a
- * guess. `unknown`: nothing says yet which of the voices is the owner.
+ * that such a voice speaks for the most part (then without `group`). `unclear`: no one clear voice, or a voice that may be
+ * the owner on another microphone (then with `group`), so the owner is a guess. `unknown`: nothing says yet which of the voices is the owner.
  */
 export interface MicrophoneLine extends Readonly<z.infer<typeof microphoneLine>> {
     /** Whom a person's answer about the voice of the line names, as a guess. Only on an `other` line. */
@@ -57,6 +57,8 @@ export interface UnnamedVoice {
     readonly group: string;
     readonly seconds: number;
     readonly ownerKnown: boolean;
+    /** The voice can be the owner's own, on another microphone. */
+    readonly maybeOwner?: true;
     readonly lines: readonly Hearing[];
 }
 
@@ -73,8 +75,10 @@ export const LASTING_SECONDS = 30;
  * A voice is another person's when the owner's own voice is on the same recording, this near to the saved samples, and
  * the voice is so much farther from them. Of the voices that people judged, every one of 0.47 and more was another person's
  * or held two people, and the owner's second voice (another microphone) was at 0.35 at most (ADR 0090, 2026-12-23).
+ * From `doubt` on, half of the judged voices were the owner's second voice and half another person's, so such a
+ * voice is nobody's until somebody says so.
  */
-const STRANGER = { own: 0.7, gap: 0.4 } as const;
+const STRANGER = { own: 0.7, gap: 0.4, doubt: 0.2 } as const;
 /** A group id is a SHA-256. Its start tells the voices of one meeting apart (`HeardVoice.group`). */
 const GROUP_ID = 16;
 
@@ -162,23 +166,29 @@ function linesAlone(hearings: readonly Hearing[]): Map<string, Hearing[]> {
 }
 
 /**
- * The owner's voice and each voice that is somebody else's beside it, by the distance to the owner's samples. Such a
+ * The voices beside the owner's own one, by the distance to the owner's samples: somebody else's, or `doubtful`. Such a
  * voice counts with few lines too: three people who said seven to ten lines each had the owner's name at 95 %.
  */
-function strangersBesideOwner(
+function voicesBesideOwner(
     groups: readonly MicrophoneGroup[],
     alone: ReadonlyMap<string, readonly Hearing[]>
-): ReadonlySet<string> {
-    const found = new Set<string>();
+): { owner: ReadonlySet<string>; strangers: ReadonlySet<string>; doubtful: ReadonlySet<string> } {
+    const found = { owner: new Set<string>(), strangers: new Set<string>(), doubtful: new Set<string>() };
     const long = groups.filter(
         ({ group, seconds, owner }) => seconds >= LASTING_SECONDS && owner !== undefined && alone.has(group)
     );
     for (const voices of Map.groupBy(long, (row) => row.recording).values()) {
         const [own, ...rest] = voices.toSorted((a, b) => b.owner! - a.owner!);
-        const strangers =
-            own!.owner! >= STRANGER.own ? rest.filter((row) => own!.owner! - row.owner! >= STRANGER.gap) : [];
-        for (const { group } of strangers.length ? [own!, ...strangers] : []) {
-            found.add(group);
+        if (own!.owner! < STRANGER.own) {
+            continue;
+        }
+
+        for (const { group, owner } of rest) {
+            const gap = own!.owner! - owner!;
+            if (gap >= STRANGER.doubt) {
+                found.owner.add(own!.group);
+                (gap >= STRANGER.gap ? found.strangers : found.doubtful).add(group);
+            }
         }
     }
 
@@ -210,7 +220,7 @@ export function ownerIsNotAlone(input: {
     return (
         people.length > 0 &&
         people.every((name) => same(name, input.selfName)) &&
-        strangersBesideOwner(input.groups, linesAlone(input.hearings)).size > 0
+        voicesBesideOwner(input.groups, linesAlone(input.hearings)).strangers.size > 0
     );
 }
 
@@ -235,10 +245,15 @@ export class SharedMicrophone {
 
         const heard = input.hearings.filter(atMicrophone);
         const alone = linesAlone(input.hearings);
-        const beside = strangersBesideOwner(groups, alone);
+        const beside = voicesBesideOwner(groups, alone);
+        const persists = ({ group, seconds }: MicrophoneGroup) =>
+            seconds >= LASTING_SECONDS && persistent(alone.get(group) ?? []);
         const lasting = groups.filter(
-            ({ group, seconds }) =>
-                beside.has(group) || (seconds >= LASTING_SECONDS && persistent(alone.get(group) ?? []))
+            (row) =>
+                beside.owner.has(row.group) ||
+                beside.strangers.has(row.group) ||
+                beside.doubtful.has(row.group) ||
+                persists(row)
         );
         const same = samePerson(input.merges ?? []);
         const isOwner = (person: string) => same(person, selfName);
@@ -259,11 +274,22 @@ export class SharedMicrophone {
             });
             const owned = new Set([...ownersVoices(voices, answers, isOwner), ...said]);
             const here = new Set(own.map((row) => row.group));
+            // A voice with many lines of its own is another person's, however it sounds beside the owner's.
+            const doubtful = new Set(
+                own.flatMap((row) =>
+                    beside.doubtful.has(row.group) && !answers.has(row.group) && !persists(row) ? [row.group] : []
+                )
+            );
             for (const row of own) {
-                all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
+                all.set(
+                    row.group,
+                    doubtful.has(row.group)
+                        ? { voice: "unknown" }
+                        : wholeVoice(row, owned, answers.get(row.group), selfName)
+                );
             }
 
-            const verdict = (row: Hearing, single: string | undefined) => {
+            const verdict = (row: Hearing, single: string | undefined): MicrophoneLine | undefined => {
                 const clear = single ?? (row.main && lendsItsName(row.main) ? row.main.group : undefined);
                 const group = clear ?? row.main?.group;
                 if (group !== undefined && !here.has(group)) {
@@ -280,7 +306,9 @@ export class SharedMicrophone {
                                   : answer.confidence,
                           }
                         : undefined;
-                return lineOf({ single, clear, named }, owned);
+                return clear !== undefined && doubtful.has(clear)
+                    ? { voice: "unclear", ...(single ? { group: single } : {}) }
+                    : lineOf({ single, clear, named }, owned);
             };
             for (const row of heard) {
                 const line = verdict(row, row.group);
@@ -312,7 +340,13 @@ export class SharedMicrophone {
                 // A voice that speaks no line alone has no clip to play, so nobody can be asked about it.
                 const own = alone.get(group);
                 if (own && !owned.has(group) && !answers.has(group)) {
-                    open.push({ group, seconds, ownerKnown: owned.size > 0, lines: own });
+                    open.push({
+                        group,
+                        seconds,
+                        ownerKnown: owned.size > 0,
+                        ...(doubtful.has(group) ? { maybeOwner: true } : {}),
+                        lines: own,
+                    });
                 }
             }
         }
