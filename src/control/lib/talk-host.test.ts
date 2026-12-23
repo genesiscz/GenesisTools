@@ -110,6 +110,17 @@ describe("LiveTalkHost", () => {
         expect(opened.map(({ app }) => app)).toEqual(["7"]);
     });
 
+    test("a sentence that begins during a run goes to the app in front at that time", async () => {
+        const { host, opened, say, desk } = setup();
+        host.wake();
+        const run = say("tidy this up");
+        desk.front = mail;
+        host.wake();
+        await run;
+        await say("and this");
+        expect(opened.map(({ app }) => app)).toEqual(["7", "9"]);
+    });
+
     test("open <app> brings a running app to the front and drives no window", async () => {
         const { host, opened, activated, say } = setup();
         host.wake();
@@ -169,7 +180,7 @@ describe("LiveTalkHost", () => {
         expect(plain.host.plansAhead).toBe(false);
         plain.host.wake();
         await plain.say("tidy");
-        expect(plain.opened[0].goals).toEqual([{ goal: "tidy", model: { kind: "apple" } }]);
+        expect(plain.opened[0].goals).toEqual([{ goal: "tidy", model: { kind: "apple" }, confirm: "refuse" }]);
         const list = setup({ model: planner, apps: ["Mail"] });
         expect(list.host.plansAhead).toBe(true);
         list.host.wake();

@@ -83,7 +83,7 @@ another move of the view and 0.6 s for the rest. A longer sentence goes to `--mo
 while you finish the sentence. New words correct a run under way, and "stop" ends it. "Open Mail" and
 "open Brave" bring an app to the front, or start it, and need no model. A sentence that names another app goes there:
 "show me the tabs in Brave". With `--share-window` the model then reads that window too, except those of
-[private apps](../computer-use/README.md#drive-a-window-from-a-goal). A command that only moves the view starts at the first short pause, so "scroll down, no, scroll up" scrolls down
+[private apps](../computer-use/README.md#drive-a-window-from-a-goal). A scroll or a jump to the top or the end starts at the first short pause (a tab switch waits for the whole sentence), so "scroll down, no, scroll up" scrolls down
 first. Flags of its own: `--app <name>` (stay in one app), `--language <codes>` (default `en-US,cs-CZ`),
 `--input mic|-|<file>` (16-bit mono, 16 kHz), `--capsule on|off` (the small voice window), `--no-warm` (a new
 conversation with the model for each plan), and `--json`. It needs macOS 26 or later.
