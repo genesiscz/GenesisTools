@@ -31,6 +31,7 @@ import {
     relaunchApps,
 } from "./capture-blockers";
 import {
+    type AudioSource,
     type DisplayEntry,
     OCR_READ_DEFAULTS,
     RECORDER_DISPATCH,
@@ -833,25 +834,42 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         }
     });
 
-    describe("an unmute that is answered after its capture changed hands", () => {
-        const target: PieceTarget = { displayId: 1, label: "left", target: { kind: "display", displayId: 1 } };
+    describe("a sound command while a capture waits between two pieces or changes hands", () => {
+        const on = (displayId: number): PieceTarget => ({
+            displayId,
+            label: `display ${displayId}`,
+            target: { kind: "display", displayId },
+        });
+        const target = on(1);
 
-        /** Pieces of 10 ms in one long capture whose `addSource` waits for `answer`. The microphone is muted. */
-        function muted(options: { fits?: boolean } = {}) {
+        /**
+         * Long captures whose `addSource` waits for `answer`. A piece of display 1 lasts 10 ms, one of another display
+         * runs until the captures are aborted. Without `sources` the sound is muted.
+         */
+        function longCaptures(
+            options: { fits?: boolean; ownership?: "single" | "every"; sources?: AudioSource[] } = {}
+        ) {
             const answer = Promise.withResolvers<void>();
+            const firstEnded = Promise.withResolvers<void>();
             const hooks: Array<CaptureHooks | undefined> = [];
+            const unmuted: number[] = [];
+            const results: number[] = [];
             const result = (): CaptureResult => ({ startedAtMs: 0, frames: [] });
             const piece = { sec: 0.01 };
             const captures = new PieceCaptures({
                 pieceDir: mkdtempSync(join(tmpdir(), "lane-sound-")),
                 capture: () => Promise.reject(new Error("only long captures in this test")),
                 long: async (request) => {
+                    const displayId = request.target.kind === "display" ? request.target.displayId : 0;
                     const live: LiveCapture = {
                         switchDisplay: async () => {},
                         pause: () => {},
                         resume: () => {},
                         mute: async () => {},
-                        addSource: () => answer.promise,
+                        addSource: () => {
+                            unmuted.push(displayId);
+                            return answer.promise;
+                        },
                     };
                     let { outDir } = request;
                     hooks.push(request.hooks);
@@ -875,21 +893,33 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                         stop: async () => result(),
                     };
                 },
-                request: () => ({ activeFps: 1, idleFps: 1, thresholdPercent: 0, durationSec: piece.sec }),
-                audio: () => undefined,
-                audioOwnership: "single",
-                hooks: { onLevels: () => {} },
+                request: ({ displayId }) => ({
+                    activeFps: 1,
+                    idleFps: 1,
+                    thresholdPercent: 0,
+                    durationSec: displayId === 1 ? piece.sec : 60,
+                }),
+                audio: () => (options.sources ? { sources: options.sources } : undefined),
+                audioOwnership: options.ownership ?? "single",
+                hooks: {
+                    onLevels: () => {},
+                    onResult: async (capture) => {
+                        results.push(capture.target.displayId);
+                        return undefined;
+                    },
+                    onSettled: () => firstEnded.resolve(),
+                },
             });
             /** The next piece runs until the captures are aborted. */
             const nextPiece = () => {
                 piece.sec = 60;
                 return captures.runPiece([target]);
             };
-            return { captures, answer, hooks, nextPiece };
+            return { captures, answer, hooks, nextPiece, unmuted, results, firstEnded: firstEnded.promise };
         }
 
         test("the waiting capture records the source, so a mute finds it", async () => {
-            const { captures, answer } = muted();
+            const { captures, answer } = longCaptures();
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -902,7 +932,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         });
 
         test("the piece that took the capture on records the source, and its levels reach the meter", async () => {
-            const { captures, answer, hooks, nextPiece } = muted();
+            const { captures, answer, hooks, nextPiece } = longCaptures();
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -917,7 +947,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         });
 
         test("a new capture that started without the source meanwhile makes the caller restart", async () => {
-            const { captures, answer, nextPiece } = muted({ fits: false });
+            const { captures, answer, nextPiece } = longCaptures({ fits: false });
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -928,6 +958,51 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             expect(captures.running.get(1)).toMatchObject({ audio: false, audioSources: [] });
             captures.abortAll();
             await next;
+        });
+
+        test("with the sound on every display, a capture that started without the source meanwhile restarts it too", async () => {
+            const { captures, answer, nextPiece } = longCaptures({ ownership: "every" });
+            const piece = nextPiece();
+            await Bun.sleep(0);
+            const unmuted = captures.unmuteLive("mic", undefined);
+            captures.start(on(2));
+            answer.resolve();
+            expect(await unmuted).toBe(false);
+            captures.abortAll();
+            await piece;
+        });
+
+        test("a waiting capture keeps the sound: a display added meanwhile records none, and an unmute goes to it alone", async () => {
+            const { captures, answer, unmuted, firstEnded } = longCaptures({ sources: ["system"] });
+            const piece = captures.runPiece([on(1), on(2)]);
+            await firstEnded;
+            expect(captures.start(on(4)).audio).toBe(false);
+            const unmute = captures.unmuteLive("mic", undefined);
+            answer.resolve();
+            expect(await unmute).toBe(true);
+            expect(unmuted).toEqual([1]);
+            captures.abortAll();
+            await piece;
+        });
+
+        test("a waiting capture whose display the next piece leaves out gives the sound to that piece", async () => {
+            const { captures } = longCaptures({ sources: ["system"] });
+            await captures.runPiece([on(1)]);
+            const next = captures.runPiece([on(2)]);
+            expect(captures.running.get(2)?.audio).toBe(true);
+            captures.abortAll();
+            await next;
+        });
+
+        test("a waiting capture that refuses a change after the next piece took it on ends with that piece, once", async () => {
+            const { captures, results, nextPiece } = longCaptures({ sources: ["system"] });
+            await captures.runPiece([target]);
+            const [lane] = captures.soundLanes("system");
+            const next = nextPiece();
+            lane?.close();
+            await next;
+            expect(lane).toBeDefined();
+            expect(results).toEqual([1, 1]);
         });
     });
 
@@ -2183,8 +2258,8 @@ describe("characterization: what a library recording asks its recorder for", () 
         muteFails = false;
         /** Only an unmute fails, on every capture. */
         unmuteFails = false;
-        /** The live mute command waits for this before it answers. */
-        muteGate?: Promise<void>;
+        /** The live mute and microphone commands wait for this before they answer. */
+        soundGate?: Promise<void>;
         /** The live mute command of this display's capture throws. */
         muteFailsOn?: number;
         /** The device list throws. */
@@ -2302,7 +2377,7 @@ describe("characterization: what a library recording asks its recorder for", () 
                     ...(this.script.liveAudio
                         ? {
                               mute: async (source: string, muted: boolean) => {
-                                  await this.muteGate;
+                                  await this.soundGate;
 
                                   if (
                                       this.muteFails ||
@@ -2315,6 +2390,7 @@ describe("characterization: what a library recording asks its recorder for", () 
                                   this.commands.push(`${muted ? "mute" : "unmute"} ${displayId} ${source}`);
                               },
                               setMic: async (deviceId: string) => {
+                                  await this.soundGate;
                                   this.commands.push(`mic ${displayId} ${deviceId}`);
                               },
                           }
@@ -2579,7 +2655,7 @@ describe("characterization: what a library recording asks its recorder for", () 
         await recorder.waitFor(1);
 
         const gate = Promise.withResolvers<void>();
-        recorder.muteGate = gate.promise;
+        recorder.soundGate = gate.promise;
         const muting = recording.muteAudio("mic", true);
         await Bun.sleep(0);
         recorder.finishAll();
@@ -2593,6 +2669,29 @@ describe("characterization: what a library recording asks its recorder for", () 
             { sources: ["mic"] },
             { sources: ["mic"] },
             undefined,
+        ]);
+    });
+
+    test("sound: a capture that started while a microphone switch was out restarts with the new microphone", async () => {
+        const recorder = new ScriptRecorder({ audio: true, liveAudio: true });
+        const recording = await start(recorder, { displays: "main", audio: { mic: true } });
+        await recorder.waitFor(1);
+
+        const gate = Promise.withResolvers<void>();
+        recorder.soundGate = gate.promise;
+        const switching = recording.setAudioInput("desk-mic");
+        await Bun.sleep(0);
+        recorder.finishAll();
+        await recorder.waitFor(2);
+        gate.resolve();
+        expect(await switching).toMatchObject({ micDevice: "desk-mic" });
+        await recorder.waitFor(3);
+        await recording.stop();
+
+        expect(recorder.requests.map((request) => request.audio?.micDeviceId)).toEqual([
+            undefined,
+            undefined,
+            "desk-mic",
         ]);
     });
 

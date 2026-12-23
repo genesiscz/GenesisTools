@@ -162,7 +162,7 @@ export class PieceCaptures {
         const sound = this.options.audio();
         const withAudio =
             (sound?.sources.length ?? 0) > 0 &&
-            (this.options.audioOwnership === "every" || ![...this.running.values()].some((one) => one.audio));
+            (this.options.audioOwnership === "every" || !this.soundHeldBesides(target.displayId));
         const request: Omit<CaptureRequest, "outDir" | "hooks"> = {
             ...this.options.request(target),
             target: target.target,
@@ -198,6 +198,14 @@ export class PieceCaptures {
         return entry;
     }
 
+    /** Whether a running capture, or a lane on another display, holds the recording's sound now. */
+    private soundHeldBesides(displayId: number): boolean {
+        return (
+            [...this.running.values()].some((one) => one.audio) ||
+            [...this.lanes].some((lane) => lane.audio && lane.target.displayId !== displayId)
+        );
+    }
+
     /** One piece: every target at once, until each capture (and each one added meanwhile) has ended. */
     async runPiece(targets: readonly PieceTarget[]): Promise<PieceOutcome> {
         const outcome: PieceOutcome = { recorded: false, frames: 0, count: 0 };
@@ -205,11 +213,17 @@ export class PieceCaptures {
         this.inPiece = true;
 
         try {
+            // A lane whose display no target of this piece records stops first, so it keeps the sound from none of them.
+            for (const lane of [...this.lanes]) {
+                if (!targets.some((target) => target.displayId === lane.target.displayId)) {
+                    this.closeLane(lane);
+                }
+            }
+
             for (const target of targets) {
                 this.start(target);
             }
 
-            // A lane whose display no target of this piece records stops now.
             for (const lane of [...this.lanes]) {
                 this.closeLane(lane);
             }
@@ -232,18 +246,15 @@ export class PieceCaptures {
      * An unmute without a restart. Each capture that records the sound (or, while none does, each that would at its
      * start) takes the source live: `mute` when it was muted live, `addSource` when it was started without it. The
      * lanes that hold the sound take it too, so the next piece still fits them. False when one of them cannot, when one
-     * refused, or when all of them ended meanwhile: the caller then restarts the captures, so each new one starts with
-     * the source.
+     * refused, when all of them ended meanwhile, or when a capture started meanwhile without the source: the caller then
+     * restarts the captures, so each new one starts with the source.
      */
     async unmuteLive(source: AudioSource, micDeviceId: string | undefined): Promise<boolean> {
-        const running = [...this.running.values()];
-        const holders = running.filter((one) => one.audio);
-        const owners =
-            holders.length > 0 ? holders : this.options.audioOwnership === "every" ? running : running.slice(0, 1);
+        const lanes = [...this.lanes].filter((lane) => lane.audio);
         const targets: Array<{ live?: LiveCapture; sound: { audio: boolean; audioSources: readonly AudioSource[] } }> =
             [
-                ...owners.map((one) => ({ live: one.live, sound: one })),
-                ...[...this.lanes].filter((lane) => lane.audio).map((lane) => ({ live: lane.long.live, sound: lane })),
+                ...this.unmuteOwners(lanes.length > 0).map((one) => ({ live: one.live, sound: one })),
+                ...lanes.map((lane) => ({ live: lane.long.live, sound: lane })),
             ];
         const steps = targets.map(({ live, sound }) => {
             if (sound.audioSources.includes(source)) {
@@ -281,7 +292,35 @@ export class PieceCaptures {
             }
         }
 
-        return holding.length > 0;
+        // A capture that started while the commands were out asked for the sound of before the unmute.
+        const late = [...this.running.values()].some(
+            (one) =>
+                !asked.has(one.live) &&
+                !one.audioSources.includes(source) &&
+                (one.audio || this.options.audioOwnership === "every")
+        );
+
+        if (late) {
+            log.info({ source }, "a capture started without the source during its unmute; the captures restart");
+        }
+
+        return holding.length > 0 && !late;
+    }
+
+    /** The running captures an unmute goes to: those with the sound, else each that would record it at its start. */
+    private unmuteOwners(laneHolds: boolean): SessionCapture[] {
+        const running = [...this.running.values()];
+        const holders = running.filter((one) => one.audio);
+
+        if (holders.length > 0) {
+            return holders;
+        }
+
+        if (this.options.audioOwnership === "every") {
+            return running;
+        }
+
+        return laneHolds ? [] : running.slice(0, 1);
     }
 
     /**
@@ -291,7 +330,26 @@ export class PieceCaptures {
     soundLanes(source: AudioSource): SoundLane[] {
         return [...this.lanes]
             .filter((lane) => lane.audio && lane.audioSources.includes(source))
-            .map((lane) => ({ live: lane.long.live, close: () => this.closeLane(lane) }));
+            .map((lane) => ({ live: lane.long.live, close: () => this.endLong(lane.long) }));
+    }
+
+    /**
+     * Ends the long capture of a lane that did not take a live command. The next piece can have taken it on meanwhile:
+     * that piece then ends as at a restart, and only it settles the result.
+     */
+    private endLong(long: LongCapture): void {
+        const lane = [...this.lanes].find((one) => one.long === long);
+
+        if (lane) {
+            this.closeLane(lane);
+            return;
+        }
+
+        for (const one of this.running.values()) {
+            if (one.live === long.live) {
+                one.controller.abort();
+            }
+        }
     }
 
     /** Ends every running capture and every lane; each returns what it kept so far. */
@@ -359,7 +417,7 @@ export class PieceCaptures {
         const { change, settings } = options;
         const captures: Array<{ live?: LiveCapture; end: () => void }> = [
             ...[...this.running.values()].map((one) => ({ live: one.live, end: () => one.controller.abort() })),
-            ...[...this.lanes].map((lane) => ({ live: lane.long.live, end: () => this.closeLane(lane) })),
+            ...[...this.lanes].map((lane) => ({ live: lane.long.live, end: () => this.endLong(lane.long) })),
         ];
 
         if (options.scope === "all") {
