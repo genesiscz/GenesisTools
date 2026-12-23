@@ -3987,12 +3987,27 @@ describe("the disk reserve for a full disk", () => {
         expect(existsSync(path)).toBe(false);
     });
 
-    test("a sandbox home keeps none only while the real home's reserve is on its volume", async () => {
+    test("a smaller size shrinks the reserve, so its blocks come back", () => {
+        const path = join(dir("disk-reserve-shrink"), "disk-reserve.bin");
+        keepDiskReserve({ megabytes: 2, path, free: roomy });
+
+        expect(keepDiskReserve({ megabytes: 1, path, free: roomy })).toEqual({ action: "shrunk", bytes: MB });
+        expect(statSync(path).size).toBe(MB);
+    });
+
+    test("a sandbox home keeps a small one while the real home's reserve is on its volume", async () => {
         const realReserve = join(dir("disk-reserve-real"), "disk-reserve.bin");
         writeFileSync(realReserve, "x");
 
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: dir("disk-reserve-home") }, () => {
-            expect(wantedDiskReserveMB(128, { realReserve })).toBe(0);
+            expect(wantedDiskReserveMB(128, { realReserve })).toBe(4);
+            expect(wantedDiskReserveMB(0, { realReserve })).toBe(0);
+
+            // Its own `tools rm` on a full disk has a file to release, without touching the real one.
+            const path = join(dir("disk-reserve-sandbox"), "disk-reserve.bin");
+            keepDiskReserve({ megabytes: wantedDiskReserveMB(128, { path, realReserve }), path, free: roomy });
+            expect(releaseDiskReserveIfFull({ path, free: () => 3 * MB }).action).toBe("released");
+            expect(existsSync(realReserve)).toBe(true);
             // No real reserve to release, or one on another volume (devfs), frees nothing for this home.
             expect(wantedDiskReserveMB(128, { realReserve: `${realReserve}.missing` })).toBe(128);
             expect(wantedDiskReserveMB(128, { realReserve: "/dev/null" })).toBe(128);
