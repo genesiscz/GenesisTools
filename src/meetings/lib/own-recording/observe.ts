@@ -230,6 +230,13 @@ export class CallWindowReader {
 
         this.windowIds = undefined;
         this.unmarked = undefined;
+
+        // A cut tree can leave out the call, so only whole trees count the time it has been gone.
+        if (!tree.complete) {
+            this.goneSince = undefined;
+            return { ...UNREAD, reason: "partial-tree" };
+        }
+
         this.goneSince ??= at;
 
         if (at - this.goneSince >= CALL_GONE_MS) {
@@ -239,7 +246,7 @@ export class CallWindowReader {
             return undefined;
         }
 
-        return { ...UNREAD, reason: tree.complete ? "no-window" : "partial-tree" };
+        return { ...UNREAD, reason: "no-window" };
     }
 
     /** "Nobody speaks" while the call is heard for a minute: the app marks its speaker in a way this reader does not know. */

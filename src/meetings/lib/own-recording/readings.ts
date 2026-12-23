@@ -63,9 +63,14 @@ export function lastCallSight(folder: string, options: { platform: MeetingPlatfo
         return "unread";
     }
 
-    // A failed read says nothing of the window, so the last one that answered counts. When none ever did (no
-    // Accessibility grant), the window is unknown: such a row comes every minute, also long after the call.
-    const told = rows.findLast((row) => row.reason !== "read-failed");
+    // A failed read says nothing of the window, and a cut tree that showed no list says nothing either (the reader
+    // writes it also long after a call). So the last row that told something counts, while it is fresh.
+    const told = rows.findLast(
+        (row) =>
+            options.now - row.at <= LONGEST_GAP_MS &&
+            row.reason !== "read-failed" &&
+            !(row.reason === "partial-tree" && !row.speaking && !row.muted && !row.people)
+    );
 
     if (!told) {
         return "unread";
