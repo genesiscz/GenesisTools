@@ -220,7 +220,7 @@ enum ConfirmLayout {
 
 // MARK: - Drawing
 
-private enum ConfirmInk {
+enum ConfirmInk {
     /// One blue in both appearances: the rings lie on other apps' windows, not on a surface of ours. White text on it
     /// has a contrast of 6 to 1.
     static let plan = NSColor(srgbRed: 0.0, green: 0.36, blue: 0.84, alpha: 1)
@@ -233,8 +233,9 @@ private enum ConfirmInk {
         (dropped ? NSColor.white : hover ? (plan.blended(withFraction: 0.22, of: .white) ?? plan) : plan).setFill()
         circle.fill()
         if dropped || outlined {
-            (dropped ? out : .white).setStroke()
-            circle.lineWidth = 1.5
+            // A step that is left out keeps a hover ring: the badge still takes a click.
+            (dropped ? (hover ? plan : out) : .white).setStroke()
+            circle.lineWidth = dropped && hover ? 2.5 : 1.5
             circle.stroke()
         }
         let attributes: [NSAttributedString.Key: Any] = [
@@ -1006,26 +1007,41 @@ private func confirmAnswer(_ outcome: ConfirmOutcome) -> Never {
     exit(0)
 }
 
-/// The first line of stdin, or nil when none came in time. A read with no deadline would leave a process behind.
-private func readConfirmLine(within seconds: Double) -> Data? {
+/// Whether the caller withdrew its question. The word can come split over two reads, or with the request line.
+struct ConfirmCancelWatch {
+    private static let word = Data("\"cancel\"".utf8)
+    private var tail = Data()
+
+    mutating func take(_ bytes: Data) -> Bool {
+        let seen = tail + bytes
+        tail = Data(seen.suffix(Self.word.count - 1))
+        return seen.range(of: Self.word) != nil
+    }
+}
+
+/// The first line of the input and what came after it in the same reads, or nil when no line came in time. A read with
+/// no deadline would leave a process behind.
+func readConfirmLine(within seconds: Double, from input: Int32 = STDIN_FILENO) -> (line: Data, rest: Data)? {
     let deadline = ProcessInfo.processInfo.systemUptime + seconds
     var line = Data()
     var bytes = [UInt8](repeating: 0, count: 65_536)
     while line.count <= 1_000_000 {
         let left = deadline - ProcessInfo.processInfo.systemUptime
-        var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        var descriptor = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
         guard left > 0, poll(&descriptor, 1, Int32(left * 1000) + 1) > 0 else { return nil }
-        let count = read(STDIN_FILENO, &bytes, bytes.count)
+        let count = read(input, &bytes, bytes.count)
         guard count > 0 else { return nil }
         line.append(contentsOf: bytes.prefix(count))
-        if let end = line.firstIndex(of: UInt8(ascii: "\n")) { return line.prefix(upTo: end) }
+        if let end = line.firstIndex(of: UInt8(ascii: "\n")) {
+            return (Data(line.prefix(upTo: end)), Data(line.suffix(from: line.index(after: end))))
+        }
     }
     return nil
 }
 
 func cmdConfirm() -> Never {
     signal(SIGPIPE, SIG_IGN)
-    guard let line = readConfirmLine(within: 10) else {
+    guard let (line, rest) = readConfirmLine(within: 10) else {
         confirmAnswer(ConfirmOutcome(reason: .cancelled, error: "no request line on stdin"))
     }
 
@@ -1037,6 +1053,10 @@ func cmdConfirm() -> Never {
     }
     if let problem = request.problem {
         confirmAnswer(ConfirmOutcome(reason: .cancelled, error: problem))
+    }
+    var cancel = ConfirmCancelWatch()
+    if cancel.take(rest) {
+        confirmAnswer(ConfirmOutcome(reason: .cancelled))
     }
     if confirmScreenMissing() {
         confirmAnswer(ConfirmOutcome(reason: .noScreen))
@@ -1061,8 +1081,7 @@ func cmdConfirm() -> Never {
     input.setEventHandler {
         var bytes = [UInt8](repeating: 0, count: 4096)
         let count = read(STDIN_FILENO, &bytes, bytes.count)
-        let text = count > 0 ? String(decoding: bytes.prefix(count), as: UTF8.self) : ""
-        if count <= 0 || text.contains("\"cancel\"") { card.end(ConfirmOutcome(reason: .cancelled)) }
+        if count <= 0 || cancel.take(Data(bytes.prefix(count))) { card.end(ConfirmOutcome(reason: .cancelled)) }
     }
     input.resume()
     sources.append(input)

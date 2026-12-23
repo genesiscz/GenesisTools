@@ -212,4 +212,34 @@ final class ConfirmCardTests: XCTestCase {
         XCTAssertNil(same[2])
         XCTAssertFalse(same[0]!.intersects(same[1]!), "two steps on one control keep two numbers a person can click")
     }
+
+    func testADroppedStepStillAnswersThePointer() throws {
+        func badge(hover: Bool) throws -> Data {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 24, pixelsHigh: 24, bitsPerSample: 8,
+                                                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            ConfirmInk.number(1, dropped: true, hover: hover, outlined: true, in: CGRect(x: 0, y: 0, width: 24, height: 24))
+            return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        }
+        XCTAssertNotEqual(try badge(hover: true), try badge(hover: false))
+    }
+
+    func testAWithdrawnQuestionIsHeardAcrossReads() throws {
+        var split = ConfirmCancelWatch()
+        XCTAssertFalse(split.take(Data(#"{"can"#.utf8)))
+        XCTAssertTrue(split.take(Data("cel\":true}\n".utf8)))
+        var early = ConfirmCancelWatch()
+        XCTAssertTrue(early.take(Data(("{\"cancel\":true}\n" + String(repeating: " ", count: 5000)).utf8)))
+    }
+
+    func testTheBytesBehindTheRequestLineAreKept() throws {
+        let pipe = Pipe()
+        pipe.fileHandleForWriting.write(Data("request\n{\"cancel\":true}\n".utf8))
+        let read = try XCTUnwrap(readConfirmLine(within: 1, from: pipe.fileHandleForReading.fileDescriptor))
+        XCTAssertEqual(String(decoding: read.line, as: UTF8.self), "request")
+        XCTAssertEqual(String(decoding: read.rest, as: UTF8.self), "{\"cancel\":true}\n")
+    }
 }
