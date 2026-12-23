@@ -834,6 +834,12 @@ extension ModalDispatchTests {
             XCTAssertEqual(screen, CGPoint(x: 200, y: 200))
         }
         XCTAssertThrowsError(try snapshotCoordinatePoint("nan,2", frame: "window", window: .zero))
+        for bad in ["10,x,20", "10,,20", "10,20,", "inf,2"] {
+            XCTAssertEqual(commaNumbers(bad), [], bad)
+        }
+        XCTAssertEqual(commaNumbers("10, -20.5"), [10, -20.5])
+        XCTAssertEqual(commaIntegers("0,0,x,10,20"), [])
+        XCTAssertEqual(commaIntegers("0, 0, 10, 20"), [0, 0, 10, 20])
         XCTAssertThrowsError(try snapshotCoordinatePoint("1,2,3", frame: "screen", window: .zero))
     }
 }

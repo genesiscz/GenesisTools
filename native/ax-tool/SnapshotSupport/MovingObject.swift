@@ -109,7 +109,6 @@ public struct MovingObject {
     /// Frames come only while something changes, so an object without a new frame for this long stands still.
     public static let stillAfter = 0.12
 
-    /// The place at `time`, or nil while one more frame is needed to tell how the object moves.
     /// The point to click: checked by `check` itself, never one computed after the check. The object goes on while a
     /// check runs, so the point is aimed one check ahead.
     public static func aim(clock: () -> TimeInterval, point: (TimeInterval) -> CGPoint?,
@@ -123,6 +122,7 @@ public struct MovingObject {
         return place
     }
 
+    /// The place at `time`, or nil while one more frame is needed to tell how the object moves.
     public static func place(_ sightings: [Sighting], at time: Double) -> CGPoint? {
         guard let last = sightings.last else { return nil }
         if time - last.time > stillAfter { return last.place }

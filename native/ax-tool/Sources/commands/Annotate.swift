@@ -190,7 +190,7 @@ func cmdOcr(appName: String?) {
         errorExit("ocr needs --image <path> or --app <name>")
     }
     if let cropStr = argValue("--crop") {
-        let pcs = cropStr.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let pcs = commaIntegers(cropStr)
         guard pcs.count == 4 else { errorExit("--crop format: x,y,w,h (pixels of the image)") }
         guard let cropped = image.cropping(to: CGRect(x: pcs[0], y: pcs[1], width: pcs[2], height: pcs[3])) else {
             errorExit("--crop outside image bounds \(image.width)x\(image.height)")

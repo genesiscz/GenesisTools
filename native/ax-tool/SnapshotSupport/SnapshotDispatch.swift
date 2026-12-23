@@ -1,11 +1,25 @@
 import Foundation
 
+/// The numbers of an argument such as `10,20`, or none when one part is no finite number. A bad part that is left out
+/// would turn `10,x,20` into another valid place.
+public func commaNumbers(_ raw: String) -> [Double] {
+    let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+    let numbers = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+    return numbers.count == parts.count && numbers.allSatisfy(\.isFinite) ? numbers : []
+}
+
+/// As `commaNumbers`, for whole numbers.
+public func commaIntegers(_ raw: String) -> [Int] {
+    let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+    let numbers = parts.compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    return numbers.count == parts.count ? numbers : []
+}
+
 /// Resolve the caller's coordinate frame before comparing a point with AX's global frames.
 /// Window-relative points follow the current window origin, including negative display origins.
 public func snapshotCoordinatePoint(_ raw: String, frame: String, window: CGRect) throws -> CGPoint {
-    let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
-    let numbers = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-    guard parts.count == 2, numbers.count == 2, numbers.allSatisfy({ $0.isFinite }) else {
+    let numbers = commaNumbers(raw)
+    guard numbers.count == 2 else {
         throw WindowEventError.unavailable("coordinates require two finite numbers x,y")
     }
     guard frame == "screen" || frame == "window" else {

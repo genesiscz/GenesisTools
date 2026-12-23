@@ -98,7 +98,7 @@ func cmdClick(appName: String) {
     let app = AXUIElementCreateApplication(pid)
 
     if let coordStr = argValue("--coords") {
-        let parts = coordStr.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let parts = commaNumbers(coordStr)
         guard parts.count == 2 else { errorExit("--coords format: x,y") }
         let point = CGPoint(x: parts[0], y: parts[1])
         Thread.sleep(forTimeInterval: 0.1)
@@ -225,7 +225,7 @@ func backgroundRightClick(appName: String, pid: pid_t, double: Bool) {
     var result: [String: Any] = ["ok": true, "action": "click", "right": true, "double": double, "activated": false]
 
     if let coordStr = argValue("--coords") {
-        let parts = coordStr.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let parts = commaNumbers(coordStr)
         guard parts.count == 2 else { errorExit("--coords format: x,y") }
         let point = CGPoint(x: parts[0], y: parts[1])
         guard let window = windowOwning(pid: pid, point: point) else {
