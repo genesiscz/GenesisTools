@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { docIdentifiers, docLines, findReadAloud, findSpokenIdentifiers, restatesSpokenWords } from "./doc-match";
+import {
+    docIdentifiers,
+    docLines,
+    findReadAloud,
+    findSpokenIdentifiers,
+    restatesSpokenWords,
+    WrittenWords,
+} from "./doc-match";
 import { keepsHeardWords } from "./terms";
 
 const doc = [
@@ -108,7 +115,25 @@ describe("findReadAloud with no minimum", () => {
         >[0]["entries"];
 
         expect(findReadAloud({ entries, lines: [], minShared: 0 })).toEqual([]);
-        expect(findReadAloud({ entries, lines: docLines("a.md", "one two three four"), minShared: 0 })).toEqual([]);
+        const lines = docLines("a.md", "one two three four five six");
+        expect(lines).toHaveLength(1);
+        expect(findReadAloud({ entries, lines, minShared: 0 })).toEqual([]);
+    });
+});
+
+describe("WrittenWords", () => {
+    test("keeps only as many rows as its byte bound holds, and answers the same after a row was dropped", () => {
+        const words = new WrittenWords(8);
+        words.idsOf(["alpha", "bravo", "carol", "delta"].map((norm) => ({ norm, start: 0, end: 0, code: false })));
+        const first = [...words.same("alpha")];
+
+        for (const spoken of ["bravo", "carol", "delta"]) {
+            words.same(spoken);
+        }
+
+        expect(words.cachedRows).toBe(2);
+        expect([...words.same("alpha")]).toEqual(first);
+        expect(first).toEqual([1, 0, 0, 0]);
     });
 });
 

@@ -156,10 +156,19 @@ function sameIdentifierWord(spoken: string, part: string): boolean {
     return shorter >= 5 && editDistanceAtMostOne(spoken, part);
 }
 
-/** The distinct words of the documents, and per spoken word which of them are the same word (`sameWord`), once each. */
-class WrittenWords {
+/** Cached rows of one search: 20,000 document words times 20,000 spoken words would hold 400 MB. */
+const ROW_CACHE_BYTES = 32 * 1024 * 1024;
+
+/** The distinct words of the documents, and per spoken word which of them are the same word (`sameWord`). */
+export class WrittenWords {
     private readonly ids = new Map<string, number>();
     private readonly rows = new Map<string, Uint8Array>();
+
+    constructor(private readonly cacheBytes = ROW_CACHE_BYTES) {}
+
+    get cachedRows(): number {
+        return this.rows.size;
+    }
 
     /** Every document word gets its id before the first spoken word is looked up. */
     idsOf(line: readonly Word[]): Uint32Array {
@@ -172,10 +181,18 @@ class WrittenWords {
 
     /** 1 at the id of each document word that is the same word as the spoken one. */
     same(spoken: string): Uint8Array {
-        let row = this.rows.get(spoken);
-        if (!row) {
-            row = Uint8Array.from(this.ids.keys(), (written) => (sameWord(spoken, written) ? 1 : 0));
-            this.rows.set(spoken, row);
+        const cached = this.rows.get(spoken);
+        const row = cached ?? Uint8Array.from(this.ids.keys(), (written) => (sameWord(spoken, written) ? 1 : 0));
+        // Map order is insertion order, so a row that is used again moves to the end and the oldest is dropped.
+        this.rows.delete(spoken);
+        this.rows.set(spoken, row);
+
+        for (const oldest of this.rows.keys()) {
+            if (this.rows.size === 1 || this.rows.size * this.ids.size <= this.cacheBytes) {
+                break;
+            }
+
+            this.rows.delete(oldest);
         }
 
         return row;
