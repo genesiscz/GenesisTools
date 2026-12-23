@@ -165,7 +165,8 @@ export async function revisionsRead(options: {
     // The timeline reads the frame index and ocr.jsonl and checks each frame file; a frame added or removed changes its
     // folder's identity.
     // Cut Moment clips are no screen data: a play must not make the window read the Screen tab again. The record's
-    // source copy is no screen data either; its changes follow the source's own revision.
+    // source copy is no screen data either; its changes follow the source's own revision. Of `evidence/` only the clock
+    // counts, and it is below: every file saved there gives the folder a new identity.
     const entries = readdirSync(folder, { withFileTypes: true }).filter(
         (entry) => entry.name !== MOMENTS_FOLDER && entry.name !== SOURCE_COPY_FOLDER
     );
@@ -174,7 +175,7 @@ export async function revisionsRead(options: {
         fileIdentity(join(folder, "ocr.jsonl")),
         entries.map((entry) => entry.name).sort(),
         ...entries
-            .filter((entry) => entry.isDirectory())
+            .filter((entry) => entry.isDirectory() && entry.name !== "evidence")
             .map((entry) => [entry.name, fileIdentity(join(folder, entry.name))]),
         // A hole in the source's recording moves every picture after it.
         ...(hasClockStep(readSoundClock(folder)) ? [fileIdentity(join(folder, SOUND_CLOCK_FILE))] : []),
