@@ -11,6 +11,7 @@ import { Talk } from "../lib/computer-use/live-talk";
 import { ComputerUse } from "../lib/computer-use/session";
 import { axCommandLine, ensureBinary, setCursorFeedbackEnabled } from "../lib/runner";
 import { LiveTalkHost } from "../lib/talk-host";
+import { type PhraseState, phraseState, positiveCount } from "./smoke-checks";
 
 /**
  * Spoken commands from end to end: a computer voice speaks into a file, the sound goes to the recognizer at its real
@@ -52,13 +53,6 @@ const AFTER_MS = 1500;
 /** Softer than this is the end of a word. */
 const SPOKEN_RMS = 0.006;
 
-interface Seen {
-    events: string[];
-    at: number;
-    x: number;
-    y: number;
-}
-
 /** A quiet room: some noise, as a microphone always has. */
 function room(ms: number): Uint8Array {
     const samples = Int16Array.from({ length: (RATE / 1000) * ms }, () => Math.round((Math.random() - 0.5) * 40));
@@ -78,7 +72,7 @@ async function speak(folder: string, voice: string, words: string, name: string)
     return new Uint8Array(bytes.subarray(bytes.indexOf("data") + 8));
 }
 
-function changes(from: Seen, to: Seen): string[] {
+function changes(from: PhraseState, to: PhraseState): string[] {
     const moved = (axis: "x" | "y") => {
         const way = Math.sign(to[axis] - from[axis]);
         return way === 0 ? [] : [`${axis}${way > 0 ? "+" : "-"}`];
@@ -96,7 +90,11 @@ if (argv.includes("--help")) {
 setCursorFeedbackEnabled(false);
 const only = flag("--only");
 const list = commands.filter(({ say }) => !only || say.includes(only));
-const rounds = Number(flag("--rounds") ?? 1);
+const rounds = positiveCount(flag("--rounds") ?? "1", "--rounds");
+if (!list.length) {
+    throw new Error(`No command holds "${only}".`);
+}
+
 const failures: string[] = [];
 const times = { glance: [] as number[], other: [] as number[] };
 let asked = 0;
@@ -113,8 +111,7 @@ await withScratch("talk", (folder) =>
                 close() {},
             }),
         });
-        const states = () =>
-            rows().flatMap((row) => (row.kind === "state" ? [(row as unknown as { state: Seen }).state] : []));
+        const states = () => rows().flatMap((row) => (row.kind === "state" ? [phraseState.parse(row.state)] : []));
         const host = new LiveTalkHost(computer, {
             app: String(pid),
             model: { kind: "session", model: "script", share_window: true },

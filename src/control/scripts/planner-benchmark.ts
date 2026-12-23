@@ -15,6 +15,7 @@ import type { LivePlanner, PlanRequest } from "../lib/computer-use/live-planner"
 import { modelPicture, SessionPlanner } from "../lib/computer-use/live-planner-session";
 import type { VisionFrame } from "../lib/computer-use/live-vision";
 import { controlChatAccount } from "../lib/model-policy";
+import { PLANNER_ARMS, type PlannerArm, plannerSelection, withDeadline } from "./smoke-checks";
 
 const system = `You control one Mac window. Write the next steps for the goal, one step on each line, and nothing else:
 click "Export"    type "Q4" in "Name"    key "cmd+s"    scroll down in "Results"    expect "Saved"
@@ -188,7 +189,7 @@ async function chatPlanner(model: string, lean: boolean): Promise<LivePlanner> {
     });
     const call = await resolveCallTarget({ model: { ...target, binding }, app: "control" });
     return {
-        async plan({ prompt, frame, signal, onText }) {
+        async plan({ prompt, frame, signal, timeoutMs, onText }) {
             const started = performance.now();
             let firstTextMs: number | undefined;
 
@@ -202,7 +203,7 @@ async function chatPlanner(model: string, lean: boolean): Promise<LivePlanner> {
                       mediaType: "image/jpeg",
                   }
                 : { data: frame.bytes, mediaType: "image/png" };
-            await coreChat({
+            const chat = {
                 target: call,
                 system,
                 messages: [
@@ -216,23 +217,21 @@ async function chatPlanner(model: string, lean: boolean): Promise<LivePlanner> {
                 ],
                 maxTokens: 128,
                 maxRetries: 0,
-                abortSignal: signal,
                 stream: true,
-                onChunk(chunk) {
+                onChunk(chunk: string) {
                     firstTextMs ??= performance.now() - started;
                     onText(chunk);
                 },
-            });
+            } satisfies Parameters<typeof coreChat>[0];
+            await withDeadline({ signal, timeoutMs }, (abortSignal) => coreChat({ ...chat, abortSignal }));
             return { firstTextMs, totalMs: performance.now() - started, sentBytes };
         },
         close: () => binding.dispose?.(),
     };
 }
 
-type Arm = "chat" | "chat-lean" | "session";
-
 interface Row {
-    arm: Arm;
+    arm: PlannerArm;
     round: number;
     task: number;
     picture: boolean;
@@ -261,13 +260,12 @@ if (!model) {
     throw new Error("Name a subscription model: --model openai-sub/<model>.");
 }
 
-const chosen = values.tasks.split(",").map(Number);
-const chosenArms = values.arms.split(",");
+const { rounds, tasks: chosen, arms: chosenArms } = plannerSelection(values, tasks.length);
 const measured: Row[] = [];
-const prepared: Array<{ arm: Arm; ms: number }> = [];
+const prepared: Array<{ arm: PlannerArm; ms: number }> = [];
 
 async function measure(options: {
-    arm: Arm;
+    arm: PlannerArm;
     planner: LivePlanner;
     round: number;
     index: number;
@@ -315,8 +313,8 @@ for (const task of tasks) {
     pictures.push(task.picture || !last ? await draw(task.picture ?? []) : last);
 }
 
-for (let round = 0; round < Number(values.rounds); round++) {
-    const arms: Array<{ arm: Arm; open(): Promise<LivePlanner> }> = [
+for (let round = 0; round < rounds; round++) {
+    const arms: Array<{ arm: PlannerArm; open(): Promise<LivePlanner> }> = [
         { arm: "chat", open: () => chatPlanner(model, false) },
         { arm: "chat-lean", open: () => chatPlanner(model, true) },
         {
@@ -328,7 +326,7 @@ for (let round = 0; round < Number(values.rounds); round++) {
             },
         },
     ];
-    const open: Array<{ arm: Arm; planner: LivePlanner }> = [];
+    const open: Array<{ arm: PlannerArm; planner: LivePlanner }> = [];
     const shown = new Map<LivePlanner, VisionFrame>();
 
     try {
@@ -380,7 +378,7 @@ const groups: Array<{ tasks: string; keep(row: Row): boolean }> = [
 ];
 
 for (const { tasks: name, keep } of groups) {
-    for (const arm of ["chat", "chat-lean", "session"] as const) {
+    for (const arm of PLANNER_ARMS) {
         const group = measured.filter((row) => row.arm === arm && keep(row));
 
         if (group.length === 0 || (arm === "chat-lean" && name !== "odd")) {
@@ -406,7 +404,7 @@ for (const { tasks: name, keep } of groups) {
 out.println(`${model}: median (range) of ${measured.length} requests`);
 out.println(table.toString());
 
-for (const arm of ["chat", "chat-lean", "session"] as const) {
+for (const arm of PLANNER_ARMS) {
     out.println(`${arm} opens in ${cell(prepared.filter((row) => row.arm === arm).map((row) => row.ms))} ms`);
 }
 

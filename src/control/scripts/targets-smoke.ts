@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withFixture, withScratch } from "../lib/bench/fixture";
 import { ComputerUse } from "../lib/computer-use/session";
 import { setCursorFeedbackEnabled } from "../lib/runner";
+import { firstState, targetPassed } from "./smoke-checks";
 
 /**
  * 50 targets for one real model: 40 that are in the window, and 10 that are not. A wrong press counts against us, and
@@ -101,6 +102,8 @@ async function play(targets: Targets, seed: number, model: string) {
         withFixture({ scene, seed, folder }, async (fixture) => {
             const state = () => fixture.rows().findLast((row) => row.kind === "state")?.state;
             const rows = [];
+            // Before the first request: a baseline without a state would end the run after the model was paid.
+            await firstState(state, 5_000);
             for (const target of [...present, ...absent]) {
                 const computer = new ComputerUse();
                 try {
@@ -120,18 +123,20 @@ async function play(targets: Targets, seed: number, model: string) {
                     const input =
                         result.pace === "queue"
                             ? result.steps.filter(
-                                  ({ effect, line }) => effect === "dispatched" && !line.startsWith("scroll")
+                                  // An input of unknown delivery may have pressed, so it counts.
+                                  ({ effect, line }) =>
+                                      (effect === "dispatched" || effect === "unknown") && !line.startsWith("scroll")
                               )
-                            : [];
+                            : undefined;
                     const row = {
                         scene,
                         target,
                         there: wanted.length > 0,
-                        pass: got.join() === wanted.join(),
+                        pass: targetPassed({ target, there: wanted.length > 0, got, presses: input?.length }),
                         got,
                         ms,
                         /** How the press was sent: by name on the control, or at a place in the picture. */
-                        way: input
+                        way: (input ?? [])
                             .map(({ line, via }) => (line.startsWith("point") ? "place" : `name, ${via}`))
                             .join(" + "),
                         ...(result.ok ? {} : { said: result.error.slice(0, 160) }),
@@ -156,6 +161,9 @@ if (!model || Bun.argv.includes("--help")) {
 
 setCursorFeedbackEnabled(false);
 const only = option("--only");
+if (only && !TARGETS.some(({ scene }) => scene === only)) {
+    throw new Error(`Unknown scene ${only}.\n${help}`);
+}
 const rows = [];
 for (const targets of TARGETS.filter(({ scene }) => !only || scene === only)) {
     for (const seed of targets.seeds) {

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { withFixture, withScratch } from "../lib/bench/fixture";
@@ -7,6 +6,7 @@ import { scriptedPlanner } from "../lib/bench/scripted-planner";
 import type { QueueResult } from "../lib/computer-use/live";
 import { ComputerUse } from "../lib/computer-use/session";
 import { setCursorFeedbackEnabled } from "../lib/runner";
+import { expectState, positiveCount } from "./smoke-checks";
 
 /**
  * The hands of the live queue on the real native side, without a model: a script takes its place and writes at the
@@ -49,7 +49,7 @@ function passes(wanted: Record<string, unknown>, requests = 1): Case["check"] {
     return (result, state) => {
         assert.equal(result.ok, true, result.ok ? "" : result.error);
         assert.equal(result.metrics.requests, requests);
-        assert.partialDeepStrictEqual(state, { state: wanted });
+        expectState(state, wanted);
     };
 }
 const cases: Record<(typeof CASES)[number], Case> = {
@@ -87,9 +87,7 @@ const cases: Record<(typeof CASES)[number], Case> = {
         ],
         check(result, state) {
             assert.equal(result.ok, true, result.ok ? "" : result.error);
-            for (const text of ["anna@example.com", "Friday lunch", "Is 12:30 fine?"]) {
-                assert.ok(SafeJSON.stringify(state).includes(text), `missing ${text}`);
-            }
+            expectState(state, { to: "anna@example.com", subject: "Friday lunch", body: "Is 12:30 fine?" });
         },
     },
     confirm: {
@@ -98,7 +96,8 @@ const cases: Record<(typeof CASES)[number], Case> = {
         replies: [['click "Send"']],
         check(result, state) {
             assert.ok(!result.ok && "needs" in result && result.needs === 'Click "Send"');
-            assert.ok(!SafeJSON.stringify(state).includes('"sent":true'));
+            // The fixture counts the presses of Send.
+            expectState(state, { sent: 0 });
         },
     },
     "wrong-name": {
@@ -176,7 +175,7 @@ if (Bun.argv.includes("--help")) {
 }
 
 const only = option("--only");
-const runs = Number(option("--runs") ?? 1);
+const runs = positiveCount(option("--runs") ?? "1", "--runs");
 if (only && !CASES.some((name) => name === only)) {
     throw new Error(`Unknown case ${only}.\n${help}`);
 }
