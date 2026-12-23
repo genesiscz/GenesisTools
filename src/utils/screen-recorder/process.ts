@@ -8,6 +8,8 @@ const { log } = logger.scoped("screen-recorder");
 const STOP_GRACE_MS = 10_000;
 /** A pipe still held by a killed grandchild must not hold the result. */
 const PIPE_DRAIN_MS = 2_000;
+/** What is kept of a stderr whose lines are read as they come: a recording of hours sends an event for every frame. */
+const STDERR_TAIL_CHARS = 64 * 1024;
 
 export interface CaptureProcessResult {
     exitCode: number | null;
@@ -17,8 +19,15 @@ export interface CaptureProcessResult {
     aborted: boolean;
 }
 
-/** Reads a pipe to its end, handing each complete line to `onLine` as it arrives. */
-export async function readLines(stream: ReadableStream<Uint8Array>, onLine?: (line: string) => void): Promise<string> {
+/**
+ * Reads a pipe to its end, handing each complete line to `onLine` as it arrives. Returns the text, or only its last
+ * `keepChars`.
+ */
+export async function readLines(
+    stream: ReadableStream<Uint8Array>,
+    onLine?: (line: string) => void,
+    keepChars = Number.POSITIVE_INFINITY
+): Promise<string> {
     const decoder = new TextDecoder();
     let text = "";
     let pending = "";
@@ -26,6 +35,10 @@ export async function readLines(stream: ReadableStream<Uint8Array>, onLine?: (li
     for await (const chunk of stream) {
         const piece = decoder.decode(chunk, { stream: true });
         text += piece;
+
+        if (text.length > keepChars * 2) {
+            text = text.slice(-keepChars);
+        }
 
         if (!onLine) {
             continue;
@@ -46,7 +59,7 @@ export async function readLines(stream: ReadableStream<Uint8Array>, onLine?: (li
         onLine(pending);
     }
 
-    return text;
+    return text.slice(-keepChars);
 }
 
 /** The text of a pipe that is being read already, or "" when it is still open PIPE_DRAIN_MS after the exit. */
@@ -72,7 +85,7 @@ export async function runCaptureProcess(options: {
     signal?: AbortSignal;
     /** Default: the GenesisTools.app launcher. */
     launch?: (argv: string[]) => string[];
-    /** Each stderr line as it comes (the recorder's events); stderr is still returned whole. */
+    /** Each stderr line as it comes (the recorder's events); the result then has only the end of stderr. */
     onStderrLine?: (line: string) => void;
     /** Keeps stdin open and hands over a writer for it; stdin closes when the process ends. */
     onStdin?: (write: (text: string) => void) => void;
@@ -86,7 +99,7 @@ export async function runCaptureProcess(options: {
         stderr: "pipe",
     });
     const stdout = new Response(proc.stdout).text();
-    const stderr = readLines(proc.stderr, options.onStderrLine);
+    const stderr = readLines(proc.stderr, options.onStderrLine, options.onStderrLine && STDERR_TAIL_CHARS);
     options.onSpawn?.(proc.pid);
 
     if (options.onStdin && proc.stdin) {
