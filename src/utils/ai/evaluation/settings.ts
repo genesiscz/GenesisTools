@@ -264,10 +264,10 @@ export async function loadJevSettings(): Promise<JevSettings> {
 }
 
 /**
- * The settings a write starts from. Settings that fail the schema throw instead of reading as `{}`:
- * the write saves the whole `settings` object, so `{}` plus one key would erase every other saved one.
+ * Settings that fail the schema throw instead of reading as `{}`. For a write: it saves the whole `settings`
+ * object, so `{}` plus one key would erase every other saved one. For a refusal: a default would drop it.
  */
-async function loadJevSettingsForUpdate(): Promise<JevSettings> {
+export async function loadJevSettingsStrict(): Promise<JevSettings> {
     const storage = settingsStore();
     const parsed = await readSavedSettings(storage);
 
@@ -292,7 +292,7 @@ export function savedJevSettings(): JevSettings {
 
 export async function setJevSetting(key: JevSettingKey, raw: string): Promise<JevSettings> {
     const value = NUMERIC.has(key) ? Number(raw) : raw;
-    const next = jevSettingsSchema.parse(withSetting(await loadJevSettingsForUpdate(), key, value));
+    const next = jevSettingsSchema.parse(withSetting(await loadJevSettingsStrict(), key, value));
     await settingsStore().setConfigValue("settings", next);
     cache = next;
     logger.debug({ key }, "Saved a Jev setting");
@@ -300,7 +300,7 @@ export async function setJevSetting(key: JevSettingKey, raw: string): Promise<Je
 }
 
 export async function unsetJevSetting(key: JevSettingKey): Promise<JevSettings> {
-    const current = withoutSetting(await loadJevSettingsForUpdate(), key);
+    const current = withoutSetting(await loadJevSettingsStrict(), key);
     await settingsStore().setConfigValue("settings", current);
     cache = current;
     logger.debug({ key }, "Cleared a Jev setting");

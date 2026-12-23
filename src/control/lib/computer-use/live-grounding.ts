@@ -2,7 +2,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { Drive } from "./live-contract";
 import { relevant, stems } from "./live-page";
-import { hideText } from "./live-privacy";
+import { hideText, openRegions, openRows } from "./live-privacy";
 import { asksToRepeat, goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
 import { chaseArguments, describePatch, type Landmark, landmarks, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
@@ -214,7 +214,7 @@ export async function groundWindow(
     }
 
     if (plan.allow_points && state.screenshot) {
-        for (const region of state.visual?.regions ?? []) {
+        for (const region of openRegions(state)) {
             // Two dots are what the reader makes of two circles. A name has a letter or a digit.
             if (
                 region.element_ref ||
@@ -254,7 +254,7 @@ export async function groundWindow(
             target,
         ])
     );
-    const visible = statusText(state)
+    const visible = statusText({ ...state, elements: openRows(state.elements) })
         .slice(0, 20)
         .map((text) => hideText(text).slice(0, 100));
     const prompt = SafeJSON.stringify({
