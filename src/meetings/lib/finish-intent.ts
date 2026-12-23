@@ -315,6 +315,8 @@ export async function runFinishIntent(
         signal?.throwIfAborted();
         const engine = trial ? new MeetingEngine(trial) : MeetingEngine.named(mode);
         const settings = await new MeetingsConfigStore().read();
+        // Before the guard: bringing a draft copy up to date writes the files that the guard watches.
+        await refreshSavedSource(record, store);
         const guard = captureSuggestionRevision({
             store,
             record,
