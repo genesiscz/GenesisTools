@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readDrive } from "./live-contract";
-import { groundWindow } from "./live-grounding";
+import { assertPoint, groundWindow } from "./live-grounding";
 import { findControl, pagePrompt, readPage, showsText } from "./live-page";
 import type { ComputerElement, ComputerState } from "./session";
 
@@ -142,6 +142,64 @@ test("a name is found without its accents and case, and a near miss is only a hi
     expect(findControl(page, { name: "Uloz" }, any)).toMatchObject({ missing: true });
     expect(showsText(page, "ulozit JAKO")).toBe(true);
     expect(showsText(page, "Hotovo")).toBe(false);
+});
+
+test("behind a dialog the words of the picture are not read", () => {
+    const state: ComputerState = {
+        ...windowOf([{ label: "Behind" }, { role: "AXSheet", label: "Alert", modal: true }]),
+        screenshot: { url: "file:///x.png", width: 2000, height: 2000, coordinateSpace: "image", scaleX: 1, scaleY: 1 },
+        visual: {
+            method: "vision-ocr",
+            expiresAt: 0,
+            regions: [
+                { text: "Saved", x: 1500 },
+                { text: "Really delete", x: 100 },
+            ].map(({ text, x }, id) => ({
+                id,
+                text,
+                confidence: 0.9,
+                ref: `r:visual:${id}`,
+                source: { x, y: 100, width: 40, height: 20 },
+            })) as never,
+        },
+    };
+    const sheet = state.elements.findIndex((row) => row.modal);
+    state.elements[sheet].bounds = { x: state.window.x, y: state.window.y, width: 400, height: 400 };
+    const page = readPage(state);
+    expect(showsText(page, "really delete")).toBe(true);
+    expect(showsText(page, "Saved")).toBe(false);
+    expect(pagePrompt({ goal: "Save", page, done: [], picture: false })).not.toContain("Saved");
+});
+
+test("the advice for equal names gives the numbers of those that fit", () => {
+    const page = readPage(
+        windowOf([
+            { label: "Search" },
+            { label: "Search", role: "AXTextField", actions: [] },
+            { label: "Search", role: "AXTextField", actions: [] },
+        ])
+    );
+    expect(findControl(page, { name: "Search" }, { fits: (control) => control.editable })).toMatchObject({
+        problem: '2 controls are named "Search". Write one of #2, #3 after the name.',
+    });
+});
+
+test("a window title in another script blocks no point, and a button with one still does", () => {
+    const window = { role: "AXWindow", label: "Отчёт", actions: [], bounds: { x: 0, y: 0, width: 1000, height: 1000 } };
+    expect(() => assertPoint(windowOf([window]), 0.5, 0.5)).not.toThrow();
+    const button = { label: "Удалить", bounds: { x: 400, y: 400, width: 200, height: 200 } };
+    expect(() => assertPoint(windowOf([window, button]), 0.5, 0.5)).toThrow("restricted");
+});
+
+test("a model is not offered to type into a PIN field", async () => {
+    const state = windowOf([
+        { label: "PIN", role: "AXTextField", actions: [] },
+        { label: "Name", role: "AXTextField", actions: [] },
+    ]);
+    const plan = readDrive({ goal: 'Write "1234" into the form', allow_points: false });
+    const { spoken } = await groundWindow(state, new Uint8Array(), plan, []);
+    expect(spoken?.prompt).toContain("Set Name");
+    expect(spoken?.prompt).not.toContain("Set PIN");
 });
 
 test("words that only the picture shows become controls, clicked by their place", () => {

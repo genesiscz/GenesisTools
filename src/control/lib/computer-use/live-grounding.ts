@@ -2,7 +2,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { OperationBudget } from "@genesiscz/utils/operation-budget";
 import type { Drive } from "./live-contract";
 import { relevant, stems } from "./live-page";
-import { hideText, openRegions, openRows } from "./live-privacy";
+import { hideText, openRegions, openRows, secretField } from "./live-privacy";
 import { asksToRepeat, goalFinishText, goalFirstClick, goalLiterals, isQuestion, riskyText } from "./live-risk";
 import { chaseArguments, describePatch, type Landmark, landmarks, type Tracking, trackWindow } from "./live-tracking";
 import type { ComputerElement, ComputerState, ComputerUse } from "./session";
@@ -35,8 +35,19 @@ function center(row: ComputerElement, { window }: ComputerState) {
     return x >= 0 && x < 1 && y >= 0 && y < 1 ? { x, y } : undefined;
 }
 
+/** Boxes around other controls. Their title, in any script, says nothing about what a click inside them does. */
+const containers = new Set(["AXApplication", "AXWindow", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXToolbar"]);
+
 function guarded(row: ComputerElement) {
-    return !row.enabled || row.truncated?.includes("label") || riskyText([row.label, row.identifier].join(" "));
+    if (!row.enabled) {
+        return true;
+    }
+
+    if (containers.has(row.role) && !row.actions.some((a) => a.raw === "AXPress")) {
+        return false;
+    }
+
+    return row.truncated?.includes("label") || riskyText([row.label, row.identifier].join(" "));
 }
 
 export function assertPoint(state: ComputerState, x: number, y: number) {
@@ -134,6 +145,11 @@ function speak(
     };
 }
 
+const parted = /[,;]|\.(?=\s|$)|(?<!\p{L})(?:and|then|pak|potom|und|dann)(?!\p{L})/iu;
+/** "a" is "and" only in Czech. In English it is an article, and "Click a circle" is one part. */
+const czechParts = /[,;]|\.(?=\s|$)|(?<!\p{L})(?:and|then|a|pak|potom|und|dann)(?!\p{L})/iu;
+const czech = /[ěščřžůťďň]|(?<!\p{L})(?:klikni|klepni|klikej|klepej|stiskni)(?!\p{L})/iu;
+
 /**
  * True when every part of the goal had its action and the goal does not name this one. A small model never says
  * that it is finished: after "Click the circle" it clicks the square.
@@ -145,7 +161,8 @@ export function isPastGoal(goal: string, history: string[], description: string)
     const literals = goal.match(/["„“”][^"„“”]*["“”]/gu)?.length ?? 0;
     const parts = goal
         .replace(/["„“”][^"„“”]*["“”]/gu, "x")
-        .split(/[,;.]|(?<!\p{L})(?:and|then|a|pak|potom|und|dann)(?!\p{L})/iu)
+        // A dot inside a name such as report.pdf ends nothing.
+        .split(czech.test(goal) ? czechParts : parted)
         .filter((part) => /[\p{L}\d]/u.test(part)).length;
     if (history.length < Math.max(parts, literals)) {
         return false;
@@ -199,7 +216,8 @@ export async function groundWindow(
         if (row.actions.some((a) => a.raw === "AXPress")) {
             add({ op: "press", row, description: `Click ${label}${row.selected ? " (selected)" : ""}` });
         }
-        if (["AXTextField", "AXTextArea", "AXComboBox"].includes(row.role)) {
+        // A person fills a password or a PIN field, never a model.
+        if (["AXTextField", "AXTextArea", "AXComboBox"].includes(row.role) && !secretField(row)) {
             for (const value of literals) {
                 if (value !== row.value) {
                     add({ op: "set", row, value, description: `Set ${label} to ${SafeJSON.stringify(value)}` });

@@ -57,6 +57,9 @@ test.each([
     ["Otevři poslední faktury", ["Click Klienti"], "Click Faktura 2026 at 200 300", false],
     ['Set the name to "Anna. Then Bob" and save', ["Set Name"], "Click Done at 1 1", false],
     ["Keep clicking the square", ["Click purple square, middle left"], "Click red dot, top left", false],
+    ["Click a circle", ["Click green circle, middle right"], "Click blue square, middle center", true],
+    ["Open report.pdf", ["Click Finder"], "Click Trash at 1 1", true],
+    ["Klikni na kruh a na čtverec", ["Click green circle, middle right"], "Click blue square, middle center", false],
 ])("after %p and %p, %p is past the goal: %p", (goal, history, description, past) => {
     expect(isPastGoal(goal, history, description)).toBe(past);
 });

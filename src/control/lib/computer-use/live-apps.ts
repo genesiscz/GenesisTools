@@ -82,23 +82,30 @@ const LONGEST_NAME = 5;
 /** The apps that a sentence names, those on the screen first. */
 export function appsNamedIn(sentence: string, { open, others }: KnownApps): string[] {
     const said = words(sentence);
-    const heard = new Map<string, boolean>();
+    const heard = new Map<string, Array<{ start: number; end: number; isLed: boolean }>>();
     for (let start = 0; start < said.length; start++) {
         const before = said.slice(0, start).findLast((word) => !between.has(word));
         const isLed = before !== undefined && toward.has(before);
         for (let end = start + 1; end <= Math.min(said.length, start + LONGEST_NAME); end++) {
             const joined = said.slice(start, end).join("");
-            heard.set(joined, isLed || heard.get(joined) === true);
+            const places = heard.get(joined) ?? [];
+            places.push({ start, end, isLed });
+            heard.set(joined, places);
         }
     }
-    const named = (apps: readonly string[], isOpen: boolean) =>
-        apps.filter((app) =>
-            spokenNames(app).some(({ joined, needsLead }) => {
-                const isLed = heard.get(joined);
-                return isLed === true || (isLed === false && isOpen && !needsLead);
-            })
-        );
-    return [...new Set([...named(open, true), ...named(others, false)])];
+    const places = (apps: readonly string[], isOpen: boolean) =>
+        apps.map((app) => ({
+            app,
+            spans: spokenNames(app).flatMap(({ joined, needsLead }) =>
+                (heard.get(joined) ?? []).filter(({ isLed }) => isLed || (isOpen && !needsLead))
+            ),
+        }));
+    const found = [...places(open, true), ...places(others, false)];
+    const all = found.flatMap(({ spans }) => spans);
+    // "Genesis" in "Genesis Markdown" is a part of that name, and nobody asked for the app Genesis.
+    const isPart = ({ start, end }: { start: number; end: number }) =>
+        all.some((other) => other.start <= start && other.end >= end && other.end - other.start > end - start);
+    return [...new Set(found.filter(({ spans }) => spans.some((span) => !isPart(span))).map(({ app }) => app))];
 }
 
 /** The sentence asks to see an app, and not only to use it. */

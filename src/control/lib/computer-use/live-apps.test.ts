@@ -47,6 +47,8 @@ test("a sentence names the apps on the screen anywhere, and the others only as a
         "Ukaž mi karty v Brave": ["Brave Browser"],
         "Otevři aplikaci Calculator": ["Calculator"],
         "Copy this from Teams to Mail": ["Microsoft Teams", "Mail"],
+        "Switch to Genesis Markdown": ["Genesis Markdown"],
+        "Copy it from Genesis to Genesis Markdown": ["Genesis", "Genesis Markdown"],
         "Which teams won": [],
         "Format the code": [],
         "Send it": [],

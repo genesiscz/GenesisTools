@@ -28,6 +28,8 @@ export interface Page {
     /** Rows, cells, pictures and texts with a name. They have no action of their own, but the mouse reaches them. */
     things: Control[];
     text: string[];
+    /** Words that only the picture shows: none of a secret field, and with a dialog only those inside it. */
+    regions: NonNullable<ComputerState["visual"]>["regions"];
     /** A sheet or a dialog covers the window. The page is that dialog, and nothing behind it can be used. */
     dialog: boolean;
 }
@@ -130,9 +132,22 @@ function dialogRows({ elements }: ComputerState) {
     if (start < 0) {
         return undefined;
     }
-    const { depth } = elements[start];
-    const end = elements.findIndex((row, index) => index > start && row.depth <= depth);
-    return elements.slice(start + 1, end < 0 ? undefined : end);
+    const sheet = elements[start];
+    const end = elements.findIndex((row, index) => index > start && row.depth <= sheet.depth);
+    return { sheet, rows: elements.slice(start + 1, end < 0 ? undefined : end) };
+}
+
+/** The picture shows the whole window, so with a dialog in front only the words inside it count. */
+function dialogRegions(regions: Page["regions"], { screenshot, window }: ComputerState, { bounds }: ComputerElement) {
+    if (!screenshot || !bounds) {
+        return [];
+    }
+
+    return regions.filter(({ source }) => {
+        const x = window.x + (source.x + source.width / 2) / screenshot.scaleX - bounds.x;
+        const y = window.y + (source.y + source.height / 2) / screenshot.scaleY - bounds.y;
+        return x >= 0 && x < bounds.width && y >= 0 && y < bounds.height;
+    });
 }
 
 /** A list item repeats its name in its cell and in its text. The outermost of them stands for all. */
@@ -179,7 +194,7 @@ export function readPage(state: ComputerState): Page {
     const inert: ComputerElement[] = [];
     const inDialog = dialogRows(state);
     let listRow = Number.POSITIVE_INFINITY;
-    for (const row of openRows(inDialog ?? state.elements)) {
+    for (const row of openRows(inDialog?.rows ?? state.elements)) {
         if (row.depth <= listRow) {
             listRow = row.role === "AXRow" ? row.depth : Number.POSITIVE_INFINITY;
         }
@@ -225,7 +240,9 @@ export function readPage(state: ComputerState): Page {
     const things = namedThings(inert);
     numberSame(controls);
     numberSame(things);
-    return { state, controls, things, text, dialog: inDialog !== undefined };
+    const open = openRegions(state);
+    const regions = inDialog ? dialogRegions(open, state, inDialog.sheet) : open;
+    return { state, controls, things, text, regions, dialog: inDialog !== undefined };
 }
 
 function called(controls: Control[], name: string) {
@@ -285,7 +302,7 @@ export function findControl(page: Page, target: ControlName, wanted: Wanted, see
     }
 
     return {
-        problem: `${fitting.length} controls are named ${SafeJSON.stringify(target.name)}. Write #1 to #${fitting.length} after the name.`,
+        problem: `${fitting.length} controls are named ${SafeJSON.stringify(target.name)}. Write one of ${fitting.map((control) => `#${control.nth}`).join(", ")} after the name.`,
     };
 }
 
@@ -303,7 +320,7 @@ export function showsText(page: Page, wanted: string) {
                 foldText(name).includes(folded) ||
                 (typeof row.value === "string" && foldText(row.value).includes(folded))
         ) ||
-        Boolean(page.state.visual?.regions.some((region) => foldText(region.text).includes(folded)))
+        page.regions.some((region) => foldText(region.text).includes(folded))
     );
 }
 
@@ -401,7 +418,7 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
         (window) => window.windowId !== state.window.id && !window.secondary && window.title
     );
     const names = new Set(page.controls.map((control) => control.name));
-    const seen = page.text.length ? page.text : openRegions(state).map((region) => shorten(region.text, 160));
+    const seen = page.text.length ? page.text : page.regions.map((region) => shorten(region.text, 160));
     const text = relevant(
         Array.from(new Set(seen)).filter((line) => !names.has(line)),
         goal,
