@@ -728,7 +728,8 @@ function namesOnSamples(
     const by = { lost, scope: reach.scope, same: reach.same };
     return Array.from(records)
         .flatMap((record) => {
-            if (!record.project) {
+            // Under `all` a meeting without a project guesses from every sample too.
+            if (!record.project && reach.scope !== "all") {
                 return [];
             }
 
@@ -754,7 +755,7 @@ function reopenedIn(
     by: { lost: readonly LostSample[]; scope: "all" | "project"; same: ReturnType<typeof samePersonOwner> }
 ): Affected[] {
     const lost = by.lost.filter(({ sample }) => by.scope === "all" || sample.project === record.project);
-    return lost.length && record.project
+    return lost.length
         ? confirmsOnSamples(record, lost, by.same).map(({ id, fromSec, toSec }) => ({
               meeting: record.id,
               item: id,

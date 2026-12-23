@@ -20,7 +20,7 @@ import type { VoiceFinding } from "../engine/words/finding";
 import { resolveEngineRun } from "../engine-jobs/setting";
 import type { QuestionItem } from "../questions";
 import { VoicesApart } from "./apart";
-import { answeredWith, sharedVoiceOf, shareQuestion, waitsElsewhere } from "./evidence";
+import { answeredWith, type SharedVoice, sharedVoiceOf, shareQuestion, waitsElsewhere } from "./evidence";
 import { type GroupMember, planGroup, type SharedChange } from "./plan";
 import { type MeetingVoice, meetingVoices } from "./read";
 
@@ -73,6 +73,8 @@ export async function openVoices(options: {
     records?: readonly MeetingRecord[];
     kept?: ReadKept;
     answered?: boolean;
+    /** Also the voices that somebody knows by now, for an undo that was printed while they were unknown. */
+    known?: boolean;
 }): Promise<MeetingVoice[]> {
     const { store } = options;
     const kept = options.kept ?? ((record) => KeptDetections.of(store.folder(record.id)).heard());
@@ -80,7 +82,8 @@ export async function openVoices(options: {
     for (const record of options.records ?? store.list()) {
         // Most records have no such voice, and the vectors are the expensive part.
         if (record.items.some(({ evidence }) => evidence?.voiceGroup !== undefined) && !isCopy(store, record)) {
-            voices.push(...meetingVoices(record, await kept(record)).filter(isOpenVoice));
+            const heard = meetingVoices(record, await kept(record));
+            voices.push(...(options.known ? heard : heard.filter(isOpenVoice)));
         }
     }
 
@@ -167,14 +170,31 @@ function rerunsIn(store: MeetingStore, config: MeetingsConfig): (meeting: string
     };
 }
 
+/**
+ * Whether the question that another one is to wait for asks now, or has the answer that goes with the link. The plan is
+ * older than the write, and in between somebody can skip that question.
+ */
+function stillAsks(store: MeetingStore, { meeting, question, answer }: NonNullable<SharedVoice["askedIn"]>): boolean {
+    const item = store.read(meeting)?.items.find((one) => one.id === question);
+    return (
+        item?.kind === "question" &&
+        (answer === undefined ? item.status === "suggested" : answeredWith(item) === answer)
+    );
+}
+
 /** Writes the changes, one record at a time. Answers the meetings that changed. */
 async function apply(
     store: MeetingStore,
     changes: readonly SharedChange[],
     mayClose: (meeting: string) => boolean
 ): Promise<string[]> {
-    const changed: string[] = [];
-    for (const [meeting, own] of Map.groupBy(changes, (change) => change.meeting)) {
+    const changed = new Set<string>();
+    // The questions that ask are written first, so a waiting link finds its asker open.
+    const [waiting, asking] = [true, false].map((waits) =>
+        changes.filter((change) => Boolean(change.shared?.askedIn) === waits)
+    );
+    const batches = [asking!, waiting!].flatMap((batch) => [...Map.groupBy(batch, (change) => change.meeting)]);
+    for (const [meeting, own] of batches) {
         let wrote = false;
         await store.update(
             meeting,
@@ -187,7 +207,10 @@ async function apply(
                         continue;
                     }
 
-                    if (shared?.askedIn && item.status === "suggested" && !mayClose(meeting)) {
+                    if (
+                        shared?.askedIn &&
+                        ((item.status === "suggested" && !mayClose(meeting)) || !stillAsks(store, shared.askedIn))
+                    ) {
                         continue;
                     }
 
@@ -203,11 +226,11 @@ async function apply(
             }
         );
         if (wrote) {
-            changed.push(meeting);
+            changed.add(meeting);
         }
     }
 
-    return changed;
+    return [...changed];
 }
 
 export interface SettleOptions {

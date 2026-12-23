@@ -277,6 +277,54 @@ describe("the guesses that a correction reaches", () => {
         return affected.map(({ meeting, item }) => [meeting, item]);
     }
 
+    test("with every sample in use, a removal reaches the guesses of a meeting without a project", async () => {
+        const { store, taught } = await guessed();
+        const loose = await store.create(
+            {
+                title: "Loose",
+                start: "2026-10-02T08:00:00Z",
+                createdBy: "new",
+                items: [
+                    meetingItemSchema.parse({
+                        id: "i1",
+                        kind: "speaker-range",
+                        status: "suggested",
+                        label: "Room",
+                        fromSec: 0,
+                        toSec: 0,
+                        speaker: alice,
+                        confidence: 0.7,
+                        suggestedAt: "2026-10-02T09:00:00Z",
+                        rules: [MeetingRule.VoiceEmbedding],
+                        evidence: { transcriptLine: 0, band: "check" },
+                    }),
+                ],
+            },
+            { command: "fixture", change: "Loose" }
+        );
+        const id = add(alice, taught.id, [1, 0]);
+        const action = { kind: "reject", id, reason: "wrong-person" } as const;
+        const reached = async (predictionScope: "all" | "project") =>
+            z
+                .object({ affected: z.array(z.object({ meeting: z.string() })) })
+                .parse(
+                    await editVoice({
+                        store,
+                        action,
+                        preview: true,
+                        config: async () =>
+                            meetingsConfigSchema.parse({
+                                global: { speakerLabels: { voice: { sampleScope: predictionScope } } },
+                                meetings: { voices: { guessFrom: "enrolments" } },
+                            }),
+                    })
+                )
+                .affected.map(({ meeting }) => meeting);
+
+        expect(await reached("all")).toContain(loose.id);
+        expect(await reached("project")).not.toContain(loose.id);
+    });
+
     test("a sample that supports no guess takes away only the guesses of the engine that checked nothing", async () => {
         const { store, taught, record, own } = await guessed();
         // Its recording is gone, so the engine counts it for nobody.
