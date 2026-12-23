@@ -673,6 +673,8 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     class PathRecorder extends NativeFrameRecorder {
         readonly pieces: CaptureResult[] = [];
         private attached = Promise.withResolvers<void>();
+        /** Holds the end of a piece until the test is where it wants to be, however slow the Mac is. */
+        mayRotate?: Promise<void>;
         longs = 0;
         captures = 0;
 
@@ -720,7 +722,10 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                     this.attached.resolve();
                 },
                 fits: (next) => long.fits(next),
-                rotate: (outDir) => kept(long.rotate(outDir)),
+                rotate: async (outDir) => {
+                    await this.mayRotate;
+                    return kept(long.rotate(outDir));
+                },
                 stop: (options) => kept(long.stop(options)),
             };
         }
@@ -777,42 +782,54 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     test("live changes reach one process while a piece runs and while it waits between two, and every piece goes on in it", async () => {
         const root = mkdtempSync(join(tmpdir(), "long-capture-sound-"));
         const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop");
+        const recorder = new PathRecorder("--fixture-until-stop", 60_000);
+        const firstMayEnd = Promise.withResolvers<void>();
+        const secondMayEnd = Promise.withResolvers<void>();
+        recorder.mayRotate = firstMayEnd.promise;
         const spawns = spyOn(processes, "runCaptureProcess");
         const sent = spyOn(NativeLiveCapture.prototype as unknown as { send: (command: unknown) => void }, "send");
         const piece = (n: number) =>
-            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
+            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 20_000 });
 
         try {
             const recording = await new PiecesSoundRecording({
                 recorder,
                 folder,
                 liveDir: join(root, "live"),
-                pieceSec: 0.5,
+                pieceSec: 0.1,
                 audio: { mic: true },
             }).start();
 
             try {
                 expect(await piece(1)).toBe(true);
-                // The piece ends while paused: the process rotates and waits between two pieces until the resume.
-                await recording.pause();
-                expect(await piece(2)).toBe(true);
-                await Bun.sleep(100);
                 await recording.setSettings({ activeFps: 3, idleFps: 1 });
                 expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                // The piece ends only now, while paused: the process waits between two pieces until the resume.
+                await recording.pause();
+                firstMayEnd.resolve();
+                expect(await piece(2)).toBe(true);
+
+                while (recorder.pieces.length === 0) {
+                    await Bun.sleep(5);
+                }
+
                 // Chosen while muted, the microphone is the one the unmute records.
                 expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
                 expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
                 expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                recorder.mayRotate = secondMayEnd.promise;
                 const second = recorder.takenOn();
                 await recording.resume();
                 await second;
                 // This piece started without the microphone: the unmute adds it back live, and the next one still fits.
-                const third = recorder.takenOn();
                 expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
+                const third = recorder.takenOn();
+                secondMayEnd.resolve();
                 await third;
                 expect(await piece(3)).toBe(true);
             } finally {
+                firstMayEnd.resolve();
+                secondMayEnd.resolve();
                 await recording.stop();
             }
 
@@ -832,7 +849,8 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             sent.mockRestore();
             spawns.mockRestore();
         }
-    });
+        // The ceiling only: every step goes on as soon as the one before it is done.
+    }, 30_000);
 
     test("a process whose stderr is read line by line hands over every line and keeps only the end", async () => {
         const lines: string[] = [];
