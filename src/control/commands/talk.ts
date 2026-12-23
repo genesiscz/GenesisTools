@@ -101,35 +101,47 @@ async function talk(flags: TalkFlags) {
     const isMic = flags.input === "mic";
     await withInterrupt(
         async (signal) => {
-            const wantsCapsule = flags.capsule ? flags.capsule === "on" : isMic && isInteractive();
-            const capsule = wantsCapsule ? openVoiceCapsule({ signal }) : null;
-            const host = new LiveTalkHost(computer, {
-                app: flags.app,
-                model,
-                confirm: flags.confirm,
-                compose: flags.compose,
-                apps: flags.apps,
-                timeoutMs: flags.timeout * 1000,
-                onStatus: (status) => {
-                    if (flags.json) {
-                        out.print(`${SafeJSON.stringify({ ms: Math.round(performance.now()), ...status })}\n`);
-                    } else {
-                        tell(status);
-                    }
-                    show(status, capsule);
-                },
-            });
-            const conversation = new Talk(host);
-            const binary = await ensureBinaryAsync({ signal, trigger: "live-speech" });
-            const speech = openAppleStt({
-                command: axCommandLine(binary, ["live-speech", "--languages", flags.language, "--rate", "16000"]),
-                signal,
-            });
+            let capsule: VoiceCapsuleHandle | null = null;
+            let host: InstanceType<typeof LiveTalkHost> | undefined;
+            let conversation: InstanceType<typeof Talk> | undefined;
+            let speech: ReturnType<typeof openAppleStt> | undefined;
+            // The microphone stops when the recognizer does, not only when the user interrupts.
+            const capture = new AbortController();
             try {
-                await speech.ready;
-                const sound = feed.pumpAudio(speech, flags.input, signal, capsule);
-                void sound.catch(() => speech.close());
-                for await (const event of speech.events()) {
+                const wantsCapsule = flags.capsule ? flags.capsule === "on" : isMic && isInteractive();
+                capsule = wantsCapsule ? openVoiceCapsule({ signal }) : null;
+                host = new LiveTalkHost(computer, {
+                    app: flags.app,
+                    model,
+                    confirm: flags.confirm,
+                    compose: flags.compose,
+                    apps: flags.apps,
+                    timeoutMs: flags.timeout * 1000,
+                    onStatus: (status) => {
+                        if (flags.json) {
+                            out.print(`${SafeJSON.stringify({ ms: Math.round(performance.now()), ...status })}\n`);
+                        } else {
+                            tell(status);
+                        }
+                        show(status, capsule);
+                    },
+                });
+                conversation = new Talk(host);
+                const binary = await ensureBinaryAsync({ signal, trigger: "live-speech" });
+                speech = openAppleStt({
+                    command: axCommandLine(binary, ["live-speech", "--languages", flags.language, "--rate", "16000"]),
+                    signal,
+                });
+                const recognizer = speech;
+                await recognizer.ready;
+                const sound = feed.pumpAudio(
+                    recognizer,
+                    flags.input,
+                    AbortSignal.any([signal, capture.signal]),
+                    capsule
+                );
+                void sound.catch(() => recognizer.close());
+                for await (const event of recognizer.events()) {
                     feed.showOnCapsule(capsule, event);
                     if (event.kind === "partial") {
                         conversation.partial(event.text);
@@ -141,13 +153,15 @@ async function talk(flags: TalkFlags) {
                         throw new Error(event.error);
                     }
                 }
+                capture.abort();
                 await sound;
                 await conversation.idle();
             } finally {
-                await conversation.close();
-                await speech.close();
+                capture.abort();
+                await conversation?.close();
+                await speech?.close();
                 await capsule?.close();
-                host.close();
+                host?.close();
                 computer.close_session();
                 planners.close();
             }
