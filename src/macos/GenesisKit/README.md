@@ -6925,6 +6925,7 @@ live() {
 | Select one display or change the display set | `r.displays.switch(id)`, `r.displays.list()`, `r.displays.add(id)`, `r.displays.remove(id)` | `live 'displays.switch(37)'`, `live 'displays.list()'`, `live 'displays.add(37)'`, `live 'displays.remove(37)'` |
 | Mute or restore an available source | `r.audio.mute("system")`, `r.audio.unmute("system")`. Use `"mic"` for the microphone. | `live 'audio.mute("system")'`, `live 'audio.unmute("system")'` |
 | Read devices or switch input | `r.audio.list()`, `r.audio.setInput(deviceId)` | `live 'audio.list()'`, `live 'audio.setInput("INPUT_UID")'` |
+| Which microphone records now, and each change (a meeting recording follows the call; a movie keeps its microphone) | `r.audio.microphone()`, `r.on("microphone", callback)` | `live 'audio.microphone()'` |
 | Check or change the rates | `r.settings()`, `r.set({ fps: 30, idleFps: 2 })` | `live 'settings()'`, `live 'set({ fps: 30, idleFps: 2 })'` |
 | Add a marker | `r.mark("Step 1")` | `tools recorder mark "Step 1" LIVE_ID` |
 

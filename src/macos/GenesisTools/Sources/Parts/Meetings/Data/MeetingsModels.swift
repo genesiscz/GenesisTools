@@ -611,6 +611,20 @@ struct MeetingsSettings: Decodable, Equatable {
             /// `failing-and-recovered`, `failing` or `off`; absent in a config written before the key.
             let failureNotices: String?
             var soundWithoutScreen: Bool?
+            /// `notify`, `store` or `off`; absent from a CLI older than the key.
+            var quietMicrophone: String?
+            struct Recorders: Decodable, Equatable {
+                struct Native: Decodable, Equatable {
+                    struct Audio: Decodable, Equatable {
+                        /// `call`, `system` or `off`; absent from a CLI older than the key.
+                        var follow: String?
+                        var micDevice: String?
+                    }
+                    var audio: Audio?
+                }
+                var native: Native?
+            }
+            var recorders: Recorders?
             struct Levels: Decodable, Equatable {
                 let enabled: Bool
                 let intervalSec: Int
@@ -675,6 +689,8 @@ struct MeetingsSettings: Decodable, Equatable {
 
     var projectNames: [String] { projects.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
     var wispr: Source? { sources["wisprflow"] }
+    /// Nil from a CLI that has no source of its own recorder.
+    var recorder: Source? { sources["recorder"] }
     var meetingLanguage: Language? { languages[global.language] }
 }
 

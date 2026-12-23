@@ -428,6 +428,7 @@ extension MeetingsPreferences {
     /// The timeline and the panes (F9 reads them; the side panel shows them).
     enum Panes {
         enum TranscriptPane: String, CaseIterable { case auto, always, never }
+        enum SourcesOpen: String, CaseIterable { case auto, always, never }
 
         static let timelineShown = MeetingsWindowSetting(
             key: "meetings.timeline.shown", defaultValue: true, choices: [true, false],
@@ -468,6 +469,11 @@ extension MeetingsPreferences {
             key: "meetings.summary.showLines", defaultValue: false, choices: [true, false],
             title: "Show the cited lines of a summary",
             detail: "Every point of a summary shows its transcript lines at once. Off: one line says when they were said, and a click opens them.")
+
+        static let sourcesOpen = MeetingsWindowSetting(
+            key: "meetings.context.sourcesOpen", defaultValue: SourcesOpen.auto, choices: SourcesOpen.allCases,
+            title: "Open the sources of a meeting",
+            detail: "What each source saw and heard, on the Context tab. Auto opens it when there are several sources or something is missing.")
 
         static let frameBoxes = MeetingsWindowSetting(
             key: "meetings.screen.viewer.boxes", defaultValue: true, choices: [true, false],

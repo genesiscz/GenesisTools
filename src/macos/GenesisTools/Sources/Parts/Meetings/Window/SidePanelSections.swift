@@ -395,6 +395,7 @@ enum SidePanelCatalog {
             row(Panes.autoHideSidebar, value: Panes.autoHideSidebar.value(defaults)),
             row(Panes.engineResult, value: Panes.engineResult.value(defaults)),
             row(Panes.summaryLines, value: Panes.summaryLines.value(defaults)),
+            row(Panes.sourcesOpen, value: Panes.sourcesOpen.value(defaults)),
             row(Panes.frameBoxes, value: Panes.frameBoxes.value(defaults)),
             row(Panes.frameFocusSingle, value: Panes.frameFocusSingle.value(defaults)),
             row(Panes.frameAutoDisplay, value: Panes.frameAutoDisplay.value(defaults)),

@@ -115,6 +115,11 @@ struct EngineJobStrip: View {
             EngineJobGlyph(phase: job.phase)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: job.headline).font(.system(size: 12, weight: .semibold))
+                if let reason = job.reason {
+                    Text(verbatim: reason).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .lineLimit(wraps ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(verbatim: job.sentence).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.secondary)
                     .lineLimit(wraps ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
