@@ -25,6 +25,8 @@ export interface SpeakingObservation {
     speakingUnknown?: boolean;
     reason?: string;
     validUntilSec?: number;
+    /** The rest of a reading taken at this time, split off for a mute list: a line counts such a reading once. */
+    continuesSec?: number;
     /** Who was muted; absent when the reading did not read the mute state (Teams leaves it out of most readings). */
     muted?: string[];
 }
@@ -316,9 +318,13 @@ export function lineEvidence(
 
         const readings: SpeakingObservation[] = [];
 
+        // True for the rest of a split reading whose first part this line counts already.
+        const counted = ({ continuesSec }: SpeakingObservation) =>
+            continuesSec !== undefined && continuesSec >= startSec - SPEAKING_LEAD_SEC;
+
         for (const observation of evidence.speaking) {
             if (observation.tSec >= startSec - SPEAKING_LEAD_SEC && observation.tSec < endSec) {
-                if (!observation.speakingUnknown) {
+                if (!observation.speakingUnknown && !counted(observation)) {
                     count(observation.speaking);
                 }
                 readings.push(observation);
@@ -329,7 +335,7 @@ export function lineEvidence(
 
         const validAtStart = atStart && startSec < (atStart.validUntilSec ?? atStart.tSec + 10);
         if (atStart && validAtStart) {
-            if (!atStart.speakingUnknown && !readings.includes(atStart)) {
+            if (!atStart.speakingUnknown && !readings.includes(atStart) && !counted(atStart)) {
                 count(atStart.speaking);
             }
 
