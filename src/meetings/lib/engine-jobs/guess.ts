@@ -183,7 +183,8 @@ export async function runGuess(options: {
     const guesses =
         !AUTOMATIC_TRIGGERS.has(trigger) || resolveEngineRun({ record, config }).afterRecording.value !== "off";
 
-    if (own.notes.length > 0 && !(own.lines && guesses)) {
+    // A run on kept voices answers to its own setting, so only the run after a recording ends for this one.
+    if ((!guesses && !keptVoicesOnly) || (own.notes.length > 0 && !own.lines)) {
         return { guesses: 0, questions: 0, mode, words: "off", calls: [], notes: own.notes };
     }
 

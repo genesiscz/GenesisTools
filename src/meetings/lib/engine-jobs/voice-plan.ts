@@ -472,27 +472,19 @@ async function runsAgain(options: {
         return "copy";
     }
 
-    // The record answers without a read in most meetings. The source of the lines can name more people.
-    let found = whoChangedHere(record, { change, same, emptied });
-    if (typeof found === "string") {
-        return found;
-    }
-
-    const ranges = record.items.filter((item) => item.kind === "speaker-range");
-    if (ranges.length > 0 && ranges.every((item) => item.status !== "suggested") && !emptied) {
-        return "all-decided";
-    }
-
     const recordings = await heard(record);
     if (recordings.length === 0) {
         return "voices-not-saved";
     }
 
+    // The source of the lines can name more people than the record, and it says which lines nobody decided, so
+    // no answer of "nothing to do" comes before it was read.
     let lines: OpenLine[] = [];
+    let participants: SourcePeople | undefined;
     try {
-        const { transcript, participants } = await source(record);
-        lines = openLines(record, { transcript, participants });
-        found = whoChangedHere(record, { change, same, emptied, participants });
+        const read = await source(record);
+        participants = read.participants;
+        lines = openLines(record, read);
     } catch (error) {
         log.debug({ error, meeting: record.id }, "the lines of a meeting do not read, so no voice is looked at");
         if (!emptied) {
@@ -500,6 +492,12 @@ async function runsAgain(options: {
         }
     }
 
+    const ranged = record.items.some((item) => item.kind === "speaker-range");
+    if (ranged && participants && lines.length === 0 && !emptied) {
+        return "all-decided";
+    }
+
+    const found = whoChangedHere(record, { change, same, emptied, participants });
     if (typeof found === "string") {
         return found;
     }

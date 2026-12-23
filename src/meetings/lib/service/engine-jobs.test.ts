@@ -1361,7 +1361,7 @@ describe("a changed voice", () => {
         pass(QUIET_ROUND_MS - 1_000);
         await note("two");
         const last = clock().toISOString();
-        expect(rounds.open()).toEqual({ since, last, meetings: { one: since, two: last } });
+        expect(rounds.open()).toEqual({ since, last, revision: 2, meetings: { one: since, two: last } });
         pass(QUIET_ROUND_MS - 1);
         await wake();
         expect(looks).toEqual([]);
@@ -1406,6 +1406,55 @@ describe("a changed voice", () => {
         await engine.wake();
         await engine.settled();
         expect(rounds.read()).toEqual({ version: 1, usable });
+    });
+
+    test("a change that carries the time of the last one keeps the round open and is looked at", async () => {
+        let late = true;
+        const { note, wake, pass, looks, rounds } = await changing(async () => {
+            if (late) {
+                late = false;
+                await rounds.note({ meeting: "two", at: rounds.open()!.last });
+            }
+
+            return [];
+        });
+        await note("one");
+        pass(QUIET_ROUND_MS);
+        await wake();
+        expect(looks).toHaveLength(2);
+        expect(rounds.open()).toBeUndefined();
+    });
+
+    test("a meeting that lost its guesses and got no job is taken over by the next round", async () => {
+        class Full extends EngineJobStore {
+            override async request(input: Parameters<EngineJobStore["request"]>[0]) {
+                if (input.meeting === "b") {
+                    throw new Error("the disk is full");
+                }
+
+                return super.request(input);
+            }
+        }
+
+        const { rounds, note, clock, pass } = await changing();
+        await rounds.note({ meeting: "one", at: clock().toISOString(), emptied: ["a", "b"] });
+        const { engine } = await rig({
+            now: clock,
+            jobs: new Full({ now: clock }),
+            plan: async () => ({
+                meetings: ["a", "b"].map((meeting) => ({ meeting, reason: REASON })),
+                changed: [],
+                left: {},
+                usable: [],
+            }),
+        });
+        pass(QUIET_ROUND_MS);
+        await engine.wake();
+        await engine.settled();
+        expect(rounds.read()).toEqual({ version: 1, emptied: ["b"] });
+        await note("two");
+        expect(rounds.open()?.emptied).toEqual(["b"]);
+        expect(rounds.read().emptied).toBeUndefined();
     });
 
     test("a round that cannot be closed is looked at once, not in a circle", async () => {
@@ -1691,7 +1740,7 @@ describe("a changed voice", () => {
                 [await create("Short with a list"), voice(ALICE, 29)],
                 [await create("Somebody else speaks"), voice([0, 0, 1, 0])],
                 [await create("Other people", { people: ["Cyril Example", "Dana Example"], items: [] }), voice(ALICE)],
-                [await create("Decided", { items: [{ ...guessed, status: "confirmed" }] }), voice(ALICE)],
+                [await create("Decided", { items: [{ ...guessed, status: "confirmed", toSec: 40 }] }), voice(ALICE)],
                 [await create("Copy", { voiceRootMeeting: runs }), voice(ALICE)],
                 [await create("Quiet project", { project: "quiet" }), voice(ALICE)],
             ]);
@@ -1918,6 +1967,40 @@ describe("a changed voice", () => {
             expect(reasonText([])).toBe("The correction of a voice sample left guesses open in this meeting.");
         });
 
+        test("a decided or refused stretch leaves the other lines open, so the meeting runs", async () => {
+            const { store, create, teach, config } = await library();
+            teach();
+            const part = await create("One line decided", { items: [{ ...guessed, status: "confirmed" }] });
+            const refused = await create("Its only guess was refused", { items: [{ ...guessed, status: "rejected" }] });
+            const plan = await planVoiceRound({
+                store,
+                config: config(),
+                round,
+                heard: async ({ id }) => (id === part || id === refused ? voice(ALICE) : []),
+                source,
+            });
+            expect(plan.meetings.map(({ meeting }) => meeting).toSorted()).toEqual([part, refused].toSorted());
+        });
+
+        test("a changed person whom only the source of the lines lists is still looked at", async () => {
+            const { store, create, teach, config } = await library();
+            teach();
+            const meeting = await create("Retro", {
+                project: undefined,
+                seats: undefined,
+                people: ["Cyril Example", "Dana Example"],
+                items: [],
+            });
+            const plan = await planVoiceRound({
+                store,
+                config: config(),
+                round,
+                heard: async ({ id }) => (id === meeting ? voice(ALICE) : []),
+                source: async () => ({ ...(await source()), participants: [{ name: "Alice Example" }] }),
+            });
+            expect(plan.meetings.map((row) => row.meeting)).toEqual([meeting]);
+        });
+
         test("a sample that supports no guess starts nothing, and a lost one asks where its name is shown", async () => {
             const { store, create, teach } = await library();
             teach();
@@ -2011,6 +2094,28 @@ describe("one run", () => {
         expect(missingNotes({ project: "work" })).toEqual([
             "No people are seated, so the names come from who may be in the call.",
         ]);
+    });
+
+    test("words that are there already start no run by itself where the guesses after a recording are off", async () => {
+        const { create, store } = await rig();
+        await new MeetingsConfigStore().update((raw) => {
+            raw.global = { engine: { afterRecording: "off" } };
+        });
+        const { id } = await create("Planning");
+        let suggested = 0;
+        const result = await runGuess({
+            store,
+            meeting: id,
+            signal: new AbortController().signal,
+            tell: () => undefined,
+            own: async () => ({ lines: true, notes: [] }),
+            suggest: async (options) => {
+                suggested += 1;
+                return answer(options);
+            },
+        });
+        expect(suggested).toBe(0);
+        expect(result).toMatchObject({ guesses: 0, words: "off" });
     });
 
     test("after answers it reads only the kept voices and the rules about speakers", async () => {

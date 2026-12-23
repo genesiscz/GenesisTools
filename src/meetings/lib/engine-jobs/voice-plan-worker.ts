@@ -1,5 +1,6 @@
 import { setPriority } from "node:os";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import { MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { planVoiceRound } from "./voice-plan";
@@ -26,5 +27,7 @@ if (import.meta.main) {
         round,
         ...(usable ? { known: usable } : {}),
     });
-    process.stdout.write(`${SafeJSON.stringify(plan, { strict: true })}\n`, () => process.exit(0));
+    out.println(SafeJSON.stringify(plan, { strict: true }));
+    await out.flush();
+    process.exit(0);
 }
