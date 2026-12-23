@@ -37,6 +37,8 @@ interface ConnectionState {
     id: number;
     /** Who the connection is (`verifiedHello`); every call but `hello` waits for it. */
     hello?: MeetingsHello;
+    /** This connection set the open-window mark; its close answers for it, also after an unsubscribe. */
+    markedWindow?: boolean;
     /** The meeting its subscription names; undefined: every meeting. */
     meeting?: string;
     project?: string;
@@ -229,12 +231,15 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
 
             // Before the answer, so a run that goes on knows of the window before the window shows a question.
             if (connection.state.hello.role === "window") {
+                connection.state.markedWindow = true;
                 markWindowOpen(true, serviceDir);
             }
         },
         onClose: (connection) => {
             // The user is done answering when the last window closes.
-            if (isOpenWindow(connection) && !host?.connections.some((one) => one !== connection && isOpenWindow(one))) {
+            const others = host?.connections.some((one) => one !== connection && isOpenWindow(one));
+
+            if (connection.state.markedWindow && !others) {
                 markWindowOpen(false, serviceDir);
                 void engine.endAnswerWaits();
             }
