@@ -20,12 +20,12 @@ const help = `Usage: bun src/control/scripts/talk-smoke.ts [--only <text>] [--ro
 Speaks 20 commands (10 in Czech) to a test window, and prints how long after the last word each one arrived.`;
 
 /** What the window must have received at the end, in order. A view that only moves is written as "x" or "y" with a sign. */
-const commands: Array<{ voice: string; say: string; expect: string; glance?: boolean }> = [
+const commands: Array<{ voice: string; say: string; expect: string; glance?: boolean; may?: string }> = [
     { voice: "Samantha", say: "scroll down", expect: "y+", glance: true },
     { voice: "Samantha", say: "scroll to the top", expect: "key home", glance: true },
     { voice: "Samantha", say: "next tab", expect: "key ctrl-tab", glance: true },
     { voice: "Samantha", say: "go to the end", expect: "key end", glance: true },
-    { voice: "Samantha", say: "scroll down, no, scroll up", expect: "y-" },
+    { voice: "Samantha", say: "scroll down, no, scroll up", expect: "y-", may: "y+" },
     { voice: "Samantha", say: "click Save", expect: "press Save" },
     { voice: "Samantha", say: "select all", expect: "key cmd-a" },
     { voice: "Samantha", say: "zoom in", expect: "key cmd-+" },
@@ -35,7 +35,7 @@ const commands: Array<{ voice: string; say: string; expect: string; glance?: boo
     { voice: "Zuzana", say: "jdi na začátek", expect: "key home", glance: true },
     { voice: "Zuzana", say: "další karta", expect: "key ctrl-tab", glance: true },
     { voice: "Zuzana", say: "jdi na konec", expect: "key end", glance: true },
-    { voice: "Zuzana", say: "sjeď dolů, ne, vyjeď nahoru", expect: "y-" },
+    { voice: "Zuzana", say: "sjeď dolů, ne, vyjeď nahoru", expect: "y-", may: "y+" },
     { voice: "Zuzana", say: "klikni na Uložit", expect: "press Uložit" },
     { voice: "Zuzana", say: "vyber vše", expect: "key cmd-a" },
     { voice: "Zuzana", say: "přibliž", expect: "key cmd-+" },
@@ -160,7 +160,7 @@ await withScratch("talk", (folder) =>
                 return last;
             }
             for (let round = 0; round < rounds; round++) {
-                for (const [index, { voice, say, expect, glance }] of list.entries()) {
+                for (const [index, { voice, say, expect, glance, may }] of list.entries()) {
                     const sound = await speak(folder, voice, say, String(index));
                     clock = performance.now();
                     heard = [];
@@ -174,7 +174,12 @@ await withScratch("talk", (folder) =>
                     const first = now.find((state) => changes(before, state).length > 0);
                     const steps = now.flatMap((state, i) => (i > 0 ? changes(now[i - 1], state) : []));
                     const firstMs = first ? first.at - spoken : undefined;
-                    const pass = steps.at(-1) === expect && (glance ? steps.every((step) => step === expect) : true);
+                    // A view moves over several states, and a correction may move it the other way first. Every
+                    // other command arrives as exactly one thing.
+                    const isView = /^[xy][+-]$/.test(expect);
+                    const pass = isView
+                        ? steps.at(-1) === expect && steps.every((step) => step === expect || step === may)
+                        : steps.length === 1 && steps[0] === expect;
                     if (!pass) {
                         failures.push(say);
                     }

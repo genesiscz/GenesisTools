@@ -144,8 +144,12 @@ await withScratch("instant", (folder) =>
             const deadline = performance.now() + 800;
             for (;;) {
                 const now = read();
-                if (now && (changed(now) || performance.now() > deadline)) {
+                const late = performance.now() > deadline;
+                if (now && (changed(now) || late)) {
                     return now;
+                }
+                if (late) {
+                    throw new Error("The fixture wrote no state within 800 ms.");
                 }
                 await Bun.sleep(30);
             }

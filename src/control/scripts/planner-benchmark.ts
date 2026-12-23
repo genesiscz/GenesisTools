@@ -236,6 +236,8 @@ interface Row {
     round: number;
     task: number;
     picture: boolean;
+    /** The window differs from the one of the task before in this run. */
+    changed: boolean;
     firstLineMs: number;
     totalMs: number;
     sentBytes: number;
@@ -264,8 +266,15 @@ const chosenArms = values.arms.split(",");
 const measured: Row[] = [];
 const prepared: Array<{ arm: Arm; ms: number }> = [];
 
-async function measure(options: { arm: Arm; planner: LivePlanner; round: number; index: number; frame?: VisionFrame }) {
-    const { arm, planner, round, index, frame } = options;
+async function measure(options: {
+    arm: Arm;
+    planner: LivePlanner;
+    round: number;
+    index: number;
+    frame?: VisionFrame;
+    changed: boolean;
+}) {
+    const { arm, planner, round, index, frame, changed } = options;
     const task = tasks[index];
     const started = performance.now();
     let text = "";
@@ -289,6 +298,7 @@ async function measure(options: { arm: Arm; planner: LivePlanner; round: number;
         round,
         task: index + 1,
         picture: frame !== undefined,
+        changed,
         firstLineMs: firstLineMs ?? totalMs,
         totalMs,
         sentBytes,
@@ -319,6 +329,7 @@ for (let round = 0; round < Number(values.rounds); round++) {
         },
     ];
     const open: Array<{ arm: Arm; planner: LivePlanner }> = [];
+    const shown = new Map<LivePlanner, VisionFrame>();
 
     try {
         for (const { arm, open: start } of arms.filter(({ arm }) => chosenArms.includes(arm))) {
@@ -329,6 +340,7 @@ for (let round = 0; round < Number(values.rounds); round++) {
 
         for (const [place, number] of chosen.entries()) {
             const index = number - 1;
+            const changed = place > 0 && pictures[index] !== pictures[chosen[place - 1] - 1];
 
             for (let turn = 0; turn < open.length; turn++) {
                 const { arm, planner } = open[(turn + place + round) % open.length];
@@ -338,8 +350,9 @@ for (let round = 0; round < Number(values.rounds); round++) {
                     continue;
                 }
 
-                const frame = arm === "session" && place > 0 && !tasks[index].picture ? undefined : pictures[index];
-                await measure({ arm, planner, round, index, frame });
+                const frame = arm === "session" && shown.get(planner) === pictures[index] ? undefined : pictures[index];
+                shown.set(planner, pictures[index]);
+                await measure({ arm, planner, round, index, frame, changed });
             }
         }
     } finally {
@@ -362,11 +375,8 @@ const groups: Array<{ tasks: string; keep(row: Row): boolean }> = [
     { tasks: "odd", keep: (row) => row.task % 2 === 1 },
     // Codex can still be warming its socket when the first plan starts.
     { tasks: "first turn", keep: (row) => row.task === chosen[0] },
-    {
-        tasks: "picture changed",
-        keep: (row) => row.task !== chosen[0] && tasks[row.task - 1].picture !== undefined,
-    },
-    { tasks: "picture unchanged", keep: (row) => tasks[row.task - 1].picture === undefined },
+    { tasks: "picture changed", keep: (row) => row.changed },
+    { tasks: "picture unchanged", keep: (row) => row.task !== chosen[0] && !row.changed },
 ];
 
 for (const { tasks: name, keep } of groups) {
