@@ -90,13 +90,14 @@ export interface ManagedRecordingOptions {
 
 /**
  * Sends a sound change (a mute, a microphone) to the captures waiting between two pieces, so the next piece still fits
- * them. One that cannot take it stops: the next piece then starts a new capture with the new sound.
+ * them. One that cannot take it stops: the next piece then starts a new capture with the new sound. Returns those that
+ * took it.
  */
 async function changeLanes(
     lanes: readonly SoundLane[],
     change: (live: LiveCapture) => Promise<void> | undefined
-): Promise<void> {
-    await Promise.all(
+): Promise<LiveCapture[]> {
+    const took = await Promise.all(
         lanes.map(async (lane) => {
             try {
                 const sent = change(lane.live);
@@ -106,12 +107,15 @@ async function changeLanes(
                 }
 
                 await sent;
+                return [lane.live];
             } catch (error) {
                 log.debug({ error }, "a waiting capture did not take the sound change; it stops");
                 lane.close();
+                return [];
             }
         })
     );
+    return took.flat();
 }
 
 /** The live socket of a recording and the recorder behind it, prepared once. */
@@ -1040,16 +1044,8 @@ export class FrameRecording<S = unknown> extends RecorderControl {
 
         // Awaited only with a lane to reach: the meetings recorder mutes a refused microphone without awaiting it, and
         // the capture it restarts next must already see the mute.
-        if (lanes.length > 0) {
-            await changeLanes(lanes, (live) => live.mute?.(source, true));
-        }
-
-        // A capture that started while the commands were out asked for the sound of before the mute. One that goes on in
-        // a process the mute reached is silent; any other records the source, so the captures restart without it.
-        const reached = new Set([...owners, ...lanes].map((one) => one.live));
-        const late = [...this.captures.running.values()].some(
-            (one) => one.audio && one.audioSources.includes(source) && !reached.has(one.live)
-        );
+        const took = lanes.length > 0 ? await changeLanes(lanes, (live) => live.mute?.(source, true)) : [];
+        const late = this.recordsUnreached(source, [...owners.map((one) => one.live), ...took]);
         log.info({ id: this.config.live.id, source, late }, "audio muted");
         const audio = applyMute();
 
@@ -1106,11 +1102,29 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         await Promise.all(owners.map((one) => one.live?.setMic?.(deviceId))).catch((error: unknown) => {
             throw new RpcError(RPC_ERRORS.internal, errorText(error));
         });
-        if (lanes.length > 0) {
-            await changeLanes(lanes, (live) => live.setMic?.(deviceId));
+        const took = lanes.length > 0 ? await changeLanes(lanes, (live) => live.setMic?.(deviceId)) : [];
+        const late = this.recordsUnreached("mic", [...owners.map((one) => one.live), ...took]);
+        const audio = applyInput();
+
+        if (late) {
+            log.info(
+                { id: this.config.live.id, deviceId },
+                "a capture started during the switch; the captures restart"
+            );
+            this.captures.abortAll();
         }
 
-        return applyInput();
+        return audio;
+    }
+
+    /**
+     * Whether a capture records `source` as it was before a sound change: it started while the commands were out, and it
+     * goes on in none of the processes that took the change. The captures then restart.
+     */
+    private recordsUnreached(source: AudioSource, reached: ReadonlyArray<LiveCapture | undefined>): boolean {
+        return [...this.captures.running.values()].some(
+            (one) => one.audio && one.audioSources.includes(source) && !reached.includes(one.live)
+        );
     }
 
     override listDisplays(): Promise<DisplayEntry[]> {
