@@ -23,7 +23,7 @@ import type { JournalEntry } from "./decision-actions";
 import { DecisionJournal } from "./decision-journal";
 import { GUESS_LOST_NOTE } from "./lost-guesses";
 import { SAMPLE_LOST_NOTE } from "./voice-confirms";
-import { editVoice, followSamples, recheckVoiceConfirms } from "./voices";
+import { editVoice, followSamples, payOwedFollows, recheckVoiceConfirms } from "./voices";
 
 let original: string;
 beforeEach(() => {
@@ -348,6 +348,13 @@ describe("the guesses that a correction reaches", () => {
             [record.id, "i1"],
             [record.id, "i2"],
         ]);
+        // The engine counted it at its last look, so a guess may have been checked against it.
+        const { VoiceRounds } = await import("./engine-jobs/voice-round");
+        const at = "2026-10-01T10:00:00Z";
+        await new VoiceRounds().close({ since: at, last: at, meetings: {} }, [
+            { id: unusable, owner: { name: alice } },
+        ]);
+        expect(await opens(store, unusable)).toContainEqual([record.id, "i1"]);
         expect(await opens(store, later)).toEqual([]);
     });
 
@@ -484,7 +491,13 @@ describe("names that an agent confirmed from the voice alone", () => {
         });
         const removed = [sample("vs_reed", reed, "previous-c"), sample("vs_vale", "Vale Example", "previous-b")];
         const answered = entry({ kind: "answer", question: "i1", answer: reed });
-        await followSamples({ store, config, entry: answered, removed, added: 0 });
+        // A follow-up that fails stays owed, and a later one does it.
+        const unreadable = async () => {
+            throw new Error("fixture config unreadable");
+        };
+        await followSamples({ store, config: unreadable, entry: answered, removed, added: 0 });
+        expect(open()).toEqual([]);
+        await payOwedFollows({ store, config });
         expect(open().map((one) => one.id)).toEqual(["i1", "i5"]);
 
         const vale = { project: "orchard", person: "Vale Example", model: "fixture", id: removed[1]!.id };
