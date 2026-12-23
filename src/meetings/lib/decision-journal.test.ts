@@ -2410,6 +2410,57 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("an address that a join left on its recording's own lines does not pick one of two lines", async () => {
+        const fx = await voiceAnswerFixture(undefined, [
+            question("i5", {
+                about: "speaker",
+                fromSec: 0,
+                toSec: 0,
+                choices: ["Alice Example", "Bob Example"],
+                evidence: { transcriptLine: 1 },
+            }),
+        ]);
+        const journal = withTranscript(fx);
+        const { MeetingVoiceJobs } = await import("./service/voice-jobs");
+        const jobs = new MeetingVoiceJobs({ store: fx.store, notify: () => {} });
+        try {
+            const meeting = fx.meeting.id;
+            const source = await fx.opened.meeting();
+            source.transcript = ["first", "second"].map((id) => ({
+                id,
+                speaker: "Voice",
+                text: "We can start.",
+                startSec: 0,
+                endSec: 5,
+            }));
+            await fx.store.update(meeting, { command: "fixture", change: "joined before line addresses" }, (draft) => {
+                const part = (name: string) => ({
+                    record: name,
+                    title: name,
+                    sourceId: "fixture",
+                    sourceMeetingId: name,
+                    zeroAt: now,
+                    offsetMs: 0,
+                    endSec: 30,
+                });
+                draft.version = 2;
+                draft.join = { version: 1, at: now, backup: "none", parts: [part("earlier"), part("later")] };
+            });
+            const { entry } = await journal.apply({
+                meeting,
+                actor: person,
+                action: { kind: "answer", question: "i5", answer: "Bob Example" },
+            });
+            expect(await jobs.discover(fx.store.read(meeting)!, "answer-samples", entry!.token)).toMatchObject([
+                { added: 0, skipped: { "two lines start at the decision's second": 1 } },
+            ]);
+            expect(readVoiceLibrary().library.samples).toEqual([]);
+        } finally {
+            jobs.stop();
+            fx.restore();
+        }
+    });
+
     test("an answer about one line teaches that line's voice, never the voice of another line of the same second", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const { heardVoicesFile, keepHeardVoices } = await import("./engine/learning/whole-voices");
