@@ -102,17 +102,19 @@ export class LiveTalkHost implements TalkHost {
     }
 
     wake() {
-        if (this.running > 0) {
-            return;
-        }
         if (!this.options.app) {
             this.aim = this.desktop.front();
             this.known = this.desktop.apps();
         }
+        void this.known.catch(() => {});
+        // The window of the run under way stays open. The new target waits for the next run.
+        if (this.running > 0) {
+            void this.aim.catch((error: unknown) => log.debug({ error }, "could not see the app in front"));
+            return;
+        }
         this.aim
             .then((target) => target && this.at(target).warm)
             .catch((error: unknown) => log.debug({ error }, "could not open the window ahead of the command"));
-        void this.known.catch(() => {});
     }
 
     steer(words: string) {
@@ -127,8 +129,10 @@ export class LiveTalkHost implements TalkHost {
 
     async drive(goal: string, earlier: string[], signal: AbortSignal, hooks: DriveHooks): Promise<TalkResult> {
         this.running++;
+        // Taken before the first wait: speech during this run must not turn it to another app.
+        const { aim, known } = this;
         try {
-            const onScreen = (await untilAborted(this.known, signal)).map(({ app }) => app);
+            const onScreen = (await untilAborted(known, signal)).map(({ app }) => app);
             const plain = readInstant(goal, { apps: onScreen });
             // The list of all apps can still be on its way, and "scroll down" does not wait for it.
             const isPlain = plain !== undefined && plain.op !== "menu";
@@ -142,7 +146,7 @@ export class LiveTalkHost implements TalkHost {
                 hooks.onProgress?.({ kind: "step", step: `open ${step.app}` });
                 return await this.bring(step.app);
             }
-            const target = await this.aim;
+            const target = await aim;
             if (!target) {
                 return { ok: false, error: "No app is in front. Click a window, or start with --app." };
             }
@@ -154,10 +158,9 @@ export class LiveTalkHost implements TalkHost {
             const apps = [...new Set([...(this.options.apps ?? []), ...named])].slice(0, APP_LIMIT);
             const isChoice = readInstant(goal, { apps })?.op === "open";
             const queue =
-                model.kind === "apple"
-                    ? {}
-                    : { confirm, compose, apps, earlier, ...(isChoice ? { instant: false } : {}) };
-            const result = await live.drive({ goal, model, ...queue }, signal, hooks);
+                model.kind === "apple" ? {} : { compose, apps, earlier, ...(isChoice ? { instant: false } : {}) };
+            // A refusal holds for every model: a plain command of the on-device one can also meet a risky step.
+            const result = await live.drive({ goal, model, confirm, ...queue }, signal, hooks);
             const wentTo = result.pace === "queue" ? lastApp(result.steps) : undefined;
             if (result.ok && wentTo && asksToGo(goal)) {
                 await this.bring(wentTo);

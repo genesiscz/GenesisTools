@@ -188,3 +188,51 @@ test("a run learns the last four requests", async () => {
     }
     expect(h.before.at(-1)).toEqual(["two things", "three things", "four things", "five things"]);
 });
+
+test("a stop word of another language stops, also when the surest one hears other words", () => {
+    expect(reading("the stuff", ["Stop."])).toBe("Stop.");
+});
+
+test("a draft that never got its final words does not keep talk open", async () => {
+    const h = host();
+    h.talk.pause("move the big blue box over to the left");
+    await turn();
+    await h.talk.idle();
+    expect(h.acted).toEqual([]);
+});
+
+test("every sentence that waits runs, in the order it was said", async () => {
+    const h = host({ runMs: 20 });
+    h.talk.final("Fill in the whole form for Alice.");
+    await Bun.sleep(5);
+    h.talk.final("Click Save.");
+    h.talk.final("Click Close.");
+    await h.talk.idle();
+    expect(h.acted).toEqual(["Fill in the whole form for Alice.", "Click Save.", "Click Close."]);
+});
+
+test("a command that ran at the pause is not part of the rest of its sentence", async () => {
+    for (const [said, rest] of [
+        ["Scroll down and click Send.", "click Send."],
+        ["Sjeď dolů a klikni na Odeslat.", "klikni na Odeslat."],
+        ["Scroll down until you see the total.", "Scroll down until you see the total."],
+    ]) {
+        const h = host();
+        const early = said.startsWith("Sjeď") ? "sjeď dolů" : "scroll down";
+        h.talk.pause(early);
+        await turn();
+        h.talk.final(said);
+        await h.talk.idle();
+        expect(h.acted).toEqual([early, rest]);
+    }
+});
+
+test("a tab switch waits for the final words", async () => {
+    const h = host();
+    h.talk.pause("next tab");
+    await turn();
+    expect(h.acted).toEqual([]);
+    h.talk.final("Next tab and click Send.");
+    await h.talk.idle();
+    expect(h.acted).toEqual(["Next tab and click Send."]);
+});

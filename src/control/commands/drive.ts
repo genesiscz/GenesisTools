@@ -103,12 +103,19 @@ async function drive(goal: string, flags: DriveFlags) {
     const computer = new ComputerUse({ liveStatus: nativeStatus, liveMemory: filePlanMemory() });
     try {
         const live = computer.live({ app: flags.app, window_id: flags.window, timeout_ms: flags.timeout * 1000 });
-        const queue = { picture: flags.picture, confirm: flags.confirm, compose: flags.compose, apps: flags.apps };
+        const queue = { picture: flags.picture, compose: flags.compose, apps: flags.apps };
         const guide = flags.guide === undefined ? undefined : resolve(flags.guide);
         const result = await withInterrupt(
             (signal) =>
                 live.drive(
-                    { goal, model, guide, instant: flags.instant, ...(model.kind === "apple" ? {} : queue) },
+                    {
+                        goal,
+                        model,
+                        guide,
+                        instant: flags.instant,
+                        confirm: flags.confirm,
+                        ...(model.kind === "apple" ? {} : queue),
+                    },
                     signal
                 ),
             { handleTermination: true }

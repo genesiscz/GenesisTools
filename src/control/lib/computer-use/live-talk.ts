@@ -1,4 +1,5 @@
 import { untilAborted } from "@genesiscz/utils/async";
+import { logger } from "@genesiscz/utils/logger";
 import type { DriveHooks } from "./live-contract";
 import { type InstantStep, isGlance, readInstant } from "./live-instant";
 import { foldText, isStop } from "./live-risk";
@@ -43,6 +44,8 @@ interface Run {
     clear(): void;
 }
 
+const log = logger.child({ component: "control:talk" });
+
 const EARLIER = 4;
 /** Fewer words are a name or the start of a sentence, and not worth a plan. */
 const DRAFT_WORDS = 3;
@@ -63,6 +66,11 @@ const bare = (text: string) =>
         .replace(/[^\p{L}\p{N}]+/gu, " ")
         .trim();
 
+/** A word that starts a new action, after the joint that can tie it to the one before. */
+const joint = /^[\s,.;]*(?:(?:and then|and|then|a pak|a potom|a|pak|potom)(?!\p{L}))?[\s,]*/iu;
+const action =
+    /^(?:click|press|tap|type|write|open|choose|select|scroll|klikni|klepni|stiskni|zm[aá][cč]kni|napi[sš]|otev[rř]i|vyber|zvol|sje[dď]|vyje[dď])(?!\p{L})/iu;
+
 const count = (text: string) => bare(text).split(" ").length;
 
 /** A command that needs no model. A menu item is left out: every short phrase could be one. */
@@ -78,6 +86,19 @@ export function meant(heard: string): string {
     return before && plainStep(meant(before)) && plainStep(meant(after)) ? meant(after) : words;
 }
 
+/** The sentence without the command that ran at the pause, so that no run does it a second time. */
+function unrun(words: string, ran: string) {
+    const said = [...words.matchAll(/[\p{L}\p{M}\p{N}]+/gu)];
+    const done = bare(ran).split(" ");
+    const last = said[done.length - 1];
+    if (!last || !done.every((word, index) => foldText(said[index][0]) === word)) {
+        return words;
+    }
+    const left = words.slice(last.index + last[0].length).replace(joint, "");
+    // "Scroll down until you see the total" stays whole: what follows is no action of its own.
+    return action.test(left) || plainStep(meant(left)) ? left : words;
+}
+
 /** A longer sentence that another language hears as a command is a chance, and not what was said. */
 const SHORT = 4;
 
@@ -87,7 +108,9 @@ export function reading(text: string, others: readonly string[] = []): string {
     if (plainStep(words) || isStop(words) || count(words) > SHORT) {
         return words;
     }
-    return others.map(meant).find((other) => count(other) <= SHORT && plainStep(other)) ?? words;
+    const short = others.map(meant).filter((other) => count(other) <= SHORT);
+    // A stop word that only another language hears must not steer the run or wait behind it.
+    return short.find(isStop) ?? short.find(plainStep) ?? words;
 }
 
 /**
@@ -99,8 +122,9 @@ export class Talk {
     private over: Promise<void> = Promise.resolve();
     private awake = false;
     /** A command that ran before its final text came. */
-    private early?: InstantStep;
-    private next?: string;
+    private early?: { step: InstantStep; words: string };
+    /** Sentences that wait for the end of the run under way, oldest first. */
+    private waiting: string[] = [];
     private readonly earlier: string[] = [];
 
     constructor(private readonly host: TalkHost) {}
@@ -135,7 +159,7 @@ export class Talk {
         const step = plainStep(words);
         if (step) {
             if (isGlance(step)) {
-                this.early = step;
+                this.early = { step, words };
                 this.start(words).clear();
             }
         } else if (this.host.plansAhead && count(words) >= DRAFT_WORDS && !isStop(words)) {
@@ -146,13 +170,14 @@ export class Talk {
 
     /** The words of one sentence, for good. */
     final(text: string, others?: readonly string[]) {
-        const words = reading(text, others);
+        const heard = reading(text, others);
         const early = this.early;
         this.early = undefined;
         this.awake = false;
-        if (early !== undefined && Bun.deepEquals(early, plainStep(words))) {
+        if (early !== undefined && Bun.deepEquals(early.step, plainStep(heard))) {
             return;
         }
+        const words = early ? unrun(heard, early.words) : heard;
         if (this.run?.cleared) {
             this.interrupt(words);
             return;
@@ -169,7 +194,7 @@ export class Talk {
 
     /** Ends the run under way and forgets what waits. */
     stop() {
-        this.next = undefined;
+        this.waiting = [];
         if (this.run?.cleared) {
             this.host.onStatus({ kind: "stop", goal: this.run.goal });
         }
@@ -178,6 +203,10 @@ export class Talk {
 
     /** Resolves when nothing runs and nothing waits. */
     async idle() {
+        // The speech is over, so a draft that waits for its final words would wait for ever.
+        if (this.run && !this.run.cleared) {
+            this.drop();
+        }
         while (this.run) {
             await this.over;
         }
@@ -197,7 +226,7 @@ export class Talk {
         } else if (this.host.steer(words)) {
             this.host.onStatus({ kind: "steer", words });
         } else {
-            this.next = words;
+            this.waiting.push(words);
             this.host.onStatus({ kind: "next", goal: words });
         }
     }
@@ -244,18 +273,19 @@ export class Talk {
                 },
             });
         } catch (error) {
+            log.debug({ error }, "a run failed");
             result = { ok: false, error: error instanceof Error ? error.message : "The run failed" };
         }
         try {
             // A draft that failed has nothing to say until the sentence is final.
             await untilAborted(cleared, signal);
-        } catch {
+        } catch (error) {
+            log.debug({ error, result: result.error }, "a draft was dropped before its sentence was final");
             return;
         }
         this.run = undefined;
         this.host.onStatus({ kind: "end", goal, result });
-        const next = this.next;
-        this.next = undefined;
+        const next = this.waiting.shift();
         if (next !== undefined) {
             this.start(next).clear();
         }
