@@ -86,12 +86,14 @@ const runners: { [K in Check["kind"]]: Runner<K> } = {
 
         return { passed: true, summary: `the check command ended with ${exit}`, output };
     },
-    async file({ path, contains, missing }) {
+    async file({ path, contains, missing }, { signal, timeoutMs }) {
         const file = Bun.file(resolve(expandTilde(path)));
+        // A read of a slow file system takes no signal, so the deadline and the stop end the wait for it.
+        const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
         let content: string;
         try {
-            const { size } = await file.stat();
-            content = contains === undefined ? "" : await file.text();
+            const { size } = await untilAborted(file.stat(), limit);
+            content = contains === undefined ? "" : await untilAborted(file.text(), limit);
             if (missing) {
                 return { passed: false, summary: "the file is still there", output: `${size} bytes` };
             }
@@ -134,9 +136,11 @@ const runners: { [K in Check["kind"]]: Runner<K> } = {
             import("@app/chrome-devtools/lib/cdp-like-adapter"),
             import("@genesiscz/utils/chrome-devtools/evaluate"),
         ]);
+        // One deadline for the tab and for the expression: the attachment has none of its own.
+        const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
         const attaching = attach({ url, port });
-        const page = await untilAborted(attaching, signal).catch((error: unknown) => {
-            // A tab that connects after the stop is closed again.
+        const page = await untilAborted(attaching, limit).catch((error: unknown) => {
+            // A tab that connects after the stop or the deadline is closed again.
             attaching.then(
                 (late) => late.close(),
                 () => {}
@@ -144,7 +148,7 @@ const runners: { [K in Check["kind"]]: Runner<K> } = {
             throw error;
         });
         try {
-            const value = await untilAborted(evaluateExpression(cdpLikeOf(page), expression, { timeoutMs }), signal);
+            const value = await untilAborted(evaluateExpression(cdpLikeOf(page), expression, { timeoutMs }), limit);
             return {
                 passed: Boolean(value),
                 summary: value ? "the expression is true in the page" : "the expression is not true in the page",

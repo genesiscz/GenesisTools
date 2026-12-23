@@ -12,7 +12,7 @@ export function scriptedPlanner(replies: string[][], lineMs = 30): LivePlanner {
                 onText(`${line}\n`);
             }
 
-            return { firstTextMs: lineMs, totalMs: performance.now() - start, sentBytes: prompt.length };
+            return { firstTextMs: lineMs, totalMs: performance.now() - start, sentBytes: Buffer.byteLength(prompt) };
         },
         close() {},
     };

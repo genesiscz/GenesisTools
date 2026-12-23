@@ -1,15 +1,18 @@
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
+import * as aiCall from "@genesiscz/utils/ai/core/call";
 import { setJevSetting } from "@genesiscz/utils/ai/evaluation/settings";
 import type { SpawnAppServerOptions } from "@genesiscz/utils/ai/openai/app-server-client";
 import { env } from "@genesiscz/utils/env";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { checkImageDimensions } from "@genesiscz/utils/image/dimensions";
 import { SafeJSON } from "@genesiscz/utils/json";
+import * as modelPolicy from "../model-policy";
+import { ChatPlanner } from "./live-planner";
 import { type PlannerTransport, patchGrid, SessionPlanner } from "./live-planner-session";
 
 type Params = Record<string, unknown>;
@@ -240,6 +243,35 @@ test("one warm thread writes every plan, in order, and sends a picture only with
     expect((await second.receipt).sentBytes).toBe("Export the file".length);
     expect(pictures(codex.of("turn/start")[1])).toEqual([]);
     expect(codex.of("turn/start").map((turn) => turn.threadId)).toEqual(["thread-1", "thread-1"]);
+});
+
+test("a chat planner gives back the reason of a refused line, and counts the bytes of the prompt", async () => {
+    const target = spyOn(modelPolicy, "controlChatTarget").mockResolvedValue({
+        checkAccess: async () => {},
+    } as unknown as Awaited<ReturnType<typeof modelPolicy.controlChatTarget>>);
+    const call = spyOn(aiCall, "coreChat").mockImplementation((async ({ onChunk }: { onChunk(text: string): void }) => {
+        // This provider takes the throw of the reader and ends as if all was well.
+        try {
+            onChunk("done\n");
+        } catch {}
+    }) as unknown as typeof aiCall.coreChat);
+    try {
+        const planner = new ChatPlanner("openai-sub/example");
+        const signal = new AbortController().signal;
+        await planner.prepare({ signal });
+        const request = { prompt: "Otevři č", signal, timeoutMs: 5000 };
+        expect((await planner.plan({ ...request, onText: () => {} })).sentBytes).toBe(10);
+        const refused = planner.plan({
+            ...request,
+            onText() {
+                throw new Error("that line is not a step");
+            },
+        });
+        await expect(refused).rejects.toThrow("that line is not a step");
+    } finally {
+        call.mockRestore();
+        target.mockRestore();
+    }
 });
 
 test("the planner's Codex has no tools, no settings of the user and no approvals", async () => {
