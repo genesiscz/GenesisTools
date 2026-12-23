@@ -10,6 +10,9 @@ import type { CutPlacement } from "../voice-turns";
 export const SPEAKER_LABELER_IDS = ["seat", "voice"] as const;
 export type SpeakerLabelerId = (typeof SPEAKER_LABELER_IDS)[number];
 
+/** Before the id of a "voice" that is only a label of the source. No run hears such a voice. */
+export const LABEL_VOICE = "source:";
+
 /**
  * The voice agrees with a seat label: the line, scored against the seat person's saved samples only, passes the voice
  * gate for that person. It is shown beside the seat's name and never changes the seat's confidence.

@@ -1304,6 +1304,43 @@ describe("suggestions from whole voices", () => {
         expect(both.questions.map((question) => question.evidence?.voiceGroup).sort()).toEqual(["C2", "C3"]);
     });
 
+    test("a guess goes away when a later run hears that side again without its voice, and comes back with the voice", async () => {
+        const line = (index: number, side: "call" | "mic"): Hearing => ({
+            index,
+            fromSec: index * 10,
+            toSec: index * 10 + 8,
+            side,
+            verified: true,
+            kind: "uncertain",
+            digest: "line",
+            samples: 16_000,
+            share: 0,
+            seconds: 0,
+        });
+        const without = (gone: string): VoiceGroups => ({
+            ...groups,
+            voices: new Map([...groups.voices].filter(([id]) => id !== gone)),
+            lines: new Map([...groups.lines].filter(([, id]) => id !== gone)),
+        });
+        const first = await planned();
+        const later = (side: "call" | "mic", used = without("C2"), items: unknown[] = first.items) =>
+            planned({ items, groups: used, hearings: [line(0, side)] });
+        const guesses = ({ items }: Awaited<ReturnType<typeof planned>>) =>
+            items.flatMap((item) =>
+                item.kind === "speaker-range" && [3, 6].includes(Number(item.evidence?.transcriptLine))
+                    ? [[item.id, item.status]]
+                    : []
+            );
+        const ids = guesses(first).map(([id]) => id);
+
+        expect(guesses(first)).toEqual(ids.map((id) => [id, "suggested"]));
+        const gone = await later("call");
+        expect(guesses(gone)).toEqual(ids.map((id) => [id, "rejected"]));
+        // The run heard only the microphone, so it knows nothing about the voices of the call.
+        expect(guesses(await later("mic"))).toEqual(ids.map((id) => [id, "suggested"]));
+        expect(guesses(await later("call", groups, gone.items))).toEqual(ids.map((id) => [id, "suggested"]));
+    });
+
     test("a question about a voice plays its longest clean sample and teaches that sound alone", async () => {
         const part = (fromSec: number, toSec: number) => ({ key: `part-${fromSec}`, fromSec, toSec, group: "C2" });
         const hearings = [part(31, 33), part(62, 67.5)].map(
