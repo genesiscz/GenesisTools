@@ -608,6 +608,18 @@ interface ListedSoundTrack {
     clock: SoundTrack["clock"];
 }
 
+/** Whether our own microphone track is on disk, only in the index (its files are gone), or was never recorded. */
+export function ownMicrophone(opened: OpenedMeeting): "present" | "gone" | "none" {
+    const { folder, rows } = readRecorderInputs(opened);
+    const mic = rows.filter((row) => row.source === "mic");
+
+    if (mic.length === 0) {
+        return "none";
+    }
+
+    return mic.some((row) => existsSync(join(folder, row.file))) ? "present" : "gone";
+}
+
 /** Listing a track needs its file or recorder rows, without the playback reads for duration and transcript time. */
 export async function listSoundTracks(opened: OpenedMeeting): Promise<ListedSoundTrack[]> {
     const file = await sourceSoundFile(opened);

@@ -173,13 +173,24 @@ function historySpans(record: MeetingRecord, now: number): RecordedSpan[] {
  * The frames for a moment: those within half the window of it and, since a frame is taken only when the screen
  * changes, the last frame before it in the same recorded span, which was still on the screen then.
  */
-export function framesAt(options: { lines: OcrLine[]; spans: RecordedSpan[]; targetMs: number; windowMs: number }): {
+export function framesAt(options: {
+    lines: OcrLine[];
+    spans: RecordedSpan[];
+    targetMs: number;
+    windowMs: number;
+    /** The near window when it is not half of `windowMs` on each side: a hole in the wall clock can lie inside it. */
+    near?: RecordedSpan;
+}): {
     frames: ScreenFrame[];
     recorded: boolean;
 } {
     const { lines, targetMs } = options;
     const half = options.windowMs / 2;
-    const near: ScreenFrame[] = lines.filter((line) => Math.abs(Date.parse(line.at) - targetMs) <= half);
+    const window = options.near ?? { fromMs: targetMs - half, toMs: targetMs + half };
+    const near: ScreenFrame[] = lines.filter((line) => {
+        const at = Date.parse(line.at);
+        return at >= window.fromMs && at <= window.toMs;
+    });
     const span = options.spans.find((one) => targetMs >= one.fromMs && targetMs <= one.toMs);
 
     if (!span) {
@@ -212,6 +223,7 @@ export function framesAtPerDisplay(options: {
     displaySpans?: Array<RecordedSpan & { displayId: number }>;
     targetMs: number;
     windowMs: number;
+    near?: RecordedSpan;
 }): {
     displays: DisplayFrames[];
     recorded: boolean;
