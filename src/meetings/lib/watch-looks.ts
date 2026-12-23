@@ -58,12 +58,15 @@ export function settledLooks(
 
 /**
  * Whether the meeting of an auto recording still runs: a source that saw it still does. A provider that is at another
- * meeting now ends it, because only a provider can tell two calls in one app apart.
+ * meeting now ends it, because only a provider can tell two calls in one app apart. A fresh sighting by a source that
+ * the recording does not name yet counts too: that source may see the call first in the look in which the others stop.
+ * A named source counts only by its id, because a source of the record folder can give a next call the same one.
  */
-export function stillRuns(auto: AutoRecording, looks: SourceLooks): boolean {
-    let runs = false;
+export function stillRuns(auto: AutoRecording, looks: SourceLooks, fresh: ReturnType<typeof freshMeetings>): boolean {
+    const named = meetingsOf(auto);
+    let runs = !auto.refreshUntil && fresh.some(({ source }) => !named.some((one) => one.sourceId === source.id));
 
-    for (const { sourceId, sourceMeetingId } of meetingsOf(auto)) {
+    for (const { sourceId, sourceMeetingId } of named) {
         const look = looks.get(sourceId);
 
         if (look === "unread" || look?.sourceMeetingId === sourceMeetingId) {

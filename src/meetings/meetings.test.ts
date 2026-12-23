@@ -2425,6 +2425,25 @@ describe("watchOnce", () => {
         expect(manual.runs).toEqual([]);
     });
 
+    test("a source that first sees the call as the saved one stops keeps the recording running", async () => {
+        const call = { ...live, sourceMeetingId: "teams-7", startedAt: new Date(now).toISOString() };
+        let provider: typeof live | null = live;
+        let own: typeof live | null = null;
+        const h = harness({
+            sources: async () => [wispr(), { id: "recorder", label: "Recorder", settings }],
+            liveRecording: async (id) => (id === "recorder" ? own : provider),
+        });
+        expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("started");
+        provider = null;
+        own = { ...call, liveChangedAt: new Date(now + 1000).toISOString() };
+        expect(await watchOnce(h.store, { deps: h.deps, now: now + 1000 })).toBe("recording");
+        expect(h.runs).toHaveLength(1);
+        expect(readAuto(h.store)?.also).toEqual([{ sourceId: "recorder", sourceMeetingId: "teams-7" }]);
+        // A source that the recording names counts by its id only: another call of it is another meeting.
+        own = { ...own, sourceMeetingId: "teams-8" };
+        expect(await watchOnce(h.store, { deps: h.deps, now: now + 2000 })).toBe("stopped");
+    });
+
     test("a three minute pause during the watched call explains its source and alerts once per pause", async () => {
         const pausedAt = now - 180000;
         const to = new Date(pausedAt).toISOString();
