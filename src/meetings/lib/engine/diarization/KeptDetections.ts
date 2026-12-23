@@ -48,6 +48,8 @@ const rowSchema = z.strictObject({
     value: z.discriminatedUnion("kind", [detectionSchema, emptySchema]),
     /** The side the recording was heard on. Absent in a row of before; the next run of the meeting adds it. */
     seat: z.enum(["mic", "call"]).optional(),
+    /** Grows with every run that used the row, so the newest one of a recording is known. Absent: before any count. */
+    used: z.number().int().positive().optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(VERSION), rows: z.array(rowSchema) });
 type Row = z.infer<typeof rowSchema>;
@@ -71,7 +73,9 @@ const sortedOf = (pcmDigest: string, turns: readonly AnonymousTurn[], encoder: s
         encoder ?? null,
     ]);
 
-const rowDigest = ({ key, value, seat }: Omit<Row, "digest">) => sha256Json([key, value, ...(seat ? [seat] : [])]);
+const rowDigest = ({ key, value, seat, used }: Omit<Row, "digest">) =>
+    sha256Json([key, value, ...(seat ? [seat] : []), ...(used ? [used] : [])]);
+const usedOf = (row: Row) => row.used ?? 0;
 const intact = (row: Row) => row.digest === rowDigest(row);
 const sortedDigest = ({ of, rule, turns, voices }: SortedVoices) => sha256Json([of, rule, turns, voices]);
 
@@ -141,13 +145,18 @@ export class KeptDetections implements DetectionMemory {
 
     async find(key: DetectionKey): Promise<Detection | undefined> {
         const id = this.id(key);
-        const row = id && (await this.rows()).find((one) => one.key === id);
+        const rows = id ? await this.rows() : [];
+        const row = rows.find((one) => one.key === id);
         if (!row || !intact(row) || row.value.pcmDigest !== key.address.pcmDigest) {
             return undefined;
         }
 
-        if (key.seat && row.seat !== key.seat) {
-            await this.write(row.key, row.value, key.seat);
+        // A hit is a use: `heard` takes the detection of a recording that a run used last.
+        const behind = rows.some(
+            (one) => one.key !== row.key && one.value.pcmDigest === row.value.pcmDigest && usedOf(one) >= usedOf(row)
+        );
+        if (behind || (key.seat && row.seat !== key.seat)) {
+            await this.write(row.key, row.value, key.seat ?? row.seat);
         }
 
         return row.value;
@@ -162,7 +171,7 @@ export class KeptDetections implements DetectionMemory {
         const versions = this.versions();
         const recordings = new Map<string, KeptVoices>();
         const sorted = new Map((await this.sortedRows()).map((row) => [row.of, row]));
-        for (const row of await this.rows()) {
+        for (const row of (await this.rows()).toSorted((a, b) => usedOf(a) - usedOf(b))) {
             if (!intact(row)) {
                 continue;
             }
@@ -224,13 +233,20 @@ export class KeptDetections implements DetectionMemory {
 
     /** Never fails the run, like `keep`. */
     private async write(key: string, value: Row["value"], seat: Seat | undefined): Promise<void> {
-        const row: Row = { key, value, ...(seat ? { seat } : {}), digest: rowDigest({ key, value, seat }) };
         try {
             await withFileLock(
                 `${this.file}.lock`,
                 async () => {
-                    const others = (await this.rows()).filter((one) => one.key !== key);
-                    const rows = [...others, row].slice(-MAX_ROWS);
+                    const known = await this.rows();
+                    const used = Math.max(0, ...known.map(usedOf)) + 1;
+                    const row: Row = {
+                        key,
+                        value,
+                        ...(seat ? { seat } : {}),
+                        used,
+                        digest: rowDigest({ key, value, seat, used }),
+                    };
+                    const rows = [...known.filter((one) => one.key !== key), row].slice(-MAX_ROWS);
                     atomicWriteFileSync(this.file, SafeJSON.stringify({ version: VERSION, rows }), { mode: 0o600 });
                 },
                 SAVE_LOCK_MS

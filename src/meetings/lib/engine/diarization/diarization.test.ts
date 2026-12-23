@@ -623,6 +623,27 @@ describe("kept detections", () => {
         }
     });
 
+    test("a comparison reads the detection that a run used last, whatever was stored last", async () => {
+        const { KeptDetections, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        const { recordingGrid } = await import("./RecordingTurns");
+        const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
+        const settings = { recordingGrid, globalRule, globalLocalVoices, frameRuntime: "1.0.0" };
+        const runtime = { backend: "global", version: "1.0.0", nativeDigest: "a".repeat(64), ...digests, settings };
+        const [voice] = found.voices;
+        const other = { ...found, runtime, voices: [voice!, { ...voice!, group: "1" }] };
+        const voices = async () => (await store.heard()).map((one) => one.voices.length);
+        await store.keep(key, { ...found, runtime });
+        await store.keep({ ...key, maxVoices: 4 }, other);
+        expect(await voices()).toEqual([2]);
+
+        await store.find(key);
+
+        expect(await voices()).toEqual([1]);
+        await store.find({ ...key, maxVoices: 4 });
+        expect(await voices()).toEqual([2]);
+    });
+
     test("the voice of a line is measured once, and another sound or model measures again", async () => {
         const { KEPT_LINE_VOICES_FILE, KeptLineVoices } = await import("../embedding/KeptLineVoices");
         const { VerifiedPcm, file, pcm } = await kept();

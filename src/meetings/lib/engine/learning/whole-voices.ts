@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -20,7 +21,12 @@ import { z } from "zod";
 import type { JournalEntry } from "../../decision-actions";
 import { DecisionJournal } from "../../decision-journal";
 import { recordPeople } from "../../listen-answers";
+import { hasOwnRecording } from "../../own-recording/files";
+import { CALL_READINGS_FILE } from "../../own-recording/readings";
 import { sharedVoiceOf } from "../../shared-voices/evidence";
+import { SOUND_CLOCK_FILE } from "../../sound-clock";
+import { sourceCopyDigests } from "../../source-copy";
+import { sourceCopyHolder, sourceRefsOf } from "../../sources";
 import { standingAssignment } from "../../speaker-assign";
 import { lineOf } from "../../transcript-corrections";
 import { confirmedVoices, singleSpeaker } from "../../voice-samples";
@@ -66,6 +72,8 @@ const heardVoicesSchema = z.object({
     witnessed: z
         .object({
             facts: z.string(),
+            /** `sourcesDigest` when the file was kept. */
+            sources: z.string().optional(),
             voices: z.array(z.object({ group: z.string().min(1), person: z.string().min(1) })),
         })
         .optional(),
@@ -126,15 +134,30 @@ export function longVoicesOf(input: {
 }
 
 /** What a person can change under the witnesses: who sat where, and who was there. Another list is another fact. */
-function factsDigest({ seats, participants, attendance, speakers }: MeetingRecord): string {
+function factsDigest({ seats, participants, attendance, speakers, platform }: MeetingRecord): string {
     const renamed = Object.entries(speakers.labels).sort(([a], [b]) => a.localeCompare(b));
     return sha256Json([
         seats ?? null,
         participants.map(({ name, self }) => [name, self ?? false]),
         attendance ?? null,
+        // A platform without a speaking indicator drops the marks.
+        platform ?? null,
         // Only where there are renames, so the pairs kept of an unrenamed meeting stay valid.
         ...(renamed.length > 0 ? [renamed] : []),
     ]);
+}
+
+/**
+ * What the witnesses read from the sources, as the files are now: the lines, the speaking marks and the clock. A source
+ * answers into the record's copy, and our own recording is read from its files.
+ */
+function sourcesDigest(store: MeetingStore, record: MeetingRecord): string {
+    const folder = store.folder(record.id);
+    const copies = sourceRefsOf(record, { ownRecording: hasOwnRecording(folder) }).map((ref) =>
+        sourceCopyDigests(sourceCopyHolder(store, record, ref), ref)
+    );
+    const own = [CALL_READINGS_FILE, SOUND_CLOCK_FILE].map((name) => fileIdentity(join(folder, name)) ?? null);
+    return sha256Json([copies, own]);
 }
 
 /** Keeps the long voices beside the meeting, only where whole voices teach. A failed write loses a sample, never the run. */
@@ -151,7 +174,10 @@ export function keepHeardVoices(input: {
     }
 
     try {
-        atomicWriteFileSync(heardVoicesFile(store, record.id), SafeJSON.stringify(heard), { mode: 0o600 });
+        const kept: HeardVoices = heard.witnessed
+            ? { ...heard, witnessed: { ...heard.witnessed, sources: sourcesDigest(store, record) } }
+            : heard;
+        atomicWriteFileSync(heardVoicesFile(store, record.id), SafeJSON.stringify(kept), { mode: 0o600 });
     } catch (error) {
         log.warn({ error, meeting: record.id }, "the heard voices of a meeting could not be kept");
     }
@@ -399,7 +425,11 @@ export function wholeVoicesOf(
         }
     }
 
-    if (teach.facts && heard.witnessed?.facts === factsDigest(record)) {
+    if (
+        teach.facts &&
+        heard.witnessed?.facts === factsDigest(record) &&
+        heard.witnessed.sources === sourcesDigest(store, record)
+    ) {
         // The longest voice of a person first: the first one stands.
         const seconds = new Map(heard.voices.map((voice) => [voice.group, voice.seconds]));
         for (const { group, person } of heard.witnessed.voices.toSorted(
