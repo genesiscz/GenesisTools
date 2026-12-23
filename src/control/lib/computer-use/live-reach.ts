@@ -148,6 +148,8 @@ export class Reach {
     protected readonly used = new Set<string>();
     private unchecked = 0;
     private dirty = false;
+    /** The action of the next `deliver` is taken from the budget already. */
+    protected prepaid = false;
     private sentAt = Number.NEGATIVE_INFINITY;
     /** The step that has its picture for `onTarget`. */
     private pictured?: StepReceipt;
@@ -297,6 +299,11 @@ export class Reach {
         }
     }
 
+    /** How long a caller's proof may take to come up. */
+    get expectMs() {
+        return this.patience.expectMs;
+    }
+
     /** How long something may take to come up. */
     protected get findLimit() {
         return this.sinceSeen === 0 ? this.patience.findStillMs : this.patience.findMs;
@@ -360,7 +367,10 @@ export class Reach {
         for (let attempt = 1, counted = false; ; ) {
             const control = await find();
             if (!counted) {
-                this.driver.budget.take("action");
+                if (!this.prepaid) {
+                    this.driver.budget.take("action");
+                }
+                this.prepaid = false;
                 counted = true;
             }
             const start = performance.now();
@@ -509,7 +519,7 @@ export class Reach {
         this.driver.onProgress?.({ kind: "wait", for: "yes" });
         const wait = budget.hold();
         try {
-            const { answer, reason } = await confirm.ask({
+            const { answer, reason, error } = await confirm.ask({
                 app,
                 question: question?.slice(0, 300) || `${action}?`,
                 steps: [{ label: action, bounds: control?.row.bounds }],
@@ -521,7 +531,10 @@ export class Reach {
                     user: `The user said no to: ${action}.`,
                     timeout: `Nobody answered in time: ${action}.`,
                     no_screen: `Nobody can be asked on this Mac now: ${action}.`,
-                    cancelled: "The run was cancelled.",
+                    // A card that failed gives this reason too, and its error says what happened.
+                    cancelled: error
+                        ? `The question could not be answered: ${action}. ${error}`
+                        : "The run was cancelled.",
                 }[reason];
                 throw new Halt("stop", why, reason === "user" ? undefined : action);
             }
@@ -540,7 +553,12 @@ export class Reach {
         await this.settle();
         const asked = await find();
         await this.permission(action, asked, question);
-        const same = async () => {
+        await this.deliver(this.unchanged(action, asked, find), send);
+    }
+
+    /** A yes counts only for the control that was shown. Reads the window again each time. */
+    protected unchanged<T extends Control | undefined>(action: string, asked: T, find: () => Promise<T>) {
+        return async (): Promise<T> => {
             await this.observe(asked?.region !== undefined);
             const now = await find();
             if (
@@ -554,6 +572,5 @@ export class Reach {
 
             return now;
         };
-        await this.deliver(same, send);
     }
 }

@@ -23,6 +23,8 @@ interface Row {
     /** A row under a sheet has depth 2, and the sheet itself is modal at depth 1. */
     depth?: number;
     modal?: boolean;
+    id?: string;
+    focused?: boolean;
 }
 interface Window {
     id: number;
@@ -48,7 +50,7 @@ interface World {
     press?: (label: string, app: App) => void;
     /** Overrides a native reply, for a refusal. */
     native?: (args: string[], app: App) => Reply | undefined;
-    confirm?: (request: ConfirmRequest, app: App) => ConfirmAnswer["answer"];
+    confirm?: (request: ConfirmRequest, app: App) => ConfirmAnswer["answer"] | ConfirmAnswer;
     drive?: Partial<z.input<typeof driveSchema>>;
     goal?: string;
     timeoutMs?: number;
@@ -117,6 +119,8 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
                     role: row.role,
                     AXTitle: row.label,
                     AXValue: row.value,
+                    ...(row.id ? { AXIdentifier: row.id } : {}),
+                    ...(row.focused ? { AXFocused: "1" } : {}),
                     ...(row.modal ? { AXModal: "1" } : {}),
                     ...(row.disabled ? { AXEnabled: "0" } : {}),
                     actions: row.role === "AXButton" || row.role === "AXCheckBox" ? ["AXPress"] : [],
@@ -294,7 +298,8 @@ function world(options: World) {
         liveConfirm: {
             async ask(request) {
                 questions.push(request);
-                return { answer: options.confirm?.(request, app) ?? "no", reason: "user", dropped: [] };
+                const answer = options.confirm?.(request, app) ?? "no";
+                return typeof answer === "string" ? { answer, reason: "user", dropped: [] } : answer;
             },
         },
     });
@@ -985,17 +990,15 @@ test("when presses the moment its text is there, and never something that needs 
 });
 
 test("when also sees the text that a new window brings", async () => {
-    let waits = 0;
     const w = world({
         rows: ["Open report"],
         script: ['click "Open report"\nwhen "Report" click "Mark as read"\ndone'],
-        native(args, app) {
-            if (args[0] === "react" && ++waits === 2) {
-                app.others.push({ id: 11, title: "Report", rows: [button("Mark as read")] });
-                return { ok: true, fired: false };
-            }
-            return undefined;
-        },
+        // The control is not there yet, so no native wait runs. The window comes while the run waits.
+        press: (label, app) =>
+            void (
+                label === "Open report" &&
+                setTimeout(() => app.others.push({ id: 11, title: "Report", rows: [button("Mark as read")] }), 50)
+            ),
     });
     expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { requests: 1 } });
     expect(w.app.sent).toEqual(["Open report", "Mark as read"]);
@@ -1240,7 +1243,7 @@ test("a guide has one line for each step that ran, and a marked picture for each
         expect(context.getImageData(300, 500, 1, 1).data[1]).toBe(255);
 
         const again = world({ rows: ["Save"], script: ['click "Save"\ndone'], screenshot, drive: { guide } });
-        expect(again.run()).rejects.toThrow("not empty");
+        await expect(again.run()).rejects.toThrow("not empty");
         expect(again.app.sent).toEqual([]);
     });
 });
@@ -1375,4 +1378,249 @@ test("a remembered switch is pressed only when it is as it was", async () => {
     const on = await play("1", ['stop "It is on."']);
     expect(on.w.app.sent).toEqual([]);
     expect(on.w.prompts[0]).toContain('"Sounds" is on already');
+});
+
+test("a card that failed is named, and not as a cancelled run", async () => {
+    const w = world({
+        rows: ["Send"],
+        script: ['click "Send"'],
+        confirm: () => ({ answer: "no", reason: "cancelled", dropped: [], error: "The card gave no answer: boom" }),
+    });
+    expect(await w.run()).toMatchObject({
+        ok: false,
+        error: 'The question could not be answered: Click "Send". The card gave no answer: boom',
+    });
+    expect(w.app.sent).toEqual([]);
+});
+
+test("a switch that was pressed after a question is not put back by a later list", async () => {
+    const w = world({
+        rows: [{ role: "AXCheckBox", label: "Sync", value: "0" }],
+        script: ['confirm "Turn it on?" click "Sync"', 'click "Sync"\ndone', 'stop "enough"'],
+        confirm: () => "yes",
+    });
+    await w.run();
+    expect(w.app.sent).toEqual(["Sync"]);
+    expect(w.prompts[2]).toContain("this run pressed it");
+});
+
+test.each([
+    ['click "Send"\ndone', 'Click "Send"'],
+    ['key "down"\ndone', "Press down"],
+])("a step that makes the condition true is still a change: %s", async (script, step) => {
+    const sent = (_: string, app: App) => void app.rows.push(said("Sent"));
+    const w = world({
+        rows: ["Send"],
+        script: [script],
+        press: sent,
+        confirm: () => "yes",
+        native(args, app) {
+            if (args[0] === "act" && flag(args, "--keys")) {
+                sent("", app);
+            }
+            return undefined;
+        },
+        drive: { until: { target: { label: "Sent" } } },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, status: "verified", changes: [{ kind: "other", step }] });
+});
+
+test("a yes to a key counts only while the focus is where the question said", async () => {
+    const rows = (focus: string): Row[] => [
+        { ...button("Report A"), focused: focus === "A" },
+        { ...button("Report B"), focused: focus === "B" },
+    ];
+    const w = world({
+        rows: rows("A"),
+        script: ['key "cmd+backspace"', 'stop "moved"'],
+        confirm(_, app) {
+            app.rows.splice(0, 2, ...rows("B"));
+            return "yes";
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+    expect(w.app.sent).toEqual([]);
+    expect(w.prompts[1]).toContain("the focus changed");
+});
+
+test("after a takeover a key does not go to another focus", async () => {
+    let isRefused = false;
+    const w = world({
+        rows: [{ ...button("Report A"), focused: true }, button("Report B")],
+        script: ['key "down"', 'stop "moved"'],
+        native(args, app) {
+            if (args[0] === "act" && !isRefused) {
+                isRefused = true;
+                app.rows.splice(0, 2, button("Report A"), { ...button("Report B"), focused: true });
+                return { ok: false, dispatchState: "not_started", refusal: "user_takeover", error: "typing" };
+            }
+            return undefined;
+        },
+    });
+    await w.run();
+    expect(w.app.sent).toEqual([]);
+    expect(w.prompts[1]).toContain("the focus changed");
+});
+
+test("a yes to a text counts only for the field that was shown", async () => {
+    const w = world({
+        rows: [field("Name")],
+        goal: "Write Q4",
+        script: ['confirm "Write it?" type "Q4" in "Name"', 'stop "changed"'],
+        confirm(_, app) {
+            app.rows.splice(0, 1, { ...field("Name"), id: "another" });
+            return "yes";
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+    expect(w.app.sent).toEqual([]);
+});
+
+test("a scroll with a question asks once and still goes on until the text is there", async () => {
+    const w = world({
+        ...longList(),
+        script: ['confirm "Scroll?" scroll down in "Invoices" until "Invoice 17"\ndone'],
+        confirm: () => "yes",
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1 });
+    expect(w.app.sent).toEqual(["scroll", "scroll", "scroll"]);
+    expect(w.questions).toHaveLength(1);
+});
+
+test.each(["resume", "stop"] as const)("a takeover before a drag follows the setting %s", async (takeover) => {
+    let isRefused = false;
+    const w = world({
+        rows: [said("Report"), said("Archive")],
+        script: ['drag "Report" to "Archive"\ndone'],
+        drive: { takeover },
+        native(args) {
+            if (args[0] === "act" && !isRefused) {
+                isRefused = true;
+                return { ok: false, dispatchState: "not_started", refusal: "user_takeover", error: "typing" };
+            }
+            return undefined;
+        },
+    });
+    const result = await w.run();
+    if (takeover === "resume") {
+        expect(result).toMatchObject({ ok: true, completed: 1, metrics: { requests: 1 } });
+        expect(w.app.sent).toHaveLength(1);
+    } else {
+        expect(result).toMatchObject({ ok: false, error: "The user took over.", metrics: { requests: 1 } });
+        expect(w.app.sent).toEqual([]);
+    }
+});
+
+test("a refused drag is tried again with the places of the window as it is then", async () => {
+    let isRefused = false;
+    const w = world({
+        rows: [said("Report"), said("Archive")],
+        script: ['drag "Report" to "Archive"\ndone'],
+        native(args, app) {
+            if (args[0] === "act" && !isRefused) {
+                isRefused = true;
+                app.rows.unshift(said("New"));
+                return { ok: false, dispatchState: "not_started", refusal: "tap_changed", error: "it moved" };
+            }
+            return undefined;
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 1 });
+    expect(w.app.sent).toEqual(["drag 60,38 to 60,58"]);
+});
+
+test("when never presses a control that is risky by what is behind its name", async () => {
+    const w = world({
+        rows: [{ ...button("OK"), id: "delete-account" }, said("Ready")],
+        script: ['when "Ready" click "OK"', 'stop "no"'],
+    });
+    await w.run();
+    expect(w.app.sent).toEqual([]);
+    expect(w.prompts[1]).toContain('"OK" needs a yes from the user');
+});
+
+test("when tells the native side which kind of control it may press, and counts one action for a new window", async () => {
+    let waits = 0;
+    const asked: string[][] = [];
+    const w = world({
+        rows: ["Open report", { ...button("Mark as read"), id: "read" }],
+        script: ['click "Open report"\nwhen "Report" click "Mark as read"\ndone'],
+        drive: { max_actions: 2 },
+        native(args, app) {
+            if (args[0] !== "react") {
+                return undefined;
+            }
+            asked.push(args);
+            if (++waits === 2) {
+                app.others.push({ id: 11, title: "Report", rows: [button("Mark as read")] });
+            }
+            return { ok: true, fired: false };
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { actions: 2 } });
+    expect(asked[0].slice(-4)).toEqual(["--role", "AXButton", "--identifier", "read"]);
+});
+
+test.each(["done", 'answer "Done"'])("words that come while the last line settles are not lost: %s", async (last) => {
+    let isSaid = false;
+    const w = world({
+        rows: ["1", "2"],
+        script: [`click "1"\n${last}`, 'click "2"\ndone'],
+        native(args, app) {
+            if (args[0] === "see" && app.sent.length === 1 && !isSaid) {
+                isSaid = true;
+                w.live.steer("Also the second one");
+            }
+            return undefined;
+        },
+    });
+    await w.run();
+    expect(w.app.sent).toEqual(["1", "2"]);
+});
+
+test("words that nobody can act on any more are named, and later ones are refused", async () => {
+    let isClosed = false;
+    const w = world({
+        rows: ["Shut"],
+        script: ['click "Shut"\ndone'],
+        press: () => {
+            isClosed = true;
+        },
+        native(args) {
+            if (args[0] === "see" && isClosed) {
+                w.live.steer("Wait, the other one");
+                return { ok: false, refusal: "window_gone", error: "the window closed", windows: [] };
+            }
+            return undefined;
+        },
+    });
+    expect(await w.run()).toMatchObject({
+        ok: false,
+        error: "The run ended before it could take these words: Wait, the other one",
+    });
+    expect(() => w.live.steer("more")).toThrow("Nothing to steer");
+});
+
+test("the check of the caller is asked after the last window closed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-queue-closed-"));
+    const saved = join(dir, "saved");
+    let isClosed = false;
+    const w = world({
+        rows: ["Shut"],
+        script: ['click "Shut"\ndone'],
+        press: () => {
+            isClosed = true;
+            setTimeout(() => writeFileSync(saved, "yes"), 100);
+        },
+        native: (args) =>
+            args[0] === "see" && isClosed
+                ? { ok: false, refusal: "window_gone", error: "the window closed", windows: [] }
+                : undefined,
+        drive: { until: { kind: "file", path: saved } },
+    });
+    try {
+        expect(await w.run()).toMatchObject({ ok: true, status: "verified", verifiedBy: "check" });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

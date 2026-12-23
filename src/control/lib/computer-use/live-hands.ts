@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Change } from "./live-contract";
 import { frameFor } from "./live-drive";
 import { assertPoint } from "./live-grounding";
-import { type Control, type Page, showsText, type Wanted } from "./live-page";
+import { type Control, findControl, type Page, showsText, type Wanted } from "./live-page";
 import { samePlace } from "./live-place";
 import { secretField } from "./live-privacy";
 import { Halt, Reach, type Sent, type StepReceipt } from "./live-reach";
@@ -148,6 +148,7 @@ export class Hands extends Reach {
     /** Throws a Halt when the step cannot go on. The receipt says what was sent, also after a throw. */
     async run(step: Handled, receipt: StepReceipt, was?: boolean) {
         this.receipt = receipt;
+        this.prepaid = false;
         this.expectedSwitch = was;
         this.home ??= { pid: this.page.state.pid, window: this.page.state.window.id };
         switch (step.op) {
@@ -211,6 +212,19 @@ export class Hands extends Reach {
         );
     }
 
+    /** Input that went out is recorded also when the condition of the caller ends the run inside its step. */
+    private async recorded(act: () => Promise<unknown>, change: () => Change) {
+        try {
+            await act();
+        } catch (error) {
+            if (error instanceof Halt && error.kind === "reached" && this.receipt.effect === "dispatched") {
+                this.changed(change());
+            }
+            throw error;
+        }
+        this.changed(change());
+    }
+
     private async click(step: Step<"click">, question?: string) {
         const { how } = step;
         // A right click only opens a menu. The choice in it is the step that counts.
@@ -263,23 +277,23 @@ export class Hands extends Reach {
             before === undefined
                 ? { kind: "other", step: nameStep(step) }
                 : { kind: "toggle", ...numbered(first), before };
-        if (harmful(first) || question) {
-            await this.final(nameStep(step), find, press, question);
-            this.changed(change);
-            return;
-        }
-
-        await this.deliver(find, async (control) => {
+        const send = async (control?: Control) => {
             if (!control || harmful(control)) {
                 // The page changed under the name since the first look.
                 throw new Halt("hold", `${nameStep(step)}: the control changed.`);
             }
             return isChecked(control) ? press(control) : this.tap(control);
-        });
+        };
+        await this.recorded(
+            () =>
+                harmful(first) || question
+                    ? this.final(nameStep(step), find, press, question)
+                    : this.deliver(find, send),
+            () => change
+        );
         if (before !== undefined) {
             this.switched.set(key, this.list);
         }
-        this.changed(change);
     }
 
     /** The whole value of a control. An observation cuts a long one. */
@@ -309,17 +323,20 @@ export class Hands extends Reach {
 
             return control;
         };
+        let shown = find;
         if (question) {
             await this.settle();
-            await this.permission(nameStep(step), await find(), question);
+            const asked = await find();
+            await this.permission(nameStep(step), asked, question);
+            shown = this.unchanged(nameStep(step), asked, find);
         }
-        const first = await find();
+        const first = await shown();
         const before = this.whole(first);
         if (before === text) {
             return;
         }
         let written: string | undefined;
-        await this.deliver(find, async (control) => {
+        const write = async (control?: Control) => {
             if (!control) {
                 throw new Halt("hold", `There is no field ${say(step.target.name)}.`);
             }
@@ -331,34 +348,59 @@ export class Hands extends Reach {
             const sent = await this.tap(control, text);
             written = sent.ok ? sent.value : undefined;
             return sent;
-        });
-        if (written === undefined) {
-            await this.settle();
-            written = this.whole(await find()) ?? "";
-        }
-        this.changed(
-            before === undefined || written.length > TEXT_LIMIT
-                ? // Half of the old text is worse than none, so this one is not offered to undo.
-                  { kind: "other", step: nameStep(step).slice(0, 1000) }
-                : { kind: "text", ...numbered(first), before, after: written }
+        };
+        await this.recorded(
+            async () => {
+                await this.deliver(shown, write);
+                if (written === undefined) {
+                    await this.settle();
+                    written = this.whole(await find()) ?? "";
+                }
+            },
+            () => {
+                // The run can end before the field was read again. The page it ended on has the new value.
+                const found = findControl(this.page, step.target, { fits: (control) => control.editable }, this.seen);
+                written ??= ("control" in found ? this.whole(found.control) : undefined) ?? text;
+                return before === undefined || written.length > TEXT_LIMIT
+                    ? // Half of the old text is worse than none, so this one is not offered to undo.
+                      { kind: "other", step: nameStep(step).slice(0, 1000) }
+                    : { kind: "text", ...numbered(first), before, after: written };
+            }
         );
-        if (written !== text && !(text.trim() && Number(written) === Number(text))) {
+        if (written !== undefined && written !== text && !(text.trim() && Number(written) === Number(text))) {
             throw new Halt("hold", `The field ${say(step.target.name)} now says ${say(written.slice(0, 200))}.`);
         }
     }
 
     private async key(step: Step<"key">, question?: string) {
-        const { elements } = (await this.settle()).state;
+        const { elements, window } = (await this.settle()).state;
         const focused = elements.find((row) => row.focused);
         const send = () =>
             this.strict((common) => this.computer.press_key({ ...common, key: step.key, activate: false }));
-        if (question || riskyKey(step.key, focused && `${focused.label} ${focused.identifier ?? ""}`)) {
-            const place = focused?.label ? ` in ${say(focused.label.slice(0, 80))}` : "";
-            await this.final(`${nameStep(step)}${place}`, nothing, send, question);
-        } else {
-            await this.deliver(nothing, send);
-        }
-        this.changed({ kind: "other", step: nameStep(step) });
+        // The key goes where the focus is. The question and the risk check are about this focus only.
+        const sameFocus = async () => {
+            const { state } = await this.settle();
+            const now = state.elements.find((row) => row.focused);
+            if (
+                state.window.id !== window.id ||
+                now?.role !== focused?.role ||
+                now?.label !== focused?.label ||
+                now?.identifier !== focused?.identifier
+            ) {
+                throw new Halt("hold", `${nameStep(step)}: the focus changed.`);
+            }
+
+            return undefined;
+        };
+        const isAsked = question || riskyKey(step.key, focused && `${focused.label} ${focused.identifier ?? ""}`);
+        const place = focused?.label ? ` in ${say(focused.label.slice(0, 80))}` : "";
+        await this.recorded(
+            () =>
+                isAsked
+                    ? this.final(`${nameStep(step)}${place}`, sameFocus, send, question)
+                    : this.deliver(sameFocus, send),
+            () => ({ kind: "other", step: nameStep(step) })
+        );
     }
 
     private async scroll(step: Step<"scroll">, question?: string) {
@@ -385,12 +427,11 @@ export class Hands extends Reach {
                     seconds: 0,
                 })
             );
-        if (question) {
-            return this.final(nameStep(step), find, send, question);
-        }
         if (step.until === undefined) {
-            return this.deliver(find, send);
+            return question ? this.final(nameStep(step), find, send, question) : this.deliver(find, send);
         }
+        // One yes covers the step: it is asked before the first scroll.
+        let unasked = question;
         // Words that the planner had to look for in a picture are looked for in pictures here too.
         const picture = this.seen?.state.visual !== undefined;
         const words = ({ text, controls, state }: Page) =>
@@ -405,7 +446,12 @@ export class Hands extends Reach {
             if (page === this.patience.pages) {
                 throw new Halt("hold", `${say(step.until)} did not come up in ${page} pages.`);
             }
-            await this.deliver(find, send);
+            if (unasked) {
+                await this.final(nameStep(step), find, send, unasked);
+                unasked = undefined;
+            } else {
+                await this.deliver(find, send);
+            }
             await this.pause(PAGE_MS);
             await this.observe(picture);
             if (words(this.page) === before) {
@@ -486,13 +532,16 @@ export class Hands extends Reach {
                 throw new Halt("hold", "The window changed while the user decided.");
             }
         }
-        await this.once(async () => {
+        const send = async () => {
             const { image } = await this.spot(step);
             return this.strict((common) =>
                 this.computer.click({ ...common, ...image, coordinate_space: "image", background: true })
             );
-        });
-        this.changed({ kind: "other", step: `${nameStep(step)} (${step.x} ${step.y})` });
+        };
+        await this.recorded(
+            () => this.once(send),
+            () => ({ kind: "other", step: `${nameStep(step)} (${step.x} ${step.y})` })
+        );
     }
 
     /** Input by place. `send` checks the place each time, and it runs again only when nothing was sent. */
@@ -505,10 +554,13 @@ export class Hands extends Reach {
             if (sent.ok) {
                 break;
             }
-            left--;
-            if (left === 0 || sent.user) {
+            if (sent.user) {
+                await this.untilUserLeaves();
+            } else if (--left === 0) {
                 throw new Halt("hold", `Nothing was sent: ${sent.reason}`);
             }
+            // The next try works with the window as it is now.
+            await this.observe();
         }
         this.sinceSeen++;
     }
@@ -538,10 +590,13 @@ export class Hands extends Reach {
         const titles = await this.menuItem(step.path);
         const named = nameStep({ op: "menu", path: titles });
         const send = () => this.direct("menu", ["menu", "--path", SafeJSON.stringify(titles), "--press", "true"]);
-        await (question || titles.some(riskyText)
-            ? this.final(named, nothing, send, question)
-            : this.deliver(nothing, send));
-        this.changed({ kind: "other", step: named });
+        await this.recorded(
+            () =>
+                question || titles.some(riskyText)
+                    ? this.final(named, nothing, send, question)
+                    : this.deliver(nothing, send),
+            () => ({ kind: "other", step: named })
+        );
     }
 
     private async drag(step: Step<"drag">, question?: string) {
@@ -560,13 +615,18 @@ export class Hands extends Reach {
         await this.settle();
         const ends = async () => ({ from: await end(step.from), to: await end(step.to) });
         const asked = await ends();
-        if (question || asked.to.risky) {
+        const isAsked = Boolean(question) || asked.to.risky;
+        if (isAsked) {
             await this.permission(nameStep(step), undefined, question);
             // Both ends are found again below, and a place in the picture is refused when the window changed.
             await this.observe();
         }
-        await this.once(async () => {
+        const send = async () => {
             const { from, to } = await ends();
+            if (to.risky && !isAsked) {
+                // The page changed under the name since the first look.
+                throw new Halt("hold", `${nameStep(step)}: the control changed.`);
+            }
             return this.strict((common) =>
                 this.computer.drag({
                     ...common,
@@ -578,8 +638,11 @@ export class Hands extends Reach {
                     background: true,
                 })
             );
-        });
-        this.changed({ kind: "other", step: nameStep(step) });
+        };
+        await this.recorded(
+            () => this.once(send),
+            () => ({ kind: "other", step: nameStep(step) })
+        );
     }
 
     private async expect(text: string) {
@@ -605,13 +668,18 @@ export class Hands extends Reach {
         }
     }
 
-    /** The native side watches for the text and presses at once. Text and control are both chosen before the event. */
+    /**
+     * The native side watches for the text and presses at once. Text and control are both chosen before the event, so
+     * it watches only for a control that is there and needs no yes, and it presses only one of that kind.
+     */
     private async when({ text, target }: Step<"when">) {
-        if (riskyText(target.name)) {
-            throw new Halt(
+        const needsYes = () =>
+            new Halt(
                 "hold",
                 `${say(target.name)} needs a yes from the user, so it cannot be pressed at once. Write expect, and then click.`
             );
+        if (riskyText(target.name)) {
+            throw needsYes();
         }
         if (target.nth) {
             throw new Halt("hold", "when needs a name that only one control has. A number is not possible there.");
@@ -621,7 +689,7 @@ export class Hands extends Reach {
         const { receipt } = this;
         const end = performance.now() + Math.min(this.patience.whenMs, budget.remaining() - 500);
         receipt.via = "react";
-        budget.take("action");
+        let taken = false;
         for (;;) {
             this.driver.attend?.();
             const left = Math.floor(end - performance.now());
@@ -629,35 +697,64 @@ export class Hands extends Reach {
                 receipt.effect = "none";
                 throw new Halt("hold", `${say(text)} did not appear, or ${say(target.name)} did not.`);
             }
-            receipt.effect = "unknown";
-            const slice = Math.min(1000, left);
-            const reply = await this.call(
-                ["react", String(slice), "--when", text, "--label", target.name],
-                slice + 4000
-            );
-            if (!reply.ok) {
-                const { user, reason } = await this.refused(reply.refusal, reply.dispatchState, reply.error);
-                if (!user) {
-                    throw new Halt("hold", `Nothing was sent: ${reason}`);
+            const found = findControl(this.page, target, { fits: (control) => control.pressable }, this.seen);
+            if (!("control" in found) && !found.missing) {
+                throw new Halt("hold", found.problem);
+            }
+            const control = "control" in found ? found.control : undefined;
+            if (control?.risky) {
+                throw needsYes();
+            }
+            if (control && !control.region) {
+                if (!taken) {
+                    budget.take("action");
+                    taken = true;
                 }
-                await this.untilUserLeaves();
-                continue;
+                receipt.effect = "unknown";
+                const slice = Math.min(1000, left);
+                const { role, identifier } = control.row;
+                const reply = await this.call(
+                    [
+                        "react",
+                        String(slice),
+                        "--when",
+                        text,
+                        "--label",
+                        target.name,
+                        "--role",
+                        role,
+                        ...(identifier ? ["--identifier", identifier] : []),
+                    ],
+                    slice + 4000
+                );
+                if (!reply.ok) {
+                    const { user, reason } = await this.refused(reply.refusal, reply.dispatchState, reply.error);
+                    if (!user) {
+                        throw new Halt("hold", `Nothing was sent: ${reason}`);
+                    }
+                    await this.untilUserLeaves();
+                    await this.observe();
+                    continue;
+                }
+                if (reply.fired === true) {
+                    this.sent(reply.opened === "dialog");
+                    this.sinceSeen++;
+                    receipt.reactMs = typeof reply.reactMs === "number" ? reply.reactMs : undefined;
+                    this.used.add(target.name);
+                    this.changed({ kind: "other", step: `Click ${say(target.name)}` });
+                    return;
+                }
+                receipt.effect = "none";
+            } else {
+                await this.pause(Math.min(250, left));
             }
-            if (reply.fired === true) {
-                this.sent(reply.opened === "dialog");
-                this.sinceSeen++;
-                receipt.reactMs = typeof reply.reactMs === "number" ? reply.reactMs : undefined;
-                this.used.add(target.name);
-                this.changed({ kind: "other", step: `Click ${say(target.name)}` });
-                return;
-            }
-            receipt.effect = "none";
             // The native side watches one window. The text can also be the one that a new window brings.
             const { page } = this;
             await this.observe();
             const { window } = this.page.state;
             const isNew = window.id !== page.state.window.id;
             if (isNew && (foldText(window.title).includes(foldText(text)) || showsText(this.page, text))) {
+                this.prepaid = taken;
                 return this.click({ op: "click", target });
             }
         }
