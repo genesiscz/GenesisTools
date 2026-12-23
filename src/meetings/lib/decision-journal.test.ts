@@ -797,6 +797,34 @@ describe("speaker answers and their project voice prints", () => {
         }
     });
 
+    test("a sample of a line leaves the meeting whose voice was told apart from the line's voice", async () => {
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { VoicesApart } = await import("./shared-voices/apart");
+        const fx = await voiceAnswerFixture();
+        try {
+            await fx.learn((await fx.answer()).entry!.token);
+            await fx.store.update(fx.meeting.id, { command: "test", change: "a voice" }, (draft) => {
+                for (const item of draft.items.filter((one) => one.kind === "speaker-range")) {
+                    item.evidence = { ...item.evidence, voiceGroup: "voice-a", seat: "mic", endSec: item.fromSec + 10 };
+                }
+            });
+            const next = { ...fx.meeting, id: "later", start: "2026-11-11T17:00:00Z" };
+            const read = (id: string) => RecordingProfiles.read(fx.store, { ...next, id }, "verified");
+            const places = [
+                { meeting: fx.meeting.id, voice: "voice-a", atSec: 0 },
+                [{ meeting: next.id, voice: "voice-b", atSec: 0 }],
+            ] as const;
+            expect(read(next.id)?.guess?.eligible).toBe(2);
+            await new VoicesApart(fx.store.root).set(places[0], places[1], true);
+            expect(read(next.id)?.guess?.eligible ?? 0).toBe(0);
+            expect(read(next.id)?.exclusions).toEqual({ "told-apart": 2 });
+            expect(read("another")?.guess?.eligible).toBe(2);
+            await new VoicesApart(fx.store.root).set(places[0], places[1], false);
+            expect(read(next.id)?.guess?.eligible).toBe(2);
+        } finally {
+            fx.restore();
+        }
+    });
     test("a line of several voices teaches nothing, and a sample that it gave before counts nowhere", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
         const { listProjectVoices } = await import("./voices");
@@ -9796,6 +9824,81 @@ describe("one question for a voice of several meetings", () => {
         });
         await fx.apart();
         expect(fx.queued()).toEqual([{ meeting: mon, reason: TOLD_APART }]);
+    });
+    test("a voice told apart from an answered one loses that sound, a third keeps it, and an undo brings it back", async () => {
+        const { keepHeardVoices, longVoicesOf } = await import("./engine/learning/whole-voices");
+        const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+        const { tellApart } = await import("./shared-voices/report");
+        // A voice library of another test would decide the encoder, and no whole voice of these meetings would fit.
+        const previousHome = env.tools.getHome();
+        env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "journal-apart-")));
+        openRestores.push(() => env.testing.set("GENESIS_TOOLS_HOME", previousHome));
+        for (const titles of [
+            ["Tue", "Mon"],
+            ["Tue", "Mon", "Wed"],
+        ]) {
+            const fx = await setup(
+                titles.map((title) => ({ title, minutes: title === "Tue" ? 30 : 4, project: "orchard" }))
+            );
+            const [tue, mon, wed] = fx.ids as [string, string, string | undefined];
+            await fx.settle();
+            await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+            const config = await fx.config.read();
+            keepHeardVoices({
+                store: fx.store,
+                record: fx.store.read(tue)!,
+                config: meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } }),
+                heard: longVoicesOf({
+                    voices: [
+                        {
+                            group: "voice-of-Tue",
+                            vector: [1, 0],
+                            seconds: 1800,
+                            seat: "call",
+                            track: "source-call",
+                            model: "encoder:fixture-model",
+                            sourceSha: "c".repeat(64),
+                        },
+                    ],
+                    hearings: [
+                        { index: 0, fromSec: 0, toSec: 40, main: { group: "voice-of-Tue", share: 0.9, seconds: 35 } },
+                    ],
+                    transcript: [{ speaker: "Voice", startSec: 0 }],
+                }),
+            });
+            const names = (meeting: string) =>
+                RecordingProfiles.read(fx.store, fx.store.read(meeting)!, "verified", "answers", () => ({
+                    answers: true,
+                    facts: false,
+                }))
+                    ?.guess?.voiceLibrary()
+                    .library.samples.map(({ owner }) => owner.name) ?? [];
+            const apart = (undo: boolean) =>
+                tellApart({
+                    store: fx.store,
+                    config,
+                    jobs: fx.jobs,
+                    voice: "voice-of-Mon",
+                    from: ["voice-of-Tue"],
+                    undo,
+                });
+            // The people of a meeting are the ones it may be named with.
+            for (const meeting of fx.ids) {
+                await fx.store.update(meeting, { command: "test", change: "people" }, (draft) => {
+                    draft.participants = [{ name: "Alice Example", from: [] }];
+                });
+            }
+
+            expect(names(mon)).toEqual(["Alice Example"]);
+            expect(await apart(false)).toMatchObject({ from: expect.arrayContaining(["voice-of-Tue"]) });
+            expect(names(mon)).toEqual([]);
+            if (wed) {
+                expect(names(wed)).toEqual(["Alice Example"]);
+            }
+
+            expect((await apart(true)).changed).toBeGreaterThan(0);
+            expect(names(mon)).toEqual(["Alice Example"]);
+        }
     });
     test("two voices that a person tells apart ask for themselves until that is undone, and the lists follow", async () => {
         const { tellApart, unknownVoices } = await import("./shared-voices/report");

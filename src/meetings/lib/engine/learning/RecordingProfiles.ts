@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { VoiceGuessSource } from "@genesiscz/utils/meetings/config";
 import { sampleItemIn } from "@genesiscz/utils/meetings/join-items";
@@ -25,6 +26,8 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import { LINE_AT_TOLERANCE_SEC, TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { recordPeople } from "../../listen-answers";
+import { VoicesApart } from "../../shared-voices/apart";
+import { voicePlace } from "../../shared-voices/read";
 import { copiedTranscript } from "../../sources";
 import { standingAssignment } from "../../speaker-assign";
 import { judgeSamples } from "./doubtful-samples";
@@ -342,6 +345,8 @@ export type ProofRefusal =
     | "contradicted"
     /** The sample's voice is nearer to another person's samples than to its own person's (`judgeSamples`). */
     | "sounds-like-another"
+    /** A person said that the sample's voice is not the one of a voice in this meeting (`VoicesApart`). */
+    | "told-apart"
     /** From the old store: no learn receipt, but its item is confirmed now and names the sample's person. */
     | "migrated"
     /** A correction gave the sample another owner than its item names. */
@@ -529,6 +534,23 @@ function confirmedName(item: MeetingItem): string | undefined {
     return item.kind === "question" ? item.answer : item.kind === "speaker-range" ? item.speaker : undefined;
 }
 
+/** The voice that a sample was cut from. A whole voice names it, and another sample lies on one of its lines. */
+function voiceOfSample({ record, items }: SampleRecord, sample: VoiceSample) {
+    const atSec = toJoinedSec(sample.fromSec, joinAliases(record).get(sample.meeting) ?? 0);
+    const group =
+        sample.origin === "voice"
+            ? SafeJSON.parse(sample.source.lineKey, { strict: true })[1]
+            : [...items.values()].find(
+                  (item) =>
+                      item.kind === "speaker-range" &&
+                      item.evidence?.seat === sample.seat &&
+                      typeof item.evidence.voiceGroup === "string" &&
+                      item.fromSec <= atSec &&
+                      atSec < (typeof item.evidence.endSec === "number" ? item.evidence.endSec : item.toSec)
+              )?.evidence?.voiceGroup;
+    return typeof group === "string" ? voicePlace(record, group) : undefined;
+}
+
 /** The strict proof of a library sample for one meeting: the human confirmed its line in a clean window of an
  * earlier meeting of the same project. A second copy of this recording is never its own reference. */
 function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; guessFrom: VoiceGuessSource }): {
@@ -581,6 +603,7 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
     };
     const { merges } = new PeopleBook({ storage: store.storage }).read();
     const same = samePerson(merges);
+    const toldApart = new VoicesApart(store.root).from(record.id);
     const heard = (sample: VoiceSample) => {
         const row = prior(sample.meeting);
         row.heard ??= row.source ? heardSamples(store, row.source.record.id) : new Map();
@@ -599,6 +622,11 @@ function proofRefusal(options: { store: MeetingStore; record: MeetingRecord; gue
 
         if (sourceRoot === root) {
             return "same-recording";
+        }
+
+        const voice = toldApart && voiceOfSample(source, sample);
+        if (voice && toldApart?.(voice)) {
+            return "told-apart";
         }
 
         // The record's answers were read when the voice was, and only the guess tier reads it.
