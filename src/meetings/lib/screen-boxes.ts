@@ -327,7 +327,8 @@ export interface MeetingScreen {
     /** False when the screen was not recorded at `atSec`. */
     recorded: boolean;
     displays: DisplayFrames[];
-    frames: Array<ScreenFrame & { meetingSec: number }>;
+    /** A frame from inside a hole of the clock has no `meetingSec`: no second of the transcript is its time. */
+    frames: Array<ScreenFrame & { meetingSec?: number }>;
     boxes?: ScreenBoxFrame[];
     /** Kept frames the OCR worker has not read yet; they are among the frames, as `pending` with no text. */
     pending: number;
@@ -433,7 +434,10 @@ export async function meetingScreen(request: MeetingScreenRequest): Promise<Meet
             : screenFramesAt(read, request.atSec, request.windowSec ?? 30);
     const frames = picked.displays
         .flatMap((display) => display.frames)
-        .map((frame) => ({ ...frame, meetingSec: clock.secAt(Date.parse(frame.at)) }));
+        .map((frame) => {
+            const atMs = Date.parse(frame.at);
+            return clock.holds(atMs) ? { ...frame, meetingSec: clock.secAt(atMs) } : frame;
+        });
     const screen: MeetingScreen = {
         zeroMs: clock.zeroMs,
         spans,

@@ -681,6 +681,8 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
     const { spans, recorded, displays, frames } = result;
     const clock = LineClock.of(store.folder(record.id), result.zeroMs);
     const clockOf = (ms: number): string => formatClock(Math.max(0, clock.secAt(ms)));
+    // A picture from inside a hole of the clock has no time in the transcript.
+    const frameClock = (ms: number): string => (clock.holds(ms) ? clockOf(ms) : "--:--");
     const textOf = (line: { text: string; pending?: true }): string =>
         line.pending ? "(OCR pending)" : line.text.trim() || "(no text)";
 
@@ -689,7 +691,7 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
     }
 
     if (result.boxes) {
-        printScreenBoxes(result.boxes, opts, clockOf);
+        printScreenBoxes(result.boxes, opts, frameClock);
         return;
     }
 
@@ -700,7 +702,7 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
 
     if (atSec === undefined) {
         for (const line of frames) {
-            out.println(`── ${clockOf(Date.parse(line.at))}  ${join(store.folder(record.id), line.file)}`);
+            out.println(`── ${frameClock(Date.parse(line.at))}  ${join(store.folder(record.id), line.file)}`);
             out.println(line.text.trim());
         }
 
@@ -729,7 +731,7 @@ async function screen(ref: string, opts: ScreenOptions): Promise<void> {
             const since = line.unchanged
                 ? ` (still on the screen at ${formatClock(atSec)}: nothing changed since)`
                 : "";
-            out.println(`── ${clockOf(Date.parse(line.at))}${since}  ${join(store.folder(record.id), line.file)}`);
+            out.println(`── ${frameClock(Date.parse(line.at))}${since}  ${join(store.folder(record.id), line.file)}`);
             out.println(textOf(line));
         }
     }
