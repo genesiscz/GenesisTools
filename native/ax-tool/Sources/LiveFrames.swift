@@ -10,7 +10,7 @@ final class LiveFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var stream: SCStream?
     private var history = LiveFrameHistory()
     /// The newest frames in color, for an object that moves.
-    private var colors: [(captured: Double, image: CGImage)] = []
+    private var colors = ColorTimeline()
     private var failed = false
     private let wake: LiveNotifications
 
@@ -75,16 +75,14 @@ final class LiveFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         let image = CIImage(cvPixelBuffer: buffer)
         let captured = sample.presentationTimeStamp.seconds
         guard let cg = context.createCGImage(image, from: image.extent), let gray = GrayImage(cg),
-              history.record(gray, captured: captured) else { return }
-        colors = colors.suffix(1) + [(captured, cg)]
-        wake.signal()
+              let color = ColorImage(cg) else { return }
+        colors.record(color, captured: captured)
+        if history.record(gray, captured: captured) { wake.signal() }
     }
 
     /// The last two frames that differ, oldest first.
     func recent() -> [(captured: Double, image: ColorImage)] {
-        queue.sync { failed ? [] : colors }.compactMap { frame in
-            ColorImage(frame.image).map { (frame.captured, $0) }
-        }
+        queue.sync { failed ? [] : colors.frames }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

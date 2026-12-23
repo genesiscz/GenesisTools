@@ -103,6 +103,26 @@ final class VisualCaptureTests: XCTestCase {
         XCTAssertEqual(try visualPixelHash(image(0)), try visualPixelHash(image(0)))
         XCTAssertNotEqual(try visualPixelHash(image(0)), try visualPixelHash(image(1)))
     }
+    func testEachCaptureIsComparedWithItsOwnPictureAfterANewerOne() throws {
+        func image(_ value: UInt8) -> CGImage {
+            var bytes = [UInt8](repeating: value, count: 40 * 30 * 4)
+            for alpha in stride(from: 3, to: bytes.count, by: 4) { bytes[alpha] = 255 }
+            return bytes.withUnsafeMutableBytes { buffer in
+                CGContext(data: buffer.baseAddress, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 160,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!.makeImage()!
+            }
+        }
+        var seen = SeenWindows()
+        let first = try WindowPixels(image(100))
+        seen.keep(first, created: 100)
+        seen.keep(try WindowPixels(image(200)), created: 101)
+        let capture = VisualCaptureIdentity(pid: 1, launch: 1, windowID: 1, bounds: VisualRect(x: 0, y: 0, width: 40, height: 30),
+            created: 100, pngHash: "png", pixelHash: first.hash, transform: try VisualTransform(sourceWidth: 40, sourceHeight: 30))
+
+        XCTAssertEqual(try capture.comparableHash(of: image(101), seen: seen), first.hash)
+        XCTAssertNotEqual(try capture.comparableHash(of: image(140), seen: seen), first.hash)
+    }
     func testAWindowLooksTheSameUntilAPersonCanSeeADifference() throws {
         func pixels(_ base: Int, dot: (x: Int, y: Int, value: Int)? = nil, width: Int = 40) throws -> WindowPixels {
             var bytes = [UInt8](repeating: UInt8(base), count: width * 30 * 4)

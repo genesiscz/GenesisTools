@@ -139,9 +139,9 @@ public struct VisualCaptureIdentity: Codable {
         }
     }
     /// The hash to validate this capture with: its own one while the window looks the same as in `seen`.
-    public func comparableHash(of image: CGImage, seen: WindowPixels?) throws -> String {
+    public func comparableHash(of image: CGImage, seen windows: SeenWindows) throws -> String {
         let now = try WindowPixels(image)
-        guard now.hash != pixelHash, let seen, seen.hash == pixelHash,
+        guard now.hash != pixelHash, let seen = windows.pixels(hash: pixelHash),
               seen.looksLike(now, rim: Int((6 * scaleX).rounded(.up))) else { return now.hash }
 
         return pixelHash
@@ -199,6 +199,24 @@ public struct WindowPixels {
                 return true
             }
         }
+    }
+}
+
+/// The pictures of the captures that can still be used, so that each is compared with its own pixels and not with the
+/// newest ones. Four, because a picture of a large window is tens of megabytes.
+public struct SeenWindows {
+    private var kept: [(created: Double, pixels: WindowPixels)] = []
+
+    public init() {}
+
+    public mutating func keep(_ pixels: WindowPixels, created: Double) {
+        // A capture expires after 30 seconds, see `validate`.
+        kept.removeAll { created - $0.created > 30 || $0.pixels.hash == pixels.hash }
+        kept = kept.suffix(3) + [(created, pixels)]
+    }
+
+    public func pixels(hash: String) -> WindowPixels? {
+        kept.last { $0.pixels.hash == hash }?.pixels
     }
 }
 

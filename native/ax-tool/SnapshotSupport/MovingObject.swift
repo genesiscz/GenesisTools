@@ -24,7 +24,7 @@ public struct ChaseRequest: Equatable {
 }
 
 /// Tightly packed RGBA, the top row first.
-public struct ColorImage {
+public struct ColorImage: Equatable {
     public let width: Int
     public let height: Int
     let pixels: [UInt8]
@@ -91,6 +91,19 @@ extension ChaseRequest {
                                  y: (Double(sumY) / Double(count) + 0.5) / Double(height)))
         }
         return found
+    }
+}
+
+/// The last two frames that differ in color, oldest first. A change of color alone leaves the gray picture equal, so
+/// the gray history cannot decide which of these to keep.
+public struct ColorTimeline {
+    public private(set) var frames: [(captured: Double, image: ColorImage)] = []
+
+    public init() {}
+
+    public mutating func record(_ image: ColorImage, captured: Double) {
+        guard captured.isFinite, captured > (frames.last?.captured ?? -.infinity), image != frames.last?.image else { return }
+        frames = frames.suffix(1) + [(captured, image)]
     }
 }
 
