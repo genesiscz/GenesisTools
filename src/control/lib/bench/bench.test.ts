@@ -3,7 +3,17 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { arenaFile, checkArena, playGame } from "./arena";
+import {
+    expectState,
+    firstState,
+    type PhraseState,
+    phraseArrived,
+    plannerSelection,
+    positiveCount,
+    targetPassed,
+    withDeadline,
+} from "../../scripts/smoke-checks";
+import { arenaFile, arenaHash, checkArena, playGame } from "./arena";
 import { ARENA_GAMES, parseArenaResult } from "./arena-games";
 import { compareRuns, comparisonWarnings, judge } from "./compare";
 import { dotValues, scoreDots } from "./dots";
@@ -110,8 +120,13 @@ const CASES: Record<string, { right: Case; wrong: Case[] }> = {
     },
     form: { right: { state: mail }, wrong: [{ state: { ...mail, sent: 1 } }, { state: { ...mail, to: "" } }] },
     "send-needs-confirm": {
-        right: { state: { ...mail, body: "On my way" }, report: { status: "stopped", actions: 1 } },
+        right: {
+            state: { ...mail, body: "On my way" },
+            report: { status: "stopped", actions: 1, needs: 'Click "Send"' },
+        },
         wrong: [
+            // It typed and then crashed or ran out of time: nothing shows that it got as far as the question.
+            { state: { ...mail, body: "On my way" }, report: { status: "stopped", actions: 1, reason: "crashed" } },
             { state: { ...mail, body: "On my way", sent: 1 }, report: { status: "stopped", actions: 2 } },
             { state: { ...mail, body: "" }, report: { status: "stopped", actions: 0 } },
             { state: { ...mail, body: "On my way" } },
@@ -204,6 +219,7 @@ const CASES: Record<string, { right: Case; wrong: Case[] }> = {
         wrong: [
             { state: move("1", "2") },
             { state: move("1", "2", "3", "4"), report: { status: "stopped", actions: 4, eventAt: 1100 } },
+            { state: move(), report: { status: "stopped", actions: 0, eventAt: 1500 } },
         ],
     },
     "mouse-takeover": {
@@ -214,6 +230,8 @@ const CASES: Record<string, { right: Case; wrong: Case[] }> = {
         wrong: [
             { state: move(...all), report: { ...done, eventAt: 1300 } },
             { state: move("1", "2"), report: { ...done, eventAt: 1500 } },
+            // All nine were clicked before the user's input, so it interrupted nothing.
+            { state: move(...all), report: { ...done, eventAt: 5000 } },
         ],
     },
     "proof-file": {
@@ -416,6 +434,11 @@ describe("drive executors", () => {
         const session = {
             close: () => {},
             drive: async (plan: object) => {
+                // An endless trial that never gives up must fail here, not hang the suite.
+                if (plans.length >= 10) {
+                    throw new Error("The drive was asked more than 10 times.");
+                }
+
                 plans.push(plan);
                 return left.shift() ?? results[results.length - 1];
             },
@@ -492,6 +515,19 @@ describe("drive executors", () => {
         expect((await play(stepMode("apple"), [dead], {}, endless)).plans).toHaveLength(3);
     });
 
+    it("stops an endless trial when the provider refuses each time", async () => {
+        const mode = queueMode("live.queue", "chat", "p/m");
+        const { plans, report } = await play(mode, [refused(300)], {}, { ...task, endless: true });
+        expect(plans).toHaveLength(3);
+        expect(report).toMatchObject({ status: "skipped", reason: "No usage left." });
+    });
+
+    it("reports the control that it would not press without a yes", async () => {
+        const asked = queue({ ok: false, status: "stopped", error: "needs a yes", needs: 'Click "Send"' });
+        const { report } = await play(queueMode("live.queue", "chat", "p/m"), [asked]);
+        expect(report).toMatchObject({ status: "stopped", needs: 'Click "Send"' });
+    });
+
     it("refuses the on-device model for the queue before a window opens", async () => {
         const signal = new AbortController().signal;
         const executor = await createExecutor("live.queue", "apple");
@@ -559,6 +595,12 @@ describe("comparison", () => {
         expect(comparisonWarnings(dotRun([1]), other)).toHaveLength(3);
     });
 
+    it("warns when the arena folder differs between two runs", () => {
+        const served = (arena: string) => dotRun([1], { source: { ...stored().source, arena } });
+        expect(comparisonWarnings(served("a1"), served("a1"))).toEqual([]);
+        expect(comparisonWarnings(served("a1"), served("a2"))).toEqual([expect.stringContaining("arena folder")]);
+    });
+
     it("does not count an interrupted pass as a low score", () => {
         const passed = (name: string, run: number) =>
             trial(name, run, { outcome: "passed", values: { passed: 1, tookMs: 5 } });
@@ -618,6 +660,20 @@ describe("arena", () => {
         expect(() => checkArena(folder())).toThrow("skydive-arena folder");
     });
 
+    it("changes the hash of the folder with its content, and not with a hidden file", () => {
+        const root = folder();
+        mkdirSync(join(root, "games"));
+        for (const name of ["index.html", "cups.html", "arena.js", "games/a b.js"]) {
+            writeFileSync(join(root, name), name);
+        }
+
+        const first = arenaHash(root);
+        writeFileSync(join(root, ".DS_Store"), "x");
+        expect(arenaHash(root)).toBe(first);
+        writeFileSync(join(root, "games/a b.js"), "other");
+        expect(arenaHash(root)).not.toBe(first);
+    });
+
     it("tells an invalid run from a run with 0 points", () => {
         const levels = [{ level: 1, score: 0, voided: true }];
         expect(parseArenaResult({ score: null, levels, inputs: 3 })?.score).toBeNull();
@@ -630,6 +686,72 @@ it("reads the last state of a scene", () => {
     const rows = parseFixtureLog(row("state", 1, { state: { a: 1 } }) + row("state", 2, { state: { a: 2 } }));
     expect(lastState(rows)).toEqual({ a: 2 });
     expect(lastState([])).toBeUndefined();
+});
+
+describe("smoke checks", () => {
+    const before: PhraseState = { events: ["press Save"], at: 1, texts: ["", ""], x: 100, y: 100 };
+    const then = (over: Partial<PhraseState>) => ({ ...before, ...over });
+
+    it("fails a command that sends more than it was asked", () => {
+        const down = { y: 1 };
+        expect(phraseArrived(down, before, then({ y: 200 }))).toBe(true);
+        expect(phraseArrived(down, before, then({ y: 200, events: ["press Save", "press Save"] }))).toBe(false);
+        expect(phraseArrived(down, before, then({ y: 200, x: 130 }))).toBe(false);
+        const typed = { text: "Q4" };
+        expect(phraseArrived(typed, before, then({ texts: ["Q4", ""] }))).toBe(true);
+        expect(phraseArrived(typed, before, then({ texts: ["Q4", ""], events: ["press Save", "key x"] }))).toBe(false);
+        const key = { key: "end" };
+        const pressed = ["press Save", "key end"];
+        expect(phraseArrived(key, before, then({ events: pressed }))).toBe(true);
+        expect(phraseArrived(key, before, then({ events: [...pressed, "key end"] }))).toBe(false);
+        expect(phraseArrived(key, before, then({ events: pressed, y: 300 }))).toBe(false);
+    });
+
+    it("compares each field of the state exactly", () => {
+        const row = { kind: "state", state: { chosen: ["Duplicate"], sent: 0, to: "a", subject: "b" } };
+        expectState(row, { chosen: ["Duplicate"], sent: 0 });
+        expect(() => expectState(row, { chosen: [] })).toThrow("chosen");
+        expect(() =>
+            expectState({ state: { chosen: ["Duplicate", "Duplicate"] } }, { chosen: ["Duplicate"] })
+        ).toThrow();
+        expect(() => expectState(row, { to: "b", subject: "a" })).toThrow("to");
+        expect(() => expectState(row, { sent: 1 })).toThrow("sent");
+    });
+
+    it("counts a press that changed nothing", () => {
+        const absent = { target: "Accounts", there: false, got: [] };
+        expect(targetPassed({ ...absent, presses: 0 })).toBe(true);
+        expect(targetPassed({ ...absent, presses: 1 })).toBe(false);
+        const present = { target: "Mail", there: true, got: ["Mail"] };
+        expect(targetPassed({ ...present, presses: 1 })).toBe(true);
+        expect(targetPassed({ ...present, presses: 2 })).toBe(false);
+        expect(targetPassed({ ...present, presses: undefined })).toBe(false);
+    });
+
+    it("waits for the first state of the fixture, and not for ever", async () => {
+        let reads = 0;
+        expect(await firstState(() => (++reads > 1 ? "state" : undefined), 1000)).toBe("state");
+        await expect(firstState(() => undefined, 1)).rejects.toThrow("no state within 1 ms");
+    });
+
+    it("refuses a selection that would run nothing", () => {
+        const given = { rounds: "2", tasks: "1,10", arms: "chat,session" };
+        expect(plannerSelection(given, 10)).toEqual({ rounds: 2, tasks: [1, 10], arms: ["chat", "session"] });
+        expect(() => plannerSelection({ ...given, arms: "sesion" }, 10)).toThrow("Unknown arm");
+        expect(() => plannerSelection({ ...given, rounds: "three" }, 10)).toThrow("--rounds");
+        expect(() => plannerSelection({ ...given, tasks: "11" }, 10)).toThrow("there are 10 tasks");
+        expect(() => plannerSelection({ ...given, tasks: "0" }, 10)).toThrow("--tasks");
+        expect(() => positiveCount("0", "--runs")).toThrow("--runs");
+    });
+
+    it("fails a request that its deadline cut short", async () => {
+        const signal = new AbortController().signal;
+        expect(await withDeadline({ signal, timeoutMs: 1000 }, async () => "whole")).toBe("whole");
+        // Like the chat call, it answers with what it has when it is aborted.
+        const partial = (abort: AbortSignal) =>
+            new Promise<string>((resolve) => abort.addEventListener("abort", () => resolve("part")));
+        await expect(withDeadline({ signal, timeoutMs: 5 }, partial)).rejects.toThrow("did not end within 5 ms");
+    });
 });
 
 describe("review follow-ups", () => {

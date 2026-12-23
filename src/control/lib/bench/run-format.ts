@@ -53,6 +53,8 @@ export const benchRun = z.object({
         native: z.string(),
         /** Content of the bench and its fixture: two runs with other tasks are not comparable. */
         bench: z.string(),
+        /** Content of the arena folder that was served; only an arena run has one. */
+        arena: z.string().optional(),
     }),
     machine: z.object({ chip: z.string(), cores: z.number(), memoryGb: z.number(), os: z.string() }),
     /** 1, 5 and 15 minute load averages. */

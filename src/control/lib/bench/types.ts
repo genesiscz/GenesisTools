@@ -62,6 +62,8 @@ export interface BenchContext {
 export interface ExecutorReport extends TrialReport {
     /** Places shown without a click, in global top-left points, in order. */
     pointed?: { x: number; y: number }[];
+    /** The control it stopped in front of, to ask the user for a yes. */
+    needs?: string;
     /** When the task's event was delivered, epoch milliseconds. */
     eventAt?: number;
 }
