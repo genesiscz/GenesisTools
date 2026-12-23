@@ -7,6 +7,7 @@ import { setJevSetting, unsetJevSetting } from "@genesiscz/utils/ai/evaluation/s
 import { env } from "@genesiscz/utils/env";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import { decodeImageRgba } from "@genesiscz/utils/image/raster";
+import { Storage } from "@genesiscz/utils/storage";
 import { pagePrompt, readPage } from "./live-page";
 import { hidePicture, hideText, requireOpenApp } from "./live-privacy";
 import type { ComputerElement, ComputerState } from "./session";
@@ -156,4 +157,29 @@ test("a private app is refused by name and by bundle, and the list is a setting"
     await requireOpenApp("notes");
     await unsetJevSetting("control.privateApps");
     await expect(requireOpenApp("Passwords")).rejects.toThrow("private app");
+});
+
+test("a card number is hidden with dashes and with fifteen digits", () => {
+    for (const card of ["4111-1111-1111-1111", "378282246310005"]) {
+        expect(hideText(`Card ${card}`)).toBe("Card [hidden]");
+    }
+});
+
+test("saved settings that cannot be read refuse the run, because the list of private apps is in them", async () => {
+    await new Storage("jev").setConfigValue("settings", { control: { privateApps: ["Notes"] }, language: 5 });
+    await expect(requireOpenApp("Notes")).rejects.toThrow("language");
+    await new Storage("jev").setConfigValue("settings", {});
+    await requireOpenApp("Notes");
+});
+
+test("what the picture or a child text shows of a secret field stays out of the prompt", () => {
+    const field = element(1, { role: "AXTextField", label: "API key", value: "short-one" });
+    const state = windowWith([field], [{ text: "short-one", y: 80 }]);
+    const page = readPage(state);
+    expect(page.controls.map((control) => control.name)).toEqual(["API key"]);
+    expect(pagePrompt({ goal: "Read the page", page, done: [], picture: false })).not.toContain("short-one");
+
+    const child = element(2, { depth: 2, value: "short-two", bounds: field.bounds });
+    const after = element(3, { label: "Save your work" });
+    expect(readPage(windowWith([field, child, after])).text).toEqual(["Save your work"]);
 });

@@ -1,5 +1,5 @@
 import { SafeJSON } from "@genesiscz/utils/json";
-import { hideText, openValue } from "./live-privacy";
+import { hideText, openRegions, openRows, openValue } from "./live-privacy";
 import { foldText, riskyText } from "./live-risk";
 import type { ControlName } from "./live-script";
 import type { ComputerElement, ComputerState } from "./session";
@@ -77,7 +77,7 @@ function pictureControls(state: ComputerState, named: Control[]): Control[] {
         return [];
     }
     const known = new Set(named.map((control) => foldText(control.name)));
-    return visual.regions.flatMap((region): Control[] => {
+    return openRegions(state).flatMap((region): Control[] => {
         const label = region.text.trim();
         // Two dots are what the reader makes of two circles. A name has a letter or a digit.
         if (
@@ -179,7 +179,7 @@ export function readPage(state: ComputerState): Page {
     const inert: ComputerElement[] = [];
     const inDialog = dialogRows(state);
     let listRow = Number.POSITIVE_INFINITY;
-    for (const row of inDialog ?? state.elements) {
+    for (const row of openRows(inDialog ?? state.elements)) {
         if (row.depth <= listRow) {
             listRow = row.role === "AXRow" ? row.depth : Number.POSITIVE_INFINITY;
         }
@@ -401,9 +401,7 @@ export function pagePrompt({ goal, earlier, page, done, problem, question, pictu
         (window) => window.windowId !== state.window.id && !window.secondary && window.title
     );
     const names = new Set(page.controls.map((control) => control.name));
-    const seen = page.text.length
-        ? page.text
-        : (state.visual?.regions.map((region) => shorten(region.text, 160)) ?? []);
+    const seen = page.text.length ? page.text : openRegions(state).map((region) => shorten(region.text, 160));
     const text = relevant(
         Array.from(new Set(seen)).filter((line) => !names.has(line)),
         goal,

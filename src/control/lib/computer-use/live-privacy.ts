@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { loadJevSettings } from "@genesiscz/utils/ai/evaluation/settings";
+import { loadJevSettingsStrict } from "@genesiscz/utils/ai/evaluation/settings";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { loadCanvas } from "@genesiscz/utils/image/canvas";
 import {
@@ -30,7 +30,10 @@ function secretsIn(text: string) {
         return [];
     }
 
-    return findPrivateText(text).filter(({ kind, value }) => hiddenKinds.has(kind) && !wordy(value));
+    // A card number with dashes is short words too, so only a token may pass as a name.
+    return findPrivateText(text).filter(
+        ({ kind, value }) => hiddenKinds.has(kind) && !(kind === "token" && wordy(value))
+    );
 }
 
 export function hideText(text: string) {
@@ -54,6 +57,55 @@ export function openValue(row: ComputerElement) {
     return typeof row.value === "string" ? hideText(row.value) : row.value;
 }
 
+/** The rows without what a secret field holds inside it: a web field repeats its value in a text of its own. */
+export function openRows(rows: ComputerElement[]) {
+    let inside = Number.POSITIVE_INFINITY;
+    return rows.filter((row) => {
+        if (row.depth > inside) {
+            return false;
+        }
+        inside = secretField(row) ? row.depth : Number.POSITIVE_INFINITY;
+        return true;
+    });
+}
+
+function share(b: NonNullable<ComputerElement["bounds"]>, window: ComputerState["window"]): FractionBox {
+    return {
+        x: (b.x - window.x) / window.width,
+        y: (b.y - window.y) / window.height,
+        width: b.width / window.width,
+        height: b.height / window.height,
+    };
+}
+
+/** The lines of the picture that a model may read: none that lies in a secret field. */
+export function openRegions({ elements, window, visual, screenshot }: ComputerState) {
+    const regions = visual?.regions ?? [];
+    const fields = elements.flatMap((row) =>
+        row.bounds && row.visible !== false && secretField(row) ? [share(row.bounds, window)] : []
+    );
+    if (fields.length === 0) {
+        return regions;
+    }
+    // Without a picture size nobody can tell where a line is.
+    if (!screenshot) {
+        return [];
+    }
+
+    return regions.filter(({ source }) => {
+        const x = source.x / screenshot.width;
+        const y = source.y / screenshot.height;
+        const width = source.width / screenshot.width;
+        const height = source.height / screenshot.height;
+        return !fields.some(
+            (field) =>
+                x < field.x + field.width &&
+                x + width > field.x &&
+                Math.min(y + height, field.y + field.height) - Math.max(y, field.y) > height / 2
+        );
+    });
+}
+
 /** Parts of the picture that show a secret, as shares of its width and height. */
 export function hiddenAreas({ elements, window, visual, screenshot }: ComputerState): FractionBox[] {
     const areas: FractionBox[] = [];
@@ -68,12 +120,7 @@ export function hiddenAreas({ elements, window, visual, screenshot }: ComputerSt
                 // A group repeats the text of its children and can be as large as the window.
                 (inputs.has(row.role) || row.actions.length > 0 || row.role === "AXStaticText"));
         if (secret) {
-            areas.push({
-                x: (b.x - window.x) / window.width,
-                y: (b.y - window.y) / window.height,
-                width: b.width / window.width,
-                height: b.height / window.height,
-            });
+            areas.push(share(b, window));
         }
     }
     if (screenshot) {
@@ -135,8 +182,9 @@ export const DEFAULT_PRIVATE_APPS = [
     "com.apple.Passwords",
 ];
 
+/** Throws on settings that cannot be read: the default list would drop the apps this user added. */
 export async function privateApps() {
-    return (await loadJevSettings()).control?.privateApps ?? DEFAULT_PRIVATE_APPS;
+    return (await loadJevSettingsStrict()).control?.privateApps ?? DEFAULT_PRIVATE_APPS;
 }
 
 export async function requireOpenApp(...names: Array<string | undefined>) {
