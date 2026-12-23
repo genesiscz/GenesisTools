@@ -11,7 +11,16 @@ import { parseTemplates, WORK_TEMPLATES_KEY } from "@app/work/ui/features/power/
 import { countWords } from "@app/work/ui/features/settings/settings-file";
 import { workQuery, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { LABEL_KINDS, parseLabelsDoc, WEB_LABELS_KEY } from "@app/work/ui/lib/labels";
-import { parseSettingsDoc, WEB_SETTINGS_KEY, type WebSettingsDoc, workSettingsStore } from "@app/work/ui/lib/settings";
+import {
+    type MineSettingsDoc,
+    parseMineDoc,
+    parseSettingsDoc,
+    WEB_SETTINGS_KEY,
+    type WebSettingsDoc,
+    type WorkSettingsStore,
+    workSettingsStore,
+    writeLayerOf,
+} from "@app/work/ui/lib/settings";
 import { NOTICES_KEY, parseNotices } from "@genesiscz/utils/work/notices";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -23,22 +32,35 @@ export interface SettingsDocument {
     /** What a person calls one value of it: "the looks of 4 labels". */
     describe(value: unknown): string;
     read(client: QueryClient): Promise<unknown>;
+    /** What an undo of an import writes back, where that is not what an export reads. */
+    held?(client: QueryClient): Promise<unknown>;
     write(value: unknown, client: QueryClient): Promise<void>;
 }
 
-/**
- * Writes a whole settings document: the global settings, then each project's overrides, exactly as the document has
- * them. Throws when the server did not take a part of it.
- */
-export async function writeSettingsDoc(doc: WebSettingsDoc): Promise<void> {
-    const store = workSettingsStore();
-    const held = store.get().doc.projects;
-    let saved = await store.update(doc.global, { scope: "global" });
+/** Keys of `held` set to undefined, which removes them. */
+function gone(held: object): Record<string, undefined> {
+    return Object.fromEntries(Object.keys(held).map((key) => [key, undefined]));
+}
 
-    for (const project of new Set([...Object.keys(held), ...Object.keys(doc.projects)])) {
-        // An override the document does not have goes, as an undo of an import needs.
-        const gone = Object.fromEntries(Object.keys(held[project] ?? {}).map((key) => [key, undefined]));
-        saved = (await store.update({ ...gone, ...doc.projects[project] }, { scope: "project", project })) && saved;
+/**
+ * Writes a whole settings document into the layer a change lands in: the global settings, then each project's
+ * overrides, exactly as the document has them. What that layer holds and the document does not is removed, as an undo
+ * of an import needs. Throws when the server did not take a part of it.
+ */
+export async function writeSettingsDoc(
+    doc: WebSettingsDoc | MineSettingsDoc,
+    store: WorkSettingsStore = workSettingsStore()
+): Promise<void> {
+    const held = writeLayerOf(store.get());
+    const heldProjects = held.projects;
+    let saved = await store.update({ ...gone(held.global), ...doc.global }, { scope: "global" });
+
+    for (const project of new Set([...Object.keys(heldProjects), ...Object.keys(doc.projects)])) {
+        saved =
+            (await store.update(
+                { ...gone(heldProjects[project] ?? {}), ...doc.projects[project] },
+                { scope: "project", project }
+            )) && saved;
     }
 
     if (!saved) {
@@ -52,7 +74,10 @@ export const SETTINGS_DOCUMENTS: readonly SettingsDocument[] = [
         words: "the settings",
         describe: () => "the settings",
         read: async () => workSettingsStore().get().doc,
-        write: (value) => writeSettingsDoc(parseSettingsDoc(value)),
+        held: async () => writeLayerOf(workSettingsStore().get()),
+        // A person's layer holds overrides only, so its file is read without the defaults filled in.
+        write: (value) =>
+            writeSettingsDoc(workSettingsStore().get().mine === null ? parseSettingsDoc(value) : parseMineDoc(value)),
     },
     {
         key: WEB_LABELS_KEY,

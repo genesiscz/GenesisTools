@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { writeSettingsDoc } from "@app/work/ui/features/settings/settings-documents";
 import {
     createWorkSettingsStore,
     followGlobalPatch,
@@ -7,12 +8,14 @@ import {
     parseSettings,
     parseSettingsDoc,
     patchDoc,
+    patchMine,
     type SettingsStorage,
     settingsFor,
     WEB_SETTINGS_KEY,
     type WebSettings,
     type WebSettingsDoc,
     WORK_SETTINGS_DEFAULTS,
+    writeLayerOf,
 } from "@app/work/ui/lib/settings";
 import { errorDiagnostic, failReply, okReply } from "@genesiscz/utils/output/reply";
 
@@ -108,16 +111,62 @@ describe("settingsFor: four layers", () => {
 describe("following the global settings again", () => {
     test("a project drops its own keys, so a later global change reaches it", () => {
         const own = STORE_DOC.projects["atlas-web"];
-        const followed = patchDoc(
-            STORE_DOC,
-            followGlobalPatch(own, { global: STORE_DOC.global, hasMine: false }),
-            "project",
-            "atlas-web"
-        );
+        const followed = patchDoc(STORE_DOC, followGlobalPatch(own), "project", "atlas-web");
         const later = patchDoc(followed, { density: "compact", treeOpenLevels: 2 }, "global");
 
         expect(followed.projects["atlas-web"]).toBeUndefined();
         expect(settingsFor(later, "atlas-web").treeOpenLevels).toBe(2);
+    });
+});
+
+describe("the layer a person writes to", () => {
+    const mine = parseMineDoc({ v: 1, global: { density: "compact" }, projects: {} });
+
+    test("a key patched to undefined leaves the person's document, and the store's value shows", () => {
+        const set = patchMine(mine, { showClosed: false }, { scope: "project", project: "beacon" });
+        const removed = patchMine(set, { showClosed: undefined }, { scope: "project", project: "beacon" });
+
+        expect(removed.projects).toEqual({});
+        expect(patchMine(mine, { density: undefined }, { scope: "global" }).global).toEqual({});
+    });
+
+    test("following again drops the person's own keys, so a later global change reaches the project", () => {
+        const set = patchMine(mine, { treeOpenLevels: 6 }, { scope: "project", project: "other" });
+        const followed = patchMine(set, followGlobalPatch(set.projects.other ?? {}), {
+            scope: "project",
+            project: "other",
+        });
+        const store = patchDoc(STORE_DOC, { treeOpenLevels: 2 }, "global");
+
+        expect(settingsFor({ store, mine: followed }, "other").treeOpenLevels).toBe(2);
+    });
+
+    test("an import and its undo write the person's layer and leave it as it was", async () => {
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method) =>
+                method === "mySet" || method === "uiSet"
+                    ? okReply<unknown>(method, { rev: 2 })
+                    : okReply<unknown>(method, {
+                          values: { [WEB_SETTINGS_KEY]: { value: method === "myGet" ? mine : STORE_DOC, rev: 1 } },
+                      }),
+        });
+        await store.start();
+        const before = writeLayerOf(store.get());
+
+        await writeSettingsDoc(
+            parseMineDoc({ v: 1, global: { showClosed: true }, projects: { gamma: { treeOpenLevels: 5 } } }),
+            store
+        );
+        expect(store.get().mine).toEqual({
+            v: 1,
+            global: { showClosed: true },
+            projects: { gamma: { treeOpenLevels: 5 } },
+        });
+
+        await writeSettingsDoc(before, store);
+        expect(store.get().mine).toEqual(mine);
     });
 });
 

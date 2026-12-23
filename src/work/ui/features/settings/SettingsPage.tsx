@@ -66,6 +66,7 @@ import {
     WORK_SETTINGS_DEFAULTS,
     type WorkUiSettings,
     workSettingsStore,
+    writeLayerOf,
 } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
@@ -179,10 +180,14 @@ function keepOrder<T extends string>(current: readonly T[], picked: readonly str
 }
 
 /** The whole settings document as the store holds it, for export and for an undo of a reset. */
-function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server"; hasMine: boolean } {
+function useSettingsDoc(): {
+    doc: WebSettingsDoc;
+    source: "local" | "server";
+    layer: ReturnType<typeof writeLayerOf>;
+} {
     const store = workSettingsStore();
     const state = useSyncExternalStore(store.subscribe, store.get, store.get);
-    return { doc: state.doc, source: state.source, hasMine: state.mine !== null };
+    return { doc: state.doc, source: state.source, layer: writeLayerOf(state) };
 }
 
 /**
@@ -190,7 +195,7 @@ function useSettingsDoc(): { doc: WebSettingsDoc; source: "local" | "server"; ha
  * (`?q=`) keeps the rows whose name or detail holds its words.
  */
 export function SettingsPage({ query, onQueryChange }: { query: string; onQueryChange: (query: string) => void }) {
-    const { doc, source } = useSettingsDoc();
+    const { source, layer } = useSettingsDoc();
     const words = useMemo(() => searchWords(query), [query]);
     const groupsRef = useRef<HTMLDivElement>(null);
     const shown = useShownRows(groupsRef, words.length > 0);
@@ -200,10 +205,10 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
     const fileRef = useRef<HTMLInputElement>(null);
 
     const reset = (): void => {
-        const before = doc;
+        const before = layer;
         setConfirming(false);
         void workSettingsStore().update(
-            { ...WORK_SETTINGS_DEFAULTS, savedViews: doc.global.savedViews },
+            { ...WORK_SETTINGS_DEFAULTS, savedViews: layer.global.savedViews },
             { scope: "global" }
         );
         // A reset can be taken back (W2-47); the saved views stay either way.
@@ -268,7 +273,7 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
             }
 
             try {
-                before.set(one.key, await one.read(client));
+                before.set(one.key, await (one.held ?? one.read)(client));
                 await one.write(read.documents[one.key], client);
                 brought.push(one.describe(read.documents[one.key]));
             } catch (error) {
@@ -410,11 +415,11 @@ function SettingsGroups() {
     const { settings, updateSettings } = useWorkSettings();
     const theme = useDashboardTheme("work");
     const projects = useQuery(workQuery("projects", {}));
-    const { doc, hasMine } = useSettingsDoc();
+    const { layer } = useSettingsDoc();
     const [scope, setScope] = useState(EVERYWHERE);
     const scoped = useWorkSettings(scope === EVERYWHERE ? undefined : scope);
     const scopedSettings = scoped.settings;
-    const own = scope === EVERYWHERE ? undefined : doc.projects[scope];
+    const own = scope === EVERYWHERE ? undefined : layer.projects[scope];
     const writeScoped = (patch: Partial<WebSettings>): void => {
         const where: SettingsScope = scope === EVERYWHERE ? "global" : "project";
         scoped[1](patch, where);
@@ -608,7 +613,7 @@ function SettingsGroups() {
                             type="button"
                             className="work-link"
                             onClick={() => {
-                                writeScoped(followGlobalPatch(own, { global: doc.global, hasMine }));
+                                writeScoped(followGlobalPatch(own));
                             }}
                         >
                             Follow the settings for every project again

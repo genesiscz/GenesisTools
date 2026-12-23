@@ -529,11 +529,26 @@ export function patchMine(
     const fields =
         typeof patch === "function" ? patch(settingsFor({ store, mine }, projectScope ? project : undefined)) : patch;
 
+    // As in the store's document: a key patched to undefined is no override any more.
+    const merged = (current: Partial<WebSettings> | undefined): Partial<WebSettings> =>
+        Object.fromEntries(Object.entries({ ...current, ...fields }).filter(([, value]) => value !== undefined));
+
     if (projectScope) {
-        return { ...mine, projects: { ...mine.projects, [project]: { ...mine.projects[project], ...fields } } };
+        const overrides = merged(mine.projects[project]);
+        const { [project]: _, ...others } = mine.projects;
+        const projects = Object.keys(overrides).length === 0 ? others : { ...others, [project]: overrides };
+        return { ...mine, projects };
     }
 
-    return { ...mine, global: { ...mine.global, ...fields } };
+    return { ...mine, global: merged(mine.global) };
+}
+
+/**
+ * The document a change with no named layer lands in: the person's own in a store with people, else the store's. A
+ * write, its undo and "follow again" all read it, so each acts on what it writes.
+ */
+export function writeLayerOf({ doc, mine }: Pick<WorkSettingsState, "doc" | "mine">): WebSettingsDoc | MineSettingsDoc {
+    return mine ?? doc;
 }
 
 /**
@@ -568,14 +583,12 @@ export function patchDoc(
 }
 
 /**
- * The patch that makes a project follow the global settings again: each own key is removed, so a later global change
- * reaches it. With a person's own document the button cannot remove the store's override, so it copies the values.
+ * The patch that makes a project follow the settings for every project again: each own key of the layer written to is
+ * removed, never copied, so a later global change reaches it. In a store with people that layer is the person's; the
+ * store's own override of the project is everybody's and stays.
  */
-export function followGlobalPatch(
-    own: Partial<WebSettings>,
-    { global, hasMine }: { global: WebSettings; hasMine: boolean }
-): Partial<WebSettings> {
-    return Object.fromEntries(Object.keys(own).map((key) => [key, hasMine ? Reflect.get(global, key) : undefined]));
+export function followGlobalPatch(own: Partial<WebSettings>): Partial<WebSettings> {
+    return Object.fromEntries(Object.keys(own).map((key) => [key, undefined]));
 }
 
 export interface SettingsStorage {
