@@ -448,6 +448,8 @@ export class FrameRecording<S = unknown> extends RecorderControl {
     private current: RecorderSettings;
     private sound: AudioState;
     private soundSession?: AudioSession;
+    /** A microphone a person chose whose first sound has not come. */
+    private chosenMic?: string;
     private readonly closingSound = new Set<Promise<void>>();
     private capturesReplacedForSound?: Set<SessionCapture>;
     private startingSound?: Promise<void>;
@@ -1077,8 +1079,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
             return this.audio;
         };
         if (this.soundSession) {
+            // The session answers once the device is open. Its take-over event says that sound arrived.
+            this.chosenMic = deviceId;
             await this.soundSession.setMic(deviceId);
-            return applyInput();
+            return applyInput({ resumed: false });
         }
 
         const owners = [...this.captures.running.values()].filter((one) => one.audio);
@@ -1328,6 +1332,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         const { microphone: before, ...sound } = this.sound;
         this.sound = { ...sound, ...(microphone ? { microphone } : {}) };
         log.info({ id: this.config.live.id, before: before?.name, ...change }, "the microphone of the recording");
+        const chosen = microphone !== null && microphone.id === this.chosenMic;
+        if (chosen) {
+            this.chosenMic = undefined;
+        }
 
         if (!microphone) {
             const reason = cause ?? "no microphone";
@@ -1340,7 +1348,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 atMs: atMs - lostMs,
                 untilMs: atMs,
                 reason: cause,
+                lost: true,
             });
+        } else if (chosen) {
+            this.config.hooks.onAudioChange?.({ kind: "device", source: "mic", atMs, untilMs: atMs });
         }
 
         this.emit("microphone", { ...change });

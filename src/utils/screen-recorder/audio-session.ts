@@ -63,6 +63,8 @@ export const audioCaptureChangeSchema = z.discriminatedUnion("kind", [
         reason: z.string().optional(),
         /** False: the device was only chosen, and no capture records with it yet. */
         resumed: z.boolean().optional(),
+        /** Nothing recorded from `atMs` to `untilMs`; no sound file may exist that could show it. */
+        lost: z.boolean().optional(),
     }),
     z.object({ kind: z.literal("mute"), source: z.enum(AUDIO_SOURCES), atMs: z.number(), muted: z.boolean() }),
 ]);

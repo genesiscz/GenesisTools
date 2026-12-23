@@ -3200,6 +3200,47 @@ describe("frame recordings with continuous sound", () => {
         }, 10_000);
     }
 
+    test("a microphone chosen during a sound session counts as recording only when its take-over arrives", async () => {
+        const root = mkdtempSync(join(tmpdir(), "frames-chosen-mic-"));
+        const recorder = new SessionRecorder("--fixture-audio-three");
+        spyOn(recorder, "audioDevices").mockResolvedValue({ inputs: [{ id: "desk-mic", name: "Desk" }] } as Awaited<
+            ReturnType<typeof recorder.audioDevices>
+        >);
+        const startSession = recorder.startAudioSession.bind(recorder);
+        spyOn(recorder, "startAudioSession").mockImplementationOnce(async (options) => {
+            const session = (await startSession(options))!;
+            spyOn(session, "setMic").mockResolvedValue(undefined);
+            return session;
+        });
+        const recording = await new ModeRecording({
+            recorder,
+            folder: join(root, "rec"),
+            liveDir: join(root, "live"),
+            audio: { mic: true },
+            audioMode: "session",
+        }).start();
+        const changes: unknown[] = [];
+        recording.hooks.onAudioChange = (change) => changes.push(change);
+        try {
+            await withTimeout(recorder.thirdFrame.promise, 5000, new Error("the session did not start"));
+            await recording.setAudioInput("desk-mic");
+            expect(changes).toMatchObject([{ kind: "device", resumed: false }]);
+            const at = new Date().toISOString();
+            recorder.starts[0]!.onMicrophone!({
+                microphone: { id: "desk-mic", name: "Desk", transport: "usb", reason: "fixed", at },
+                at,
+            });
+            expect(changes[1]).toEqual({
+                kind: "device",
+                source: "mic",
+                atMs: Date.parse(at),
+                untilMs: Date.parse(at),
+            });
+        } finally {
+            await recording.stop();
+        }
+    }, 10_000);
+
     test("a replacement session launches with the recording's muted and paused state", async () => {
         const root = mkdtempSync(join(tmpdir(), "frames-private-restart-"));
         const recorder = new SessionRecorder("--fixture-audio-session-dies-once");
