@@ -1628,6 +1628,19 @@ function fakeFolderEvents(): {
 }
 
 /** The events a subscription hears, in order: `next` waits for the next one (2 s at most), `left` lists the unread. */
+/** The close reaches the service on its own time and it tells nobody, so this looks until a deadline. */
+async function markCleared(dir: string): Promise<void> {
+    const until = Date.now() + 3000;
+
+    while (windowIsOpen(dir)) {
+        if (Date.now() > until) {
+            throw new Error("the open-window mark is still set 3 s after the last window closed");
+        }
+
+        await Bun.sleep(100);
+    }
+}
+
 function eventQueue() {
     const unread: MeetingsEventMessage[] = [];
     const waiting: Array<(event: MeetingsEventMessage) => void> = [];
@@ -3619,12 +3632,22 @@ describe("the Meetings service's connections", () => {
         expect(await run(async () => void (await window.subscribe({}, () => {})))).toBe("suggested");
 
         window.close();
-
-        while (windowIsOpen(dir)) {
-            await Bun.sleep(5);
-        }
+        await markCleared(dir);
 
         expect(await run(async () => {})).toBe("rejected");
+    });
+
+    test("a window that unsubscribes and then closes takes its open-window mark with it", async () => {
+        const { dir, service } = await startService();
+        const raw = await rawConnection(service.entry.socket);
+        await raw.request("hello", { role: "window", protocol: MEETINGS_PROTOCOL });
+        await raw.request(SUBSCRIBE, {});
+        await raw.request(UNSUBSCRIBE, {});
+        expect(windowIsOpen(dir)).toBe(true);
+
+        raw.close();
+
+        await markCleared(dir);
     });
 
     test("a second start in the folder answers the running service", async () => {
@@ -3920,6 +3943,7 @@ async function rawConnection(socket: string) {
 
     return {
         lines,
+        close: () => connection.end(),
         async request(method: string, params: unknown): Promise<{ request: Line; reply: Line }> {
             const request = { jsonrpc: "2.0", id: nextId++, method, params };
             connection.write(`${SafeJSON.stringify(request, { strict: true })}\n`);
