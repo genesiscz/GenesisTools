@@ -454,8 +454,9 @@ describe("an echo that only the words show", () => {
     test("a microphone line that goes on with words of its own after the echo stays", () => {
         const call = line("system", 0, 4, "Projdeme rozpočet zahrady společně.");
         const mixed = line("mic", 0, 6, "Projdeme rozpočet zahrady společně. Zrušte prosím objednávku hned.");
+        const twoWords = line("mic", 0, 6, "Projdeme rozpočet zahrady společně. Zrušte objednávku.");
         const misheard = line("mic", 0, 4, "Projdeme rozpočet zahradu společně.");
-        expect(withoutEcho([call, mixed, misheard])).toEqual([call, mixed]);
+        expect(withoutEcho([call, mixed, twoWords, misheard])).toEqual([call, mixed, twoWords]);
     });
 
     test("a word beside a pause of the call may be from before it, so it proves no echo after it", () => {

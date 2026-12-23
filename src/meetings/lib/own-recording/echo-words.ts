@@ -16,8 +16,12 @@ function spokenOf({ spoken, startSec, endSec }: SpokenLine): ReadonlyArray<reado
 
 /** So many words of a microphone line, and at least half of them, are the call's words: the line is an echo. */
 const ECHO_WORDS = 3;
-/** So many words in a row that the call does not say are speech of the line's own. A misheard echo is off by one or two. */
+/**
+ * So many words in a row that the call does not say are speech of the line's own; before or after the echo two are
+ * enough. A misheard echo is off by one or two, mostly inside. One own word beside an echo cannot be told from that.
+ */
 const OWN_WORDS = 3;
+const OWN_WORDS_BESIDE = 2;
 
 /** The words that carry a line. Short ones are in every second line, so they prove nothing. */
 function longWords(text: string): string[] {
@@ -83,9 +87,14 @@ export function withoutEcho<Line extends SpokenLine>(lines: readonly Line[]): Li
             during.flatMap((call) => wordsDuring(call, line))
         );
         const same = echoed.filter(Boolean).length;
-        const isMixed = echoed.some(
-            (_is, at) => !echoed.slice(at, at + OWN_WORDS).some(Boolean) && at + OWN_WORDS <= echoed.length
-        );
+        const said = new Set(during.flatMap(({ text }) => longWords(text)));
+        const isNew = (part: readonly string[]) => part.every((word) => !said.has(word));
+        const isMixed =
+            isNew(words.slice(0, OWN_WORDS_BESIDE)) ||
+            isNew(words.slice(-OWN_WORDS_BESIDE)) ||
+            echoed.some(
+                (_is, at) => at + OWN_WORDS <= echoed.length && !echoed.slice(at, at + OWN_WORDS).some(Boolean)
+            );
         return same < ECHO_WORDS || same < words.length / 2 || isMixed;
     });
 }
