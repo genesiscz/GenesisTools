@@ -2639,6 +2639,8 @@ describe("one window for several requests", () => {
             });
         };
         const first = askAside("first build", "batch-two-copies-1");
+        // The window lists the older request first, and two of one millisecond have no older one.
+        while (new Date().toISOString() <= first.createdAt) {}
         const second = askAside("second build", "batch-two-copies-2");
         const [firstCopy, secondCopy] = [first, second].map((request) => request.targets[0]?.stored ?? "");
         const prompts: ApprovalPrompt[] = [];
