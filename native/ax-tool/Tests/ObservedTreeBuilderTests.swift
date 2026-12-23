@@ -24,6 +24,8 @@ private final class FakeSource: RowSource {
     var parts: [pid_t: [String: [pid_t]]] = [:]
     /// Elements whose children were read.
     var asked: Set<pid_t> = []
+    /// Attributes whose read the app does not answer in time.
+    var busy: Set<String> = []
     private var handles: [pid_t: AXUIElement] = [:]
 
     func element(_ pid: pid_t) -> AXUIElement {
@@ -35,10 +37,24 @@ private final class FakeSource: RowSource {
         return handle
     }
 
-    func count(_ element: AXUIElement, _ name: String) -> Int? { parts[pid(element)]?[name]?.count }
+    private func answered(_ name: String) throws {
+        if busy.contains(name) { throw ObservedTreeError("the app did not answer a read of \(name)") }
+    }
 
-    func elements(_ element: AXUIElement, _ name: String, limit: Int) -> [AXUIElement] {
-        (parts[pid(element)]?[name] ?? []).prefix(limit).map(self.element)
+    func count(_ element: AXUIElement, _ name: String) throws -> Int? {
+        try answered(name)
+        return parts[pid(element)]?[name]?.count
+    }
+
+    func elements(_ element: AXUIElement, _ name: String, limit: Int) throws -> [AXUIElement] {
+        try answered(name)
+        return (parts[pid(element)]?[name] ?? []).prefix(limit).map(self.element)
+    }
+
+    /// One element is an attribute and no list, as in AppKit, so a list read of it gives nothing.
+    func element(_ element: AXUIElement, _ name: String) throws -> AXUIElement? {
+        try answered(name)
+        return (nodes[pid(element)]?.attributes[name] as? pid_t).map(self.element)
     }
 
     func pid(_ element: AXUIElement) -> pid_t {
@@ -129,7 +145,7 @@ final class ObservedTreeBuilderTests: XCTestCase {
     }
 
     private func tree(_ fake: FakeSource, read: ((AXUIElement) throws -> HierarchySource)? = nil) throws -> ObservedTreeData {
-        let lists = LongLists(in: fake.element(1), source: fake)
+        let lists = try LongLists(in: fake.element(1), source: fake)
         let source = LongListSource(lists: lists, live: fake, read: read ?? { _ in fake })
         return try buildObservedTree(root: fake.element(1), source: source, depth: 10, scope: "window")
     }
@@ -165,7 +181,7 @@ final class ObservedTreeBuilderTests: XCTestCase {
     func testASearchReadsEveryRowInAPieceOfItsOwn() throws {
         let fake = mailbox(rows: 300, visible: 19)
         var starts: [pid_t] = []
-        let source = LongListSource(lists: LongLists(in: fake.element(1), source: fake), everyRow: true, live: fake) { element in
+        let source = LongListSource(lists: try LongLists(in: fake.element(1), source: fake), everyRow: true, live: fake) { element in
             starts.append(fake.pid(element))
             return fake
         }
@@ -176,14 +192,41 @@ final class ObservedTreeBuilderTests: XCTestCase {
         XCTAssertTrue(starts.contains(1250))
     }
 
-    func testAShortListAndAListWithoutVisibleRowsAreNoLongLists() {
+    func testAShortListAndAListWithoutVisibleRowsAreNoLongLists() throws {
         let short = mailbox(rows: longListRows, visible: 19)
-        XCTAssertTrue(LongLists(in: short.element(1), source: short).isEmpty)
+        XCTAssertTrue(try LongLists(in: short.element(1), source: short).isEmpty)
         let silent = mailbox(rows: 1811, visible: 19)
         silent.parts[4]?["AXVisibleRows"] = nil
-        XCTAssertTrue(LongLists(in: silent.element(1), source: silent).isEmpty)
+        XCTAssertTrue(try LongLists(in: silent.element(1), source: silent).isEmpty)
         let all = mailbox(rows: 150, visible: 150)
-        XCTAssertTrue(LongLists(in: all.element(1), source: all).isEmpty)
+        XCTAssertTrue(try LongLists(in: all.element(1), source: all).isEmpty)
+    }
+
+    func testALongTableKeepsItsHeader() throws {
+        let fake = mailbox(rows: 1811, visible: 19)
+        fake.nodes[4]?.attributes["AXHeader"] = pid_t(6)
+        fake.nodes[6] = FakeNode(role: "AXGroup", children: [7])
+        fake.nodes[7] = FakeNode(role: "AXButton", attributes: ["AXTitle": "Sender"], actions: ["AXPress"])
+        XCTAssertTrue(try tree(fake).rows.contains { $0["AXTitle"] as? String == "Sender" })
+    }
+
+    func testAListReadThatIsNotAnsweredIsNoEmptyList() {
+        for name in ["AXRows", "AXVisibleRows", "AXColumns", "AXHeader"] {
+            let fake = mailbox(rows: 1811, visible: 19)
+            fake.busy = [name]
+            XCTAssertThrowsError(try LongLists(in: fake.element(1), source: fake), name)
+        }
+    }
+
+    func testTheSearchForLongListsEndsWithTheTimeBudget() throws {
+        let fake = mailbox(rows: 1811, visible: 19)
+        var reads = 0
+        let lists = try LongLists(in: fake.element(1), source: fake) {
+            reads += 1
+            return reads > 1
+        }
+        XCTAssertTrue(lists.isEmpty)
+        XCTAssertEqual(fake.asked, [1], "parts below the window were read after the budget")
     }
 
     func testAListThatCallsNoRowVisibleGivesItsFirstRows() throws {

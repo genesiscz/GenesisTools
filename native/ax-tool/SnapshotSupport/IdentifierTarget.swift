@@ -134,6 +134,14 @@ public func resolveIdentifierTarget(_ identifier: String, app: String, depth: In
             message += " Not searched, because they could not be observed: \(skipped.joined(separator: "; "))."
         }
 
+        let cut = windows.flatMap { window in
+            window.rows.compactMap { row in (row["childrenOmitted"] as? String).map { "window \(window.index): \($0)" } }
+        }
+        if !cut.isEmpty {
+            message += " A long list was read by its visible rows only (\(cut.joined(separator: "; ")))."
+                + " For a row outside the view, scroll to it, or find it with `see --query <its text>` and `act --snapshot`."
+        }
+
         message += " Run `tools control see --app \(app)` to list what is there."
         if let hint = sharedIdentifierRowHint(windows) {
             message += " \(hint)"

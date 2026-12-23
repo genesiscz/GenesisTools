@@ -97,6 +97,16 @@ final class ContextMenuWindowTests: XCTestCase {
 }
 
 final class ShowContextMenuTests: XCTestCase {
+    func testTypingChecksTakeoverAfterTheLastCharacter() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/SnapshotWorkflow.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(source.range(of: "        for character in text {"))
+        let end = try XCTUnwrap(source.range(of: "    case \"key\":", range: start.upperBound..<source.endIndex))
+        let afterLoop = source[start.upperBound..<end.lowerBound].components(separatedBy: "\n        }\n").last ?? ""
+
+        XCTAssertTrue(afterLoop.contains("try inputGate.check()"), afterLoop)
+    }
+
     func testExplicitShowMenuChecksTakeoverAfterReadingItsBaseline() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Sources/SnapshotWorkflow.swift"), encoding: .utf8)
