@@ -718,7 +718,7 @@ export class Hands extends Reach {
                 }
                 receipt.effect = "unknown";
                 const slice = Math.min(1000, left);
-                const { role, identifier } = control.row;
+                const { role, identifier, index } = control.row;
                 const reply = await this.call(
                     [
                         "react",
@@ -730,6 +730,9 @@ export class Hands extends Reach {
                         "--role",
                         role,
                         ...(identifier ? ["--identifier", identifier] : []),
+                        // A control that takes its place meanwhile is read and checked again below.
+                        "--element",
+                        String(index),
                     ],
                     slice + 4000
                 );

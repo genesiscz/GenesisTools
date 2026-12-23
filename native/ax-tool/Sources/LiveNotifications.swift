@@ -15,7 +15,7 @@ final class LiveNotifications: @unchecked Sendable {
     let windowID: CGWindowID
     let ocrCache = LiveOcrCache()
     // Only the command thread accesses these. Retain one observation, never across windows.
-    private var elements: [AXUIElement] = []
+    private(set) var elements: [AXUIElement] = []
     private var rows: [[String: Any]] = []
     private var values: [String?] = []
     /// The window's own children at the last observation. A sheet that opened later is not among them.

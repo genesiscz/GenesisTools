@@ -1662,7 +1662,24 @@ test("when tells the native side which kind of control it may press, and counts 
         },
     });
     expect(await w.run()).toMatchObject({ ok: true, completed: 2, metrics: { actions: 2 } });
-    expect(asked[0].slice(-4)).toEqual(["--role", "AXButton", "--identifier", "read"]);
+    expect(asked[0].slice(-6)).toEqual(["--role", "AXButton", "--identifier", "read", "--element", "2"]);
+});
+
+test("a control that is replaced while when waits is checked again before it is pressed", async () => {
+    const w = world({
+        rows: [button("OK")],
+        script: ['when "Ready" click "OK"', 'stop "asks first"'],
+        native(args, app) {
+            if (args[0] !== "react") {
+                return undefined;
+            }
+            app.rows.splice(0, 1, said("Ready"), { ...button("OK"), id: "deleteAccount" });
+            return { ok: true, fired: false, replaced: true };
+        },
+    });
+    await w.run();
+    expect(w.app.sent).toEqual([]);
+    expect(w.prompts[1]).toContain('"OK" needs a yes from the user');
 });
 
 test.each(["done", 'answer "Done"'])("words that come while the last line settles are not lost: %s", async (last) => {

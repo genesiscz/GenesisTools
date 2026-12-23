@@ -165,6 +165,28 @@ test("a card number is hidden with dashes and with fifteen digits", () => {
     }
 });
 
+test("a card number in each format reaches neither the prompt nor the picture", async () => {
+    for (const card of ["4111-1111-1111-1111", "378282246310005"]) {
+        const state = windowWith(
+            [element(1, { label: "Invoice", value: `Paid with ${card}` })],
+            [{ text: `Card ${card}`, y: 300 }]
+        );
+        const page = readPage(state);
+        expect(pagePrompt({ goal: "Read the page", page, done: [], picture: true })).not.toContain(card.slice(0, 4));
+        const drawn = readPage(windowWith([], [{ text: `Card ${card}`, y: 300 }]));
+        expect(pagePrompt({ goal: "Read the page", page: drawn, done: [], picture: true })).not.toContain(
+            card.slice(0, 4)
+        );
+
+        const before = await white();
+        const { frame, hidden } = await hidePicture(before, state);
+        expect(hidden).toBe(2);
+        const { data } = await decodeImageRgba(Buffer.from(frame.bytes));
+        const light = (x: number, y: number) => data[(y * 800 + x) * 4];
+        expect([light(100, 100), light(400, 320), light(700, 450)]).toEqual([0, 0, 255]);
+    }
+}, 20_000);
+
 test("saved settings that cannot be read refuse the run, because the list of private apps is in them", async () => {
     await new Storage("jev").setConfigValue("settings", { control: { privateApps: ["Notes"] }, language: 5 });
     await expect(requireOpenApp("Notes")).rejects.toThrow("language");

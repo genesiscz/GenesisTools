@@ -139,10 +139,14 @@ extension LiveNotifications {
     }
 
     /// Waits for a text in this window and presses a control the moment it is there. The caller chose both before
-    /// the event, so nothing outside this process is asked between them. A wait that ends says `fired: false`.
+    /// the event, so nothing outside this process is asked between them. A wait that ends says `fired: false`, and
+    /// `replaced: true` when another element took the place of the control that the caller checked.
     func react(_ argv: [String], launch: Double, gate: SyntheticInputGate) -> [String: Any] {
         guard let request = ReactionRequest(argv) else {
-            return refusal(TapChanged(message: "react needs <1 to 5000 ms> --when <text> --label <name> [--role <role> [--identifier <id>]]"))
+            return refusal(TapChanged(message: "react needs <1 to 5000 ms> --when <text> --label <name> [--role <role> [--identifier <id>] [--element <n>]]"))
+        }
+        guard request.element.map(elements.indices.contains) != false else {
+            return refusal(TapChanged(message: "the last observation has no element \(request.element ?? 0)"))
         }
         let end = ProcessInfo.processInfo.systemUptime + Double(request.milliseconds) / 1000
         do {
@@ -151,12 +155,17 @@ extension LiveNotifications {
                 guard (try? observedLaunch(pid)) == launch else { throw TapChanged(message: "the application instance changed") }
                 beginRead()
                 let seen = ProcessInfo.processInfo.systemUptime
-                if let element = try reactionTarget(request) {
+                let (choice, found) = reactionChoice(request)
+                switch choice {
+                case .press(let index):
                     try gate.check()
-                    var reply = press(element, sequence: revision)
+                    var reply = press(found[index], sequence: revision)
                     reply["fired"] = true
                     reply["reactMs"] = (ProcessInfo.processInfo.systemUptime - seen) * 1000
                     return reply
+                case .replaced: return ["ok": true, "fired": false, "replaced": true, "sequence": revision]
+                case .several(let count): throw TapChanged(message: "\(count) controls are named \"\(request.label)\"")
+                case .wait: break
                 }
                 let left = Int((end - ProcessInfo.processInfo.systemUptime) * 1000)
                 guard left > 0 else { return ["ok": true, "fired": false, "sequence": revision] }
@@ -170,7 +179,8 @@ extension LiveNotifications {
         }
     }
 
-    private func reactionTarget(_ request: ReactionRequest) throws -> AXUIElement? {
+    private func reactionChoice(_ request: ReactionRequest) -> (ReactionChoice, [AXUIElement]) {
+        let checked = request.element.map { self.elements[$0] }
         let children = axChildren(window)
         // A sheet has the window to itself.
         let sheet = children.last { axStringAttribute($0, "AXRole") == "AXSheet" }
@@ -196,7 +206,8 @@ extension LiveNotifications {
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText",
                                          onView: isOnView(frame, clip: clip), role: identity.role,
-                                         identifier: identity.identifier))
+                                         identifier: identity.identifier,
+                                         isChecked: checked.map { CFEqual($0, element) } ?? true))
             let inner = reactionClip(clip, role: role, frame: frame)
             // A busy app: the next poll reads this list again. To ask it for every row would make it busier.
             let list: LongList?
@@ -205,11 +216,7 @@ extension LiveNotifications {
                 stack.append(contentsOf: children.reversed().map { ($0, depth + 1, inner) })
             }
         }
-        guard found.contains(where: request.isTriggered) else { return nil }
-        let targets = request.targets(in: found).filter { found[$0].enabled && axActionNames(elements[$0]).contains("AXPress") }
-        guard targets.count < 2 else { throw TapChanged(message: "\(targets.count) controls are named \"\(request.label)\"") }
-        guard let target = targets.first else { return nil }
-        return elements[target]
+        return (request.choose(in: found) { axActionNames(elements[$0]).contains("AXPress") }, elements)
     }
 
     /// nil when the app gave no place or no size for the element.
