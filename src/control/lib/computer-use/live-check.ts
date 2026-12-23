@@ -3,6 +3,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { expandTilde } from "@genesiscz/utils/paths";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
+import { untilAborted } from "@genesiscz/utils/until-aborted";
 import { z } from "zod";
 
 const text = z.string().min(1).max(4000);
@@ -108,7 +109,11 @@ const runners: { [K in Check["kind"]]: Runner<K> } = {
         return { passed: true, summary: "the file is there", output: tail(content) };
     },
     async http({ url, status, contains }, { signal, timeoutMs }) {
-        const reply = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
+        const reply = await fetch(url, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+            // A caller that expects a redirect wants to see it, not the page behind it.
+            redirect: status >= 300 && status < 400 ? "manual" : "follow",
+        });
         const body = await reply.text();
         if (reply.status !== status) {
             return {
@@ -123,15 +128,23 @@ const runners: { [K in Check["kind"]]: Runner<K> } = {
 
         return { passed: true, summary: `the address answered ${status}`, output: tail(body) };
     },
-    async page({ expression, url, port }, { timeoutMs }) {
+    async page({ expression, url, port }, { signal, timeoutMs }) {
         const [{ attach }, { cdpLikeOf }, { evaluateExpression }] = await Promise.all([
             import("@app/chrome-devtools/lib/cdp"),
             import("@app/chrome-devtools/lib/cdp-like-adapter"),
             import("@genesiscz/utils/chrome-devtools/evaluate"),
         ]);
-        const page = await attach({ url, port });
+        const attaching = attach({ url, port });
+        const page = await untilAborted(attaching, signal).catch((error: unknown) => {
+            // A tab that connects after the stop is closed again.
+            attaching.then(
+                (late) => late.close(),
+                () => {}
+            );
+            throw error;
+        });
         try {
-            const value = await evaluateExpression(cdpLikeOf(page), expression, { timeoutMs });
+            const value = await untilAborted(evaluateExpression(cdpLikeOf(page), expression, { timeoutMs }), signal);
             return {
                 passed: Boolean(value),
                 summary: value ? "the expression is true in the page" : "the expression is not true in the page",

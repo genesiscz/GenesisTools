@@ -37,6 +37,10 @@ beforeAll(() => {
                 ]);
             }
 
+            if (pathname === "/moved") {
+                return new Response(null, { status: 302, headers: { location: "/ready" } });
+            }
+
             return pathname === "/ready" ? new Response("order 12 is paid") : new Response("nothing", { status: 404 });
         },
         websocket: {
@@ -51,6 +55,10 @@ beforeAll(() => {
                     return;
                 }
                 expressions.push(params?.expression ?? "");
+                if (params?.expression === "cart.stuck") {
+                    return;
+                }
+
                 socket.send(
                     SafeJSON.stringify({ id, result: { result: { value: params?.expression === "cart.empty" } } })
                 );
@@ -112,6 +120,21 @@ test("an address passes by its status and its text", async () => {
         summary: "the http check could not run",
     });
     expect(checkSchema.safeParse({ kind: "http", url: "file:///etc/hosts" }).success).toBe(false);
+});
+
+test("a redirect passes when the caller expects one, and is followed otherwise", async () => {
+    const url = `http://127.0.0.1:${server.port}/moved`;
+    expect(await ask({ kind: "http", url, status: 302 })).toMatchObject({ passed: true });
+    expect(await ask({ kind: "http", url, contains: "is paid" })).toMatchObject({ passed: true });
+});
+
+test("a stop ends a page check that waits for the page", async () => {
+    const stop = new AbortController();
+    const check = checkSchema.parse({ kind: "page", url: "shop.example", port: server.port, expression: "cart.stuck" });
+    setTimeout(() => stop.abort(new Error("the user stopped it")), 100);
+    const started = performance.now();
+    await expect(runCheck(check, { signal: stop.signal, timeoutMs: 3000 })).rejects.toThrow("the user stopped it");
+    expect(performance.now() - started).toBeLessThan(2000);
 });
 
 test("a page passes by an expression in the tab the caller names", async () => {
