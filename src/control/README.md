@@ -1196,7 +1196,8 @@ Live sessions send best-effort feedback without waiting for the glide. The overl
 the application responds. Set `GENESIS_CONTROL_CURSOR_WAIT=required` to synchronize live input with the overlay.
 Ordinary commands wait up to 1.5 seconds for an event-specific receipt after the helper submits its layers, finishes the glide
 and gets two display callbacks. Set `GENESIS_CONTROL_CURSOR_WAIT=required` for demonstrations: missing geometry,
-disabled feedback or a missing receipt then stops input. Ordinary mode reports a feedback failure and stays best
+disabled feedback or a missing receipt then stops input. In a live session, a failure after a tap or a chase click was
+sent does not fail the act: the reply stays dispatched and names the problem in `cursorFeedback`. Ordinary mode reports a feedback failure and stays best
 effort. Drag waits before mouse-down, then streams samples. Targets are revalidated after the wait; feedback never
 overrides a stale-state refusal.
 
