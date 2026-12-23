@@ -1529,6 +1529,35 @@ describe("alignSegments", () => {
     });
 });
 
+describe("quiet microphone", () => {
+    /** Speech, loud and soft in turn, in stretches of `[seconds, micDb, system]`; the spans it gave. */
+    async function spans(...stretches: Array<[number, number, number | null]>) {
+        const { QuietMicrophone } = await import("./quiet-microphone");
+        const quiet = new QuietMicrophone();
+        const found = [];
+        let block = 0;
+
+        for (const [seconds, db, system] of stretches) {
+            for (let index = 0; index < seconds * 10; index++, block++) {
+                const mic = 10 ** ((index % 10 < 5 ? db : db - 30) / 20);
+                found.push(quiet.observe({ atMs: block * 100, mic, system, input: "Mac", output: null }));
+            }
+        }
+
+        return [...found, quiet.end()].filter((span) => span !== undefined);
+    }
+
+    test("an unmeasured call sound is no silent call, and a measured silence is one", async () => {
+        expect(await spans([240, -20, 0], [180, -45, null])).toEqual([]);
+        expect((await spans([240, -20, 0], [180, -45, 0])).length).toBeGreaterThan(0);
+    });
+
+    test("the loud speech before a quiet stretch does not count as an interruption of it", async () => {
+        const found = await spans([240, -20, 0], [30, -45, 0], [5, -20, 0], [145, -45, 0]);
+        expect(found[0]?.from).toBe(new Date(240_000).toISOString());
+    });
+});
+
 describe("calibrateChannels", () => {
     test("live stereo levels use dBFS, RMS share and the last minute of source calibration", async () => {
         const { MeetingLevels } = await import("./levels");

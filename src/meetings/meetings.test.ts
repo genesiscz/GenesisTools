@@ -6384,6 +6384,7 @@ describe("the meetings recorder loop", () => {
     });
 
     test("changing microphone without live setMic restarts all displays", async () => {
+        const noted = spyOn((await import("./lib/meeting-run")).MeetingRun.prototype, "noteSoundChange");
         const run = await recordWith({
             displays: [[builtIn, external]],
             steps: ["hang", "hang", "hang", "hang"],
@@ -6393,6 +6394,11 @@ describe("the meetings recorder loop", () => {
         });
         expect(run.recorder.requests).toHaveLength(4);
         expect(run.recorder.requests[2]?.audio?.micDeviceId).toBe("desk-mic");
+        // The captures only restart here, so the choice is no sign that the microphone records again.
+        expect(noted.mock.calls.map(([change]) => change)).toContainEqual(
+            expect.objectContaining({ kind: "device", source: "mic", resumed: false })
+        );
+        noted.mockRestore();
     }, 2000);
 
     test("a subscriber hears when the recorded displays change, so a menu of another client stays right", async () => {

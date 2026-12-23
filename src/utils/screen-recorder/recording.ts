@@ -1071,9 +1071,9 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
 
         const atMs = Date.now();
-        const applyInput = () => {
+        const applyInput = (notYet?: { resumed: false }) => {
             this.sound = { ...this.sound, micDevice: deviceId };
-            this.config.hooks.onAudioChange?.({ kind: "device", source: "mic", atMs, untilMs: Date.now() });
+            this.config.hooks.onAudioChange?.({ kind: "device", source: "mic", atMs, untilMs: Date.now(), ...notYet });
             return this.audio;
         };
         if (this.soundSession) {
@@ -1089,12 +1089,12 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         // also while it waits between two pieces.
         if (this.sound.muted.mic && lanes.length === 0 && !owners.some((one) => one.audioSources.includes("mic"))) {
             log.info({ id: this.config.live.id, deviceId }, "microphone chosen while muted; used at the unmute");
-            return applyInput();
+            return applyInput({ resumed: false });
         }
 
         if ((owners.length === 0 && lanes.length === 0) || !owners.every((one) => one.live?.setMic)) {
             // The captures restart, so those that record the sound again use the new microphone.
-            const audio = applyInput();
+            const audio = applyInput({ resumed: false });
             this.captures.abortAll();
             return audio;
         }
