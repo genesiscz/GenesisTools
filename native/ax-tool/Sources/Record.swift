@@ -2082,16 +2082,20 @@ private final class ScreenStreamHost {
         }
         let configuration = capture(true)
         Task { @MainActor in
-            do {
-                try await answer(within: Self.addSourceBudget) { try await stream.updateConfiguration(configuration) }
-                CaptureEvents.emit(["event": "state", "state": recorder.status()["state"] ?? "recording",
-                                    "muted": audio.mutedState])
-            } catch {
-                undo()
-                let off = capture(false)
-                _ = try? await answer(within: streamCallBudget) { try await stream.updateConfiguration(off) }
-                CaptureEvents.error("failed", "the stream refused \(source.rawValue) sound: \(error.localizedDescription)")
-            }
+            await answerStreamChange(
+                within: Self.addSourceBudget,
+                apply: { try await stream.updateConfiguration(configuration) },
+                done: {
+                    CaptureEvents.emit(["event": "state", "state": recorder.status()["state"] ?? "recording",
+                                        "muted": audio.mutedState])
+                },
+                refused: { error in
+                    undo()
+                    // `configuration` is the shared one, so from here it says "off" to every later update too.
+                    _ = capture(false)
+                    CaptureEvents.error("failed", "the stream refused \(source.rawValue) sound: \(error.localizedDescription)")
+                },
+                rollBack: { try await stream.updateConfiguration(configuration) })
         }
     }
 
@@ -2123,12 +2127,16 @@ private final class ScreenStreamHost {
             do {
                 try await updateCaptureConfiguration(from: previous, to: deviceId, set: { value in
                     _ = self.recorder.changeConfiguration { $0.microphoneCaptureDeviceID = value }
-                }, apply: { try await stream.updateConfiguration(configuration) })
+                }, apply: {
+                    try await answer(within: Self.addSourceBudget) { try await stream.updateConfiguration(configuration) }
+                })
                 self.micDevice = deviceId
                 audio.queue.async { audio.levels?.micID = deviceId }
                 self.emitSettings()
             } catch {
                 CaptureEvents.error("failed", "the stream refused the microphone \(deviceId): \(error.localizedDescription)")
+                // A stalled update can still apply, so the restored device is submitted after it.
+                _ = try? await answer(within: streamCallBudget) { try await stream.updateConfiguration(configuration) }
             }
         }
     }
@@ -2450,6 +2458,20 @@ func listedContent(_ requested: Set<CGWindowID>, timeout: TimeInterval = 1, firs
 func windowExists(_ id: CGWindowID) -> Bool {
     guard let info = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[CFString: Any]] else { return true }
     return info.contains { ($0[kCGWindowNumber] as? CGWindowID) == id }
+}
+
+/// A stream change that a supervisor waits for. The refusal is reported within `budget`, before the stream is put
+/// back, because putting it back can stall as long again and the supervisor gives up on a late answer.
+@MainActor
+func answerStreamChange(within budget: TimeInterval, apply: @escaping () async throws -> Void, done: () -> Void,
+                        refused: (Error) -> Void, rollBack: @escaping () async throws -> Void) async {
+    do {
+        try await answer(within: budget, apply)
+        done()
+    } catch {
+        refused(error)
+        _ = try? await answer(within: streamCallBudget, rollBack)
+    }
 }
 
 func awaitResult<T>(timeoutSeconds: Double = 30, _ operation: @escaping () async throws -> T) throws -> T {

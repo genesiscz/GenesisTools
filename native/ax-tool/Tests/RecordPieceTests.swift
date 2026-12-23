@@ -85,4 +85,40 @@ final class RecordPieceTests: XCTestCase {
         }
         XCTAssertFalse(recorder.streamHasFailed)
     }
+
+    func testAStopCannotPassBetweenAPictureCheckAndItsHandoff() throws {
+        let feed = ScreenshotFeed(filter: SCContentFilter(), configuration: SCStreamConfiguration(),
+                                  recorder: recorder(out: try directory())) { _ in }
+        let stopped = DispatchSemaphore(value: 0)
+        var handedOff = 0
+        feed.admit(generation: 0) {
+            handedOff += 1
+            Task.detached {
+                try? await feed.stopCapture()
+                stopped.signal()
+            }
+            XCTAssertEqual(stopped.wait(timeout: .now() + 0.3), .timedOut)
+        }
+        XCTAssertEqual(stopped.wait(timeout: .now() + 5), .success)
+        feed.admit(generation: 0) { handedOff += 1 }
+        XCTAssertEqual(handedOff, 1)
+    }
+
+    @MainActor
+    func testARefusedStreamChangeIsReportedBeforeTheStreamIsPutBack() async throws {
+        var order: [String] = []
+        let started = Date()
+        var reportedAfter: TimeInterval = .infinity
+        await answerStreamChange(
+            within: 0.1,
+            apply: { try await Task.sleep(nanoseconds: 3_000_000_000) },
+            done: { order.append("done") },
+            refused: { _ in
+                order.append("refused")
+                reportedAfter = Date().timeIntervalSince(started)
+            },
+            rollBack: { await MainActor.run { order.append("rollBack") } })
+        XCTAssertEqual(order, ["refused", "rollBack"])
+        XCTAssertLessThan(reportedAfter, 2)
+    }
 }

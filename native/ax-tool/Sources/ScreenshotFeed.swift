@@ -246,13 +246,23 @@ final class ScreenshotFeed: CaptureFeed {
         guard let buffer = CMSampleBufferGetImageBuffer(sample) else {
             throw screenshotError("a screenshot came without a picture")
         }
-        guard queue.sync(execute: { self.generation }) == generation else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         let stamp = CMSampleBufferGetPresentationTimeStamp(sample)
         let onHostClock = stamp.isNumeric && abs(CMTimeGetSeconds(CMTimeSubtract(now, stamp))) < 5
         let time = onHostClock ? stamp : now
-        recorder.frameQueue.async { [recorder] in
-            recorder.consume(buffer, timestamp: time)
+        admit(generation: generation) {
+            recorder.frameQueue.async { [recorder] in
+                recorder.consume(buffer, timestamp: time)
+            }
+        }
+    }
+
+    /// Runs `handOff` only for a picture of the current generation, and holds `queue` while it does, so
+    /// `stopCapture` cannot return between the check and the handoff.
+    func admit(generation: Int, _ handOff: () -> Void) {
+        queue.sync {
+            guard generation == self.generation else { return }
+            handOff()
         }
     }
 }
