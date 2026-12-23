@@ -50,7 +50,7 @@ import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
 import { opus } from "./clip";
-import { askedLines } from "./lines";
+import { askedLines, playedSpan } from "./lines";
 import type { TruthLedger } from "./types";
 
 const RATE = 16000;
@@ -456,14 +456,16 @@ async function page(): Promise<void> {
         const clips = join(cache, "clips", id);
         mkdirSync(clips, { recursive: true, mode: 0o700 });
         for (const line of picked) {
-            // "Play line" ends with the words, so nobody waits through the pause before the next line.
-            const heard = prepared.spoken?.[line.index];
-            const start = heard ? Math.max(line.fromSec, heard.fromSec - EDGE_SEC) : line.fromSec;
-            const end = heard ? Math.min(line.toSec, heard.toSec + EDGE_SEC) : line.toSec;
+            const row = only?.get(`${id}#${line.index}`);
+            const { startSec: start, endSec: end } = playedSpan({
+                line,
+                spoken: prepared.spoken?.[line.index],
+                asked: row,
+                edgeSec: EDGE_SEC,
+            });
             const from = Math.max(0, start - CONTEXT_SEC);
             const lead = start - from;
             const seconds = Math.min(prepared.durationSec, end + CONTEXT_SEC) - from;
-            const row = only?.get(`${id}#${line.index}`);
             if (row) {
                 checkSpelling({ row, choices });
             }

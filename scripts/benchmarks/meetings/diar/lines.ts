@@ -108,6 +108,25 @@ export function lineOfClip(
 }
 
 /**
+ * What "Play line" plays: the words of the line, so nobody waits through the pause before the next one. A row's own
+ * times are played as they were asked for.
+ */
+export function playedSpan(options: {
+    line: { fromSec: number; toSec: number };
+    spoken: { fromSec: number; toSec: number } | undefined;
+    asked: { fromSec?: number; toSec?: number } | undefined;
+    edgeSec: number;
+}): { startSec: number; endSec: number } {
+    const { line, spoken, asked, edgeSec } = options;
+    const own = asked?.fromSec !== undefined && asked.toSec !== undefined;
+    const heard = own ? undefined : spoken;
+    return {
+        startSec: heard ? Math.max(line.fromSec, heard.fromSec - edgeSec) : line.fromSec,
+        endSec: heard ? Math.min(line.toSec, heard.toSec + edgeSec) : line.toSec,
+    };
+}
+
+/**
  * The lines of a page that asks for exactly these rows. A row's own times win over the candidate of the same number: the
  * page plays the seconds that were asked for. A row without times needs a candidate line.
  */

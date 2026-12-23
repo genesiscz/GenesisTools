@@ -60,16 +60,7 @@
  * learn into the replay store's library, never into the user's.
  */
 import assert from "node:assert/strict";
-import {
-    copyFileSync,
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    realpathSync,
-    unlinkSync,
-    writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -86,7 +77,6 @@ import {
 import { voiceLibrarySchema } from "@genesiscz/utils/meetings/voice-library";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
-import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import { KEPT_LINE_VOICES_FILE } from "../../../../src/meetings/lib/engine/embedding/KeptLineVoices";
 import type { RecordingReport } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
@@ -99,7 +89,7 @@ import { readSourceCopy, type SourceCopyRef, saveSourceCopy } from "../../../../
 import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArm } from "../own/arms";
-import { joinOwnPeople, keepOwnVoices, stageArm } from "../own/stage";
+import { joinOwnPeople, keepOwnVoices, stageArm, stageKeptVoices } from "../own/stage";
 import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import { finishedRunFiles } from "./finished";
@@ -414,11 +404,6 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
     if (asIs) {
         mkdirSync(root, { recursive: true, mode: 0o700 });
         cloneInto(join(sourceRoot, meeting), folder);
-        // The voices an earlier run found: a replay measures the grouping of this code, so it must listen itself.
-        const kept = join(folder, "evidence", KEPT_DETECTIONS_FILE);
-        if (existsSync(kept)) {
-            unlinkSync(kept);
-        }
     } else {
         mkdirSync(join(folder, "evidence"), { recursive: true, mode: 0o700 });
     }
@@ -501,14 +486,15 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
               clone: cloneInto,
           })
         : moved;
-    const heard = join("evidence", KEPT_DETECTIONS_FILE);
-    if (!known && !asIs && args["kept-voices"] && existsSync(join(sourceRoot, meeting, heard))) {
-        cloneInto(join(sourceRoot, meeting, heard), join(folder, heard));
-        const lines = keptLineVoices(meeting);
-        if (existsSync(lines)) {
-            cloneInto(lines, join(folder, "evidence", KEPT_LINE_VOICES_FILE));
-        }
-    }
+    stageKeptVoices({
+        from: join(sourceRoot, meeting),
+        to: folder,
+        lineVoices: keptLineVoices(meeting),
+        asIs,
+        armed: known !== undefined,
+        keptVoices: args["kept-voices"],
+        clone: cloneInto,
+    });
 
     const bare = recordMode() === "bare";
     writeJson(join(folder, "meeting.json"), bare ? meetingRecordSchema.parse(bareRecord(blind)) : blind);
