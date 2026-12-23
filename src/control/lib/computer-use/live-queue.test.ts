@@ -25,6 +25,7 @@ interface Row {
     modal?: boolean;
     id?: string;
     focused?: boolean;
+    selected?: boolean;
 }
 interface Window {
     id: number;
@@ -121,6 +122,7 @@ function pretend(name: string, pid: number, rows: Row[], options: World) {
                     AXValue: row.value,
                     ...(row.id ? { AXIdentifier: row.id } : {}),
                     ...(row.focused ? { AXFocused: "1" } : {}),
+                    ...(row.selected ? { AXSelected: "1" } : {}),
                     ...(row.modal ? { AXModal: "1" } : {}),
                     ...(row.disabled ? { AXEnabled: "0" } : {}),
                     actions: row.role === "AXButton" || row.role === "AXCheckBox" ? ["AXPress"] : [],
@@ -1441,7 +1443,28 @@ test("a yes to a key counts only while the focus is where the question said", as
     });
     expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
     expect(w.app.sent).toEqual([]);
-    expect(w.prompts[1]).toContain("the focus changed");
+    expect(w.prompts[1]).toContain("the focus or the selection changed");
+});
+
+test("a yes to a menu item or a key counts only for the rows that were selected", async () => {
+    for (const step of ['menu "Edit > Delete"', 'key "cmd+backspace"']) {
+        const rows = (selected: string): Row[] => [
+            { ...button("Report A"), selected: selected === "A" },
+            { ...button("Report B"), selected: selected === "B" },
+        ];
+        const w = world({
+            rows: rows("A"),
+            menus: ["Edit > Delete"],
+            script: [step, 'stop "moved"'],
+            confirm(_, app) {
+                app.rows.splice(0, 2, ...rows("B"));
+                return "yes";
+            },
+        });
+        expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+        expect(w.app.sent).toEqual([]);
+        expect(w.prompts[1]).toContain("the focus or the selection changed");
+    }
 });
 
 test("after a takeover a key does not go to another focus", async () => {
@@ -1460,7 +1483,7 @@ test("after a takeover a key does not go to another focus", async () => {
     });
     await w.run();
     expect(w.app.sent).toEqual([]);
-    expect(w.prompts[1]).toContain("the focus changed");
+    expect(w.prompts[1]).toContain("the focus or the selection changed");
 });
 
 test("a yes to a text counts only for the field that was shown", async () => {

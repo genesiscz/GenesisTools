@@ -160,6 +160,17 @@ test("Return is free only in a field that says it searches", () => {
     expect(riskyKey("cmd+return", "Search mail")).toBe(true);
 });
 
+test("the words of an identifier count one by one", () => {
+    for (const name of ["deleteAccount", "btnDelete", "HTMLDelete", "delete-account", "step2Delete"]) {
+        expect([name, riskyText(name)]).toEqual([name, true]);
+    }
+    for (const name of ["deletedItemsList", "nextButton", "tabBar"]) {
+        expect([name, riskyText(name)]).toEqual([name, false]);
+    }
+    expect(["userPassword", "apiKeyField", "pinCode"].every(secretText)).toBe(true);
+    expect(["pinnedNotes", "shippingAddress"].some(secretText)).toBe(false);
+});
+
 test("a field for a secret is known by its name", () => {
     for (const label of ["Password", "Heslo", "PIN", "CVC", "API key", "Číslo karty"]) {
         expect([label, secretText(label)]).toEqual([label, true]);

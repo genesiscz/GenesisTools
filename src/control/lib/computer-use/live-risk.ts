@@ -85,10 +85,15 @@ export function plainWords(text: string) {
         .join(" ")} `;
 }
 
+/** The text as it is, and with the words of an identifier such as `deleteAccount` or `HTMLDelete` apart. */
+function readings(text: string) {
+    const apart = text.replace(/(\p{Ll}|\d)(?=\p{Lu})|(\p{Lu})(?=\p{Lu}\p{Ll})/gu, "$1$2 ");
+    return [foldText(text), foldText(apart)];
+}
+
 /** True when a control with this text may do something that cannot be undone, or when nobody can tell. */
 export function riskyText(text: string) {
-    const plain = foldText(text);
-    return risky.test(plain) || unreadable.test(plain);
+    return readings(text).some((plain) => risky.test(plain) || unreadable.test(plain));
 }
 
 const quoted = `["„“”]([^"„“”\\r\\n]{1,120})["“”]`;
@@ -174,7 +179,7 @@ export function isTrash(label: string) {
 
 /** A field that a person fills in, never a model. */
 export function secretText(label: string) {
-    return secrets.test(foldText(label));
+    return readings(label).some((plain) => secrets.test(plain));
 }
 
 const harmlessKeys =
