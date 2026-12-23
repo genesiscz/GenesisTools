@@ -44,3 +44,9 @@ This exists because inside a **git worktree** any `bunx` call creates a partial 
   gets the same treatment, and after a run of a suite with a user-data sink, check the target folder.
 - **zsh does not split an unquoted variable:** `bun run test $PATHS` with several paths in one variable runs nothing
   ("filters did not match"). Pass the paths as separate words and read the pass count.
+- **A test of a child process that hangs until its limit, in a big parallel run only, can be bun itself.** On 2026-12-23
+  (bun 1.4.2) `Bun.spawnSync(["git", …])` did not return although git had ended: the test worker ran at 97 % CPU and
+  `ps` showed its child as `<defunct>`. Every later `spawnSync` of that worker waited for its limit too, so
+  `rm.test.ts` lost its hook after 120 s and four calls of the retention tests took 30 s each. Three smaller runs of
+  the same files did not repeat it. Look for the `<defunct>` child before you blame the test or git, and run the file
+  alone. Give a `spawnSync` in product code a `timeout`, and never read its missing answer as "no".
