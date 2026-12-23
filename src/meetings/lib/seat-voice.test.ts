@@ -1820,6 +1820,30 @@ withFfprobe(
     }
 );
 
+withFfprobe("a run that cannot hear single lines forgets the voices that an earlier run sorted", async () => {
+    const { runSuggest } = await import("./suggest-run");
+    const { KeptDetections, SORTED_VOICES_FILE } = await import("./engine/diarization/KeptDetections");
+    const { store, record, kept } = await heardMeeting();
+    const keep = spyOn(KeptDetections.prototype, "keepSorted");
+    const run = () => runSuggest({ store, record: store.read(record.id)!, rules: ["speakers", "evidence"] });
+    await run();
+    const from = keep.mock.calls[0]![0];
+    keep.mockRestore();
+    const file = join(store.folder(record.id), "evidence", SORTED_VOICES_FILE);
+    const rows = () => SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }).rows.length;
+    await kept.keepSorted(from, {
+        turns: [{ group: "0", fromSample: 0, toSample: DECODE_RATE }],
+        voices: [{ group: "0", vector: [1, 0], seconds: 1 }],
+    });
+    expect(rows()).toBe(1);
+
+    // Another model than the one that grouped the voices, so no single line can be compared with them.
+    const embed = () => ({ embedding: [1, 0] });
+    spyOn(voice, "localVoiceBackend").mockReturnValue({ model: `campplus:${"e".repeat(64)}`, embed });
+    await run();
+    expect(rows()).toBe(0);
+});
+
 withFfprobe("a threshold preview plans what suggest writes, and hears the recording once", async () => {
     const { previewSuggestionRuns, runSuggest } = await import("./suggest-run");
     const { store, record, kept, decode } = await heardMeeting();

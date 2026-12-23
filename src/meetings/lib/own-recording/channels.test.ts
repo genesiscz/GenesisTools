@@ -401,6 +401,24 @@ describe("an echo that only the words show", () => {
         const own = line("mic", 10, 12, "Možná bychom poslali krátkou zprávu zítra.");
         expect(withoutEcho([spanning, own])).toEqual([spanning, own]);
     });
+
+    test("words that the call said earlier in its line are no echo later in it", () => {
+        const call = {
+            ...line(
+                "system",
+                0,
+                25,
+                "Možná bychom poslali krátkou zprávu zítra. Potom otevřeme nový seznam všech rostlin."
+            ),
+            spoken: [
+                [0, 5],
+                [20, 25],
+            ] as const,
+        };
+        const repeats = line("mic", 21, 24, "Bychom poslali krátkou zprávu zítra.");
+        const echo = line("mic", 21, 24, "Otevřeme nový seznam všech rostlin.");
+        expect(withoutEcho([call, repeats, echo])).toEqual([call, repeats]);
+    });
 });
 
 test("a speech model that reads nothing is stopped, also while its first clip still waits to be written", async () => {

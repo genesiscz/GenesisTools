@@ -620,6 +620,11 @@ export class RecordingInputs {
                   })
               )
             : detected;
+        if (!voices) {
+            // This run names the voices as they were heard, so a comparison must not read what another run sorted.
+            await this.keepSorted(pcm, detected, undefined);
+        }
+
         const observation = new RecordingObservations({
             pcm,
             clock,
@@ -749,12 +754,19 @@ export class RecordingInputs {
             sampleRate: rate,
             ...(maxVoices === undefined ? {} : { maxVoices }),
         });
-        const { opened } = this.request;
-        await KeptDetections.of(opened.store.folder(opened.record.id)).keepSorted(
-            { pcmDigest: pcm.address.pcmDigest, turns, encoder: route.embeddingDigest },
-            sorted
-        );
+        await this.keepSorted(pcm, route, sorted);
         return sorted ? route.withVoices(sorted) : route;
+    }
+
+    /** The sorted voices of the route for the comparison between meetings, or none. */
+    private keepSorted(
+        { address: { pcmDigest } }: VerifiedPcm,
+        { result: { turns }, embeddingDigest: encoder }: DetectedRoute,
+        sorted: Parameters<KeptDetections["keepSorted"]>[1]
+    ): Promise<void> {
+        const { opened } = this.request;
+        const kept = KeptDetections.of(opened.store.folder(opened.record.id));
+        return kept.keepSorted({ pcmDigest, turns, encoder }, sorted);
     }
 
     /** The voices of single lines, when this mode names whole voices with the model that grouped them. */

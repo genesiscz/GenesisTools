@@ -24,6 +24,27 @@ function longWords(text: string): string[] {
         .filter((word) => word.length > 3);
 }
 
+/** A line has one text for all its speech, so the time of a word is an estimate, with this error for the line's speech. */
+const WORD_ERROR = { sec: 1.5, share: 0.1 };
+
+/** The long words of a call line that it says during another line, by their place in its text and in its speech. */
+function wordsDuring(call: SpokenLine, line: SpokenLine): string[] {
+    const stretches = spokenOf(call);
+    const speechSec = stretches.reduce((sum, [from, to]) => sum + to - from, 0);
+    const error = WORD_ERROR.sec + WORD_ERROR.share * speechSec;
+    const words = longWords(call.text);
+    return words.filter((_word, index) => {
+        let left = ((index + 0.5) / words.length) * speechSec;
+        const own = stretches.find(([from, to]) => {
+            const isHere = left <= to - from;
+            left -= isHere ? 0 : to - from;
+            return isHere;
+        });
+        const at = own ? own[0] + left : call.endSec;
+        return spokenOf(line).some(([from, to]) => from - error <= at && at <= to + error);
+    });
+}
+
 /**
  * The lines without the echo that the sound did not show (`echoShares` misses a part of it when the loudspeakers
  * distort). It is the call's words in the call's order while the call says them. A person who repeats somebody does it
@@ -41,7 +62,10 @@ export function withoutEcho<Line extends SpokenLine>(lines: readonly Line[]): Li
         const during = ofCall.filter((call) =>
             spokenOf(call).some(([from, to]) => spokenOf(line).some(([start, end]) => from < end && start < to))
         );
-        const same = inBoth(words, longWords(during.map((call) => call.text).join(" ")));
+        const same = inBoth(
+            words,
+            during.flatMap((call) => wordsDuring(call, line))
+        );
         return same < ECHO_WORDS || same < words.length / 2;
     });
 }
