@@ -612,7 +612,24 @@ export class Hands extends Reach {
             return { ...place, risky: control.risky || isTrash(control.name), control };
         };
         await this.settle();
-        const ends = async () => ({ from: await end(step.from), to: await end(step.to) });
+        // A place in the picture comes first: it can read a window that repaints, and a name is then found in that look.
+        const isToFirst = "name" in step.from && !("name" in step.to);
+        /** Both ends in one look at the window. While one is searched for, the other can move or be replaced. */
+        const ends = async () => {
+            for (let tries = 0; tries < PLACE_TRIES; tries++) {
+                const first = await end(isToFirst ? step.to : step.from);
+                const { page } = this;
+                const second = await end(isToFirst ? step.from : step.to);
+                if (this.page === page || !(first.control || second.control)) {
+                    return isToFirst ? { from: second, to: first } : { from: first, to: second };
+                }
+            }
+
+            throw new Halt(
+                "hold",
+                `${nameStep(step)}: the window changed each time while the two ends were looked up.`
+            );
+        };
         const asked = await ends();
         const isAsked = Boolean(question) || asked.to.risky;
         const { state } = this.page;

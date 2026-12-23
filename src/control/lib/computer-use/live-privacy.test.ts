@@ -146,6 +146,9 @@ test("a key with a known prefix is hidden, however short its parts are", () => {
     ]) {
         const key = `${prefix.join("-")}${short}`;
         expect(hideText(`Use ${key} now`)).toBe("Use [hidden] now");
+        // Without a digit, and longer than the shortest long run.
+        const letters = `${prefix.join("-")}${"a".repeat(15)}-${"b".repeat(18)}`;
+        expect(hideText(`Use ${letters} now`)).toBe("Use [hidden] now");
     }
     expect(hideText("meeting-notes-for-the-quarter-final-v2")).toBe("meeting-notes-for-the-quarter-final-v2");
 });
