@@ -1,5 +1,5 @@
 import { existsSync, unlinkSync } from "node:fs";
-import { copyFile, lstat, readFile, rename } from "node:fs/promises";
+import { copyFile, type FileHandle, lstat, open, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { CLONE_ONLY } from "@genesiscz/utils/fs/clone";
@@ -18,6 +18,9 @@ export interface ShareTrackedResult {
 
 /** File calls in flight. 14,458 files took 14.9 s with 1, 4.8 s with 8 and 2.4 s with 24 (load 100, 2026-12-22). */
 const JOBS = 24;
+
+/** What one side of a compare holds: whole files of 128 MiB in 24 jobs held 6 GiB. */
+const COMPARE_CHUNK_BYTES = 64 * 1024;
 
 /** A list of the tracked files reads the index. */
 const LISTS = { ms: 120_000, reason: "it lists every tracked file of the worktree" };
@@ -90,9 +93,7 @@ async function replaceWithClone({ source, target, temp }: { source: string; targ
 
     try {
         await copyFile(source, temp, CLONE_ONLY);
-        const [clone, written] = await Promise.all([readFile(temp), readFile(target)]);
-
-        if (!clone.equals(written)) {
+        if (!(await sameBytes(temp, target))) {
             unlinkSync(temp);
             return null;
         }
@@ -110,6 +111,43 @@ async function replaceWithClone({ source, target, temp }: { source: string; targ
 
         throw err;
     }
+}
+
+/** Whether two files hold the same bytes, compared in fixed-size chunks. */
+export async function sameBytes(left: string, right: string, chunkBytes = COMPARE_CHUNK_BYTES): Promise<boolean> {
+    await using a = await open(left);
+    await using b = await open(right);
+    const first = Buffer.alloc(chunkBytes);
+    const second = Buffer.alloc(chunkBytes);
+
+    for (;;) {
+        const [read, other] = await Promise.all([fill(a, first), fill(b, second)]);
+
+        if (read !== other || !first.subarray(0, read).equals(second.subarray(0, other))) {
+            return false;
+        }
+
+        if (read === 0) {
+            return true;
+        }
+    }
+}
+
+/** Reads until the buffer is full or the file ends, and returns how much it read. */
+async function fill(file: FileHandle, buffer: Buffer): Promise<number> {
+    let filled = 0;
+
+    while (filled < buffer.length) {
+        const { bytesRead } = await file.read(buffer, filled, buffer.length - filled, null);
+
+        if (bytesRead === 0) {
+            break;
+        }
+
+        filled += bytesRead;
+    }
+
+    return filled;
 }
 
 async function lstatOrNull(path: string) {
