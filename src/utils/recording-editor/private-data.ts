@@ -110,7 +110,6 @@ export const PRIVATE_PATTERNS: readonly PrivatePattern[] = [
             /\b(?:api[_-]?key|token|secret|password|passwd|bearer)\b["']?\s*[:=]\s*["']?[^\s"']{8,}/gi,
             LONG_RUN,
         ],
-        valid: (value) => !/^[A-Za-z0-9_-]{32,}$/.test(value) || looksRandom(value),
     },
     {
         kind: "email",
@@ -154,7 +153,9 @@ export function findPrivateText(text: string): PrivateMatch[] {
                 const start = match.index ?? 0;
                 const end = start + value.length;
 
-                if (pattern.valid && !pattern.valid(value)) {
+                // The shape of a known key is enough, also without a digit. Only the long run must look random.
+                const generic = regex === LONG_RUN;
+                if (generic ? !looksRandom(value) : pattern.valid && !pattern.valid(value)) {
                     continue;
                 }
 
@@ -162,7 +163,7 @@ export function findPrivateText(text: string): PrivateMatch[] {
                     continue;
                 }
 
-                found.push({ kind: pattern.kind, start, end, value, ...(regex === LONG_RUN ? { generic: true } : {}) });
+                found.push({ kind: pattern.kind, start, end, value, ...(generic ? { generic } : {}) });
             }
         }
     }

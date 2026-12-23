@@ -1619,6 +1619,21 @@ test("a yes to a drag counts only for the two ends that were shown", async () =>
     }
 });
 
+test("a start of a drag that is replaced while the end is searched for gets nothing", async () => {
+    const w = world({
+        rows: [said("Report"), said("Trash")],
+        script: ['drag "Report" to "Trash"', 'stop "replaced"'],
+        confirm(_, app) {
+            app.rows.splice(1, 1);
+            setTimeout(() => app.rows.splice(0, 1, { ...said("Report"), id: "another" }, said("Trash")), 60);
+            return "yes";
+        },
+    });
+    expect(await w.run()).toMatchObject({ ok: false, completed: 0 });
+    expect(w.app.sent).toEqual([]);
+    expect(w.prompts[1]).toContain("the control changed while the user decided");
+});
+
 test("an answer is no proof when the caller asked for one", async () => {
     const file = join(tmpdir(), `live-queue-${crypto.randomUUID()}.txt`);
     const w = world({
