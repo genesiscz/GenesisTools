@@ -27,6 +27,26 @@ public func matchTitle(_ wanted: String, in titles: [String]) -> TitleMatch {
     return .missing
 }
 
+/// The items written exactly as `wanted`, else all of them: a title that only compares the same never competes with
+/// the exact one.
+public func exactFirst<Item>(_ found: [Item], named wanted: String, title: (Item) -> String) -> [Item] {
+    let exact = found.filter { title($0) == wanted }
+    return exact.isEmpty ? found : exact
+}
+
+/// The part of a scroll area chain that `frame` may draw in, after an element of `role`.
+public func reactionClip(_ clip: CGRect, role: String?, frame: CGRect?) -> CGRect {
+    guard role == "AXScrollArea", let frame else { return clip }
+    return clip.intersection(frame)
+}
+
+/// Whether a person can see any of an element: it has a size, and its scroll areas do not cut all of it away.
+public func isOnView(_ frame: CGRect?, clip: CGRect) -> Bool {
+    guard let frame, frame.width > 0, frame.height > 0 else { return false }
+    let shown = frame.intersection(clip)
+    return !shown.isNull && shown.width > 0 && shown.height > 0
+}
+
 public enum PressOutcome: Equatable {
     case returned(AXError)
     /// The press did not return, and a window or a sheet is there that was not there before.
@@ -59,11 +79,13 @@ public struct ReactionElement: Equatable {
     public let label: String
     public let text: String
     public let enabled: Bool
+    public let onView: Bool
 
-    public init(label: String, text: String, enabled: Bool) {
+    public init(label: String, text: String, enabled: Bool, onView: Bool = true) {
         self.label = label
         self.text = text
         self.enabled = enabled
+        self.onView = onView
     }
 }
 
@@ -89,13 +111,16 @@ public struct ReactionRequest: Equatable {
 
     /// The text counts wherever a person reads it: in a label, a value or the name of the control itself.
     public func isTriggered(by element: ReactionElement) -> Bool {
+        guard element.onView else { return false }
         let wanted = comparableTitle(when)
         return [element.label, element.text].contains { comparableTitle($0).contains(wanted) }
     }
 
     /// Positions of the controls to press, by the exact name first.
     public func targets(in elements: [ReactionElement]) -> [Int] {
-        let exact = elements.indices.filter { elements[$0].label == label }
-        return exact.isEmpty ? elements.indices.filter { comparableTitle(elements[$0].label) == comparableTitle(label) } : exact
+        let named = elements.indices.filter {
+            elements[$0].onView && comparableTitle(elements[$0].label) == comparableTitle(label)
+        }
+        return exactFirst(named, named: label) { elements[$0].label }
     }
 }

@@ -65,4 +65,27 @@ final class LiveHandsTests: XCTestCase {
             XCTAssertNil(MenuRequest(argv), "\(argv)")
         }
     }
+
+    func testTheExactMenuItemWinsOverOneThatOnlyComparesTheSame() {
+        let items = ["Éxport…", "Export", "export..."]
+        XCTAssertEqual(exactFirst(items, named: "Export") { $0 }, ["Export"])
+        XCTAssertEqual(exactFirst(items, named: "EXPORT") { $0 }, items)
+        XCTAssertEqual(exactFirst(["Copy", "Copy"], named: "Copy") { $0 }.count, 2, "two exact items stay ambiguous")
+    }
+
+    func testAReactionSeesNothingThatIsOffTheView() throws {
+        let area = reactionClip(.infinite, role: "AXScrollArea", frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertTrue(isOnView(CGRect(x: 10, y: 90, width: 20, height: 20), clip: area))
+        XCTAssertFalse(isOnView(CGRect(x: 10, y: 140, width: 20, height: 20), clip: area), "scrolled out")
+        XCTAssertFalse(isOnView(CGRect(x: 10, y: 10, width: 0, height: 20), clip: area))
+        XCTAssertFalse(isOnView(nil, clip: .infinite))
+        XCTAssertTrue(isOnView(CGRect(x: -500, y: 900, width: 20, height: 20), clip: reactionClip(.infinite, role: "AXGroup", frame: .zero)))
+
+        let request = try XCTUnwrap(ReactionRequest(["900", "--when", "Ready", "--label", "Continue"]))
+        let hidden = ReactionElement(label: "AXStaticText", text: "Ready", enabled: false, onView: false)
+        XCTAssertFalse(request.isTriggered(by: hidden))
+        let offscreen = ReactionElement(label: "Continue", text: "", enabled: true, onView: false)
+        let shown = ReactionElement(label: "CONTINUE", text: "", enabled: true)
+        XCTAssertEqual(request.targets(in: [offscreen, shown]), [1])
+    }
 }
