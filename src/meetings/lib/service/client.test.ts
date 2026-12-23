@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MEETING_FILE, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { JSON_RPC_ERRORS, RpcError } from "@genesiscz/utils/rpc/errors";
+import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { MEETINGS_PROTOCOL, type MeetingsEvent, type MeetingsHello } from "./api";
@@ -17,7 +18,7 @@ import {
     type MeetingsEventMessage,
     SocketMeetingsClient,
 } from "./client";
-import { startMeetingsService } from "./service";
+import { MEETINGS_CALL_BEAT_MS, startMeetingsService } from "./service";
 
 const CODE = "0123456789ab";
 const hello: MeetingsHello = { role: "cli", protocol: MEETINGS_PROTOCOL, code: CODE, pid: 4242 };
@@ -230,6 +231,20 @@ describe("meetings clients", () => {
             const refused = await failure(client.subscribe(filter, () => {}));
             expect(refused).toBeInstanceOf(RpcError);
             expect(refused instanceof RpcError ? refused.code : undefined).toBe(JSON_RPC_ERRORS.invalidParams);
+        }
+    });
+
+    test("a writing of our own recording waits for the service's beats, which come after the usual deadline", async () => {
+        const first = await startService(scratchDir());
+        const client = await SocketMeetingsClient.connect(first.service.entry, hello);
+        closing.push(() => client.close());
+        const sent = spyOn(RpcSocketClient.prototype, "call").mockResolvedValue({});
+
+        try {
+            await client.call("meeting.transcribe", { meeting: RETRO.id });
+            expect(sent.mock.calls[0]?.[2]?.timeoutMs).toBeGreaterThan(MEETINGS_CALL_BEAT_MS);
+        } finally {
+            sent.mockRestore();
         }
     });
 

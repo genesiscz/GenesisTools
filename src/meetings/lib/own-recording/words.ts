@@ -28,7 +28,7 @@ import { peopleOfOwnRecording } from "./people";
 import { recorderTracksOf } from "./recorder-tracks";
 import { ownWordsLanguage } from "./setting";
 import { TrackSound } from "./track-sound";
-import { writeTwoChannels } from "./two-channels";
+import { holdsPlacement, writeTwoChannels } from "./two-channels";
 import type { OwnWordsMade, OwnWordsPlan } from "./words-schema";
 import { type OpenSpeechWriter, openModelWriter, type Said, saidSchema } from "./write-down";
 
@@ -347,6 +347,8 @@ export async function transcribeOwnRecording(
     options: OwnWordsOptions & {
         signal?: AbortSignal;
         onProgress?: (doneSec: number, totalSec: number) => void;
+        /** The speech is measured before the first clip, in batches. */
+        onMeasured?: () => void;
         /** Tests pass fakes, so no model runs. */
         openWriter?: OpenSpeechWriter;
         listener?: Listener;
@@ -379,13 +381,14 @@ async function writeDown(
     options: Parameters<typeof transcribeOwnRecording>[0],
     inputs: Awaited<ReturnType<typeof inputsOf>>
 ): Promise<MadeOwnWords> {
-    const { signal, onProgress, listener } = options;
+    const { signal, onProgress, onMeasured, listener } = options;
     const { record, folder, tracks, provider, model, language } = inputs;
     const channels = await measureOwnChannels({
         folder,
         tracks,
         ...(signal ? { signal } : {}),
         ...(listener ? { listener } : {}),
+        ...(onMeasured ? { onMeasured } : {}),
     });
 
     if (!channels) {
@@ -498,9 +501,11 @@ async function publish(options: {
     }
 
     // Before the record says that these are the lines, so the engine finds the sound of every line.
+    const kept = recordSourceAudio(record);
     const audio =
-        recordSourceAudio(record) ??
-        (await writeTwoChannels({ folder, sourceMeetingId: record.id, tracks, ...(signal ? { signal } : {}) }));
+        kept && holdsPlacement(kept.path, tracks)
+            ? kept
+            : await writeTwoChannels({ folder, sourceMeetingId: record.id, tracks, ...(signal ? { signal } : {}) });
     const people = peopleOfOwnRecording({ store, record, timelineZeroMs: timeline.zeroMs });
     const outcome: { use: OwnWordsPlan["use"] } = { use: "lines" };
     let before: string | undefined;

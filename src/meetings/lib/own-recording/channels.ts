@@ -186,8 +186,6 @@ export function readOwnChannels(folder: string, tracks: readonly SoundTrack[]): 
 const ECHO_SHARE = 0.5;
 /** Another number measures the echo of every piece again, and its speech stays. */
 const ECHO_RULE = 1;
-/** Two pieces that touch by less than this are neighbours of different minutes. */
-const MIN_SHARED_SEC = 1;
 /** A good length for the fit of one room response. */
 const WINDOW_SEC = 60;
 /** Twenty pieces are ten minutes of both tracks: a stop loses no more than their work. */
@@ -210,15 +208,16 @@ function recordedAt(piece: SoundPiece): number {
     return piece.stretch?.recordedZeroSec ?? piece.zeroSec;
 }
 
-/** The call pieces that were recorded at the same time as a microphone piece. */
+/**
+ * The call pieces whose sound can be in a microphone piece: also one that ended just before it, because the echo comes
+ * late, so the reach of the fit (`ECHO_REACH_SEC`) counts on both sides.
+ */
 function callBeside(mic: OwnPiece, pieces: readonly OwnPiece[]): OwnPiece[] {
-    const fromSec = recordedAt(mic.piece);
-    const toSec = fromSec + mic.piece.durationSec;
+    const fromSec = recordedAt(mic.piece) - ECHO_REACH_SEC;
+    const toSec = recordedAt(mic.piece) + mic.piece.durationSec + ECHO_REACH_SEC;
     return pieces.filter(
         ({ side, piece }) =>
-            side === "system" &&
-            Math.min(toSec, recordedAt(piece) + piece.durationSec) - Math.max(fromSec, recordedAt(piece)) >=
-                MIN_SHARED_SEC
+            side === "system" && recordedAt(piece) < toSec && recordedAt(piece) + piece.durationSec > fromSec
     );
 }
 
@@ -303,8 +302,10 @@ export async function measureOwnChannels(options: {
     tracks: readonly SoundTrack[];
     signal?: AbortSignal;
     listener?: Listener;
+    /** After each saved batch, so a caller with a deadline hears that a long measurement goes on. */
+    onMeasured?: () => void;
 }): Promise<OwnChannels | undefined> {
-    const { folder, tracks, signal, listener = new FrameModelListener() } = options;
+    const { folder, tracks, signal, listener = new FrameModelListener(), onMeasured } = options;
     const placedPieces = ownPieces(folder, tracks);
     // A file that a step of the clock cuts has a piece on each side, and it is measured once, as a file.
     const pieces = [...new Map(placedPieces.toReversed().map((own) => [own.file, own])).values()].toReversed();
@@ -376,6 +377,7 @@ export async function measureOwnChannels(options: {
         }
 
         log.debug({ folder, measured: Math.min(open.length, at + BATCH), of: open.length }, "own tracks measured");
+        onMeasured?.();
     }
 
     return ownChannels(placedPieces, saved, listener.id);

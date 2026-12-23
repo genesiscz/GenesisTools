@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
@@ -10,6 +11,7 @@ import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { OpenedMeeting } from "../opened-meeting";
 import { meetingsHandlers } from "../service/handlers";
 import { appendAudioRow, type SoundPiece, type SoundTrack } from "../sound";
+import { saveSoundClock } from "../sound-clock";
 import { sourceRefOf } from "../sources";
 import { DECODE_RATE, noise, writePcm16 } from "../testing/signals";
 import { prepareOwnRecording } from "./after-recording";
@@ -208,6 +210,20 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
         ]);
     });
 
+    test("a call piece that ended just before a microphone piece is still compared with it, the echo comes late", async () => {
+        const listener = new ToneListener();
+        const quiet = new Float32Array(6 * DECODE_RATE);
+        const mics = [await piece("mic-1", 0, quiet), await piece("mic-2", 6, quiet)];
+        const calls = [await piece("call-1", 0, quiet)];
+        await measureOwnChannels({ folder, tracks: [track("mic-raw", mics), track("system", calls)], listener });
+
+        const saved = SafeJSON.parse(readFileSync(join(folder, OWN_CHANNELS_FILE), "utf8")) as {
+            pieces: Array<{ file: string; echo?: { against: string[] } }>;
+        };
+        expect(saved.pieces.find(({ file }) => file === "audio/mic-2.wav")?.echo?.against).toEqual([
+            "audio/call-1.wav",
+        ]);
+    });
     test("a step of the clock moves the speech after it, drops what has no place, and measures nothing again", async () => {
         const listener = new ToneListener();
         const quiet = new Float32Array(6 * DECODE_RATE);
@@ -303,6 +319,21 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
 
         await expect(stalled).rejects.toThrow("did not write the two channels");
     });
+
+    test.skipIf(!Bun.which("ffmpeg"))(
+        "an encoder that stops early says why, not only that the pipe broke",
+        async () => {
+            const gone = { path: join(folder, "audio", "gone.m4a"), zeroSec: 0, durationSec: 600 };
+            const failed = writeTwoChannels({
+                folder,
+                sourceMeetingId: "failed",
+                tracks: [track("mic-raw", [gone])],
+                encoder: ["/bin/sh", "-c", "echo 'no space left' >&2; exit 3"],
+            });
+
+            await expect(failed).rejects.toThrow(/exit 3\): no space left/);
+        }
+    );
 });
 
 /** Writes each tone down as the name of who makes it, and counts the clips and the models. */
@@ -563,6 +594,18 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(readOwnWords(folder)?.transcript).toHaveLength(3);
     });
 
+    test("a second writing after the clock moved a track writes the two channels again, else keeps them", async () => {
+        const { store, id, folder, run } = await recorded({ mic: mic(), call: call() });
+        const audio = () => store.read(id)!.audio!.sources!.recorder!.path;
+        await run(toneWriter().open);
+        const first = audio();
+        await run(toneWriter().open);
+        expect(audio()).toBe(first);
+
+        saveSoundClock(folder, { version: 1, sources: { mic: { correctionSec: 1, pieces: 1, clear: 1 } } });
+        await run(toneWriter().open);
+        expect(audio()).not.toBe(first);
+    });
     test("the lines bring the owner of this Mac and the people of the call window into the meeting", async () => {
         const { store, id, folder, run } = await recorded({ mic: mic(), call: call() });
         const earlier = async (self: string, recordedBy?: { owner: false; from: string }) => {
