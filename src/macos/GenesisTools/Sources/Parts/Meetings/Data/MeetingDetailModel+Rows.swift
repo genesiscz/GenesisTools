@@ -606,10 +606,9 @@ extension MeetingDetailModel {
             }
             if changed.parts.contains("transcript") { transcriptChanged() }
             if changed.parts.contains("summary") { summary.refresh() }
-            if changed.parts.contains("speakers") {
-                if speakers != .idle { readSpeakers(quiet: true) }
-                sourcesChanged()
-            }
+            if changed.parts.contains("speakers"), speakers != .idle { readSpeakers(quiet: true) }
+            // The sources report also reads our own words and the record, so "show" alone changes it.
+            if changed.parts.contains("show") || changed.parts.contains("speakers") { sourcesChanged() }
             if changed.parts.contains("timeline"), timeline != .idle { readTimeline(quiet: true) }
         case .wordTimingsChanged:
             transcriptChanged()

@@ -18,11 +18,8 @@ struct MeetingSourcesSection: View {
             .padding(.horizontal, 8).padding(.vertical, 4)
             Divider()
         } else if let failure = detail.sources.failure {
-            NoticePill(text: "The sources did not load: \(failure.sentence)", more: failure.detail, tone: .error, fixes: [
-                .button("Retry", symbol: "arrow.clockwise") { detail.readSources(quiet: false) },
-                failure.detailsFix { detail.readSources(quiet: false) },
-            ])
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            failure.inline("The sources did not load", form: .compact) { detail.readSources(quiet: false) }
+                .padding(.horizontal, 14).padding(.vertical, 8)
             Divider()
         }
     }

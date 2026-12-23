@@ -8,6 +8,7 @@ import type { MeetingEvidence } from "@genesiscz/utils/meetings/sources";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { OpenedMeeting } from "../opened-meeting";
+import { meetingsHandlers } from "../service/handlers";
 import { appendAudioRow, type SoundPiece, type SoundTrack } from "../sound";
 import { sourceRefOf } from "../sources";
 import { DECODE_RATE, noise, writePcm16 } from "../testing/signals";
@@ -621,6 +622,29 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(readdirSync(join(folder, "audio")).toSorted()).toEqual(["mic.wav", "system.wav"]);
         expect(readFileSync(store.path(id), "utf8")).toBe(before);
         expect(readOwnWords(folder)?.transcript).toHaveLength(3);
+    });
+
+    test("the service tells that a comparison transcript changed, so a window reads its sources again", async () => {
+        const { store, id, other } = await recorded({
+            mic: mic(),
+            call: call(),
+            sources: { wisprflow: { meetingId: "abc" } },
+        });
+        const handlers = meetingsHandlers({
+            store: () => store,
+            linkedSource: () => other,
+            config: async () => meetingsConfigSchema.parse({}),
+            ownWords: { openWriter: toneWriter().open, listener: new ToneListener() },
+        });
+        const told: unknown[] = [];
+        const context = { emit: (event: string, params: unknown) => told.push([event, params]) };
+        const answer = await handlers["meeting.transcribe"](
+            { meeting: id },
+            context as unknown as Parameters<(typeof handlers)["meeting.transcribe"]>[1]
+        );
+
+        expect(answer).toMatchObject({ use: "comparison" });
+        expect(told).toEqual([["meeting.changed", { meeting: id, parts: ["show"] }]]);
     });
 
     test("a run that stopped goes on with the clips that are left, and changes nothing before its end", async () => {

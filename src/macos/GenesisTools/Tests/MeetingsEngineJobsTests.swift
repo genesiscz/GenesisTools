@@ -776,6 +776,10 @@ final class MeetingsSourcesTests: XCTestCase {
         XCTAssertFalse(detail.sourcesStale)
         detail.sourcesChanged()
         XCTAssertTrue(detail.sourcesStale)
+        // A comparison transcript is told as "show" alone, and the report reads it too.
+        detail.sourcesStale = false
+        detail.receive(.meetingChanged(try EngineJSON.decode(MeetingsAPI.MeetingChanged.self, #"{"meeting":"a","parts":["show"]}"#)))
+        XCTAssertTrue(detail.sourcesStale)
         XCTAssertEqual(detail.sources, .loaded(try report(SourcesJSON.plain)))
     }
 }
