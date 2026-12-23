@@ -1,9 +1,7 @@
+import { existsSync } from "node:fs";
 import { toFloat32AudioWindow } from "@genesiscz/utils/audio/converter";
-import { logger } from "@genesiscz/utils/logger";
-import type { SoundPiece } from "../sound";
+import { pieceSpan, type SoundPiece } from "../sound";
 import { SPEECH_RATE } from "./listen";
-
-const { log } = logger.scoped("meetings-own-sound");
 
 /** The decoder's longest window. */
 const WINDOW_SEC = 60;
@@ -38,20 +36,26 @@ export class TrackSound {
         private readonly signal?: AbortSignal
     ) {}
 
-    /** The pieces that hold sound of this time, in order. */
+    /** The pieces that hold sound of this time, in order. A removed file holds none. */
     piecesIn(fromSec: number, toSec: number): SoundPiece[] {
-        return this.pieces.filter(({ zeroSec, durationSec }) => zeroSec < toSec && zeroSec + durationSec > fromSec);
+        return this.pieces.filter((piece) => {
+            const span = pieceSpan(piece);
+            return span.fromSec < toSec && span.toSec > fromSec && existsSync(piece.path);
+        });
     }
 
-    /** Samples at `SPEECH_RATE`; silence where no piece holds the time. */
+    /** Samples at `SPEECH_RATE`; silence where no piece holds the time. A piece that does not decode throws. */
     async samples(fromSec: number, toSec: number): Promise<Float32Array> {
         const target = new Float32Array(Math.max(0, Math.round((toSec - fromSec) * SPEECH_RATE)));
 
         for (const piece of this.piecesIn(fromSec, toSec)) {
             const sound = await this.decode(piece);
             const offset = Math.round((piece.zeroSec - fromSec) * SPEECH_RATE);
-            const from = Math.max(0, -offset);
-            const to = Math.min(sound.length, target.length - offset);
+            // Only the file's seconds that `zeroSec` holds for: a clock step cuts one file into two pieces.
+            const first = Math.round((piece.stretch?.fromSec ?? 0) * SPEECH_RATE);
+            const end = piece.stretch ? Math.round(piece.stretch.toSec * SPEECH_RATE) : sound.length;
+            const from = Math.max(first, -offset);
+            const to = Math.min(sound.length, end, target.length - offset);
 
             if (from < to) {
                 target.set(sound.subarray(from, to), from + offset);
@@ -68,16 +72,8 @@ export class TrackSound {
             return known;
         }
 
-        let sound: Float32Array;
-
-        try {
-            sound = await decodePiece(piece, this.signal);
-        } catch (error) {
-            this.signal?.throwIfAborted();
-            log.warn({ error, file: piece.path }, "a piece of our own recording does not decode; it counts as silence");
-            sound = new Float32Array(0);
-        }
-
+        // Never silence in place of a failure: the caller would publish it and cache what was heard in it.
+        const sound = await decodePiece(piece, this.signal);
         this.decoded.set(piece, sound);
 
         for (const old of [...this.decoded.keys()].slice(0, -KEPT_PIECES)) {

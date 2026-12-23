@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -19,6 +19,8 @@ import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
 import { appendCallReading } from "./readings";
 import { ownRecordingSource } from "./source";
+import { TrackSound } from "./track-sound";
+import { writeTwoChannels } from "./two-channels";
 import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
 import { type OpenSpeechWriter, openModelWriter } from "./write-down";
 
@@ -262,6 +264,44 @@ describe.skipIf(!Bun.which("ffmpeg"))("speech on our own tracks", () => {
         await Bun.write(join(folder, OWN_CHANNELS_FILE), '{"version":1,');
         expect(readOwnChannels(folder, tracks)).toBeUndefined();
     });
+
+    test("each piece holds only the seconds of its stretch, and a file that does not decode throws", async () => {
+        const made = await piece(
+            "stepped",
+            0,
+            tones(30, [
+                [0, 10, ROOM_HZ, 0.1],
+                [10, 20, ROOM_HZ, 0.2],
+                [20, 30, ROOM_HZ, 0.3],
+            ])
+        );
+        const sound = new TrackSound([
+            { ...made, stretch: { fromSec: 0, toSec: 10, recordedZeroSec: 0 } },
+            { ...made, zeroSec: -4, stretch: { fromSec: 20, toSec: 30, recordedZeroSec: 0 } },
+        ]);
+        const samples = await sound.samples(0, 30);
+        const loudest = (sec: number) =>
+            Math.max(...samples.subarray(sec * SPEECH_RATE, (sec + 1) * SPEECH_RATE).map(Math.abs));
+
+        expect([5, 12, 18, 28].map((sec) => Math.round(loudest(sec) * 10) / 10)).toEqual([0.1, 0, 0.3, 0]);
+
+        const broken = join(folder, "audio", "broken.m4a");
+        writeFileSync(broken, "no sound at all");
+        await expect(new TrackSound([{ path: broken, zeroSec: 0, durationSec: 5 }]).samples(0, 5)).rejects.toThrow();
+    });
+
+    test.skipIf(!Bun.which("ffmpeg"))("an encoder that stalls ends at the deadline", async () => {
+        const gone = { path: join(folder, "audio", "gone.m4a"), zeroSec: 0, durationSec: 120 };
+        const stalled = writeTwoChannels({
+            folder,
+            sourceMeetingId: "stalled",
+            tracks: [track("mic-raw", [gone])],
+            encoder: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+            deadlineMs: 500,
+        });
+
+        await expect(stalled).rejects.toThrow("did not write the two channels");
+    });
 });
 
 /** Writes each tone down as the name of who makes it, and counts the clips and the models. */
@@ -348,6 +388,31 @@ describe("an echo that only the words show", () => {
         ];
         expect(withoutEcho([call, ...stay])).toEqual([call, ...stay]);
     });
+
+    test("a line that spans a silence of the call takes nothing from the microphone in that silence", () => {
+        const spanning = {
+            ...line("system", 0, 25, "Možná že bychom poslali krátkou zprávu zítra ráno."),
+            spoken: [
+                [0, 5],
+                [20, 25],
+            ] as const,
+        };
+        const own = line("mic", 10, 12, "Možná bychom poslali krátkou zprávu zítra.");
+        expect(withoutEcho([spanning, own])).toEqual([spanning, own]);
+    });
+});
+
+test("a speech model that reads nothing is stopped, also while its first clip still waits to be written", async () => {
+    const writer = openModelWriter(
+        { provider: "none", model: "none", language: "auto" },
+        { command: [process.execPath, "-e", "setInterval(() => {}, 1000)"], firstClipMs: 500 }
+    );
+
+    try {
+        await expect(writer.write(new Float32Array(60 * 16_000))).rejects.toThrow("stopped");
+    } finally {
+        writer.close();
+    }
 });
 
 let stores = 0;
@@ -506,6 +571,40 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
             openWriter: () => ({ write, close: () => undefined }),
         });
         expect(transcript.map(({ speaker }) => speaker)).toEqual(["Speaker 2"]);
+    });
+
+    test("a microphone line in a silence of the call stays, although a line of the call spans that time", async () => {
+        const { opened } = await recorded({
+            mic: tones(40, [[10, 12, ROOM_HZ, 0.3]]),
+            call: tones(40, [
+                [1, 5, CALL_HZ, 0.3],
+                [20, 25, CALL_HZ, 0.3],
+            ]),
+        });
+        const text = "Pošleme krátkou zprávu zítra.";
+        const { transcript } = await transcribeOwnRecording({
+            opened: opened(),
+            listener: new ToneListener(),
+            openWriter: () => ({
+                write: async (samples) => [{ text, fromSec: 0, toSec: samples.length / SPEECH_RATE }],
+                close: () => undefined,
+            }),
+        });
+        expect(transcript.map(({ speaker }) => speaker)).toEqual(["Speaker 2", "Speaker 1"]);
+    });
+
+    test("a first publication that fails leaves no transcript behind", async () => {
+        const { store, folder, run } = await recorded({ mic: mic(), call: call() });
+        const write = spyOn(store as unknown as { write(): void }, "write").mockImplementation(() => {
+            throw new Error("the disk is full");
+        });
+
+        try {
+            await expect(run(toneWriter().open)).rejects.toThrow("the disk is full");
+            expect(existsSync(join(folder, OWN_TRANSCRIPT_FILE))).toBe(false);
+        } finally {
+            write.mockRestore();
+        }
     });
 
     test("another source keeps its lines: our words are saved beside them and the record does not change", async () => {

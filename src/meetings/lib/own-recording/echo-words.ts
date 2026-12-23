@@ -6,6 +6,12 @@ interface SpokenLine {
     startSec: number;
     endSec: number;
     text: string;
+    /** Where in the line's time somebody spoke; a line can span a long silence. Absent: the whole line. */
+    spoken?: ReadonlyArray<readonly [number, number]>;
+}
+
+function spokenOf({ spoken, startSec, endSec }: SpokenLine): ReadonlyArray<readonly [number, number]> {
+    return spoken ?? [[startSec, endSec]];
 }
 
 /** So many words of a microphone line, and at least half of them, are the call's words: the line is an echo. */
@@ -25,14 +31,16 @@ function longWords(text: string): string[] {
  */
 export function withoutEcho<Line extends SpokenLine>(lines: readonly Line[]): Line[] {
     const ofCall = lines.filter(({ side }) => side === "system");
-    return lines.filter(({ side, startSec, endSec, text }) => {
-        const words = side === "mic" ? longWords(text) : [];
+    return lines.filter((line) => {
+        const words = line.side === "mic" ? longWords(line.text) : [];
 
         if (words.length < ECHO_WORDS) {
             return true;
         }
 
-        const during = ofCall.filter((call) => call.startSec < endSec && startSec < call.endSec);
+        const during = ofCall.filter((call) =>
+            spokenOf(call).some(([from, to]) => spokenOf(line).some(([start, end]) => from < end && start < to))
+        );
         const same = inBoth(words, longWords(during.map((call) => call.text).join(" ")));
         return same < ECHO_WORDS || same < words.length / 2;
     });
