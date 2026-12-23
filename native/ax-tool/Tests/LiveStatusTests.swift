@@ -37,4 +37,15 @@ final class LiveStatusTests: XCTestCase {
         XCTAssertNil(line?.lingerMs)
         XCTAssertNil(StatusLine.read(Data(#"{"title":"x","detail":"","mark":"shiny"}"#.utf8)))
     }
+
+    func testTheYoungerOfTwoRunsThatStartedTogetherMovesAway() {
+        for place in [StatusLayout.Place.top, .bottom] {
+            let slot = StatusLayout.frame(place: place, visible: visible, taken: [])
+            let second = StatusLayout.settle(slot, place: place, visible: visible, older: [slot])
+            XCTAssertFalse(second.intersects(slot))
+            XCTAssertTrue(visible.contains(second))
+            XCTAssertEqual(StatusLayout.settle(second, place: place, visible: visible, older: [slot]), second)
+            XCTAssertEqual(StatusLayout.settle(slot, place: place, visible: visible, older: []), slot)
+        }
+    }
 }
