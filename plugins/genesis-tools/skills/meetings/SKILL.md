@@ -15,7 +15,8 @@ every command. The judgement lives here.
 Compare two copies of one saved source with `tools meetings diff <left> <right>` or `meetings.diff({ left, right })`.
 Cut an exact track range with `tools meetings play <id> --track <kind> --at <t> --to <t> --save` or `meetings.play({ meeting, track, atSec, toSec, save: true })`.
 Start capture with `tools meetings record start` or `meetings.recordStart({ meeting })` in the node REPL.
-`tools meetings autostart` and `meetings.autostart()` report the latest failed or partial start, its time and delivery.
+`tools meetings autostart` and `meetings.autostart()` say which sources start a recording, and report the latest failed or partial start, its time and delivery.
+`tools meetings autostart on --source recorder` or `meetings.autostart("on", "recorder")` records each call in Teams or Google Meet, without Wispr Flow. Without a source it is Wispr Flow's switch. Turn one on or off only when the user asks.
 `meetings.config.get("global.capture.soundWithoutScreen")` reads the sound-only fallback setting (default on).
 `tools meetings watch --once` or `meetings.watchOnce()` runs a watcher tick, including the permission preflight.
 
@@ -25,6 +26,32 @@ Start capture with `tools meetings record start` or `meetings.recordStart({ meet
 hold all the words, without case or accents, with names and terms corrected. Narrow it with `--project`, `--person`,
 `--since` and `--until`; `--json` gives the typed result. Each hit carries its meeting, time, speaker, line and the
 `tools meetings play` command for it. Use it before you read transcripts by hand. Quote a phrase as one argument.
+
+## What each source of a meeting gave
+
+`tools meetings sources <meeting>` (REPL: `meetings.sources({ meeting })`) says which source gave the words, and how much of
+the meeting each one saw and heard: words, channels, speaking marks, people and sound, with the reason for what is missing.
+Read it before you explain why a meeting has few names: "Speaking marks: Read for 7 of 178 minutes" is the answer. It only
+reads. `incomplete` names what all sources together do not cover.
+
+`tools meetings sources check --since <date>` (REPL: `meetings.sourcesCheck({ since })`) says for each recording whether the
+speakers that our own recorder read from the call window can be believed: `works`, `gaps`, `silent` (nobody was ever marked),
+`unread` or `no-call`. To repair a reader, use `--json`: `problems` has the codes, and `shape.path` is a file with masked trees
+of the window. Its `classes` list starts with the class names that come and go with the voices, so a new speaker mark is near
+the top. A `works` proves a name only when `compared` has another source.
+
+## A recording without a transcript
+
+`tools meetings transcribe <meeting>` (REPL: `meetings.transcribe({ meeting })`) writes our own recorder's sound down with
+a local model, for a recording that no other source has. Read the preview first: `--dry-run`, or
+`meetings.transcribePreview({ meeting })`. It takes minutes, and a stopped run goes on where it was. After a recording the
+engine's job does this by itself, so check `tools meetings jobs --meeting <meeting>` before you start one. The user turns
+that off with `tools meetings jobs set ownWords off`, or in Settings → Meetings → Engine.
+
+- 🛑 `--provider <name>` of a cloud provider sends the sound to a server and can cost money. Use it only when the user
+  names the provider.
+- The words come from a speech model and hold mistakes, most of all in names and terms. Do not quote one as exact.
+- `use: "comparison"` means that another source owns the lines: nothing in the meeting changed.
 
 ## The summary of a meeting
 
@@ -60,13 +87,20 @@ recent meeting, check whether that run is over: `tools meetings jobs --meeting <
 `await meetings.jobs.list({ meeting })`. A job row says its `state`, why it waits (`waitsFor.text`), its step
 (`progress`) and what it left (`result`, with `notes` on what the meeting lacked).
 
+A run that starts by itself waits for the final lines: a meeting app writes a draft during the call and replaces it
+minutes after the end, with other lines and other speakers. Do not decide lines of a meeting that ended minutes ago.
+
 | CLI | REPL |
 |---|---|
 | `jobs follow <job>` (live, exit 0 done, 1 failed or cancelled) | `meetings.jobs.log(id, after)` and `meetings.jobs.show(id)` |
 | `jobs start <meeting>` | `meetings.jobs.start({ meeting })` |
+| `jobs start <meeting> --on-power` (many meetings: only on power, after every other job) | `meetings.jobs.start({ meeting, onPower: true })` |
 | `jobs cancel <job>` | `meetings.jobs.cancel(id)` |
 | `jobs settings [--project <name>]` | `meetings.jobs.settings({ project })` |
 | `jobs set engine.afterAnswers off` | `meetings.jobs.set({ key: "engine.afterAnswers", value: "off" })` |
+| `jobs set engine.otherMeetings off` | `meetings.jobs.set({ key: "engine.otherMeetings", value: "off" })` |
+| `jobs set witnesses name` (facts of a meeting name its voices, and teach no other meeting) | `meetings.jobs.set({ key: "meetings.voices.witnesses", value: "name" })` |
+| `jobs set unknown each` (every meeting asks about an unknown voice itself) | `meetings.jobs.set({ key: "meetings.voices.unknown", value: "each" })` |
 | `jobs set engine.afterRecording off` | `meetings.jobs.set({ key: "engine.afterRecording", value: "off" })` |
 
 While the job runs, `suggest` and `finish` refuse with `job-running`: add `--wait`, or follow the job and repeat the
@@ -78,6 +112,11 @@ A minute after the user's last statement about who speaks, or when their `listen
 `answers` guesses the other lines again. It uses the voices an earlier run saved and asks no model, so do not run
 `suggest` for that: wait for the job. Your own decisions start no job. When its `notes` say that the voices are not saved,
 `jobs start <meeting>` hears the recording once; ask the user first, because it takes minutes of processor time.
+
+Ten minutes after the last answer or voice correction in any meeting, jobs with the trigger `voices` run in the other
+meetings where the changed voice gives a line another name. `reason` says why ("The voice of Alice got better in another
+meeting."). So after the user corrects a voice sample, do not run `suggest` over the old meetings: their names
+follow. Only a meeting whose voices are saved can follow (`jobs start <meeting>` hears it once).
 
 ## Engine mode per project and meeting
 
@@ -111,21 +150,37 @@ with `tools meetings models set <key> <value> [--project <name>]` (`--clear` rem
 ## Why a voice has its name
 
 In `automatic`, each anonymous voice of the recording gets one guess for all its lines from two witnesses: the sound
-(its prints, or who the call showed speaking) and the words (who is called by name and answers, the verbs a person uses
+(its prints, and the facts of the meeting: whom the call marked, who was muted or away, who sat at the microphone) and
+the words (who is called by name and answers, the verbs a person uses
 about themselves, how the person talks in confirmed lines of other meetings). Nothing here applies a name.
 
 - `tools meetings evidence <meeting> --raw` lists them as `voices`, and `await meetings.open(id).lines({ withSuggested:
   true })` returns the same list beside the lines; each line's `voiceGroup` is its voice there. A row has the `state`,
   what the `sound` and the `words` say, the rules with up to three line indices, and the open `question`.
+- `facts` in a row are what the meeting itself knows: `witness`, `person`, `says` (`is` or `is-not`) and `seconds`.
+  `sound.witnessed` means that they name the voice for sure. `tools meetings show <meeting>` prints them as sentences,
+  and so does the reason of each line (`rows <meeting> --json`, `await meetings.open(id).items.rows()`). A voice named this way
+  still asks once when the person has no saved sample. Never answer that question yourself: the answer teaches a voice.
+- `meetings.voices.witnesses` (`teach`, the default, `name` or `off`) is the owner's decision. Read it with
+  `tools meetings jobs settings --json` or `await meetings.jobs.settings()`, and never change it unasked.
+- `askedIn` in a row means that the question about this voice is open in another meeting (`meeting`, `question`), because
+  the voice speaks in both. Answer nothing here: the answer there starts the run that names it here. `answer` in it is the
+  person who was answered. `tools meetings voices unknown --json` or `await meetings.voices.unknown()` lists each unknown
+  person of several meetings with `voices[]` (`id`, `meeting`, `question`, `state`: `asks`, `waits` or `none`).
+- When a person says that two of these voices are not the same, save it with `tools meetings voices apart <id> [<other id>…]`
+  or `await meetings.voices.apart({ voice, from })` (`--undo`, `undo: true`). Never do it from your own doubt.
 - `agreed` asks nothing. `voice-only`, `words-only`, `conflict` and `neither` ask one question for the whole voice. The
   answer names the lines that its clip plays; the voice's other lines take the name as a guess with a percentage. A
   voice with too little speech asks nothing. Read the quoted lines before you answer such a question yourself, and never
   answer it from the percentage.
+- A run closes an older question about single lines (`evidence.retired: "voice-decides"`) when the lines have a decided
+  name, or their voice has a sure name or a question of its own. A later run opens it again when that ends.
 - A question with `evidence.reason: "contradicted-answer"` asks about lines that an earlier answer gave to one person
   while another person's voice is heard in them. Its answer changes exactly the lines in `evidence.contradiction.lines`;
   the first person, or a skip, keeps them. Only a person who hears the clip can answer: `tools meetings listen
   <meeting> --item Q3`, or the window. `rows` and `await meetings.open(id).items.rows()` list it like any question.
 - `[Person 1]` is a voice nobody could name. It is no person: do not add it to the people.
+- A witness `transcript` on a voice means that only the source wrote this name. It is a guess, and the voice still asks.
 - `words.witness` (`tools meetings models set`) is `rules` by default, `off` keeps the sound alone, and `model` also
   asks a model once about the voices the rules leave open. The rules know Czech and Slovak.
 - A line that a room person and a call person share comes as two guesses (`voices`, `segments` and
@@ -154,7 +209,8 @@ scratch folders stops at its folder bound, it says so (REPL: `{ stopped: { folde
 search a smaller folder with `GENESIS_TOOLS_AGENT_SCRATCH_ROOT=<folder> tools meetings locate <id>`.
 
 To name one line, run `tools meetings people assign <meeting> <person> --line <time>` (REPL:
-`meeting.speakers.assign("<person>", ["12:34"])`). When several people speak on the line, name nobody: `tools meetings
+`meeting.speakers.assign("<person>", ["12:34"])`). When two lines start together, the answer names both; give one as
+`12:34#41`. When several people speak on the line, name nobody: `tools meetings
 people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.several(["12:34"])`). `tools meetings finish` prints this command when lines have no name.
 
 ## Procedure (three-pass)
@@ -229,8 +285,9 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
      `voices --json` (`await meetings.voices.list({ scope })`) names the decision and item that taught each sample in
      `samples[].decision`. `soundsLike` and `otherLine` mark a sample that supports no name. `nearHeard` is the number
      of samples a person played that decided it: those of `soundsLike`, or else those of its own person.
-   - `meetings.voices.wholeVoices` (`off`, the default, or `answers`; a project's own value is
-     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. It is the
+   - `meetings.voices.wholeVoices` (`answers` or `off`; a project's own value is
+     `projects.<name>.voices.wholeVoices`) lets an answer teach the whole voice it names, for guesses only. When it is
+     not set, only an answer in a meeting without a project or about a voice of several meetings does. It is the
      owner's decision too: read it with `tools meetings config show --json` or `await meetings.config.get()`, and
      never change it yourself. An agent's answer never teaches a whole voice.
    - A join of two recordings that both use a speaker label (`Speaker 1`) gives the later recording's lines that label
@@ -428,7 +485,7 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
    from before the clean-window key); that tier supports guesses only and never teaches the library. `listen` still
    asks one clip at a time in `automatic`. An answer names the lines its clip plays. When the question is about one whole
    voice, the voice's other lines also change: they take the name as a guess. The voice library learns less than that:
-   one sample, cut from the sound the clip played, unless `meetings.voices.wholeVoices` is on.
+   one sample, cut from the sound the clip played. `meetings.voices.wholeVoices` says when the whole voice helps too.
 4. Continue with steps 5 to 7 above.
 
 ## Hard rules
@@ -455,7 +512,8 @@ people assign <meeting> --several --line <time>` (REPL: `meeting.speakers.severa
 ## Listening quality and voice evidence
 
 Open Settings → Meetings → Microphone test, or use `tools meetings levels --seconds 60 --stream`.
-`await meetings.levels({seconds: 60})` returns the final live reading. Say something with playback stopped,
+`await meetings.levels({seconds: 60})` returns the final live reading. It tests the microphone that a recording would
+use now, so never a Bluetooth one that no app uses; `warnings` names the one it tests instead. Say something with playback stopped,
 then play something while quiet. Missing samples and measured silence have different meanings. A recording's
 saved dBFS, microphone share, device names, mute state and calibration are available without a transcript:
 `tools meetings evidence <meeting> --levels --json` or `await meetings.levels({meeting: "<meeting>"})`.
@@ -538,11 +596,15 @@ A quality outlier flags a clip to listen to. The owner decides whether it needs 
 | Preview forgetting the clip. | `voices remove "$person" --sample "$id" --preview --json` | `meetings.voices.remove({ id, person, preview: true })` |
 | Apply that preview. | `voices remove "$person" --sample "$id" --plan-token "$planToken" --json` | `meetings.voices.remove({ id, person, planToken })` |
 | Undo the applied correction. | `voices undo "$token" --json` | `meetings.voices.undo({ token })` |
+| Who speaks in several meetings and has no name? | `voices unknown --json` | `meetings.voices.unknown()` |
+| These two unknown voices are two people. | `voices apart "$id" "$other" --json` | `meetings.voices.apart({ voice: id, from: [other] })` |
 | Which names did agents confirm from samples that were corrected later? | `voices recheck --json`, then `voices recheck --apply --json` | `meetings.voices.recheck()`, then `meetings.voices.recheck({ apply: true })` |
 | Which lines did answers from before 2026-12-22 name outside the clip of their question? | `items recheck --json`, then `items recheck --apply --json` | `meetings.items.recheck()`, then `meetings.items.recheck({ apply: true })` |
 | Undo that recheck of answers. | `items recheck --undo "$token" --json` | `meetings.items.undoRecheck({ token })` |
 
-A correction also opens the names that agents confirmed from the voice alone while the person had the sample
+A correction keeps the guesses that rest on the sample, open and marked (`evidence.note`), until a run compares their
+voice again. In a meeting whose voices are not saved that is the next full run. The Undo of an answer that gave a sample does the same
+in other meetings. A correction also opens the names that agents confirmed from the voice alone while the person had the sample
 (`confirmed: true` in `affected`): they are suggestions again, and the next guess run decides them. So do not confirm a
 name because its voice score is high. Confirm it when something else supports it: the words, the attendance, the owner.
 
@@ -587,9 +649,15 @@ can tolerate. The stronger side needs at least two independent matches. At the d
 match and ten call matches suggest a remote seat. The range is 0 to 0.5, inclusive. Set it to 0 to require
 every match to be on the same side.
 
-Set `global.capture.recorders.native.audio.mode` to `session` for continuous sound in 60-second files; the default
-`pieces` records the sound inside the screen pieces, where sound between two pieces can be missing, and `record status`
+The sound is continuous in 60-second files (`global.capture.recorders.native.audio.mode` `session`, the default);
+`pieces` records it inside the screen pieces, where sound between two pieces can be missing, and `record status`
 explains a fall back.
+
+The recorder's microphone follows the call (`global.capture.recorders.native.audio.follow`: `call`, `system`, `off`).
+Before you explain a far or missing voice, read which microphone was used: `sources <meeting>` (REPL
+`meetings.sources({ meeting })`) and `show <meeting>` name each one with its reason and the stretches where it heard the
+person very quietly (`recording.microphones`, `recording.quietSpans`). On a running recording: `r.audio.microphone()` and
+`r.on("microphone", callback)`. `global.capture.quietMicrophone` is `notify`, `store` or `off`.
 
 A display with a never-capture window (HazeOver) slows the whole screen for every capture stream on it. `record status`
 names such apps and says whether the frames come by screenshot and the system sound through the audio tap; `record cost`
@@ -601,6 +669,12 @@ The recorded sound (`audio/`, `audio.jsonl` in each meeting folder) is kept for 
 after `global.capture.retentionDays` (365 days; the screen text in `ocr.jsonl` stays, and so does the picture of a frame whose OCR is missing, failed or blank), but the sound goes only when `global.capture.audioRetentionDays` is set,
 that many days after the meeting's newest capture file. While it is unset, the `tools rm` cleanup presets also keep the
 recorded sound. Set it when recordings must not stay on disk.
+
+When a source ends a meeting and goes on with it later, its transcript closes the hole and our own tracks do not. A
+recording measured before 2026-12-22 then plays our microphone at the wrong seconds after it. `audio clock [<meeting>]
+--json` (REPL `meetings.audio.clock({ meeting })`) finds such recordings, and also those where one of our tracks lies more
+than 0.1 s beside the source's sound (`moved`). `--apply` (`apply: true`) saves the new clock after a backup. A voice
+sample that was cut before still plays the sound that it was cut from. Every other recording stays as it is.
 
 The kept frames are JPEG until the meeting's OCR is done. Then the watcher encodes them as WebP with
 `global.capture.frameCompression.maxKb` (400 KB) as the size target (a frame larger even at the lowest quality stays that

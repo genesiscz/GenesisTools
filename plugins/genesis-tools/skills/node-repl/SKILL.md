@@ -35,6 +35,11 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 
 | REPL call (await the result) | CLI command |
 | --- | --- |
+| `meetings.autostart("on", "recorder")` | `tools meetings autostart on --source recorder` (record each call in Teams or Google Meet; `meetings.autostart()` only reads) |
+| `meetings.callWindow()` | `tools meetings call-window --json` (who speaks and who is muted in the running call now) |
+| `meetings.sources({ meeting })` | `tools meetings sources <meeting> --json` (what each source gave: the owner of the words, and how much of the meeting each one covers) |
+| `meetings.sourcesCheck({ since })`, `meetings.sourcesCheck({ meeting })` | `tools meetings sources check --since <date> --json` (whether the speakers that our own recorder read from the call windows can be believed) |
+| `meetings.transcribePreview({ meeting })`, `meetings.transcribe({ meeting })` | `tools meetings transcribe <meeting> --dry-run`, then without it (our own recording gets its words from a local model) |
 | `meetings.lineEligibility({ meeting, line: 3 })` | `tools meetings evidence <meeting> --line-eligibility 3 --json` (fourth transcript line) |
 | `meetings.measure({ meeting })` | `bun scripts/benchmarks/meetings/room-call.ts --reference "$bundle/reference.json" --holdout "$bundle/holdout.json" --baseline "$bundle/baseline.json" --candidate "$bundle/candidate.json" --out "$report"` |
 | `meetings.voices.list({ scope: { kind: "meeting", meeting }, person })` | `tools meetings voices --meeting <meeting> --person <person> --json` |
@@ -50,8 +55,11 @@ To preview or apply a timed seat, pass `room: [{ name, fromSec: 30, toSec: 90 }]
 | `meetings.voices.play({ id })` | `tools meetings voices play <person> --sample <id>` |
 | `meetings.voices.undo({ token })` | `tools meetings voices undo <correction-token>` |
 | `meetings.voices.recheck()`, `meetings.voices.recheck({ apply: true })` | `tools meetings voices recheck --json`, with `--apply` to write |
+| `meetings.voices.unknown()`, `meetings.voices.unknown({ meeting })` | `tools meetings voices unknown [--meeting <id>] --json` |
+| `meetings.voices.apart({ voice, from })`, with `undo: true` to take it back | `tools meetings voices apart <voice> [<other>…] --json`, with `--undo` |
 | `meetings.items.recheck({ meeting })`, `meetings.items.recheck({ apply: true })` | `tools meetings items recheck [<meeting>] --json`, with `--apply` to write |
 | `meetings.items.undoRecheck({ token })` | `tools meetings items recheck --undo <token> --json` |
+| `meetings.audio.clock({ meeting })`, `meetings.audio.clock({ meeting, apply: true })` | `tools meetings audio clock [<meeting>] --json`, with `--apply` to write |
 
 For `measure`, `bundle` is the meeting record's adjacent `room-call/` folder. The REPL returns the comparison of
 held-out speaker predictions directly. The script takes a new output path in `report` and writes the same JSON there.
