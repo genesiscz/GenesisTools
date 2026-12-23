@@ -256,45 +256,63 @@ async function captureEvidenceAndClock(options: {
     }
 }
 
+/** What a read answers, and whether the copy takes it. */
+interface Kept<T> {
+    value: T;
+    write: boolean;
+}
+
 /**
- * Saves a part that may be null. A null after a saved value means the source lost the data (an import removed),
- * not that the meeting never had it, so the saved value stays and is returned.
+ * A part that may be null. A null after a saved value means the source lost the data (an import removed), not that the
+ * meeting never had it, so the saved value stays and is returned.
  */
-function keep<P extends "evidence" | "clock">(
+function keptPart<P extends "evidence" | "clock">(
     folder: string,
     part: P,
     ref: SourceCopyRef,
     value: SourceCopyParts[P]
-): SourceCopyParts[P] {
+): Kept<SourceCopyParts[P]> {
     if (value === null) {
         const saved = readSourceCopy(folder, part, ref);
 
         if (saved && saved.value !== null) {
             log.info({ folder, part }, "the source answers no data now; the record's own copy is used");
-            return saved.value;
+            return { value: saved.value, write: false };
         }
     }
 
-    saveSourceCopy(folder, part, ref, value);
-    return value;
+    return { value, write: true };
 }
 
 /**
- * Saves the meeting and returns it. No lines after a copy with lines means the source lost them (deleted or withheld in
- * the app), not that nobody spoke, so the saved meeting stays and is returned, as `keep` does for the other parts.
+ * No lines after a copy with lines means the source lost them (deleted or withheld in the app), not that nobody spoke,
+ * so the saved lines stay, inside the meeting as the source describes it now.
  */
-function keepLines(folder: string, ref: SourceCopyRef, meeting: SourceMeeting): SourceMeeting {
+function keptLines(folder: string, ref: SourceCopyRef, meeting: SourceMeeting): Kept<SourceMeeting> {
     if (meeting.transcript.length === 0) {
         const saved = readSourceCopy(folder, "meeting", ref)?.value;
 
         if (saved?.transcript.length) {
-            log.info({ folder }, "the source has no lines now; the record's own copy is used");
-            return saved;
+            log.info({ folder }, "the source has no lines now; the record's own lines are used");
+            const speakers = meeting.speakers.length > 0 ? meeting.speakers : saved.speakers;
+            return { value: { ...meeting, transcript: saved.transcript, speakers }, write: true };
         }
     }
 
-    saveSourceCopy(folder, "meeting", ref, meeting);
-    return meeting;
+    return { value: meeting, write: true };
+}
+
+function keep<P extends "evidence" | "clock">(
+    folder: string,
+    part: P,
+    ref: SourceCopyRef,
+    value: SourceCopyParts[P]
+): void {
+    const kept = keptPart(folder, part, ref, value);
+
+    if (kept.write) {
+        saveSourceCopy(folder, part, ref, kept.value);
+    }
 }
 
 /** The copy's token for `revision` when the source cannot answer one: the meeting and the clock it was read with. */
@@ -331,7 +349,7 @@ export function copyBackedSource(
         part: P,
         sourceMeetingId: string,
         read: () => Promise<SourceCopyParts[P]>,
-        save: (value: SourceCopyParts[P]) => SourceCopyParts[P]
+        choose: (value: SourceCopyParts[P]) => Kept<SourceCopyParts[P]>
     ): Promise<SourceCopyParts[P]> {
         let value: SourceCopyParts[P];
 
@@ -348,18 +366,19 @@ export function copyBackedSource(
             return saved.value;
         }
 
-        if (!saving) {
-            // Not writing must not change what a probe reads: a null answer still falls back to the copy, as keep does.
-            return value === null ? (readSourceCopy(folder, part, refOf(sourceMeetingId))?.value ?? value) : value;
+        // Chosen apart from the write: not writing must not change what a probe reads.
+        const kept = choose(value);
+
+        if (saving && kept.write) {
+            try {
+                saveSourceCopy(folder, part, refOf(sourceMeetingId), kept.value);
+            } catch (error) {
+                // A copy that cannot be written (a full disk) must not hide an answer the source gave.
+                log.warn({ error, folder, part }, "the record's source copy could not be written");
+            }
         }
 
-        try {
-            return save(value);
-        } catch (error) {
-            // A copy that cannot be written (a full disk) must not hide an answer the source gave.
-            log.warn({ error, folder, part }, "the record's source copy could not be written");
-            return value;
-        }
+        return kept.value;
     }
 
     return {
@@ -373,7 +392,7 @@ export function copyBackedSource(
                 "meeting",
                 id,
                 () => source.load(id, reach("meeting", id)),
-                (loaded) => keepLines(folder, refOf(id), loaded)
+                (loaded) => keptLines(folder, refOf(id), loaded)
             );
 
             if (first && copyHeader(folder, "meeting", refOf(id))) {
@@ -389,14 +408,14 @@ export function copyBackedSource(
                 "evidence",
                 id,
                 () => source.evidence(id),
-                (evidence) => keep(folder, "evidence", refOf(id), evidence)
+                (evidence) => keptPart(folder, "evidence", refOf(id), evidence)
             ),
         recordingClock: (id) =>
             backed(
                 "clock",
                 id,
                 () => source.recordingClock(id, reach("clock", id)),
-                (clock) => keep(folder, "clock", refOf(id), clock)
+                (clock) => keptPart(folder, "clock", refOf(id), clock)
             ),
         revision: async (id) => {
             try {

@@ -5725,6 +5725,27 @@ describe("recoverable meeting finish", () => {
         expect(flagged).toMatchObject({ mode: "automatic", committed: true });
     });
 
+    test("a finish that saved its result returns it when the settings cannot be read afterwards", async () => {
+        using _guard = isolatedRoutes();
+        const { MeetingsConfigStore } = await import("@genesiscz/utils/meetings/config");
+        const { store, params } = await fixture();
+        let committed = false;
+        const result = await finishMeeting(params, {
+            store,
+            onCommit: () => {
+                committed = true;
+            },
+            config: async () => {
+                if (committed) {
+                    throw new Error("settings unreadable");
+                }
+
+                return new MeetingsConfigStore().read();
+            },
+        });
+        expect(result).toMatchObject({ committed: true });
+    });
+
     test("one write across concurrent requests and lost replies, with a pinned payload and no hand edit lost", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();

@@ -1,4 +1,5 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { logger } from "@genesiscz/utils/logger";
 import { type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { z } from "zod";
@@ -6,6 +7,8 @@ import type { TurnCheck } from "./compute/TurnCheck";
 import type { RecordingEvidence } from "./engine/diarization/RecordingEvidence";
 import { describeMode, type ResolvedMode, resolveMode } from "./engine/modes/resolve";
 import { blindReviewPacketSchema, blindReviewSubmissionSchema } from "./engine/review/blind";
+
+const { log } = logger.scoped("meetings-finish");
 
 /**
  * The modes `finish` can run. `legacy` and `guarded` bind the `authored` publication, which only the manual polish
@@ -108,10 +111,20 @@ export async function finishMeeting(params: FinishParams, context: FinishContext
     }
 
     const result = await runFinishIntent({ ...input, mode: runnable.data }, context);
-    const { settleSharedVoices } = await import("./shared-voices/settle");
-    await settleSharedVoices({
-        store: context.store,
-        config: await (context.config?.() ?? new MeetingsConfigStore().read()),
-    });
+
+    // The finish is saved and published by now, so a failure here must not turn its result into an error.
+    try {
+        const { settleSharedVoices } = await import("./shared-voices/settle");
+        await settleSharedVoices({
+            store: context.store,
+            config: await (context.config?.() ?? new MeetingsConfigStore().read()),
+        });
+    } catch (error) {
+        log.warn(
+            { error, ref: input.ref },
+            "the finish is saved; its unknown voices were not compared with other meetings"
+        );
+    }
+
     return result;
 }

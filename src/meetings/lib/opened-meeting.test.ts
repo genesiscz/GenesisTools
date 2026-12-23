@@ -1538,9 +1538,19 @@ describe("the record's own copy of its source", () => {
         const { store, record } = await newRecord();
         const folder = store.folder(record.id);
         const meeting = await copyBackedSource(fakeSource(), folder).load("abc");
-        const emptied: TranscriptSource = { ...fakeSource(), load: async () => ({ ...meeting, transcript: [] }) };
-        expect((await copyBackedSource(emptied, folder).load("abc")).transcript).toHaveLength(2);
-        expect(readSourceCopy(folder, "meeting", ref)?.value.transcript).toHaveLength(2);
+        const emptied: TranscriptSource = {
+            ...fakeSource(),
+            load: async () => ({ ...meeting, title: "Renamed", transcript: [] }),
+        };
+        // A read that writes nothing answers the same lines.
+        const probed = await copyBackedSource(emptied, folder, { save: false }).load("abc");
+        expect([probed.title, probed.transcript.length]).toEqual(["Renamed", 2]);
+        expect(readSourceCopy(folder, "meeting", ref)?.value.title).toBe("Planning");
+
+        const loaded = await copyBackedSource(emptied, folder).load("abc");
+        expect([loaded.title, loaded.transcript.length]).toEqual(["Renamed", 2]);
+        const saved = readSourceCopy(folder, "meeting", ref)?.value;
+        expect([saved?.title, saved?.transcript.length]).toEqual(["Renamed", 2]);
     });
 
     test("a step that reads only the copy first takes the final lines the source wrote after a draft", async () => {
