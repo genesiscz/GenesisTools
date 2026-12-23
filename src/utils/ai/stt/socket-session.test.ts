@@ -39,6 +39,8 @@ function replayServer(
     const recorded: Recorded = { headers: {}, url: "", messages: [] };
     const replyOn = options.replyOn ?? "open";
     const server = Bun.serve({
+        // Without an address another process can take this port on 127.0.0.1 and answer in its place.
+        hostname: "127.0.0.1",
         port: 0,
         fetch(request, server) {
             recorded.url = request.url;
@@ -329,6 +331,7 @@ test("a socket stuck before open is ended by abort and by the connect deadline",
 test("a session_final from the replacement socket still carries what the dropped socket recognized", async () => {
     let connections = 0;
     const server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
         fetch(request, server) {
             return server.upgrade(request) ? undefined : new Response("expected websocket", { status: 400 });
