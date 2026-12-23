@@ -32,7 +32,7 @@ import { diarizers } from "../../../src/meetings/lib/engine/diarization/registry
 import { dot, unit } from "../../../src/meetings/lib/engine/embedding/vectors";
 import { encodings } from "../../../src/meetings/lib/engine/embedding/WindowEncoding";
 import { decodeTrack } from "../../../src/meetings/lib/engine/input/RecordingInputs";
-import { cluster, coverOf, pairwiseF1 } from "./diar/lines";
+import { cluster, coverSaidLine, pairwiseF1 } from "./diar/lines";
 import {
     type Excluded,
     MIN_LINES,
@@ -210,10 +210,13 @@ async function measureDiarizer(prepared: Prepared, decoded: Decoded[], id: Diari
                 continue;
             }
 
-            const { group: best, covered } = coverOf(
-                { from: line.fromSample, to: line.toSample },
-                result.turns.map((turn) => ({ from: turn.fromSample, to: turn.toSample, group: turn.group }))
-            );
+            // The group is judged on the words; the speech of a short pair stays that of the whole span.
+            const { group: best, covered } = coverSaidLine({
+                line,
+                offsetSec: prepared.pieces[pieceIndex]!.offsetMs / 1000,
+                rate: RATE,
+                turns: result.turns.map((turn) => ({ from: turn.fromSample, to: turn.toSample, group: turn.group })),
+            });
             speechSec[index] = covered / RATE;
             if (best) {
                 if (!named.has(best)) {

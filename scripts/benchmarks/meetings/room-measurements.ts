@@ -52,7 +52,8 @@ export interface Loaded {
 
 /** The identity of a preparation as it stands in its file. A measurement names its lines by position, so it carries this. */
 export function preparationDigest(prepared: PreparedRoom): string {
-    return sha256Json(prepared);
+    // The rule that gives a line its group is part of it: a measurement of the whole-span rule is measured again.
+    return sha256Json({ ...prepared, groupRule: "said" });
 }
 
 function readJson<T>(file: string): T {

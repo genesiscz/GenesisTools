@@ -36,7 +36,8 @@ export function collectTruth(options: {
     conflicts: number;
 } {
     const { record, lines, relayed } = options;
-    const found: Array<Omit<TruthLine, "answerLines">> = [];
+    /** `speaker: null`: a person withdrew the single name of the line. */
+    const found: Array<Omit<TruthLine, "answerLines" | "speaker"> & { speaker: string | null }> = [];
     const not = new Map<number, string[]>();
     const items = new Set<string>();
 
@@ -84,17 +85,17 @@ export function collectTruth(options: {
     }
 
     for (const assignment of record.speakers.assignments ?? []) {
-        if (assignment.person === undefined) {
-            continue;
-        }
-
         const matched = lines
             .startingBetween(assignment.fromSec - LINE_AT_TOLERANCE_SEC, assignment.toSec + LINE_AT_TOLERANCE_SEC)
-            .filter(({ entry }) => entry.speaker === assignment.label);
+            .filter(
+                ({ entry, index }) =>
+                    entry.speaker === assignment.label &&
+                    (assignment.transcriptLine === undefined || assignment.transcriptLine === index)
+            );
         for (const { index } of matched) {
             found.push({
                 index,
-                speaker: assignment.person,
+                speaker: assignment.person ?? null,
                 via: "assignment",
                 rank: 3,
                 at: assignment.at,
@@ -113,11 +114,16 @@ export function collectTruth(options: {
     const truth = new Map<number, TruthLine>();
     let conflicts = 0;
     for (const line of found.sort((a, b) => a.rank - b.rank || a.at.localeCompare(b.at))) {
+        if (line.speaker === null) {
+            truth.delete(line.index);
+            continue;
+        }
+
         const earlier = truth.get(line.index);
         if (earlier && !sameName(earlier.speaker, line.speaker)) {
             conflicts += 1;
         }
-        truth.set(line.index, { ...line, answerLines: named.get(line.answer)!.size });
+        truth.set(line.index, { ...line, speaker: line.speaker, answerLines: named.get(line.answer)!.size });
     }
 
     for (const [index, names] of not) {
