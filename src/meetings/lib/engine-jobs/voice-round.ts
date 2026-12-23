@@ -30,6 +30,8 @@ const roundSchema = z.object({
     /** The first and the last change of the round. */
     since: z.string(),
     last: z.string(),
+    /** Grows with every change. Two changes can carry one time, so the time does not say whether one was added. */
+    revision: z.number().optional(),
     /** When each meeting was decided in last. */
     meetings: z.record(z.string(), z.string()),
     /** The meetings where guesses are open because their sample was corrected. A run makes them again. */
@@ -42,6 +44,10 @@ const stateSchema = z.object({
     /** The usable samples when the engine looked last. The difference to those of today is what changed. */
     usable: z.array(usableRowSchema).optional(),
     round: roundSchema.optional(),
+    /** Meetings of a closed round that lost guesses and got no run yet. The next round takes them over. */
+    emptied: z.array(z.string()).optional(),
+    /** Meetings that have to compare a voice again after an answer elsewhere, and have no job for it yet. */
+    owed: z.array(z.string()).optional(),
 });
 type State = z.output<typeof stateSchema>;
 
@@ -133,14 +139,16 @@ export class VoiceRounds {
     }): Promise<void> {
         const { meeting = LIBRARY, at, restored = [] } = options;
         await this.change((state) => {
-            const { since = at, last = at, meetings = {}, emptied = [] } = state.round ?? {};
-            const still = emptied.filter((one) => !restored.includes(one));
+            const { since = at, last = at, revision = 0, meetings = {}, emptied = [] } = state.round ?? {};
+            const { emptied: carried = [], ...rest } = state;
+            const still = [...carried, ...emptied].filter((one) => !restored.includes(one));
             const without = [...new Set([...still, ...(options.emptied ?? [])])];
             return {
-                ...state,
+                ...rest,
                 round: {
                     since,
                     last: at > last ? at : last,
+                    revision: revision + 1,
                     meetings: { ...meetings, [meeting]: at },
                     ...(without.length > 0 ? { emptied: without } : {}),
                 },
@@ -148,13 +156,43 @@ export class VoiceRounds {
         });
     }
 
-    /** The engine looked at the round. One more change since then keeps it open, and only what is new counts next. */
-    async close(round: VoiceRound, usable?: UsableRow[]): Promise<void> {
-        await this.change((state) => ({
-            version: 1,
-            ...((usable ?? state.usable) ? { usable: usable ?? state.usable } : {}),
-            ...(state.round && state.round.last !== round.last ? { round: state.round } : {}),
-        }));
+    /**
+     * The engine looked at the round. One more change since then keeps it open, and only what is new counts next.
+     * `unqueued`: meetings of `emptied` that got no job, so the next round has them.
+     */
+    async close(round: VoiceRound, usable?: UsableRow[], unqueued: readonly string[] = []): Promise<void> {
+        await this.change((state) => {
+            const added =
+                state.round && (state.round.revision !== round.revision || state.round.last !== round.last)
+                    ? state.round
+                    : undefined;
+            // An open round holds its own `emptied`, which includes those of this one.
+            const emptied = added ? [] : [...new Set([...(state.emptied ?? []), ...unqueued])];
+            return {
+                version: 1,
+                ...((usable ?? state.usable) ? { usable: usable ?? state.usable } : {}),
+                ...(added ? { round: added } : {}),
+                ...(emptied.length > 0 ? { emptied } : {}),
+                ...(state.owed ? { owed: state.owed } : {}),
+            };
+        });
+    }
+
+    owed(): string[] {
+        return this.read().owed ?? [];
+    }
+
+    async owe(meetings: readonly string[]): Promise<void> {
+        if (meetings.length > 0) {
+            await this.change((state) => ({ ...state, owed: [...new Set([...(state.owed ?? []), ...meetings])] }));
+        }
+    }
+
+    async paid(meeting: string): Promise<void> {
+        await this.change(({ owed = [], ...state }) => {
+            const left = owed.filter((one) => one !== meeting);
+            return left.length > 0 ? { ...state, owed: left } : state;
+        });
     }
 
     private async change(edit: (state: State) => State): Promise<void> {

@@ -30,6 +30,8 @@ import { errorText } from "../shared";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
+const changeOf = ({ revision, last }: VoiceRound) => `${revision ?? ""} ${last}`;
+
 /** How often a waiting job is looked at when no event says something changed (power, a late transcript). */
 const LOOK_WAITING_MS = 60_000;
 /** While a job runs, a recording the transcript source starts is seen within this time; every other one tells by event. */
@@ -78,7 +80,7 @@ export class MeetingEngineJobs {
     private run?: Run;
     /** The look for meetings that changed voices reach. It takes seconds and holds the lane like a run. */
     private planning?: AbortController;
-    /** The last change of the round it looked at, so a round that cannot be closed is not looked at in a circle. */
+    /** The last change of the round it looked at (`changeOf`), so a round that cannot be closed is not looked at in a circle. */
     private lookedAt?: string;
     private readonly rounds: VoiceRounds;
     private looking?: Promise<void>;
@@ -230,7 +232,7 @@ export class MeetingEngineJobs {
 
             if (
                 round &&
-                round.last !== this.lookedAt &&
+                changeOf(round) !== this.lookedAt &&
                 !this.busy &&
                 !this.options.lane.busy &&
                 (await roundReady({ round, config, facts, now: this.now() })) &&
@@ -272,9 +274,10 @@ export class MeetingEngineJobs {
     private planRound(round: VoiceRound): void {
         const planning = new AbortController();
         this.planning = planning;
-        this.lookedAt = round.last;
+        this.lookedAt = changeOf(round);
         void this.options.lane
             .run(async () => {
+                const queued = new Set<string>();
                 try {
                     const plan = await (this.options.plan ?? executeVoicePlan)({ signal: planning.signal });
 
@@ -284,6 +287,7 @@ export class MeetingEngineJobs {
                             (await requestEngineJob({ store, meeting, trigger: "voices", reason, jobs, launch: false }))
                                 .job
                         );
+                        queued.add(meeting);
                     }
 
                     await this.rounds.close(round, plan.usable);
@@ -293,7 +297,8 @@ export class MeetingEngineJobs {
                             { error },
                             "the meetings of a changed voice were not found; the next round looks again"
                         );
-                        await this.rounds.close(round);
+                        const unqueued = (round.emptied ?? []).filter((meeting) => !queued.has(meeting));
+                        await this.rounds.close(round, undefined, unqueued);
                     }
                 }
             })
