@@ -98,6 +98,22 @@ describe("openAppleStt", () => {
         expect(events.at(-1)?.error).toContain("did not finish");
     });
 
+    test("a recognizer that talks on and on after the sound ended is given up on", async () => {
+        const partial = '{"kind":"partial","text":"and","language":"en-US"}';
+        const session = openAppleStt({
+            command: [
+                "/bin/sh",
+                "-c",
+                `echo '{"kind":"ready"}'; cat >/dev/null; while :; do echo '${partial}'; sleep 0.02; done`,
+            ],
+            finishTimeoutMs: 300,
+        });
+        await session.ready;
+        session.end();
+        const events = await heard(session);
+        expect(events.at(-1)?.error).toContain("did not finish within 0.3 s");
+    });
+
     test("a recognizer that ends, does not exist or is closed never leaves the caller waiting", async () => {
         await expect(recognizer("exit 3").ready).rejects.toThrow("ended");
         await expect(openAppleStt({ command: ["/nonexistent/ax-tool"] }).ready).rejects.toThrow("ENOENT");
