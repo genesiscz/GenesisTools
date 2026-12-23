@@ -445,12 +445,17 @@ describe("possiblePeople", () => {
             items: [],
             ...rest,
         });
-    const list = (
-        from: ReturnType<typeof record>,
-        project: string[] = [],
-        voices: string[] = [],
-        participants: string[] = []
-    ) =>
+    const list = ({
+        from,
+        project = [],
+        voices = [],
+        participants = [],
+    }: {
+        from: ReturnType<typeof record>;
+        project?: string[];
+        voices?: string[];
+        participants?: string[];
+    }) =>
         possiblePeople({
             voices,
             record: from,
@@ -463,7 +468,10 @@ describe("possiblePeople", () => {
     test("takes the first source that names somebody besides the owner", () => {
         const calendar = { calendar: { from: "test", attendees: ["Karel Kalendář"] } };
         expect(
-            list(record({ ...calendar, participants: [{ name: OWNER, self: true }, { name: ALICE }] }), [TOMAS])
+            list({
+                from: record({ ...calendar, participants: [{ name: OWNER, self: true }, { name: ALICE }] }),
+                project: [TOMAS],
+            })
         ).toEqual({
             from: "attendance",
             people: [
@@ -471,37 +479,40 @@ describe("possiblePeople", () => {
                 { name: ALICE, self: false },
             ],
         });
-        expect(list(record(calendar), [TOMAS])).toEqual({
+        expect(list({ from: record(calendar), project: [TOMAS] })).toEqual({
             from: "project",
             people: [
                 { name: TOMAS, self: false },
                 { name: OWNER, self: true },
             ],
         });
-        expect(list(record(calendar)).from).toBe("calendar");
-        expect(list(record())).toEqual({ from: "nobody", people: [{ name: OWNER, self: true }] });
+        expect(list({ from: record(calendar) }).from).toBe("calendar");
+        expect(list({ from: record() })).toEqual({ from: "nobody", people: [{ name: OWNER, self: true }] });
         // The people the sound recognised come last, and the owner's own voice alone is no list.
-        expect(list(record(calendar), [], [ALICE]).from).toBe("calendar");
-        expect(list(record(), [], [ALICE, OWNER])).toEqual({
+        expect(list({ from: record(calendar), voices: [ALICE] }).from).toBe("calendar");
+        expect(list({ from: record(), voices: [ALICE, OWNER] })).toEqual({
             from: "voices",
             people: [
                 { name: ALICE, self: false },
                 { name: OWNER, self: true },
             ],
         });
-        expect(list(record(), [], [OWNER]).from).toBe("nobody");
+        expect(list({ from: record(), voices: [OWNER] }).from).toBe("nobody");
     });
 
     test("a nickname of the source that the record renamed is the person of the rename, once", () => {
         const renamed = record({ speakers: { labels: { Ali: ALICE } } });
-        expect(list(renamed, [], [], ["Ali", OWNER, ALICE]).people.map(({ name }) => name)).toEqual([OWNER, ALICE]);
-        expect(list(record(), [], [], ["Ali"]).people.map(({ name }) => name)).toEqual([OWNER, "Ali"]);
+        expect(list({ from: renamed, participants: ["Ali", OWNER, ALICE] }).people.map(({ name }) => name)).toEqual([
+            OWNER,
+            ALICE,
+        ]);
+        expect(list({ from: record(), participants: ["Ali"] }).people.map(({ name }) => name)).toEqual([OWNER, "Ali"]);
     });
 
     test("this Mac's own voice is nobody, and alone it does not hide the next source", () => {
         const spoken = record({ participants: [{ name: OWNER, self: true }, { name: "Mluvící Počítač" }] });
-        expect(list(spoken, [TOMAS])).toMatchObject({ from: "project" });
-        expect(list(spoken).people.map(({ name }) => name)).toEqual([OWNER]);
+        expect(list({ from: spoken, project: [TOMAS] })).toMatchObject({ from: "project" });
+        expect(list({ from: spoken }).people.map(({ name }) => name)).toEqual([OWNER]);
     });
 
     test("a name that stands only on lines this Mac spoke is its own voice; one line of real speech keeps a person", () => {
@@ -1388,6 +1399,8 @@ describe("suggestions from whole voices", () => {
                     : []
             );
         const ids = guesses(first).map(([id]) => id);
+        // One per line: with none, every comparison below would hold for an empty list.
+        expect(ids).toHaveLength(2);
 
         expect(guesses(first)).toEqual(ids.map((id) => [id, "suggested"]));
         const gone = await later("call");
