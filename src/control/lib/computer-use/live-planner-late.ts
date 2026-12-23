@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { untilAborted } from "@genesiscz/utils/until-aborted";
 import type { LivePlanner, PlanReceipt, PlanRequest } from "./live-planner";
 
 const log = logger.child({ component: "control:planner-late" });
@@ -45,7 +46,11 @@ export class SecondRequestPlanner implements LivePlanner {
             const index = stops.length;
             const stop = new AbortController();
             stops.push(stop);
-            await ready;
+            if (ready) {
+                const limit = AbortSignal.any([request.signal, stop.signal, AbortSignal.timeout(request.timeoutMs)]);
+                await untilAborted(ready, limit);
+            }
+
             const receipt = await planner.plan({
                 ...request,
                 signal: AbortSignal.any([request.signal, stop.signal]),
