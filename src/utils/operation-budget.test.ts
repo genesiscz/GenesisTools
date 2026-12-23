@@ -32,3 +32,13 @@ test("the caller's signal still ends an operation on hold", () => {
     expect(budget.signal.aborted).toBe(true);
     expect(() => budget.remaining()).toThrow("stopped by the caller");
 });
+
+test("a release handle used again does not end a later hold", () => {
+    const budget = new OperationBudget({ timeoutMs: 1000 });
+    const first = budget.hold();
+    first.release();
+    const second = budget.hold();
+    first.release();
+    expect(() => budget.hold()).toThrow("already on hold");
+    second.release();
+});

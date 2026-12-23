@@ -66,3 +66,43 @@ test("a closed child is known to be gone only when it has ended", async () => {
     await child.ended;
     expect(gone).toBe(true);
 });
+
+test("a whole line that is too long is refused, also when it arrives with its newline", async () => {
+    const talker = `for await (const _ of console) console.log(JSON.stringify("x".repeat(100)));`;
+    const child = new JsonLineProcess({ command: [process.execPath, "-e", talker], maxAnswer: 10 });
+    try {
+        await expect(child.request({ input: {} })).rejects.toThrow("more than 10 characters");
+    } finally {
+        child.close();
+    }
+});
+
+test("an abort while the earlier answer is still to come ends the wait at once, and the late answer is dropped", async () => {
+    const tardy = `
+        for await (const line of console) {
+            const request = JSON.parse(line);
+            if ("cancel" in request) {
+                setTimeout(() => console.log(JSON.stringify({ cancelled: true })), 600);
+            } else if (!request.slow) {
+                console.log(JSON.stringify({ echo: request.text }));
+            }
+        }
+    `;
+    const child = new JsonLineProcess({ command: [process.execPath, "-e", tardy] });
+    try {
+        const first = new AbortController();
+        const slow = child.request({ input: { slow: true }, cancelInput: { cancel: 1 }, signal: first.signal });
+        first.abort();
+        await expect(slow).rejects.toThrow("Request cancelled");
+        const second = new AbortController();
+        const waiting = child.request({ input: { text: "two" }, signal: second.signal }).then(
+            () => "answered",
+            () => "aborted"
+        );
+        second.abort();
+        expect(await Promise.race([waiting, Bun.sleep(200).then(() => "still waiting")])).toBe("aborted");
+        expect(await child.request({ input: { text: "three" } })).toEqual({ echo: "three" });
+    } finally {
+        child.close();
+    }
+});
