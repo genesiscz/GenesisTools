@@ -193,14 +193,17 @@ extension LiveNotifications {
             let element = try tapTarget(request, pid: pid, launch: launch)
             defer { AXUIElementSetMessagingTimeout(element, 0) }
             try gate.check()
-            let reply: [String: Any]
+            var reply: [String: Any]
             switch request.effect {
             case .perform(let action): reply = perform(action, on: element, role: rows[request.index]["role"] as? String)
             case .write(let value): reply = try write(value, to: element)
             }
             if reply["ok"] as? Bool == true {
                 // After the action, so that the person sees it and the action does not wait for the picture of it.
-                feedback(request.effect == .perform("AXPress") ? "press" : "set", index: request.index)
+                if let unshown = feedback(request.effect == .perform("AXPress") ? "press" : "set", index: request.index,
+                                          afterDispatch: true) {
+                    reply["cursorFeedback"] = unshown
+                }
             }
             return reply
         } catch {
@@ -218,14 +221,16 @@ extension LiveNotifications {
     }
 
     /// Reads the observation only. A control without a frame has no place to show.
-    private func feedback(_ verb: String, index: Int) {
+    @discardableResult
+    private func feedback(_ verb: String, index: Int, afterDispatch: Bool = false) -> String? {
         let row = rows[index]
         let frame = ["x", "y", "width", "height"].compactMap { (row[$0] as? NSNumber)?.doubleValue }
-        guard ActionCursor.enabled, frame.count == 4, frame[2] > 0, frame[3] > 0 else { return }
+        guard ActionCursor.enabled, frame.count == 4, frame[2] > 0, frame[3] > 0 else { return nil }
 
         let identity = TapIdentity(row: row)
-        ActionCursor.describe(role: identity.role, name: identity.label, pid: pid)
-        ActionCursor.emit(verb, point: CGPoint(x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2), background: true)
+        ActionCursor.describe(role: identity.role, subrole: row["AXSubrole"] as? String, name: identity.label, pid: pid)
+        return ActionCursor.emit(verb, point: CGPoint(x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2),
+                                 background: true, afterDispatch: afterDispatch)
     }
 
     /// Nothing was sent. The caller reads the window again, and the session stays open.

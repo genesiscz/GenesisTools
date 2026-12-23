@@ -94,4 +94,23 @@ final class LiveSessionSupportTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(TapRequest(["1", "--role", "AXLink", "--label", "Save"])).names(observed))
         XCTAssertFalse(try XCTUnwrap(TapRequest(["1", "--role", "AXButton", "--identifier", "other"])).names(observed))
     }
+
+    func testASecureSubroleHidesTheTypedText() {
+        ActionCursor.describe(role: "AXTextField", subrole: "AXSecureTextField", name: "Password", pid: getpid())
+        XCTAssertTrue(ActionCursor.targetSecure)
+        ActionCursor.describe(role: "AXTextField", name: "Name", pid: getpid())
+        XCTAssertFalse(ActionCursor.targetSecure)
+    }
+
+    /// Without `afterDispatch` this ends the process, which is the failure the caller then reads.
+    func testARequiredFeedbackThatFailsAfterTheActIsReportedAndEndsNothing() {
+        let before = ProcessInfo.processInfo.environment["GENESIS_CONTROL_CURSOR_WAIT"]
+        setenv("GENESIS_CONTROL_CURSOR_WAIT", "required", 1)
+        defer {
+            if let before { setenv("GENESIS_CONTROL_CURSOR_WAIT", before, 1) } else { unsetenv("GENESIS_CONTROL_CURSOR_WAIT") }
+        }
+        // No point is given, so nothing is drawn on the screen.
+        let failure = ActionCursor.emit("press", point: nil, afterDispatch: true)
+        XCTAssertEqual(failure?.hasSuffix("the input was already sent"), true)
+    }
 }

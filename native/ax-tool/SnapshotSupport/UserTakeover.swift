@@ -86,6 +86,7 @@ public final class SyntheticInputGate: @unchecked Sendable {
     private var nextID = 0
     private var interruption: TakeoverReason?
     private var count = 0
+    private var dropped = false
     /// Events posted through this gate, releases included.
     public var posted: Int { lock.withLock { count } }
     public var isInterrupted: Bool { lock.withLock { interruption != nil } }
@@ -152,16 +153,31 @@ public final class SyntheticInputGate: @unchecked Sendable {
     /// As `press`, for a down whose check ran in the caller's verify step. nil, and nothing sent, when the
     /// user took over after that check.
     public func pressVerified(_ send: () -> Void, release: @escaping () -> Void) -> Held? {
-        lock.withLock { interruption == nil ? hold(send, release: release) : nil }
+        lock.withLock {
+            guard interruption == nil else {
+                dropped = true
+                return nil
+            }
+            return hold(send, release: release)
+        }
     }
 
     /// An event whose check already ran in the caller's own verify step, such as a drag's moves. Counted, not
     /// checked again; dropped when the user took over after that check.
     public func deliver(_ send: () -> Void) {
         lock.withLock {
-            guard interruption == nil else { return }
+            guard interruption == nil else {
+                dropped = true
+                return
+            }
             emit(send)
         }
+    }
+
+    /// Stop here when an interrupt dropped an event that `deliver` or `pressVerified` was given: a gesture that did
+    /// not arrive whole must not be reported as done.
+    public func checkDelivered() throws {
+        if lock.withLock({ dropped }) { try check() }
     }
 
     private func emit(_ send: () -> Void) {

@@ -2319,9 +2319,12 @@ func cmdAct(appName _: String) {
                                      }
                                      try admitVisualAction()
                                  }, post: { event in
-                                     ActionCursor.emit("drag", point: event.location, background: background, target: rawCoords == nil ? "ax" : "pixel", waitForPresentation: false)
+                                     ActionCursor.emit("drag", point: event.location, background: background, target: rawCoords == nil ? "ax" : "pixel", waitForPresentation: false,
+                                                       afterDispatch: event.type != .leftMouseDown)
                                      drag.post(event)
                                  })
+                // A takeover after the last step's check drops that step, and the drag ends without an error.
+                try inputGate.checkDelivered()
                 Thread.sleep(forTimeInterval: 0.05)
                 if allowOutside {
                     // Nothing checked what lay under the path, so say where the window ended: a drag that moved it

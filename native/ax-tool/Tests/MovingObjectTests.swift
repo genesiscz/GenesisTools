@@ -54,4 +54,19 @@ final class MovingObjectTests: XCTestCase {
         XCTAssertNil(MovingObject.place([Sighting(time: 9, place: CGPoint(x: 0.1, y: 0.5)), moving[1]], at: 10.06))
         XCTAssertNil(MovingObject.place([], at: 10))
     }
+
+    func testThePointThatIsClickedIsThePointThatWasChecked() throws {
+        var time = 10.0
+        var checked: [CGPoint] = []
+        // Each check takes 20 ms, and the object goes on 1 point per millisecond.
+        let place = MovingObject.aim(clock: { time }, point: { CGPoint(x: $0 * 1000, y: 0) }, check: { point in
+            checked.append(point)
+            time += 0.02
+        })
+        XCTAssertEqual(try XCTUnwrap(place).x, checked.last?.x)
+        XCTAssertEqual(try XCTUnwrap(place).x, 10040, accuracy: 0.001)
+
+        struct Refused: Error {}
+        XCTAssertThrowsError(try MovingObject.aim(clock: { time }, point: { CGPoint(x: $0, y: 0) }, check: { _ in throw Refused() }))
+    }
 }

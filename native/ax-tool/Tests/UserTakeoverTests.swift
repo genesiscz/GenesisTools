@@ -244,4 +244,15 @@ extension UserTakeoverTests {
         XCTAssertFalse(events.contains { $0.getIntegerValueField(.keyboardEventKeycode) == 56 },
                        "a physically held Shift is never synthetically released")
     }
+
+    func testAGestureWithADroppedEventIsNotReportedAsDone() throws {
+        let gate = SyntheticInputGate(tookOver: { false })
+        gate.deliver {}
+        gate.interrupt(.input)
+        XCTAssertNoThrow(try gate.checkDelivered(), "everything that was given arrived")
+        gate.deliver {}
+        XCTAssertThrowsError(try gate.checkDelivered()) { error in
+            XCTAssertEqual((error as? UserTakeoverError)?.dispatched, true)
+        }
+    }
 }
