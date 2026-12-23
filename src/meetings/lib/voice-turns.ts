@@ -92,8 +92,8 @@ interface Run {
  * The guess for a line the grouping heard as several voices. Every turn of `minTurnSec` or more must have a name, the
  * turns of one person in a row are one segment, a person who speaks again after another leaves the line uncut, each
  * segment starts at the word where its turn starts (the turn's own `fromWord` when it has one, else by word times when every word has one, else by the share of the
- * speech time over the words' letters), a cut in a transcript that marks its sentences moves to the nearest sentence
- * start, and a piece of fewer than `minWords` words joins the piece before it. A line that cannot be cut so says why
+ * speech time over the words' letters), a cut with no word of its own moves to the nearest sentence start in a
+ * transcript that marks its sentences, and a piece of fewer than `minWords` words joins the piece before it. A line that cannot be cut so says why
  * (`TurnRefusal`).
  */
 export function segmentLine(input: {
@@ -174,7 +174,9 @@ export function segmentLine(input: {
         }
 
         const fromWord =
-            index > 0 && input.punctuated && !placed ? sentenceStart(spans, heard, rule.sentenceWords) : heard;
+            index > 0 && input.punctuated && run.fromWord === undefined
+                ? sentenceStart(spans, heard, rule.sentenceWords)
+                : heard;
         if (fromWord < 0) {
             return { refused: "no-sentence-end" };
         }

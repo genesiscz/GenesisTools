@@ -1997,6 +1997,26 @@ test("a cut is exact when every later turn has its word, whatever the first turn
     expect(cut()).toMatchObject({ placement: "channels", band: "sure", score: 0.9 });
 });
 
+test("a turn's own word is not moved to a sentence start because another turn has none", async () => {
+    const { segmentLine } = await import("./voice-turns");
+    const named = (person: string) => ({ person, confidence: 0.9, band: "sure" as const });
+    const cut = segmentLine({
+        turns: [
+            { fromSec: 0, toSec: 2, group: "a" },
+            { fromSec: 2, toSec: 4, group: "b", fromWord: 4 },
+            { fromSec: 4, toSec: 6, group: "c" },
+        ],
+        names: new Map([
+            ["a", named("Alice Example")],
+            ["b", named("Bob Example")],
+            ["c", named("Karel Example")],
+        ]),
+        text: "one two three. four five six seven eight. nine ten eleven twelve.",
+        punctuated: true,
+    });
+    expect("segments" in cut && cut.segments.map(({ fromWord }) => fromWord)).toEqual([0, 4, 8]);
+});
+
 test("every registered part resolves to an instance and a selected encoder owns the model space", async () => {
     const { meetingParts } = await import("./engine/modes/parts");
     const { modes, substitute } = await import("./engine/modes");
