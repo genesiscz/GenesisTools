@@ -305,9 +305,11 @@ export function describeSources(input: SourceReportInput): MeetingSourcesReport 
         (fact) =>
             !(input.noCallWindow && NEEDS_CALL_WINDOW.has(fact)) &&
             !sources.some((one) => one.facts.some((row) => row.fact === fact && row.state === "whole")) &&
-            !(fact === "sound" ? [seats.mic, seats.call] : [covered.get(fact) ?? []]).every((spans) =>
-                amounts.isWhole(lengthOf(spans, input.lengthSec))
-            )
+            !(fact === "sound" ? [seats.mic, seats.call] : [covered.get(fact) ?? []]).every((spans) => {
+                const sec = lengthOf(spans, input.lengthSec);
+                // A short meeting is within the tolerance with nothing at all.
+                return sec > 0 && amounts.isWhole(sec);
+            })
     );
     return {
         meeting: input.meeting,

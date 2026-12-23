@@ -60,7 +60,10 @@ async function linesOf(opened: OpenedMeeting, parts: readonly EvidencePart[]): P
     }
 }
 
-/** The length on the clock of the lines: to the end of the meeting, and to the last line when that is later. */
+/**
+ * The length on the clock of the lines: to the end of the meeting, and to the last line when that is later. Without an
+ * end: to the last thing that any source or track holds.
+ */
 function lengthOf(input: {
     record: MeetingRecord;
     timeline: CallTimeline;
@@ -75,10 +78,6 @@ function lengthOf(input: {
         return Math.max(lastLine, timeline.secAt(Date.parse(record.end)));
     }
 
-    if (lastLine > 0) {
-        return lastLine;
-    }
-
     const ends = [
         ...parts.flatMap(({ evidence }) => [
             ...(evidence?.segments ?? []).map((segment) => segment.endSec),
@@ -86,7 +85,7 @@ function lengthOf(input: {
         ]),
         ...tracks.flatMap((track) => track.pieces.map((piece) => pieceSpan(piece).toSec)),
     ];
-    return ends.filter(Number.isFinite).reduce((last, end) => Math.max(last, end), 0);
+    return ends.filter(Number.isFinite).reduce((last, end) => Math.max(last, end), lastLine);
 }
 
 function noCallWindow({ platform }: MeetingRecord): string | undefined {
