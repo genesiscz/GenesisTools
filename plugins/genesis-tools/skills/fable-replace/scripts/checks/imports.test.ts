@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -360,6 +360,26 @@ describe("an import the edit removed", () => {
         expect(result.warnings.join()).toContain("no longer exports it");
     });
 
+    test("is told when the module gives the name as its default only", async () => {
+        for (const declared of ["function a() {}", "async function* a() {}", "class a {}"]) {
+            const root = repo({ ...FILES, "lib.ts": `export default ${declared}\nexport const b = 2;\n` });
+            const result = await run(root, "u.ts", 'import { b } from "./lib";\n\nexport const x = a + b;\n');
+
+            expect(result.size).toBe(0);
+            expect(result.warnings.join()).toContain("no longer exports it");
+        }
+    });
+
+    test("comes back when a default declaration is also listed under its own name", async () => {
+        const root = repo({
+            ...FILES,
+            "lib.ts": "export default function a() {}\nexport { a };\nexport const b = 2;\n",
+        });
+        const result = await run(root, "u.ts", 'import { b } from "./lib";\n\nexport const x = a + b;\n');
+
+        expect(result.content).toBe(FILES["u.ts"]);
+    });
+
     test("keeps its alias, and passes through a barrel", async () => {
         const root = repo({
             "lib/a.ts": "export const one = 1;\nexport const two = 2;\n",
@@ -396,6 +416,28 @@ test("past the time limit a file stays as given and is named as unknown", async 
     expect(result.warnings.map((note) => note.text)).toEqual([
         "imports unknown: the time limit of the run ran out, so it is written as you gave it",
     ]);
+});
+
+test("a time limit that runs out while the found files are read is unknown too", async () => {
+    const many = Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [`src/n${i}.ts`, `// SafeJSON\nexport const n${i} = 1;\n`])
+    );
+    const root = repo({ ...many, "src/z.ts": JSON_USER, "src/b.ts": "export const x = 1;\n" });
+    const input = plan(root, "src/b.ts", 'export const x = SafeJSON.parse("1");\n');
+    const now = Date.now();
+    let looks = 0;
+    // The clock passes the limit at the tenth look: after the search, before the last of the 31 files.
+    const clock = spyOn(Date, "now").mockImplementation(() => (++looks < 10 ? now : now + 120_000));
+    try {
+        const result = await fixImports({ ...input, deadline: now + 60_000 });
+
+        expect(result.contents.size).toBe(0);
+        expect(result.warnings.map((note) => note.text)).toEqual([
+            "imports unknown: the time limit of the run ran out, so it is written as you gave it",
+        ]);
+    } finally {
+        clock.mockRestore();
+    }
 });
 
 test("two defaults of one module each get their own statement", async () => {

@@ -98,6 +98,19 @@ await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: ${JSON.stringify(run)},
     return { child, exited };
 };
 
+/** Recovery looks once and never waits, so a killed command that is still listed gives its files back at a later start. */
+const recovered = async (): Promise<ReturnType<typeof restorePending>> => {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+        const report = restorePending();
+        if (Date.now() > deadline || !report.blocked.some(({ reason }) => reason.includes("is still listed"))) {
+            return report;
+        }
+
+        await Bun.sleep(100);
+    }
+};
+
 describe("runTemporarily", () => {
     test("the command sees the temporary content and every byte comes back", async () => {
         put("a.txt", `${BOM}one\r\nold\r\nlast`);
@@ -259,7 +272,7 @@ describe("runTemporarily", () => {
 
         child.kill("SIGKILL");
         await exited;
-        expect(restorePending()).toEqual({ restored: [at("a.txt")], blocked: [] });
+        expect(await recovered()).toEqual({ restored: [at("a.txt")], blocked: [] });
         expect(bytes("a.txt")).toBe("old\n");
         expect(pending()).toEqual([]);
     }, 90_000);
@@ -272,7 +285,7 @@ describe("runTemporarily", () => {
         ]);
         child.kill("SIGKILL");
         await exited;
-        expect(restorePending().blocked).toEqual([]);
+        expect((await recovered()).blocked).toEqual([]);
         expect(fs.existsSync(at("new"))).toBe(false);
         expect(bytes("gone.txt")).toBe(Buffer.from(`${BOM}g\r\n`).toString("latin1"));
     }, 90_000);
@@ -283,9 +296,38 @@ describe("runTemporarily", () => {
         child.kill("SIGKILL");
         await exited;
         put("a.txt", "mine\n");
-        expect(restorePending().blocked.map((b) => b.file)).toEqual([at("a.txt")]);
+        const { blocked } = await recovered();
+        expect(blocked.map((b) => b.file)).toEqual([at("a.txt")]);
+        expect(blocked[0].reason).toContain("it changed during the run");
         expect(bytes("a.txt")).toBe("mine\n");
     }, 90_000);
+
+    test("a file that a dead run has not given back is refused, because its content is not the original", async () => {
+        put("a.txt", "temporary\n");
+        put("b.txt", "b\n");
+        const folder = path.join(journalHome(), "pending");
+        fs.mkdirSync(folder, { recursive: true });
+        const record = (name: string, pid: number, files: string[]): void => {
+            const entries = files.map((file) => ({
+                file: at(file),
+                before: "0",
+                temporary: "1",
+                backup: null,
+                mode: null,
+            }));
+            const content = { v: 1, pid, started: null, finished: false, files: entries, dirs: [] };
+            fs.writeFileSync(path.join(folder, name), JSON.stringify(content));
+        };
+        // The live run holds b.txt, so recovery leaves the whole record of the dead one for later.
+        record("dead.json", spawnSync("true", { env: process.env }).pid, ["a.txt", "b.txt"]);
+        record("live.json", process.pid, ["b.txt"]);
+
+        await expect(
+            runTemporarily({ cwd: dir, edits: [swap("a.txt", "temporary", "x")], run: "true" })
+        ).rejects.toThrow("ended before it put");
+        expect(bytes("a.txt")).toBe("temporary\n");
+        expect(pending().sort()).toEqual(["dead.json", "live.json"]);
+    });
 
     test("recovery stops the command a killed run left behind, so it cannot write after the restore", async () => {
         put("a.txt", "old\n");
@@ -307,7 +349,7 @@ describe("runTemporarily", () => {
 
         child.kill("SIGKILL");
         await exited;
-        expect(restorePending()).toEqual({ restored: [at("a.txt")], blocked: [] });
+        expect(await recovered()).toEqual({ restored: [at("a.txt")], blocked: [] });
         await Bun.sleep(1500);
         expect(bytes("a.txt")).toBe("old\n");
     }, 90_000);
@@ -352,7 +394,7 @@ await runTemporarily({ cwd: ${JSON.stringify(dir)}, run: "true", edits });
         }
 
         expect(bytes("a.txt")).toBe("temporary\n");
-        expect(restorePending()).toEqual({ restored: [at("a.txt")], blocked: [] });
+        expect(await recovered()).toEqual({ restored: [at("a.txt")], blocked: [] });
         expect(bytes("a.txt")).toBe("old\n");
     }, 90_000);
 

@@ -40,7 +40,7 @@ interface BackupManifestEntry {
      * edit made by hand after the sweep is never silently overwritten.
      */
     hashAfter?: string | null;
-    /** True when the content changed while the verify command ran: `hashAfter` stays what the sweep wrote. */
+    /** True when the content changed while the verify command or the linked tests ran: `hashAfter` stays what the sweep wrote. */
     changedDuringVerify?: true;
 }
 
@@ -162,9 +162,9 @@ export const recordPostWriteHashes = (dir: string): void => {
 };
 
 /**
- * After a verify command: mark every file that no longer holds what the sweep wrote, and answer them. The command or
- * anybody else may have written it, and nothing tells the two apart, so the recorded hash stays and the undo keeps the
- * file unless it is forced.
+ * After a verify command or the linked tests: mark every file that no longer holds what the sweep wrote, and answer
+ * them. The command or anybody else may have written it, and nothing tells the two apart, so the recorded hash stays
+ * and the undo keeps the file unless it is forced.
  */
 export const markChangedDuringVerify = (dir: string): string[] => {
     const manifestPath = path.join(dir, MANIFEST_NAME);
@@ -459,7 +459,7 @@ export const rollback = ({ backupDir, force = false, only }: RollbackParams): Ro
                     }
                     report.drifted.push(entry.original);
                     const when = entry.changedDuringVerify
-                        ? "changed while the verify command ran, by it or by somebody else"
+                        ? "changed while the verify command or the linked tests ran, by them or by somebody else"
                         : "changed since the sweep";
                     console.log(`! SKIPPED, ${when}: ${entry.original}`);
                     continue;

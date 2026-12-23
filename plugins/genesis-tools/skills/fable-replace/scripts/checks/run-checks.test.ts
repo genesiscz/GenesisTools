@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -202,11 +203,39 @@ describe("the checks and what the edit asked for", () => {
             'import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("w", () => writeFileSync(`${import.meta.dir}/a.ts`, "by hand\\n"));\n'
         );
         const backupDir = path.join(dir, "backup");
-        await sweep([{ file: "a.ts", ops: [{ find: "a = 1", replace: "a = 2" }] }], { check: "full", backupDir });
+        const edits = [{ file: "a.ts", ops: [{ find: "a = 1", replace: "a = 2" }] }];
+        const report = await sweep(edits, { check: "full", backupDir });
         const undo = rollback({ backupDir });
 
+        expect(report.warnings?.join()).toContain("a.ts: changed while the linked tests ran");
         expect(undo.drifted).toEqual([path.join(dir, "a.ts")]);
         expect(read("a.ts")).toBe("by hand\n");
+    }, 60_000);
+
+    test("a forced undo takes back a git move whose file a linked test rewrote", async () => {
+        put("package.json", '{"packageManager":"bun@1.0.0","scripts":{"test":"bun test"}}\n');
+        put("a.ts", "export const a = 1;\n");
+        put(
+            "w.test.ts",
+            'import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\nimport { a } from "./b";\ntest("w", () => writeFileSync(`${import.meta.dir}/b.ts`, `by hand ${a}\n`));\n'
+        );
+        const git = (...args: string[]): string => {
+            const done = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+            expect(done.status).toBe(0);
+            return done.stdout;
+        };
+        git("init", "-q");
+        git("add", "-A");
+        git("-c", "user.name=alice", "-c", "user.email=alice@example.com", "commit", "-q", "-m", "state");
+        const backupDir = path.join(base, `undo ${count}`);
+        await sweep([{ file: "a.ts", renameTo: "b.ts", gitMove: true }], { check: "full", backupDir });
+        expect(read("b.ts")).toBe("by hand 1\n");
+        expect(git("ls-files")).toContain("b.ts");
+        rollback({ backupDir, force: true });
+
+        expect(read("a.ts")).toBe("export const a = 1;\n");
+        expect(fs.existsSync(path.join(dir, "b.ts"))).toBe(false);
+        expect(git("ls-files")).toBe("a.ts\npackage.json\nw.test.ts\n");
     }, 60_000);
 });
 
