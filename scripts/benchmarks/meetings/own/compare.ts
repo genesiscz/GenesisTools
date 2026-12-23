@@ -18,6 +18,9 @@
  * of 30 seconds or more that show no person on most of their lines. The table prints the start of a meeting's id only,
  * and `--lines` prints line numbers, never a name or a word.
  *
+ * Our recorder can start late or stop early. The lines at a time when neither of our tracks has sound stand in all counts,
+ * and a second total leaves them out: no rule can bring them back.
+ *
  * With marks written as our own (`own-readings`) the marks are the other app's, so that arm says what our reader is
  * worth when it sees the same window, not whether it does.
  */
@@ -29,14 +32,15 @@ import { out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { formatTable } from "@genesiscz/utils/table";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
-import { readAudioRows } from "../../../../src/meetings/lib/sound";
+import { recorderTracksOf } from "../../../../src/meetings/lib/own-recording/recorder-tracks";
+import { pieceSpan, readAudioRows, type SoundPiece } from "../../../../src/meetings/lib/sound";
 import { benchPath, benchRoot, setBenchRoot } from "../diar/corpus";
 import { canonicalNames, SEVERAL, sourceKeyOf, truthOf, truthPart } from "../diar/ledger";
 import { requireScratchHome } from "../diar/own";
 import { type LineResult, shownNames } from "../diar/rehearsal";
 import type { TruthLedger } from "../diar/types";
 import type { HearingDump } from "../diar/windows";
-import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArmId, prepareOwnSide } from "./arms";
+import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArmId, prepareOwnSide, readOwnSide } from "./arms";
 
 const LONG_VOICE_SEC = 30;
 
@@ -64,6 +68,16 @@ export function verdictOf(options: {
     }
 
     return same(first, person) ? "right" : "wrong";
+}
+
+/** The lines that start while none of these pieces has sound. */
+export function withoutSound(starts: ReadonlyMap<number, number>, pieces: readonly SoundPiece[]): Set<number> {
+    const spans = pieces.map(pieceSpan);
+    return new Set(
+        [...starts]
+            .filter(([, atSec]) => !spans.some(({ fromSec, toSec }) => atSec >= fromSec && atSec < toSec))
+            .map(([line]) => line)
+    );
 }
 
 /** The voices of a replay that speak long and show no name on most of the lines that they speak most of. */
@@ -232,14 +246,16 @@ async function run(store: MeetingStore, ledger: TruthLedger): Promise<void> {
     }
 }
 
+function resultOf(arm: EvidenceArmId, meeting: string): FinishRun {
+    return readJson<FinishRun>(benchPath("finish", labelOf(arm), `${meeting}.json`));
+}
+
 function scoreArm(input: { store: MeetingStore; ledger: TruthLedger; arm: EvidenceArmId; meeting: string }) {
     const { store, ledger, arm, meeting } = input;
-    const dir = benchPath("finish", labelOf(arm));
-    const result = readJson<FinishRun>(join(dir, `${meeting}.json`));
+    const result = resultOf(arm, meeting);
 
-    if (result.failed || result.recording?.unavailable.length) {
-        const why = result.failed ?? result.recording?.unavailable.join("; ");
-        out.log.warn(`${shortId(meeting)} ${arm}: ${why}`);
+    if (result.recording?.unavailable.length) {
+        out.log.warn(`${shortId(meeting)} ${arm}: ${result.recording.unavailable.join("; ")}`);
     }
 
     const canonical = canonicalNames(store.root);
@@ -257,11 +273,24 @@ function scoreArm(input: { store: MeetingStore; ledger: TruthLedger; arm: Eviden
                 verdictOf({ line: result.lines[line], person, isPerson, same }),
             ])
         );
-    const hearings = join(dir, "hearings", `${meeting}.json`);
+    const hearings = benchPath("finish", labelOf(arm), "hearings", `${meeting}.json`);
     const voices = existsSync(hearings)
         ? unnamedVoices(readJson<HearingDump>(hearings), result.lines)
         : { long: 0, unnamed: 0 };
     return { ear: judge("ear"), record: judge("record"), questions: result.questions?.total ?? 0, voices };
+}
+
+/** The judged lines of a meeting that our recorder has no sound of. */
+function silentLines(store: MeetingStore, meeting: string, judged: Iterable<number>): Set<number> {
+    const folder = store.folder(meeting);
+    const side = readOwnSide(folder);
+
+    if (!side) {
+        throw new Error(`${shortId(meeting)}: our own side is not prepared (compare.ts run)`);
+    }
+
+    const pieces = recorderTracksOf(folder, Date.parse(side.startedAt)).flatMap((track) => track.pieces);
+    return withoutSound(new Map([...judged].map((line) => [line, side.transcript[line]?.startSec ?? 0])), pieces);
 }
 
 const emptyRow = (): Row => ({
@@ -335,12 +364,27 @@ function table(store: MeetingStore, ledger: TruthLedger): void {
     const held = arms.map(
         (arm) => new Set(readdirSync(benchPath("finish", labelOf(arm))).map((name) => name.replace(/\.json$/, "")))
     );
-    const meetings = meetingsOf(store, ledger).filter((id) => held.every((names) => names.has(id)));
+    const meetings = meetingsOf(store, ledger)
+        .filter((id) => held.every((names) => names.has(id)))
+        .filter((id) => {
+            const failed = arms.filter((arm) => resultOf(arm, id).failed);
+
+            if (failed.length) {
+                out.log.warn(`${shortId(id)} is not counted: its replay failed in ${failed.join(", ")}`);
+            }
+
+            return !failed.length;
+        });
     const totals = new Map(arms.map((arm) => [arm, { row: emptyRow(), record: emptyRow() }]));
+    const heard = new Map(arms.map((arm) => [arm, emptyRow()]));
+    let silentCount = 0;
     const rows: string[][] = [];
     const report: Record<string, Record<string, { row: Row; record: Row; lines: Record<string, Verdict> }>> = {};
 
     for (const meeting of meetings) {
+        const silent = silentLines(store, meeting, earTruth(ledger, meeting).keys());
+        silentCount += silent.size;
+
         for (const arm of arms) {
             const { ear, record, questions, voices } = scoreArm({ store, ledger, arm, meeting });
             const one = {
@@ -350,6 +394,8 @@ function table(store: MeetingStore, ledger: TruthLedger): void {
             const total = totals.get(arm)!;
             totals.set(arm, { row: added(total.row, one.row), record: added(total.record, one.record) });
             rows.push(cells(shortId(meeting), arm, one));
+            const withSound = counted([...ear].flatMap(([line, verdict]) => (silent.has(line) ? [] : [verdict])));
+            heard.set(arm, added(heard.get(arm)!, { ...withSound, questions, ...voices }));
             report[meeting] = { ...report[meeting], [arm]: { ...one, lines: Object.fromEntries(ear) } };
         }
     }
@@ -357,11 +403,16 @@ function table(store: MeetingStore, ledger: TruthLedger): void {
     const several = ledger.lines.filter(
         (row) => row.source !== "record" && row.person === SEVERAL && meetings.includes(row.meeting)
     );
-    out.println(formatTable([...rows, ...arms.map((arm) => cells("TOTAL", arm, totals.get(arm)!))], HEADERS));
+    const sums = arms.map((arm) => cells("TOTAL", arm, totals.get(arm)!));
+    const heardSums = arms.map((arm) =>
+        cells("OUR SOUND", arm, { row: heard.get(arm)!, record: totals.get(arm)!.record })
+    );
+    out.println(formatTable([...rows, ...sums, ...heardSums], HEADERS));
     out.println(
         `${meetings.length} meetings have ear truth, both of our tracks and the channels of the other app. ` +
             `${several.length} more lines hold several people by ear and are not counted.`
     );
+    out.println(`${silentCount} judged lines are at a time when our tracks have no sound; OUR SOUND leaves them out.`);
     const today = totals.get("both")?.row;
     const first = totals.get("both-own-first")?.row;
 

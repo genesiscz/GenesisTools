@@ -178,6 +178,8 @@ export function ownAloneRecord(
         ...record,
         sources: { recorder: { meetingId: record.id } },
         audio: { sources: { recorder: own.audio } },
+        // Version 2 says that a record is joined. Our tracks of a joined meeting lie on one clock already.
+        version: 1,
         join: undefined,
         participants,
         recordedBy: undefined,

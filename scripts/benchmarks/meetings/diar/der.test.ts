@@ -8,7 +8,7 @@ import type { SpeakingObservation } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import { LineClock } from "../../../../src/meetings/lib/sound-clock";
 import { asCallReadings, ownAloneRecord, ownLines, sidesOf } from "../own/arms";
-import { orderSentence, unnamedVoices, verdictOf } from "../own/compare";
+import { orderSentence, unnamedVoices, verdictOf, withoutSound } from "../own/compare";
 import { loadMeasured, type PreparedRoom, preparationDigest } from "../room-measurements";
 import { collectTruth } from "../truth";
 import { audioDigests, taughtBy } from "./cold";
@@ -1311,6 +1311,20 @@ describe("the arms of our own recording", () => {
             (name, line): LineResult => ({ line, from: 0, to: 1, name, disposition: "guess", shown: name })
         );
         expect(unnamedVoices(dump, shown)).toEqual({ long: 2, unnamed: 1 });
+    });
+
+    it("know the lines that our recorder has no sound of", () => {
+        const pieces = [
+            { path: "/x/1.m4a", zeroSec: 30, durationSec: 30 },
+            { path: "/x/2.m4a", zeroSec: 90, durationSec: 30 },
+        ];
+        const starts = new Map([
+            [0, 5],
+            [1, 30],
+            [2, 60],
+            [3, 100],
+        ]);
+        expect([...withoutSound(starts, pieces)]).toEqual([0, 2]);
     });
 
     it("change the default order only for 2 % of the lines", () => {
