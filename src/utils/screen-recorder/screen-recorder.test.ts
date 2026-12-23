@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import {
     chmodSync,
     existsSync,
@@ -551,6 +551,26 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
             expect(await replaced).toMatchObject({ kind: "failed" });
         } finally {
             clear.mockRestore();
+        }
+    });
+
+    test("a display switch waits for the recorder's own limit, so a slow one is not called a failure", async () => {
+        jest.useFakeTimers();
+        try {
+            const channel = new NativeLiveCapture(() => undefined, 1, {});
+            const slow = channel.switchDisplay(4).then(
+                () => "switched",
+                (error: unknown) => error
+            );
+            jest.advanceTimersByTime(10_500);
+            channel.receive(SafeJSON.stringify({ event: "display-switch", from: 1, to: 4 }));
+            expect(await slow).toBe("switched");
+
+            const silent = channel.switchDisplay(9).catch((error: unknown) => error);
+            jest.advanceTimersByTime(12_500);
+            expect(await silent).toMatchObject({ kind: "timeout" });
+        } finally {
+            jest.useRealTimers();
         }
     });
 
