@@ -846,7 +846,10 @@ export class ComputerUse {
                 perception: options.perception || undefined,
                 perceptionReuse,
                 windowId:
-                    options.window_id ?? (options.window_index === undefined ? prior?.snapshot.window.id : undefined),
+                    options.window_id ??
+                    (options.window_index === undefined && !options.front_window
+                        ? prior?.snapshot.window.id
+                        : undefined),
                 windowIndex: options.window_index,
                 frontWindow: options.front_window,
                 path: capturePath,
@@ -1052,7 +1055,8 @@ export class ComputerUse {
             throw new ComputerUseError("APP_NOT_FOUND", `There is no app named ${app} on this Mac.`);
         }
         if (!found.isRunning) {
-            await this.launch_app({ path: found.path, activate: false, signal });
+            // `run_live` holds the lock of this instance while its run goes to another app.
+            await this.launch(parseCall("launch_app", { path: found.path, activate: false, signal }));
         }
     }
     async press_sequence(input: ComputerCall<"press_sequence">) {
@@ -1064,27 +1068,28 @@ export class ComputerUse {
         });
     }
     async launch_app(input: ComputerCall<"launch_app">) {
-        const { options, signal } = parseCall("launch_app", input);
-        return this.exclusive(async () => {
-            const result = await this.native.run({
-                args: [
-                    "launch-app",
-                    ...(options.bundle_id ? ["--bundle-id", options.bundle_id] : ["--path", options.path!]),
-                    ...(!options.activate ? ["--background"] : []),
-                    ...(options.allow_foreground ? ["--allow-foreground"] : []),
-                ],
-                timeoutMs: options.timeout_ms ?? 12000,
-                signal,
-            });
-            if (!result.ok) {
-                throw new ComputerUseError(
-                    "LAUNCH_FAILED",
-                    result.error ?? "Launch result is unknown; inspect before retrying.",
-                    result
-                );
-            }
-            return result;
+        const call = parseCall("launch_app", input);
+        return this.exclusive(() => this.launch(call));
+    }
+    private async launch({ options, signal }: ReturnType<typeof parseCall<"launch_app">>) {
+        const result = await this.native.run({
+            args: [
+                "launch-app",
+                ...(options.bundle_id ? ["--bundle-id", options.bundle_id] : ["--path", options.path!]),
+                ...(!options.activate ? ["--background"] : []),
+                ...(options.allow_foreground ? ["--allow-foreground"] : []),
+            ],
+            timeoutMs: options.timeout_ms ?? 12000,
+            signal,
         });
+        if (!result.ok) {
+            throw new ComputerUseError(
+                "LAUNCH_FAILED",
+                result.error ?? "Launch result is unknown; inspect before retrying.",
+                result
+            );
+        }
+        return result;
     }
     async quit_app(input: ComputerCall<"quit_app">) {
         const { options, signal } = parseCall("quit_app", input);

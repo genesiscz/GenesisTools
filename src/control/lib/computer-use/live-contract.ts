@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { evaluationProviderSchema } from "@genesiscz/utils/ai/evaluation/types";
+import { untilAborted, withTimeout } from "@genesiscz/utils/async";
 import { z } from "zod";
 import { type Check, checkSchema } from "./live-check";
 
@@ -137,7 +138,17 @@ export type Drive = Omit<DriveInput, "until"> & {
 export interface DriveHooks {
     /** Nothing is pressed before this resolves. A queue plans meanwhile, so a dropped run leaves no trace. */
     cleared?: Promise<unknown>;
+    /** How long a run that is ready waits for `cleared`. */
+    clearedMs?: number;
     onProgress?(progress: DriveProgress): void;
+}
+/** A sentence that is still spoken ends long before this. */
+const CLEARED_MS = 120_000;
+/** Waits until the caller allows input. A wait without an end would keep the session busy for good. */
+export async function awaitCleared({ cleared, clearedMs = CLEARED_MS }: DriveHooks, signal: AbortSignal) {
+    if (cleared) {
+        await withTimeout(untilAborted(cleared, signal), clearedMs, new Error("The run was never cleared to act"));
+    }
 }
 /** What a run does right now, for a person who watches it. */
 export type DriveProgress =

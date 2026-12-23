@@ -1,9 +1,9 @@
 import { AsyncQueue } from "@genesiscz/utils/agent-harness/async-queue";
-import { abortableSleep, untilAborted } from "@genesiscz/utils/async";
+import { abortableSleep } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { profiler } from "@genesiscz/utils/profile";
 import { type CheckResult, runCheck } from "./live-check";
-import type { DriveHooks, QueuePlan } from "./live-contract";
+import { awaitCleared, type DriveHooks, type QueuePlan } from "./live-contract";
 import { frameFor } from "./live-drive";
 import { finishText, statusText } from "./live-grounding";
 import { Guide } from "./live-guide";
@@ -134,7 +134,7 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
         }
         const wait = budget.hold();
         try {
-            await untilAborted(driver.cleared, signal);
+            await awaitCleared(driver, signal);
         } finally {
             wait.release();
         }
