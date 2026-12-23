@@ -80,8 +80,12 @@ public struct ReactionElement: Equatable {
     public let text: String
     public let enabled: Bool
     public let onView: Bool
+    public let role: String
+    public let identifier: String
 
-    public init(label: String, text: String, enabled: Bool, onView: Bool = true) {
+    public init(label: String, text: String, enabled: Bool, onView: Bool = true, role: String = "", identifier: String = "") {
+        self.role = role
+        self.identifier = identifier
         self.label = label
         self.text = text
         self.enabled = enabled
@@ -89,18 +93,27 @@ public struct ReactionElement: Equatable {
     }
 }
 
-/// `react <ms> --when <text> --label <name>`: press the control `name` as soon as `text` is in the window.
+/// `react <ms> --when <text> --label <name> [--role <role> [--identifier <id>]]`: press the control `name` as soon as
+/// `text` is in the window. With a role, only a control of that role and identifier (none: no identifier) is pressed.
 public struct ReactionRequest: Equatable {
     public let milliseconds: Int
     public let when: String
     public let label: String
+    public let role: String?
+    public let identifier: String
 
     public init?(_ argv: [String]) {
-        guard argv.count == 5, let ms = Int(argv[0]), (1...5000).contains(ms),
+        guard [5, 7, 9].contains(argv.count), let ms = Int(argv[0]), (1...5000).contains(ms),
               let when = Self.value("--when", argv), let label = Self.value("--label", argv) else { return nil }
+        let role = Self.value("--role", argv)
+        let identifier = Self.value("--identifier", argv)
+        // Every pair of arguments is one of the known flags, and an identifier never comes without its role.
+        guard argv.count == 5 + (role == nil ? 0 : 2) + (identifier == nil ? 0 : 2), identifier == nil || role != nil else { return nil }
         milliseconds = ms
         self.when = when
         self.label = label
+        self.role = role
+        self.identifier = identifier ?? ""
     }
 
     private static func value(_ flag: String, _ argv: [String]) -> String? {
@@ -120,6 +133,7 @@ public struct ReactionRequest: Equatable {
     public func targets(in elements: [ReactionElement]) -> [Int] {
         let named = elements.indices.filter {
             elements[$0].onView && comparableTitle(elements[$0].label) == comparableTitle(label)
+                && (role == nil || (elements[$0].role == role && elements[$0].identifier == identifier))
         }
         return exactFirst(named, named: label) { elements[$0].label }
     }

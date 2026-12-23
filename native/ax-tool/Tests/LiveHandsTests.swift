@@ -57,6 +57,19 @@ final class LiveHandsTests: XCTestCase {
         XCTAssertEqual(request.targets(in: [element("Retry all"), element("RETRY…")]), [1])
     }
 
+    func testAReactionPressesOnlyTheControlThatTheCallerChecked() throws {
+        let plain = try XCTUnwrap(ReactionRequest(["900", "--when", "Ready", "--label", "OK", "--role", "AXButton"]))
+        let marked = try XCTUnwrap(ReactionRequest(["900", "--when", "Ready", "--label", "OK", "--role", "AXButton",
+                                                    "--identifier", "keep"]))
+        func element(_ role: String, _ identifier: String) -> ReactionElement {
+            ReactionElement(label: "OK", text: "", enabled: true, role: role, identifier: identifier)
+        }
+        let all = [element("AXButton", "deleteAccount"), element("AXLink", ""), element("AXButton", ""), element("AXButton", "keep")]
+        XCTAssertEqual(plain.targets(in: all), [2])
+        XCTAssertEqual(marked.targets(in: all), [3])
+        XCTAssertNil(ReactionRequest(["900", "--when", "Ready", "--label", "OK", "--identifier", "keep"]))
+    }
+
     func testAMenuRequestIsAPathAndNothingElse() {
         XCTAssertEqual(MenuRequest(["--path", #"["File","Export…"]"#])?.press, false)
         XCTAssertEqual(MenuRequest(["--path", #"["File"]"#, "--press", "true"])?.press, true)

@@ -142,7 +142,7 @@ extension LiveNotifications {
     /// the event, so nothing outside this process is asked between them. A wait that ends says `fired: false`.
     func react(_ argv: [String], launch: Double, gate: SyntheticInputGate) -> [String: Any] {
         guard let request = ReactionRequest(argv) else {
-            return refusal(TapChanged(message: "react needs <1 to 5000 ms> --when <text> --label <name>"))
+            return refusal(TapChanged(message: "react needs <1 to 5000 ms> --when <text> --label <name> [--role <role> [--identifier <id>]]"))
         }
         let end = ProcessInfo.processInfo.systemUptime + Double(request.milliseconds) / 1000
         do {
@@ -195,7 +195,8 @@ extension LiveNotifications {
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText",
-                                         onView: isOnView(frame, clip: clip)))
+                                         onView: isOnView(frame, clip: clip), role: identity.role,
+                                         identifier: identity.identifier))
             let inner = reactionClip(clip, role: role, frame: frame)
             // A busy app: the next poll reads this list again. To ask it for every row would make it busier.
             let list: LongList?
