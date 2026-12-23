@@ -30,7 +30,7 @@ import {
 import { renameSeats, wholeMeetingRoomPeople } from "@genesiscz/utils/meetings/seats";
 import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import type { ResolvedDictionary } from "@genesiscz/utils/transcribe/dictionary";
-import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { lineEvidence, withSpokenParts } from "@genesiscz/utils/transcribe/evidence";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import type { Presence } from "@genesiscz/utils/transcribe/speakers";
 import { isLeavePhrase, speakerStats } from "@genesiscz/utils/transcribe/speakers";
@@ -364,6 +364,18 @@ export class OpenedMeeting {
             return source.load(sourceMeetingId);
         });
         return this.meetingOnce;
+    }
+
+    /** The lines of the meeting with the part of each in which its source heard words, for a clip of a line or a word. */
+    async spokenLines(): Promise<SourceMeeting["transcript"]> {
+        const { transcript } = await this.meeting();
+
+        try {
+            return withSpokenParts(transcript, (await this.sourceEvidence())?.segments ?? []);
+        } catch (error) {
+            log.debug({ error, meeting: this.current.id }, "source evidence unreadable; a clip plays the whole line");
+            return transcript;
+        }
     }
 
     /**

@@ -536,7 +536,7 @@ async function clipsOut(options: {
     const written = await writeQuestionClips({
         record: meeting,
         questions: options.questions,
-        transcript: new TranscriptLines((await opened.meeting()).transcript),
+        transcript: new TranscriptLines(await opened.spokenLines()),
         ...(await clipSettings(listen, pads)),
         ...(await wordTimedClips({ store, record: meeting, opened })),
         audioAt: (fromSec, toSec) => opened.audioAt(fromSec, toSec),
@@ -870,7 +870,7 @@ const ADAPTERS: Record<"terminal" | "answer", (context: AdapterContext) => Promi
                         dictionary.entries.map((entry) => entry.value),
                         await meetingPeopleNames({ store, config: settings, meeting: meeting.id })
                     ),
-                    transcript: new TranscriptLines((await opened.meeting()).transcript),
+                    transcript: new TranscriptLines(await opened.spokenLines()),
                     clips: {
                         ...(await clipSettings(listen, pads)),
                         ...(await wordTimedClips({ store, record: meeting, opened })),

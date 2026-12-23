@@ -23,6 +23,11 @@ export interface TranscriptEntry {
      * end is not the next recording's first line (`TranscriptLines.end`). Absent everywhere else.
      */
     endSec?: number;
+    /**
+     * The part of the line in which its source heard words, set where a clip is cut (`withSpokenParts`). The line itself
+     * lasts until the next one starts, with the pause in between.
+     */
+    spoken?: { fromSec: number; toSec: number };
     /** The source meeting the line comes from, on a joined meeting of several (its voice line key names it). */
     sourceMeetingId?: string;
     /** Accepted acoustic word timings, when supplied by the bounded local timing cache. */

@@ -148,6 +148,11 @@ export class TranscriptLines {
         return fromSec === undefined || toSec === undefined ? undefined : { fromSec, toSec };
     }
 
+    /** Where the line's words are heard: the part its source says (`TranscriptEntry.spoken`), else its whole span. */
+    spoken(index: number): { fromSec: number; toSec: number } | undefined {
+        return this.entries[index]?.spoken ?? this.span(index);
+    }
+
     /** Where the line ends: the next timed line's start, but at least `MIN_LINE_SEC` after its own start. */
     end(index: number): number | undefined {
         return this.ends[index];
@@ -222,9 +227,9 @@ export class TranscriptLines {
         return this.occurrences(passage)[n];
     }
 
-    /** Where in the audio the occurrence is said, estimated from its place in its line's span. */
+    /** Where in the audio the occurrence is said, estimated from its place in the line's words. */
     spotSec(occurrence: HeardOccurrence): number | undefined {
-        const span = this.span(occurrence.index);
+        const span = this.spoken(occurrence.index);
         const text = this.entries[occurrence.index]?.text ?? "";
 
         if (!span) {

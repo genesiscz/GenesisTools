@@ -230,7 +230,7 @@ function refuseAfterSpeech(sec: number, end: number | undefined): void {
 function lineReachSec(lines: TranscriptLines, atSec: number): number {
     const end = speechEndSec(lines);
     const index = lineAt(lines, atSec);
-    const lineEnd = index === undefined ? undefined : lines.end(index);
+    const lineEnd = index === undefined ? undefined : lines.spoken(index)?.toSec;
     const wanted = Math.min(Math.max(lineEnd ?? atSec, atSec + TIME_SPAN_SEC.min), atSec + TIME_SPAN_SEC.max);
     return end === undefined ? wanted : Math.max(atSec, Math.min(wanted, end));
 }
@@ -435,7 +435,7 @@ function pointSec(lines: TranscriptLines, point: LinePoint, edge: "from" | "to")
         { atSec: point.atSec, ...(point.line === undefined ? {} : { line: point.line }) },
         (_entry, index) => lines.span(index) !== undefined
     );
-    const span = found.kind === "found" ? lines.span(found.index) : undefined;
+    const span = found.kind === "found" ? lines.spoken(found.index) : undefined;
 
     if (found.kind !== "found" || !span) {
         throw new MomentError(
@@ -1035,7 +1035,7 @@ async function termWordTimes(opened: OpenedMeeting, options: OpenMomentOptions):
 
 async function momentIn(opened: OpenedMeeting, options: OpenMomentOptions): Promise<Moment> {
     const { store, record } = options;
-    const [meeting, config] = await Promise.all([opened.meeting(), opened.config()]);
+    const config = await opened.config();
     const saved = config.global.playback.listen;
     // An explicit sound enables this call unless the caller explicitly asks for silence. Never mutate the config.
     const enabled = options.tone ?? (options.toneSound !== undefined || saved.tone.enabled);
@@ -1049,7 +1049,7 @@ async function momentIn(opened: OpenedMeeting, options: OpenMomentOptions): Prom
     const wordTimedLines = await termWordTimes(opened, options);
     const moment = planMoment({
         record,
-        transcript: meeting.transcript,
+        transcript: await opened.spokenLines(),
         listen,
         target: options.target,
         ...(wordTimedLines ? { wordTimedLines } : {}),
