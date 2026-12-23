@@ -74,6 +74,7 @@ import {
 } from "./decision-actions";
 import { type Finding, findingItems } from "./findings";
 import { appendLines, parseJsonLine } from "./ndjson-lines";
+import { owedFollows } from "./owed-follows";
 import { DEFAULT_LONGEST_CLIP_SEC } from "./played-part";
 import { projectRequired } from "./project";
 import {
@@ -2249,7 +2250,7 @@ export class DecisionJournal {
             const written = <T>(value: T): T =>
                 SafeJSON.parse(SafeJSON.stringify(value, { jsonl: true }), { jsonl: true });
             // The journal append can still roll back until the record lock is released.
-            return this.options.store.withRecords({
+            const receipt = await this.options.store.withRecords({
                 ids: [request.meeting],
                 fn: async () => {
                     const matches = this.entries(request.meeting).filter((entry) => entry.token === request.retryToken);
@@ -2268,6 +2269,8 @@ export class DecisionJournal {
                     return { entry, skipped: entry.skipped };
                 },
             });
+            await this.payFollows();
+            return receipt;
         }
 
         return this.run(request.meeting, request.action, request, true);
@@ -2943,9 +2946,20 @@ export class DecisionJournal {
             const { removed, added } = moved;
             const config = () => this.dictionaryConfig().read();
             await followSamples({ store, config, entry: result.entry, removed, added, absent: moved.notRestored });
+        } else if (save && result.entry) {
+            await this.payFollows();
         }
 
         return result;
+    }
+
+    /** A retry of a decision and every later decision do the follow-ups that failed before. */
+    private async payFollows(): Promise<void> {
+        if (owedFollows().length > 0) {
+            // Loaded here: the voice library's doors import this module.
+            const { payOwedFollows } = await import("./voices");
+            await payOwedFollows({ store: this.options.store, config: () => this.dictionaryConfig().read() });
+        }
     }
 
     private configStore?: MeetingsConfigStore;

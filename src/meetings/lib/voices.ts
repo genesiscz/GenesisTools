@@ -57,6 +57,7 @@ import { noteVoiceChange, VoiceRounds } from "./engine-jobs/voice-round";
 import { meetingsNoting, undoNoted, withSavedRecords, writeNoted } from "./journaled-changes";
 import { GUESS_LOST_NOTE, guessesOnSamples, openGuess } from "./lost-guesses";
 import { OpenedMeeting } from "./opened-meeting";
+import { owedFollows, oweFollow, paidFollow } from "./owed-follows";
 import {
     type MeetingSound,
     measureSoundClock,
@@ -717,7 +718,18 @@ function sampleReach(options: VoicesAccess & VoiceScopes, view: VoiceLibrarySnap
 
 /** The names that rest on the samples that a correction changes. A sample that somebody gains supported none of them. */
 function impact(records: Iterable<MeetingRecord>, receipt: Correction, reach: SampleReach): Affected[] {
-    return namesOnSamples(records, { changed: receipt.before, lost: lostSamples(receipt) }, reach);
+    const lost = lostSamples(receipt);
+    const gone = new Set(lost.map(({ sample }) => sample.id));
+    // A guess that was checked against a removed sample opens, also when the sample could not teach any more. The
+    // engine's last look at the usable samples says which ones a guess could have counted.
+    const looked = new Set(new VoiceRounds().read().usable?.map(({ id }) => id));
+    const usable = (sample: VoiceSample) =>
+        (gone.has(sample.id) && looked.has(sample.id)) || reach.guesses.usable(sample);
+    return namesOnSamples(
+        records,
+        { changed: receipt.before, lost },
+        { ...reach, guesses: { ...reach.guesses, usable } }
+    );
 }
 
 /** `changed`: the samples whose guesses are open now. `lost`: those that their person does not have any more. */
@@ -899,62 +911,84 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
  * Undo brought them back. The names of other meetings follow, as after a correction of the library: what rests on a lost
  * sample is open again, under the token of that decision, and its Undo puts it back. The meeting itself is left alone:
  * no recording is compared with its own samples, and the run after its answers reads it anyway. Never throws, because
- * the decision is saved.
+ * the decision is saved: a follow-up that fails stays owed (`payOwedFollows`).
  */
-export async function followSamples(
-    options: Pick<VoicesAccess, "store" | "config"> & {
-        entry: JournalEntry;
-        removed: VoiceSample[];
-        added: number;
-        /** The prints that an Undo could not put back (`VoiceTransition.notRestored`). */
-        absent?: readonly VoicePrintChange[];
-    }
-): Promise<void> {
-    const { store, entry, removed, added, absent = [] } = options;
-    const kind = "voice-correction";
-    try {
-        const { DecisionJournal } = await import("./decision-journal");
-        const journal = new DecisionJournal({ store });
-        const undone = added > 0 && entry.action.kind === "revert" ? entry.action.token : undefined;
-        const noted = undone ? meetingsNoting({ store, journal, token: undone, kind }) : [];
-        const back = noted.filter((meeting) => meeting !== entry.meeting);
-        const { restored } =
-            undone && back.length > 0
-                ? await undoNoted({
-                      journal,
-                      meetings: back,
-                      token: undone,
-                      kind,
-                      actor: entry.actor,
-                      keep: await stillLost({ ...options, journal, meetings: back, token: undone, absent }),
-                  })
-                : { restored: [] };
+export async function followSamples(options: FollowOptions): Promise<void> {
+    await payOwedFollows(options);
+    const { store: _store, config: _config, ...owed } = options;
 
-        const view = readVoiceLibrary();
-        const same = samePersonOwner(view);
-        // The new answer can teach the same line for the same person again.
-        const lost = removed.filter(
-            (sample) =>
-                !view.library.samples.some(
-                    (row) => sameLine(row.source, sample.source) && same(row.owner, sample.owner)
-                )
-        );
-        const opened = lost.length > 0 ? await openNames({ ...options, lost, view }) : [];
-        if (opened.length > 0 || restored.length > 0) {
-            log.info({ meeting: entry.meeting, opened: opened.length, restored: restored.length }, "names followed");
-            await noteVoiceChange({
-                meeting: entry.meeting,
-                at: entry.at,
-                emptied: opened,
-                restored,
-                ...(options.config ? { config: options.config } : {}),
-            });
-        }
+    try {
+        await follow(options);
     } catch (error) {
         log.warn(
-            { error, meeting: entry.meeting },
-            "the names that rest on a sample that was taken back stay as they are"
+            { error, meeting: options.entry.meeting },
+            "the names that rest on a sample that was taken back stay as they are until a later decision"
         );
+        await oweFollow({ ...owed, absent: owed.absent && [...owed.absent] }).catch((failed: unknown) => {
+            log.warn({ error: failed, meeting: options.entry.meeting }, "the owed follow-up could not be written down");
+        });
+    }
+}
+
+/** Does the follow-ups that failed before. Never throws; one that fails again stays owed. */
+export async function payOwedFollows(options: Pick<VoicesAccess, "store" | "config">): Promise<void> {
+    const { store, config } = options;
+
+    for (const owed of owedFollows()) {
+        try {
+            await follow({ ...owed, store, config, late: true });
+            await paidFollow(owed.entry.token);
+        } catch (error) {
+            log.warn({ error, meeting: owed.entry.meeting }, "an owed follow-up failed again; it stays owed");
+        }
+    }
+}
+
+type FollowOptions = Pick<VoicesAccess, "store" | "config"> & {
+    entry: JournalEntry;
+    removed: VoiceSample[];
+    added: number;
+    /** The prints that an Undo could not put back (`VoiceTransition.notRestored`). */
+    absent?: readonly VoicePrintChange[];
+};
+
+async function follow(options: FollowOptions & { late?: boolean }): Promise<void> {
+    const { store, entry, removed, added, absent = [], late } = options;
+    const kind = "voice-correction";
+    const { DecisionJournal } = await import("./decision-journal");
+    const journal = new DecisionJournal({ store });
+    const undone = added > 0 && entry.action.kind === "revert" ? entry.action.token : undefined;
+    const noted = undone ? meetingsNoting({ store, journal, token: undone, kind }) : [];
+    const back = noted.filter((meeting) => meeting !== entry.meeting);
+    const { restored } =
+        undone && back.length > 0
+            ? await undoNoted({
+                  journal,
+                  meetings: back,
+                  token: undone,
+                  kind,
+                  actor: entry.actor,
+                  keep: await stillLost({ ...options, journal, meetings: back, token: undone, absent }),
+              })
+            : { restored: [] };
+
+    const view = readVoiceLibrary();
+    const same = samePersonOwner(view);
+    // The new answer can teach the same line for the same person again.
+    const lost = removed.filter(
+        (sample) =>
+            !view.library.samples.some((row) => sameLine(row.source, sample.source) && same(row.owner, sample.owner))
+    );
+    const opened = lost.length > 0 ? await openNames({ ...options, lost, view, late }) : [];
+    if (opened.length > 0 || restored.length > 0) {
+        log.info({ meeting: entry.meeting, opened: opened.length, restored: restored.length }, "names followed");
+        await noteVoiceChange({
+            meeting: entry.meeting,
+            at: entry.at,
+            emptied: opened,
+            restored,
+            ...(options.config ? { config: options.config } : {}),
+        });
     }
 }
 
@@ -1016,10 +1050,12 @@ async function openNames(options: {
     entry: JournalEntry;
     lost: readonly VoiceSample[];
     view: VoiceLibrarySnapshot;
+    /** An owed follow-up runs late, so the rounds since cannot say what counted then. */
+    late?: boolean;
 }): Promise<string[]> {
-    const { store, entry, lost, view } = options;
+    const { store, entry, lost, view, late } = options;
     const rounds = new VoiceRounds();
-    const counted = new Map(lost.map((sample) => [sample.id, rounds.counted(sample)]));
+    const counted = new Map(lost.map((sample) => [sample.id, late || rounds.counted(sample)]));
     const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
     // The library does not hold these samples any more, so nothing can check them again.
     const reach = { ...rest, guesses: { ...guesses, usable: ({ id }: VoiceSample) => counted.get(id) !== false } };
