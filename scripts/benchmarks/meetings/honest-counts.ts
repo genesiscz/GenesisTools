@@ -1,5 +1,74 @@
 /** What keeps a number of these benchmarks from looking better than what was measured. */
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import type { z } from "zod";
 import type { SoundPiece } from "../../../src/meetings/lib/sound";
+
+/**
+ * A measurement kept in `cache` for as long as what it was measured from stands: `inputs` and the identity of each of
+ * `files`. A measurement with a failed read is not saved, so the next run tries it again.
+ */
+export async function cachedMeasure<T>(options: {
+    cache: string | undefined;
+    files: readonly string[];
+    inputs: unknown;
+    schema: z.ZodType<T>;
+    measure: () => Promise<{ value: T; failed: number }>;
+}): Promise<T> {
+    const { cache, files, inputs, schema, measure } = options;
+    const identities = files.map((path) => {
+        const stat = statSync(path, { throwIfNoEntry: false });
+        return { path, size: stat?.size, mtimeMs: stat?.mtimeMs };
+    });
+    const fingerprint = sha256Json({ inputs, identities });
+    const kept = cache ? keptValue(cache, fingerprint, schema) : undefined;
+
+    if (kept !== undefined) {
+        return kept;
+    }
+
+    const { value, failed } = await measure();
+
+    if (cache && !failed) {
+        atomicWriteFileSync(cache, SafeJSON.stringify({ fingerprint, value }));
+    }
+
+    return value;
+}
+
+/** An unreadable file, an older shape and another fingerprint are all a miss. */
+function keptValue<T>(cache: string, fingerprint: string, schema: z.ZodType<T>): T | undefined {
+    if (!existsSync(cache)) {
+        return undefined;
+    }
+
+    try {
+        const saved: unknown = SafeJSON.parse(readFileSync(cache, "utf8"), { strict: true });
+
+        if (saved && typeof saved === "object" && "value" in saved && "fingerprint" in saved) {
+            return saved.fingerprint === fingerprint ? schema.parse(saved.value) : undefined;
+        }
+
+        return undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The saved pictures that have a place on the lines, or why the meeting cannot count without any. */
+export function savedPictures<T extends { at: string; file: string }>(
+    rows: readonly T[],
+    { folder, clock }: { folder: string; clock: { holds(ms: number): boolean } }
+): Array<{ row: T; path: string }> | string {
+    const pictures = rowsOnLines(rows, clock).flatMap((row) => {
+        const path = join(folder, row.file);
+        return existsSync(path) ? [{ row, path }] : [];
+    });
+    return pictures.length ? pictures : "no usable pictures";
+}
 
 /** A row whose read failed counts as `missed(row)`, so it never drops out of the totals. */
 export function everyRow<T, R>(rows: readonly T[], found: ReadonlyMap<T, R>, missed: (row: T) => R): R[] {

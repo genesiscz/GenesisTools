@@ -14,7 +14,6 @@
  * read-only. The meetings are split over processes that share nothing, and a hash does not depend on the split.
  */
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -22,7 +21,6 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { collectEcho } from "@genesiscz/utils/meetings/echo";
 import { type MeetingRecord, MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
-import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
 import { z } from "zod";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
@@ -30,8 +28,9 @@ import { openQuestions } from "../../../src/meetings/lib/questions";
 import { localCompletionSource } from "../../../src/meetings/lib/sources";
 import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
 import { rowDifferences } from "./honest-counts";
+import { requireScratchHome } from "./scratch-home";
 
-const PARTS = ["evidence", "finish", "lines", "questions", "planned"] as const;
+const PARTS = ["echo", "evidence", "finish", "lines", "questions", "planned"] as const;
 type Part = (typeof PARTS)[number];
 
 const rowSchema = z.object({
@@ -93,7 +92,10 @@ async function readRow(store: MeetingStore, id: string): Promise<Row | undefined
         }
     };
 
-    await keepEcho(store, record);
+    await part("echo", async () => {
+        await keepEcho(store, record);
+        return null;
+    });
     const opened = OpenedMeeting.of(store, record);
     await part("evidence", async () => {
         const reading = performance.now();
@@ -172,7 +174,7 @@ async function readAll(jobs: number, known: Row[] = []): Promise<Row[]> {
         shards.map(async ({ ids: shard }) => {
             const child = Bun.spawn([process.execPath, import.meta.path, "--shard", SafeJSON.stringify(shard)], {
                 stdout: "pipe",
-                stderr: "ignore",
+                stderr: "inherit",
             });
             const text = await new Response(child.stdout).text();
 
@@ -209,9 +211,7 @@ const { values } = parseArgs({
 });
 
 // Before every branch: a shard reads meetings too, and a first read writes into the store.
-if (new MeetingStore().root === genesisToolsDirIn(homedir(), "meetings")) {
-    throw new Error("Set GENESIS_TOOLS_HOME to a home that holds a clone of the store first.");
-}
+requireScratchHome();
 
 if (values.shard) {
     out.result(await readShard(z.array(z.string()).parse(SafeJSON.parse(values.shard, { strict: true }))));

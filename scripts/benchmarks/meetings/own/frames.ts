@@ -14,7 +14,6 @@
  * 27 meetings. The line for trying to find the frame was 30 %, so no code here looks at the pixels of a picture.
  */
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -27,7 +26,8 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordedSpans } from "../../../../src/meetings/lib/screen";
 import { type OcrRow, readScreenRows } from "../../../../src/meetings/lib/screen-boxes";
-import { markedEnd, rowsOnLines } from "../honest-counts";
+import { markedEnd, savedPictures } from "../honest-counts";
+import { requireScratchHome } from "../scratch-home";
 
 /** "At the same moment": a picture this far from the middle of a speech second still shows it. */
 const SAME_MOMENT_SEC = 1;
@@ -70,6 +70,7 @@ interface Ceiling {
     widerSec: number[];
 }
 
+requireScratchHome();
 const store = new MeetingStore();
 
 async function load(id: string): Promise<{ meeting: Meeting; source: string } | string> {
@@ -106,10 +107,17 @@ async function load(id: string): Promise<{ meeting: Meeting; source: string } | 
 
     const timeline = await opened.timeline();
     const selfName = evidence.selfName ?? "";
-    const pictures = rowsOnLines(rows, timeline.lines).flatMap((row): Picture[] => {
-        const path = join(folder, row.file);
-        return existsSync(path) ? [{ atSec: timeline.secAt(Date.parse(row.at)), path, row }] : [];
-    });
+    const saved = savedPictures(rows, { folder, clock: timeline.lines });
+
+    if (typeof saved === "string") {
+        return saved;
+    }
+
+    const pictures: Picture[] = saved.map(({ row, path }) => ({
+        atSec: timeline.secAt(Date.parse(row.at)),
+        path,
+        row,
+    }));
     pictures.sort((a, b) => a.atSec - b.atSec);
 
     return {

@@ -23,11 +23,9 @@
  * --as-is leaves the truth in: the record is rendered as it is stored (with --pass, after the speakers pass with the
  * whole voice library), to compare what a reader sees before and after a change.
  */
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { languageSettings, type MeetingsConfig, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
@@ -50,6 +48,7 @@ import { type JournalEntry, journalEntrySchema } from "../../../src/meetings/lib
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { mergeMatcher } from "../../../src/meetings/lib/speaker-scores";
 import { correctionsOf } from "../../../src/meetings/lib/transcript-corrections";
+import { requireScratchHome } from "./scratch-home";
 import { collectTruth, isRange, type Range } from "./truth";
 
 const args = parseArgs({
@@ -92,20 +91,6 @@ interface Row {
 }
 
 const UNNAMED = /^(speaker|mluvčí|unknown|neznámý)[ _-]?\d*$/iu;
-
-function scratchHome(): string {
-    const home = env.get("GENESIS_TOOLS_HOME");
-    if (!home) {
-        throw new Error("Set GENESIS_TOOLS_HOME to a scratch copy: this benchmark never reads the user's own store.");
-    }
-
-    // The real paths, so a symlink to the user's home cannot pass as a scratch folder.
-    if (realpathSync(home) === realpathSync(homedir())) {
-        throw new Error("GENESIS_TOOLS_HOME is the user's home; use a scratch copy.");
-    }
-
-    return home;
-}
 
 function readJournal(store: MeetingStore, id: string): JournalEntry[] {
     const file = join(store.folder(id), JOURNAL_FILE);
@@ -536,7 +521,7 @@ async function measure(options: {
     };
 }
 
-const home = scratchHome();
+const home = requireScratchHome();
 if (!args.out) {
     throw new Error("Missing --out");
 }

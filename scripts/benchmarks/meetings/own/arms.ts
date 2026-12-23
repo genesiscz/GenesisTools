@@ -7,7 +7,7 @@
  * folder. Only the words are the other app's, because the ear truth is saved by line. Their labels name a side
  * ("Speaker 1", "Speaker 2"), as the labels of our own words do.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { CallReading, CallReadingReason } from "@genesiscz/utils/meetings/call-reading";
@@ -16,6 +16,7 @@ import { channelEnergy } from "@genesiscz/utils/meetings/energy";
 import type { MeetingPlatformId } from "@genesiscz/utils/meetings/platform";
 import type { MeetingRecord, MeetingStore, PreservedSourceAudio } from "@genesiscz/utils/meetings/record";
 import type { MeetingEvidence, MeetingSourceId } from "@genesiscz/utils/meetings/sources";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import {
     type EvidenceSegment,
     lineChannelShares,
@@ -211,7 +212,17 @@ export const OWN_SOUND_CACHES: Readonly<Record<string, string>> = {
 
 export function readOwnSide(folder: string): OwnSide | undefined {
     const file = join(folder, SIDE_FILE);
-    return existsSync(file) ? (SafeJSON.parse(readFileSync(file, "utf8")) as OwnSide) : undefined;
+
+    if (!existsSync(file)) {
+        return undefined;
+    }
+
+    // A damaged cache is built again, or the meeting would be left out of every later run.
+    try {
+        return SafeJSON.parse(readFileSync(file, "utf8")) as OwnSide;
+    } catch {
+        return undefined;
+    }
 }
 
 async function otherEvidence(
@@ -268,6 +279,6 @@ export async function prepareOwnSide(store: MeetingStore, record: MeetingRecord)
               })
             : [],
     };
-    writeFileSync(join(folder, SIDE_FILE), SafeJSON.stringify(side), { mode: 0o600 });
+    atomicWriteFileSync(join(folder, SIDE_FILE), SafeJSON.stringify(side), { mode: 0o600 });
     return side;
 }

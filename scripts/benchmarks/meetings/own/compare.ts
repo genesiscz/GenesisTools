@@ -37,10 +37,10 @@ import { recorderTracksOf } from "../../../../src/meetings/lib/own-recording/rec
 import { pieceSpan, readAudioRows, type SoundPiece } from "../../../../src/meetings/lib/sound";
 import { benchPath, benchRoot, setBenchRoot } from "../diar/corpus";
 import { canonicalNames, SEVERAL, sourceKeyOf, truthOf, truthPart } from "../diar/ledger";
-import { requireScratchHome } from "../diar/own";
 import { type LineResult, shownNames } from "../diar/rehearsal";
 import type { TruthLedger } from "../diar/types";
 import type { HearingDump } from "../diar/windows";
+import { requireScratchHome } from "../scratch-home";
 import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArmId, prepareOwnSide, readOwnSide } from "./arms";
 
 const LONG_VOICE_SEC = 30;
@@ -246,8 +246,13 @@ async function run(store: MeetingStore, ledger: TruthLedger): Promise<void> {
         }
     }
 
+    // finish.ts reads an empty --meeting as every meeting of the ledger.
+    if (ready.length === 0) {
+        throw new Error("No meeting is ready, so no arm runs.");
+    }
+
     // finish.ts gives each meeting an hour of its own; this bounds the arm when finish.ts itself stops.
-    const deadlineMs = Math.max(1, ready.length) * ARM_TIMEOUT_PER_MEETING_MS;
+    const deadlineMs = ready.length * ARM_TIMEOUT_PER_MEETING_MS;
 
     for (const arm of chosenArms()) {
         const child = Bun.spawn(

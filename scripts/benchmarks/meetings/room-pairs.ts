@@ -40,7 +40,6 @@ import {
     type Piece,
     type Prepared,
     type RoomLine,
-    requireScratchHome,
     selectRoomMeetings,
 } from "./diar/own";
 import { bestCutoff } from "./diar/separation";
@@ -54,6 +53,7 @@ import {
     type PreparedRoom,
     preparationDigest,
 } from "./room-measurements";
+import { requireScratchHome } from "./scratch-home";
 
 const RATE = 16000;
 const CUT_SAMPLES = 4 * RATE;

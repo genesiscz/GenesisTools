@@ -90,6 +90,7 @@ import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { EVIDENCE_ARM_IDS, EVIDENCE_ARMS, type EvidenceArm } from "../own/arms";
 import { joinOwnPeople, keepOwnVoices, stageArm, stageKeptVoices } from "../own/stage";
+import { requireScratchHome } from "../scratch-home";
 import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
 import { finishedRunFiles } from "./finished";
@@ -103,7 +104,6 @@ import {
     truthOf,
     truthPart,
 } from "./ledger";
-import { requireScratchHome } from "./own";
 import {
     type AskedQuestion,
     alignToSource,

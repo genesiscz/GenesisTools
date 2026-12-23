@@ -1,18 +1,38 @@
 import { describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    symlinkSync,
+    truncateSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { z } from "zod";
 import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { persistentFixture } from "../../../../src/utils/test/persistent-fixture";
-import { everyRow, largerPieceError, markedEnd, rowDifferences, rowsOnLines } from "../honest-counts";
-import { ownLines } from "../own/arms";
+import {
+    cachedMeasure,
+    everyRow,
+    largerPieceError,
+    markedEnd,
+    rowDifferences,
+    rowsOnLines,
+    savedPictures,
+} from "../honest-counts";
+import { ownLines, readOwnSide } from "../own/arms";
 import { waitForArm } from "../own/compare";
 import { stageKeptVoices } from "../own/stage";
 import { loadMeasured } from "../room-measurements";
+import { requireScratchHome } from "../scratch-home";
 import { onePerLine, verdictsByClip } from "../several-voices";
 import { collectTruth } from "../truth";
 import { opus } from "./clip";
@@ -379,6 +399,131 @@ describe("what a number leaves out", () => {
         const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
         expect(stderr).toContain("Set GENESIS_TOOLS_HOME");
         expect(code).not.toBe(0);
+    }, 60_000);
+});
+
+/** A home that stands for the user's own: a script that does not refuse it opens only this empty store. */
+async function runOnOwnHome(script: string, argv: string[]) {
+    const home = scratch();
+    const proc = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, script), ...argv], {
+        env: { ...process.env, HOME: home, GENESIS_TOOLS_HOME: home },
+        stdout: "pipe",
+        stderr: "pipe",
+        signal: AbortSignal.timeout(60_000),
+    });
+    const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    return { code, stderr };
+}
+
+describe("what a benchmark refuses to open", () => {
+    it.each(["../several-voices.ts", "../clock-steps.ts", "../own/frames.ts"])(
+        "%s refuses the user's own home",
+        async (script) => {
+            const run = await runOnOwnHome(script, []);
+            expect(run.stderr).toContain("Set GENESIS_TOOLS_HOME");
+            expect(run.code).not.toBe(0);
+        },
+        60_000
+    );
+
+    it("refuses a scratch folder whose meetings lead to the user's own", async () => {
+        const live = scratch();
+        const linked = scratch();
+        const clone = scratch();
+        mkdirSync(join(live, ".genesis-tools", "meetings"), { recursive: true });
+        mkdirSync(join(linked, ".genesis-tools"));
+        symlinkSync(join(live, ".genesis-tools", "meetings"), join(linked, ".genesis-tools", "meetings"));
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: linked }, async () => {
+            expect(() => requireScratchHome(live)).toThrow("leads to the user's home");
+        });
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: clone }, async () => {
+            expect(requireScratchHome(live)).toBe(clone);
+        });
+    });
+});
+
+describe("what a benchmark keeps for its next run", () => {
+    const measureInto = (dir: string) => {
+        const sound = join(dir, "sound.ogg");
+        writeFileSync(sound, "one");
+        let runs = 0;
+        const run = (failed = 0, layout = "left-mic") =>
+            cachedMeasure({
+                cache: join(dir, "cache.json"),
+                files: [sound],
+                inputs: { layout },
+                schema: z.number(),
+                measure: async () => ({ value: ++runs, failed }),
+            });
+        return { sound, run };
+    };
+
+    it("measures again when a file or an input changes, or the kept file is damaged", async () => {
+        const dir = scratch();
+        const { sound, run } = measureInto(dir);
+        expect([await run(), await run()]).toEqual([1, 1]);
+        writeFileSync(sound, "longer");
+        expect(await run()).toBe(2);
+        expect(await run(0, "right-mic")).toBe(3);
+        truncateSync(join(dir, "cache.json"), 5);
+        expect(await run(0, "right-mic")).toBe(4);
+    });
+
+    it("saves nothing when a read failed", async () => {
+        const { run } = measureInto(scratch());
+        expect([await run(1), await run(), await run()]).toEqual([1, 2, 2]);
+    });
+
+    it("builds our side again when its kept file is cut off", () => {
+        const folder = scratch();
+        mkdirSync(join(folder, "evidence"));
+        writeFileSync(join(folder, "evidence", "own-arm.json"), '{"startedAt":');
+        expect(readOwnSide(folder)).toBeUndefined();
+    });
+});
+
+describe("a meeting with nothing to measure", () => {
+    it("does not count pictures that are all gone", () => {
+        const folder = scratch();
+        const clock = { holds: () => true };
+        const rows = [{ at: "2026-01-01T00:00:00.000Z", file: "a.webp" }];
+        expect(savedPictures(rows, { folder, clock })).toBe("no usable pictures");
+        writeFileSync(join(folder, "a.webp"), "");
+        expect(savedPictures(rows, { folder, clock })).toEqual([{ row: rows[0]!, path: join(folder, "a.webp") }]);
+    });
+
+    it("runs no arm when no meeting is ready", async () => {
+        const root = scratch();
+        const ledger = join(root, "ledger.json");
+        writeJson(ledger, {
+            version: 1,
+            builtAt: "2026-01-01T00:00:00.000Z",
+            lines: [],
+            conflicts: [],
+            duplicates: [],
+        });
+        const argv = ["run", "--scratch", root, "--bench", join(root, "bench"), "--ledger", ledger];
+        const run = await runScript("../own/compare.ts", argv, root);
+        expect(run.output).toContain("No meeting is ready");
+        expect(run.output).not.toContain("finish.ts exited");
+    }, 60_000);
+
+    it("keeps the other meetings when the echo of one cannot be prepared", async () => {
+        const home = scratch();
+        const folder = join(home, ".genesis-tools", "meetings", "m1");
+        mkdirSync(folder, { recursive: true });
+        const at = "2026-01-01T10:00:00.000Z";
+        writeJson(join(folder, "meeting.json"), {
+            id: "m1",
+            title: "Sync",
+            start: at,
+            createdAt: at,
+            createdBy: "record",
+            sources: { "no-such-source": { meetingId: "gone" } },
+        });
+        const run = await runScript("../evidence-parity.ts", ["--shard", '["m1"]'], home);
+        expect(run.output).toContain('"echo":"failed: ');
+        expect(run.code).toBe(0);
     }, 60_000);
 });
 
