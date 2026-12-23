@@ -82,6 +82,7 @@ import {
 } from "./voice-confirms";
 import { learntVoices } from "./voice-quality";
 import { voiceReadiness } from "./voice-readiness";
+import type { VoicePrintChange } from "./voice-samples";
 
 const { log } = logger.scoped("meetings-voices");
 
@@ -901,9 +902,15 @@ async function applyCorrection(options: CorrectionOptions, view: VoiceLibrarySna
  * the decision is saved.
  */
 export async function followSamples(
-    options: Pick<VoicesAccess, "store" | "config"> & { entry: JournalEntry; removed: VoiceSample[]; added: number }
+    options: Pick<VoicesAccess, "store" | "config"> & {
+        entry: JournalEntry;
+        removed: VoiceSample[];
+        added: number;
+        /** The prints that an Undo could not put back (`VoiceTransition.notRestored`). */
+        absent?: readonly VoicePrintChange[];
+    }
 ): Promise<void> {
-    const { store, entry, removed, added } = options;
+    const { store, entry, removed, added, absent = [] } = options;
     const kind = "voice-correction";
     try {
         const { DecisionJournal } = await import("./decision-journal");
@@ -913,7 +920,14 @@ export async function followSamples(
         const back = noted.filter((meeting) => meeting !== entry.meeting);
         const { restored } =
             undone && back.length > 0
-                ? await undoNoted({ journal, meetings: back, token: undone, kind, actor: entry.actor })
+                ? await undoNoted({
+                      journal,
+                      meetings: back,
+                      token: undone,
+                      kind,
+                      actor: entry.actor,
+                      keep: await stillLost({ ...options, journal, meetings: back, token: undone, absent }),
+                  })
                 : { restored: [] };
 
         const view = readVoiceLibrary();
@@ -942,6 +956,57 @@ export async function followSamples(
             "the names that rest on a sample that was taken back stay as they are"
         );
     }
+}
+
+/** Per meeting, the names of the noted entry that rest on a print which stayed out: they are not put back. */
+async function stillLost(options: {
+    store: MeetingStore;
+    config?: VoicesAccess["config"];
+    journal: import("./decision-journal").DecisionJournal;
+    meetings: readonly string[];
+    token: string;
+    absent: readonly VoicePrintChange[];
+}): Promise<Map<string, Set<string>>> {
+    const { store, journal, token, meetings } = options;
+    const view = readVoiceLibrary();
+    const same = samePersonOwner(view);
+    const lost = options.absent.flatMap(({ before, id, project, person, owner = { name: person } }): VoiceSample[] => {
+        if (!before || !id) {
+            return [];
+        }
+
+        const source = sourceForVoicePrint(before);
+        const held = view.library.samples.some((row) => sameLine(row.source, source) && same(row.owner, owner));
+        return held ? [] : [{ ...before, id, project, owner, source, origin: "legacy", acquiredBy: "live" }];
+    });
+    const keep = new Map<string, Set<string>>();
+    if (lost.length === 0) {
+        return keep;
+    }
+
+    const { guesses, ...rest } = sampleReach({ store, ...(await voiceScopes(options)) }, view);
+    // No library holds these, so nothing can say that they may not teach: a name too many stays open.
+    const reach = { ...rest, guesses: { ...guesses, usable: () => true } };
+    for (const meeting of meetings) {
+        const record = store.read(meeting);
+        const noted = journal
+            .read(meeting)
+            .find((one) => one.token === token && one.action.kind === "voice-correction");
+        if (!record || !noted) {
+            continue;
+        }
+
+        const earlier = new Map(noted.changes.map((change) => [change.id, change.before]));
+        const items = record.items.map((item) => earlier.get(item.id) ?? item);
+        const rows = namesOnSamples(
+            [{ ...record, items }],
+            { changed: lost, lost: lost.map((sample) => ({ sample })) },
+            reach
+        );
+        keep.set(meeting, new Set(rows.map((row) => row.item)));
+    }
+
+    return keep;
 }
 
 /** Opens the names of other meetings that rest on these samples. Returns the meetings that it changed. */
