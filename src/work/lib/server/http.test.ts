@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -763,6 +763,128 @@ describe("the people entry", () => {
         setPerson(db, alice.id, { revoked: true, now: NOW });
         expect((await send("/api/work/call/list", { bearer: token, origin: null, body: list })).status).toBe(401);
         expect((await redeem(invite.codeFor(alice.id).code, "token")).status).toBe(401);
+    });
+
+    /** A request whose body arrives only when the handler reads it, after `during` ran: a right lost mid-upload. */
+    async function upload(
+        path: string,
+        ask: { method?: string; bearer: string; text: string },
+        during: () => unknown
+    ): Promise<Response> {
+        const body = new ReadableStream<Uint8Array>(
+            {
+                async pull(controller) {
+                    await during();
+                    controller.enqueue(new TextEncoder().encode(ask.text));
+                    controller.close();
+                },
+            },
+            { highWaterMark: 0 }
+        );
+        const response = await people(
+            new Request(`${PUBLIC}${path}`, {
+                method: ask.method ?? "POST",
+                headers: { authorization: `Bearer ${ask.bearer}`, "x-work-surface": "web" },
+                body,
+            })
+        );
+
+        if (response === null) {
+            throw new Error("the handler did not take the path");
+        }
+
+        return response;
+    }
+
+    const json = (value: unknown) => SafeJSON.stringify(value, { strict: true }) ?? "";
+
+    test("a person revoked while their body uploads writes, attaches and saves nothing", async () => {
+        const asks = [
+            { path: "/api/work/call/add", method: "POST", text: json(add) },
+            { path: "/api/work/attach/w_abcd1234?name=a.txt", method: "POST", text: "file" },
+            {
+                path: "/api/work/secret/connector-api-token?connector=tracker&project=Example&baseUrl=https%3A%2F%2Ftracker.example.test",
+                method: "PUT",
+                text: SECRET,
+            },
+        ];
+
+        for (const { path, method, text } of asks) {
+            const bearer = await tokenOf(dana);
+            const other = setPerson(db, alice.id, { access: "admin", now: NOW });
+            expect(other).not.toBeNull();
+            const response = await upload(path, { method, bearer, text }, () =>
+                setPerson(db, dana.id, { revoked: true, now: NOW })
+            );
+            expect(response.status).toBe(401);
+            setPerson(db, dana.id, { revoked: false, now: NOW });
+        }
+
+        expect(calls).toEqual([]);
+        expect(deposits).toEqual([]);
+    });
+
+    test("an admin demoted while the body uploads makes no invite and saves no secret", async () => {
+        const bearer = await tokenOf(dana);
+        setPerson(db, alice.id, { access: "admin", now: NOW });
+        const demote = () => setPerson(db, dana.id, { access: "member", now: NOW });
+
+        const invited = await upload(
+            "/api/work/auth/codes",
+            { bearer, text: json({ kind: "invite", person: alice.id }) },
+            demote
+        );
+        expect(invited.status).toBe(403);
+
+        setPerson(db, dana.id, { access: "admin", now: NOW });
+        await upload(
+            "/api/work/secret/connector-api-token?connector=tracker&project=Example&baseUrl=https%3A%2F%2Ftracker.example.test",
+            { method: "PUT", bearer, text: SECRET },
+            demote
+        );
+        expect(deposits).toEqual([]);
+    });
+
+    test("a device revoked while its passkey registers links nothing", async () => {
+        const bearer = await tokenOf(dana);
+        const [device] = await devices.list();
+        const response = await upload("/api/work/auth/passkey/register/verify", { bearer, text: "{}" }, () =>
+            devices.revoke(device.id)
+        );
+
+        expect(response.status).toBe(401);
+        expect(findLink(db, { provider: "passkey", subject: "cred-1" })).toBeNull();
+    });
+
+    test("a device revoked while the list is read removes no other device", async () => {
+        const bearer = await tokenOf(dana);
+        await tokenOf(dana);
+        const [own, other] = await devices.list();
+        const list = devices.list.bind(devices);
+        const spy = spyOn(devices, "list").mockImplementation(async () => {
+            await devices.revoke(own.id);
+            return list();
+        });
+        const response = await send(`/api/work/auth/mine/device/${other.id}`, {
+            method: "DELETE",
+            bearer,
+            origin: null,
+        });
+        spy.mockRestore();
+
+        expect(response.status).toBe(401);
+        expect((await devices.list()).map((paired) => paired.id)).toEqual([other.id]);
+    });
+
+    test("the query cannot replace the kind of the secret slot's path", async () => {
+        const bearer = await tokenOf(dana);
+        const response = await send(
+            "/api/work/secret/no-such-kind?kind=connector-api-token&connector=tracker&project=Example&baseUrl=https%3A%2F%2Ftracker.example.test",
+            { method: "PUT", bearer, origin: null, text: SECRET }
+        );
+
+        expect(response.status).toBe(400);
+        expect(deposits).toEqual([]);
     });
 
     test("an admin makes an invite, a member may not, and anyone makes a code for one more own device", async () => {

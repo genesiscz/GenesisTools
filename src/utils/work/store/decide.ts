@@ -799,6 +799,14 @@ function decideAdd(cmd: Extract<WorkCommand, { verb: "add" }>, view: StoreView, 
             return fail("NOT_A_HANDOFF", `${cmd.under} is a ${handoff.item.type}, not a handoff.`, "under");
         }
 
+        if (!isOpenState(handoff.item.state)) {
+            return fail(
+                "BAD_TRANSITION",
+                `${handoff.item.id} is ${handoff.item.state}; reopen it before it takes more tasks.`,
+                "under"
+            );
+        }
+
         if (env.handoffsInStore === true) {
             changes.push(...memberLinks(env, view, handoff.item.id, [id]));
             return { ok: true, changes, legacy, items: [id], diagnostics: [], next: [] };

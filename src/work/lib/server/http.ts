@@ -148,9 +148,10 @@ async function attachFile(input: {
     ref: string;
     name: string;
     call: WorkDoor["call"];
-    admitted: Admitted;
+    /** Asked again after the upload: access can be lost while the body arrives. */
+    readmit(): Promise<Admitted | Response>;
 }): Promise<Response> {
-    const { request, ref, name, call, admitted } = input;
+    const { request, ref, name, call, readmit } = input;
 
     const bytes = await boundedBody(
         request,
@@ -166,7 +167,13 @@ async function attachFile(input: {
         return refuse(400, "body", "The file is empty.");
     }
 
-    const shown = await call("show", { ref }, { caller: admitted.caller(undefined, "unknown") });
+    const uploader = await readmit();
+
+    if (uploader instanceof Response) {
+        return uploader;
+    }
+
+    const shown = await call("show", { ref }, { caller: uploader.caller(undefined, "unknown") });
 
     if (!shown.ok) {
         return json(200, shown);
@@ -179,6 +186,13 @@ async function attachFile(input: {
     }
 
     const { id, project } = read.data.item;
+    // The read above waited too; the file is written and pointed at as who the caller is now.
+    const admitted = await readmit();
+
+    if (admitted instanceof Response) {
+        return admitted;
+    }
+
     const stored = storeAttachment({ item: id, name, bytes });
     const mime = request.headers.get("content-type");
     const reply = await call(
@@ -256,7 +270,8 @@ export function createWorkHttpHandler(options: {
         }
 
         const write = attachTo !== undefined || (method !== undefined && workMethods[method].effect !== "read");
-        const admitted = await entry.admit(request, { write });
+        const readmit = () => entry.admit(request, { write });
+        const admitted = await readmit();
 
         if (admitted instanceof Response) {
             return admitted;
@@ -278,7 +293,7 @@ export function createWorkHttpHandler(options: {
                 ref: decodedSegment(attachTo),
                 name: url.searchParams.get("name") ?? "attachment",
                 call: door.call,
-                admitted,
+                readmit,
             });
         }
 
@@ -286,7 +301,7 @@ export function createWorkHttpHandler(options: {
             return refuse(404, "not-found", `No route ${url.pathname}.`);
         }
 
-        return callRoute({ request, method, call: door.call, admitted });
+        return callRoute({ request, method, call: door.call, readmit });
     }
 
     return async (request) => {
@@ -319,9 +334,10 @@ async function callRoute(input: {
     request: Request;
     method: WorkMethodName;
     call: WorkDoor["call"];
-    admitted: Admitted;
+    /** Asked again after the body: access can be lost while it arrives. */
+    readmit(): Promise<Admitted | Response>;
 }): Promise<Response> {
-    const { request, method, call, admitted } = input;
+    const { request, method, call, readmit } = input;
     const read = await boundedBody(request, MAX_BODY_BYTES, "The body is over the limit.");
 
     if (read instanceof Response) {
@@ -359,6 +375,12 @@ async function callRoute(input: {
     // a project named "unknown" that then shows in the sidebar (W3-9).
     if ((method === "add" || method === "spot") && project === "unknown" && typeof parent !== "string") {
         return refuse(400, "project", "A new item names its project (call.project) or a parent to take it from.");
+    }
+
+    const admitted = await readmit();
+
+    if (admitted instanceof Response) {
+        return admitted;
     }
 
     const doorCall: WorkDoorCall = {

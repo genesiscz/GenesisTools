@@ -212,21 +212,35 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
         return admitted === null ? notSignedIn(true) : { via: "cookie", admitted };
     }
 
+    /** The request's person as the store holds it now; null when the credential no longer admits anybody. */
+    async function stillAdmitted(request: Request, write: boolean): Promise<AdmittedPerson | null> {
+        const credential = await credentialOf(request, write);
+        return credential === null || credential instanceof Response ? null : credential.admitted;
+    }
+
     /** The link rule: the person a proof names, the session it answers, and the device it makes. */
     async function settle(request: Request, proven: Proven, session: AdmittedPerson | null): Promise<Response> {
         const db = options.db();
         const now = new Date().toISOString();
+        const kept = await keepOf(request);
         const key = { provider: proven.provider, subject: proven.subject };
         let person: PersonId;
 
         if (proven.person !== undefined) {
             person = proven.person;
         } else if (proven.fresh === true) {
-            const owner = session?.person.id;
-
-            if (owner === undefined || !isPersonId(owner)) {
+            if (session === null || !isPersonId(session.person.id)) {
                 return authRefuse(401, "NOT_LINKED", "Sign in before you add a way to sign in.");
             }
+
+            // The proof took a while: a device revoked meanwhile must not leave a way to sign in behind.
+            const current = await stillAdmitted(request, false);
+
+            if (current === null || current.person.id !== session.person.id) {
+                return notSignedIn(false);
+            }
+
+            const owner = session.person.id;
 
             const saved = saveLink(db, { ...key, person: owner, label: proven.label, data: proven.data, now });
 
@@ -235,7 +249,7 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             }
 
             log.info({ person: owner, provider: proven.provider }, "work entry: a person linked a way to sign in");
-            return authJson(200, { linked: { provider: saved.provider, label: saved.label }, person: session?.person });
+            return authJson(200, { linked: { provider: saved.provider, label: saved.label }, person: current.person });
         } else {
             const link = findLink(db, key);
 
@@ -254,8 +268,14 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             return authRefuse(401, "NO_ACCESS", "This person has no access to this store.");
         }
 
-        const kept = await keepOf(request);
         const issued = await devices.issue({ name: kept.deviceName ?? proven.label, subject: person });
+
+        // Revoked while the device was written: the device goes too, so a later un-revoke does not revive it.
+        if (admittedOf(db, { id: issued.deviceId, subject: person }) === null) {
+            await devices.revoke(issued.deviceId);
+            return authRefuse(401, "NO_ACCESS", "This person has no access to this store.");
+        }
+
         log.info(
             { person, device: issued.deviceId, provider: proven.provider, keep: kept.keep },
             "work entry: a person signed in"
@@ -341,7 +361,13 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
             return authRefuse(404, "NO_INVITE", "This server makes no codes.");
         }
 
-        const by = credential.admitted;
+        // The body took a while: the right to make a code is the one the caller has now.
+        const by = await stillAdmitted(request, true);
+
+        if (by === null) {
+            return notSignedIn(false);
+        }
+
         let person: PersonId;
 
         if (ask.kind === "invite") {
@@ -438,7 +464,17 @@ export function peopleEntry(options: PeopleEntryOptions): Entry {
         const id = decodedSegment(one[2]);
 
         if (kind === "device") {
-            const target = (await devices.list()).find((paired) => paired.id === id && paired.subject === person.id);
+            const own = (await devices.list()).filter((paired) => paired.subject === person.id);
+
+            // Revoked while the list was read: a revoked device removes nothing.
+            if (
+                !own.some((paired) => paired.id === device) ||
+                admittedOf(db, { id: device, subject: person.id }) === null
+            ) {
+                return notSignedIn(false);
+            }
+
+            const target = own.find((paired) => paired.id === id);
 
             if (target === undefined) {
                 return authRefuse(404, "NOT_FOUND", "No such device of yours.");

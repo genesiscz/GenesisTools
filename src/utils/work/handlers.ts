@@ -3137,8 +3137,17 @@ export async function callWork(method: string, params: unknown, session: WorkSes
         ]);
     }
 
-    if (session.host !== undefined) {
-        const refused = refusalOf(method, session.host, standingOf(session));
+    // The session opened after a wait: a person's access is read again, right before the gate and the write.
+    const access = currentAccessOf(session);
+
+    if (access === "revoked") {
+        return failReply(method, [errorDiagnostic("NO_ACCESS", "The caller was revoked; nothing ran.")]);
+    }
+
+    const current = access === undefined ? session : { ...session, access };
+
+    if (current.host !== undefined) {
+        const refused = refusalOf(method, current.host, standingOf(current));
 
         if (refused !== null) {
             return failReply(method, [refused]);
@@ -3153,7 +3162,7 @@ export async function callWork(method: string, params: unknown, session: WorkSes
     }
 
     const handler = workHandlers[method] as (p: unknown, s: WorkSession) => Promise<Reply<unknown>>;
-    const reply = await handler(parsed.data, session);
+    const reply = await handler(parsed.data, current);
     const ignored = ignoredKeys(params, Object.keys(workMethods[method].params.shape));
 
     if (ignored.length === 0) {
