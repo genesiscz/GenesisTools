@@ -2443,6 +2443,9 @@ func cmdAct(appName _: String) {
                     var postingStarted: TimeInterval?
 
                     let held = try dispatchAfterPresentation(present: {
+                        // One picture shows the whole double click. A second one that is required and does not come would
+                        // end the process between the two clicks.
+                        guard click == 1 else { return }
                         ActionCursor.emit("click", point: point, background: background, target: rawCoords == nil ? "ax" : "pixel",
                                           button: button, clickCount: workflowFlag("--double") ? 2 : 1)
                     }, validate: {
