@@ -4,6 +4,7 @@ import type { AnonymousVoice } from "../engine/identity/SharedVoices";
 import { type VoiceFinding, voiceFindingOf } from "../engine/words/finding";
 import type { QuestionItem } from "../questions";
 import type { Seat } from "../sound";
+import type { VoicePlace } from "./apart";
 
 /** A kept voice of a meeting with what the record says about it: its lines, its name or number, and its question. */
 export interface MeetingVoice extends AnonymousVoice {
@@ -141,4 +142,41 @@ export function meetingVoices(
                 },
             ];
         });
+}
+
+/**
+ * Where a voice of a record speaks, also when all its lines are decided by now and it is no open voice any more. The
+ * newest question about the whole voice comes with it.
+ */
+export function voicePlace(
+    record: Pick<MeetingRecord, "id" | "items">,
+    voice: string
+): (VoicePlace & { readonly question?: QuestionItem }) | undefined {
+    const spans: Array<{ fromSec: number; toSec: number }> = [];
+    let question: QuestionItem | undefined;
+    for (const item of record.items) {
+        if (item.evidence?.voiceGroup !== voice) {
+            continue;
+        }
+
+        if (item.kind === "speaker-range") {
+            const { endSec } = item.evidence;
+            spans.push({ fromSec: item.fromSec, toSec: typeof endSec === "number" ? endSec : item.toSec });
+        } else if (item.kind === "question" && voiceFindingOf(item.evidence)) {
+            question = item;
+        }
+    }
+
+    if (spans.length === 0) {
+        return undefined;
+    }
+
+    const longest = spans.reduce((a, b) => (b.toSec - b.fromSec > a.toSec - a.fromSec ? b : a));
+    return {
+        meeting: record.id,
+        voice,
+        atSec: longest.fromSec,
+        speaksAt: (atSec) => spans.some((span) => span.fromSec <= atSec && atSec < span.toSec),
+        ...(question ? { question } : {}),
+    };
 }

@@ -67,6 +67,18 @@ export class VoicesApart {
         return (a, b) => pairs.some((pair) => names(pair, a, b));
     }
 
+    /**
+     * Whether a voice is told apart from some voice of `meeting`, for the samples that the meeting compares with.
+     * Undefined without such a statement, so no sample is looked up for nothing.
+     */
+    from(meeting: string): ((voice: VoicePlace) => boolean) | undefined {
+        const others = this.read().pairs.flatMap(({ voices: [one, other] }) => [
+            ...(one.meeting === meeting ? [other] : []),
+            ...(other.meeting === meeting ? [one] : []),
+        ]);
+        return others.length > 0 ? (voice) => others.some((place) => isPlace(place, voice)) : undefined;
+    }
+
     /** Runs `work` with the statements of this moment, and no other one is saved until it ends. */
     async holding<T>(work: (apart: (a: VoicePlace, b: VoicePlace) => boolean) => Promise<T>): Promise<T> {
         return withFileLock(this.lock, async () => work(this.check()), LOCK_WAIT_MS);

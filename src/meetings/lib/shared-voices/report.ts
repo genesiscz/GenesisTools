@@ -6,7 +6,7 @@ import { VoiceRounds } from "../engine-jobs/voice-round";
 import type { QuestionItem } from "../questions";
 import { type VoicePlace, VoicesApart } from "./apart";
 import { sharedVoiceOf, waitsElsewhere } from "./evidence";
-import type { MeetingVoice } from "./read";
+import { type MeetingVoice, voicePlace } from "./read";
 import { LEAST_ID_LENGTH, type UnknownVoices } from "./report-schema";
 import { openVoices, rerunsIn, settleSharedVoices, sharedGroups } from "./settle";
 
@@ -126,15 +126,44 @@ export async function tellApart(
     return { voice: shortId(voice), from: others.map(shortId), changed };
 }
 
+type Named = VoicePlace & { readonly question?: QuestionItem };
+
+/**
+ * The voices that the open ones are linked with and that are not open themselves: an answered voice has no open line
+ * left, and its name is still in the other meetings.
+ */
+function linkedVoices(store: MeetingStore, open: readonly MeetingVoice[]): Named[] {
+    const found = new Map<string, Named | undefined>();
+    for (const { question } of open) {
+        for (const { meeting, voice } of (question && sharedVoiceOf(question)?.voices) ?? []) {
+            const key = `${meeting}/${voice}`;
+            if (found.has(key) || open.some((one) => one.meeting === meeting && one.voice === voice)) {
+                continue;
+            }
+
+            const record = store.read(meeting);
+            found.set(key, record && voicePlace(record, voice));
+        }
+    }
+
+    return [...found.values()].flatMap((place) => place ?? []);
+}
+
 /** The voice and the voices of other meetings that it is joined with now. */
 async function joinedWith(store: MeetingStore, options: { voice: string; from?: readonly string[] }) {
-    const voices = await openVoices({ store, answered: true });
+    const open = await openVoices({ store, answered: true });
+    const voices: Named[] = [...open, ...linkedVoices(store, open)];
     const voice = voiceById(voices, options.voice);
-    const linked = voice.question && sharedVoiceOf(voice.question)?.voices;
-    const joined = sharedGroups(store, voices).find((group) => group.includes(voice)) ?? [];
+    const joined: readonly Named[] =
+        sharedGroups(store, open).find((group) => group.some((one) => one === voice)) ?? [];
+    // Only the question of an open voice is kept up to date, so only its links say who is linked now.
+    const links = (one: Named, other: Named) =>
+        open.some((item) => item === one) &&
+        one.question !== undefined &&
+        sharedVoiceOf(one.question)?.voices.some((member) => member.voice === other.voice) === true;
     const from = options.from?.length
         ? options.from.map((id) => voiceById(voices, id))
-        : voices.filter((other) => joined.includes(other) || linked?.some((one) => one.voice === other.voice));
+        : voices.filter((other) => joined.includes(other) || links(voice, other) || links(other, voice));
     return { voice, others: from.filter((other) => other !== voice) };
 }
 
