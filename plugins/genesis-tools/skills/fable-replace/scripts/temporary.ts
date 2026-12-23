@@ -623,9 +623,21 @@ const refuseSharedFiles = (ownPath: string, own: PendingRecord): void => {
 
         const theirs = [...(other?.files.map((entry) => entry.file) ?? []), ...(other?.claimed ?? [])];
         const shared = theirs.find((file) => mine.has(file));
-        if (other !== null && shared !== undefined && (ownerAlive(other) || commandState(other) !== "gone")) {
+        if (other === null || shared === undefined || other.finished) {
+            continue;
+        }
+
+        if (ownerAlive(other) || commandState(other) !== "gone") {
             throw new FableReplaceError(
                 `another temporary run (pid ${other.pid}) already holds ${shared}. Nothing was written.`,
+                2
+            );
+        }
+
+        // Its owner and its command are gone, but the file still has the temporary content. A claim changed nothing.
+        if (!other.claim) {
+            throw new FableReplaceError(
+                `the temporary run of pid ${other.pid} ended before it put ${shared} back: run it again, a later start puts the file back. Nothing was written.`,
                 2
             );
         }

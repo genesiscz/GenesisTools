@@ -442,10 +442,15 @@ const exportsName = (tools: Tools, abs: string, name: string, seen = new Set<str
     }
 
     const word = identifierPattern(name);
+    // `export default function a` gives the name `default` and no `a`.
+    const onlyDefault = new RegExp(
+        `\\bexport\\s+default\\s+(?:async\\s+)?(?:abstract\\s+)?(?:function\\b\\s*\\*?|class\\b|interface\\b)\\s*${word}`,
+        "u"
+    ).test(masked);
     const renamed = listed.some((words) => words.at(-3) === name && words.at(-2) === "as");
     if (
         new Bun.Transpiler({ loader: loaderOf(abs) }).scan(text.replace(/^\uFEFF/, "")).exports.includes(name) ||
-        (!renamed && tools.reader.declarations(text, abs).names.get(name)?.exported === true) ||
+        (!renamed && !onlyDefault && tools.reader.declarations(text, abs).names.get(name)?.exported === true) ||
         new RegExp(`\\bexport\\s*\\*\\s*as\\s+${word}`, "u").test(masked)
     ) {
         return true;
@@ -530,7 +535,12 @@ const moduleOf = (tools: Tools, from: string, specifier: string): { module: stri
 };
 
 /** How other files of `files` import each name today. */
-const importersOf = (tools: Tools, files: string[], names: string[]): Map<string, (Source & { from: string })[]> => {
+const importersOf = (
+    tools: Tools,
+    files: string[],
+    names: string[],
+    late: () => boolean
+): Map<string, (Source & { from: string })[]> => {
     const found = new Map<string, (Source & { from: string })[]>();
     const patterns = names.map((name) => ({
         name,
@@ -543,6 +553,10 @@ const importersOf = (tools: Tools, files: string[], names: string[]): Map<string
     // thousands of files. A relative one is parsed each time, because a quoted copy would resolve from that file.
     const read = new Map<string, ImportStatement>();
     for (const from of files) {
+        if (late()) {
+            break;
+        }
+
         const text = readSource(tools, from);
         if (text === null) {
             continue;
@@ -597,9 +611,13 @@ const importersOf = (tools: Tools, files: string[], names: string[]): Map<string
 };
 
 /** The files of `files` that declare and export each name. */
-const exportersOf = (tools: Tools, files: string[], names: string[]): Map<string, Source[]> => {
+const exportersOf = (tools: Tools, files: string[], names: string[], late: () => boolean): Map<string, Source[]> => {
     const found = new Map<string, Source[]>();
     for (const abs of files) {
+        if (late()) {
+            break;
+        }
+
         const text = readSource(tools, abs);
         if (text === null || !/\bexport\b/.test(text)) {
             continue;
@@ -1318,9 +1336,14 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
                 return [key, cut];
             }
 
-            const importers = importersOf(tools, files, names);
+            const importers = importersOf(tools, files, names, late);
             const unimported = names.filter((name) => !importers.has(name));
-            const exporters = exportersOf(tools, files, unimported);
+            const exporters = exportersOf(tools, files, unimported, late);
+            // A scan that stopped early can have missed the right module.
+            if (late()) {
+                return [key, cut];
+            }
+
             const whole = place.root !== null && failed === undefined;
             return [key, { files: whole ? files : null, failed, importers, exporters }];
         })
@@ -1328,7 +1351,7 @@ export const fixImports = async (input: CheckInput): Promise<PrewriteResult> => 
 
     for (const analysis of analyses) {
         const known = analysis.missing.length === 0 ? undefined : knowledge.get(placeOf(analysis).key);
-        if (known?.cut) {
+        if (known?.cut || late()) {
             unknown(analysis.file.file);
             continue;
         }
