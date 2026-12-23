@@ -1,11 +1,14 @@
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { resolveUnknownVoices } from "../engine/learning/guess-sources";
+import { type AfterOptions, queueOwedVoices } from "../engine-jobs/request";
+import { VoiceRounds } from "../engine-jobs/voice-round";
+import type { QuestionItem } from "../questions";
 import { type VoicePlace, VoicesApart } from "./apart";
 import { sharedVoiceOf, waitsElsewhere } from "./evidence";
 import type { MeetingVoice } from "./read";
 import { LEAST_ID_LENGTH, type UnknownVoices } from "./report-schema";
-import { openVoices, settleSharedVoices, sharedGroups } from "./settle";
+import { openVoices, rerunsIn, settleSharedVoices, sharedGroups } from "./settle";
 
 /** A voice id is a digest. These many characters are enough to name one voice of a store. */
 const ID_LENGTH = 12;
@@ -74,13 +77,15 @@ function voiceById<T extends VoicePlace>(voices: readonly T[], id: string): T {
  * A person says that a voice is not the one of the other meetings, or takes that back. Without `from` it is told apart
  * from everybody it was joined with. The questions follow at once: a voice that stands alone asks for itself again.
  */
-export async function tellApart(options: {
-    store: MeetingStore;
-    config: MeetingsConfig;
-    voice: string;
-    from?: readonly string[];
-    undo?: boolean;
-}): Promise<{ voice: string; from: string[]; changed: number }> {
+export async function tellApart(
+    options: {
+        store: MeetingStore;
+        config: MeetingsConfig;
+        voice: string;
+        from?: readonly string[];
+        undo?: boolean;
+    } & Pick<AfterOptions, "jobs" | "rounds">
+): Promise<{ voice: string; from: string[]; changed: number }> {
     const { store, config, undo = false } = options;
     const told = new VoicesApart(store.root);
     const { voice, others } = undo ? await statementsOf(store, told, options) : await joinedWith(store, options);
@@ -93,7 +98,31 @@ export async function tellApart(options: {
     }
 
     const changed = await told.set(voice, others, !undo);
+    // The settlement leaves a voice alone that holds the answer of another meeting, so only a run of its own meeting
+    // can take that name away. It is written down before a record is, as after the answer to a question.
+    const rerun = rerunsIn(store, config);
+    const again = new Set(
+        [voice, ...others].flatMap(({ meeting, question }) =>
+            question && sharedVoiceOf(question)?.askedIn?.answer !== undefined && rerun(meeting) ? [meeting] : []
+        )
+    );
+    const rounds = options.rounds ?? new VoiceRounds();
+    await rounds.owe([...again]);
     await settleSharedVoices({ store, config });
+
+    if (again.size > 0) {
+        const own = undo
+            ? "A person joined a voice of this meeting with one of another meeting again."
+            : "A person said that a voice of this meeting is not the one of another meeting.";
+        await queueOwedVoices({
+            store,
+            rounds,
+            // Also takes up what an earlier answer still owes.
+            reasonOf: (meeting) =>
+                again.has(meeting) ? own : "The question about a voice of this meeting was answered in another one.",
+            after: { ...(options.jobs ? { jobs: options.jobs } : {}), config: { read: async () => config } },
+        });
+    }
     return { voice: shortId(voice), from: others.map(shortId), changed };
 }
 
@@ -125,7 +154,7 @@ async function statementsOf(
             .filter((place) => !current.some((one) => one.meeting === place.meeting && one.voice === place.voice))
             .map((place) => [`${place.meeting}/${place.voice}`, place])
     );
-    const voices: VoicePlace[] = [...current, ...gone.values()];
+    const voices: Array<VoicePlace & { question?: QuestionItem }> = [...current, ...gone.values()];
     const voice = voiceById(voices, options.voice);
     const apart = told.check();
     const from = options.from?.length

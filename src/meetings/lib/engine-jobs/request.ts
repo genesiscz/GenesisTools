@@ -23,11 +23,11 @@ const { log } = logger.scoped("meetings-engine-jobs");
 export const QUIET_AFTER_ANSWER_MS = 60_000;
 
 export type LaunchEngine = () => Promise<ServiceLaunch>;
-interface AfterOptions {
+export interface AfterOptions {
     jobs?: EngineJobStore;
     /** False: the caller is the service, or starts it itself. */
     launch?: LaunchEngine | false;
-    config?: MeetingsConfigStore;
+    config?: Pick<MeetingsConfigStore, "read">;
     rounds?: VoiceRounds;
 }
 
@@ -204,24 +204,36 @@ async function compareElsewhere(store: MeetingStore, entry: JournalEntry, option
         // down until their job is queued, each before its record is written, and every later decision tries the ones
         // that are left.
         await settleAfterDecision({ store, config, owe: (meetings) => rounds.owe(meetings) }, entry);
-        for (const meeting of rounds.owed()) {
-            try {
-                await queueByItself(
-                    store,
-                    meeting,
-                    {
-                        trigger: "voices",
-                        reason: "The question about a voice of this meeting was answered in another one.",
-                    },
-                    { ...options, launch: false }
-                );
-                await rounds.paid(meeting);
-            } catch (error) {
-                log.warn({ error, meeting }, "the comparison of an answered voice could not be added; it stays owed");
-            }
-        }
+        await queueOwedVoices({
+            store,
+            rounds,
+            reasonOf: () => "The question about a voice of this meeting was answered in another one.",
+            after: options,
+        });
     } catch (error) {
         log.warn({ error, meeting: entry.meeting }, "the other meetings of an answered voice were not told");
+    }
+}
+
+/**
+ * Queues the run of every meeting that is written down as owed a comparison of its voices. One whose job cannot be added
+ * stays owed, and the next call tries it again.
+ */
+export async function queueOwedVoices(options: {
+    store: MeetingStore;
+    rounds: VoiceRounds;
+    reasonOf: (meeting: string) => string;
+    after?: AfterOptions;
+}): Promise<void> {
+    const { store, rounds, reasonOf, after } = options;
+    for (const meeting of rounds.owed()) {
+        try {
+            const run = { trigger: "voices", reason: reasonOf(meeting) } as const;
+            await queueByItself(store, meeting, run, { ...after, launch: false });
+            await rounds.paid(meeting);
+        } catch (error) {
+            log.warn({ error, meeting }, "the comparison of a voice could not be added; it stays owed");
+        }
     }
 }
 

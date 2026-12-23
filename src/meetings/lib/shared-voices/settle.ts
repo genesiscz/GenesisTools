@@ -163,7 +163,7 @@ function linkedGroup(store: MeetingStore, question: QuestionItem): GroupMember[]
 }
 
 /** Whether a run comes by itself to a meeting whose voice got its name in another one. */
-function rerunsIn(store: MeetingStore, config: MeetingsConfig): (meeting: string) => boolean {
+export function rerunsIn(store: MeetingStore, config: MeetingsConfig): (meeting: string) => boolean {
     return (meeting) => {
         const record = store.read(meeting);
         return record !== undefined && resolveEngineRun({ record, config }).otherMeetings.value === "guess";
@@ -305,6 +305,8 @@ export async function settleSharedVoices(options: SettleOptions): Promise<string
             }
         }
 
+        // No `owe` here: openVoices leaves out every voice that has an answer, and only such a voice makes a plan ask
+        // for a run. So the end of a run never starts another run from here.
         const changed = await apply({
             store,
             changes,
