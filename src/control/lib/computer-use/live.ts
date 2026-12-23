@@ -1,6 +1,6 @@
 import { AsyncQueue } from "@genesiscz/utils/agent-harness/async-queue";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
-import { abortableSleep, untilAborted } from "@genesiscz/utils/async";
+import { abortableSleep } from "@genesiscz/utils/async";
 import { OperationBudget } from "@genesiscz/utils/operation-budget";
 import { z } from "zod";
 import { controlChatAccount, requireControlModels } from "../model-policy";
@@ -9,6 +9,7 @@ import { type LiveBridge, windowMissing } from "./live-bridge";
 import { type ConfirmAdapter, nativeConfirm } from "./live-confirm";
 import {
     appSchema,
+    awaitCleared,
     batch,
     type Change,
     type Condition,
@@ -298,6 +299,11 @@ export class LiveSession {
         return report;
     }
 
+    /** The signal of a call, which also ends when the session closes. */
+    private until(signal?: AbortSignal) {
+        return signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
+    }
+
     private async exclusive<T>(run: (budget: OperationBudget) => Promise<T>, signal?: AbortSignal, maxActions = 50) {
         if (this.busy || this.disposed) {
             throw new Error("Live session busy or closed");
@@ -306,7 +312,7 @@ export class LiveSession {
         const budget = new OperationBudget({
             timeoutMs: this.options.timeout_ms,
             maxActions,
-            signal: signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal,
+            signal: this.until(signal),
         });
         try {
             return await run(budget);
@@ -491,7 +497,7 @@ export class LiveSession {
                 }
             });
         }
-        await untilAborted(Promise.resolve(hooks.cleared), signal);
+        await awaitCleared(hooks, this.until(signal));
         if (plan.model.kind === "chat") {
             await controlChatAccount(plan.model.model);
         } else {
@@ -554,7 +560,7 @@ export class LiveSession {
     }
 
     /** Runs a goal that is one plain command. Returns nothing when a model has to read it. */
-    private async instant(plan: Drive, signal: AbortSignal | undefined, { cleared, onProgress }: DriveHooks) {
+    private async instant(plan: Drive, signal: AbortSignal | undefined, hooks: DriveHooks) {
         const proof = plan.until || plan.check || finishText(plan);
         if (!plan.instant || proof || plan.guide || plan.max_actions === 0) {
             return undefined;
@@ -563,19 +569,23 @@ export class LiveSession {
         if (!step) {
             return undefined;
         }
-        await untilAborted(Promise.resolve(cleared), signal);
+        await awaitCleared(hooks, this.until(signal));
+        // A call that is refused as busy must not move the hands of the run that is under way.
         const result = await this.exclusive(
-            (budget) =>
-                runInstant(step, plan, {
-                    ...this.hands(budget),
-                    onProgress,
-                    enter: (app) => this.enter(app, plan.apps, budget),
-                }),
+            async (budget) => {
+                try {
+                    return await runInstant(step, plan, {
+                        ...this.hands(budget),
+                        onProgress: hooks.onProgress,
+                        enter: (app) => this.enter(app, plan.apps, budget),
+                    });
+                } finally {
+                    this.at = this.home;
+                }
+            },
             signal,
             1
-        ).finally(() => {
-            this.at = this.home;
-        });
+        );
         if (result?.ok) {
             this.last = step;
         }

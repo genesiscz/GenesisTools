@@ -982,6 +982,15 @@ function visionFixture(
     return { computer, commands, calls: f.calls, counts: () => ({ closes, actions }) };
 }
 
+test("the front window is asked for again, not the window that was read before", async () => {
+    const f = fixture();
+    await f.computer.get_app_state({ app: "Fixture" });
+    await f.computer.get_app_state({ app: "Fixture", front_window: true });
+    const last = f.calls.findLast((args) => args[0] === "see");
+    expect(last).toContain("--front-window");
+    expect(last).not.toContain("--window-id");
+});
+
 const sessionInput = { app: "Fixture" };
 const finished = { target: { identifier: "name" }, value: "project" };
 const visualGoal = 'Open the editor and set the name to "project"';

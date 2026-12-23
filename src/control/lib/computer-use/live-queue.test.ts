@@ -65,6 +65,8 @@ interface World {
     screenshot?: string;
     status?: StatusAdapter;
     memory?: PlanMemory;
+    /** Replies of the Mac itself, to the list of apps and to a launch. */
+    mac?: (args: string[]) => Reply & { ok: boolean };
 }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -270,8 +272,8 @@ function world(options: World) {
 
     const computer = new ComputerUse({
         native: {
-            async run() {
-                return { ok: true, apps: [{ pid: 8, name: "Notes", bundleId: "test.notes" }] };
+            async run({ args }) {
+                return options.mac?.(args) ?? { ok: true, apps: [{ pid: 8, name: "Notes", bundleId: "test.notes" }] };
             },
         },
         liveFactory: (name) =>
@@ -322,7 +324,7 @@ function world(options: World) {
     /** A goal that is one plain command. */
     const say = (goal: string) =>
         live.drive({ goal, model: { kind: "chat", model: "fixture", share_window: true }, picture: "never" });
-    return { run, say, live, app, notes: notes.app, prompts, pictures, questions };
+    return { run, say, live, computer, app, notes: notes.app, prompts, pictures, questions };
 }
 
 test("one reply runs five steps, and the first one goes while the model still writes", async () => {
@@ -730,6 +732,84 @@ test("a plan that is ready presses nothing until it is cleared, and a dropped on
         expect(w.app.sent).toEqual(isKept ? ["1", "2"] : []);
         expect(steps).toHaveLength(isKept ? 2 : 0);
     }
+});
+
+test("a plan that is never cleared ends by its deadline, or when the session closes", async () => {
+    const never = new Promise<void>(() => {});
+    const model = { kind: "chat", model: "fixture", share_window: true } as const;
+    for (const goal of ["scroll down", "Press the first one"]) {
+        const w = world({ rows: ["1"], script: ['click "1"\ndone'] });
+        const running = w.live.drive({ goal, model }, undefined, { cleared: never, clearedMs: 20 });
+        const outcome = await running.then(
+            (result) => (result.ok ? "" : result.error),
+            (error: Error) => error.message
+        );
+        expect(outcome).toContain("never cleared");
+        expect(w.app.sent).toEqual([]);
+    }
+
+    const w = world({ rows: ["1"], script: [] });
+    const running = w.live.drive({ goal: "scroll down", model }, undefined, { cleared: never });
+    w.live.close();
+    await expect(running).rejects.toThrow("abort");
+});
+
+test("a plain command that is refused as busy leaves the running list in its app", async () => {
+    const release = Promise.withResolvers<void>();
+    const w = world({
+        rows: ["1"],
+        notes: [button("Bold")],
+        drive: { apps: ["Notes"] },
+        script: [
+            async ({ onText }) => {
+                onText('open "Notes"\n');
+                await release.promise;
+                onText('click "Bold"\ndone');
+            },
+        ],
+    });
+    const running = w.run();
+    while (!w.notes.log.includes("see")) {
+        await Bun.sleep(5);
+    }
+
+    await expect(w.say("scroll down")).rejects.toThrow("busy");
+    release.resolve();
+    expect(await running).toMatchObject({ ok: true });
+    expect(w.notes.sent).toEqual(["Bold"]);
+});
+
+test("run_live starts an app that its list goes to", async () => {
+    const launched: string[][] = [];
+    const notes = { id: "test.notes", displayName: "Notes", path: "/Apps/Notes.app", isRunning: false, pids: [] };
+    const w = world({
+        rows: ["1"],
+        notes: [button("Bold")],
+        script: ['open "Notes"\nclick "Bold"\ndone'],
+        mac(args) {
+            if (args[0] === "launch-app") {
+                launched.push(args);
+                return { ok: true };
+            }
+
+            return args.includes("--installed")
+                ? { ok: true, apps: [notes], truncated: false, roots: [] }
+                : { ok: true, apps: [] };
+        },
+    });
+    w.live.close();
+    const result = await w.computer.run_live({
+        session: { app: "Fixture" },
+        drive: {
+            goal: "Make it bold in Notes and no more",
+            model: { kind: "chat", model: "fixture", share_window: true },
+            picture: "never",
+            apps: ["Notes"],
+        },
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(launched).toHaveLength(1);
+    expect(w.notes.sent).toEqual(["Bold"]);
 });
 
 test("the screen follows a run, and Stop ends it before the next step", async () => {
