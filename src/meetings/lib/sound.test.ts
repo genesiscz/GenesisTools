@@ -42,6 +42,7 @@ import { channelForSeat, observeChannels } from "./engine/signal/channel";
 import { fitPieceClock, transcriptToSamples } from "./engine/signal/clock";
 import { VerifiedPcm } from "./engine/signal/VerifiedPcm";
 import { MeetingRun } from "./meeting-run";
+import { OpenedMeeting } from "./opened-meeting";
 import type { CallWindowPort } from "./own-recording/call-window";
 import { CallWindowReader } from "./own-recording/observe";
 import { appendCallReading, CALL_READINGS_FILE, readOwnReadings } from "./own-recording/readings";
@@ -57,6 +58,7 @@ import {
     appendAudioRow,
     measureSoundClock,
     meetingSound,
+    ownMicrophone,
     readAudioRows,
     type SoundInputs,
     type SoundSlice,
@@ -894,6 +896,26 @@ describe("audio.jsonl rows", () => {
         ]);
     });
 
+    test("our microphone track counts only while a file of it is there", async () => {
+        const store = new MeetingStore(new Storage(`meetings-own-mic-${process.pid}`));
+        const record = await store.create(
+            { title: "Planning", start: "2026-11-03T12:00:00.000Z", createdBy: "record" },
+            { command: "new", change: "fixture" }
+        );
+        const folder = store.folder(record.id);
+        const opened = OpenedMeeting.of(store, record);
+        expect(ownMicrophone(opened)).toBe("none");
+
+        mkdirSync(join(folder, "audio"), { recursive: true });
+        const row = { file: "audio/a-mic.m4a", source: "mic", at: record.start, durationMs: 900, mutedSpans: [] };
+        writeFileSync(join(folder, "audio.jsonl"), `${SafeJSON.stringify(row)}\n`);
+        // Never "present": "gone", or "none" where a symlinked parent of the test home drops the row of a missing file.
+        expect(["gone", "none"]).toContain(ownMicrophone(opened));
+
+        writeFileSync(join(folder, row.file), "sound");
+        expect(ownMicrophone(opened)).toBe("present");
+    });
+
     test("a row whose file leaves the audio folder, by its path or through a symlink, is skipped", () => {
         const root = mkdtempSync(join(tmpdir(), "audio-rows-escape-"));
         const folder = join(root, "meeting");
@@ -1722,6 +1744,60 @@ describe("every time of our recorder after a hole that the source closed", () =>
             later: [{ lostFrom: at(0), from: at(20), sources: { mic: { correctionSec: -16, ...one } } }],
         });
         expect(secOf(clock, 300)).toBe(284);
+    });
+
+    test("a picture from inside or before the hole says nothing wrong about the lines around it", async () => {
+        const store = new MeetingStore(new Storage(`meetings-hole-frames-${process.pid}`));
+        const record = await store.create(
+            {
+                title: "Planning",
+                start: at(0),
+                createdBy: "record",
+                recording: {
+                    status: "stopped",
+                    spans: [{ from: at(0), to: at(600) }],
+                    displaySpans: [{ displayId: 1, from: at(0), to: at(600) }],
+                },
+            },
+            { command: "new", change: "fixture" }
+        );
+        const folder = store.folder(record.id);
+        saveSoundClock(folder, stepped);
+        const rows = [
+            ["agenda", 237],
+            ["lobby", 245],
+            ["budget", 258],
+        ].map(
+            ([name, sec]): OcrRow => ({
+                file: `frames/${name}.jpg`,
+                at: at(Number(sec)),
+                displayId: 1,
+                text: String(name),
+                blocks: [{ text: String(name), confidence: 1, bounds: { x: 0.1, y: 0.1, width: 0.4, height: 0.05 } }],
+            })
+        );
+        writeFileSync(join(folder, "ocr.jsonl"), rows.map((one) => `${SafeJSON.stringify(one)}\n`).join(""));
+        const index = rows.map(({ file, at, displayId }) => ({
+            file,
+            at,
+            displayId,
+            changePercent: 1,
+            reason: "change",
+        }));
+        writeFileSync(join(folder, "frames.jsonl"), index.map((one) => `${SafeJSON.stringify(one)}\n`).join(""));
+
+        // Second 244 of the lines is wall second 260, so the window reaches past the picture at 258.
+        const { frames } = await meetingScreen({ store, record, atSec: 240, windowSec: 10 });
+        expect(frames.map(({ text }) => text)).toContain("budget");
+
+        const context = alignScreenContext({
+            read: readScreenRecord({ store, record, zeroMs: start, savedOnly: true }),
+            observationGroup: "screen",
+        });
+        // The picture from inside the hole is no second capture of the second where the lines go on.
+        expect(context.near({ fromSec: 242.5, toSec: 242.5 }).map(({ text }) => text)).toEqual(["budget"]);
+        // Wall second 238.5 is inside the hole, so the picture before it shows nothing for it.
+        expect(context.near({ fromSec: 238.5, toSec: 238.5 })).toEqual([]);
     });
 
     test("pictures, call readings, stays, captions and the screen note stand beside the line that was said then", async () => {

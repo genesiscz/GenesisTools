@@ -188,6 +188,11 @@ export class LineClock {
         return !this.stretches.some((stretch) => stretch.lostFromMs <= ms && ms < stretch.fromMs);
     }
 
+    /** The wall time of the first hole that starts after `ms`; infinity when none follows. */
+    holeAfter(ms: number): number {
+        return Math.min(...this.stretches.map(({ lostFromMs }) => (lostFromMs > ms ? lostFromMs : Infinity)), Infinity);
+    }
+
     /** What a span of wall time covers on the lines, without the part inside a hole. */
     placed(fromMs: number, toMs: number): Array<{ fromSec: number; toSec: number }> {
         const parts: Array<{ fromSec: number; toSec: number }> = [];

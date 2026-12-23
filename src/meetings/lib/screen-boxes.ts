@@ -400,6 +400,7 @@ export function screenFramesAt(read: ScreenRecordRead, atSec: number, windowSec:
         displaySpans: read.displaySpans,
         targetMs: read.clock.msAt(atSec),
         windowMs: windowSec * 1000,
+        near: { fromMs: read.clock.msAt(atSec - windowSec / 2), toMs: read.clock.msAt(atSec + windowSec / 2) },
     });
 }
 

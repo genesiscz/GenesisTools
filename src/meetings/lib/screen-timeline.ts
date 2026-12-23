@@ -182,11 +182,18 @@ export function alignScreenContext(options: {
                       })
                   )
                 : [];
+        // A picture proves nothing past a hole, and one from inside a hole is no capture of the second it maps to.
         const recordedEndSec =
-            display && captured ? read.clock.secAt(Math.min(display.toMs, captured.toMs)) : Number.NEGATIVE_INFINITY;
+            display && captured
+                ? read.clock.secAt(Math.min(display.toMs, captured.toMs, read.clock.holeAfter(atMs)))
+                : Number.NEGATIVE_INFINITY;
         const captureEndSec = Math.min(recordedEndSec, focusSpan?.toSec ?? Infinity);
-        frames.push({ atSec, captureEndSec, observations });
-        framesByDisplay.set(displayId, frames);
+
+        if (onLines) {
+            frames.push({ atSec, captureEndSec, observations });
+            framesByDisplay.set(displayId, frames);
+        }
+
         observed.push(...observations);
     }
 
