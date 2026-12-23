@@ -22,11 +22,12 @@ import { type ConnectorAsk, type ConnectorPort, PortRefusal } from "@genesiscz/u
 import {
     type LoadProjectRules,
     loadRulesForItems,
+    type ProjectLocation,
     readWorkConfig,
     setWorkConfigValue,
     workConfigPath,
 } from "@genesiscz/utils/work/rules/load";
-import type { RuleLayerInput } from "@genesiscz/utils/work/rules/resolve";
+import { type RuleLayerInput, resolveWorkRules } from "@genesiscz/utils/work/rules/resolve";
 import { itemsChangedAfter, selectItem, selectPairings } from "@genesiscz/utils/work/store/rows";
 import { remindersConnector } from "./reminders";
 import { trackerConnector } from "./tracker";
@@ -156,11 +157,11 @@ export function connectorPort(
      * The layers of a project with the machine file read now: the session's loader keeps what it read first, and a
      * `use` or a deposit of this process changes the machine file after that.
      */
-    const layersOf = async (project: string): Promise<RuleLayerInput[]> => {
-        const loaded = await loadRules({ project });
+    const layersOf = async (location: ProjectLocation): Promise<RuleLayerInput[]> => {
+        const loaded = await loadRules(location);
         const machine = readWorkConfig(configPath).value;
         const global = machine.global?.rules;
-        const own = machine.projects?.[project]?.rules;
+        const own = machine.projects?.[location.project]?.rules;
         return [
             ...(global !== undefined ? [{ layer: "config.global" as const, rules: global }] : []),
             ...loaded.rules.layers.filter(({ layer }) => layer === "config.repo"),
@@ -174,7 +175,7 @@ export function connectorPort(
         planned: readonly RuleLayerInput[] = []
     ): Promise<Loaded> => {
         const connector = connectorOf(id);
-        const layers = [...(await layersOf(project)), ...planned];
+        const layers = [...(await layersOf({ project })), ...planned];
         const { config, problems } = connectorConfigOf(layers, id);
         const settings = config?.settings ?? {};
         return {
@@ -214,12 +215,16 @@ export function connectorPort(
         };
     };
 
+    let wroteMachineFile = false;
+
     const write = async (key: string, value: unknown): Promise<void> => {
         const result = await setWorkConfigValue({ path: key, value, configPath });
 
         if (!result.ok) {
             refuse("CONFIG_REFUSED", result.problem);
         }
+
+        wroteMachineFile = true;
     };
 
     return {
@@ -228,7 +233,11 @@ export function connectorPort(
             return {
                 db,
                 connectors: table,
-                loadRules,
+                // A sync after a `use` of this session must see it, and the session's loader keeps what it read first.
+                loadRules: async (location) => {
+                    const loaded = await loadRules(location);
+                    return wroteMachineFile ? { ...loaded, rules: resolveWorkRules(await layersOf(location)) } : loaded;
+                },
                 machinePrefix: machine,
                 now,
                 owner: `${hostname()}:${process.pid}`,
@@ -329,6 +338,9 @@ export function connectorPort(
                 if (status === null || !status.ok) {
                     return refuse("BAD_SETTINGS", status?.detail ?? settled.problem, "enabled");
                 }
+
+                // Settings that fit are not enough: a way this host cannot run fails every pass too.
+                wayRunsHere(settled.connector, waysOf(settled));
             }
 
             if (transport !== undefined) {
@@ -349,7 +361,7 @@ export function connectorPort(
                 return refuse("NOT_FOUND", `No item ${ref}.`, "ref");
             }
 
-            const layers = await layersOf(item.project);
+            const layers = await layersOf({ project: item.project });
             const facts: OutsideFacts[] = [];
 
             for (const pairing of selectPairings(db, { item: item.id })) {
