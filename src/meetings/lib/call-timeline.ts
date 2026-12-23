@@ -1,6 +1,11 @@
 import { logger } from "@genesiscz/utils/logger";
 import type { AttendanceTarget } from "@genesiscz/utils/meetings/platform";
-import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
+import {
+    type CompanionWrite,
+    MEETING_UNCHANGED,
+    type MeetingRecord,
+    type MeetingStore,
+} from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { type Presence, presenceSections } from "@genesiscz/utils/transcribe/speakers";
 import { type LoadedPresence, loadPresence } from "./attendance";
@@ -198,20 +203,54 @@ export class CallTimeline {
         return store.update(
             this.record.id,
             { command: "attendance", change: `${stored.length} stays, ${sections.length} sections (${loaded.note})` },
-            (next) => {
-                next.attendance = { from, people: stored };
-                next.sections = sections;
-                const stays = new Map(
-                    personStays({
-                        record: next,
-                        durationSec: endSec ?? Math.max(0, ...stored.map((stay) => stay.toSec)),
-                    }).map((person) => [person.name, person.stays])
-                );
-                next.participants = next.participants.map((person) => ({
-                    ...person,
-                    stays: stays.get(person.name) ?? person.stays,
-                }));
-            }
+            (next) => this.putStays(next, { from, people: stored }, endSec)
         );
+    }
+
+    /**
+     * Moves the platform's stays that the record holds now, read and written under its lock, so stays that a person set
+     * meanwhile stay as they are. False when there is nothing to move; `beside` is then not written either.
+     */
+    async moveStays(options: {
+        moved: (sec: number) => number;
+        secAt: (ms: number) => number;
+        note: string;
+        beside: CompanionWrite;
+    }): Promise<boolean> {
+        const { moved, secAt, note, beside } = options;
+        const endSec = this.end ? secAt(Date.parse(this.end)) : undefined;
+        let held = false;
+        await this.meetings.update(
+            this.record.id,
+            { command: "attendance", change: note },
+            (next) => {
+                const attendance = next.attendance;
+
+                if (!attendance || attendance.from === "user") {
+                    return MEETING_UNCHANGED;
+                }
+
+                held = true;
+                const people = attendance.people.map((stay) => ({
+                    ...stay,
+                    fromSec: moved(stay.fromSec),
+                    toSec: moved(stay.toSec),
+                }));
+                this.putStays(next, { from: attendance.from, people }, endSec);
+            },
+            beside
+        );
+        return held;
+    }
+
+    private putStays(next: MeetingRecord, attendance: NonNullable<MeetingRecord["attendance"]>, endSec?: number): void {
+        next.attendance = attendance;
+        next.sections = presenceSections(attendance.people);
+        const durationSec = endSec ?? Math.max(0, ...attendance.people.map((stay) => stay.toSec));
+        const stays = new Map(personStays({ record: next, durationSec }).map((person) => [person.name, person.stays]));
+        next.participants = next.participants.map((person) => ({
+            ...person,
+            stays: stays.get(person.name) ?? person.stays,
+        }));
     }
 }

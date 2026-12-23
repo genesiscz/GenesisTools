@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { joinAliases, type MeetingRecord, type MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -99,23 +99,40 @@ function ownTrackSamples(record: MeetingRecord): string[] {
     return [...new Set(own.map(({ id }) => id))].sort();
 }
 
-/** Stays of a platform were placed by the clock of that day, so a hole moves them too. Stays set by hand are seconds of the lines. */
-async function replaceStays(store: MeetingStore, record: MeetingRecord, { before, clock }: Found): Promise<void> {
-    const { attendance } = record;
+/**
+ * Saves the clock, and moves the platform's stays with it in the same change, so a failure leaves both old and a retry
+ * does both. The stays were placed by the clock of that day, so a hole moves them; stays set by hand are seconds of
+ * the lines.
+ */
+async function saveClockAndStays(store: MeetingStore, record: MeetingRecord, { before, clock }: Found): Promise<void> {
+    const folder = store.folder(record.id);
+    const path = join(folder, SOUND_CLOCK_FILE);
+    const old = existsSync(path) ? readFileSync(path) : undefined;
+    const beside = {
+        write: () => saveSoundClock(folder, clock),
+        undo: () => {
+            if (old !== undefined) {
+                writeFileSync(path, old);
+            } else if (existsSync(path)) {
+                unlinkSync(path);
+            }
+        },
+    };
 
-    if (!attendance || attendance.from === "user" || !hasClockStep(clock)) {
-        return;
+    if (hasClockStep(clock) && store.read(record.id)?.attendance) {
+        const timeline = await CallTimeline.forRecord(record, store);
+        const was = new LineClock(timeline.zeroMs, before);
+        const now = new LineClock(timeline.zeroMs, clock);
+        const secAt = (ms: number) => now.secAt(ms);
+        const moved = (sec: number) => secAt(was.msAt(sec));
+        const note = "the stays moved with the clock of the recording";
+
+        if (await timeline.moveStays({ moved, secAt, note, beside })) {
+            return;
+        }
     }
 
-    const timeline = await CallTimeline.forRecord(record, store);
-    const was = new LineClock(timeline.zeroMs, before);
-    const moved = (sec: number) => timeline.secAt(was.msAt(sec));
-    const presence = attendance.people.map((stay) => ({
-        ...stay,
-        fromSec: moved(stay.fromSec),
-        toSec: moved(stay.toSec),
-    }));
-    await timeline.store(store, { presence, note: "moved with the clock of the recording" }, attendance.from);
+    beside.write();
 }
 
 /**
@@ -161,7 +178,7 @@ export async function recheckSoundClocks(options: {
     const backup = genesisToolsDir("backups", "meetings", `${stamp}-sound-clock`);
     const byId = new Map(records.map((record) => [record.id, record]));
 
-    for (const found of result.meetings) {
+    for (const [done, found] of result.meetings.entries()) {
         const { meeting, before, clock } = found;
         const folder = store.folder(meeting);
         const saved = join(folder, SOUND_CLOCK_FILE);
@@ -177,8 +194,19 @@ export async function recheckSoundClocks(options: {
             ...(before?.later ? { later: before.later } : {}),
         };
         found.clock = { ...clock, earlier: [...(before?.earlier ?? []), replaced] };
-        saveSoundClock(folder, found.clock);
-        await replaceStays(store, byId.get(meeting)!, found);
+
+        try {
+            await saveClockAndStays(store, byId.get(meeting)!, found);
+        } catch (error) {
+            const already = result.meetings.slice(0, done).map((one) => one.meeting);
+            const old = existsSync(backup) ? ` The old clocks: ${backup}` : "";
+            const message = error instanceof Error ? error.message : String(error);
+            throw new Error(
+                `The clock of ${meeting} could not be saved: ${message}. Already saved: ${already.join(", ") || "none"}.${old}`,
+                { cause: error }
+            );
+        }
+
         log.info(
             { meeting, backup, moved: found.moved, later: clock.later },
             "the tracks of a recording have a new clock"

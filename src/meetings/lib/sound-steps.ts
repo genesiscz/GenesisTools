@@ -179,6 +179,47 @@ class StepFinder {
         return (await this.clearFrom(middle, 1, high - 1)) ?? (await this.clearFrom(middle, -1, low + 1));
     }
 
+    /** The clear piece of one track nearest to piece `index`, at it or going `way` from it. */
+    private async nearestClear(source: AudioSource, index: number, way: 1 | -1): Promise<Measured | undefined> {
+        const own = this.pieces.flatMap((piece, one) =>
+            piece.source === source && (one - index) * way >= 0 ? [one] : []
+        );
+        const ordered = way === 1 ? own : own.reverse();
+
+        for (let jump = 0; jump < ordered.length; jump = jump * 2 + 1) {
+            const measured = await this.measure(ordered[jump]!);
+
+            if (measured) {
+                return measured;
+            }
+        }
+
+        return undefined;
+    }
+
+    /**
+     * Whether a track's own correction changed between two pieces. Two tracks can differ by a stable delay, which is no
+     * step. When no track is heard on both sides, only a difference that a delay cannot explain counts.
+     */
+    private async isStep(before: Measured, after: Measured): Promise<boolean> {
+        const sourceOf = ({ index }: Measured) => this.pieces[index]!.source;
+
+        if (sourceOf(before) === sourceOf(after)) {
+            return true;
+        }
+
+        const later = await this.nearestClear(sourceOf(before), after.index, 1);
+        const earlier = await this.nearestClear(sourceOf(after), before.index, -1);
+        const changes = [
+            ...(later ? [later.correctionSec - before.correctionSec] : []),
+            ...(earlier ? [after.correctionSec - earlier.correctionSec] : []),
+        ];
+
+        return changes.length > 0
+            ? changes.every((change) => Math.abs(change) > STEP_SEC)
+            : Math.abs(after.correctionSec - before.correctionSec) > NO_HOLE_SEC;
+    }
+
     /** The clear pieces beside each step, in order. */
     private async stepsBetween(before: Measured, after: Measured): Promise<Array<[Measured, Measured]>> {
         if (Math.abs(before.correctionSec - after.correctionSec) <= STEP_SEC) {
@@ -186,9 +227,11 @@ class StepFinder {
         }
 
         const middle = after.index - before.index > 1 ? await this.clearBetween(before.index, after.index) : undefined;
-        return middle
-            ? [...(await this.stepsBetween(before, middle)), ...(await this.stepsBetween(middle, after))]
-            : [[before, after]];
+        if (middle) {
+            return [...(await this.stepsBetween(before, middle)), ...(await this.stepsBetween(middle, after))];
+        }
+
+        return (await this.isStep(before, after)) ? [[before, after]] : [];
     }
 
     /** The correction of each track from piece `low` to piece `high`, which one clock holds together. */

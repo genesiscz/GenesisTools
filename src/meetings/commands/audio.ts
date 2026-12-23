@@ -5,7 +5,7 @@ import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { Command } from "commander";
 import { recordOf } from "../lib/service/handlers";
 import { fail } from "../lib/shared";
-import type { SoundClock } from "../lib/sound-clock";
+import { hasClockStep, type SoundClock } from "../lib/sound-clock";
 import { recheckSoundClocks, type SoundRecheck } from "../lib/sound-recheck";
 import { applyLocalSourceAudio, planLocalSourceAudio } from "../lib/source-audio-backfill";
 import { sourceAudioPlanSchema } from "../lib/source-audio-discovery";
@@ -17,17 +17,18 @@ function shiftText(clock: Pick<SoundClock, "sources"> | undefined): string {
     return shifts.join(", ") || "not measured";
 }
 
-function printClocks(result: SoundRecheck): void {
+export function printClocks(result: SoundRecheck): void {
     out.println(`Compared ${result.checked} recordings of ours with the sound of their source.`);
 
     for (const { meeting, clock, moved } of result.meetings) {
         const tracks = Object.entries(moved).map(([source, by]) => `${source} moves by ${by.toFixed(2)} s`);
-        const reasons = [...(clock.later?.length ? ["the source stopped and went on"] : []), ...tracks];
+        const reasons = [...(hasClockStep(clock) ? ["the source stopped and went on"] : []), ...tracks];
         out.println(`  ${meeting}: ${reasons.join(", ")}`);
         out.println(`    from the start: ${shiftText(clock)}`);
 
         for (const step of clock.later ?? []) {
-            out.println(`    from ${step.from}: ${shiftText(step)} (our sound since ${step.lostFrom} has no place)`);
+            const lost = step.lostFrom ? `our sound since ${step.lostFrom} has no place` : "the next joined recording";
+            out.println(`    from ${step.from}: ${shiftText(step)} (${lost})`);
         }
     }
 
