@@ -69,6 +69,19 @@ final class MovingObjectTests: XCTestCase {
         XCTAssertNil(MovingObject.place([], at: 10))
     }
 
+    func testASlowCheckDoesNotMakeAMovingObjectStill() {
+        typealias Sighting = MovingObject.Sighting
+        let moving = [Sighting(time: 10, place: CGPoint(x: 0.2, y: 0.5)), Sighting(time: 10.04, place: CGPoint(x: 0.22, y: 0.5))]
+        XCTAssertEqual(MovingObject.place(moving, at: 10.24, seenAt: 10.05)?.x ?? 0, 0.32, accuracy: 0.0001)
+        XCTAssertEqual(MovingObject.place(moving, at: 10.24, seenAt: 10.2), moving[1].place)
+    }
+
+    func testAPointThatLeftThePictureWaitsForTheNextFrame() {
+        typealias Sighting = MovingObject.Sighting
+        let leaving = [Sighting(time: 10, place: CGPoint(x: 0.9, y: 0.5)), Sighting(time: 10.04, place: CGPoint(x: 0.98, y: 0.5))]
+        XCTAssertNil(MovingObject.place(leaving, at: 10.08))
+    }
+
     func testThePointThatIsClickedIsThePointThatWasChecked() throws {
         var time = 10.0
         var checked: [CGPoint] = []

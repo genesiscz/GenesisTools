@@ -22,12 +22,16 @@ extension LiveNotifications {
                 try gate.check()
                 guard (try? observedLaunch(pid)) == launch else { throw TapChanged(message: "the application instance changed") }
                 beginRead()
-                let recent = frames.recent()
+                let seen = ProcessInfo.processInfo.systemUptime
+                guard let recent = frames.recent() else {
+                    return ["ok": false, "dispatchState": "not_started", "refusal": "no_frames",
+                            "error": "Window capture stopped; send stop-frames, then frames, to start it again"]
+                }
                 let places = recent.map { request.places(in: $0.image) }
                 let sightings = zip(recent, places).compactMap { frame, places in
                     places.count == 1 ? MovingObject.Sighting(time: frame.captured, place: places[0]) : nil
                 }
-                if places.last?.count == 1, let reply = try click(sightings, gate: gate) {
+                if places.last?.count == 1, let reply = try click(sightings, seenAt: seen, gate: gate) {
                     return reply
                 }
                 let left = Int((end - ProcessInfo.processInfo.systemUptime) * 1000)
@@ -42,7 +46,7 @@ extension LiveNotifications {
         }
     }
 
-    private func click(_ sightings: [MovingObject.Sighting], gate: SyntheticInputGate) throws -> [String: Any]? {
+    private func click(_ sightings: [MovingObject.Sighting], seenAt: Double, gate: SyntheticInputGate) throws -> [String: Any]? {
         guard nativeAXWindowID(window) == windowID, let bounds = onscreenWindowBounds(windowID, pid: pid) else {
             throw TapChanged(message: "the window is not on the screen")
         }
@@ -50,11 +54,11 @@ extension LiveNotifications {
             throw TapChanged(message: "a sheet is open")
         }
         let aimed = try MovingObject.aim(clock: { ProcessInfo.processInfo.systemUptime }, point: { time in
-            MovingObject.place(sightings, at: time + deliveryDelay).map {
+            MovingObject.place(sightings, at: time + deliveryDelay, seenAt: seenAt).map {
                 CGPoint(x: bounds.minX + $0.x * bounds.width, y: bounds.minY + $0.y * bounds.height)
             }
         }, check: { point in
-            guard bounds.contains(point), let hit = workflowElement(at: point, pid: pid),
+            guard let hit = workflowElement(at: point, pid: pid),
                   CFEqual(hit, window) || axAttribute(hit, "AXWindow").map({ CFEqual($0, window) }) == true else {
                 throw TapChanged(message: "another window is at that place")
             }

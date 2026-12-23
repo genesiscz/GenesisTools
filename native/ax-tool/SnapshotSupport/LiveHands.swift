@@ -41,11 +41,30 @@ public func reactionClip(_ clip: CGRect, role: String?, frame: CGRect?) -> CGRec
     return frame.map(clip.intersection) ?? .null
 }
 
-/// Whether a person can see any of an element: it has a size, and its scroll areas do not cut all of it away.
-public func isOnView(_ frame: CGRect?, clip: CGRect) -> Bool {
+/// Whether a person can see any of an element: it has a size, its scroll areas do not cut all of it away, and some of
+/// it lies on a display.
+public func isOnView(_ frame: CGRect?, clip: CGRect, displays: [CGRect] = [.infinite]) -> Bool {
     guard let frame, frame.width > 0, frame.height > 0 else { return false }
     let shown = frame.intersection(clip)
-    return !shown.isNull && shown.width > 0 && shown.height > 0
+    guard !shown.isNull, shown.width > 0, shown.height > 0 else { return false }
+    return displays.contains { display in
+        let part = shown.intersection(display)
+        return !part.isNull && part.width > 0 && part.height > 0
+    }
+}
+
+/// Whether what an element says can be read. A label shows its whole value to the reader, so all of it must be in view:
+/// of "Pending\nReady" the person may see only the first line. A control may be cut and is still there to press.
+public func isReadable(role: String?, frame: CGRect?, clip: CGRect, displays: [CGRect] = [.infinite]) -> Bool {
+    guard isOnView(frame, clip: clip, displays: displays), let frame else { return false }
+    guard role == "AXStaticText" else { return true }
+    // A frame may stick out by a fraction of a point.
+    guard clip.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+    let covered = displays.reduce(0) { sum, display in
+        let part = frame.intersection(display)
+        return part.isNull ? sum : sum + Double(part.width) * Double(part.height)
+    }
+    return covered >= Double(frame.width) * Double(frame.height) - Double(max(frame.width, frame.height))
 }
 
 public enum PressOutcome: Equatable {

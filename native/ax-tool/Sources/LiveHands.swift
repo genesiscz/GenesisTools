@@ -189,6 +189,7 @@ extension LiveNotifications {
             (sheet.map { [$0] } ?? children).reversed().map { ($0, 1, CGRect.infinite) }
         var found: [ReactionElement] = []
         var elements: [AXUIElement] = []
+        let displays = activeDisplayBounds()
         let names = ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXChildren", "AXPosition", "AXSize"]
         while let (element, depth, clip) = stack.popLast(), elements.count < 4000 {
             var raw: CFArray?
@@ -205,7 +206,8 @@ extension LiveNotifications {
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText",
-                                         onView: isOnView(frame, clip: clip), role: identity.role,
+                                         onView: isReadable(role: role, frame: frame, clip: clip, displays: displays),
+                                         role: identity.role,
                                          identifier: identity.identifier,
                                          isChecked: checked.map { CFEqual($0, element) } ?? true))
             let inner = reactionClip(clip, role: role, frame: frame)

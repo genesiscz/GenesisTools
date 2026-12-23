@@ -105,6 +105,29 @@ final class LiveHandsTests: XCTestCase {
         XCTAssertEqual(exactFirst(["Copy", "Copy"], named: "Copy") { $0 }.count, 2, "two exact items stay ambiguous")
     }
 
+    func testAControlOutsideEveryDisplayIsNotOnView() {
+        let displays = [CGRect(x: 0, y: 0, width: 1000, height: 800)]
+        XCTAssertFalse(isOnView(CGRect(x: -300, y: 10, width: 100, height: 20), clip: .infinite, displays: displays))
+        XCTAssertTrue(isOnView(CGRect(x: -50, y: 10, width: 100, height: 20), clip: .infinite, displays: displays))
+    }
+
+    func testALabelCountsOnlyWhenAllOfItIsInView() {
+        let area = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let displays = [CGRect(x: 0, y: 0, width: 100, height: 800), CGRect(x: 100, y: 0, width: 900, height: 800)]
+        let cut = CGRect(x: 10, y: 80, width: 80, height: 40)
+        XCTAssertFalse(isReadable(role: "AXStaticText", frame: cut, clip: area, displays: displays), "the second line is scrolled out")
+        XCTAssertTrue(isReadable(role: "AXButton", frame: cut, clip: area, displays: displays))
+        XCTAssertTrue(isReadable(role: "AXStaticText", frame: CGRect(x: 60, y: 80.4, width: 80, height: 20), clip: area, displays: displays))
+        XCTAssertFalse(isReadable(role: "AXStaticText", frame: CGRect(x: -40, y: 10, width: 80, height: 20), clip: .infinite, displays: displays))
+    }
+
+    func testAStoppedCaptureIsNotAPictureWithoutTheObject() {
+        let frames = LiveFrames(wake: LiveNotifications(pid: getpid(), window: AXUIElementCreateApplication(getpid()), id: 0))
+        XCTAssertEqual(frames.recent()?.count, 0)
+        frames.captureStopped()
+        XCTAssertNil(frames.recent())
+    }
+
     func testAReactionSeesNothingThatIsOffTheView() throws {
         let area = reactionClip(.infinite, role: "AXScrollArea", frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         XCTAssertTrue(isOnView(CGRect(x: 10, y: 90, width: 20, height: 20), clip: area))
