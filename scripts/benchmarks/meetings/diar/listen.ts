@@ -49,6 +49,7 @@ import { OpenedMeeting } from "../../../../src/meetings/lib/opened-meeting";
 import { recordSourceAudio } from "../../../../src/meetings/lib/source-audio";
 import { sourceRefOf } from "../../../../src/meetings/lib/sources";
 import { collectTruth } from "../truth";
+import { opus } from "./clip";
 import { askedLines } from "./lines";
 import type { TruthLedger } from "./types";
 
@@ -371,42 +372,6 @@ export function pickSpread<T extends { fromSec: number }>(
     return picked.sort((a, b) => a.fromSec - b.fromSec);
 }
 
-/** Cuts one clip into a seekable WebM file (a piped WebM has no cues, so a browser cannot seek in it). */
-async function opus(options: {
-    tracks: readonly string[];
-    fromSec: number;
-    seconds: number;
-    file: string;
-}): Promise<string> {
-    const { tracks, fromSec, seconds, file } = options;
-    const proc = Bun.spawn(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            ...tracks.flatMap((track) => ["-ss", fromSec.toFixed(3), "-t", seconds.toFixed(3), "-i", track]),
-            ...(tracks.length > 1
-                ? ["-filter_complex", `amix=inputs=${tracks.length}:duration=longest:normalize=0,alimiter=limit=0.95`]
-                : []),
-            "-c:a",
-            "libopus",
-            "-b:a",
-            "32k",
-            "-application",
-            "voip",
-            file,
-        ],
-        { stdout: "ignore", stderr: "pipe" }
-    );
-    const [error, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-    const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
-    if (code !== 0 || bytes.byteLength === 0) {
-        throw new Error(`ffmpeg failed on ${tracks.join(" and ")} at ${fromSec}: ${error.trim()}`);
-    }
-    return `data:audio/webm;base64,${bytes.toString("base64")}`;
-}
-
 /** The files a clip is cut from: the room channel, the call channel, or both together. */
 function clipTracks(prepared: { id: string; mic: string; call?: string }, channel: Channel = "mic"): string[] {
     if (channel === "mic") {
@@ -455,6 +420,24 @@ async function page(): Promise<void> {
     const only = args.only
         ? new Map(readJson<OnlyRow[]>(args.only).map((row) => [`${row.meeting}#${row.line}`, row]))
         : undefined;
+    // Every row of --only is on the page, or there is no page: checked before the first clip is cut.
+    const unresolved = only
+        ? [...only.values()].filter((row) => {
+              if (!Object.hasOwn(people, row.meeting)) {
+                  return true;
+              }
+
+              const { candidates } = readJson<Prepared>(join(cache, `${row.meeting}.lines.json`));
+              return askedLines([row], candidates).length === 0;
+          })
+        : [];
+    if (unresolved.length) {
+        throw new Error(
+            `--only rows that the page cannot ask: ${unresolved.map((row) => `${row.meeting} line ${row.line}`).join(", ")}. ` +
+                "A row needs its meeting in --people, and fromSec and toSec when its line is no candidate."
+        );
+    }
+
     const meetings = [];
     for (const [id, choices] of Object.entries(people)) {
         const rows = only && [...only.values()].filter((row) => row.meeting === id);
@@ -467,10 +450,6 @@ async function page(): Promise<void> {
         const open = rows
             ? askedLines(rows, prepared.candidates)
             : prepared.candidates.filter((line) => !decided.has(line.index) && !known.has(`${id}#${line.index}`));
-        if (rows && !open.length) {
-            continue;
-        }
-
         const picked = rows ? open : pickSpread(open, per, prepared.durationSec, next);
         const items = [];
         const clips = join(cache, "clips", id);

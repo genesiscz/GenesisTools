@@ -5,15 +5,17 @@
  *
  * It opens the file from disk in headless Chromium and proves what the owner relies on:
  * - every player loads, "Play line" starts at the line and stops at its end (the overrun in seconds is reported);
- * - an answer on every line survives a reload;
- * - the export holds every answered line, with the side of its clip, under the format id `ledger.ts` reads;
+ * - "Play with context" near the end of a line is not stopped by the line's own stop;
+ * - an answer on every line survives a reload, on the same line, and an answer that names no clip is not shown;
+ * - the export holds every answered line with that answer and the side of its clip (read from the data file beside
+ *   the page, or `--items`), under the format id `ledger.ts` reads;
  * - two quick clicks play one clip only, a clip that cannot be read says so, and with broken browser storage the page
  *   still takes and exports answers and says that it saves none;
  * - the page has no sideways scroll at 390, 900 and 1380 px, asks the network for nothing and logs no error.
  * The lines play in real time, so `--jobs` pages share them. The exit code is 1 when a check fails.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parsePositiveInt } from "@genesiscz/utils/cli/parse";
@@ -45,8 +47,96 @@ const { values: args } = parseArgs({
         page: { type: "string" },
         out: { type: "string" },
         jobs: { type: "string", default: "6" },
+        items: { type: "string" },
     },
 });
+
+interface PageItems {
+    meetings: Array<{
+        meeting: string;
+        room: string[];
+        call: string[];
+        items: Array<{ line: number; side: string }>;
+    }>;
+}
+
+/** The answer to give each line and the side of its clip. Neighbouring lines answer differently, so a moved one shows. */
+function expectations(file: string): Map<string, { choice: number; answer: string; side: string }> {
+    const data = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as PageItems;
+    let at = 0;
+    return new Map(
+        data.meetings.flatMap((meeting) => {
+            const options = [...meeting.room, ...meeting.call, "someone-else", "several", "cannot-tell"];
+            return meeting.items.map((item) => {
+                const choice = at++ % options.length;
+                return [
+                    `${meeting.meeting}#${item.line}`,
+                    { choice, answer: options[choice]!, side: item.side },
+                ] as const;
+            });
+        })
+    );
+}
+
+/** The choice that is checked on each line, by its place among the line's choices. */
+async function chosen(page: Page): Promise<Record<string, number>> {
+    return Object.fromEntries(
+        await page.locator("[data-item]").evaluateAll((rows) =>
+            rows.map((row) => {
+                const radios = [...row.querySelectorAll('[data-line] [role="radio"]')];
+                const checked = radios.findIndex((radio) => radio.getAttribute("aria-checked") === "true");
+                return [(row as HTMLElement).dataset.item ?? "", checked] as const;
+            })
+        )
+    );
+}
+
+/** Asks for the context just before the line's own stop, and reports whether the clip still plays after that stop. */
+async function contextAtTheEnd(page: Page, item: string): Promise<boolean> {
+    const row = page.locator(`[data-item="${item}"]`);
+    await row.getByRole("button", { name: /^Play line/ }).click();
+    return row.locator("audio").evaluate(async (audio: HTMLAudioElement) => {
+        const end = Number(audio.dataset.lead) + Number(audio.dataset.seconds);
+        const context = [...audio.closest("[data-item]")!.querySelectorAll("button")].find((button) =>
+            button.textContent?.startsWith("Play with")
+        )!;
+        const asked = await new Promise<boolean>((resolve) => {
+            const deadline = setTimeout(() => resolve(false), 1000 * (end + 5));
+            const near = () => {
+                // The page arms its stop timer in the last 0.4 s; this listener runs after the page's own.
+                const left = end - audio.currentTime;
+                if (left > 0 && left < 0.4) {
+                    audio.removeEventListener("timeupdate", near);
+                    clearTimeout(deadline);
+                    context.click();
+                    resolve(true);
+                }
+            };
+            audio.addEventListener("timeupdate", near);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        const playing = asked && !audio.paused;
+        audio.pause();
+        return playing;
+    });
+}
+
+/** A saved answer that names its line only, as older pages wrote it, is not shown on a clip. */
+async function unboundAnswers(browser: Browser, url: string, items: readonly string[]): Promise<number> {
+    const context = await browser.newContext();
+    await context.addInitScript(
+        (saved: string) => {
+            Storage.prototype.getItem = () => saved;
+        },
+        SafeJSON.stringify(Object.fromEntries(items.map((key) => [key, "someone-else"])), { strict: true })
+    );
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.waitForSelector("[data-item]");
+    const shown = await answered(page);
+    await context.close();
+    return shown;
+}
 
 async function open(
     browser: Browser,
@@ -229,6 +319,7 @@ async function main(): Promise<void> {
 
     const url = pathToFileURL(resolve(args.page)).href;
     const jobs = parsePositiveInt("--jobs")(args.jobs);
+    const expected = expectations(args.items ?? join(dirname(resolve(args.page)), "RoomTruth.items.json"));
     const watch = { network: [] as string[], errors: [] as string[] };
     const browser = await chromium.launch();
     try {
@@ -253,15 +344,19 @@ async function main(): Promise<void> {
             })
         );
 
-        // The first choice of every line; the answer itself does not matter, its survival does.
+        const restarted = await contextAtTheEnd(main, items[0]!);
         for (const item of items) {
-            await main.locator(`[data-item="${item}"] [data-line] [role="radio"]`).first().click();
+            const radios = main.locator(`[data-item="${item}"] [data-line] [role="radio"]`);
+            await radios.nth(expected.get(item)?.choice ?? 0).click();
         }
 
         const before = await answered(main);
+        const chosenBefore = await chosen(main);
         await main.reload();
         await main.waitForSelector("[data-item]");
         const after = await answered(main);
+        const chosenAfter = await chosen(main);
+        const moved = items.filter((item) => chosenAfter[item] !== chosenBefore[item]);
 
         const [download] = await Promise.all([
             main.waitForEvent("download"),
@@ -271,7 +366,11 @@ async function main(): Promise<void> {
         const exported = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true }) as Exported;
         const keys = new Set(exported.answers.map((answer) => `${answer.meeting}#${answer.line}`));
         const missing = items.filter((item) => !keys.has(item));
-        const sideless = exported.answers.filter((answer) => !answer.side);
+        const wrong = exported.answers.filter((answer) => {
+            const asked = expected.get(`${answer.meeting}#${answer.line}`);
+            return asked?.answer !== answer.answer || asked.side !== answer.side;
+        });
+        const unbound = await unboundAnswers(browser, url, items);
         const widths = await overflow(main);
         const hard = await hardships(browser, url);
 
@@ -290,9 +389,12 @@ async function main(): Promise<void> {
             ...(context.every(Boolean) ? [] : ["a clip did not play from its start with context"]),
             ...(before === items.length ? [] : [`${before} of ${items.length} lines took an answer`]),
             ...(after === items.length ? [] : [`${after} of ${items.length} answers survived the reload`]),
+            ...(restarted ? [] : ["the stop of a line also stopped the context that was asked for after it"]),
+            ...(moved.length ? [`${moved.length} answers changed over the reload: ${moved.join(", ")}`] : []),
+            ...(unbound ? [`${unbound} saved answers that name no clip are shown`] : []),
             ...(exported.check === EXPORT_CHECK ? [] : [`export check is ${exported.check}`]),
             ...(missing.length ? [`the export lacks ${missing.length} answered lines`] : []),
-            ...(sideless.length ? [`${sideless.length} exported answers do not say the side of their clip`] : []),
+            ...(wrong.length ? [`${wrong.length} exported answers hold another answer or side than was given`] : []),
             ...(download.suggestedFilename() === "room-truth-answers.json"
                 ? []
                 : [`export file name is ${download.suggestedFilename()}`]),

@@ -13,8 +13,8 @@
  *   5. The owner exports `room-truth-answers.json`. Save it into BENCH/truth/pages/ under a dated name and run
  *      `ledger.ts build`.
  *
- * The export format id stays `room-truth-v1` (`ledger.ts` reads it). The answers in the browser are kept per seed,
- * so a second page with another seed starts empty.
+ * The export format id stays `room-truth-v1` (`ledger.ts` reads it). The answers in the browser are kept per seed and
+ * per clip (its line, times, side and sound), so another page or a rebuilt clip starts empty.
  */
 import { Badge, Button, Card, Hero, Page, Section, SegmentedControl } from "@artifact/kit";
 import { useEffect, useRef, useState } from "react";
@@ -82,6 +82,27 @@ const OTHER = [
 ];
 
 const keyOf = (meeting: string, line: number) => `${meeting}#${line}`;
+
+/** FNV-1a: tells one clip's bytes from another's. */
+function hashOf(text: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    }
+
+    return hash >>> 0;
+}
+
+/** An answer belongs to the sound that was judged, never to whatever stands on its line number now. */
+const answerKeys = new Map(
+    data.meetings.flatMap((m) =>
+        m.items.map((item): [Item, string] => [
+            item,
+            `${keyOf(m.meeting, item.line)}@${item.side}:${item.clipFrom}:${item.from}:${item.to}:${hashOf(item.audio)}`,
+        ])
+    )
+);
+const answerKey = (item: Item) => answerKeys.get(item)!;
 const time = (s: number) => new Date(1000 * s).toISOString().slice(11, 19);
 const label = (name: string) =>
     name === data.me ? `${name} (me)` : (OTHER.find((other) => other.value === name)?.label ?? name);
@@ -92,7 +113,7 @@ const matches = (saved: SavedName | undefined, answer: string | undefined) =>
 const differs = (saved: SavedName | undefined, answer: string | undefined) =>
     comparable(saved, answer) && answer !== saved?.name;
 const changed = (item: Item) => item.savedBefore !== undefined && item.savedBefore.name !== (item.saved?.name ?? "");
-const every = data.meetings.flatMap((m) => m.items.map((item) => ({ item, key: keyOf(m.meeting, item.line) })));
+const every = data.meetings.flatMap((m) => m.items.map((item) => ({ item, key: answerKey(item) })));
 const hasSaved = every.some(({ item }) => item.saved !== undefined);
 const hasBefore = every.some(({ item }) => item.savedBefore !== undefined);
 const SAVED = data.savedLabel ?? (hasBefore ? "Saved after" : "Saved as");
@@ -191,6 +212,8 @@ function Player({ item, number }: { item: Item; number: number }) {
                 return;
             }
 
+            // The timer of an earlier play would stop this one.
+            window.clearTimeout(timer.current);
             stopAt.current = until;
             audio.currentTime = from;
             await audio.play();
@@ -301,7 +324,7 @@ export default function RoomTruth() {
 
     const rows = data.meetings.flatMap((meeting) =>
         meeting.items.flatMap((item) => {
-            const answer = answers[keyOf(meeting.meeting, item.line)];
+            const answer = answers[answerKey(item)];
             return answer
                 ? [{ meeting: meeting.meeting, line: item.line, from: item.from, to: item.to, side: item.side, answer }]
                 : [];
@@ -315,8 +338,8 @@ export default function RoomTruth() {
     const before = tally((item) => item.savedBefore);
     const output = JSON.stringify({ check: "room-truth-v1", answers: rows }, null, 2);
 
-    function answer(meeting: string, line: number, value: string) {
-        setAnswers((old) => ({ ...old, [keyOf(meeting, line)]: value }));
+    function answer(item: Item, value: string) {
+        setAnswers((old) => ({ ...old, [answerKey(item)]: value }));
         setStatus("");
     }
 
@@ -353,7 +376,7 @@ export default function RoomTruth() {
                         />
                     </div>
                     {data.meetings.map((meeting) => {
-                        const done = meeting.items.filter((item) => answers[keyOf(meeting.meeting, item.line)]).length;
+                        const done = meeting.items.filter((item) => answers[answerKey(item)]).length;
                         return (
                             <Section
                                 key={meeting.meeting}
@@ -363,7 +386,7 @@ export default function RoomTruth() {
                                 <div className="space-y-6">
                                     {meeting.items.map((item) => {
                                         number += 1;
-                                        const value = answers[keyOf(meeting.meeting, item.line)] ?? "";
+                                        const value = answers[answerKey(item)] ?? "";
                                         if (
                                             (view === "open" && value) ||
                                             (view === "changed" && !changed(item)) ||
@@ -396,7 +419,7 @@ export default function RoomTruth() {
                                                     meeting={meeting}
                                                     item={item}
                                                     value={value}
-                                                    onChange={(next) => answer(meeting.meeting, item.line, next)}
+                                                    onChange={(next) => answer(item, next)}
                                                 />
                                             </div>
                                         );
