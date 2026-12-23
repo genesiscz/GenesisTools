@@ -1146,6 +1146,7 @@ describe("suggestions from whole voices", () => {
             questionBudget?: number;
             said?: Said[];
             sampled?: NameVoicesInput["sampled"];
+            unheard?: SuggestInputs["unheard"];
         } = {}
     ) {
         const used = options.groups ?? groups;
@@ -1178,6 +1179,7 @@ describe("suggestions from whole voices", () => {
             voiceNames: names,
             hearings: options.hearings,
             questionBudget: options.questionBudget,
+            unheard: options.unheard,
         };
         const changes = MeetingEngine.named("automatic").plan(inputs);
         const after = structuredClone(record);
@@ -1390,8 +1392,12 @@ describe("suggestions from whole voices", () => {
             lines: new Map([...groups.lines].filter(([, id]) => id !== gone)),
         });
         const first = await planned();
-        const later = (side: "call" | "mic", used = without("C2"), items: unknown[] = first.items) =>
-            planned({ items, groups: used, hearings: [line(0, side)] });
+        const later = (
+            side: "call" | "mic",
+            used = without("C2"),
+            items: unknown[] = first.items,
+            unheard?: SuggestInputs["unheard"]
+        ) => planned({ items, groups: used, hearings: [line(0, side)], unheard });
         const guesses = ({ items }: Awaited<ReturnType<typeof planned>>) =>
             items.flatMap((item) =>
                 item.kind === "speaker-range" && [3, 6].includes(Number(item.evidence?.transcriptLine))
@@ -1405,6 +1411,12 @@ describe("suggestions from whole voices", () => {
         expect(guesses(first)).toEqual(ids.map((id) => [id, "suggested"]));
         const gone = await later("call");
         expect(guesses(gone)).toEqual(ids.map((id) => [id, "rejected"]));
+        // A recording of that side, or of an unknown one, was not heard: the voice can be in it.
+        for (const side of ["call", undefined] as const) {
+            const part = await later("call", without("C2"), first.items, [{ side, reason: "deadline" }]);
+            expect(guesses(part)).toEqual(ids.map((id) => [id, "suggested"]));
+        }
+
         // The run heard only the microphone, so it knows nothing about the voices of the call.
         expect(guesses(await later("mic"))).toEqual(ids.map((id) => [id, "suggested"]));
         expect(guesses(await later("call", groups, gone.items))).toEqual(ids.map((id) => [id, "suggested"]));
@@ -1584,6 +1596,17 @@ describe("suggestions from whole voices", () => {
         );
         const short = await planned({ items: second.items, groups: { ...groups, voices } });
         expect(state(short)).toEqual([closed, open, closed]);
+        // A line that the voice's own question does not decide keeps the question that somebody wrote.
+        const skip = {
+            token: "t",
+            previous: { status: "suggested" },
+            actor: { kind: "window" },
+            entry: { action: "skip" },
+        };
+        const skipped = [...first.items, ...old].map((item) =>
+            "id" in Object(item) && Object(item).id === at(6).id ? { ...item, decision: skip, decidedAt: START } : item
+        );
+        expect(state(await planned({ items: skipped }))).toEqual([closed, open, closed]);
         // One name left to choose is no question, unless somebody wrote it.
         const alone = short.items.map((item) =>
             item.kind === "question" && ["i901", "i902"].includes(item.id) ? { ...item, choices: [ALICE] } : item

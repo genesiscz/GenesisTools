@@ -799,7 +799,7 @@ export class RecordingInputs {
 
         this.request.signal?.throwIfAborted();
         const spoken = line.spoken ?? { fromSec: line.startSec, toSec: line.endSec };
-        const vector = await observation.spokenVoice(spoken, voices.track);
+        const vector = await observation.spokenVoice(spoken, voices.track, main.group);
         const near = vector && observation.nearness(vector, main);
         if (!vector || !near) {
             return hearing;

@@ -142,21 +142,32 @@ export class RecordingObservations {
 
     /**
      * The voice of everything that is said in a span, whoever says it. Undefined for a span outside the track or too
-     * quiet for the model.
+     * quiet for the model, and for a short line whose padding reaches a voice other than `own`: that sound says
+     * nothing about who speaks the line.
      */
     async spokenVoice(
         span: Pick<LineSpan, "fromSec" | "toSec">,
-        voices: LineVoiceTrack
+        voices: LineVoiceTrack,
+        own: string
     ): Promise<number[] | undefined> {
-        const { pcm, clock } = this.track;
+        const { pcm, clock, route } = this.track;
         const { minSec, maxSec } = lineVoiceLimits;
         const fromSec = span.fromSec;
         // A short line takes the sound after it, up to what the model needs.
         const toSec = Math.min(Math.max(span.toSec, fromSec + minSec), fromSec + maxSec);
         const samples = transcriptToSamples(clock, { fromSec, toSec });
-        return samples && containsSamples(pcm.address, samples)
-            ? voices.voice(samples, () => pcm.copySamples(samples))
-            : undefined;
+        if (!samples || !containsSamples(pcm.address, samples)) {
+            return undefined;
+        }
+
+        const lineEnd = samples.fromSample + Math.round((span.toSec - fromSec) / clock.secPerSample);
+        const reachesAnother = route.result.turns.some(
+            (turn) =>
+                turn.toSample > lineEnd &&
+                turn.fromSample < samples.toSample &&
+                acousticDigest([this.revision, turn.group]) !== own
+        );
+        return reachesAnother ? undefined : voices.voice(samples, () => pcm.copySamples(samples));
     }
 
     /** How near a line's own sound is to the voice of the line and to the nearest other lasting voice of this track. */

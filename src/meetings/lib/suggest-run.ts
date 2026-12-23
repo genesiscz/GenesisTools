@@ -1176,7 +1176,16 @@ async function openPreview(
 
     inputs.documentTerms = documentTerms(inputs);
     const readMinutes = config.global.suggest.leaveSilenceMinutes;
+    // Who teaches a whole voice is fixed when a tier first reads, so each selection of a draft has its own tiers.
+    const teacherKey = ({ meetings, projects }: MeetingsConfig) => sha256Json([meetings.voices, projects]);
     const tiers = voiceTiers(opened, engine, config);
+    const tiersByTeachers = new Map([[teacherKey(config), tiers]]);
+    const tiersFor = (draft: MeetingsConfig) => {
+        const key = teacherKey(draft);
+        const known = tiersByTeachers.get(key) ?? voiceTiers(opened, engine, draft);
+        tiersByTeachers.set(key, known);
+        return known;
+    };
     /** The meeting as it reads with other minutes of silence before a leave. */
     const readingFor = async (draft: MeetingsConfig) => {
         if (draft.global.suggest.leaveSilenceMinutes === readMinutes) {
@@ -1199,6 +1208,7 @@ async function openPreview(
         const { reader, presence, measuredLines } = await readingFor(draft);
         const named: SuggestInputs = { ...inputs, presence, measuredLines };
         const notes: string[] = [];
+        const tiers = tiersFor(draft);
 
         if (recording) {
             await nameHeardVoices({
@@ -1273,8 +1283,10 @@ async function openPreview(
         applySuggestionChanges(copy, changes);
         return copy;
     };
-    const namingKey = ({ global: { speakerLabels, suggest } }: MeetingsConfig) =>
-        sha256Json([speakerLabels.voice, suggest.applyAbove, suggest.leaveSilenceMinutes]);
+    const namingKey = (draft: MeetingsConfig) => {
+        const { speakerLabels, suggest } = draft.global;
+        return sha256Json([speakerLabels.voice, suggest.applyAbove, suggest.leaveSilenceMinutes, teacherKey(draft)]);
+    };
     // One side of every comparison is the saved config, so its names and its plan stay while the draft moves.
     let saved:
         | { key: string; naming: string; named: ReturnType<typeof nameVoices>; run: Promise<PreviewRun> }

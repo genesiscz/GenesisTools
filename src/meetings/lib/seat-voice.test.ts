@@ -1957,6 +1957,22 @@ test("a threshold preview of a recording that nobody heard says how to hear it, 
     expect(detect).not.toHaveBeenCalled();
 });
 
+test("a preview of a draft guesses with the whole-voice teachers of that draft", async () => {
+    const { previewSuggestionRuns } = await import("./suggest-run");
+    const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
+    const { store, record } = await heardMeeting();
+    const saved = await new MeetingsConfigStore().read();
+    const draft = structuredClone(saved);
+    draft.meetings.voices.witnesses = saved.meetings.voices.witnesses === "off" ? "teach" : "off";
+    const everybody = spyOn(RecordingProfiles, "everybody");
+    restore.push(() => everybody.mockRestore());
+
+    await previewSuggestionRuns(OpenedMeeting.of(store, record), saved, draft);
+
+    const facts = everybody.mock.calls.map((call) => call[4]?.(undefined).facts);
+    expect(new Set(facts)).toEqual(new Set([true, false]));
+});
+
 test("a line that a bridged moment of a second voice interrupts is no whole clean line", async () => {
     const { RecordingObservations } = await import("./engine/input/RecordingObservations");
     const { MeetingEngine } = await import("./engine/MeetingEngine");
@@ -2001,6 +2017,55 @@ test("a line that a bridged moment of a second voice interrupts is no whole clea
     const bridged = measured.observe({ index: 0, fromSec: 0, toSec: 3 }, sampler, false);
     expect(bridged).toMatchObject({ kind: "overlap", window: { fromSec: 0, toSec: 3 }, wholeVoice: false });
     expect(measured.observe({ index: 1, fromSec: 4, toSec: 7 }, sampler, false)?.wholeVoice).toBe(true);
+});
+
+test("a short line whose padding reaches another voice has no sound of its own", async () => {
+    const { RecordingObservations } = await import("./engine/input/RecordingObservations");
+    const { MeetingEngine } = await import("./engine/MeetingEngine");
+    const { modes, substitute } = await import("./engine/modes");
+    const { sourceClock } = await import("./engine/signal/clock");
+    const signal = noise(8 * DECODE_RATE, 91);
+    const clock = sourceClock({
+        sourceRevision: "a".repeat(64),
+        pieceId: "physical",
+        presentationId: "piece",
+        zeroSec: 0,
+        sampleRate: DECODE_RATE,
+        samples: signal.length,
+    });
+    const pcm = VerifiedPcm.create(signal, {
+        sourceRevision: clock.sourceRevision,
+        pieceId: clock.pieceId,
+        presentationId: clock.presentationId,
+        channel: 0,
+        track: "source-mic",
+        decodeOrigin: "whole:0",
+        fromSample: 0,
+        sampleRate: DECODE_RATE,
+        clockMapId: clock.id,
+    });
+    const guarded = substitute(modes.guarded, { operation: "sample", adapter: "exclusive-turn" });
+    const route = await new MeetingEngine(guarded).detectRoute({
+        request: {
+            pcm,
+            models: { segmentation: "missing", embedding: "missing" },
+            timeoutMs: 1000,
+            lines: [
+                { fromSample: 0, toSample: 4 * DECODE_RATE, group: "1" },
+                { fromSample: 4 * DECODE_RATE, toSample: 8 * DECODE_RATE, group: "2" },
+            ],
+        },
+    });
+    const measured = new RecordingObservations({ pcm, clock, route, seat: "mic", verified: true });
+    const [first] = measured.turnsIn({ index: 0, fromSec: 0, toSec: 1 });
+    const track = { voice: async () => [1, 0], save: async () => {} };
+    const heard = (fromSec: number, toSec: number) => measured.spokenVoice({ fromSec, toSec }, track, first!.group);
+
+    // The padding of this line stays inside its own voice.
+    expect(await heard(1, 1.2)).toEqual([1, 0]);
+    expect(await heard(3.8, 4)).toBeUndefined();
+    // A line that is long enough takes no padding.
+    expect(await heard(2, 4)).toEqual([1, 0]);
 });
 
 test("a cut is exact when every later turn has its word, whatever the first turn says", async () => {

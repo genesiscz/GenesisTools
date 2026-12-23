@@ -326,10 +326,15 @@ function asksOfLines(item: MeetingItem): item is QuestionItem {
 /**
  * Closes the open questions about single lines that nobody has to answer any more: the line has a decided name, its
  * whole voice names it or asks for it once, or fewer than two people could have said it (`questionFor` asks none of those). A question that somebody wrote also stays when the voice only shows a weak
- * guess and asks nothing, and when several people speak on the line, because then no other question asks it. It opens
- * again when a later run no longer finds this.
+ * guess and asks nothing, and when several people speak on the line, because then no other question asks it. A written
+ * question about a voice that still needs an answer stays until the voice's own question decides its lines. It opens
+ * again when a later run no longer finds this. `voiceRanges` are the ranges as this run leaves them.
  */
-export function settleLineQuestions(items: readonly MeetingItem[], context: QuestionContext): void {
+export function settleLineQuestions(
+    items: readonly MeetingItem[],
+    context: QuestionContext,
+    voiceRanges: readonly MeetingItem[] = items
+): void {
     const { voiceNames: voices, speakers } = context;
     if (!voices || !speakers) {
         return;
@@ -342,6 +347,18 @@ export function settleLineQuestions(items: readonly MeetingItem[], context: Ques
         )
     );
     const nameOf = confirmedNames(items);
+    /** Whether a question about the whole voice asks for this range, or will when this run asks. */
+    const asksInstead = (voice: string, range: string) => {
+        const asked = items.filter(
+            (one): one is QuestionItem =>
+                aboutVoice(one) &&
+                one.evidence?.voiceGroup === voice &&
+                (one.evidence.retired === undefined || waitsElsewhere(one))
+        );
+        return asked.length > 0
+            ? asked.some((one) => !one.decision && one.decides.includes(range))
+            : rangesOf(voice, voiceRanges).some(({ id }) => id === range);
+    };
     const settled = (question: QuestionItem) => {
         const written = question.rules.includes(MeetingRule.User) || question.rules.includes(MeetingRule.Agent);
 
@@ -369,7 +386,13 @@ export function settleLineQuestions(items: readonly MeetingItem[], context: Ques
                 lines.length > 0 &&
                 lines.every(({ index }) => {
                     const voice = voices.voices.get(voices.lines.get(index) ?? "");
-                    return voice !== undefined && (!written || (!staysWeak(voice) && !shared.has(index)));
+                    return (
+                        voice !== undefined &&
+                        (!written ||
+                            (!staysWeak(voice) &&
+                                !shared.has(index) &&
+                                (!isOpen(voice) || asksInstead(voice.voice, id))))
+                    );
                 })
             );
         });

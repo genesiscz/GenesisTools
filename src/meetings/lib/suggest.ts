@@ -866,7 +866,13 @@ function buildSuggestions(
     const byLine = !options.hearings?.length && labels?.some((label) => label.labeler === "voice");
     retireLostGuesses(taken, (line) => byLine || attribution.heard?.has(line) === true);
     if (options.voiceNames?.voices.size) {
-        const sides = new Set(options.hearings?.map(({ side }) => side));
+        // A side with an unheard recording was heard only in part, and a voice of it can be in the rest.
+        const lost = options.unheard ?? [];
+        const sides = new Set(
+            lost.some(({ side }) => !side)
+                ? []
+                : options.hearings?.map(({ side }) => side).filter((side) => !lost.some((one) => one.side === side))
+        );
         retireGoneVoices(taken, { voices: options.voiceNames.voices, sides });
     }
 
@@ -913,7 +919,7 @@ function buildSuggestions(
     if (options.rules.some((rule) => rule !== "terms")) {
         refreshSpeakerQuestions(record.items, context);
         refreshVoiceQuestions(taken, context);
-        settleLineQuestions(record.items, context);
+        settleLineQuestions(record.items, context, taken);
     }
     // Without the recording's voices nothing can contradict an answer, and nothing closes a question about one.
     const contradictions =
