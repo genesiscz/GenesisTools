@@ -1,11 +1,14 @@
 import type { Change, Drive } from "./live-contract";
-import { Halt, Hands, type HandsDriver, type StepReceipt, switchedOn } from "./live-hands";
+import { CHANGED_SINCE, Halt, Hands, type HandsDriver, type StepReceipt, switchedOn } from "./live-hands";
 import { findControl } from "./live-page";
 
 export interface UndoRow {
     change: Change;
-    /** `back`: the old state is there again, checked. `kept`: nothing was sent, and `reason` says why. */
-    state: "back" | "kept";
+    /**
+     * `back`: the old state is there again, checked. `kept`: nothing was sent. `unknown`: input was or may have been
+     * sent, and the old state is not confirmed. `reason` says why for the last two.
+     */
+    state: "back" | "kept" | "unknown";
     reason?: string;
 }
 
@@ -35,7 +38,9 @@ export async function undoChanges(changes: Change[], driver: HandsDriver) {
     let error: string | undefined;
     await hands.observe();
 
-    async function back(change: Change): Promise<Omit<UndoRow, "change">> {
+    const wasSent = ({ effect }: StepReceipt) => effect === "dispatched" || effect === "unknown";
+
+    async function back(change: Change, receipt: StepReceipt): Promise<Omit<UndoRow, "change">> {
         if (change.kind === "other") {
             return { state: "kept", reason: "This step has no safe opposite." };
         }
@@ -63,27 +68,30 @@ export async function undoChanges(changes: Change[], driver: HandsDriver) {
             return { state: "back", reason: "It was already back." };
         }
         if (change.kind === "text" && now.value !== change.after) {
-            return { state: "kept", reason: "The field was changed again after the drive." };
+            return { state: "kept", reason: CHANGED_SINCE };
         }
 
-        const receipt: StepReceipt = { effect: "none" };
         hands.show();
         await hands.run(
             change.kind === "text" ? { op: "type", text: change.before, target } : { op: "click", target },
-            receipt
+            receipt,
+            change.kind === "text" ? { text: change.after } : { was: !change.before }
         );
         const after = await look();
-        return "value" in after && after.value === change.before
-            ? { state: "back" }
-            : { state: "kept", reason: "The control did not take the old state." };
+        if ("value" in after && after.value === change.before) {
+            return { state: "back" };
+        }
+
+        return { state: wasSent(receipt) ? "unknown" : "kept", reason: "The control did not take the old state." };
     }
 
     for (const change of changes.toReversed()) {
+        const receipt: StepReceipt = { effect: "none" };
         try {
-            rows.push({ change, ...(await back(change)) });
+            rows.push({ change, ...(await back(change, receipt)) });
         } catch (problem) {
             const reason = problem instanceof Error ? problem.message : "Undo failed";
-            rows.push({ change, state: "kept", reason });
+            rows.push({ change, state: wasSent(receipt) ? "unknown" : "kept", reason });
             if (!(problem instanceof Halt && problem.kind === "hold")) {
                 error = reason;
                 break;

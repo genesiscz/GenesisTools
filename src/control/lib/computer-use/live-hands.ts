@@ -20,6 +20,7 @@ type ClickOptions = Parameters<ComputerUse["click"]>[0];
 
 /** The longest text that a field takes and that a change can carry. */
 const TEXT_LIMIT = 16_000;
+export const CHANGED_SINCE = "The field was changed again after the drive.";
 /** A window that repaints can refuse a place once or twice. */
 const PLACE_TRIES = 3;
 /** How long a page may take to draw after a scroll. A change of the window ends the wait. */
@@ -37,15 +38,6 @@ const clicks: Record<ClickKind, { name: string; options: Partial<ClickOptions> }
 };
 const anything: Wanted = { fits: () => true, things: true };
 const nothing = async () => undefined;
-
-/** What a key or a menu item acts on: the window, the focus and the selection. */
-const actsOn = ({ window, elements }: ComputerState) =>
-    SafeJSON.stringify([
-        window.id,
-        ...elements
-            .filter((row) => row.focused || row.selected)
-            .map((row) => [row.role, row.label, row.identifier, row.focused, row.selected]),
-    ]);
 
 /** On or off, or nothing for a control that has no such state. */
 export function switchedOn({ kind, row }: Control): boolean | undefined {
@@ -122,8 +114,10 @@ export class Hands extends Reach {
     /** The text that `copy` keeps. It never goes to the clipboard or to the planner. */
     private keeping?: { name: string; text: string };
     private home?: { pid: number; window: number };
-    /** A step from memory presses its switch only when it is as it was then. */
+    /** A step from memory or an undo presses its switch only when it is as it was then. */
     private expectedSwitch?: boolean;
+    /** An undo writes a field only while it holds this text. */
+    private expectedText?: string;
     /** The switches this run pressed, and in which list. */
     private readonly switched = new Map<string, number>();
     private list = 0;
@@ -155,10 +149,11 @@ export class Hands extends Reach {
     }
 
     /** Throws a Halt when the step cannot go on. The receipt says what was sent, also after a throw. */
-    async run(step: Handled, receipt: StepReceipt, was?: boolean) {
+    async run(step: Handled, receipt: StepReceipt, expected: { was?: boolean; text?: string } = {}) {
         this.receipt = receipt;
         this.prepaid = false;
-        this.expectedSwitch = was;
+        this.expectedSwitch = expected.was;
+        this.expectedText = expected.text;
         this.home ??= { pid: this.page.state.pid, window: this.page.state.window.id };
         switch (step.op) {
             case "expect":
@@ -336,8 +331,9 @@ export class Hands extends Reach {
         if (question) {
             await this.settle();
             const asked = await find();
+            const { state } = this.page;
             await this.permission(nameStep(step), asked, question);
-            shown = this.unchanged(nameStep(step), asked, find);
+            shown = this.approved(nameStep(step), asked, find, state);
         }
         const first = await shown();
         const before = this.whole(first);
@@ -345,7 +341,16 @@ export class Hands extends Reach {
             return;
         }
         let written: string | undefined;
-        const write = async (control?: Control) => {
+        const write = async (found?: Control) => {
+            let control = found;
+            if (control && this.expectedText !== undefined) {
+                // Read again right before the write: text typed since the last look belongs to that person.
+                await this.observe();
+                control = await find();
+                if (this.whole(control) !== this.expectedText) {
+                    throw new Halt("hold", CHANGED_SINCE);
+                }
+            }
             if (!control) {
                 throw new Halt("hold", `There is no field ${say(step.target.name)}.`);
             }
@@ -379,18 +384,6 @@ export class Hands extends Reach {
         if (written !== undefined && written !== text && !(text.trim() && Number(written) === Number(text))) {
             throw new Halt("hold", `The field ${say(step.target.name)} now says ${say(written.slice(0, 200))}.`);
         }
-    }
-
-    /** Reads the window again, and stops the step when the focus or the selection is another one than in `before`. */
-    private still(step: string, before: ComputerState) {
-        return async () => {
-            const { state } = await this.settle();
-            if (actsOn(state) !== actsOn(before)) {
-                throw new Halt("hold", `${step}: the focus or the selection changed.`);
-            }
-
-            return undefined;
-        };
     }
 
     private async key(step: Step<"key">, question?: string) {
@@ -608,7 +601,7 @@ export class Hands extends Reach {
     private async drag(step: Step<"drag">, question?: string) {
         const end = async (spot: ControlName | Spot) => {
             if (!("name" in spot)) {
-                return { ...(await this.spot(spot)).screen, risky: false };
+                return { ...(await this.spot(spot)).screen, risky: false, control: undefined };
             }
             const control = await this.find(spot, anything);
             const place = middle(control.row);
@@ -616,19 +609,26 @@ export class Hands extends Reach {
                 throw new Halt("hold", `${say(control.name)} has no place on the screen.`);
             }
 
-            return { ...place, risky: control.risky || isTrash(control.name) };
+            return { ...place, risky: control.risky || isTrash(control.name), control };
         };
         await this.settle();
         const ends = async () => ({ from: await end(step.from), to: await end(step.to) });
         const asked = await ends();
         const isAsked = Boolean(question) || asked.to.risky;
+        const { state } = this.page;
         if (isAsked) {
             await this.permission(nameStep(step), undefined, question);
             // Both ends are found again below, and a place in the picture is refused when the window changed.
-            await this.observe();
+            await this.observe(Boolean(asked.from.control?.region || asked.to.control?.region));
         }
         const send = async () => {
             const { from, to } = await ends();
+            if (isAsked) {
+                // The yes was for these two controls and this selection, so a replacement gets nothing.
+                this.asShown(nameStep(step), asked.from.control, from.control);
+                this.asShown(nameStep(step), asked.to.control, to.control);
+                await this.still(nameStep(step), state)();
+            }
             if (to.risky && !isAsked) {
                 // The page changed under the name since the first look.
                 throw new Halt("hold", `${nameStep(step)}: the control changed.`);
