@@ -226,6 +226,27 @@ test("words that only the picture shows become controls, clicked by their place"
     expect(controls[1].row.bounds).toEqual({ x: 100, y: 200, width: 50, height: 20 });
 });
 
+test("two controls on top of each other still get an answer each", async () => {
+    const state = windowOf([
+        { label: "Edit", bounds: { x: 10, y: 10, width: 80, height: 10 } },
+        { label: "Edit", bounds: { x: 10, y: 10, width: 80, height: 10 } },
+    ]);
+    const plan = readDrive({ goal: "Edit it", allow_points: false });
+    const { spoken, codes } = await groundWindow(state, new Uint8Array(), plan, []);
+    expect(Object.values(spoken?.answers ?? {})).toEqual(codes);
+    expect(spoken?.prompt).toContain("- Click Edit at 50 15 (2)");
+});
+
+test("two spellings of one name are numbered together, as the lookup finds them", () => {
+    const page = readPage(windowOf([{ label: "Uložit" }, { label: "ULOŽIT" }]));
+    const wanted = { fits: () => true };
+    expect(findControl(page, { name: "ulozit" }, wanted)).toMatchObject({
+        problem: expect.stringMatching(/#1.*#2/),
+    });
+    expect(findControl(page, { name: "ulozit", nth: 2 }, wanted)).toMatchObject({ control: { name: "ULOŽIT" } });
+    expect(findControl(page, { name: "Uložit" }, wanted)).toMatchObject({ control: { name: "Uložit" } });
+});
+
 test("the small model reads actions in words, and only equal names say where they are", async () => {
     const state = windowOf([{ label: "Edit" }, { label: "Edit" }, { label: "Sound\noutput" }]);
     const plan = readDrive({ goal: "Open the sound output", allow_points: false });

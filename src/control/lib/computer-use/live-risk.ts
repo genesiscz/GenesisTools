@@ -125,7 +125,7 @@ export function goalFinishText(goal: string) {
 }
 
 const question =
-    /^(?:what|which|where|why|who|how many|how much|is|are|does|co|kter[yýaáeéií]\p{L}*|kde|pro[cč]|kdo|kdy|kolik|jak[yýaáeéií]\p{L}*|je|jsou|m[aá])(?![\p{L}\d])/iu;
+    /^(?:what|which|where|why|who|how|is|are|does|co|jak|kter[yýaáeéií]\p{L}*|kde|pro[cč]|kdo|kdy|kolik|jak[yýaáeéií]\p{L}*|je|jsou|m[aá])(?![\p{L}\d])/iu;
 
 /** A question may only be answered, never acted on. */
 export function isQuestion(goal: string) {

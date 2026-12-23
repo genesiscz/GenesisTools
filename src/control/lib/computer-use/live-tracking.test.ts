@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { encodeRgbaToPng } from "@genesiscz/utils/image/raster";
-import { isPastGoal } from "./live-grounding";
-import { describePatch, landmarks } from "./live-tracking";
+import { readDrive } from "./live-contract";
+import { type Grounded, isPastGoal } from "./live-grounding";
+import { describePatch, landmarks, trackWindow } from "./live-tracking";
+import type { ComputerState } from "./session";
 
 const size = { width: 480, height: 160 };
 
@@ -46,6 +48,32 @@ test("a small circle keeps its name wherever it lies between the pixels", async 
         })
     );
     expect(new Set(names)).toEqual(new Set(["purple circle"]));
+});
+
+test("a tracked object that is gone is not replaced by its mirror image", async () => {
+    const purple = [175, 82, 222];
+    const up = (x: number, y: number) => Math.abs(x - 50) <= y / 2;
+    const down = (x: number, y: number) => Math.abs(x - 50) <= (99 - y) / 2;
+    const circle = (part: number) => (x: number, y: number) => (x - 40 - part) ** 2 + (y - 40 - part) ** 2 < 17 ** 2;
+    const plan = readDrive({ goal: "Keep clicking the shape", until: { target: { label: "Finished" } } });
+    const state = {
+        window: { id: 1, title: "Canvas", x: 0, y: 0, width: 480, height: 160 },
+        elements: [],
+    } as unknown as ComputerState;
+    async function follow(before: (x: number, y: number) => boolean, after: (x: number, y: number) => boolean) {
+        const [seen] = await drawn([{ color: purple, inside: before }]);
+        const nothing = () => false;
+        const [, now] = await drawn([
+            { color: [0, 122, 255], inside: (x, y) => x < 40 && y < 40 },
+            { color: purple, inside: after },
+            { color: purple, inside: nothing },
+        ]);
+        const point = (mark: typeof seen): Grounded => ({ op: "point", description: "Click", ...mark });
+        const tracker = trackWindow(state, plan, new Map([["A1", point(seen)]])).track(point(seen));
+        return trackWindow(state, plan, new Map([["A1", point(now)]]), tracker).tracked;
+    }
+    expect(await follow(up, down)).toBeUndefined();
+    expect(await follow(circle(0), circle(0.5))).toBeDefined();
 });
 
 test.each([

@@ -123,9 +123,17 @@ function speak(
 ): SpokenQuestion {
     const short = Map.groupBy(targets, ([, { description }]) => withoutPlace(description));
     // The place tells two equal names apart. Alone it only makes the sentence longer.
+    const taken = new Set<string>();
     const named = Array.from(targets, ([code, { description }]) => {
         const text = withoutPlace(description);
-        return [short.get(text)?.length === 1 ? text : description, code];
+        const plain = short.get(text)?.length === 1 ? text : description;
+        // Two controls can lie on each other. Each still needs its own words, or one code is lost.
+        let name = plain;
+        for (let n = 2; taken.has(name); n++) {
+            name = `${plain} (${n})`;
+        }
+        taken.add(name);
+        return [name, code];
     });
     return {
         prompt: [
