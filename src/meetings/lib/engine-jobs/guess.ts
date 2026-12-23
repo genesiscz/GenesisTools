@@ -169,7 +169,9 @@ export async function runGuess(options: {
     }
 
     const record = store.read(found.id) ?? found;
-    const { mode } = resolveMode({ command: "finish", record, config });
+    // The transcription takes minutes, and somebody can change a setting meanwhile.
+    const current = keptVoicesOnly ? config : await new MeetingsConfigStore().read();
+    const { mode } = resolveMode({ command: "finish", record, config: current });
 
     if (
         keptVoicesOnly &&
@@ -181,7 +183,8 @@ export async function runGuess(options: {
     }
 
     const guesses =
-        !AUTOMATIC_TRIGGERS.has(trigger) || resolveEngineRun({ record, config }).afterRecording.value !== "off";
+        !AUTOMATIC_TRIGGERS.has(trigger) ||
+        resolveEngineRun({ record, config: current }).afterRecording.value !== "off";
 
     // A run on kept voices answers to its own setting, so only the run after a recording ends for this one.
     if ((!guesses && !keptVoicesOnly) || (own.notes.length > 0 && !own.lines)) {
