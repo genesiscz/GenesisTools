@@ -29,7 +29,8 @@ final class CallTreeTests: XCTestCase {
                       enters: @escaping (FakeElement) -> Bool = { _ in true }) -> (labels: [String], cut: CallTreeCut?) {
         var reads = 0
         var walk = CallTreeWalk<FakeElement>(maxNodes: nodes, maxDepth: depth, expired: { reads >= expireAfter },
-                                             read: { reads += 1; return $0.read() }, enters: { element, _ in enters(element) })
+                                             read: { reads += 1; return $0.read() },
+                                             enters: { element, _, _ in enters(element) ? .enter : .skip })
         func labels(_ row: [String: Any]?) -> [String] {
             guard let row else { return [] }
             return [row["label"] as? String ?? ""] + (row["children"] as? [[String: Any]] ?? []).flatMap(labels)
@@ -67,6 +68,27 @@ final class CallTreeTests: XCTestCase {
         let read = walk(family, enters: { $0.label != "a" })
         XCTAssertEqual(read.labels, ["root", "c"])
         XCTAssertNil(read.cut)
+    }
+
+    /// A page is `web:<address>`, a toolbar is `bar`. Only the page of the call and what it holds is read.
+    func testOnlyTheMatchedPageIsReadAlsoWhenAnotherPageFollowsIt() {
+        let inside = FakeElement("web:https://ads.example.com", [FakeElement("inside frame")])
+        let window = FakeElement("window", [
+            FakeElement("web:https://call.example.com/x", [inside]),
+            FakeElement("web:https://mail.example.com", [FakeElement("private")]),
+            FakeElement("bar", [FakeElement("address field")]),
+        ])
+        var walk = CallTreeWalk<FakeElement>(maxNodes: 100, maxDepth: 10, expired: { false }, read: { $0.read() },
+                                             enters: { element, _, inPage in
+            let role = element.label.hasPrefix("web:") ? "AXWebArea" : element.label == "bar" ? "AXToolbar" : "AXGroup"
+            return callPageEntry(role: role, inPage: inPage, wanted: "call\\.example") { String(element.label.dropFirst(4)) }
+        })
+        func labels(_ row: [String: Any]?) -> [String] {
+            guard let row else { return [] }
+            return [row["label"] as? String ?? ""] + (row["children"] as? [[String: Any]] ?? []).flatMap(labels)
+        }
+        XCTAssertEqual(labels(walk.node(window)),
+                       ["window", "web:https://call.example.com/x", "web:https://ads.example.com", "inside frame"])
     }
 
     func testARowKeepsOnlyWhatTheElementHas() {
