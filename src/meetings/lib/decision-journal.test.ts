@@ -9547,6 +9547,46 @@ describe("one question for a voice of several meetings", () => {
         expect(asked()).toMatchObject([{ trigger: "voices" }]);
     });
 
+    test("a comparison whose job could not be added is owed until a later decision queues it", async () => {
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+            { title: "Wed", minutes: 8, vector: [0, 1] },
+        ]);
+        const [mon, tue, wed] = fx.ids as [string, string, string];
+        await fx.settle();
+        const request = spyOn(fx.jobs, "request").mockRejectedValueOnce(new Error("the disk is full"));
+        openRestores.push(() => request.mockRestore());
+        await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+        expect(fx.queued()).toEqual([]);
+        await fx.decide(wed, { kind: "skip", question: "i2" });
+        expect(fx.queued()).toMatchObject([{ meeting: mon }]);
+    });
+
+    test("a question that was skipped after the plan was made gets nobody to wait for it", async () => {
+        const { KeptDetections } = await import("./engine/diarization/KeptDetections");
+        const { settleSharedVoices } = await import("./shared-voices/settle");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        const [mon, tue] = fx.ids as [string, string];
+        let skipped = false;
+        await settleSharedVoices({
+            store: fx.store,
+            config: await fx.config.read(),
+            kept: async (record) => {
+                if (!skipped) {
+                    skipped = true;
+                    await fx.decide(tue, { kind: "skip", question: "i2" });
+                }
+
+                return KeptDetections.of(fx.store.folder(record.id)).heard();
+            },
+        });
+        expect(fx.asked(mon).status).toBe("suggested");
+    });
+
     test("where no run comes by itself, the next meeting asks after an answer", async () => {
         const fx = await setup([
             { title: "Mon", minutes: 4 },
@@ -9601,6 +9641,21 @@ describe("one question for a voice of several meetings", () => {
         expect(fx.asked(mon).question).toBe("Who is Person 1?");
         expect(fx.asked(tue).question).toStartWith("This voice speaks in 2 meetings, 38 minutes in all.");
         expect((await list()).people[0]?.voices.map(({ meeting }) => meeting)).toEqual([tue, wed]);
+
+        // A voice that somebody knows by now can still be joined again, with the command that was printed before.
+        const before = fx.store.read(mon)!.items;
+        await fx.store.update(mon, { command: "test", change: "named" }, (draft) => {
+            Object.assign(draft.items.find((item) => item.id === "i1")!, {
+                status: "confirmed",
+                speaker: "Alice Example",
+            });
+        });
+        expect((await apart({ undo: true })).changed).toBe(2);
+        await fx.store.update(mon, { command: "test", change: "unknown again" }, (draft) => {
+            draft.items = before;
+        });
+        await fx.settle();
+        expect((await apart({})).changed).toBe(2);
 
         // Another run gives the voice another id, and its lines still say which one was meant.
         await fx.store.update(mon, { command: "test", change: "another id" }, (draft) => {

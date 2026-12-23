@@ -57,6 +57,11 @@ export class VoicesApart {
             : { version: 1, pairs: [] };
     }
 
+    /** Every voice that a statement names. A voice whose lines are decided by now is found only here. */
+    places(): VoicePlace[] {
+        return this.read().pairs.flatMap(({ voices }) => voices);
+    }
+
     check(): (a: VoicePlace, b: VoicePlace) => boolean {
         const { pairs } = this.read();
         return (a, b) => pairs.some((pair) => names(pair, a, b));

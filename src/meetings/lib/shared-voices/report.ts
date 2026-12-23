@@ -1,7 +1,7 @@
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
 import type { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { resolveUnknownVoices } from "../engine/learning/guess-sources";
-import { VoicesApart } from "./apart";
+import { type VoicePlace, VoicesApart } from "./apart";
 import { sharedVoiceOf, waitsElsewhere } from "./evidence";
 import type { MeetingVoice } from "./read";
 import { LEAST_ID_LENGTH, type UnknownVoices } from "./report-schema";
@@ -57,7 +57,7 @@ export async function unknownVoices(options: {
     };
 }
 
-function voiceById(voices: readonly MeetingVoice[], id: string): MeetingVoice {
+function voiceById<T extends VoicePlace>(voices: readonly T[], id: string): T {
     const found = id.length < LEAST_ID_LENGTH ? [] : voices.filter(({ voice }) => voice.startsWith(id));
     if (found.length !== 1) {
         throw new Error(
@@ -82,17 +82,8 @@ export async function tellApart(options: {
     undo?: boolean;
 }): Promise<{ voice: string; from: string[]; changed: number }> {
     const { store, config, undo = false } = options;
-    const voices = await openVoices({ store, answered: true });
-    const voice = voiceById(voices, options.voice);
     const told = new VoicesApart(store.root);
-    const linked = voice.question && sharedVoiceOf(voice.question)?.voices;
-    const joined = sharedGroups(store, voices).find((group) => group.includes(voice)) ?? [];
-    const from = options.from?.length
-        ? options.from.map((id) => voiceById(voices, id))
-        : undo
-          ? voices.filter((other) => told.check()(voice, other))
-          : voices.filter((other) => joined.includes(other) || linked?.some((one) => one.voice === other.voice));
-    const others = from.filter((other) => other !== voice);
+    const { voice, others } = undo ? await statementsOf(store, told, options) : await joinedWith(store, options);
     if (others.length === 0) {
         throw new Error(
             undo
@@ -104,4 +95,41 @@ export async function tellApart(options: {
     const changed = await told.set(voice, others, !undo);
     await settleSharedVoices({ store, config });
     return { voice: shortId(voice), from: others.map(shortId), changed };
+}
+
+/** The voice and the voices of other meetings that it is joined with now. */
+async function joinedWith(store: MeetingStore, options: { voice: string; from?: readonly string[] }) {
+    const voices = await openVoices({ store, answered: true });
+    const voice = voiceById(voices, options.voice);
+    const linked = voice.question && sharedVoiceOf(voice.question)?.voices;
+    const joined = sharedGroups(store, voices).find((group) => group.includes(voice)) ?? [];
+    const from = options.from?.length
+        ? options.from.map((id) => voiceById(voices, id))
+        : voices.filter((other) => joined.includes(other) || linked?.some((one) => one.voice === other.voice));
+    return { voice, others: from.filter((other) => other !== voice) };
+}
+
+/**
+ * The voices of a statement that is taken back. The printed command has to work after a later run named one of them, so
+ * the known voices and the saved statements answer for an id too.
+ */
+async function statementsOf(
+    store: MeetingStore,
+    told: VoicesApart,
+    options: { voice: string; from?: readonly string[] }
+) {
+    const current = await openVoices({ store, answered: true, known: true });
+    const gone = new Map(
+        told
+            .places()
+            .filter((place) => !current.some((one) => one.meeting === place.meeting && one.voice === place.voice))
+            .map((place) => [`${place.meeting}/${place.voice}`, place])
+    );
+    const voices: VoicePlace[] = [...current, ...gone.values()];
+    const voice = voiceById(voices, options.voice);
+    const apart = told.check();
+    const from = options.from?.length
+        ? options.from.map((id) => voiceById(voices, id))
+        : voices.filter((other) => apart(voice, other));
+    return { voice, others: from.filter((other) => other !== voice) };
 }

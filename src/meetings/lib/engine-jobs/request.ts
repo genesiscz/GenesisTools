@@ -12,7 +12,7 @@ import { meetingsOfNamedVoices, settleAfterDecision } from "../shared-voices/set
 import { type EngineJob, type EngineJobTrigger, isActive, KEPT_VOICES_TRIGGERS, quietMs } from "./job";
 import { ownRunSetting, resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
-import { noteVoiceChange, type VoiceRounds } from "./voice-round";
+import { noteVoiceChange, VoiceRounds } from "./voice-round";
 
 const { log } = logger.scoped("meetings-engine-jobs");
 
@@ -199,16 +199,25 @@ export async function requestAfterDecision(
 async function compareElsewhere(store: MeetingStore, entry: JournalEntry, options: AfterOptions): Promise<void> {
     try {
         const config = await (options.config ?? new MeetingsConfigStore()).read();
-        for (const meeting of await settleAfterDecision({ store, config }, entry)) {
-            await requestByItself(
-                store,
-                meeting,
-                {
-                    trigger: "voices",
-                    reason: "The question about a voice of this meeting was answered in another one.",
-                },
-                { ...options, launch: false }
-            );
+        const rounds = options.rounds ?? new VoiceRounds();
+        // The answer is saved already, and a second look would not ask for these meetings again. So they are written
+        // down until their job is queued, and every later decision tries the ones that are left.
+        await rounds.owe(await settleAfterDecision({ store, config }, entry));
+        for (const meeting of rounds.owed()) {
+            try {
+                await queueByItself(
+                    store,
+                    meeting,
+                    {
+                        trigger: "voices",
+                        reason: "The question about a voice of this meeting was answered in another one.",
+                    },
+                    { ...options, launch: false }
+                );
+                await rounds.paid(meeting);
+            } catch (error) {
+                log.warn({ error, meeting }, "the comparison of an answered voice could not be added; it stays owed");
+            }
         }
     } catch (error) {
         log.warn({ error, meeting: entry.meeting }, "the other meetings of an answered voice were not told");
@@ -271,40 +280,56 @@ function launchLater(launch: LaunchEngine | false | undefined): void {
         .catch((error: unknown) => log.warn({ error }, "the service that guesses after answers did not start"));
 }
 
+interface OwnRun {
+    trigger: EngineJobTrigger;
+    quietUntil?: string;
+    reason?: string;
+}
+
+/** Nothing: the meeting is gone or the run is off. Throws when a wanted job could not be added. */
+async function queueByItself(
+    store: MeetingStore,
+    meeting: string,
+    { trigger, quietUntil, reason }: OwnRun,
+    options: AfterOptions
+): Promise<EngineJob | undefined> {
+    const record = store.read(meeting);
+
+    if (!record) {
+        return undefined;
+    }
+
+    const config = await (options.config ?? new MeetingsConfigStore()).read();
+    const setting = resolveEngineRun({ record, config })[ownRunSetting(trigger).name];
+
+    if (setting.value === "off" && (KEPT_VOICES_TRIGGERS.has(trigger) || !wantsOwnWords(store, record, config))) {
+        log.info({ meeting, trigger, from: setting.from }, "the engine's own run is off");
+        return undefined;
+    }
+
+    const launch = options.launch ?? (sandboxInstalled() ? false : undefined);
+    const { job } = await requestEngineJob({
+        store,
+        meeting,
+        trigger,
+        ...(quietUntil ? { quietUntil } : {}),
+        ...(reason ? { reason } : {}),
+        ...(options.jobs ? { jobs: options.jobs } : {}),
+        ...(launch === undefined ? {} : { launch }),
+    });
+    return job;
+}
+
 async function requestByItself(
     store: MeetingStore,
     meeting: string,
-    { trigger, quietUntil, reason }: { trigger: EngineJobTrigger; quietUntil?: string; reason?: string },
+    run: OwnRun,
     options: AfterOptions
 ): Promise<EngineJob | undefined> {
     try {
-        const record = store.read(meeting);
-
-        if (!record) {
-            return undefined;
-        }
-
-        const config = await (options.config ?? new MeetingsConfigStore()).read();
-        const setting = resolveEngineRun({ record, config })[ownRunSetting(trigger).name];
-
-        if (setting.value === "off" && (KEPT_VOICES_TRIGGERS.has(trigger) || !wantsOwnWords(store, record, config))) {
-            log.info({ meeting, trigger, from: setting.from }, "the engine's own run is off");
-            return undefined;
-        }
-
-        const launch = options.launch ?? (sandboxInstalled() ? false : undefined);
-        const { job } = await requestEngineJob({
-            store,
-            meeting,
-            trigger,
-            ...(quietUntil ? { quietUntil } : {}),
-            ...(reason ? { reason } : {}),
-            ...(options.jobs ? { jobs: options.jobs } : {}),
-            ...(launch === undefined ? {} : { launch }),
-        });
-        return job;
+        return await queueByItself(store, meeting, run, options);
     } catch (error) {
-        log.warn({ error, meeting, trigger }, "the engine's own run for this meeting could not be added");
+        log.warn({ error, meeting, trigger: run.trigger }, "the engine's own run for this meeting could not be added");
         return undefined;
     }
 }
