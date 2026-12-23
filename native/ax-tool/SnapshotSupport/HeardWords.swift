@@ -60,6 +60,8 @@ public final class HeardSentence: @unchecked Sendable {
     /// Short silences so far.
     public var pauses = 0
     public var shown: String?
+    /// Set when its last reply was made.
+    public var reported = false
 
     public init(_ number: Int = 0, from begin: Double, languages: [String]) {
         self.number = number
@@ -67,6 +69,13 @@ public final class HeardSentence: @unchecked Sendable {
         careful = Dictionary(uniqueKeysWithValues: languages.map { ($0, HeardWords(from: begin)) })
         quick = careful
     }
+}
+
+/// The sentences that stay when a new one begins. An ended one stays until it is reported, because the recognizers may
+/// still send its words; the last two ended ones stay for the results that come late. One that never ended holds only noise.
+public func sentencesKept(_ sentences: [HeardSentence]) -> [HeardSentence] {
+    let ended = sentences.filter { $0.end < .infinity }
+    return ended.enumerated().filter { !$0.element.reported || $0.offset >= ended.count - 2 }.map(\.element)
 }
 
 /// The replies in the order in which the sentences were said. The last words of a sentence come in late, and the next
@@ -143,7 +152,9 @@ public func understood(_ heard: [String: HeardWords], prefer order: [String], la
 ///
 /// Both ears hear the same sound, so one with far fewer letters lost words, however sure it is: half a second after
 /// another sentence, "Open the next tab." came as "to.." and "Close this window please." as "please, please.".
+/// This holds for either ear: an ear with fewer than two thirds of the other's letters lost words or heard only noise.
 public func surer(_ first: HeardWords, _ second: HeardWords) -> HeardWords {
     guard 3 * first.letters >= 2 * second.letters else { return second }
+    guard 3 * second.letters >= 2 * first.letters else { return first }
     return (second.confidence ?? 0) > (first.confidence ?? 0) ? second : first
 }
