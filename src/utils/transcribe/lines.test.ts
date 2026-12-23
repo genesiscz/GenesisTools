@@ -213,6 +213,20 @@ describe("a line before a long pause", () => {
         ]);
     });
 
+    test("keeps the whole span of a line that was not measured to its end", () => {
+        const spoken = (covered: { fromSec: number; toSec: number }[]) =>
+            withSpokenParts(entries, segments, covered)[0]?.spoken;
+
+        // Line 0 runs from 10 to 40 s; nothing after 20 s was measured, so it can hold words there.
+        expect(spoken([{ fromSec: 0, toSec: 20 }])).toBeUndefined();
+        expect(
+            spoken([
+                { fromSec: 20, toSec: 60 },
+                { fromSec: 0, toSec: 20 },
+            ])
+        ).toEqual({ fromSec: 10.4, toSec: 12.5 });
+    });
+
     test("a word of it is looked for in its words, not in the pause", () => {
         const range = { heard: "pošle", fromSec: 10, toSec: 20 };
         const spot = (of: TranscriptEntry[]) => {

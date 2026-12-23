@@ -883,7 +883,11 @@ function buildSuggestions(
           )
         : undefined;
     // A clip of a line plays its words, not the pause until the next line.
-    const spokenTranscript = withSpokenParts(options.meeting.transcript, options.evidence?.segments ?? []);
+    const spokenTranscript = withSpokenParts(
+        options.meeting.transcript,
+        options.evidence?.segments ?? [],
+        options.evidence?.coverage?.channels
+    );
     const context = {
         stretchTargets,
         materialReview: policy.material,

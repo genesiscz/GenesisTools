@@ -187,11 +187,35 @@ export function spokenSpan<T extends { fromSec: number; toSec: number }>(
     return span.toSec > span.fromSec ? span : undefined;
 }
 
-/** The lines with the part in which their source heard words, for a clip that must not play the pause after them. */
+/** Whether the spans, ordered by their start, together hold the whole of `span`. */
+function measuredWhole(
+    ordered: readonly { fromSec: number; toSec: number }[],
+    { fromSec, toSec }: { fromSec: number; toSec: number }
+): boolean {
+    let through = fromSec;
+
+    for (const span of ordered) {
+        if (span.fromSec > through + EDGE_SEC) {
+            break;
+        }
+
+        through = Math.max(through, span.toSec);
+    }
+
+    return through >= toSec - EDGE_SEC;
+}
+
+/**
+ * The lines with the part in which their source heard words, for a clip that must not play the pause after them.
+ * `covered` is the time the segments were measured over (absent: all of it). A line that is not measured whole keeps
+ * its span, because unmeasured time is no silence.
+ */
 export function withSpokenParts(
     entries: readonly TranscriptEntry[],
-    segments: readonly Pick<EvidenceSegment, "startSec" | "endSec">[]
+    segments: readonly Pick<EvidenceSegment, "startSec" | "endSec">[],
+    covered?: readonly { fromSec: number; toSec: number }[]
 ): TranscriptEntry[] {
+    const measured = covered ? [...covered].sort((a, b) => a.fromSec - b.fromSec) : undefined;
     const lines = new TranscriptLines(entries);
     const sorted = [...segments].sort((a, b) => a.startSec - b.startSec);
     let first = 0;
@@ -212,7 +236,7 @@ export function withSpokenParts(
             near.push(sorted[at]!);
         }
 
-        const spoken = spokenSpan(near, span);
+        const spoken = !measured || measuredWhole(measured, span) ? spokenSpan(near, span) : undefined;
         return spoken ? { ...entry, spoken } : entry;
     });
 }
