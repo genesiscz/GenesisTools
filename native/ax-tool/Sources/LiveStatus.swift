@@ -41,6 +41,11 @@ enum StatusLayout {
         }
         return frame
     }
+
+    /// Two runs that start together both see an empty edge. Once both windows are on screen, the younger one moves.
+    static func settle(_ current: CGRect, place: Place, visible: CGRect, older: [CGRect]) -> CGRect {
+        older.contains { $0.intersects(current) } ? frame(place: place, visible: visible, taken: older) : current
+    }
 }
 
 private final class StopButton: NSButton {
@@ -171,11 +176,13 @@ final class StatusWindow: NSObject {
 }
 
 /// Windows of other runs. Each run has its own process, and all of them have the same size and level.
-private func otherStatusFrames(level: Int, primaryTop: CGFloat) -> [CGRect] {
+/// `before`: only the windows made before this window number.
+private func otherStatusFrames(level: Int, primaryTop: CGFloat, before: Int? = nil) -> [CGRect] {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     return windows.compactMap { window in
         guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == level,
               (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != getpid(),
+              before.map({ ((window[kCGWindowNumber as String] as? NSNumber)?.intValue ?? 0) < $0 }) ?? true,
               let bounds = window[kCGWindowBounds as String] as? NSDictionary,
               let rect = CGRect(dictionaryRepresentation: bounds), rect.size == StatusLayout.size else { return nil }
         return CGRect(x: rect.minX, y: primaryTop - rect.maxY, width: rect.width, height: rect.height)
@@ -208,6 +215,16 @@ func cmdLiveStatus() -> Never {
             guard let screen, let primary = NSScreen.screens.first else { exit(0) }
             let taken = otherStatusFrames(level: window.panel.level.rawValue, primaryTop: primary.frame.maxY)
             window.appear(at: StatusLayout.frame(place: place, visible: screen.visibleFrame, taken: taken))
+            // More than once: a third run can move to the place that the second one is about to take.
+            for delay in [0.2, 0.5, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    let older = otherStatusFrames(level: window.panel.level.rawValue, primaryTop: primary.frame.maxY,
+                                                  before: window.panel.windowNumber)
+                    let current = window.panel.frame
+                    let settled = StatusLayout.settle(current, place: place, visible: screen.visibleFrame, older: older)
+                    if settled != current { window.panel.setFrame(settled, display: true) }
+                }
+            }
         }
         if let linger = line.lingerMs, !last {
             last = true
