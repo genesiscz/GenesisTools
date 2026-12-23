@@ -63,8 +63,12 @@ export function initialCollapse(options: {
         return true;
     }
 
-    const local = account.rememberCollapse === false ? null : stored;
-    return local ?? account.collapsed ?? null;
+    if (account.rememberCollapse === false) {
+        // Open is an answer too: it replaces a fold of this browser that was applied before the account answered.
+        return account.collapsed ?? false;
+    }
+
+    return stored ?? account.collapsed ?? null;
 }
 
 export type PlacementKind = "rail" | "above-chat" | "docked" | "hidden";
