@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { logger } from "@genesiscz/utils/logger";
 import {
     type AuthenticationResponseJSON,
@@ -24,8 +25,6 @@ const log = logger.child({ component: "work:identity:passkey" });
 
 /** A challenge lives in the memory of the process for 5 minutes, like a pairing code; a restart drops it. */
 export const PASSKEY_CHALLENGE_TTL_MS = 5 * 60_000;
-/** At most this many open challenges: login options need no session, so the table must not grow without a bound. */
-const MAX_PENDING_CHALLENGES = 1_000;
 
 /** What a passkey link keeps in `person_identities.data`. The entry saves it on register and after each sign-in. */
 export const passkeyLinkDataSchema = z.object({
@@ -73,45 +72,106 @@ const loginSchema = z.object({
 
 const emptySchema = z.object({});
 
+/** Open registrations of one person; more than this drops that person's oldest, never somebody else's. */
+const MAX_REGISTRATIONS_PER_PERSON = 5;
+/** Sign-ins with one passkey inside one challenge lifetime; it bounds the list of spent challenges. */
+const MAX_SIGN_INS_PER_PASSKEY = 20;
+const NONCE_BYTES = 16;
+const EXPIRY_BYTES = 8;
+const MAC_BYTES = 32;
+
 interface Pending {
     expiresAt: number;
-    /** The person a registration challenge was made for; null for a sign-in challenge. */
-    person: string | null;
+    /** A registration's person; a sign-in's passkey. */
+    owner: string;
 }
 
-/** Open challenges of one provider, keyed by the challenge itself. A challenge is taken once. */
-class Challenges {
+function sweep(entries: Map<string, Pending>, now: number): void {
+    for (const [challenge, entry] of entries) {
+        if (entry.expiresAt <= now) {
+            entries.delete(challenge);
+        }
+    }
+}
+
+/** Open registration challenges, keyed by the challenge itself and taken once. Only a signed-in person adds one. */
+class Registrations {
     private readonly pending = new Map<string, Pending>();
 
-    add(challenge: string, person: string | null, now: number): void {
-        this.sweep(now);
+    add(challenge: string, person: string, now: number): void {
+        sweep(this.pending, now);
+        const own = [...this.pending].filter(([, entry]) => entry.owner === person);
 
-        while (this.pending.size >= MAX_PENDING_CHALLENGES) {
-            const oldest = this.pending.keys().next();
-
-            if (oldest.done) {
-                break;
-            }
-
-            this.pending.delete(oldest.value);
+        for (const [old] of own.slice(0, Math.max(0, own.length - MAX_REGISTRATIONS_PER_PERSON + 1))) {
+            this.pending.delete(old);
         }
 
-        this.pending.set(challenge, { expiresAt: now + PASSKEY_CHALLENGE_TTL_MS, person });
+        this.pending.set(challenge, { expiresAt: now + PASSKEY_CHALLENGE_TTL_MS, owner: person });
     }
 
     take(challenge: string, now: number): Pending | null {
-        this.sweep(now);
+        sweep(this.pending, now);
         const found = this.pending.get(challenge) ?? null;
         this.pending.delete(challenge);
         return found;
     }
+}
 
-    private sweep(now: number): void {
-        for (const [challenge, entry] of this.pending) {
-            if (entry.expiresAt <= now) {
-                this.pending.delete(challenge);
-            }
+/**
+ * Sign-in challenges. Anyone may ask for one, so the server keeps none: a challenge carries its expiry under a MAC of
+ * this process, and no flood of requests can push another person's out. Only a verified sign-in is remembered.
+ */
+class SignIns {
+    private readonly key = randomBytes(MAC_BYTES);
+    private readonly spent = new Map<string, Pending>();
+
+    issue(now: number): Uint8Array<ArrayBuffer> {
+        const head = Buffer.alloc(EXPIRY_BYTES + NONCE_BYTES);
+        head.writeBigUInt64BE(BigInt(now + PASSKEY_CHALLENGE_TTL_MS));
+        randomBytes(NONCE_BYTES).copy(head, EXPIRY_BYTES);
+        const bytes = new Uint8Array(new ArrayBuffer(head.length + MAC_BYTES));
+        bytes.set(head);
+        bytes.set(this.mac(head), head.length);
+        return bytes;
+    }
+
+    isOpen(challenge: string, now: number): boolean {
+        const expiresAt = this.expiryOf(challenge);
+        return expiresAt !== null && expiresAt > now && !this.spent.has(challenge);
+    }
+
+    /** Marks a verified challenge as used; false when it is used already, or the passkey used its share. */
+    spend(challenge: string, passkey: string, now: number): boolean {
+        sweep(this.spent, now);
+        const expiresAt = this.expiryOf(challenge);
+        const used = [...this.spent.values()].filter((entry) => entry.owner === passkey).length;
+
+        if (expiresAt === null || this.spent.has(challenge) || used >= MAX_SIGN_INS_PER_PASSKEY) {
+            return false;
         }
+
+        this.spent.set(challenge, { expiresAt, owner: passkey });
+        return true;
+    }
+
+    private expiryOf(challenge: string): number | null {
+        const bytes = Buffer.from(challenge, "base64url");
+
+        if (bytes.length !== EXPIRY_BYTES + NONCE_BYTES + MAC_BYTES) {
+            return null;
+        }
+
+        const head = bytes.subarray(0, EXPIRY_BYTES + NONCE_BYTES);
+
+        if (!timingSafeEqual(this.mac(head), bytes.subarray(head.length))) {
+            return null;
+        }
+
+        return Number(head.readBigUInt64BE());
+    }
+
+    private mac(head: Buffer): Buffer {
+        return createHmac("sha256", this.key).update(head).digest();
     }
 }
 
@@ -194,7 +254,8 @@ function passkeyDataOf(data: unknown): PasskeyLinkData | null {
  * `login/verify`: the proof names the credential, and its `data` carries the new counter for the entry to save).
  */
 export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProvider {
-    const challenges = new Challenges();
+    const registrations = new Registrations();
+    const signIns = new SignIns();
 
     async function registerOptions(ctx: IdentityContext, site: Site): Promise<Response> {
         const session = ctx.session;
@@ -223,7 +284,7 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
             excludeCredentials: exclude,
             authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
         });
-        challenges.add(options.challenge, personId, ctx.now());
+        registrations.add(options.challenge, personId, ctx.now());
 
         return authJson(200, options);
     }
@@ -246,7 +307,7 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
         try {
             const verified = await verifyRegistrationResponse({
                 response,
-                expectedChallenge: (challenge) => challenges.take(challenge, ctx.now())?.person === session.person.id,
+                expectedChallenge: (challenge) => registrations.take(challenge, ctx.now())?.owner === session.person.id,
                 expectedOrigin: site.origins,
                 expectedRPID: site.rpID,
                 requireUserVerification: false,
@@ -277,8 +338,11 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
             return body;
         }
 
-        const options = await generateAuthenticationOptions({ rpID: site.rpID, userVerification: "preferred" });
-        challenges.add(options.challenge, null, ctx.now());
+        const options = await generateAuthenticationOptions({
+            rpID: site.rpID,
+            userVerification: "preferred",
+            challenge: signIns.issue(ctx.now()),
+        });
 
         return authJson(200, options);
     }
@@ -299,10 +363,15 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
 
         const response: AuthenticationResponseJSON = { ...body.response, clientExtensionResults: {} };
 
+        let challenge = "";
+
         try {
             const verified = await verifyAuthenticationResponse({
                 response,
-                expectedChallenge: (challenge) => challenges.take(challenge, ctx.now()) !== null,
+                expectedChallenge: (asked) => {
+                    challenge = asked;
+                    return signIns.isOpen(asked, ctx.now());
+                },
                 expectedOrigin: site.origins,
                 expectedRPID: site.rpID,
                 credential: {
@@ -314,7 +383,8 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
                 requireUserVerification: false,
             });
 
-            if (!verified.verified) {
+            // Spent here, with no wait since the check above: of two copies of one answer, one passes.
+            if (!verified.verified || !signIns.spend(challenge, link.subject, ctx.now())) {
                 return authRefuse(401, "PASSKEY_REFUSED", "The passkey could not be verified.");
             }
 
