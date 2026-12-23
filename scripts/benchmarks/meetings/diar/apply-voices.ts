@@ -15,7 +15,10 @@
  *   sample is refused for everybody.
  * - `someone-else`: the sample is refused for its owner. The line keeps its name, and the command lists it.
  * - `cannot-tell`: nothing.
- * An answer that the store holds already changes nothing, so a run that stopped can be started again.
+ * An answer that the store holds already changes nothing, so a run that stopped can be started again. A line that now
+ * shows another name than such an answer is listed and left as it is: a later decision gave it that name.
+ * An answer about a `room` clip touches only a microphone sample, one about a `call` clip only a call sample. An answer
+ * that does not say its side touches no sample when samples of both sides match its seconds.
  *
  * Before the first write it copies the voice library and the record and journal of every meeting that it names to
  * `<genesis-tools>/backups/meetings/<time>-heard-voices/` (a correction also takes back suggestions in other meetings;
@@ -25,22 +28,32 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import { MeetingStore, SEVERAL_VOICES } from "@genesiscz/utils/meetings/record";
 import type { SampleId, VoiceOwner } from "@genesiscz/utils/meetings/voice-library";
+import { shellQuote } from "@genesiscz/utils/shell/quote";
 import { z } from "zod";
 import { callerActor } from "../../../../src/meetings/lib/decision-journal";
 import { samePerson } from "../../../../src/meetings/lib/engine/learning/heard-voice";
-import { withMeetingsClient } from "../../../../src/meetings/lib/service/client";
+import { type MeetingsClient, withMeetingsClient } from "../../../../src/meetings/lib/service/client";
 import { backupVoiceState } from "../../../../src/meetings/lib/voice-backup";
 import { SEVERAL, SOMEONE_ELSE } from "./ledger";
 
 const exportSchema = z.object({
     check: z.literal("room-truth-v1"),
     answers: z.array(
-        z.object({ meeting: z.string(), line: z.number(), from: z.number(), to: z.number(), answer: z.string() })
+        z.object({
+            meeting: z.string(),
+            line: z.number(),
+            from: z.number(),
+            to: z.number(),
+            answer: z.string(),
+            /** `room`, `call` or `unknown`. Exports before 2026-12-22 have none. */
+            side: z.string().optional(),
+        })
     ),
 });
 type Answer = z.infer<typeof exportSchema>["answers"][number];
@@ -49,26 +62,44 @@ const CANNOT_TELL = "cannot-tell";
 /** The page keeps the seconds of a sample as they are, so only the rounding of a number may differ. */
 const SAME_SEC = 0.01;
 
-const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: { apply: { type: "boolean", default: false } },
-});
+/**
+ * The saved samples of an answer's seconds, on the side the person heard. `bothSides`: the answer does not say its
+ * side and both sides hold such a sample, so none is taken.
+ */
+export function samplesOfAnswer<T extends { meeting: string; seat: "mic" | "call"; fromSec: number; toSec: number }>(
+    samples: readonly T[],
+    answer: { meeting: string; from: number; to: number; side?: string }
+): { saved: T[]; bothSides: boolean } {
+    const timed = samples.filter(
+        (sample) =>
+            sample.meeting === answer.meeting &&
+            Math.abs(sample.fromSec - answer.from) < SAME_SEC &&
+            Math.abs(sample.toSec - answer.to) < SAME_SEC
+    );
+    const seat = answer.side === "room" ? "mic" : answer.side === "call" ? "call" : undefined;
+    if (seat) {
+        return { saved: timed.filter((sample) => sample.seat === seat), bothSides: false };
+    }
 
-if (positionals.length === 0) {
-    throw new Error("Give at least one export of a listening page.");
+    const bothSides = new Set(timed.map((sample) => sample.seat)).size > 1;
+    return { saved: bothSides ? [] : timed, bothSides };
 }
 
-if (values.apply && callerActor().kind !== "cli") {
-    throw new Error("Only a person can say what they heard. Run this command in your own terminal, not in an agent.");
+/** The names a meeting shows on an answered line now, when one of them is not the answered person. */
+export function otherNamesOnLine(
+    entries: ReadonlyArray<{ sourceIndex?: number; speaker: string }>,
+    answer: { line: number; answer: string },
+    same: (a: string, b: string) => boolean
+): string[] {
+    const shown = entries.filter((entry) => entry.sourceIndex === answer.line).map((entry) => entry.speaker);
+    return [...new Set(shown.filter((name) => !same(name, answer.answer)))];
 }
 
-const answers = [
-    ...new Map(
-        positionals
-            .flatMap((file) => exportSchema.parse(SafeJSON.parse(readFileSync(file, "utf8"))).answers)
-            .map((answer) => [`${answer.meeting}\n${answer.line}`, answer] as const)
-    ).values(),
-].filter((answer) => answer.answer !== CANNOT_TELL);
+/** `undo.sh`. It names the home it was made for, or the undo of a run on a copy would change the real store. */
+export function undoScript(commands: readonly string[], home: string | undefined): string {
+    const bind = home ? [`export GENESIS_TOOLS_HOME=${shellQuote(home)}`] : [];
+    return `#!/bin/bash\n${[...bind, ...commands].join("\n")}\n`;
+}
 
 interface Naming {
     meeting: string;
@@ -82,7 +113,7 @@ type Correction = { id: SampleId; from: VoiceOwner; answer: Answer } & (
     | { kind: "reject"; reason: "several-voices" | "wrong-person" }
 );
 
-await withMeetingsClient(async (client) => {
+async function apply(client: MeetingsClient, answers: readonly Answer[], write: boolean): Promise<void> {
     const store = new MeetingStore();
     const same = samePerson(new PeopleBook({ storage: store.storage }).read().merges);
     const list = async () => {
@@ -104,13 +135,15 @@ await withMeetingsClient(async (client) => {
         namings.set(key, naming);
     };
 
+    const shown = new Map<string, Array<{ sourceIndex?: number; speaker: string }>>();
+    const overruled: string[] = [];
     for (const answer of answers) {
-        const saved = samples.filter(
-            (sample) =>
-                sample.meeting === answer.meeting &&
-                Math.abs(sample.fromSec - answer.from) < SAME_SEC &&
-                Math.abs(sample.toSec - answer.to) < SAME_SEC
-        );
+        const { saved, bothSides } = samplesOfAnswer(samples, answer);
+        if (bothSides) {
+            out.println(
+                `${answer.meeting} ${answer.from}s: samples of both sides and no side in the answer, so no sample changes`
+            );
+        }
 
         if (answer.answer === SEVERAL || answer.answer === SOMEONE_ELSE) {
             const reason = answer.answer === SEVERAL ? "several-voices" : "wrong-person";
@@ -128,7 +161,20 @@ await withMeetingsClient(async (client) => {
 
         const heard = saved.filter((sample) => !(sample.heard && same(sample.owner.name, answer.answer)));
         if (saved.length > 0 && heard.length === 0) {
-            known++;
+            let entries = shown.get(answer.meeting);
+            if (!entries) {
+                entries = (await client.call("meeting.transcript", { ref: answer.meeting })).entries;
+                shown.set(answer.meeting, entries);
+            }
+
+            const others = otherNamesOnLine(entries, answer, same);
+            if (others.length) {
+                overruled.push(
+                    `${answer.meeting} ${answer.from}s: you heard ${answer.answer}, the line shows ${others.join(", ")}`
+                );
+            } else {
+                known++;
+            }
             continue;
         }
 
@@ -170,7 +216,11 @@ await withMeetingsClient(async (client) => {
         );
     }
 
-    if (!values.apply) {
+    for (const text of overruled) {
+        out.println(`NOT CHANGED ${text}`);
+    }
+
+    if (!write) {
         for (const naming of namings.values()) {
             const { meeting } = naming;
             const plan = await client.call("decision.plan", { meeting, action: action(naming) });
@@ -188,7 +238,11 @@ await withMeetingsClient(async (client) => {
     const undo: string[] = [];
     const done = (command: string) => {
         undo.unshift(command);
-        writeFileSync(join(backup, "undo.sh"), `#!/bin/bash\n${undo.join("\n")}\n`, { mode: 0o700 });
+        writeFileSync(
+            join(backup, "undo.sh"),
+            undoScript(undo, env.tools.hasExplicitHome() ? env.tools.getHome() : undefined),
+            { mode: 0o700 }
+        );
     };
     const failed: string[] = [];
 
@@ -226,4 +280,29 @@ await withMeetingsClient(async (client) => {
     }
     out.println(SafeJSON.stringify({ before: counted(samples), after: counted(await list()), notDone: failed.length }));
     out.println(`Backup and undo: ${backup}`);
-});
+}
+
+if (import.meta.main) {
+    const { values, positionals } = parseArgs({
+        allowPositionals: true,
+        options: { apply: { type: "boolean", default: false } },
+    });
+    if (positionals.length === 0) {
+        throw new Error("Give at least one export of a listening page.");
+    }
+
+    if (values.apply && callerActor().kind !== "cli") {
+        throw new Error(
+            "Only a person can say what they heard. Run this command in your own terminal, not in an agent."
+        );
+    }
+
+    const answers = [
+        ...new Map(
+            positionals
+                .flatMap((file) => exportSchema.parse(SafeJSON.parse(readFileSync(file, "utf8"))).answers)
+                .map((answer) => [`${answer.meeting}\n${answer.line}`, answer] as const)
+        ).values(),
+    ].filter((answer) => answer.answer !== CANNOT_TELL);
+    await withMeetingsClient((client) => apply(client, answers, values.apply));
+}

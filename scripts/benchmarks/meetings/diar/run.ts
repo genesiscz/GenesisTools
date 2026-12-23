@@ -10,7 +10,9 @@
  *   bun scripts/benchmarks/meetings/diar/run.ts lines --hypothesis <diarizer or tool> --out <report.json>
  *       [--line-time segments|span]
  *
- * `--resume` keeps an item that ran at this commit, with this diarizer and under the same roster bound.
+ * `--resume` keeps an item that ran at this commit, on this audio, with this diarizer and under the same roster bound.
+ * A tree with uncommitted changes keeps nothing. Without `--resume`, `diarize` wants an empty hypothesis folder.
+ * `score` and `lines` refuse a folder whose hypotheses are not all of the run in its `run.json`.
  *
  * `diarize` runs one child process per item (`diarize-one`), `--jobs` at a time, so each item's wall time and peak
  * memory are its own. A refusal or a failure is written as an item with `failed`, and `score` counts it as all
@@ -23,21 +25,22 @@
  * row says how many lines had them. `--line-time span` gives the numbers of reports written before 2026-12-22. A
  * `lines.json` without `said` was prepared before that: run `prepare --corpus own` again.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
 import { EMBEDDING_MODEL, SEGMENTATION_MODEL } from "@genesiscz/utils/ai/local/runtimes/sherpa/models";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { Command } from "commander";
 import { detectTurns, diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { benchRoot, corpusOf, derCorpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
 import { TRUTH_PARTS } from "./ledger";
 import { LINE_TIMES, type LineTime, scoreLines } from "./lines";
-import { runNumbers, sameSetup } from "./options";
+import { checkConsumed, namesCode, runNumbers, sameSetup } from "./options";
 import { ownCorpus, ownLinesByTruth, wavSeconds } from "./own";
+import { requireFreshLabel } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
 import type {
     BenchReport,
@@ -55,33 +58,20 @@ const MIN_FREE_BYTES = 6 * 2 ** 30;
 const TIMEOUT_MS = 300_000;
 const RATE = 16000;
 
-const [command, ...rest] = process.argv.slice(2);
-const { values: args } = parseArgs({
-    args: rest,
-    options: {
-        corpus: { type: "string" },
-        split: { type: "string", default: "test" },
-        limit: { type: "string" },
-        bench: { type: "string" },
-        diarizer: { type: "string" },
-        item: { type: "string" },
-        jobs: { type: "string", default: "2" },
-        resume: { type: "boolean", default: false },
-        hypothesis: { type: "string" },
-        out: { type: "string" },
-        collar: { type: "string", default: "0" },
-        "skip-overlap": { type: "boolean", default: false },
-        "max-voices": { type: "string" },
-        label: { type: "string" },
-        "line-time": { type: "string", default: "segments" },
-    },
-});
-
-const numbers = runNumbers(args);
-
-if (args.bench) {
-    setBenchRoot(args.bench);
-}
+const DEFAULTS = { split: "test", jobs: "2", resume: false, collar: "0", skipOverlap: false, lineTime: "segments" };
+/** The flags of the command that runs, with the defaults of the flags it does not declare. */
+let args: typeof DEFAULTS & {
+    corpus?: string;
+    limit?: string;
+    bench?: string;
+    diarizer?: string;
+    item?: string;
+    hypothesis?: string;
+    out?: string;
+    maxVoices?: string;
+    label?: string;
+};
+let numbers: ReturnType<typeof runNumbers>;
 
 /** The item record next to its RTTM: the hypothesis without its turns, plus what the scorer needs. */
 interface ItemRun extends Omit<Hypothesis, "turns"> {
@@ -91,6 +81,8 @@ interface ItemRun extends Omit<Hypothesis, "turns"> {
     readonly commit: string;
     /** The roster bound this item ran under, when it had one. */
     readonly maxVoices?: number;
+    /** The digest of the audio it ran on; records from before 2026-12-23 have none. */
+    readonly audioSha256?: string;
 }
 
 interface RunFile {
@@ -202,6 +194,7 @@ async function diarizeOne(): Promise<void> {
         commit: commit(),
         ...(applied ? { maxVoices: applied.maxVoices } : {}),
         ...(failed ? { failed } : {}),
+        audioSha256: sha256,
     };
     writeFileSync(join(dir, `${item.id}.rttm`), formatRttm(item.id, turns), { mode: 0o600 });
     writeJson(join(dir, `${item.id}.json`), record);
@@ -215,10 +208,30 @@ async function diarize(): Promise<void> {
     const corpus = corpusOf(args.corpus);
     const id = diarizerId();
     const dir = hypothesisDir({ tool: args.label ?? id, corpus: corpus.id, split: split() });
+    if (!args.resume) {
+        requireFreshLabel(dir);
+    }
+
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Written again at the end. A run that stops leaves none, so `score` refuses what it left.
+    rmSync(join(dir, "run.json"), { force: true });
     const items = (await corpus.items(split())).slice(0, numbers.limit);
     const head = commit();
-    const setupOf = (item: CorpusItem) => ({ commit: head, diarizer: id, ...(bounds() ?? item.bounds) });
+    if (args.resume && !namesCode(head)) {
+        out.log.warn("uncommitted changes: every item runs again, because the commit does not name this code");
+    }
+
+    const digests = new Map<string, string>();
+    for (const item of items) {
+        digests.set(item.id, await sha256FileAsync(item.audio));
+    }
+
+    const setupOf = (item: CorpusItem) => ({
+        commit: head,
+        diarizer: id,
+        audioSha256: digests.get(item.id),
+        ...(bounds() ?? item.bounds),
+    });
     const queue = items.filter((item) => {
         const file = join(dir, `${item.id}.json`);
         return !(args.resume && existsSync(file) && sameSetup(readJson<ItemRun>(file), setupOf(item)));
@@ -243,7 +256,7 @@ async function diarize(): Promise<void> {
                     "--bench",
                     benchRoot(),
                     ...(args.label ? ["--label", args.label] : []),
-                    ...(args["max-voices"] ? ["--max-voices", args["max-voices"]] : []),
+                    ...(args.maxVoices ? ["--max-voices", args.maxVoices] : []),
                 ],
                 { stdout: "inherit", stderr: "inherit", signal: AbortSignal.timeout(TIMEOUT_MS + 300_000) }
             );
@@ -298,14 +311,33 @@ async function diarize(): Promise<void> {
     out.log.info(`${id} on ${corpus.id} ${split()}: ${items.length} items in ${(run.wallMs / 1000).toFixed(1)} s`);
 }
 
+/** Every hypothesis the score will read is of one run, on the audio that is there now. */
+async function requireOneRun(dir: string, items: readonly CorpusItem[], run?: Partial<RunFile>): Promise<void> {
+    for (const item of items) {
+        const recordFile = join(dir, `${item.id}.json`);
+        if (!existsSync(join(dir, `${item.id}.rttm`))) {
+            continue;
+        }
+
+        const record = existsSync(recordFile) ? readJson<Partial<ItemRun>>(recordFile) : undefined;
+        const audioSha256 = record?.audioSha256 === undefined ? "" : await sha256FileAsync(item.audio);
+        checkConsumed({ item: item.id, record, run, audioSha256 });
+    }
+}
+
 async function score(): Promise<void> {
     const corpus = derCorpusOf(args.corpus);
     const tool = required("hypothesis");
     const dir = hypothesisDir({ tool, corpus: corpus.id, split: split() });
-    const options: DerOptions = { collar: numbers.collar, skipOverlap: args["skip-overlap"] };
+    const options: DerOptions = { collar: numbers.collar, skipOverlap: args.skipOverlap };
     const runFile = join(dir, "run.json");
-    const run = existsSync(runFile) ? readJson<Partial<RunFile>>(runFile) : {};
+    const run = existsSync(runFile) ? readJson<Partial<RunFile>>(runFile) : undefined;
     const items = await corpus.items(split());
+    if (!items.length) {
+        throw new Error(`No prepared item in ${corpus.id} ${split()}, so there is nothing to score`);
+    }
+
+    await requireOneRun(dir, items, run);
     {
         const rows: BenchRow[] = items.map((item) => {
             const rttm = join(dir, `${item.id}.rttm`);
@@ -336,8 +368,13 @@ async function score(): Promise<void> {
             split: split(),
             diarizer: tool,
             options,
-            settings: { ...run.settings, hypothesisRanAt: run.ranAt, hypothesisWallMs: run.wallMs, scorer: commit() },
-            commit: run.commit ?? "unknown",
+            settings: {
+                ...run?.settings,
+                hypothesisRanAt: run?.ranAt,
+                hypothesisWallMs: run?.wallMs,
+                scorer: commit(),
+            },
+            commit: run?.commit ?? "unknown",
             ranAt: new Date().toISOString(),
             rows,
             pooled,
@@ -358,7 +395,7 @@ async function score(): Promise<void> {
 }
 
 function lineTime(): LineTime {
-    const time = LINE_TIMES.find((one) => one === args["line-time"]);
+    const time = LINE_TIMES.find((one) => one === args.lineTime);
     if (!time) {
         throw new Error(`--line-time must be one of: ${LINE_TIMES.join(", ")}`);
     }
@@ -371,10 +408,12 @@ async function lines(): Promise<void> {
     const tool = required("hypothesis");
     const dir = hypothesisDir({ tool, corpus: ownCorpus.id, split: "test" });
     const runFile = join(dir, "run.json");
-    const run = existsSync(runFile) ? readJson<Partial<RunFile>>(runFile) : {};
+    const run = existsSync(runFile) ? readJson<Partial<RunFile>>(runFile) : undefined;
     const rows: LineScore[] = [];
     const missing: string[] = [];
-    for (const item of await ownCorpus.items("test")) {
+    const items = await ownCorpus.items("test");
+    await requireOneRun(dir, items, run);
+    for (const item of items) {
         const rttm = join(dir, `${item.id}.rttm`);
         const record = join(dir, `${item.id}.json`);
         if (!existsSync(rttm) || (existsSync(record) && readJson<ItemRun>(record).failed)) {
@@ -392,7 +431,7 @@ async function lines(): Promise<void> {
 
     writeJson(required("out"), {
         diarizer: tool,
-        commit: run.commit ?? "unknown",
+        commit: run?.commit ?? "unknown",
         scorer: commit(),
         ranAt: new Date().toISOString(),
         lineTime: time,
@@ -411,16 +450,40 @@ async function lines(): Promise<void> {
     }
 }
 
-if (command === "prepare") {
-    await prepare();
-} else if (command === "diarize") {
-    await diarize();
-} else if (command === "diarize-one") {
-    await diarizeOne();
-} else if (command === "score") {
-    await score();
-} else if (command === "lines") {
-    await lines();
-} else {
-    throw new Error("Usage: run.ts <prepare|diarize|score|lines> ...");
-}
+const program = new Command("run.ts").description("The diarization benchmark (see the head of this file).");
+const subcommand = (name: string, about: string, action: () => Promise<void>) =>
+    program.command(name).description(about).option("--bench <dir>", "the benchmark data folder").action(action);
+const corpusFlags = (command: Command) =>
+    command.option("--corpus <id>", "ami-sdm or own").option("--split <split>", "dev or test (default test)");
+
+corpusFlags(subcommand("prepare", "download or cut the audio of a corpus", prepare)).option("--limit <n>");
+corpusFlags(subcommand("diarize", "run a diarizer on every item", diarize))
+    .option("--diarizer <id>")
+    .option("--limit <n>")
+    .option("--jobs <n>", "items at a time (default 2)")
+    .option("--resume", "keep the items that ran under this setup")
+    .option("--max-voices <n>", "a roster bound for every item")
+    .option("--label <name>", "the name of the hypothesis folder");
+corpusFlags(subcommand("diarize-one", "one item, in the child process of diarize", diarizeOne))
+    .option("--diarizer <id>")
+    .option("--item <id>")
+    .option("--max-voices <n>")
+    .option("--label <name>");
+corpusFlags(subcommand("score", "DER of a hypothesis", score))
+    .option("--hypothesis <name>")
+    .option("--out <file>")
+    .option("--collar <seconds>", "default 0")
+    .option("--skip-overlap");
+subcommand("lines", "score the judged lines of the own meetings", lines)
+    .option("--hypothesis <name>")
+    .option("--out <file>")
+    .option("--line-time <time>", "segments (default) or span");
+
+program.hook("preAction", (_program, command) => {
+    args = { ...DEFAULTS, ...command.opts() };
+    numbers = runNumbers({ ...args, "max-voices": args.maxVoices });
+    if (args.bench) {
+        setBenchRoot(args.bench);
+    }
+});
+await program.parseAsync();

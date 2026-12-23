@@ -49,7 +49,7 @@ export function corpora(): Readonly<Record<string, Corpus>> {
 
 export function corpusOf(id: string | undefined): Corpus {
     const table = corpora();
-    const corpus = id ? table[id] : undefined;
+    const corpus = id && Object.hasOwn(table, id) ? table[id] : undefined;
     if (!corpus) {
         throw new Error(`--corpus must be one of: ${Object.keys(table).join(", ")}`);
     }

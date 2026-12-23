@@ -1,13 +1,19 @@
 /** The speaker vectors of one audio file, kept beside the benchmark data so a second run embeds nothing. */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { SpeakerEmbedder } from "@genesiscz/utils/ai/local/runtimes/sherpa";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Span } from "./types";
 
 const RATE = 16000;
-/** 2: the index names the model and the audio, and says which spans have no vector. A version 1 file is not read. */
-const VERSION = 2;
+/**
+ * 3: a key is the sample indexes, and the index names its float file. 2 added the model, the audio and the spans with
+ * no vector. An older file is not read.
+ */
+const VERSION = 3;
+/** What follows `<cache>.` in the name of one save's float file. */
+const FLOATS_SUFFIX = /^[0-9a-f-]{36}\.f32$/;
 
 interface CacheIndex {
     readonly version: number;
@@ -15,9 +21,23 @@ interface CacheIndex {
     readonly model: string;
     readonly audio: { readonly size: number; readonly mtimeMs: number };
     readonly dimension: number;
+    /** The float file of the same save, beside the index. */
+    readonly floats: string;
     readonly keys: readonly string[];
     /** Per key: false when the model gave no vector (quiet, too short). Its row in the `.f32` file is zeros. */
     readonly available: readonly boolean[];
+}
+
+/** Removes the float files of earlier saves, also of a save that stopped before its index. */
+function dropOldFloats(cache: string, keep: string): void {
+    const base = basename(cache);
+    for (const name of readdirSync(dirname(cache))) {
+        const earlier =
+            name === `${base}.f32` || (name.startsWith(`${base}.`) && FLOATS_SUFFIX.test(name.slice(base.length + 1)));
+        if (earlier && name !== keep) {
+            rmSync(join(dirname(cache), name), { force: true });
+        }
+    }
 }
 
 /** 16-bit PCM, one channel, 16 kHz: the format of every benchmark file. */
@@ -84,7 +104,7 @@ export class Voices {
     /** Takes the saved vectors only when this model made them from this audio; anything else is embedded again. */
     private restore(): void {
         const { cache, embedder } = this.input;
-        if (!existsSync(`${cache}.json`) || !existsSync(`${cache}.f32`)) {
+        if (!existsSync(`${cache}.json`)) {
             return;
         }
 
@@ -98,9 +118,13 @@ export class Voices {
             return;
         }
 
-        const raw = readFileSync(`${cache}.f32`);
+        const file = join(dirname(cache), index.floats);
+        if (!existsSync(file)) {
+            return;
+        }
+
+        const raw = readFileSync(file);
         const { dimension, keys, available } = index;
-        // The two files are written one after the other, so a run that stopped between them leaves another length.
         if (raw.byteLength !== keys.length * dimension * 4) {
             return;
         }
@@ -114,12 +138,14 @@ export class Voices {
 
     /** Undefined when the span is quiet or too short for the model. */
     vector(span: Span): number[] | undefined {
-        const key = `${Math.round(span.start * 1000)}-${Math.round(span.end * 1000)}`;
+        // The samples that are embedded, so two spans that cut different audio never share a vector.
+        const from = Math.max(0, Math.round(span.start * RATE));
+        const end = Math.round(span.end * RATE);
+        const key = `${from}-${end}`;
         let at = this.keys.get(key);
         if (at === undefined) {
             this.samples ??= (this.input.read ?? readWav)(this.input.audio);
-            const from = Math.max(0, Math.round(span.start * RATE));
-            const to = Math.min(this.samples.length, Math.round(span.end * RATE));
+            const to = Math.min(this.samples.length, end);
             const result =
                 to - from >= RATE / 2 ? this.input.embedder.embed(this.samples.subarray(from, to)) : undefined;
             at = this.vectors.length;
@@ -146,19 +172,22 @@ export class Voices {
             floats.set(vector, i * dimension);
         }
 
+        const floatsName = `${basename(cache)}.${randomUUID()}.f32`;
         const index: CacheIndex = {
             version: VERSION,
             model: embedder.model,
             audio: this.audio,
             dimension,
+            floats: floatsName,
             keys: [...this.keys.keys()],
             available: this.vectors.map((vector) => vector.length > 0),
         };
         mkdirSync(dirname(cache), { recursive: true, mode: 0o700 });
-        writeFileSync(`${cache}.f32.tmp`, new Uint8Array(floats.buffer), { mode: 0o600 });
-        renameSync(`${cache}.f32.tmp`, `${cache}.f32`);
+        writeFileSync(join(dirname(cache), floatsName), new Uint8Array(floats.buffer), { mode: 0o600 });
+        // The rename of the index commits the save: until then the old index still names its own floats.
         writeFileSync(`${cache}.json.tmp`, SafeJSON.stringify(index), { mode: 0o600 });
         renameSync(`${cache}.json.tmp`, `${cache}.json`);
+        dropOldFloats(cache, floatsName);
         const added = this.added;
         this.added = 0;
         return added;

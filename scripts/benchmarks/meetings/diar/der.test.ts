@@ -961,11 +961,12 @@ describe("sample windows", () => {
         const [whole, part] = windowRules(["exclusive-turn", "dominant-stretch"], false).map((rule) => rule.sampler);
         const pieces = [clean(0, 40_000, "g1"), clean(40_000, 44_000, "g2")];
         const spoken = { refusal: "opposite-speech" };
-        expect(offeredGroup({ line: heard(7, pieces, spoken), sampler: part!, rate: 16_000 })).toBeUndefined();
+        const replay = { rate: 16_000, replayed: "dominant-stretch" };
+        expect(offeredGroup({ line: heard(7, pieces, spoken), sampler: part!, ...replay })).toBeUndefined();
         const silent = heard(7, pieces, { ...spoken, cleanWindow: true });
-        expect(offeredGroup({ line: silent, sampler: part!, rate: 16_000 })).toBe("g1");
+        expect(offeredGroup({ line: silent, sampler: part!, ...replay })).toBe("g1");
         const single = heard(8, [clean(0, 32_000, "g1")], { ...spoken, cleanWindow: true });
-        expect(offeredGroup({ line: single, sampler: whole!, rate: 16_000 })).toBeUndefined();
+        expect(offeredGroup({ line: single, sampler: whole!, ...replay })).toBeUndefined();
     });
 
     const ear = (person: string): PersonTruth => ({ person, kind: "ear", strong: true });

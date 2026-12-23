@@ -20,7 +20,8 @@
  * answers alone, so ear truth judges it independently, and `ear, answers` is the engine's rule, which ear truth cannot
  * judge independently because the ear-named lines vote in it.
  * `--groups` prints, for each voice group that speaks on two or more ear-named lines, whether those lines name one
- * person: the lines whose main voice it is, the people, and the first person's part of the lines and of its seconds.
+ * person: the lines whose main voice it is, the people, and the part of the lines and of the seconds of the person who
+ * speaks most of those seconds.
  * `--sweep` adds the variants of `dominant-stretch` (share 70, 80 and 90 %, shortest stretch 1.0, 1.5 and 2.0 s).
  * The output names no person and no meeting title: a meeting is its date and time.
  */
@@ -41,6 +42,7 @@ import {
 import { type SamplerId, samplers } from "../../../../src/meetings/lib/engine/sampling/registry";
 import type {
     IntervalReason,
+    OfferInput,
     SamplingInterval,
     VoiceMask,
     VoiceSampler,
@@ -183,9 +185,17 @@ function intervalsOf(line: HeardLine): SamplingInterval[] {
     }));
 }
 
-/** The voice group of the window the sampler offers for this line, or undefined when the line gets no clean window. */
-export function offeredGroup(input: { line: HeardLine; sampler: VoiceSampler; rate: number }): string | undefined {
-    const { line, sampler, rate } = input;
+/**
+ * The voice group of the window the sampler offers for this line, or undefined when the line gets no clean window.
+ * `replayed` is the sampler of the replay (`HearingDump.sampler`).
+ */
+export function offeredGroup(input: {
+    line: HeardLine;
+    sampler: VoiceSampler;
+    rate: number;
+    replayed: string;
+}): string | undefined {
+    const { line, sampler, rate, replayed } = input;
     const intervals = intervalsOf(line);
     const first = intervals[0];
     const last = intervals.at(-1);
@@ -193,12 +203,13 @@ export function offeredGroup(input: { line: HeardLine; sampler: VoiceSampler; ra
         return undefined;
     }
 
-    const offer = sampler.offer({
+    const asked = {
         span: { fromSample: first.fromSample, toSample: last.toSample },
         intervals,
         sampleRate: rate,
         single: line.kind === "single" ? line.single : undefined,
-    });
+    };
+    const offer = sampler.offer(asked);
     if (!("window" in offer)) {
         return undefined;
     }
@@ -210,7 +221,26 @@ export function offeredGroup(input: { line: HeardLine; sampler: VoiceSampler; ra
         return line.refusal ? undefined : group;
     }
 
+    // The other side speaks in this line. The dump proves it silent only in the part that the replay's sampler offered.
+    if (line.refusal && !insideReplayOffer({ asked, replayed, window: offer.window })) {
+        return undefined;
+    }
+
     return mainGroup(line, rate) === group ? group : undefined;
+}
+
+function insideReplayOffer(input: {
+    asked: OfferInput;
+    replayed: string;
+    window: { fromSample: number; toSample: number };
+}): boolean {
+    const id = samplers.ids.find((one) => one === input.replayed);
+    const proven = id && samplers.create(id).offer(input.asked);
+    if (!proven || !("window" in proven)) {
+        return false;
+    }
+
+    return input.window.fromSample >= proven.window.fromSample && input.window.toSample <= proven.window.toSample;
 }
 
 /** The spelling a person already has in a count, so "Bob Example" and "Example Bob (QT)" are one person there. */
@@ -311,7 +341,10 @@ export function measureSamples(input: {
     const tally = { accepted: 0, right: 0, wrong: 0, unjudged: 0, refused: 0 };
     for (const line of dump.lines) {
         const row = truth.get(line.line);
-        const group = row?.kind === "record" ? offeredGroup({ line, sampler, rate: dump.rate }) : undefined;
+        const group =
+            row?.kind === "record"
+                ? offeredGroup({ line, sampler, rate: dump.rate, replayed: dump.sampler })
+                : undefined;
         if (!row || !group) {
             continue;
         }
@@ -349,9 +382,10 @@ export function earGroups(dump: HearingDump, truth: ReadonlyMap<number, PersonTr
     return [...people].flatMap(([group, own]) => {
         const counts = [...own.values()].sort((a, b) => b - a);
         const lines = counts.reduce((sum, n) => sum + n, 0);
-        return lines < 2
-            ? []
-            : [{ group, lines, people: counts.length, first: counts[0]!, share: ownerOf(group)?.share }];
+        const owner = ownerOf(group);
+        // One person for both columns: the one with the most seconds, who need not lead the most lines.
+        const first = owner ? (own.get(spelled(own, owner.person)) ?? 0) : counts[0]!;
+        return lines < 2 ? [] : [{ group, lines, people: counts.length, first, share: owner?.share }];
     });
 }
 
@@ -366,7 +400,7 @@ function printGroups(dumps: readonly HearingDump[], ledger: TruthLedger): void {
             one.share === undefined ? "-" : one.share.toFixed(2),
         ])
     );
-    out.println(formatTable(rows, ["meeting", "group", "ear lines", "people", "first person", "share of seconds"]));
+    out.println(formatTable(rows, ["meeting", "group", "ear lines", "people", "main person", "share of seconds"]));
 }
 
 function printSamples(dumps: readonly HearingDump[], ledger: TruthLedger, rules: ReturnType<typeof windowRules>): void {
@@ -403,7 +437,7 @@ export function measureWindows(input: {
     const judged: Array<{ row: PersonTruth; verdict: "right" | "wrong" | "unjudged"; mixed: boolean }> = [];
     let accepted = 0;
     for (const line of dump.lines) {
-        const group = offeredGroup({ line, sampler, rate: dump.rate });
+        const group = offeredGroup({ line, sampler, rate: dump.rate, replayed: dump.sampler });
         if (!group) {
             continue;
         }

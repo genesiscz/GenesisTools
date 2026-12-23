@@ -78,12 +78,17 @@ function readJson<T>(file: string): T {
     return SafeJSON.parse(readFileSync(file, "utf8")) as T;
 }
 
-/** Rows of one source that repeat a meeting, a line and a person are one row. */
+/**
+ * Rows of one source that repeat a meeting, a line, a clip side and a person, spelled alike, are one row. Two spellings
+ * both stay: `sameName` is not transitive, so folding one could hide an answer that disagrees with the other.
+ */
 export function assembleLedger(rows: readonly LineTruth[], builtAt: string): Omit<TruthLedger, "duplicates"> {
     const lines: LineTruth[] = [];
     for (const held of rowsByLine(rows).values()) {
         for (const [i, row] of held.entries()) {
-            if (!held.slice(0, i).some((other) => other.source === row.source && sameName(other.person, row.person))) {
+            const repeats = (other: LineTruth) =>
+                other.source === row.source && other.side === row.side && other.person === row.person;
+            if (!held.slice(0, i).some(repeats)) {
                 lines.push(row);
             }
         }
@@ -102,10 +107,10 @@ function rowsByLine(rows: readonly LineTruth[]): Map<string, LineTruth[]> {
  */
 export function conflictsOf(rows: readonly LineTruth[]): TruthConflict[] {
     return [...rowsByLine(rows).values()].flatMap((held) => {
-        const [first, ...others] = held.filter((row) => row.source !== "record");
-        return first && others.some((row) => !sameName(row.person, first.person))
-            ? [{ meeting: first.meeting, line: first.line, rows: held }]
-            : [];
+        const ears = held.filter((row) => row.source !== "record");
+        // Every pair, so the order of the answers never decides.
+        const differ = ears.some((row, i) => ears.slice(i + 1).some((other) => !sameName(row.person, other.person)));
+        return differ ? [{ meeting: ears[0]!.meeting, line: ears[0]!.line, rows: held }] : [];
     });
 }
 
@@ -255,6 +260,37 @@ function answerPerson(answer: string | number, labels: Map<string, string> | und
     }
 }
 
+/**
+ * The line an answer is about, found by its saved clip and never by its saved line number: a page can number the lines
+ * of an older cut of the transcript. Undefined when no one line can be told.
+ */
+function lineOfAnswer(lines: TranscriptLines, clip: { from: number; to?: number }): number | undefined {
+    const startingNear = (reach: number) =>
+        lines.startingBetween(clip.from - reach, clip.from + reach).map(({ index }) => index);
+    const only = (found: number[]) => (found.length === 1 ? found[0] : undefined);
+    const { to } = clip;
+    if (to === undefined) {
+        const exact = startingNear(LINE_AT_TOLERANCE_SEC);
+        return exact.length ? only(exact) : only(startingNear(ANSWER_MATCH_SEC));
+    }
+
+    const held = lineOfClip(
+        lines.startingBetween(clip.from - CLIP_LINE_BACK_SEC, to).flatMap(({ index }) => {
+            const span = lines.span(index);
+            return span ? [{ index, ...span }] : [];
+        }),
+        { fromSec: clip.from, toSec: to }
+    );
+    return (
+        held ??
+        only(
+            startingNear(LINE_AT_TOLERANCE_SEC).filter(
+                (index) => Math.abs((lines.span(index)?.toSec ?? Number.NaN) - to) <= LINE_AT_TOLERANCE_SEC
+            )
+        )
+    );
+}
+
 function listeningRows(options: {
     source: ListeningSource;
     opened: Opened;
@@ -299,25 +335,10 @@ function listeningRows(options: {
             const people = entry?.people ?? (slots && !Array.isArray(slots) ? slots.people : undefined);
             const labels = people ? new Map(people.map((person) => [person.value, person.label])) : undefined;
             const person = answerPerson(answer.answer, labels);
-            const start = opened.lines.span(answer.index)?.fromSec;
-            // The page numbered the lines of an older cut of the transcript: its clip names the line by time.
-            const line =
-                start !== undefined && Math.abs(start - answer.from) <= ANSWER_MATCH_SEC
-                    ? answer.index
-                    : answer.to === undefined
-                      ? undefined
-                      : lineOfClip(
-                            opened.lines
-                                .startingBetween(answer.from - CLIP_LINE_BACK_SEC, answer.to)
-                                .flatMap(({ index }) => {
-                                    const span = opened.lines.span(index);
-                                    return span ? [{ index, ...span }] : [];
-                                }),
-                            { fromSec: answer.from, toSec: answer.to }
-                        );
+            const line = lineOfAnswer(opened.lines, answer);
             if (line === undefined) {
                 unmatched.push(
-                    `${source.answers} line ${answer.index} at ${answer.from} s: the record's line starts at ${start ?? "none"} s, and no one line holds the clip`
+                    `${source.answers} line ${answer.index} at ${answer.from} s: no one line of the record is this clip`
                 );
                 continue;
             }
@@ -373,16 +394,19 @@ export function pageRows(options: {
         const person =
             answerPerson(answer.answer, undefined) ??
             (answer.answer === "cannot-tell" ? undefined : canonical(answer.answer));
-        const start = opened.get(answer.meeting)?.lines.span(answer.line)?.fromSec;
-        if (start === undefined || Math.abs(start - answer.from) > ANSWER_MATCH_SEC) {
-            unmatched.push(`${file} ${answer.meeting} line ${answer.line}: no such line at ${answer.from} s`);
+        const lines = opened.get(answer.meeting)?.lines;
+        const line = lines && lineOfAnswer(lines, answer);
+        if (line === undefined) {
+            unmatched.push(
+                `${file} ${answer.meeting} line ${answer.line}: no one line is the clip at ${answer.from} s`
+            );
             continue;
         }
 
         if (person) {
             rows.push({
                 meeting: answer.meeting,
-                line: answer.line,
+                line,
                 fromSec: answer.from,
                 toSec: answer.to,
                 person,
