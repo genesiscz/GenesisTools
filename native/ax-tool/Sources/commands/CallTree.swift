@@ -36,16 +36,49 @@ enum CallTreeEntry {
     case enter
     /// It is read, and everything under it counts as inside (the matched web page).
     case enterScope
+    /// It stays out and the tree is cut: nobody could tell whether it belongs.
+    case unreadable
+}
+
+/// What a web page answered for its address. `none`: it has no address, which is an answer.
+enum CallPageAddress {
+    case url(String), none, unreadable
+}
+
+/// The two errors that mean "this element has no such attribute". Any other one is a read that failed.
+private func callAttributeAbsent(_ error: AXError) -> Bool {
+    error == .noValue || error == .attributeUnsupported
+}
+
+func callPageAddress(status: AXError, value: CFTypeRef?) -> CallPageAddress {
+    guard status == .success else { return callAttributeAbsent(status) ? .none : .unreadable }
+    guard let text = (value as? URL)?.absoluteString ?? (value as? String) else { return .none }
+    return .url(text)
+}
+
+/// With a page asked for, only a window that showed it is the call's, however much of the window was read.
+func callWindowBelongs(webURL: String?, page: String?) -> Bool {
+    webURL == nil || page != nil
+}
+
+/// How long one accessibility answer may take; 0 puts the default back. Only the value on the system-wide element
+/// reaches the children a walk has not seen yet, and it holds for the whole process.
+func limitCallAnswers(_ seconds: Double,
+                      set: (AXUIElement, Float) -> AXError = { AXUIElementSetMessagingTimeout($0, $1) }) {
+    _ = set(AXUIElementCreateSystemWide(), seconds > 0 ? Float(max(0.1, seconds)) : 0)
 }
 
 /// For a browser: only the page whose address matches. Inside that page everything is read; outside it, another page
 /// and the browser's own parts stay out, also after the page was found.
-func callPageEntry(role: String, inPage: Bool, wanted: String, address: () -> String?) -> CallTreeEntry {
+func callPageEntry(role: String, inPage: Bool, wanted: String, address: () -> CallPageAddress) -> CallTreeEntry {
     if inPage { return .enter }
     if browserChrome.contains(role) { return .skip }
     guard role == "AXWebArea" else { return .enter }
-    guard let address = address(), address.range(of: wanted, options: .regularExpression) != nil else { return .skip }
-    return .enterScope
+    switch address() {
+    case .url(let text): return text.range(of: wanted, options: .regularExpression) != nil ? .enterScope : .skip
+    case .none: return .skip
+    case .unreadable: return .unreadable
+    }
 }
 
 /// Walks a tree depth first under a node limit, a depth limit and a deadline. A tree that lost anything says so:
@@ -83,6 +116,7 @@ struct CallTreeWalk<Element> {
         }
         let entry = enters(element, found, inScope)
         guard entry != .skip else { return nil }
+        guard entry != .unreadable else { return stop(.failed) }
         var row = callNodeRow(found)
         var children: [[String: Any]] = []
         for child in found.children {
@@ -247,7 +281,8 @@ func readCallTree(_ request: CallTreeRequest) -> [String: Any] {
     let deadline = started + Double(request.timeoutMs) / 1000
     let app = AXUIElementCreateApplication(request.pid)
     // An app that hangs must not hold one element read past the whole read's deadline.
-    AXUIElementSetMessagingTimeout(app, Float(max(0.1, Double(request.timeoutMs) / 1000)))
+    limitCallAnswers(Double(request.timeoutMs) / 1000)
+    defer { limitCallAnswers(0) }
     let listed = axWindowsRead(app)
     guard listed.read == .success || listed.read == .noValue else {
         return ["ok": false, "code": "read-failed", "error": "the app gave no window list: \(axErrorName(listed.read))"]
@@ -265,7 +300,8 @@ func readCallTree(_ request: CallTreeRequest) -> [String: Any] {
     for window in listed.windows {
         let id = nativeAXWindowID(window)
         if let only = request.windowIDs, !(id.map(only.contains) ?? false) { continue }
-        AXUIElementSetMessagingTimeout(window, Float(max(0.1, deadline - ProcessInfo.processInfo.systemUptime)))
+        // Never 0, which would mean the default and not "no time left".
+        limitCallAnswers(max(0.1, deadline - ProcessInfo.processInfo.systemUptime))
         var page: String?
         var walk = CallTreeWalk<AXUIElement>(
             maxNodes: max(0, request.maxNodes - nodes), maxDepth: request.maxDepth,
@@ -274,8 +310,11 @@ func readCallTree(_ request: CallTreeRequest) -> [String: Any] {
                 guard let wanted = request.webURL else { return .enter }
                 var address: String?
                 let entry = callPageEntry(role: read.role, inPage: inPage, wanted: wanted) {
-                    address = (axAttribute(element, "AXURL") as? URL)?.absoluteString ?? axStringAttribute(element, "AXURL")
-                    return address
+                    var value: CFTypeRef?
+                    let status = AXUIElementCopyAttributeValue(element, "AXURL" as CFString, &value)
+                    let answer = callPageAddress(status: status, value: value)
+                    if case .url(let text) = answer { address = text }
+                    return answer
                 }
                 if entry == .enterScope { page = page ?? address }
                 return entry
@@ -283,7 +322,7 @@ func readCallTree(_ request: CallTreeRequest) -> [String: Any] {
         let tree = walk.node(window)
         nodes += walk.nodes
         cut = walk.cut ?? cut
-        if request.webURL != nil && page == nil && walk.cut == nil { continue }
+        if !callWindowBelongs(webURL: request.webURL, page: page) { continue }
         guard let tree else { continue }
         url = page ?? url
         windows.append(tree)
