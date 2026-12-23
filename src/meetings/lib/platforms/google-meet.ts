@@ -9,7 +9,6 @@ import {
     placedNodes,
     type ShownPerson,
     type SpeakerMark,
-    textsIn,
 } from "./call-nodes";
 
 /** The class Meet puts on a tile's voice indicator while that person speaks. Meet renames its classes at will. */
@@ -39,6 +38,20 @@ const UNKNOWN_ICON = /^[a-z]+(?:_[a-z0-9]+)+$/;
 const isIcon = (text: string) => ICON_WORDS.has(text) || UNKNOWN_ICON.test(text);
 /** How far above a mark its tile may be, when only a drawn text names the person. */
 const TEXT_CLIMB = 6;
+/** The page and the window hold every tile. */
+const PAGE_ROLES = /^AX(?:WebArea|Window)$/;
+
+/** The box of one tile that holds this button of it: a bar with nothing but buttons is a part of the tile. */
+function tileOfButton(button: PlacedNode): PlacedNode {
+    let tile = button.parent;
+    const children = tile?.node.children ?? [];
+
+    if (children.length > 1 && children.every((child) => child.role === "AXButton")) {
+        tile = tile?.parent;
+    }
+
+    return tile && !PAGE_ROLES.test(tile.node.role) ? tile : button;
+}
 
 function panelPeople(placed: readonly PlacedNode[]): ShownPerson[] {
     return placed.flatMap((one) => {
@@ -62,19 +75,34 @@ function tilePeople(placed: readonly PlacedNode[]): ShownPerson[] {
     return placed.flatMap((one) => {
         const label = one.node.role === "AXButton" ? one.node.label : undefined;
         const name = label && TILE_BUTTONS.map((words) => words.exec(label)?.[1]).find(Boolean);
-        return name ? [{ at: one, name }] : [];
+        return name ? [{ at: tileOfButton(one), name }] : [];
     });
 }
 
-/** The person of a mark whose tile has no button: the first drawn text beside it that is no icon. */
-function textPerson(mark: PlacedNode): ShownPerson | undefined {
-    let up: PlacedNode | undefined = mark;
+/**
+ * The name of a mark whose tile has no button: the first text that is no icon and is drawn directly in a box around
+ * the mark. The climb ends at a box that is more than this mark's tile (the page, the call's frame, a box with
+ * another mark or a person's tile), so a text of another tile or the meeting title never names the mark.
+ */
+function textName(mark: PlacedNode, marks: readonly PlacedNode[], listed: readonly ShownPerson[]): string | undefined {
+    for (let up: PlacedNode | undefined = mark, climbed = 0; up && climbed <= TEXT_CLIMB; climbed += 1) {
+        const inside = placedNodes([up.node]);
+        const isMoreThanATile =
+            PAGE_ROLES.test(up.node.role) ||
+            inside.some(({ node }) => node.role === "AXButton" && LEAVE.test(node.label ?? "")) ||
+            inside.some(({ node }) => listed.some((person) => person.at.node === node)) ||
+            marks.filter((other) => inside.some(({ node }) => node === other.node)).length > 1;
 
-    for (let climbed = 0; up && climbed <= TEXT_CLIMB; climbed += 1) {
-        const name = textsIn(up.node).find((text) => text.trim().length > 1 && !isIcon(text));
+        if (isMoreThanATile) {
+            return undefined;
+        }
+
+        const name = up.node.children?.find(
+            ({ role, value }) => role === "AXStaticText" && value && value.trim().length > 1 && !isIcon(value)
+        )?.value;
 
         if (name) {
-            return { at: up, name };
+            return name;
         }
 
         up = up.parent;
@@ -108,14 +136,14 @@ export const googleMeetObserver: CallObserver = {
 
         const named = markedPeople(marks, listed);
         const texts = named.unnamed === 0 ? [] : marks.filter((mark) => markedPeople([mark], listed).unnamed > 0);
-        const byText = texts.map(textPerson);
-        const speaking = [...new Set([...named.names, ...byText.flatMap((person) => (person ? [person.name] : []))])];
+        const byText = texts.map((mark) => textName(mark, marks, listed));
+        const speaking = [...new Set([...named.names, ...byText.flatMap((name) => name ?? [])])];
         const { names, muted } = peopleByName(listed);
 
         return {
             // A part of the speakers would read as all of them, and one of them as the only one.
             ...(byText.includes(undefined) ? { speaking: null, reason: "partial-tree" as const } : { speaking }),
-            muted: listed.some((person) => person.muted !== undefined) ? muted : null,
+            muted,
             people: names.length > 0 ? names : null,
         };
     },

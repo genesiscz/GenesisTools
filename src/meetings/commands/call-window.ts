@@ -3,6 +3,7 @@ import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { out } from "@genesiscz/utils/logger";
 import type { CallFacts, CallReadingReason } from "@genesiscz/utils/meetings/call-reading";
+import { escapeTerminalControls } from "@genesiscz/utils/string";
 import type { Command } from "commander";
 import { type CallWindowReport, readCallWindow } from "../lib/own-recording/call-window-report";
 import { MEETING_PLATFORMS } from "../lib/platforms";
@@ -17,9 +18,11 @@ const REASONS: Record<CallReadingReason, string> = {
     "no-marker": "nobody is marked as speaking while the call is heard",
 };
 
-const names = (list: string[] | null, none: string) => (list === null ? "not read" : list.join(", ") || none);
+/** Another app wrote these words, so a terminal must show them and not obey them. */
+const shown = (list: readonly string[]) => list.map(escapeTerminalControls).join(", ");
+const names = (list: string[] | null, none: string) => (list === null ? "not read" : shown(list) || none);
 
-function factsLine(facts: CallFacts | null): string {
+export function factsLine(facts: CallFacts | null): string {
     if (!facts) {
         return "no call in the app's windows";
     }
@@ -35,22 +38,26 @@ function print(report: CallWindowReport): void {
                 ? `Process ${report.pid} is no app of a known call platform.`
                 : "No app of a known call platform uses the microphone now."
         );
-        ui.dim(`Uses a microphone: ${report.microphone.join(", ") || "nothing"}`);
+        ui.dim(`Uses a microphone: ${shown(report.microphone) || "nothing"}`);
         return;
     }
 
     ui.dim(
-        `${MEETING_PLATFORMS[report.platform].label} in ${report.app} (pid ${report.pid}): ${report.windows.length} windows (${report.windows.join(", ") || "none"}), ${report.nodes} nodes read in ${report.ms} ms${report.cut ? `, cut by the ${report.cut} limit` : ""}`
+        `${MEETING_PLATFORMS[report.platform].label} in ${escapeTerminalControls(report.app ?? "")} (pid ${report.pid}): ${report.windows.length} windows (${report.windows.join(", ") || "none"}), ${report.nodes} nodes read in ${report.ms} ms${report.cut ? `, cut by the ${report.cut} limit` : ""}`
     );
 
     if (report.changedClasses.length > 0) {
         ui.dim(
-            `Class names that changed: ${report.changedClasses.map((one) => `${one.className} (${one.changes})`).join(", ")}`
+            `Class names that changed: ${report.changedClasses
+                .map((one) => `${escapeTerminalControls(one.className)} (${one.changes})`)
+                .join(", ")}`
         );
     }
 
     if (report.dump) {
-        ui.ok(`Wrote the shape of the window, with every private word replaced: ${report.dump}`);
+        ui.ok(
+            `Wrote the shape of the window, with every private word replaced: ${escapeTerminalControls(report.dump)}`
+        );
     }
 }
 

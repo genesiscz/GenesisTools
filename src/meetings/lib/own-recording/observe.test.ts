@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wisprflowSource } from "@app/wisprflow/lib/meeting-source";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type CallNode,
@@ -15,6 +16,7 @@ import type { TranscriptSource } from "@genesiscz/utils/meetings/sources";
 import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { lineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { factsLine } from "../../commands/call-window";
 import { googleMeetObserver } from "../platforms/google-meet";
 import { teamsObserver } from "../platforms/teams-observer";
 import { recorderFiles } from "../recorder-shared";
@@ -127,6 +129,26 @@ describe("the Teams call window", () => {
         });
     });
 
+    test("a mark on a tile without a name never takes the name of the tile beside it", () => {
+        const ring = group({ role: "AXGroup", classes: [MARK] });
+        const nameless: CallNode = { role: "AXMenuItem", frame: [0, 0, 320, 180], children: [ring] };
+        const boxed: CallNode = { role: "AXGroup", classes: [MARK], children: [nameless] };
+
+        for (const unnamed of [nameless, boxed]) {
+            expect(readTeams(tile("Ann Lee"), unnamed)).toMatchObject({ speaking: null, reason: "partial-tree" });
+        }
+    });
+
+    test("one person whose microphone was not read makes the mute list unknown", () => {
+        expect(readTeams(tile("Ann Lee"), tile("Bob Example", { states: "" }))?.muted).toBeNull();
+        const roster: CallNode = {
+            role: "AXOutline",
+            label: "Attendees",
+            children: [{ role: "AXRow", label: "Bob Example, Muted" }],
+        };
+        expect(readTeams(tile("Ann Lee"), tile("Bob Example", { states: "" }), roster)?.muted).toEqual(["Bob Example"]);
+    });
+
     test("no call, a cut tree and a call without people are three different answers", () => {
         const chats: CallNode = {
             role: "AXWindow",
@@ -175,6 +197,26 @@ describe("the Google Meet page", () => {
             group(speaking, text("mic_off")),
         ]);
         expect(googleMeetObserver.read(two)).toMatchObject({ speaking: null, reason: "partial-tree" });
+    });
+
+    test.each([
+        ["a tile with a button", group(button("Pin Ann Lee to your main screen"))],
+        ["a tile with a button bar", group(group(button("Pin Ann Lee"), button("More options for Ann Lee")))],
+        ["a tile with a drawn name", group(text("Ann Lee"))],
+    ])("a marked tile without a name, beside %s, names nobody", (_, neighbour) => {
+        const unnamed = group(group(speaking), text("mic_off"));
+        const read = googleMeetObserver.read(page([button("Leave call"), group(neighbour, unnamed)]));
+        expect(read).toMatchObject({ speaking: null, reason: "partial-tree" });
+    });
+
+    test("one person without a microphone button makes the mute list unknown", () => {
+        const panel: CallNode = {
+            role: "AXList",
+            label: "Participants",
+            children: [{ role: "AXGroup", label: "Ann Lee", children: [button("Mute Ann Lee's microphone")] }],
+        };
+        const bob = group(button("Pin Bob Example to your main screen"));
+        expect(googleMeetObserver.read(page([button("Leave call"), panel, bob]))?.muted).toBeNull();
     });
 
     test("the open people panel says who is muted", () => {
@@ -524,6 +566,8 @@ describe("the running call, for the autostart", () => {
         const port = microphone([input, browser]);
         expect((await look(port, meet))?.sourceMeetingId).toBe("google-meet-20");
         expect(port.asked).toEqual([]);
+        // A browser shows only its active tab, so a page that is not in the tree ends nothing while it records.
+        expect(await look(port, { ...meet, sight: "gone" })).not.toHaveProperty("unseen");
         // The call is over and another one runs: that is another meeting, at once.
         expect((await look(microphone([browser], [meetPage]), { ...followed, sight: "gone" }))?.sourceMeetingId).toBe(
             "google-meet-20"
@@ -614,6 +658,13 @@ describe("the running call, for the autostart", () => {
 });
 
 describe("the dump of a window", () => {
+    test("a name with a terminal control is printed as text", () => {
+        const line = factsLine({ speaking: ["Alice\u001b[2J"], muted: [], people: ["Bob\u0007"] });
+        expect(line).not.toContain("\u001b");
+        expect(line).not.toContain("\u0007");
+        expect(line).toContain("Alice");
+    });
+
     test("no private word is left, and the parser reads the same call from it", async () => {
         const folder = mkdtempSync(join(tmpdir(), "call-dump-"));
         const dump = join(folder, "window.json");
@@ -734,6 +785,16 @@ describe("the shape of the window that a recording keeps", () => {
             expect(readCallShape(run.folder)!.runs[0]!.trees).toHaveLength(trees);
             expect(shapeText(run.folder)).not.toMatch(SECRETS);
         }
+    });
+
+    test("a name that is learned after the last kept tree is masked in the saved file at once", async () => {
+        const early = windowTree([teamsWindow(styled(tile("Bob"), "avatar-dana"))]);
+        const run = scripted([early, windowTree([teamsWindow(tile("Bob"), tile("Dana"))])]);
+        await run.at(0);
+        expect(shapeText(run.folder)).toContain("avatar-dana");
+        await run.at(1);
+        expect(shapeText(run.folder)).not.toMatch(SECRETS);
+        run.reader.stop();
     });
 
     test("keeps trees while the call is heard and nobody is marked, and the class name that goes with the voice", async () => {
@@ -991,6 +1052,8 @@ describe("whether our marks can be believed", () => {
             failedReads: [{ reason: "not read", times: 1, sec: 100 }],
         });
         expect(found.problems.map((one) => one.code)).toContain("read-gaps");
+        // A break between two calls looks the same as a call that was not read, so the check claims neither.
+        expect(found.text).toContain("it is not known whether a call ran");
         const paused = new Map(
             [...voices!.seconds].filter(([at]) => at < START / 1000 + 100 || at >= START / 1000 + 220)
         );
@@ -1050,6 +1113,54 @@ describe("whether our marks can be believed", () => {
             })
         ).toMatchObject({ verdict: "silent" });
     });
+
+    test("a person the other source saw outside our recording, or in our people list, was not missed", () => {
+        const from = START / 1000;
+        const theirs = new Map<number, MarkedSecond>(
+            SECONDS.map((second) => [from + second, { speaking: [bobSpeaks(second) ? "Bob" : "Alice"], muted: [] }])
+        );
+        theirs.set(from - 100, { speaking: ["Cyril"], muted: [] });
+        theirs.set(from + 1, { speaking: ["Alice"], muted: ["Dana"] });
+        const readings = rightMarks.map((row) => ({ ...row, people: ["Alice", "Bob", "Dana"] }));
+        const { compared } = checked({
+            readings,
+            others: [{ source: "wisprflow", label: "Wispr Flow", seconds: theirs }],
+        });
+        expect(compared[0]?.onlyTheirs).toEqual([]);
+    });
+
+    test("a native call app is not said to be unreadable, and a browser is named as another page", () => {
+        const holds = (app: string, bundleId: string) =>
+            checked({
+                readings: [],
+                runs: [callRun({ microphone: [{ app, bundleId, ownBundleId: bundleId, looks: 60 }] })],
+            }).text;
+        expect(holds("Microsoft Teams", TEAMS)).toBe(
+            "This looks like a call in Microsoft Teams. Our recorder did not find a call in the window of that app."
+        );
+        expect(holds("Brave", "com.brave.Browser")).toContain("another page in Brave. Our recorder cannot read");
+    });
+
+    function fakeWispr(speaking: unknown[] = [{ tSec: 0, speaking: ["Bob"], validUntilSec: 300 }]) {
+        const at = new Date(START).toISOString();
+        return {
+            id: "wisprflow",
+            label: "Wispr Flow",
+            facts: ["speaking"],
+            load: async () => ({
+                sourceMeetingId: "x",
+                title: "Planning",
+                start: at,
+                participants: [],
+                speakers: [],
+                transcript: [],
+                folders: [],
+            }),
+            revision: async () => null,
+            recordingClock: async () => ({ startedAt: at }),
+            evidence: async () => ({ selfName: "Alice", segments: [], speaking, files: [] }),
+        } as unknown as TranscriptSource;
+    }
 
     async function recorded(over: Partial<MeetingRecord> = {}) {
         stores += 1;
@@ -1146,23 +1257,7 @@ describe("whether our marks can be believed", () => {
             speaking: [bobSpeaks(second) ? "Bob" : "Alice"],
             validUntilSec: (second < 100 ? second : second - 20) + 1,
         }));
-        const source = {
-            id: "wisprflow",
-            label: "Wispr Flow",
-            facts: ["speaking"],
-            load: async () => ({
-                sourceMeetingId: "x",
-                title: "Planning",
-                start: at(0),
-                participants: [],
-                speakers: [],
-                transcript: [],
-                folders: [],
-            }),
-            revision: async () => null,
-            recordingClock: async () => ({ startedAt: at(0) }),
-            evidence: async () => ({ selfName: "Alice", segments: [], speaking, files: [] }),
-        } as unknown as TranscriptSource;
+        const source = fakeWispr(speaking);
         const { compared } = await checkRecordingMarks({
             store,
             record,
@@ -1170,6 +1265,35 @@ describe("whether our marks can be believed", () => {
             linked: { source, sourceMeetingId: "x" },
         });
         expect(compared).toMatchObject([{ speakerSec: 280, sameSpeakerSec: 280 }]);
+    });
+
+    test("the check writes no copy of a source that answers now", async () => {
+        const { store, record, config } = await recorded({ sources: { wisprflow: { meetingId: "x" } } });
+        const folder = store.folder(record.id);
+
+        for (const row of rightMarks) {
+            appendCallReading(folder, row);
+        }
+
+        const fake = fakeWispr();
+        const spies = [
+            spyOn(wisprflowSource, "load").mockImplementation(fake.load),
+            spyOn(wisprflowSource, "evidence").mockImplementation(fake.evidence),
+            spyOn(wisprflowSource, "recordingClock").mockImplementation(fake.recordingClock),
+            spyOn(wisprflowSource, "revision").mockImplementation(fake.revision),
+        ];
+
+        try {
+            const files = () => readdirSync(folder, { recursive: true, encoding: "utf8" }).toSorted();
+            const before = files();
+            const { checks } = await marksCheckReport({ store, config, record });
+            expect(checks[0]?.compared).toMatchObject([{ source: "wisprflow" }]);
+            expect(files()).toEqual(before);
+        } finally {
+            for (const spy of spies) {
+                spy.mockRestore();
+            }
+        }
     });
 
     test("a damaged file is said in the log and gives an answer, and a meeting without readings gets no file", async () => {

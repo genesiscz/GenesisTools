@@ -64,18 +64,31 @@ export interface ShownPerson {
     muted?: boolean;
 }
 
-/** How far above a mark its tile may be. Past this, a mark belongs to the window and not to a person. */
-const MARK_CLIMB = 8;
+/** The ancestor-or-self of a node that is one of these, the nearest first. */
+function nearest(from: PlacedNode, nodes: ReadonlySet<CallNode>): PlacedNode | undefined {
+    for (let up: PlacedNode | undefined = from; up; up = up.parent) {
+        if (nodes.has(up.node)) {
+            return up;
+        }
+    }
+
+    return undefined;
+}
 
 /**
- * Whose marks these are. The mark may sit on a tile, inside it, or on a box around it, because each app update moves
- * it: the smallest box around the mark that holds a person names them. A box with two people names nobody.
+ * Whose marks these are. A mark names the person of the tile it is in, or of the one tile it is drawn around. A person
+ * beside it is another tile, also when this mark's own tile shows no name, so then the mark names nobody.
  */
 export function markedPeople(
     marks: readonly PlacedNode[],
-    people: readonly ShownPerson[]
+    people: readonly ShownPerson[],
+    /** The tiles of the window, also those that show no name. */
+    tiles: readonly PlacedNode[] = []
 ): { names: string[]; unnamed: number } {
     const namesIn = new Map<CallNode, Set<string>>();
+    const ownTiles = new Set([...people.map((person) => person.at), ...tiles].map((tile) => tile.node));
+    const named = new Set(people.map((person) => person.at.node));
+    const holdsNameless = new Set<CallNode>();
 
     for (const person of people) {
         for (let up: PlacedNode | undefined = person.at; up; up = up.parent) {
@@ -85,17 +98,19 @@ export function markedPeople(
         }
     }
 
+    for (const tile of tiles) {
+        for (let up: PlacedNode | undefined = named.has(tile.node) ? undefined : tile; up; up = up.parent) {
+            holdsNameless.add(up.node);
+        }
+    }
+
     const names = new Set<string>();
     let unnamed = 0;
 
     for (const mark of marks) {
-        let up: PlacedNode | undefined = mark;
-
-        for (let climbed = 0; up && climbed < MARK_CLIMB && !namesIn.has(up.node); climbed += 1) {
-            up = up.parent;
-        }
-
-        const found = up ? [...(namesIn.get(up.node) ?? [])] : [];
+        const tile = nearest(mark, ownTiles);
+        const around = tile?.node ?? (holdsNameless.has(mark.node) ? undefined : mark.node);
+        const found = around ? [...(namesIn.get(around) ?? [])] : [];
 
         if (found.length === 1) {
             names.add(found[0]!);
@@ -107,15 +122,23 @@ export function markedPeople(
     return { names: [...names], unnamed };
 }
 
-/** Each person once, and muted when any node that shows them says so. */
-export function peopleByName(people: readonly ShownPerson[]): { names: string[]; muted: string[] } {
-    const muted = new Map<string, boolean>();
+/**
+ * Each person once, and muted when any node that shows them says so. Null muted: somebody's microphone was not read, and
+ * a list without them would say that they are not muted.
+ */
+export function peopleByName(people: readonly ShownPerson[]): { names: string[]; muted: string[] | null } {
+    const muted = new Map<string, boolean | undefined>();
 
     for (const person of people) {
-        muted.set(person.name, (muted.get(person.name) ?? false) || person.muted === true);
+        const known = muted.get(person.name);
+        muted.set(person.name, person.muted === undefined ? known : known === true || person.muted);
     }
 
-    return { names: [...muted.keys()], muted: [...muted].flatMap(([name, isMuted]) => (isMuted ? [name] : [])) };
+    const isComplete = muted.size > 0 && [...muted.values()].every((one) => one !== undefined);
+    return {
+        names: [...muted.keys()],
+        muted: isComplete ? [...muted].flatMap(([name, isMuted]) => (isMuted ? [name] : [])) : null,
+    };
 }
 
 /** A class name that marks a speaker, and when it was last seen to do so. A new mark is one more row. */

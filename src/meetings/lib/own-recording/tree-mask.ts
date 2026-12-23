@@ -103,11 +103,18 @@ export class TreeMask {
         return /^\p{Lu}/u.test(word) ? known[0]!.toUpperCase() + known.slice(1) : known;
     }
 
-    /** Names that the readings of the call know, so a class name that holds one is masked before a text shows it. */
-    learn(names: readonly string[]): void {
+    /**
+     * Names that the readings of the call know, so a class name that holds one is masked before a text shows it. True
+     * when one of them has a word that was not known yet.
+     */
+    learn(names: readonly string[]): boolean {
+        const known = this.standIns.size;
+
         for (const name of names) {
             this.text(name);
         }
+
+        return this.standIns.size > known;
     }
 
     private text(text: string | undefined): string | undefined {
