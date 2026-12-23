@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
-import { personChanged } from "@app/work/ui/features/people/AccountSettings";
+import { gateView, mineQuery, personChanged, personJoined } from "@app/work/ui/features/people/AccountSettings";
 import {
     buildSettingsFile,
     importNote,
@@ -54,6 +54,7 @@ import {
     setLabelOverride,
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
+import { accessFollower } from "@app/work/ui/lib/live";
 import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
 import { decodedSegment, patchWorkSearch } from "@app/work/ui/lib/search";
 import {
@@ -71,7 +72,7 @@ import {
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
-import { createUndoStack, type UndoEntry, type UndoNotifier } from "@app/work/ui/lib/undo";
+import { createUndoStack, type UndoEntry, type UndoNotifier, workUndo } from "@app/work/ui/lib/undo";
 import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
@@ -1305,6 +1306,61 @@ describe("links from stored data (BackendLink)", () => {
             href: "cursor://file/repo/src/a.ts",
             note: "Opens in Cursor",
         });
+    });
+});
+
+describe("the sign-in gate and what a person may do", () => {
+    const people = { data: { entry: "people" as const }, errorUpdateCount: 0 };
+    const failed = { data: undefined, errorUpdateCount: 1 };
+
+    test("a failed read keeps the shell while it is read again, and a fresh join never falls back to the code form", () => {
+        expect(gateView({ connection: failed, mine: failed, joined: false })).toBe("shell");
+        expect(gateView({ connection: people, mine: failed, joined: false })).toBe("shell");
+        expect(gateView({ connection: people, mine: failed, joined: true })).toBe("unread");
+        expect(gateView({ connection: people, mine: { data: null, errorUpdateCount: 0 }, joined: true })).toBe("join");
+    });
+
+    test("a join drops the cached 'not signed in' before the person is read", async () => {
+        const client = workQueryClient({ hosted: true });
+        client.setQueryData(mineQuery().queryKey, null);
+        await personJoined(client);
+
+        expect(client.getQueryData(MINE_KEY)).toBeUndefined();
+    });
+
+    test("a changed access reads about and the person again", () => {
+        const client = workQueryClient({ hosted: true });
+        client.setQueryData(MINE_KEY, null);
+        client.setQueryData(workKeys.of("about"), {});
+        const follow = accessFollower(client);
+        const stale = () => client.getQueryState(workKeys.of("about"))?.isInvalidated;
+
+        follow("member", false);
+        follow("member", false);
+        expect(stale()).toBe(false);
+        follow("admin", false);
+        expect(stale()).toBe(true);
+        expect(client.getQueryState(MINE_KEY)?.isInvalidated).toBe(true);
+    });
+
+    test("another person starts with no undo of the one who left, also of an undo still running", async () => {
+        const client = workQueryClient({ hosted: true });
+        let fail = (): void => {};
+        workUndo.clear();
+        workUndo.push({
+            label: "running",
+            undo: () =>
+                new Promise<void>((_, reject) => {
+                    fail = () => reject(new Error("fixture refused"));
+                }),
+        });
+        const running = workUndo.undo();
+        workUndo.push({ label: "kept by the one who left", undo: async () => {} });
+        signedOut(client);
+        fail();
+        await running;
+
+        expect(workUndo.peekUndo()).toBeUndefined();
     });
 });
 

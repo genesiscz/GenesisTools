@@ -19,7 +19,7 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { resetWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
+import { pushUndo, type UndoEntry, workUndo } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
@@ -66,6 +66,7 @@ function outlivesPerson(key: QueryKey): boolean {
 export function forgetPerson(client: QueryClient): void {
     client.removeQueries({ predicate: (query) => !outlivesPerson(query.queryKey) });
     resetWorkSettings();
+    workUndo.clear();
 }
 
 /**

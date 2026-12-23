@@ -31,6 +31,8 @@ export interface UndoStack {
     peekUndo(): UndoEntry | undefined;
     peekRedo(): UndoEntry | undefined;
     subscribe(listener: () => void): () => void;
+    /** Drops every entry, also one whose undo or redo is running: the writes of a person who left. */
+    clear(): void;
     /** Changes whenever the stack does, for useSyncExternalStore. */
     version(): number;
 }
@@ -49,6 +51,8 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
     let version = 0;
     /** Counts the new writes, so an undo or redo that was waiting knows whether one came meanwhile. */
     let pushes = 0;
+    /** Counts the clears: an undo or redo begun before one puts nothing back. */
+    let clears = 0;
     const listeners = new Set<() => void>();
 
     const changed = (): void => {
@@ -84,16 +88,25 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             done = done.slice(0, -1);
             changed();
             const at = pushes;
+            const era = clears;
 
             try {
                 await entry.undo();
             } catch (error) {
+                if (era !== clears) {
+                    return undefined;
+                }
+
                 done = below(entry, pushes - at);
                 notify.failed(entry, "undo", error);
                 return undefined;
             } finally {
                 busy = false;
                 changed();
+            }
+
+            if (era !== clears) {
+                return entry;
             }
 
             // A write that came meanwhile ended the redo history, and its note is the one on screen.
@@ -120,10 +133,15 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             undone = undone.slice(0, -1);
             changed();
             const at = pushes;
+            const era = clears;
 
             try {
                 await entry.redo();
             } catch (error) {
+                if (era !== clears) {
+                    return undefined;
+                }
+
                 if (pushes === at) {
                     undone = [...undone, entry];
                 }
@@ -133,6 +151,10 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
             } finally {
                 busy = false;
                 changed();
+            }
+
+            if (era !== clears) {
+                return entry;
             }
 
             done = below(entry, pushes - at);
@@ -149,6 +171,12 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
         subscribe(listener) {
             listeners.add(listener);
             return () => listeners.delete(listener);
+        },
+        clear() {
+            clears += 1;
+            done = [];
+            undone = [];
+            changed();
         },
         version: () => version,
     };

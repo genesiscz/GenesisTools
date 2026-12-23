@@ -43,6 +43,53 @@ export async function personChanged(client: QueryClient): Promise<void> {
     await client.invalidateQueries({ queryKey: MINE_KEY });
 }
 
+/**
+ * After a join or a sign-in the server accepted: the cached "not signed in" goes too, so a failed read of the person
+ * cannot bring the join screen back and ask for a code that is spent.
+ */
+export async function personJoined(client: QueryClient): Promise<void> {
+    forgetPerson(client);
+    await client.resetQueries({ queryKey: MINE_KEY, exact: true });
+}
+
+/** A query of the sign-in gate; the count of failed reads stays while it is read again, `isError` does not. */
+interface GateRead<T> {
+    data: T | undefined;
+    errorUpdateCount: number;
+}
+
+/**
+ * What the client build draws. A failed read draws the shell, and keeps it while the read runs again, so an open
+ * dialog stays. "unread": signed in just now, and the person could not be read.
+ */
+export function gateView({
+    connection,
+    mine,
+    joined,
+}: {
+    connection: GateRead<Pick<Connection, "entry">>;
+    mine: GateRead<Mine | null>;
+    joined: boolean;
+}): "connecting" | "join" | "unread" | "shell" {
+    if (connection.data === undefined) {
+        return connection.errorUpdateCount > 0 ? "shell" : "connecting";
+    }
+
+    if (connection.data.entry !== "people") {
+        return "shell";
+    }
+
+    if (mine.data === undefined) {
+        if (mine.errorUpdateCount === 0) {
+            return "connecting";
+        }
+
+        return joined ? "unread" : "shell";
+    }
+
+    return mine.data === null ? "join" : "shell";
+}
+
 interface SignedIn {
     connection: Connection;
     mine: Mine;
@@ -51,7 +98,7 @@ interface SignedIn {
 const SignedInContext = createContext<SignedIn | null>(null);
 
 /** Set by the root on a hosted store; the account button reads it. */
-export function SignedInProvider({ value, children }: { value: SignedIn; children: ReactNode }) {
+export function SignedInProvider({ value, children }: { value: SignedIn | null; children: ReactNode }) {
     return <SignedInContext.Provider value={value}>{children}</SignedInContext.Provider>;
 }
 
