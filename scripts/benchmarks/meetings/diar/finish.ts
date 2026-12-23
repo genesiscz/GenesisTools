@@ -76,6 +76,7 @@ import { localCompletionSource } from "../../../../src/meetings/lib/sources";
 import { observeCall } from "../../../../src/meetings/lib/testing/behavior-driver";
 import { audioDigests, taughtBy } from "./cold";
 import { benchPath, benchRoot, setBenchRoot } from "./corpus";
+import { finishedRunFiles } from "./finished";
 import {
     canonicalNames,
     conflictTruth,
@@ -757,24 +758,25 @@ function score(): void {
     const source = sourceStore();
     const canonical = canonicalNames(source.root);
     const truth = ledger();
-    const labels = required("labels").split(",");
+    const labels = [...new Set(required("labels").split(","))];
     if (args.gate && labels.length < 2) {
         throw new Error("--gate compares labels: give the baseline and at least one other label.");
     }
 
-    const report: Record<
+    // Every label is checked before the first number is printed.
+    const files = new Map(labels.map((label) => [label, finishedRunFiles(benchPath("finish", label))]));
+    // A Map keeps the order of --labels; an object would put a numeric label first and change the baseline.
+    const report = new Map<
         string,
         { meetings: Record<string, MeetingScore>; total: ByTruth<Tally>; conflicts: Tally; questions: number }
-    > = {};
+    >();
     for (const label of labels) {
         const dir = benchPath("finish", label);
         const total = byTruth(emptyTally);
         const conflicts = emptyTally();
         let questions = 0;
         const meetings: Record<string, MeetingScore> = {};
-        for (const file of readdirSync(dir)
-            .filter((name) => name.endsWith(".json") && name !== "run.json")
-            .sort()) {
+        for (const file of files.get(label)!) {
             const run = readJson<MeetingRun>(join(dir, file));
             const read = {
                 lines: run.lines,
@@ -808,7 +810,7 @@ function score(): void {
             out.log.info(`  evidence ${SafeJSON.stringify(evidence)}`);
         }
 
-        report[label] = { meetings, total, conflicts, questions };
+        report.set(label, { meetings, total, conflicts, questions });
         out.log.info(`${label} total: questions ${questions}`);
         for (const part of TRUTH_PARTS) {
             out.log.info(`  ${PART_TEXT[part]}: ${tallyText(total[part])}`);
@@ -821,7 +823,7 @@ function score(): void {
     }
 
     // The first label is the baseline of the others. Record truth never fails a change: it is printed above.
-    const [baseline, ...others] = Object.entries(report);
+    const [baseline, ...others] = [...report];
     const health = (meetings: Record<string, MeetingScore>) =>
         Object.fromEntries(
             Object.entries(meetings).map(([meeting, { failed, evidence, otherMeetings }]) => [
@@ -855,7 +857,12 @@ function score(): void {
     }
 
     if (args.out) {
-        writeJson(resolve(args.out), { scoredAt: new Date().toISOString(), commit: commit(), report });
+        writeJson(resolve(args.out), {
+            scoredAt: new Date().toISOString(),
+            commit: commit(),
+            labels,
+            report: Object.fromEntries(report),
+        });
     }
 }
 
@@ -974,9 +981,7 @@ function rehearsal(): void {
         changed: 0,
     };
     const totalByRules: Record<string, number> = {};
-    for (const file of readdirSync(dir)
-        .filter((name) => name.endsWith(".json") && name !== "run.json")
-        .sort()) {
+    for (const file of finishedRunFiles(dir)) {
         const run = readJson<MeetingRun>(join(dir, file));
         const lines = truthOf(truth, run.meeting);
         const participants = source.read(run.meeting)?.participants.map((p) => p.name) ?? [];
