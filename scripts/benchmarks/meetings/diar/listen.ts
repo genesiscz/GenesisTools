@@ -59,6 +59,8 @@ const MIN_LINE_SEC = 2.5;
 /** A longer span is mostly the pause before the next line, so it is a poor clip. */
 const MAX_LINE_SEC = 9;
 const CONTEXT_SEC = 5;
+/** A line plays this much before its first and after its last word, because the source's times are not exact. */
+const EDGE_SEC = 0.4;
 
 const [phase, ...rest] = process.argv.slice(2);
 const args = parseArgs({
@@ -98,6 +100,8 @@ interface Prepared {
     /** Lines a person already decided in the record: never asked again. */
     decided: number[];
     candidates: Candidate[];
+    /** Where the source heard the words of each line, by line index. A line lasts until the next one starts. */
+    spoken: Record<number, { fromSec: number; toSec: number }>;
     sides: { room: number; call: number; between: number; unmeasured: number; short: number; long: number };
     roomBy: "measured share" | "no call audio";
     mic: string;
@@ -280,11 +284,15 @@ async function prepare(): Promise<void> {
 
     const sides = { room: 0, call: 0, between: 0, unmeasured: 0, short: 0, long: 0 };
     const candidates: Candidate[] = [];
+    const spoken = Object.fromEntries(
+        (await opened.spokenLines()).flatMap((line, index) => (line.spoken ? [[index, line.spoken]] : []))
+    );
     for (const line of await channelLines(opened)) {
         const span = lines.span(line.index);
+        const heard = spoken[line.index] ?? span;
         // Without a calibration (no call audio was recorded) every line is on the microphone side.
         const share = layoutFrom === "source" ? 1 : line.channel?.micShare;
-        if (!span || share == null) {
+        if (!span || !heard || share == null) {
             sides.unmeasured += 1;
             continue;
         }
@@ -293,7 +301,7 @@ async function prepare(): Promise<void> {
             continue;
         }
         sides.room += 1;
-        const seconds = span.toSec - span.fromSec;
+        const seconds = heard.toSec - heard.fromSec;
         if (seconds < MIN_LINE_SEC) {
             sides.short += 1;
             continue;
@@ -311,6 +319,7 @@ async function prepare(): Promise<void> {
         durationSec: total / RATE,
         decided: [...truth.keys()].sort((a, b) => a - b),
         candidates,
+        spoken,
         sides,
         roomBy: layoutFrom === "source" ? "no call audio" : "measured share",
         mic,
@@ -467,9 +476,13 @@ async function page(): Promise<void> {
         const clips = join(cache, "clips", id);
         mkdirSync(clips, { recursive: true, mode: 0o700 });
         for (const line of picked) {
-            const from = Math.max(0, line.fromSec - CONTEXT_SEC);
-            const lead = line.fromSec - from;
-            const seconds = Math.min(prepared.durationSec, line.toSec + CONTEXT_SEC) - from;
+            // "Play line" ends with the words, so nobody waits through the pause before the next line.
+            const heard = prepared.spoken?.[line.index];
+            const start = heard ? Math.max(line.fromSec, heard.fromSec - EDGE_SEC) : line.fromSec;
+            const end = heard ? Math.min(line.toSec, heard.toSec + EDGE_SEC) : line.toSec;
+            const from = Math.max(0, start - CONTEXT_SEC);
+            const lead = start - from;
+            const seconds = Math.min(prepared.durationSec, end + CONTEXT_SEC) - from;
             const row = only?.get(`${id}#${line.index}`);
             if (row) {
                 checkSpelling({ row, choices });
@@ -479,6 +492,7 @@ async function page(): Promise<void> {
                 line: line.index,
                 from: line.fromSec,
                 to: line.toSec,
+                seconds: end - start,
                 side: SIDE_OF[row?.channel ?? "mic"],
                 clipFrom: from,
                 lead,
@@ -493,7 +507,7 @@ async function page(): Promise<void> {
             });
         }
         meetings.push({ meeting: id, date: choices.date, room: choices.room, call: choices.call, items });
-        const listen = items.reduce((sum, item) => sum + item.to - item.from, 0);
+        const listen = items.reduce((sum, item) => sum + item.seconds, 0);
         out.info(
             `${id}: ${items.length} items of ${open.length} open lines, ${(listen / 60).toFixed(1)} min of line audio`
         );
