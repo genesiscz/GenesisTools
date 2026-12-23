@@ -419,6 +419,24 @@ describe("an echo that only the words show", () => {
         const echo = line("mic", 21, 24, "Otevřeme nový seznam všech rostlin.");
         expect(withoutEcho([call, repeats, echo])).toEqual([call, repeats]);
     });
+
+    test("a word beside a pause of the call may be from before it, so it proves no echo after it", () => {
+        // Eleven words in the first five seconds and three in the last five.
+        const call = {
+            ...line(
+                "system",
+                0,
+                25,
+                "Dneska ráno jsme prošli zahradu, skleník, sklep, dílnu, kůlnu, terasu, bránu. Večer přijede technik."
+            ),
+            spoken: [
+                [0, 5],
+                [20, 25],
+            ] as const,
+        };
+        const repeats = line("mic", 21, 24, "Kůlnu, terasu, bránu.");
+        expect(withoutEcho([call, repeats])).toEqual([call, repeats]);
+    });
 });
 
 test("a speech model that reads nothing is stopped, also while its first clip still waits to be written", async () => {
