@@ -43,6 +43,58 @@ final class LiveSpeechTests: XCTestCase {
         XCTAssertLessThan(none.withUnsafeBufferPointer(loudness), -100)
     }
 
+    func testDigitalSilenceIsNotTheNoiseOfTheRoom() {
+        XCTAssertTrue(edges([(-120, 1), (-45, 3)]).isEmpty)
+        XCTAssertEqual(edges([(-120, 1), (-45, 1), (-20, 0.5), (-45, 1)]).map(\.0), [.began, .paused, .ended])
+    }
+
+    /// Sound of a square wave with this loudness, in dB below full scale.
+    private func sound(_ level: Double, _ seconds: Double) -> [Int16] {
+        let height = Int16(pow(10, level / 20) * 32768)
+        return (0..<Int(seconds * 16_000)).map { $0 % 2 == 0 ? height : -height }
+    }
+
+    func testPiecesOfAnySizeAreHeardInWholeSteps() {
+        var gate = SpeechGate(pause: 0.16, end: 0.45)
+        // Three steps and one sample that is almost silent, far softer than the room.
+        let room = sound(-40, 961.0 / 16_000).dropLast() + [3]
+        var found: [SpeechGate.Heard] = []
+        for _ in 0..<50 { Array(room).withUnsafeBufferPointer { found += gate.hear($0, rate: 16_000) } }
+
+        XCTAssertEqual(found, [])
+    }
+
+    func testAnEdgeHasTheTimeOfItsStepAndNotOfItsPiece() {
+        var gate = SpeechGate(pause: 0.16, end: 0.45)
+        let piece = sound(-62, 1) + sound(-25, 0.5) + sound(-62, 1) + sound(-25, 0.5)
+        let found = piece.withUnsafeBufferPointer { gate.hear($0, rate: 16_000) }
+
+        XCTAssertEqual(found.map(\.edge), [.began, .paused, .ended, .began])
+        XCTAssertEqual(found[1].end, 1.66, accuracy: 0.001)
+        XCTAssertEqual(found[2].end, 1.96, accuracy: 0.001)
+    }
+
+    func testALateResultStaysWithItsSentence() {
+        let first = HeardSentence(from: 1, languages: ["en"])
+        first.end = 3
+        let second = HeardSentence(from: 2.8, languages: ["en"])
+        let both = [first, second]
+
+        XCTAssertTrue(sentenceHeard(from: 1.2, to: 3, among: both) === first)
+        XCTAssertTrue(sentenceHeard(from: 2.9, to: 4, among: both) === second)
+        XCTAssertNil(sentenceHeard(from: 0, to: 0.5, among: both))
+    }
+
+    func testAReplyWaitsForEveryRecognizer() {
+        var progress = ResultProgress()
+        progress.note("en", finalizedThrough: 2)
+
+        XCTAssertFalse(progress.covers(2, languages: ["en", "cs"]))
+        progress.note("cs", finalizedThrough: 1.99)
+        XCTAssertTrue(progress.covers(2, languages: ["en", "cs"]))
+        XCTAssertFalse(progress.covers(.infinity, languages: ["en", "cs"]))
+    }
+
     private func words(_ text: String, _ confidence: Double?) -> HeardWords {
         var words = HeardWords(from: 0)
         words.hear(text, from: 0, to: 1, confidence: confidence, final: true)
@@ -61,6 +113,13 @@ final class LiveSpeechTests: XCTestCase {
         XCTAssertEqual(heard.confidence ?? 0, 0.846, accuracy: 0.001)
     }
 
+    func testAResultOfStopsAloneDoesNotTakeTheWordsAway() {
+        var heard = HeardWords(from: 1)
+        heard.hear("Close this window.", from: 1, to: 2.5, confidence: nil, final: false)
+        heard.hear("....", from: 1.2, to: 2.8, confidence: nil, final: true)
+        XCTAssertEqual(heard.text, "Close this window.")
+    }
+
     func testTheNoiseBeforeASentenceIsCutOff() {
         XCTAssertEqual(words("... Scroll down.", 1).text, "Scroll down.")
         XCTAssertEqual(words(". a. Click up.", 1).text, "Click up.")
@@ -68,6 +127,9 @@ final class LiveSpeechTests: XCTestCase {
         XCTAssertEqual(words("Yeah.", 1).text, "Yeah.")
         XCTAssertEqual(words("a new tab", 1).text, "a new tab")
         XCTAssertEqual(words("...", 1).text, "")
+        XCTAssertEqual(words("$20 more", 1).text, "$20 more")
+        XCTAssertEqual(words("-5 degrees", 1).text, "-5 degrees")
+        XCTAssertEqual(words(". .5 seconds", 1).text, ".5 seconds")
     }
 
     func testTheRecognizerOfTheSpokenLanguageWins() {
