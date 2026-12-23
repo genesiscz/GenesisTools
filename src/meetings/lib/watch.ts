@@ -633,8 +633,8 @@ export async function watchOnce(
         writeAuto(store, auto);
     }
 
-    const meetingRuns = auto !== undefined && stillRuns(auto, looks);
     const fresh = freshMeetings(sources, looks, now);
+    const meetingRuns = auto !== undefined && stillRuns(auto, looks, fresh);
     log.debug({ looks: Object.fromEntries(looks), running: recorder.running, auto, meetingRuns }, "watch tick");
 
     /** Saves what the other sources see of the same meeting. */
