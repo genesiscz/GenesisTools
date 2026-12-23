@@ -211,6 +211,35 @@ test("every sentence that waits runs, in the order it was said", async () => {
     expect(h.acted).toEqual(["Fill in the whole form for Alice.", "Click Save.", "Click Close."]);
 });
 
+test("a sentence that waits keeps the scene in which it was said", async () => {
+    const scenes: unknown[] = [];
+    let front = "Notes";
+    const h = host({
+        wake: () => front,
+        async drive(goal, _earlier, signal, { cleared }, scene) {
+            await untilAborted(Promise.resolve(cleared), signal);
+            scenes.push([goal, scene]);
+            await Bun.sleep(20);
+            return { ok: true };
+        },
+    });
+    h.talk.partial("fill in the form");
+    h.talk.final("Fill in the form.");
+    await turn();
+    front = "Mail";
+    h.talk.partial("click send");
+    h.talk.final("Click Send.");
+    front = "Calendar";
+    h.talk.partial("click today");
+    h.talk.final("Click Today.");
+    await h.talk.idle();
+    expect(scenes).toEqual([
+        ["Fill in the form.", "Notes"],
+        ["Click Send.", "Mail"],
+        ["Click Today.", "Calendar"],
+    ]);
+});
+
 test("a command that ran at the pause is not part of the rest of its sentence", async () => {
     for (const [said, rest] of [
         ["Scroll down and click Send.", "click Send."],

@@ -76,11 +76,16 @@ function lastApp(steps: Array<{ line: string; held?: string }>) {
     return opened.at(-1);
 }
 
+/** What the user looked at when a sentence began. */
+interface Scene {
+    aim: Promise<TalkTarget | null>;
+    known: Promise<AppSwitchTarget[]>;
+}
+
 /** Spoken commands in the app the user looks at. The session of that app stays open between two commands. */
-export class LiveTalkHost implements TalkHost {
+export class LiveTalkHost implements TalkHost<Scene> {
     readonly plansAhead: boolean;
-    private aim: Promise<TalkTarget | null>;
-    private known: Promise<AppSwitchTarget[]> = Promise.resolve([]);
+    private scene: Scene;
     /** Reading them takes seconds, so it starts before the first word. */
     private readonly installed: Promise<InstalledApp[]>;
     private place?: Place;
@@ -92,7 +97,10 @@ export class LiveTalkHost implements TalkHost {
         private readonly desktop: Desktop = mac
     ) {
         this.plansAhead = options.model.kind !== "apple";
-        this.aim = Promise.resolve(options.app ? { app: options.app } : null);
+        this.scene = {
+            aim: Promise.resolve(options.app ? { app: options.app } : null),
+            known: Promise.resolve([]),
+        };
         this.installed = options.app ? Promise.resolve([]) : desktop.installed();
         void this.installed.catch(() => {});
     }
@@ -101,20 +109,21 @@ export class LiveTalkHost implements TalkHost {
         this.options.onStatus(status);
     }
 
-    wake() {
+    wake(): Scene {
         if (!this.options.app) {
-            this.aim = this.desktop.front();
-            this.known = this.desktop.apps();
+            this.scene = { aim: this.desktop.front(), known: this.desktop.apps() };
         }
-        void this.known.catch(() => {});
+        const { scene } = this;
+        void scene.known.catch(() => {});
         // The window of the run under way stays open. The new target waits for the next run.
         if (this.running > 0) {
-            void this.aim.catch((error: unknown) => log.debug({ error }, "could not see the app in front"));
-            return;
+            void scene.aim.catch((error: unknown) => log.debug({ error }, "could not see the app in front"));
+            return scene;
         }
-        this.aim
+        scene.aim
             .then((target) => target && this.at(target).warm)
             .catch((error: unknown) => log.debug({ error }, "could not open the window ahead of the command"));
+        return scene;
     }
 
     steer(words: string) {
@@ -127,10 +136,14 @@ export class LiveTalkHost implements TalkHost {
         }
     }
 
-    async drive(goal: string, earlier: string[], signal: AbortSignal, hooks: DriveHooks): Promise<TalkResult> {
+    async drive(
+        goal: string,
+        earlier: string[],
+        signal: AbortSignal,
+        hooks: DriveHooks,
+        { aim, known }: Scene = this.scene
+    ): Promise<TalkResult> {
         this.running++;
-        // Taken before the first wait: speech during this run must not turn it to another app.
-        const { aim, known } = this;
         try {
             const onScreen = (await untilAborted(known, signal)).map(({ app }) => app);
             const plain = readInstant(goal, { apps: onScreen });
