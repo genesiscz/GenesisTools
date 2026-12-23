@@ -21,6 +21,8 @@ const prof = profiler.scope("control-live");
 const STALL_LIMIT = 3;
 /** Time for the model to end a reply after its last line. */
 const LAST_WORDS_MS = 300;
+/** These steps send no input. */
+const silent: ReadonlySet<ScriptStep["op"]> = new Set(["expect", "copy", "show", "window", "open"]);
 /** A question changes nothing. */
 const answering: ReadonlySet<ScriptStep["op"]> = new Set(["answer", "show", "look", "open", "window", "stop"]);
 
@@ -193,17 +195,22 @@ export async function runQueue(plan: QueuePlan, driver: QueueDriver) {
                 steps.push(trace);
                 driver.onProgress?.({ kind: "step", step: line });
                 guide?.begin(tellStep(step));
+                let ran = true;
                 try {
                     await hands.run(step, trace, was);
                 } catch (error) {
                     if (!(error instanceof Halt && error.kind === "reached")) {
                         trace.held = reason(error);
+                    } else if (!silent.has(step.op) && (trace.effect === "none" || trace.effect === "not_started")) {
+                        // The condition was true before the input went out, so this step did not run.
+                        ran = false;
+                        steps.pop();
                     }
                     throw error;
                 } finally {
                     trace.endMs = clock();
                     prof.record("step", trace.endMs - trace.startMs);
-                    if (trace.held === undefined) {
+                    if (ran && trace.held === undefined) {
                         await guide?.keep();
                     }
                 }

@@ -112,6 +112,8 @@ describe("step language", () => {
         const [line] = reader.push("x".repeat(7000));
         expect(line.step).toBeUndefined();
         expect(line.line.length).toBeLessThan(100);
-        expect(reader.push("done\n")).toEqual([{ line: "done", step: { op: "done" } }]);
+        // The rest of that line is dropped, also when it reads as a step.
+        expect(reader.push("xx")).toEqual([]);
+        expect(reader.push('click "Send"\ndone\n')).toEqual([{ line: "done", step: { op: "done" } }]);
     });
 });

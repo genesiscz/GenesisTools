@@ -221,14 +221,26 @@ function splitSteps(line: string): ScriptLine[] {
 export class ScriptReader {
     private rest = "";
     private started = false;
+    /** The line under way is too long. Its tail must not run as steps of its own. */
+    private discarding = false;
 
     push(chunk: string): ScriptLine[] {
-        const parts = (this.rest + chunk).split("\n");
+        let text = chunk;
+        if (this.discarding) {
+            const end = text.indexOf("\n");
+            if (end < 0) {
+                return [];
+            }
+            text = text.slice(end + 1);
+            this.discarding = false;
+        }
+        const parts = (this.rest + text).split("\n");
         this.rest = parts.pop() ?? "";
         const lines = parts.flatMap((part) => this.read(part));
         if (this.rest.length > LINE_LIMIT) {
             lines.push({ line: `${this.rest.slice(0, 80)}…` });
             this.rest = "";
+            this.discarding = true;
         }
 
         return lines;

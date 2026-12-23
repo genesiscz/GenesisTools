@@ -618,7 +618,8 @@ test("the condition of the caller ends the run at once, and the words of the mod
         press: (label, app) => void (label === "Next" && app.rows.push(said("Complete"))),
         drive: { until },
     });
-    expect(await early.run()).toMatchObject({ ok: true, status: "verified", verifiedBy: "condition" });
+    // The third step saw the condition before it sent anything, so it did not run and is not counted.
+    expect(await early.run()).toMatchObject({ ok: true, status: "verified", verifiedBy: "condition", completed: 2 });
     // One press may be under way when the window is read. The third step never is.
     expect(early.app.sent).toEqual(["Next", "Extra"]);
 
