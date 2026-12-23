@@ -1,12 +1,13 @@
 import { isInteractive } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { openVoiceCapsule, type VoiceCapsuleHandle } from "@genesiscz/utils/macos/voice-capsule";
-import { type Command, Option } from "commander";
+import type { Command } from "commander";
 import type { TalkResult, TalkStatus } from "../lib/computer-use/live-talk";
-import { modelFor, wholeNumber } from "./drive";
+import { CONFIRMS, modelFor, wholeNumber } from "./drive";
 
 interface TalkFlags {
     app?: string;
@@ -143,7 +144,9 @@ async function talk(flags: TalkFlags) {
                 void sound.catch(() => recognizer.close());
                 for await (const event of recognizer.events()) {
                     feed.showOnCapsule(capsule, event);
-                    if (event.kind === "partial") {
+                    if (event.kind === "speech_start") {
+                        conversation.begin();
+                    } else if (event.kind === "partial") {
                         conversation.partial(event.text);
                     } else if (event.kind === "speech_end") {
                         conversation.pause(event.text, event.others);
@@ -194,19 +197,34 @@ export function registerTalkCommand(program: Command): void {
                 .map((app) => app.trim())
                 .filter(Boolean)
         )
-        .addOption(
-            new Option("--confirm <how>", "before a step that cannot be undone")
-                .choices(["ask", "refuse"])
-                .default("ask")
-        )
+        .option("--confirm [how]", "before a step that cannot be undone: ask or refuse (default: ask)")
         .option("--compose", "allow typed text that you did not say")
-        .addOption(
-            new Option("--capsule <when>", "the small voice window (default: on with a microphone)").choices([
-                "on",
-                "off",
-            ])
-        )
+        .option("--capsule [when]", "the small voice window: on or off (default: on with a microphone)")
         .option("--timeout <seconds>", "end one command after this time", wholeNumber, 60)
         .option("--json", "print each status as one JSON line")
-        .action(talk);
+        .action(async (flags: TalkFlags) => {
+            const command = { tool: "tools control", subcommand: ["talk"] };
+            const confirm = await pickEnumFlag({
+                ...command,
+                flag: "--confirm",
+                given: flags.confirm,
+                values: CONFIRMS,
+                fallback: "ask",
+            });
+            if (confirm === null) {
+                return;
+            }
+
+            const capsule = await pickEnumFlag({
+                ...command,
+                flag: "--capsule",
+                given: flags.capsule,
+                values: ["on", "off"] as const,
+            });
+            if (capsule === null) {
+                return;
+            }
+
+            await talk({ ...flags, confirm, capsule });
+        });
 }

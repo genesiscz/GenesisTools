@@ -142,15 +142,21 @@ export class Talk<Scene = unknown> {
 
     constructor(private readonly host: TalkHost<Scene>) {}
 
+    /** The user began to speak: what is in front now is what this sentence is about. */
+    begin() {
+        this.awake = true;
+        this.scene = this.host.wake?.();
+    }
+
     /** The words so far. They may still change. */
     partial(text: string) {
         const words = text.trim();
         if (!words) {
             return;
         }
+        // For a recognizer that says nothing of the start.
         if (!this.awake) {
-            this.awake = true;
-            this.scene = this.host.wake?.();
+            this.begin();
         }
         if (this.run?.cleared) {
             if (isStop(words)) {
@@ -184,6 +190,10 @@ export class Talk<Scene = unknown> {
     /** The words of one sentence, for good. */
     final(text: string, others?: readonly string[]) {
         const heard = reading(text, others);
+        // Without words so far the scene is still the one of the sentence before.
+        if (!this.awake && bare(heard)) {
+            this.begin();
+        }
         const early = this.early;
         this.early = undefined;
         this.awake = false;
@@ -298,8 +308,15 @@ export class Talk<Scene = unknown> {
             log.debug({ error, result: result.error }, "a draft was dropped before its sentence was final");
             return;
         }
-        this.run = undefined;
+        // A stop and a new sentence can come in while this run resumes. The slot and the queue are theirs then.
+        const owns = this.run === run;
+        if (owns) {
+            this.run = undefined;
+        }
         this.host.onStatus({ kind: "end", goal, result });
+        if (!owns) {
+            return;
+        }
         const next = this.waiting.shift();
         if (next !== undefined) {
             this.start(next.words, next.scene).clear();

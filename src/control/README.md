@@ -67,7 +67,7 @@ at a time) or `provider/model`, such as `openai-sub/gpt-6-luna`, which writes a 
 A model outside this Mac needs `--share-window`, because it reads the names and texts of the window. `--dry-run`
 prints exactly what it would get and does nothing; `--save-picture <file>` adds the picture with its secrets blacked
 out. A step that cannot be undone asks on the screen first; `--confirm refuse` ends the run there. Other flags:
-`--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose`, `--no-instant`,
+`--window <id>`, `--apps "Notes, Mail"`, `--picture auto|always|never`, `--warm`, `--compose` (not with `apple`), `--no-instant`,
 `--timeout <seconds>`, `--json`. It exits 1 when the task is not done. `--guide <folder>` writes the steps that ran as
 `guide.md` with a marked picture for each control, to show a person how it is done. A goal that worked before runs again
 from its kept steps, without a model, when the window is the same; `--no-instant` asks the model anyway. The same from code, with all options:

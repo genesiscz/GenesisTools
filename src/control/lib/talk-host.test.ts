@@ -14,7 +14,9 @@ interface Opened {
 function setup(
     options: Partial<TalkOptions> = {},
     front: Awaited<ReturnType<Desktop["front"]>> = notes,
-    result?: { ok: boolean; pace: "queue"; answer?: string; steps: Array<{ line: string; held?: string }> }
+    result?: { ok: boolean; pace: "queue"; answer?: string; steps: Array<{ line: string; held?: string }> },
+    installed: Desktop["installed"] = async () =>
+        ["Mail", "Calculator", "Calendar"].map((app) => ({ app, path: `/Applications/${app}.app` }))
 ) {
     const opened: Opened[] = [];
     const activated: number[] = [];
@@ -58,8 +60,7 @@ function setup(
                 { app: "Mail", pid: 9 },
                 { app: "Brave Browser", pid: 11 },
             ],
-            installed: async () =>
-                ["Mail", "Calculator", "Calendar"].map((app) => ({ app, path: `/Applications/${app}.app` })),
+            installed,
             async activate(pid) {
                 activated.push(pid);
                 return { ok: true };
@@ -204,5 +205,30 @@ describe("LiveTalkHost", () => {
         host.wake();
         expect((await say("tidy")).error).toContain("--app");
         expect(host.steer("no, the other one")).toBe(false);
+
+        const open = setup();
+        open.host.wake();
+        await open.say("tidy");
+        expect(open.host.steer("no, the other one")).toBe(false);
+    });
+
+    test("apple gets the apps of --apps, so that a plain command can enter one", async () => {
+        const { host, opened, say } = setup({ app: "Notes", apps: ["Mail"] });
+        host.wake();
+        await say("open Mail");
+        expect(opened[0].goals).toEqual([
+            { goal: "open Mail", model: { kind: "apple" }, confirm: "refuse", apps: ["Mail"] },
+        ]);
+    });
+
+    test("a list of apps that could not be read is read again", async () => {
+        let reads = 0;
+        const { host, launched, say } = setup({}, notes, undefined, async () =>
+            ++reads === 1 ? [] : [{ app: "Calculator", path: "/Applications/Calculator.app" }]
+        );
+        host.wake();
+        await Bun.sleep(0);
+        expect((await say("open calculator")).ok).toBe(true);
+        expect(launched).toEqual(["/Applications/Calculator.app"]);
     });
 });
