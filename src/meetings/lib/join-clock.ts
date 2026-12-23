@@ -225,6 +225,16 @@ export function hasLaterLineAddresses(record: Pick<MeetingRecord, "join" | "item
     });
 }
 
+/**
+ * Whether a line address at `atSec` may still count on its own recording's lines: a join before `firstLine` left it
+ * there until `join --repair` ran, so it can name another line of the joined transcript.
+ */
+export function staleLineAddress(record: Pick<MeetingRecord, "join">, atSec: number): boolean {
+    return (
+        (joinPartAt(record, atSec)?.index ?? 0) > 0 && joinParts(record).some((part) => part.firstLine === undefined)
+    );
+}
+
 /** How far from an item's own seconds the line its address names may start and still be its line. */
 const SAME_SECOND = 1;
 

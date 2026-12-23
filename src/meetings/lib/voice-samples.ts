@@ -32,6 +32,7 @@ import {
 } from "./engine/learning/heard-voice";
 import { provesCut, stretchOf, type VoiceStretch } from "./engine/learning/material";
 import { replacedRange } from "./engine/review/contradiction";
+import { staleLineAddress } from "./join-clock";
 import { recordPeople } from "./listen-answers";
 import type { OpenedMeeting } from "./opened-meeting";
 import { NONE_OF_THESE } from "./questions";
@@ -426,10 +427,12 @@ export async function prepareVoicePrints<T extends VoiceTarget>(
         const proven = !!voice.stretch || typeof items.get(voice.item)?.evidence?.cleanWindow === "string";
         // A stretch whose start and end are one second names the line that starts there, as `look` and the transcript
         // read a one-second range: that whole line is the confirmed stretch, never an empty interval.
+        // An address that may be stale says nothing: a sample less, never one of another line.
+        const address = staleLineAddress(opened.record, voice.fromSec) ? undefined : voice.line;
         const named =
             voice.endSec === voice.fromSec
                 ? transcript.resolve(
-                      { atSec: voice.fromSec, ...(voice.line === undefined ? {} : { line: voice.line }) },
+                      { atSec: voice.fromSec, ...(address === undefined ? {} : { line: address }) },
                       (entry) => !voice.labels?.length || voice.labels.includes(entry.speaker)
                   )
                 : undefined;
