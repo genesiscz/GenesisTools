@@ -182,6 +182,7 @@ export async function nameMeetingVoices(options: {
                 people: written,
                 personOf: (name) => (excluded(name) ? undefined : personName(name)),
                 labelPerson,
+                labels: record.speakers.labels,
                 isOwnerLabel: ownerLabelOf({
                     labels: record.speakers.labels,
                     selfName: options.selfName,
@@ -200,6 +201,7 @@ export async function nameMeetingVoices(options: {
             transcript: meeting.transcript,
             open: new Set(openVoices(options.groups, matched, options.microphone).map(({ group }) => group)),
             personOf: labelPerson,
+            labels: record.speakers.labels,
         });
         sound = joinSound(matched, called);
     }

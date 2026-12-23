@@ -30,7 +30,11 @@ export function factVoices(groups: VoiceGroups, hearings: readonly Hearing[]): F
         heard.filter((row) => row.group !== undefined),
         (row) => row.group!
     );
-    const speech = Map.groupBy(heard.flatMap(aloneIn), (row) => row.voice);
+    // A line that its own sound took from a voice says nothing about when that voice speaks.
+    const speech = Map.groupBy(
+        heard.flatMap((row) => aloneIn(row).filter(({ voice }) => voice !== row.movedFrom)),
+        (row) => row.voice
+    );
     return [...groups.voices]
         .map(([voice, { seat, seconds }]): FactVoice => {
             const lines = alone.get(voice) ?? [];

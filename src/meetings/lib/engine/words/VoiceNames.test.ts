@@ -195,6 +195,24 @@ describe("the source's own names", () => {
         expect(named(lines([OWNER, 8], ["Me", 8]))).toEqual([]);
         expect(named(lines(["Ali", 8], ["Speaker 2", 8]), undefined, { Ali: ALICE })).toEqual([["C1", ALICE]]);
     });
+
+    test("a renamed numbered speaker counts as a written name, so a voice split between two people names neither", () => {
+        const renamed = { "Speaker 1": ALICE, "Speaker 3": TOMAS };
+        const transcript = lines(["Speaker 1", 4], ["Speaker 3", 4], ["Speaker 2", 8]).map((speaker) => ({ speaker }));
+        const personOf = transcriptPerson({ labels: renamed, excluded: () => false, personName: (who) => who });
+        const open = new Set(["C1"]);
+        const found = (part: number) =>
+            nameGroupsByTranscript({
+                groups,
+                transcript: [...Array(part).fill({ speaker: "Speaker 1" }), ...transcript.slice(part)],
+                open,
+                personOf,
+                labels: renamed,
+            }).map(({ person }) => person);
+
+        expect(found(5)).toEqual([]);
+        expect(found(8)).toEqual([ALICE]);
+    });
 });
 
 describe("the facts of a meeting", () => {
@@ -236,6 +254,18 @@ describe("the facts of a meeting", () => {
         witnesses[witness].witness.testify(facts).map(({ voice, person, says: how }) => [voice, how, person]);
     const labels = (...parts: Array<[string, number]>) =>
         parts.flatMap(([speaker, count]) => Array(count).fill({ speaker, text: "Ano." }));
+
+    test("a line that its own sound moved to another voice adds no speech to the voice it left", () => {
+        const { groups, transcript } = talk(Array(4).fill(["C1", "Ano."]));
+        const hearings = transcript.map(({ startSec, endSec }, index) =>
+            singleHearing({ index, fromSec: startSec, toSec: endSec, voice: "C1", groups })
+        );
+        const speech = (rows: typeof hearings) => factVoices(groups, rows)[0]!.speech.length;
+        const moved = hearings.map((row, index) => (index === 0 ? row : { ...row, movedFrom: "C1" }));
+
+        expect(speech(moved)).toBe(1);
+        expect(speech(hearings)).toBeGreaterThan(1);
+    });
 
     test("a witness names alone only with enough right voices behind it", () => {
         for (const id of WITNESS_IDS) {
@@ -323,6 +353,11 @@ describe("the facts of a meeting", () => {
             { name: TOMAS, fromSec: 0, toSec: 240 },
         ];
         expect(says("not-here", factsOf(["C1", "C2"], { stays }))).toEqual([["C1", "is-not", ALICE]]);
+        // A join or a leave that was only seen later says nothing about the time before or after it.
+        const seenLate = [{ name: ALICE, fromSec: 100, toSec: 240, joinedAtExact: false }];
+        expect(says("not-here", factsOf(["C1", "C2"], { stays: seenLate }))).toEqual([]);
+        const leftLate = [{ name: ALICE, fromSec: 0, toSec: 1, leftAtExact: false }];
+        expect(says("not-here", factsOf(["C1", "C2"], { stays: leftLate }))).toEqual([]);
     });
 
     test("the last voice of the call is the last person, unless the call showed somebody else", () => {
