@@ -401,7 +401,14 @@ export function passkeyProvider(config: IdentityConfig["passkey"]): IdentityProv
         face: { kind: "ceremony", label: "Passkey" },
 
         available(ctx) {
-            return config.enabled && !(siteOf(ctx.publicUrl, ctx.clientOrigins) instanceof Response);
+            const site = siteOf(ctx.publicUrl, ctx.clientOrigins);
+
+            // A page the RP ID does not cover gets no control that could only fail there.
+            return (
+                config.enabled &&
+                !(site instanceof Response) &&
+                (ctx.origin === undefined || ctx.origin === null || site.origins.includes(ctx.origin))
+            );
         },
 
         async handle(request, url, ctx) {

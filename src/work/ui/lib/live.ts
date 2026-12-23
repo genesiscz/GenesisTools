@@ -5,7 +5,7 @@
  * what it still shows meanwhile (the count in its title) is read at most once in HIDDEN_READ_MS.
  */
 import { isOwnRequest } from "@app/work/ui/lib/api";
-import { workKeys } from "@app/work/ui/lib/hooks";
+import { MINE_KEY, workKeys } from "@app/work/ui/lib/hooks";
 import { type FeedStatus, openWorkFeed } from "@app/work/ui/lib/live-feed";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
@@ -136,6 +136,22 @@ export function applyWorkChange(client: QueryClient, change: WorkChange): "echo"
     return "stale";
 }
 
+/**
+ * Follows what the signed-in person may do, as the stream says it: `changed` is its own event, a hello after a gap
+ * names the access of now. A change reads `about` and the person again, which never go stale by themselves.
+ */
+export function accessFollower(client: QueryClient): (access: string | null, changed: boolean) => void {
+    let seen: string | null | undefined;
+    return (access, changed) => {
+        if (changed || (seen !== undefined && access !== seen)) {
+            void client.invalidateQueries({ queryKey: workKeys.of("about") });
+            void client.invalidateQueries({ queryKey: MINE_KEY });
+        }
+
+        seen = access;
+    };
+}
+
 function parseData<T>(data: string): T | null {
     try {
         return SafeJSON.parse(data, { strict: true });
@@ -251,12 +267,23 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         window.addEventListener("online", show);
         show();
 
+        const followAccess = accessFollower(client);
+        const onAccess = (data: string) => {
+            const told = parseData<{ access: string | null }>(data);
+
+            if (told !== null) {
+                followAccess(told.access, true);
+            }
+        };
+
         const onHello = (data: string) => {
-            const hello = parseData<{ seq: number }>(data);
+            const hello = parseData<{ seq: number; access?: string | null }>(data);
 
             if (hello === null) {
                 return;
             }
+
+            followAccess(hello.access ?? null, false);
 
             // A hello after a gap (or from a new tab that took the stream over): changes were missed meanwhile.
             if (seq !== null && hello.seq !== seq) {
@@ -296,6 +323,8 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 show();
             } else if (message.kind === "hello") {
                 onHello(message.data);
+            } else if (message.kind === "access") {
+                onAccess(message.data);
             } else if (message.kind === "changed") {
                 onChanged(message.data);
             }

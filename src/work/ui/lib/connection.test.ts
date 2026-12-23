@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { authFor, onceUntilFailed, resolveServerBase, serverOfFile } from "@app/work/ui/lib/connection";
+import { arrival, authFor, onceUntilFailed, resolveServerBase, serverOfFile } from "@app/work/ui/lib/connection";
+import { openWorkFeed } from "@app/work/ui/lib/live-feed";
 
 const ORIGIN = "http://127.0.0.1:4100";
 
@@ -60,6 +61,35 @@ describe("work client connection", () => {
         expect(await once()).toBe(2);
         expect(await once()).toBe(2);
         expect(made).toBe(2);
+    });
+
+    it("opens the event stream only when the server is known, and at that server", () => {
+        const opened: string[] = [];
+        const real = globalThis.EventSource;
+        class FakeEventSource {
+            static readonly OPEN = 1;
+            static readonly CLOSED = 2;
+            readyState = 0;
+            onopen: unknown = null;
+            onerror: unknown = null;
+            constructor(url: string) {
+                opened.push(url);
+            }
+            addEventListener(): void {}
+            close(): void {}
+        }
+        Object.assign(globalThis, { EventSource: FakeEventSource });
+        const base = arrival<string>();
+
+        try {
+            const feed = openWorkFeed(() => {}, { whenBase: (run) => base.when(run) });
+            expect(opened).toEqual([]);
+            base.resolve("https://work.example.com");
+            expect(opened).toEqual(["https://work.example.com/api/work/events"]);
+            feed.close();
+        } finally {
+            Object.assign(globalThis, { EventSource: real });
+        }
     });
 
     it("signs in with the cookie only at another server", () => {
