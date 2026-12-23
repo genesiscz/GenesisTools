@@ -905,6 +905,7 @@ final class MeetingsSummaryTests: XCTestCase {
 
     /// The transcript scrolls to a cited line that is far down and marks it, and a later one brings it back up.
     func testACitedLineScrollsTheTranscriptToIt() async throws {
+        try XCTSkipIf(CGDisplayIsAsleep(CGMainDisplayID()) != 0, "a sleeping display draws no scroll animation")
         let fake = try service(preview: SummaryJSON.preview())
         let entries = (0..<150).map { index in
             ["id": "row-\(index)", "startSec": index * 8, "speaker": index / 3 % 2 == 0 ? "Alice" : "Bob",
