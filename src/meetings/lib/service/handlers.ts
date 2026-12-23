@@ -438,6 +438,9 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                 if (record.end) {
                     await requestAfterRecording(store, record.id);
                 }
+            } else {
+                // Saved beside the other source's lines, so only what reads our own words changed.
+                context.emit?.("meeting.changed", { meeting: record.id, parts: ["show"] });
             }
 
             return { meeting: record.id, use, lines: transcript.length, model, readSec: Math.round(readSec) };
