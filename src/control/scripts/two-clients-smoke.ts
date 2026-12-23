@@ -79,15 +79,19 @@ async function play(picture: "always" | "never", run: number) {
                         { fixture: second, name: "boris" },
                     ];
                     const bun = new Executor({ prefix: process.execPath });
-                    const replies = await Promise.all(
-                        parts.map(({ fixture, name }) =>
-                            bun.exec([import.meta.path, "--client", String(fixture.pid), name, picture], {
-                                timeout: 40_000,
-                            })
-                        )
-                    );
-                    done = true;
-                    await watch;
+                    let replies: Awaited<ReturnType<typeof bun.exec>>[];
+                    try {
+                        replies = await Promise.all(
+                            parts.map(({ fixture, name }) =>
+                                bun.exec([import.meta.path, "--client", String(fixture.pid), name, picture], {
+                                    timeout: 40_000,
+                                })
+                            )
+                        );
+                    } finally {
+                        done = true;
+                        await watch;
+                    }
                     // The fixture writes its state ten times a second.
                     await Bun.sleep(400);
                     const [a, b] = replies.map(({ stdout, stderr }) => {

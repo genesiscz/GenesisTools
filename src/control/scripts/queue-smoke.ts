@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
+import { z } from "zod";
 import { withFixture, withScratch } from "../lib/bench/fixture";
 import { scriptedPlanner } from "../lib/bench/scripted-planner";
 import type { QueueResult } from "../lib/computer-use/live";
@@ -39,7 +40,10 @@ interface Case {
     picture?: "always";
     check(result: QueueResult, state: unknown): void;
 }
-const pressed = (state: unknown) => SafeJSON.stringify(state).match(/"title":"[^"]+"/g)?.length ?? 0;
+const moved = z.object({ state: z.object({ moves: z.array(z.object({ title: z.string() })) }) });
+/** The buttons that the fixture saw, in order. */
+const pressed = (state: unknown) => moved.parse(state).state.moves.map(({ title }) => title);
+const allPressed = [...digits, "Clear"];
 /** The step ran, and the fixture says that it worked. */
 function passes(wanted: Record<string, unknown>, requests = 1): Case["check"] {
     return (result, state) => {
@@ -55,7 +59,7 @@ const cases: Record<(typeof CASES)[number], Case> = {
         replies: [[...presses, "done"]],
         check(result, state) {
             assert.equal(result.ok, true, result.ok ? "" : result.error);
-            assert.equal(pressed(state), 10);
+            assert.deepStrictEqual(pressed(state), allPressed);
             assert.equal(result.metrics.requests, 1);
         },
     },
@@ -66,7 +70,7 @@ const cases: Record<(typeof CASES)[number], Case> = {
         strict: true,
         check(result, state) {
             assert.equal(result.ok, true, result.ok ? "" : result.error);
-            assert.equal(pressed(state), 10);
+            assert.deepStrictEqual(pressed(state), allPressed);
         },
     },
     form: {
@@ -104,7 +108,7 @@ const cases: Record<(typeof CASES)[number], Case> = {
         check(result, state) {
             assert.equal(result.ok, false);
             assert.equal(result.metrics.actions, 0);
-            assert.equal(pressed(state), 0);
+            assert.deepStrictEqual(pressed(state), []);
         },
     },
     menu: {
