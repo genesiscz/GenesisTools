@@ -20,9 +20,10 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { voiceFindingOf } from "../../../../src/meetings/lib/engine/words/finding";
 import { benchPath, setBenchRoot } from "../diar/corpus";
+import { finishedRunFiles, peopleShown } from "../diar/finished";
 import { canonicalNames, truthOf, truthPart } from "../diar/ledger";
 import { requireScratchHome } from "../diar/own";
-import { type LineResult, shownNames } from "../diar/rehearsal";
+import type { LineResult } from "../diar/rehearsal";
 import { replayOf } from "../diar/replay-copy";
 import type { TruthLedger } from "../diar/types";
 
@@ -65,13 +66,6 @@ function tallyOf(tallies: Tallies, key: string): Tally {
     return found;
 }
 
-/** The people a line shows, in any of its pieces, a guess included; nobody for a source label, `Person 1` or no name. */
-function peopleShown(line: LineResult | undefined, roster: readonly string[]): string[] {
-    return shownNames(line).flatMap(({ name }) =>
-        roster.some((person) => sameName(canonical(person), canonical(name))) ? [name] : []
-    );
-}
-
 /** The state of each line's voice and of each voice, from the record a replay left behind. */
 function replayStates(label: string, meeting: string) {
     const lines = new Map<number, string>();
@@ -105,10 +99,16 @@ for (const label of (args.labels ?? "").split(",").filter(Boolean)) {
     const total: Tallies = new Map();
     let questions = 0;
     out.log.info(`${label}: right/wrong/blank`);
-    for (const file of readdirSync(benchPath("finish", label)).sort()) {
+    for (const file of finishedRunFiles(benchPath("finish", label))) {
         const meeting = file.replace(/\.json$/, "");
-        if (!/^\d{4}-/.test(file) || (args.skip && meeting.includes(args.skip)) || !existsSync(store.folder(meeting))) {
+        if (args.skip && meeting.includes(args.skip)) {
             continue;
+        }
+
+        if (!existsSync(store.folder(meeting))) {
+            throw new Error(
+                `${label}: ${meeting} is not in this store, so the total would lack it (--skip leaves it out)`
+            );
         }
 
         const run = readJson<{ status: string; questions?: { total: number }; lines: LineResult[] }>(
@@ -123,7 +123,7 @@ for (const label of (args.labels ?? "").split(",").filter(Boolean)) {
             const truth = truthPart(known, name);
             const roster = [...(record?.participants.map((person) => person.name) ?? []), ...truth.values()];
             for (const [index, person] of truth) {
-                const shown = peopleShown(run.lines[index], roster);
+                const shown = peopleShown(run.lines[index], roster, canonical);
                 tallyOf(own, name).count(shown, person);
                 if (!owner || !sameName(canonical(owner), canonical(person))) {
                     tallyOf(own, `${name} not the owner`).count(shown, person);

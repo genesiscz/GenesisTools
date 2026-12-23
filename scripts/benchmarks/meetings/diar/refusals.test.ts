@@ -1,0 +1,281 @@
+import { describe, expect, it } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sha256Json } from "@genesiscz/utils/hash";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { persistentFixture } from "../../../../src/utils/test/persistent-fixture";
+import { loadMeasured } from "../room-measurements";
+import { collectTruth } from "../truth";
+import { opus } from "./clip";
+import { setBenchRoot } from "./corpus";
+import { peopleShown } from "./finished";
+import { coverSaidLine, scoreLines } from "./lines";
+import { holdsMic, ledgerDigest, ownCorpus, ownLinesByTruth, publishOwn } from "./own";
+import type { LineResult } from "./rehearsal";
+import type { LineTruth, TruthLedger } from "./types";
+
+const scratch = () => mkdtempSync(join(tmpdir(), "bench-refusals-"));
+const writeJson = (file: string, value: unknown) => writeFileSync(file, SafeJSON.stringify(value));
+
+/** A 16 kHz mono 16-bit WAV of silence. */
+function wavOf(seconds: number): Buffer {
+    const bytes = seconds * 32_000;
+    const wav = Buffer.alloc(44 + bytes);
+    wav.write("RIFF", 0);
+    wav.writeUInt32LE(36 + bytes, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(16_000, 24);
+    wav.writeUInt32LE(32_000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(bytes, 40);
+    return wav;
+}
+
+async function runScript(script: string, argv: string[], home: string): Promise<{ code: number; output: string }> {
+    const proc = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, script), ...argv], {
+        env: { ...process.env, GENESIS_TOOLS_HOME: home },
+        stdout: "pipe",
+        stderr: "pipe",
+        signal: AbortSignal.timeout(60_000),
+    });
+    const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+    ]);
+    return { code, output: stdout + stderr };
+}
+
+describe("lines and truth", () => {
+    it("keeps an uncovered line apart from a hypothesis speaker of any id", () => {
+        const lines = [
+            { person: "A", fromSec: 0, toSec: 1 },
+            { person: "B", fromSec: 2, toSec: 3 },
+        ];
+        const turns = [{ speaker: "alone-0", start: 2, end: 3 }];
+        expect(scoreLines({ meeting: "m", truth: "ear", diarizer: "d", lines, turns }).pairPrecision).toBe(0);
+        expect(scoreLines({ meeting: "m", truth: "ear", diarizer: "d", lines, turns }).pairF1).toBe(0);
+        const same = lines.map((line) => ({ ...line, person: "A" }));
+        expect(scoreLines({ meeting: "m", truth: "ear", diarizer: "d", lines: same, turns }).pairRecall).toBe(0);
+    });
+
+    it("judges the group of a room line on its words, and its speech on the whole span", () => {
+        const line = { fromSample: 0, toSample: 1000, said: [{ from: 100, to: 102 }] };
+        const turns = [{ from: 0, to: 200, group: "g" }];
+        expect(coverSaidLine({ line, offsetSec: 100, rate: 100, turns })).toEqual({ group: "g", covered: 200 });
+        expect(coverSaidLine({ line: { ...line, said: [] }, offsetSec: 100, rate: 100, turns }).group).toBeNull();
+    });
+
+    it("refuses a measurement made under the whole-span rule", () => {
+        const dir = scratch();
+        const prepared = { id: "m", lines: [] };
+        writeJson(join(dir, "m.prepared.json"), prepared);
+        for (const part of ["embed", "global"]) {
+            writeJson(join(dir, `m.${part}.json`), { preparation: sha256Json(prepared) });
+        }
+
+        expect(loadMeasured(dir, "m")).toEqual({
+            reason: "measured on another preparation, measure again: embed, global",
+        });
+    });
+
+    it("withdraws the single name of a line that a person later gave to several people", () => {
+        const lines = new TranscriptLines([0, 10].map((startSec) => ({ speaker: "S1", text: "words", startSec })));
+        const span = { label: "S1", fromSec: 0, toSec: 10 };
+        const found = (assignments: unknown[]) =>
+            collectTruth({
+                record: { items: [], speakers: meetingRecordSchema.shape.speakers.parse({ labels: {}, assignments }) },
+                lines,
+                relayed: new Set(),
+            }).truth;
+        const one = { ...span, id: "a1", person: "Alice", at: "2026-01-01T00:00:00.000Z" };
+        const several = { ...span, id: "a2", several: true, transcriptLine: 0, at: "2026-01-02T00:00:00.000Z" };
+        expect([...found([one, several]).keys()]).toEqual([1]);
+        const again = { ...span, id: "a3", toSec: 0, person: "Bob", at: "2026-01-03T00:00:00.000Z" };
+        expect(found([one, several, again]).get(0)?.speaker).toBe("Bob");
+    });
+
+    it("counts a shown person nobody expected, and not a source label", () => {
+        const line: LineResult = {
+            line: 0,
+            from: 0,
+            to: 1,
+            name: null,
+            disposition: "source",
+            shown: "Room mic",
+            segments: ["Room mic", "Mallory"],
+        };
+        expect(peopleShown(line, ["Alice"], (name) => name)).toEqual(["Mallory"]);
+    });
+});
+
+describe("the own corpus", () => {
+    const pieces = [{ sha256: "s1", offsetMs: 0, channel: 0 as const }];
+    const row = (line: number, person: string): LineTruth => ({
+        meeting: "m1",
+        line,
+        fromSec: line,
+        toSec: line + 1,
+        person,
+        source: "page",
+        origin: "page.json",
+    });
+    const ledgerOf = (lines: LineTruth[]): TruthLedger => ({
+        version: 1,
+        builtAt: "2026-01-01T00:00:00.000Z",
+        lines,
+        conflicts: [],
+        duplicates: [],
+    });
+    const meeting = (root: string) => {
+        mkdirSync(join(root, "own", "m1"), { recursive: true });
+        return join(root, "own", "m1");
+    };
+
+    it("cuts a WAV again, and scores none, when its samples are cut off", async () => {
+        const root = scratch();
+        const dir = meeting(root);
+        writeFileSync(join(dir, "mic.wav"), wavOf(2));
+        writeJson(join(dir, "mic.json"), { seconds: 2, pieces });
+        truncateSync(join(dir, "mic.wav"), 1000);
+        expect(holdsMic(dir, pieces)).toBe(false);
+        writeJson(join(root, "own", "manifest.json"), { meetings: ["m1"] });
+        setBenchRoot(root);
+        expect(ownCorpus.items("test")).rejects.toThrow("cut off");
+    });
+
+    it("refuses lines that were prepared from another ledger", () => {
+        const root = scratch();
+        const ledger = ledgerOf([row(0, "Alice"), row(1, "Alice")]);
+        const line = (index: number) => ({ line: index, person: "P1", fromSec: index, toSec: index + 1, micShare: 1 });
+        const lines = { id: "m1", people: 1, ledger: ledgerDigest(ledger, "m1"), lines: [line(0), line(1)] };
+        writeJson(join(meeting(root), "lines.json"), lines);
+        mkdirSync(join(root, "truth"));
+        writeJson(join(root, "truth", "ledger.json"), ledger);
+        setBenchRoot(root);
+        expect(ownLinesByTruth("m1").ear).toHaveLength(2);
+        writeJson(join(root, "truth", "ledger.json"), ledgerOf([row(0, "Alice"), row(1, "Bob")]));
+        expect(() => ownLinesByTruth("m1")).toThrow("prepare --corpus own again");
+    });
+
+    it("leaves no manifest behind a preparation that stopped", async () => {
+        const root = scratch();
+        meeting(root);
+        writeJson(join(root, "own", "manifest.json"), { meetings: ["m1"] });
+        setBenchRoot(root);
+        const piece = { path: join(root, "no.ogg"), sha256: "s", sourceMeetingId: "s", offsetMs: 0, untilSec: 9 };
+        const broken = {
+            id: "m1",
+            date: "2026-01-01",
+            source: "record:m1",
+            truthLines: 0,
+            people: 0,
+            pieces: [{ ...piece, channel: 0 as const }],
+            lines: [],
+            sides: { room: 0, call: 0, between: 0, unmeasured: 0 },
+        };
+        await expect(publishOwn({ meetings: [broken], ledger: undefined, minFreeBytes: 0 })).rejects.toThrow();
+        expect(existsSync(join(root, "own", "manifest.json"))).toBe(false);
+    });
+
+    it("prepares nothing for --limit 0", async () => {
+        const root = scratch();
+        meeting(root);
+        writeJson(join(root, "own", "manifest.json"), { meetings: ["m1"] });
+        setBenchRoot(root);
+        expect(await ownCorpus.prepare({ split: "test", limit: 0, minFreeBytes: 0 })).toEqual({
+            addedBytes: 0,
+            items: 0,
+        });
+        expect(readFileSync(join(root, "own", "manifest.json"), "utf8")).toContain("m1");
+    });
+});
+
+describe("the listening page", () => {
+    it("gives ffmpeg a deadline", async () => {
+        const body = "#!/bin/sh\nexec sleep 30\n";
+        const stalled = persistentFixture("stalled-ffmpeg", body, (path) => {
+            writeFileSync(path, body);
+            chmodSync(path, 0o700);
+        });
+        const clip = { tracks: ["a.wav"], fromSec: 0, seconds: 1, file: join(scratch(), "a.webm") };
+        await expect(opus({ ...clip, ffmpeg: stalled, timeoutMs: 200 })).rejects.toThrow("did not finish");
+    }, 10_000);
+
+    it("builds no page when a row of --only cannot be asked", async () => {
+        const root = scratch();
+        const candidate = { index: 3, fromSec: 10, toSec: 14, micShare: 1 };
+        writeJson(join(root, "m1.lines.json"), { id: "m1", decided: [], candidates: [candidate], mic: "mic.wav" });
+        writeJson(join(root, "people.json"), { m1: { date: "2026-01-01", room: ["Alice"], call: [] } });
+        writeJson(join(root, "only.json"), [
+            { meeting: "m1", line: 3 },
+            { meeting: "m1", line: 9 },
+            { meeting: "m2", line: 1, fromSec: 1, toSec: 2 },
+        ]);
+        const options = ["--cache", root, "--people", join(root, "people.json"), "--only", join(root, "only.json")];
+        const run = await runScript("listen.ts", ["page", ...options, "--out", join(root, "data.json")], root);
+        expect(run.output).toContain("cannot ask: m1 line 9, m2 line 1.");
+        expect(existsSync(join(root, "data.json"))).toBe(false);
+    }, 60_000);
+});
+
+describe("the finish scores", () => {
+    const result = (shown: string) => ({
+        meeting: "m1",
+        status: "done",
+        lines: [{ line: 0, from: 0, to: 1, name: shown, disposition: "confirmed", shown }],
+    });
+
+    it("takes the first of --labels as the baseline, and scores no run that did not finish", async () => {
+        const root = scratch();
+        const bench = join(root, "bench");
+        const truth = {
+            meeting: "m1",
+            line: 0,
+            fromSec: 0,
+            toSec: 1,
+            person: "Alice",
+            source: "page",
+            origin: "page.json",
+        };
+        mkdirSync(join(root, "home"));
+        mkdirSync(join(bench, "truth"), { recursive: true });
+        writeJson(join(bench, "truth", "ledger.json"), { version: 1, lines: [truth], conflicts: [], duplicates: [] });
+        for (const [label, shown] of [
+            ["2", "Alice"],
+            ["1", "Bob"],
+        ] as const) {
+            const dir = join(bench, "finish", label);
+            mkdirSync(dir, { recursive: true });
+            writeJson(join(dir, "m1.json"), result(shown));
+            writeJson(join(dir, "run.json"), { meetings: ["m1"] });
+        }
+
+        const argv = ["score", "--bench", bench, "--labels", "2,1", "--gate"];
+        const ordered = await runScript("finish.ts", argv, join(root, "home"));
+        expect(ordered.output).toContain("gate on ear truth, 1 against 2:");
+        expect(ordered.code).toBe(1);
+
+        writeJson(join(bench, "finish", "1", "run.json"), { meetings: ["m1", "m2"] });
+        const partial = await runScript("finish.ts", argv, join(root, "home"));
+        expect(partial.output).toContain("missing: m2.json");
+        expect(partial.output).not.toContain("total: questions");
+    }, 60_000);
+});
+
+describe("the naming options", () => {
+    it("refuses a value outside the list before a model loads", async () => {
+        const root = scratch();
+        const run = await runScript("naming.ts", ["score", "--corpus", "own", "--library", "coldd"], root);
+        expect(run.output).toContain('--library must be one of: cold, as-is (got "coldd")');
+        expect(run.code).not.toBe(0);
+    }, 60_000);
+});
