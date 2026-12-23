@@ -133,6 +133,31 @@ function sameShape(a: Patch, b: Patch) {
     );
 }
 
+/**
+ * The same parts of the box are covered, on a 4 by 4 grid. A shift between two pixels changes this little, a
+ * mirrored or turned object changes it much, so `sameShape` alone cannot take the one for the other.
+ */
+function sameOutline(a: Patch, b: Patch) {
+    const covered = ({ samples }: Patch) => {
+        const side = Math.sqrt(samples.length / 4);
+        const block = side / 4;
+        return Array.from({ length: 16 }, (_, cell) => {
+            let filled = 0;
+            for (let v = 0; v < block; v++) {
+                for (let u = 0; u < block; u++) {
+                    const x = (cell % 4) * block + u;
+                    const y = Math.floor(cell / 4) * block + v;
+                    filled += samples[4 * (y * side + x) + 3] > 0 ? 1 : 0;
+                }
+            }
+
+            return filled / (block * block);
+        });
+    };
+    const [one, two] = [covered(a), covered(b)];
+    return one.reduce((sum, share, i) => sum + Math.abs(share - two[i]), 0) / 16 < 0.25;
+}
+
 /** Give unlabelled canvas objects stable positions within this frame. Geometry
  * carries no names. The model still has to interpret the actual picture.
  * For monochrome or dense artwork the model can always point directly. */
@@ -226,7 +251,8 @@ export function trackWindow(state: ComputerState, plan: Drive, targets: Map<stri
             matches.length === 1 &&
             t.op === "point" &&
             t.patch &&
-            (distance(tracker.patch, t.patch) < 6 || sameShape(tracker.patch, t.patch)) &&
+            (distance(tracker.patch, t.patch) < 6 ||
+                (sameShape(tracker.patch, t.patch) && sameOutline(tracker.patch, t.patch))) &&
             Math.hypot(tracker.x - t.x, tracker.y - t.y) > 0.03
         ) {
             tracked = t;

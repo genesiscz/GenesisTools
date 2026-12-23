@@ -214,6 +214,9 @@ function splitSteps(line: string): ScriptLine[] {
     return [{ line }];
 }
 
+/** A line without a step, so the hands hold and the planner hears why. */
+const tooLong = (source: string): ScriptLine => ({ line: `${source.slice(0, 80)}…` });
+
 /**
  * Turns streamed model text into lines. Bullets, numbers and code fences around a step are not part of it, and
  * neither is a remark after a step. A line that begins like a step or quotes a name is never taken for a remark.
@@ -238,7 +241,7 @@ export class ScriptReader {
         this.rest = parts.pop() ?? "";
         const lines = parts.flatMap((part) => this.read(part));
         if (this.rest.length > LINE_LIMIT) {
-            lines.push({ line: `${this.rest.slice(0, 80)}…` });
+            lines.push(tooLong(this.rest));
             this.rest = "";
             this.discarding = true;
         }
@@ -254,6 +257,10 @@ export class ScriptReader {
     }
 
     private read(source: string): ScriptLine[] {
+        // A whole line can come in one chunk, so the limit holds here too.
+        if (source.length > LINE_LIMIT) {
+            return [tooLong(source)];
+        }
         const line = source
             .trim()
             .replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, "")

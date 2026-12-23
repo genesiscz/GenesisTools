@@ -114,6 +114,8 @@ describe("goal rules", () => {
             "Otevřeno?",
         ];
         const orders = ["Open the file", "Otevři soubor", "Jednou klikni na Další", "Kopíruj text", "Doesburg otevři"];
+        questions.push("How do I export a PDF", "how can I rename this", "Jak exportuju PDF");
+        orders.push("export the PDF", "Howard, open the file");
         expect(questions.map(isQuestion)).toEqual(questions.map(() => true));
         expect(orders.map(isQuestion)).toEqual(orders.map(() => false));
     });

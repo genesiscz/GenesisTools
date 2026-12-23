@@ -107,6 +107,18 @@ describe("step language", () => {
         }
     });
 
+    test("a line over the limit does not run, also when it comes whole in one chunk", () => {
+        const long = `type "${"x".repeat(7000)}" in "Note"`;
+        for (const lines of [
+            new ScriptReader().push(`${long}\n`),
+            new ScriptReader().push(`click "Send"\n${long}\n`).slice(1),
+        ]) {
+            expect(lines).toHaveLength(1);
+            expect(lines[0].step).toBeUndefined();
+            expect(lines[0].line.length).toBeLessThan(100);
+        }
+    });
+
     test("a line without an end is reported and not kept forever", () => {
         const reader = new ScriptReader();
         const [line] = reader.push("x".repeat(7000));

@@ -180,7 +180,8 @@ function namedThings(rows: ComputerElement[]): Control[] {
 }
 
 function numberSame(controls: Control[]) {
-    for (const same of Map.groupBy(controls, (control) => control.name).values()) {
+    // Grouped as `called` looks them up, or two spellings of one name would both be #1.
+    for (const same of Map.groupBy(controls, (control) => foldText(control.name)).values()) {
         for (const [index, control] of same.entries()) {
             control.nth = index + 1;
             control.count = same.length;
