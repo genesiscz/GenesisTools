@@ -2276,6 +2276,12 @@ describe("speaker answers and their project voice prints", () => {
             // The speaking marks are an input of the facts: new ones retire what the run said.
             writeFileSync(join(fx.store.folder(fx.meeting.id), "call-readings.jsonl"), "\n");
             expect(taught()).toEqual([]);
+            // A file from before the digest counts until the next run writes one.
+            const heardFile = join(fx.store.folder(fx.meeting.id), "evidence", "heard-voices.json");
+            const kept = SafeJSON.parse(readFileSync(heardFile, "utf8")) as { witnessed: { sources?: string } };
+            delete kept.witnessed.sources;
+            writeFileSync(heardFile, SafeJSON.stringify(kept));
+            expect(taught()).toHaveLength(1);
             keep("teach");
             expect(taught()[0]!.question).toBeUndefined();
             expect(staysOnItsSide(taught()[0]!.source)).toBe(true);

@@ -72,7 +72,7 @@ const heardVoicesSchema = z.object({
     witnessed: z
         .object({
             facts: z.string(),
-            /** `sourcesDigest` when the file was kept. */
+            /** `sourcesDigest` when the file was kept. Absent in a file of before: it counts until the next run writes one. */
             sources: z.string().optional(),
             voices: z.array(z.object({ group: z.string().min(1), person: z.string().min(1) })),
         })
@@ -134,14 +134,12 @@ export function longVoicesOf(input: {
 }
 
 /** What a person can change under the witnesses: who sat where, and who was there. Another list is another fact. */
-function factsDigest({ seats, participants, attendance, speakers, platform }: MeetingRecord): string {
+function factsDigest({ seats, participants, attendance, speakers }: MeetingRecord): string {
     const renamed = Object.entries(speakers.labels).sort(([a], [b]) => a.localeCompare(b));
     return sha256Json([
         seats ?? null,
         participants.map(({ name, self }) => [name, self ?? false]),
         attendance ?? null,
-        // A platform without a speaking indicator drops the marks.
-        platform ?? null,
         // Only where there are renames, so the pairs kept of an unrenamed meeting stay valid.
         ...(renamed.length > 0 ? [renamed] : []),
     ]);
@@ -157,7 +155,8 @@ function sourcesDigest(store: MeetingStore, record: MeetingRecord): string {
         sourceCopyDigests(sourceCopyHolder(store, record, ref), ref)
     );
     const own = [CALL_READINGS_FILE, SOUND_CLOCK_FILE].map((name) => fileIdentity(join(folder, name)) ?? null);
-    return sha256Json([copies, own]);
+    // A platform without a speaking indicator drops the marks.
+    return sha256Json([record.platform ?? null, copies, own]);
 }
 
 /** Keeps the long voices beside the meeting, only where whole voices teach. A failed write loses a sample, never the run. */
@@ -428,7 +427,7 @@ export function wholeVoicesOf(
     if (
         teach.facts &&
         heard.witnessed?.facts === factsDigest(record) &&
-        heard.witnessed.sources === sourcesDigest(store, record)
+        (heard.witnessed.sources === undefined || heard.witnessed.sources === sourcesDigest(store, record))
     ) {
         // The longest voice of a person first: the first one stands.
         const seconds = new Map(heard.voices.map((voice) => [voice.group, voice.seconds]));
