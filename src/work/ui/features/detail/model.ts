@@ -25,6 +25,18 @@ export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
 type Who = Pick<Actor, "kind" | "harness" | "sessionId" | "sessionTitle">;
 
 /**
+ * How the tracker copy of an item is kept. It never goes stale by itself, so no change of the store asks the tracker
+ * again. With the setting "open", each open of the item reads it anew, a kept copy included.
+ */
+export function outsideCopyQuery(itemRef: string, mode: "click" | "open") {
+    return {
+        queryKey: ["work-outside", itemRef],
+        staleTime: Number.POSITIVE_INFINITY,
+        refetchOnMount: mode === "open" ? ("always" as const) : true,
+    };
+}
+
+/**
  * Who wrote a change or holds an item, in a few words. A session is always named by its harness and the start of its
  * id, so one session reads the same in the worker row, the created row and every activity line; its title, when the
  * store has one, is in {@link actorTitle}.

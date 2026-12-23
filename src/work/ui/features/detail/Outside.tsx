@@ -27,7 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Check, Copy, Pencil } from "lucide-react";
 import { useState } from "react";
 import { clearDraft, useDraft } from "./drafts";
-import { pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
+import { outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
 import { DETAIL_LIST, DETAIL_ROW, MARKDOWN_CLASS, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
@@ -378,10 +378,9 @@ function OutsideDetails({ itemRef }: { itemRef: string }) {
     const { settings } = useWorkSettings();
     const [asked, setAsked] = useState(false);
     const outside = useQuery({
-        queryKey: ["work-outside", itemRef],
+        ...outsideCopyQuery(itemRef, settings.pairings.outside),
         queryFn: async () => unwrapWork("outside", await callWork("outside", { ref: itemRef })),
         enabled: can && (asked || settings.pairings.outside === "open"),
-        staleTime: Number.POSITIVE_INFINITY,
     });
 
     if (!can) {
