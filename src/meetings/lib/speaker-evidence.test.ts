@@ -399,9 +399,14 @@ describe("several voices at a microphone without seats", () => {
         rules: [MeetingRule.User],
         suggestedAt: start,
     });
-    const heardBy = (items: unknown[], rows = hearings, transcript = lines) => {
+    const heardBy = (
+        items: unknown[],
+        rows = hearings,
+        transcript = lines,
+        voices: Parameters<typeof SharedMicrophone.of>[0]["groups"] = groups
+    ) => {
         const record = meetingRecordSchema.parse({ ...scene(transcript).record, items });
-        const microphone = SharedMicrophone.of({ record, hearings: rows, groups, transcript, selfName: dana });
+        const microphone = SharedMicrophone.of({ record, hearings: rows, groups: voices, transcript, selfName: dana });
         return { record, microphone };
     };
 
@@ -454,6 +459,13 @@ describe("several voices at a microphone without seats", () => {
         expect(microphone?.voices.get("brief")?.voice).toBe("owner");
         expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
         expect(microphone?.at(1)?.voice).toBe("other");
+    });
+
+    test("a short answered owner voice does not take the owner's name from the voice that his samples match", () => {
+        const near = [{ ...groups[0]!, owner: 0.9 }, { ...groups[1]!, owner: 0.1 }, groups[2]!];
+        const { microphone } = heardBy([said("i1", dana, 200)], hearings, lines, near);
+        expect(["brief", "guest-one"].map((voice) => microphone?.voices.get(voice)?.voice)).toEqual(["owner", "owner"]);
+        expect(microphone?.voices.get("guest-two")?.voice).toBe("other");
     });
 
     test("one answer that names many lines of a voice counts once for how sure the voice is", () => {
