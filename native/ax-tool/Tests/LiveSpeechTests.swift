@@ -147,9 +147,30 @@ final class LiveSpeechTests: XCTestCase {
         XCTAssertEqual(understood(close, prefer: ["en", "cs"], last: "en"), "en")
     }
 
+    func testASentenceThatStartsEarlyWaitsForTheEndOfTheOneBefore() {
+        var replies = RepliesInOrder<String>()
+        // The words before the first sentence, which never end.
+        XCTAssertEqual(replies.add("noise", of: 0), ["noise"])
+        XCTAssertEqual(replies.add(nil, of: 0, last: true), [])
+        XCTAssertEqual(replies.add("start 1", of: 1), ["start 1"])
+        XCTAssertEqual(replies.add("start 2", of: 2), [])
+        XCTAssertEqual(replies.add("words 2", of: 2), [])
+        XCTAssertEqual(replies.add("words 1", of: 1), ["words 1"])
+        XCTAssertEqual(replies.add("end 1", of: 1, last: true), ["end 1", "start 2", "words 2"])
+        XCTAssertEqual(replies.add("late 1", of: 1), [])
+        XCTAssertEqual(replies.add("start 3", of: 3), [])
+        XCTAssertEqual(replies.add("end 3", of: 3, last: true), [])
+        // No word of this one was understood, and it still ends.
+        XCTAssertEqual(replies.add(nil, of: 2, last: true), ["start 3", "end 3"])
+        XCTAssertEqual(replies.add("start 4", of: 4), ["start 4"])
+    }
+
     func testTheSurerEarWinsAndTheCarefulOneInDoubt() {
         XCTAssertEqual(surer(words("Click safe.", 0.5), words("Click save.", 0.8)).text, "Click save.")
         XCTAssertEqual(surer(words("Next tab.", 0.8), words("Next.", 0.4)).text, "Next tab.")
+        XCTAssertEqual(surer(words("to..", 0.9), words("Open the next tab.", 0.8)).text, "Open the next tab.")
+        XCTAssertEqual(surer(words("please, please.", 0.9), words("Close this window please.", 0.8)).text, "Close this window please.")
+        XCTAssertEqual(surer(words("Click save.", 0.9), words("Click the save.", 0.8)).text, "Click save.")
         XCTAssertEqual(surer(words("sjeď dolů", nil), words("svět dolů", nil)).text, "sjeď dolů")
         XCTAssertEqual(surer(words("", nil), words("přibliž", nil)).text, "přibliž")
     }

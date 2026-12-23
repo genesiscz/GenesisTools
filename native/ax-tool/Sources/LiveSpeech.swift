@@ -27,6 +27,7 @@ private actor Listener {
     private var gate: SpeechGate
     /// The sentences that can still get words, the newest last.
     private var sentences: [HeardSentence]
+    private var replies = RepliesInOrder<[String: Any]>()
     private let languages: [String]
     private var last: String?
     private var ending: Task<Void, Error>?
@@ -74,7 +75,7 @@ private actor Listener {
               let best = understood(sentence.careful, prefer: languages, last: last),
               let shown = sentence.careful[best]?.text, shown != sentence.shown else { return }
         sentence.shown = shown
-        tell("partial", sentence.careful)
+        tell("partial", sentence.careful, of: sentence)
     }
 
     func hear(_ data: Data) {
@@ -120,8 +121,11 @@ private actor Listener {
 
     private func begin(_ time: Double) {
         // One that never ended holds only noise. Two ended ones stay for the results that come late.
-        sentences = sentences.filter { $0.end < .infinity }.suffix(2) + [HeardSentence(from: time, languages: languages)]
-        speechReply(["kind": "start"])
+        let before = sentences.last
+        let next = HeardSentence((before?.number ?? -1) + 1, from: time, languages: languages)
+        sentences = sentences.filter { $0.end < .infinity }.suffix(2) + [next]
+        if let before, before.end == .infinity { send(nil, of: before, last: true) }
+        send(["kind": "start"], of: next)
     }
 
     /// A recognizer gives its last word only while more sound comes, so this must not hold the sound back.
@@ -136,7 +140,7 @@ private actor Listener {
         try await quick.finalize(through: time)
         try await comeIn(quick, through: time)
         sentence.pauses += 1
-        tell("pause", sentence.quick)
+        tell("pause", sentence.quick, of: sentence)
     }
 
     private func finish(_ sentence: HeardSentence, through time: Double) async throws {
@@ -157,12 +161,15 @@ private actor Listener {
     private func report(_ sentence: HeardSentence) {
         // With one silence, and that at the end, the quick ear heard the whole sentence too.
         let heard = sentence.careful.merging(sentence.pauses == 1 ? sentence.quick : [:]) { surer($0, $1) }
-        last = tell("final", heard) ?? last
+        last = tell("final", heard, of: sentence, last: true) ?? last
     }
 
     @discardableResult
-    private func tell(_ kind: String, _ heard: [String: HeardWords]) -> String? {
-        guard let best = understood(heard, prefer: languages, last: last), let words = heard[best] else { return nil }
+    private func tell(_ kind: String, _ heard: [String: HeardWords], of sentence: HeardSentence, last isLast: Bool = false) -> String? {
+        guard let best = understood(heard, prefer: languages, last: last), let words = heard[best] else {
+            send(nil, of: sentence, last: isLast)
+            return nil
+        }
         var reply: [String: Any] = ["kind": kind, "text": words.text, "language": best]
         reply["confidence"] = words.confidence
         let others = languages.compactMap { $0 == best ? nil : heard[$0]?.text }.filter { !$0.isEmpty }
@@ -170,8 +177,12 @@ private actor Listener {
         if speechVerbose {
             reply["heard"] = heard.mapValues { ["text": $0.text, "confidence": $0.confidence ?? -1] as [String: Any] }
         }
-        speechReply(reply)
+        send(reply, of: sentence, last: isLast)
         return best
+    }
+
+    private func send(_ reply: [String: Any]?, of sentence: HeardSentence, last: Bool = false) {
+        replies.add(reply, of: sentence.number, last: last).forEach(speechReply)
     }
 
     /// No more sound comes.
