@@ -50,6 +50,8 @@ public struct HeardWords {
 /// One sentence from its start to the reply that ends it. The recognizers answer late, so each sentence keeps its own
 /// words: the next one may have started before this one is reported. Only the listener touches it.
 public final class HeardSentence: @unchecked Sendable {
+    /// Its place among the sentences of the listener, from 0.
+    public let number: Int
     public let begin: Double
     /// When the silence that ended it was long enough. Infinity while it goes on.
     public var end = Double.infinity
@@ -59,10 +61,36 @@ public final class HeardSentence: @unchecked Sendable {
     public var pauses = 0
     public var shown: String?
 
-    public init(from begin: Double, languages: [String]) {
+    public init(_ number: Int = 0, from begin: Double, languages: [String]) {
+        self.number = number
         self.begin = begin
         careful = Dictionary(uniqueKeysWithValues: languages.map { ($0, HeardWords(from: begin)) })
         quick = careful
+    }
+}
+
+/// The replies in the order in which the sentences were said. The last words of a sentence come in late, and the next
+/// one may have started by then: its replies wait here until the one before is over.
+public struct RepliesInOrder<Reply> {
+    private var current = 0
+    private var held: [(sentence: Int, reply: Reply)] = []
+    private var over: Set<Int> = []
+
+    public init() {}
+
+    /// Takes a reply for a sentence and gives back what can go out now. `last`: nothing more comes for this sentence, also
+    /// when it has no reply because no word was understood. What comes after that is dropped.
+    public mutating func add(_ reply: Reply?, of sentence: Int, last: Bool = false) -> [Reply] {
+        guard sentence >= current else { return [] }
+        if let reply { held.append((sentence, reply)) }
+        if last { over.insert(sentence) }
+        var ready: [Reply] = []
+        while true {
+            ready += held.filter { $0.sentence == current }.map(\.reply)
+            held.removeAll { $0.sentence == current }
+            guard over.remove(current) != nil else { return ready }
+            current += 1
+        }
     }
 }
 
@@ -112,7 +140,10 @@ public func understood(_ heard: [String: HeardWords], prefer order: [String], la
 }
 
 /// Of the words of two ears in one language, the ones that are more certain. The first ear wins when neither tells.
+///
+/// Both ears hear the same sound, so one with far fewer letters lost words, however sure it is: half a second after
+/// another sentence, "Open the next tab." came as "to.." and "Close this window please." as "please, please.".
 public func surer(_ first: HeardWords, _ second: HeardWords) -> HeardWords {
-    guard !first.text.isEmpty else { return second }
+    guard 3 * first.letters >= 2 * second.letters else { return second }
     return (second.confidence ?? 0) > (first.confidence ?? 0) ? second : first
 }
