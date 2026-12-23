@@ -19,7 +19,7 @@ import { wholeVoicesOf } from "../engine/learning/whole-voices";
 import type { VoiceFinding } from "../engine/words/finding";
 import { resolveEngineRun } from "../engine-jobs/setting";
 import type { QuestionItem } from "../questions";
-import { VoicesApart } from "./apart";
+import { type VoicePlace, VoicesApart } from "./apart";
 import { answeredWith, type SharedVoice, sharedVoiceOf, shareQuestion, waitsElsewhere } from "./evidence";
 import { type GroupMember, planGroup, type SharedChange } from "./plan";
 import { type MeetingVoice, meetingVoices } from "./read";
@@ -182,12 +182,27 @@ function stillAsks(store: MeetingStore, { meeting, question, answer }: NonNullab
     );
 }
 
+/** The voice that a question of a meeting asks about, for the statements of who is not whom. */
+type PlaceOf = (meeting: string, question: string) => VoicePlace | undefined;
+
+function placesOf(voices: readonly MeetingVoice[]): PlaceOf {
+    const places = new Map(
+        voices.flatMap((voice) => (voice.question ? [[`${voice.meeting}/${voice.question.id}`, voice] as const] : []))
+    );
+    return (meeting, question) => places.get(`${meeting}/${question}`);
+}
+
 /** Writes the changes, one record at a time. Answers the meetings that changed. */
-async function apply(
-    store: MeetingStore,
-    changes: readonly SharedChange[],
-    mayClose: (meeting: string) => boolean
-): Promise<string[]> {
+async function apply(options: {
+    store: MeetingStore;
+    changes: readonly SharedChange[];
+    mayClose: (meeting: string) => boolean;
+    placeOf: PlaceOf;
+    /** Writes down a meeting that has to compare its voice again, before its record or a later one can fail. */
+    owe?: (meetings: readonly string[]) => Promise<void>;
+}): Promise<string[]> {
+    const { store, changes, mayClose, placeOf, owe } = options;
+    const told = new VoicesApart(store.root);
     const changed = new Set<string>();
     // The questions that ask are written first, so a waiting link finds its asker open.
     const [waiting, asking] = [true, false].map((waits) =>
@@ -196,35 +211,52 @@ async function apply(
     const batches = [asking!, waiting!].flatMap((batch) => [...Map.groupBy(batch, (change) => change.meeting)]);
     for (const [meeting, own] of batches) {
         let wrote = false;
-        await store.update(
-            meeting,
-            { command: "suggest", change: "one question for a voice of several meetings" },
-            (record) => {
-                for (const { question, shared } of own) {
-                    const item = record.items.find((one) => one.id === question);
-                    // Somebody may have answered it since the plan was made.
-                    if (item?.kind !== "question" || !undecided(item)) {
-                        continue;
+
+        if (own.some(({ rerun }) => rerun)) {
+            await owe?.([meeting]);
+        }
+
+        const write = (apart?: (a: VoicePlace, b: VoicePlace) => boolean) =>
+            store.update(
+                meeting,
+                { command: "suggest", change: "one question for a voice of several meetings" },
+                (record) => {
+                    for (const { question, shared } of own) {
+                        const item = record.items.find((one) => one.id === question);
+                        // Somebody may have answered it since the plan was made.
+                        if (item?.kind !== "question" || !undecided(item)) {
+                            continue;
+                        }
+
+                        if (
+                            shared?.askedIn &&
+                            ((item.status === "suggested" && !mayClose(meeting)) || !stillAsks(store, shared.askedIn))
+                        ) {
+                            continue;
+                        }
+
+                        const voice = shared?.askedIn && placeOf(meeting, question);
+                        const asker = shared?.askedIn && placeOf(shared.askedIn.meeting, shared.askedIn.question);
+                        if (voice && asker && apart?.(voice, asker)) {
+                            continue;
+                        }
+
+                        const next = structuredClone(item);
+                        shareQuestion(next, shared);
+                        if (!Bun.deepEquals(next, item)) {
+                            Object.assign(item, next);
+                            wrote = true;
+                        }
                     }
 
-                    if (
-                        shared?.askedIn &&
-                        ((item.status === "suggested" && !mayClose(meeting)) || !stillAsks(store, shared.askedIn))
-                    ) {
-                        continue;
-                    }
-
-                    const next = structuredClone(item);
-                    shareQuestion(next, shared);
-                    if (!Bun.deepEquals(next, item)) {
-                        Object.assign(item, next);
-                        wrote = true;
-                    }
+                    return wrote ? undefined : MEETING_UNCHANGED;
                 }
+            );
 
-                return wrote ? undefined : MEETING_UNCHANGED;
-            }
-        );
+        // A waiting link is written under the lock of the statements, so none is saved between the check and the write.
+        // Always this lock first, then the record's.
+        await (own.some(({ shared }) => shared?.askedIn) ? told.holding(write) : write());
+
         if (wrote) {
             changed.add(meeting);
         }
@@ -273,11 +305,12 @@ export async function settleSharedVoices(options: SettleOptions): Promise<string
             }
         }
 
-        const changed = await apply(
+        const changed = await apply({
             store,
             changes,
-            (meeting) => !inUse?.() && !roundRunning(join(store.folder(meeting), ANSWER_LOG_FILE))
-        );
+            mayClose: (meeting) => !inUse?.() && !roundRunning(join(store.folder(meeting), ANSWER_LOG_FILE)),
+            placeOf: placesOf(groups.flat()),
+        });
         log.debug({ groups: groups.length, changed: changed.length }, "looked for one voice in several meetings");
         return changed;
     } catch (error) {
@@ -291,10 +324,12 @@ export async function settleSharedVoices(options: SettleOptions): Promise<string
  * or the others get to know that the answer is there. Answers the meetings that have to compare their voice again.
  */
 export async function settleAfterDecision(
-    options: Pick<SettleOptions, "store" | "config">,
+    options: Pick<SettleOptions, "store" | "config" | "kept"> & {
+        owe?: (meetings: readonly string[]) => Promise<void>;
+    },
     entry: JournalEntry
 ): Promise<string[]> {
-    const { store, config } = options;
+    const { store, config, kept, owe } = options;
     const record = store.read(entry.meeting);
     const asked = entry.changes.flatMap(({ id }) => {
         const item = record?.items.find((one) => one.id === id);
@@ -302,8 +337,11 @@ export async function settleAfterDecision(
     });
     const again: string[] = [];
     for (const question of asked) {
-        const changes = planGroup(linkedGroup(store, question), { rerun: rerunsIn(store, config) });
-        await apply(store, changes, () => true);
+        const members = linkedGroup(store, question);
+        const changes = planGroup(members, { rerun: rerunsIn(store, config) });
+        const records = [...new Set(members.map(({ meeting }) => meeting))].flatMap((id) => store.read(id) ?? []);
+        const voices = await openVoices({ store, records, answered: true, known: true, ...(kept ? { kept } : {}) });
+        await apply({ store, changes, mayClose: () => true, placeOf: placesOf(voices), ...(owe ? { owe } : {}) });
         again.push(...changes.flatMap(({ meeting, rerun }) => (rerun ? [meeting] : [])));
     }
 

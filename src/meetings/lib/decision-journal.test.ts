@@ -9634,6 +9634,50 @@ describe("one question for a voice of several meetings", () => {
         expect(fx.queued()).toMatchObject([{ meeting: mon }]);
     });
 
+    test("a meeting is owed its comparison before a later record can fail", async () => {
+        const { VoiceRounds } = await import("./engine-jobs/voice-round");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+            { title: "Wed", minutes: 8 },
+        ]);
+        const [mon, tue, wed] = fx.ids as [string, string, string];
+        await fx.settle();
+        const update = fx.store.update.bind(fx.store);
+        const full = spyOn(fx.store, "update").mockImplementation((id, meta, change) =>
+            id === mon && meta.change === "one question for a voice of several meetings"
+                ? Promise.reject(new Error("the disk is full"))
+                : update(id, meta, change)
+        );
+        openRestores.push(() => full.mockRestore());
+        await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+        expect(new VoiceRounds().owed()).toContain(wed);
+    });
+
+    test("a pair that is told apart while a settlement writes gets no waiting link", async () => {
+        const { VoicesApart } = await import("./shared-voices/apart");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 30 },
+        ]);
+        const [mon, tue] = fx.ids as [string, string];
+        const update = fx.store.update.bind(fx.store);
+        const told = spyOn(fx.store, "update").mockImplementation(async (id, meta, change) => {
+            if (id === tue) {
+                await new VoicesApart(fx.store.root).set(
+                    { meeting: mon, voice: "voice-of-Mon", atSec: 0 },
+                    [{ meeting: tue, voice: "voice-of-Tue", atSec: 0 }],
+                    true
+                );
+            }
+
+            return update(id, meta, change);
+        });
+        openRestores.push(() => told.mockRestore());
+        await fx.settle();
+        expect(fx.asked(mon).status).toBe("suggested");
+    });
+
     test("a question that was skipped after the plan was made gets nobody to wait for it", async () => {
         const { KeptDetections } = await import("./engine/diarization/KeptDetections");
         const { settleSharedVoices } = await import("./shared-voices/settle");

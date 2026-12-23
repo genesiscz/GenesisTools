@@ -67,10 +67,19 @@ export class VoicesApart {
         return (a, b) => pairs.some((pair) => names(pair, a, b));
     }
 
+    /** Runs `work` with the statements of this moment, and no other one is saved until it ends. */
+    async holding<T>(work: (apart: (a: VoicePlace, b: VoicePlace) => boolean) => Promise<T>): Promise<T> {
+        return withFileLock(this.lock, async () => work(this.check()), LOCK_WAIT_MS);
+    }
+
+    private get lock(): string {
+        return join(this.root, `${FILE}.lock`);
+    }
+
     /** Tells `voice` apart from each of `others`, or takes that back. Answers how many statements changed. */
     async set(voice: VoicePlace, others: readonly VoicePlace[], apart: boolean): Promise<number> {
         return withFileLock(
-            join(this.root, `${FILE}.lock`),
+            this.lock,
             async () => {
                 const file = this.read();
                 const said = (other: VoicePlace) => file.pairs.some((pair) => names(pair, voice, other));
