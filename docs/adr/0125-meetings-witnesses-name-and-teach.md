@@ -129,3 +129,12 @@ and after a meeting got its project, the voices that its facts name are compared
 meetings, by the rule for a shared voice (90 %, 0128). A meeting where such a voice shows another name or none compares its
 kept voices again (`engine.otherMeetings`). No other run does this, so two meetings never start each other in turn. On the
 owner's store 53 voices are named by facts, 57 voices of other meetings are open, and 8 meetings would run again.
+
+## An answer and a fact for one person (2026-12-23 08:32)
+
+An answer stood against every witness, and it also stood alone: the facts never touched it. A voice with one or two lines
+that a person named shows 67 or 75 %, and it asks who it is. The same voice without any answer shows 95 % when the call marks
+one speaker, and it asks nothing. So an answer made the engine less sure. Two real meetings asked for that reason.
+
+**A fact that names the same person raises the number of an answered voice**, by decision 3. It adds nothing else: the
+voice still teaches through its answers. A fact for somebody else changes nothing, as before.

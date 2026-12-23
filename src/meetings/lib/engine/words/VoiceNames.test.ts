@@ -21,7 +21,7 @@ import { correctTranscript } from "../../transcript-corrections";
 import type { VoiceGroups } from "../../voice-names";
 import { OWNER_VOICE_CONFIDENCE } from "../evidence/SharedMicrophone";
 import { nameGroupsByCall, withCallNames } from "../identity/CallGroupNames";
-import type { GroupName } from "../identity/GroupNaming";
+import { type GroupName, groupBand } from "../identity/GroupNaming";
 import { CHANNEL_CONFIDENCE, type LentVoice } from "../identity/MainVoice";
 import { factVoices } from "../identity/witnesses/facts";
 import { WITNESS_IDS, WITNESS_LIMITS, type WitnessId, witnesses } from "../identity/witnesses/registry";
@@ -355,7 +355,7 @@ describe("the facts of a meeting", () => {
         expect(callOf(TOMAS)).toEqual([]);
     });
 
-    test("a fact raises a guess of the sound, never replaces an answer or a sure match, and takes a ruled out guess", () => {
+    test("a fact raises a guess or an answer, never replaces an answer or a sure match, and takes a ruled out guess", () => {
         const guess = (person: string, rest: Partial<GroupName> = {}) =>
             sound("C1", person, { confidence: 0.6, basis: "any-seat", ...rest });
         const first = (heard: GroupName, facts = marked) => joined(facts, [heard]).find(({ group }) => group === "C1");
@@ -363,7 +363,11 @@ describe("the facts of a meeting", () => {
         expect(first(guess(ALICE))!.confidence).toBeGreaterThan(0.9);
         const answer = guess(TOMAS, { basis: "answered" });
         expect(first(answer)).toEqual(answer);
-        expect(first({ ...answer, person: ALICE })).toEqual({ ...answer, person: ALICE });
+        // An answer about one or two lines and the call that marks the same person are sure together, so nobody is asked.
+        const shared = first({ ...answer, person: ALICE });
+        expect(shared).toEqual({ ...answer, person: ALICE, confidence: expect.any(Number) });
+        expect(shared!.confidence).toBeGreaterThan(0.9);
+        expect(groupBand(shared!)).toBe("sure");
         const match = guess(TOMAS, { basis: undefined, confidence: 0.9 });
         expect(first(match)).toEqual(match);
         const silent = factsOf(["C1"], { marks: [{ tSec: 0, speaking: [], muted: [TOMAS] }] });
