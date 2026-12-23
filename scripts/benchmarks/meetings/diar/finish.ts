@@ -29,7 +29,8 @@
  * `--evidence` (a blind run only) leaves in the replay what one arm of `../own/arms.ts` knows: the other app alone, our own
  * recording alone, or both. It needs the meeting's own side, which `../own/compare.ts` prepares in the scratch store.
  * `--kept-voices` gives the engine the detections that an earlier run saved for the same sound, so nothing listens again,
- * and saves new ones of our tracks for the next arm. Without it a replay always listens itself.
+ * and saves new ones of our tracks for the next arm. It works with and without `--evidence`. The voices of single lines
+ * and turns are kept in BENCH/line-voices/<meeting>.json for the next label. Without it a replay always listens itself.
  *
  * `--record as-is` (a rehearsal) keeps the scored meeting as it is today instead: the whole folder is cloned (items, human
  * answers, assignments, history, journal), its record and echo cache follow the audio into the replay store, and the
@@ -59,19 +60,35 @@
  * learn into the replay store's library, never into the user's.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parsePositiveInt } from "@genesiscz/utils/cli/parse";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { type MeetingRecord, MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
+import {
+    type MeetingItem,
+    type MeetingRecord,
+    MeetingStore,
+    meetingRecordSchema,
+} from "@genesiscz/utils/meetings/record";
 import { voiceLibrarySchema } from "@genesiscz/utils/meetings/voice-library";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
+import { z } from "zod";
 import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { diarizers } from "../../../../src/meetings/lib/engine/diarization/registry";
+import { KEPT_LINE_VOICES_FILE } from "../../../../src/meetings/lib/engine/embedding/KeptLineVoices";
 import type { RecordingReport } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { modes, substitute } from "../../../../src/meetings/lib/engine/modes";
 import { type SamplerId, samplers } from "../../../../src/meetings/lib/engine/sampling/registry";
@@ -484,6 +501,15 @@ function stage(input: { source: MeetingStore; meeting: string; replay: string })
               clone: cloneInto,
           })
         : moved;
+    const heard = join("evidence", KEPT_DETECTIONS_FILE);
+    if (!known && !asIs && args["kept-voices"] && existsSync(join(sourceRoot, meeting, heard))) {
+        cloneInto(join(sourceRoot, meeting, heard), join(folder, heard));
+        const lines = keptLineVoices(meeting);
+        if (existsSync(lines)) {
+            cloneInto(lines, join(folder, "evidence", KEPT_LINE_VOICES_FILE));
+        }
+    }
+
     const bare = recordMode() === "bare";
     writeJson(join(folder, "meeting.json"), bare ? meetingRecordSchema.parse(bareRecord(blind)) : blind);
     if (bare) {
@@ -653,6 +679,7 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
         assert.equal(exact.length, transcript.length);
     }
 
+    const why = reasonsOf(record.items);
     const lines = transcript.map((raw, index): LineResult => {
         const at = aligned[index];
         const line = at === undefined ? undefined : observed.lines[at];
@@ -676,10 +703,46 @@ async function observe(store: MeetingStore, meeting: string): Promise<Observatio
             disposition: line.disposition,
             authority: line.authority,
             shown: line.name ?? (line.disposition === "source" ? raw.speaker : null),
+            ...(why.has(index) ? { why: why.get(index) } : {}),
             ...(pieces ? { segments: observed.lines.slice(...pieces).map((piece) => piece.name) } : {}),
         };
     });
     return { questions, lines, unaligned: aligned.filter((at) => at === undefined).length };
+}
+
+/** The voices of a meeting's lines and turns that the runs of this benchmark measured (`--kept-voices`). */
+function keptLineVoices(meeting: string): string {
+    return benchPath("line-voices", `${meeting}.json`);
+}
+
+/** What the engine wrote of the sound behind a line's name, for the reader of a wrong one. Anonymous. */
+function reasonsOf(items: readonly MeetingItem[]): ReadonlyMap<number, LineResult["why"]> {
+    return new Map(
+        items.flatMap((item) => {
+            const { evidence: e = {} } = item;
+            const line = e.transcriptLine;
+            return item.kind === "speaker-range" && item.status !== "rejected" && typeof line === "number"
+                ? [
+                      [
+                          line,
+                          Object.fromEntries(
+                              ["score", "voiceConfidence", "mainVoice", "ownSound", "chosenBy", "groupBasis", "reason"]
+                                  .map((key) => [key, e[key]])
+                                  .concat([["voices", witnessState(e.witnesses)]])
+                                  .filter(([, value]) => value !== undefined)
+                          ),
+                      ] as const,
+                  ]
+                : [];
+        })
+    );
+}
+
+function witnessState(witnesses: unknown): string | undefined {
+    const found = z
+        .object({ state: z.string(), sound: z.object({ basis: z.string().optional() }).optional() })
+        .safeParse(witnesses);
+    return found.success ? [found.data.state, found.data.sound?.basis].filter(Boolean).join("/") : undefined;
 }
 
 /** One meeting in its replay home: the real finish with the arm's diarizer, then the shown name of every line. */
@@ -734,6 +797,12 @@ async function one(): Promise<void> {
         unaligned: after.unaligned,
     };
     writeJson(benchPath("finish", args.label ?? id, `${meeting}.json`), run);
+    const measured = join(store.folder(meeting), "evidence", KEPT_LINE_VOICES_FILE);
+    if (existsSync(measured)) {
+        mkdirSync(dirname(keptLineVoices(meeting)), { recursive: true, mode: 0o700 });
+        copyFileSync(measured, keptLineVoices(meeting));
+    }
+
     if (recording) {
         mkdirSync(benchPath("finish", args.label ?? id, "hearings"), { recursive: true, mode: 0o700 });
         writeJson(

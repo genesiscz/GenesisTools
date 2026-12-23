@@ -20,6 +20,8 @@ export interface LineResult {
     readonly shown: string | null;
     /** The shown name of each piece, when the line shows cut into pieces (a voice-turn guess, a split answer). */
     readonly segments?: ReadonlyArray<string | null>;
+    /** What the engine wrote of the sound behind the name. Only in runs since it was kept. */
+    readonly why?: Readonly<Record<string, unknown>>;
 }
 
 /** An open question without its text or names. */

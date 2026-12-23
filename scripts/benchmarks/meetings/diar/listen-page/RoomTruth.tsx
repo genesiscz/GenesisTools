@@ -34,6 +34,8 @@ interface Item {
     side: string;
     clipFrom: number;
     lead: number;
+    /** How long "Play line" plays: to the last word, not to the start of the next line. Older data has none. */
+    seconds?: number;
     audio: string;
     /** The name that is saved for this sound now. The page says when the answer is another one. */
     saved?: SavedName;
@@ -117,7 +119,8 @@ const hasBefore = every.some(({ item }) => item.savedBefore !== undefined);
 const SAVED = data.savedLabel ?? (hasBefore ? "Saved after" : "Saved as");
 const SAVED_BEFORE = data.savedBeforeLabel ?? "Saved before";
 const total = data.meetings.reduce((sum, m) => sum + m.items.length, 0);
-const minutes = data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + i.to - i.from, 0), 0) / 60;
+const minutes =
+    data.meetings.reduce((sum, m) => sum + m.items.reduce((s, i) => s + (i.seconds ?? i.to - i.from), 0), 0) / 60;
 
 function isAnswers(value: unknown): value is Answers {
     return (
@@ -183,7 +186,7 @@ function Player({ item, number }: { item: Item; number: number }) {
     const stopAt = useRef<number | null>(null);
     const timer = useRef<number | undefined>(undefined);
     const [problem, setProblem] = useState("");
-    const seconds = item.to - item.from;
+    const seconds = item.seconds ?? item.to - item.from;
 
     async function play(from: number, until: number | null) {
         const audio = ref.current;

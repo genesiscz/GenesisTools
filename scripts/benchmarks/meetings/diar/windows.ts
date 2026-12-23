@@ -91,6 +91,14 @@ export interface HeardLine {
      * the other side speaks in the line and is silent in the part that the replay's sampler offered.
      */
     readonly refusal?: string;
+    /** The voice that leads the line, and how near the line's own sound is to it. */
+    readonly main?: {
+        readonly voice: string;
+        readonly share: number;
+        readonly seconds: number;
+        readonly nearness?: number;
+        readonly movedFrom?: string;
+    };
     readonly pieces: readonly Piece[];
 }
 
@@ -143,6 +151,17 @@ export function dumpHearings(input: { meeting: string; sampler: string; hearings
                 ...(row.window ? { window: short(row.window.group) } : {}),
                 cleanWindow: Boolean(row.cleanWindow),
                 ...(row.otherRefusal ? { refusal: row.otherRefusal } : {}),
+                ...(row.main
+                    ? {
+                          main: {
+                              voice: short(row.main.group),
+                              share: row.main.share,
+                              seconds: row.main.seconds,
+                              ...(row.main.nearness === undefined ? {} : { nearness: row.main.nearness }),
+                              ...(row.movedFrom ? { movedFrom: short(row.movedFrom) } : {}),
+                          },
+                      }
+                    : {}),
                 pieces: (row.intervals ?? []).map(
                     (piece): Piece => [
                         piece.fromSample,
