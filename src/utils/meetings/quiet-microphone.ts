@@ -20,7 +20,9 @@ const USUAL_MEMORY = 240;
 /** After this long without a measured window a stretch does not go on. */
 const LONGEST_HOLE_MS = 60_000;
 
-const dbfs = (rms: number | null) => (rms !== null && rms > 0 ? 20 * Math.log10(rms) : undefined);
+/** A level of 0 is a measured silence; only null says that nothing was measured. */
+const SILENCE_DB = -120;
+const dbfs = (rms: number) => (rms > 0 ? 20 * Math.log10(rms) : SILENCE_DB);
 
 function percentile(values: readonly number[], share: number): number {
     const sorted = values.toSorted((a, b) => a - b);
@@ -61,12 +63,10 @@ export class QuietMicrophone {
         }
 
         this.window ??= { index, mic: [], call: [], input };
-        const mic = dbfs(block.mic);
-
         // A call level nobody measured (muted, or no samples) is not a silent call, so such a block tells nothing.
-        if (mic !== undefined && block.system !== null) {
-            this.window.mic.push(mic);
-            this.window.call.push(dbfs(block.system) ?? -120);
+        if (block.mic !== null && block.system !== null) {
+            this.window.mic.push(dbfs(block.mic));
+            this.window.call.push(dbfs(block.system));
         }
 
         return found;

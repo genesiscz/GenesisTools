@@ -1531,15 +1531,15 @@ describe("alignSegments", () => {
 
 describe("quiet microphone", () => {
     /** Speech, loud and soft in turn, in stretches of `[seconds, micDb, system]`; the spans it gave. */
-    async function spans(...stretches: Array<[number, number, number | null]>) {
+    async function spans(...stretches: Array<[number, number, number | null, "zero pauses"?]>) {
         const { QuietMicrophone } = await import("./quiet-microphone");
         const quiet = new QuietMicrophone();
         const found = [];
         let block = 0;
 
-        for (const [seconds, db, system] of stretches) {
+        for (const [seconds, db, system, pauses] of stretches) {
             for (let index = 0; index < seconds * 10; index++, block++) {
-                const mic = 10 ** ((index % 10 < 5 ? db : db - 30) / 20);
+                const mic = pauses && index % 5 >= 3 ? 0 : 10 ** ((index % 10 < 5 ? db : db - 30) / 20);
                 found.push(quiet.observe({ atMs: block * 100, mic, system, input: "Mac", output: null }));
             }
         }
@@ -1550,6 +1550,10 @@ describe("quiet microphone", () => {
     test("an unmeasured call sound is no silent call, and a measured silence is one", async () => {
         expect(await spans([240, -20, 0], [180, -45, null])).toEqual([]);
         expect((await spans([240, -20, 0], [180, -45, 0])).length).toBeGreaterThan(0);
+    });
+
+    test("a level of 0 is measured silence, so a window of speech with silent pauses still counts", async () => {
+        expect((await spans([240, -20, 0], [180, -45, 0, "zero pauses"])).length).toBeGreaterThan(0);
     });
 
     test("the loud speech before a quiet stretch does not count as an interruption of it", async () => {
