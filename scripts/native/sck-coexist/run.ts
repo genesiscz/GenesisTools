@@ -598,12 +598,13 @@ async function runMeetingsRecording(context: ArmContext): Promise<string | null>
 
     // The piece folders (`<meeting>/.piece/d<display>-<n>`) and the ax-tool processes, sampled until the 6th piece ends.
     const seenPieces = new Set<string>();
+    const newPieces = pieceWatcher(genesisToolsDirIn(home, "meetings"));
     const seenProcesses = new Set<number>();
     const deadline = startedAt + (MEETING_PIECES * MEETING_PIECE_SEC + 45) * 1000;
     let lastPieceAt: number | null = null;
 
     while (Date.now() < deadline) {
-        for (const name of pieceFolders(genesisToolsDirIn(home, "meetings"))) {
+        for (const name of newPieces()) {
             if (!seenPieces.has(name)) {
                 seenPieces.add(name);
                 lastPieceAt = Date.now();
@@ -645,6 +646,12 @@ async function runMeetingsRecording(context: ArmContext): Promise<string | null>
     }
 
     return seenPieces.size < MEETING_PIECES ? `${seenPieces.size} of ${MEETING_PIECES} pieces appeared` : null;
+}
+
+/** The piece folders that appear from now on: a reused scratch home still holds those of earlier recordings. */
+export function pieceWatcher(root: string): () => string[] {
+    const earlier = new Set(pieceFolders(root));
+    return () => pieceFolders(root).filter((folder) => !earlier.has(folder));
 }
 
 /** The open piece folders of every recording in a meetings store (`<meeting>/.piece/d<display>-<n>`). */
@@ -938,6 +945,19 @@ export function defaultArms(displays: number): string[] {
     return Object.keys(ARMS).filter((arm) => !ARMS[arm].optIn && (ARMS[arm].displays ?? 1) <= displays);
 }
 
+/** The arms of one batch on a Mac with this many displays, or why the batch cannot run at all. */
+export function selectArms(named: string[] | undefined, displays: number): { arms: string[] } | { problem: string } {
+    if (displays < 1) {
+        return { problem: "could not list the displays: `ax-tool screens` failed or named none" };
+    }
+
+    if (named?.includes("A10") && displays < 2) {
+        return { problem: "A10 switches between two displays; this Mac shows one" };
+    }
+
+    return { arms: named ?? defaultArms(displays) };
+}
+
 async function readDisplays(axTool: string): Promise<number[]> {
     const listed = parseMessage((await boundedRun({ argv: [axTool, "screens"], timeoutMs: 15_000 })).stdout);
     const screens = Array.isArray(listed?.screens) ? listed.screens : [];
@@ -1016,12 +1036,14 @@ async function main(): Promise<number> {
         launcher: launcher ? [launcher] : [],
         displays: await readDisplays(axTool),
     };
-    if (named?.includes("A10") && bins.displays.length < 2) {
-        ui.err("A10 switches between two displays; this Mac shows one");
+    const selection = selectArms(named, bins.displays.length);
+
+    if ("problem" in selection) {
+        ui.err(selection.problem);
         return 1;
     }
 
-    const armIds = named ?? defaultArms(bins.displays.length);
+    const armIds = selection.arms;
 
     ui.info(`compiling the victim and the aggressor into ${join(runDir, "bin")}`);
     await Promise.all([compile("victim.swift", bins.victim), compile("aggressor.swift", bins.aggressor)]);
