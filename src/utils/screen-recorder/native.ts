@@ -493,7 +493,12 @@ function captureResultOf(options: {
     );
 }
 
-const SWITCH_TIMEOUT_MS = 5_000;
+/**
+ * Longer than the recorder's own limit for a switch (`liveSwitchDeadline` in ax-tool's Record.swift, 10 s), so its answer
+ * comes first. Past it a finished switch would leave the recording on a display nobody here knows of, and a late refusal
+ * would be read as the answer to a settings command.
+ */
+const SWITCH_TIMEOUT_MS = 12_000;
 
 const controlEvent = z.discriminatedUnion("event", [
     audioLevelEvent,
