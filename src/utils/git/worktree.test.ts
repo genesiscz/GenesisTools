@@ -12,13 +12,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { shareTrackedFiles } from "@genesiscz/utils/git/share-source";
+import { sameBytes, shareTrackedFiles } from "@genesiscz/utils/git/share-source";
 import {
     getMainRepoRootSync,
     listWorktrees,
     resolveWorktreeBasePath,
     worktreeByBranch,
 } from "@genesiscz/utils/git/worktree";
+import { logger } from "@genesiscz/utils/logger";
 import { getCloneId, supportsClone } from "@genesiscz/utils/macos/apfs";
 
 /** `getMainRepoRootSync` answers "which checkout owns this directory" for two
@@ -225,9 +226,27 @@ describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
         writeFileSync(join(main, "src", "edited.ts"), "two\n");
         writeFileSync(join(main, ".git", "worktrees", "linked", "index.lock"), "");
 
-        await shareTrackedFiles({ from: main, to: worktree }).catch(() => {});
+        await shareTrackedFiles({ from: main, to: worktree }).catch((err) => {
+            logger.debug({ err }, "sharing failed with a locked index");
+        });
 
         expect(read(worktree, "src/edited.ts")).toBe("one\n");
+    });
+
+    it("compares in chunks to the last byte and the full length", async () => {
+        const left = join(outer, "compare-left");
+        const right = join(outer, "compare-right");
+        writeFileSync(left, "0123456789");
+
+        for (const [content, same] of [
+            ["0123456789", true],
+            ["012345678x", false],
+            ["012345678", false],
+            ["0123456789a", false],
+        ] as const) {
+            writeFileSync(right, content);
+            expect(await sameBytes(left, right, 4)).toBe(same);
+        }
     });
 
     itClones("a later edit on one side never shows on the other", async () => {

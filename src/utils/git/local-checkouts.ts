@@ -245,14 +245,15 @@ export function discoverCheckouts({ roots, maxDepth = 3 }: DiscoverOptions): Loc
     const perRepo = [...commonDirs].map(checkoutsOfCommonDir);
     const checkouts = perRepo.flat();
     // One line per scan: a line per repo without a usable remote was 1.8 GB of the day log on 2026-12-20.
+    // A repo yields none with no usable remote, and also with a separate git dir and no linked worktree.
     const skipped = [...commonDirs].filter((_, index) => perRepo[index].length === 0);
     log.debug(
         {
             roots,
             repos: commonDirs.size,
             checkouts: checkouts.length,
-            withoutRemote: skipped.length,
-            withoutRemoteSample: skipped.slice(0, 10),
+            withoutCheckouts: skipped.length,
+            withoutCheckoutsSample: skipped.slice(0, 10),
         },
         "discovered checkouts"
     );
