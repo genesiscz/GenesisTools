@@ -1730,6 +1730,45 @@ describe("a changed voice", () => {
             expect(plan.usable.map(({ owner }) => owner.name)).toEqual(["Bob Example", "Alice Example"]);
         });
 
+        test("a sample that only its own side may use reaches the kept voice of that side", async () => {
+            const { store, create, config, taught } = await library();
+            const meeting = await create("Retro");
+            const print = {
+                meeting: taught,
+                sourceSha: "a".repeat(64),
+                seat: "call" as const,
+                track: "system" as const,
+                fromSec: 100,
+                toSec: 105,
+                embedding: ALICE,
+                confirmedAt: now,
+            };
+            const plan = (seat: "mic" | "call", known: UsableRow[]) =>
+                planVoiceRound({
+                    store,
+                    config: config(),
+                    round: { ...round, meetings: {} },
+                    known,
+                    heard: async ({ id }) => (id === meeting ? voice(ALICE).map((one) => ({ ...one, seat })) : []),
+                    source,
+                });
+            // Before the sample only Bob's saved voice is near.
+            const before = (await plan("call", [])).usable;
+            insertVoiceSample({
+                project: "work",
+                owner: { name: "Alice Example" },
+                model: "campplus:enc",
+                print,
+                source: { ...sourceForVoicePrint(print, taught, "line"), lineKey: '["fact-v1","g"]' },
+                origin: "enrol",
+                acquiredBy: "manual",
+            });
+
+            const runs = async (seat: "mic" | "call") => (await plan(seat, before)).meetings.map((one) => one.meeting);
+            expect(await runs("call")).toEqual([meeting]);
+            expect(await runs("mic")).toEqual([]);
+        });
+
         test("a sample that is refused takes the name back, one more of a known voice changes nothing", async () => {
             const { store, create, teach, config } = await library();
             const bad = teach();

@@ -1,3 +1,4 @@
+import type { Seat } from "../../sound";
 import type { PhysicalSpan, VerifiedPcm } from "../signal/VerifiedPcm";
 import type { DetectionMemory } from "./KeptDetections";
 import type { AnonymousTurn, TurnResult } from "./turns";
@@ -20,6 +21,8 @@ export interface TurnRequest {
     readonly kept?: DetectionMemory;
     /** Answer from `kept` alone and never start the detector: a recording that nobody heard yet is unavailable. */
     readonly heardOnly?: boolean;
+    /** The side the recording is of, kept with its voices so another meeting compares side with side. */
+    readonly seat?: Seat;
     readonly timeoutMs: number;
     readonly signal?: AbortSignal;
 }

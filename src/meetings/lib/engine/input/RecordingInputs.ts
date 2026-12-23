@@ -586,6 +586,7 @@ export class RecordingInputs {
                         capture: this.request.capture,
                         kept: KeptDetections.of(this.request.opened.store.folder(this.request.opened.record.id)),
                         heardOnly: this.request.heardOnly,
+                        seat,
                     },
                     signal,
                 })
@@ -750,7 +751,7 @@ export class RecordingInputs {
         });
         const { opened } = this.request;
         await KeptDetections.of(opened.store.folder(opened.record.id)).keepSorted(
-            { pcmDigest: pcm.address.pcmDigest, turns },
+            { pcmDigest: pcm.address.pcmDigest, turns, encoder: route.embeddingDigest },
             sorted
         );
         return sorted ? route.withVoices(sorted) : route;

@@ -573,7 +573,7 @@ describe("kept detections", () => {
                 { group: "1", vector: [0, 1], seconds: 1 },
             ],
         };
-        const from = { pcmDigest: found.pcmDigest, turns: heard.turns };
+        const from = { pcmDigest: found.pcmDigest, turns: heard.turns, encoder: digests.embeddingDigest };
         await store.keepSorted(from, sorted);
         const voices = async () => (await new KeptDetections(file, versions).heard()).map((one) => one.voices.length);
 
@@ -586,6 +586,33 @@ describe("kept detections", () => {
         await store.keepSorted(from, sorted);
         await store.keep(key, { ...heard, turns: [turn("0", [0, 2])] });
         expect(await voices()).toEqual([1]);
+        // Voices sorted under another encoder are no voices of this one.
+        await store.keep(key, heard);
+        await store.keepSorted(from, undefined);
+        await store.keepSorted({ ...from, encoder: "f".repeat(64) }, sorted);
+        expect(await voices()).toEqual([1]);
+    });
+
+    test("an edited row gives no voice to a comparison, and the side of a row is added when a run finds it", async () => {
+        const { KeptDetections, file, found, key } = await kept();
+        const store = new KeptDetections(file, versions);
+        const { recordingGrid } = await import("./RecordingTurns");
+        const { globalLocalVoices, globalRule } = await import("./GlobalVoices");
+        const settings = { recordingGrid, globalRule, globalLocalVoices, frameRuntime: "1.0.0" };
+        const runtime = { backend: "global", version: "1.0.0", nativeDigest: "a".repeat(64), ...digests, settings };
+        await store.keep(key, { ...found, runtime });
+        expect((await store.heard()).map((one) => one.seat)).toEqual([undefined]);
+        expect(await store.find({ ...key, seat: "call" })).toEqual({ ...found, runtime });
+        expect((await store.heard()).map((one) => one.seat)).toEqual(["call"]);
+
+        const text = readFileSync(file, "utf8");
+        for (const [from, to] of [
+            ["0.25", "0.75"],
+            ['"call"', '"mic"'],
+        ] as const) {
+            writeFileSync(file, text.replace(from, to));
+            expect(await store.heard()).toEqual([]);
+        }
     });
 
     test("the voice of a line is measured once, and another sound or model measures again", async () => {
@@ -593,6 +620,7 @@ describe("kept detections", () => {
         const { VerifiedPcm, file, pcm } = await kept();
         const store = new KeptLineVoices(join(file, "..", KEPT_LINE_VOICES_FILE));
         let measured = 0;
+
         const encoder = (model: string) => ({
             id: "fixture",
             model,
@@ -625,6 +653,9 @@ describe("kept detections", () => {
         expect((await read(louder.address)).measured).toBe(2);
         // The first sound is still there beside the others.
         expect((await read(pcm.address)).measured).toBe(0);
+        // A value that decodes to no vector is measured again, not read as a line without a voice.
+        writeFileSync(store.file, readFileSync(store.file, "utf8").replace(/"0-8000":"[^"]*"/g, '"0-8000":"AAAA"'));
+        expect(await read(pcm.address)).toEqual({ ...first, measured: 1 });
         expect(statSync(store.file).mode & 0o077).toBe(0);
     });
 

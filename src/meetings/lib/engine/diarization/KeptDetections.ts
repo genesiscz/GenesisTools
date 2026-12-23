@@ -9,6 +9,7 @@ import { packageStoreDir } from "@genesiscz/utils/package-store";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { z } from "zod";
+import type { Seat } from "../../sound";
 import type { PhysicalAddress } from "../signal/VerifiedPcm";
 import type { Detection, TurnVoice } from "./Diarizer";
 import { globalLocalVoices, globalRule } from "./GlobalVoices";
@@ -42,9 +43,11 @@ const emptySchema = z.strictObject({
 });
 const rowSchema = z.strictObject({
     key: z.string(),
-    /** Over the key and the value: a file that somebody edited is a miss. */
+    /** Over the key, the value and the seat: a file that somebody edited is a miss. */
     digest: z.string(),
     value: z.discriminatedUnion("kind", [detectionSchema, emptySchema]),
+    /** The side the recording was heard on. Absent in a row of before; the next run of the meeting adds it. */
+    seat: z.enum(["mic", "call"]).optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(VERSION), rows: z.array(rowSchema) });
 type Row = z.infer<typeof rowSchema>;
@@ -58,8 +61,16 @@ const sortedSchema = z.strictObject({
 const sortedFileSchema = z.strictObject({ version: z.literal(VERSION), rows: z.array(sortedSchema) });
 type SortedVoices = z.infer<typeof sortedSchema>;
 
-const sortedOf = (pcmDigest: string, turns: readonly AnonymousTurn[]) =>
-    sha256Json([pcmDigest, turns.map(({ fromSample, toSample, group }) => [fromSample, toSample, group])]);
+const sortedOf = (pcmDigest: string, turns: readonly AnonymousTurn[], encoder: string | undefined) =>
+    sha256Json([
+        pcmDigest,
+        turns.map(({ fromSample, toSample, group }) => [fromSample, toSample, group]),
+        // Vectors of one encoder say nothing under another.
+        encoder ?? null,
+    ]);
+
+const rowDigest = ({ key, value, seat }: Omit<Row, "digest">) => sha256Json([key, value, ...(seat ? [seat] : [])]);
+const intact = (row: Row) => row.digest === rowDigest(row);
 
 /** Everything a detection depends on, except the runtime's version, which is read here. */
 export interface DetectionKey {
@@ -68,11 +79,15 @@ export interface DetectionKey {
     readonly segmentationDigest: string;
     readonly embeddingDigest: string;
     readonly maxVoices?: number;
+    /** Kept beside the detection, not part of its identity: the same sound is found under either side. */
+    readonly seat?: Seat;
 }
 
 /** The anonymous voices of one recording and when each one speaks, with the digest of the model of their vectors. */
 export interface KeptVoices {
     readonly encoder: string;
+    /** The side the recording was heard on; unknown for a detection kept before this was written. */
+    readonly seat?: Seat;
     readonly turns: ReadonlyArray<{ readonly group: string; readonly fromSec: number; readonly toSec: number }>;
     readonly voices: ReadonlyArray<{
         readonly group: string;
@@ -124,8 +139,12 @@ export class KeptDetections implements DetectionMemory {
     async find(key: DetectionKey): Promise<Detection | undefined> {
         const id = this.id(key);
         const row = id && (await this.rows()).find((one) => one.key === id);
-        if (!row || row.digest !== sha256Json([row.key, row.value]) || row.value.pcmDigest !== key.address.pcmDigest) {
+        if (!row || !intact(row) || row.value.pcmDigest !== key.address.pcmDigest) {
             return undefined;
+        }
+
+        if (key.seat && row.seat !== key.seat) {
+            await this.write(row.key, row.value, key.seat);
         }
 
         return row.value;
@@ -140,10 +159,17 @@ export class KeptDetections implements DetectionMemory {
         const versions = this.versions();
         const recordings = new Map<string, KeptVoices>();
         const sorted = new Map((await this.sortedRows()).map((row) => [row.of, row]));
-        for (const { value } of await this.rows()) {
+        for (const row of await this.rows()) {
+            if (!intact(row)) {
+                continue;
+            }
+
+            const { value, seat } = row;
             const { runtime } = value.kind === "ok" ? value : {};
             const { voices = [], turns = [] } =
-                value.kind === "ok" ? (sorted.get(sortedOf(value.pcmDigest, value.turns)) ?? value) : {};
+                value.kind === "ok"
+                    ? (sorted.get(sortedOf(value.pcmDigest, value.turns, runtime?.embeddingDigest)) ?? value)
+                    : {};
             const {
                 recordingGrid: grid,
                 globalRule: rule,
@@ -157,6 +183,7 @@ export class KeptDetections implements DetectionMemory {
             ) {
                 recordings.set(value.pcmDigest, {
                     encoder: runtime.embeddingDigest,
+                    ...(seat ? { seat } : {}),
                     voices,
                     turns: turns.map(({ group, fromSample, toSample }) => ({
                         group,
@@ -186,11 +213,20 @@ export class KeptDetections implements DetectionMemory {
                     ? rest
                     : { kind: rest.kind, reason: rest.reason, turns: [], pcmDigest: rest.pcmDigest }
             );
-            const row: Row = { key: id, digest: sha256Json([id, value]), value };
+            await this.write(id, value, key.seat);
+        } catch (error) {
+            log.warn({ error, file: this.file }, "the found voices could not be kept; the next run listens again");
+        }
+    }
+
+    /** Never fails the run, like `keep`. */
+    private async write(key: string, value: Row["value"], seat: Seat | undefined): Promise<void> {
+        const row: Row = { key, value, ...(seat ? { seat } : {}), digest: rowDigest({ key, value, seat }) };
+        try {
             await withFileLock(
                 `${this.file}.lock`,
                 async () => {
-                    const others = (await this.rows()).filter((one) => one.key !== id);
+                    const others = (await this.rows()).filter((one) => one.key !== key);
                     const rows = [...others, row].slice(-MAX_ROWS);
                     atomicWriteFileSync(this.file, SafeJSON.stringify({ version: VERSION, rows }), { mode: 0o600 });
                 },
@@ -206,10 +242,10 @@ export class KeptDetections implements DetectionMemory {
      * between meetings (`heard`) reads the voices that the meeting itself was named with.
      */
     async keepSorted(
-        from: { pcmDigest: string; turns: readonly AnonymousTurn[] },
+        from: { pcmDigest: string; turns: readonly AnonymousTurn[]; encoder: string | undefined },
         sorted: { turns: readonly AnonymousTurn[]; voices: readonly TurnVoice[] } | undefined
     ): Promise<void> {
-        const of = sortedOf(from.pcmDigest, from.turns);
+        const of = sortedOf(from.pcmDigest, from.turns, from.encoder);
         try {
             const row = sorted && sortedSchema.parse({ of, rule: sha256Json(voicePartsRule), ...sorted });
             const known = (await this.sortedRows()).find((one) => one.of === of);

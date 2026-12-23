@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { meetingItemSchema } from "@genesiscz/utils/meetings/record";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import { meetingVoices } from "../../shared-voices/read";
 import type { LineLabel } from "../../speaker-labels/types";
 import { groupAnchors, nameGroupsByAnswers } from "./GroupAnchors";
 import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
@@ -513,6 +515,35 @@ describe("nameGroupsByLibrary", () => {
         expect(names([voice("a", heard(alice)), voice("b", heard(bob))], ["Alice Example", "Karel Example"])).toEqual([
             ["a", "Alice Example", "guess", "any-seat"],
         ]);
+    });
+});
+
+describe("meetingVoices", () => {
+    test("a kept voice fits only a record voice of its own side, and one of an unknown side fits none", () => {
+        const item = {
+            id: "i1",
+            kind: "speaker-range" as const,
+            status: "suggested" as const,
+            fromSec: 0,
+            toSec: 60,
+            label: "Room",
+            rules: [],
+            suggestedAt: "2026-03-02T09:00:00Z",
+            evidence: { voiceGroup: "v", seat: "call", witnesses: { state: "voice-only", people: "voices" } },
+        };
+        const found = (seat?: "mic" | "call") =>
+            meetingVoices({ id: "m", items: [meetingItemSchema.parse(item)] }, [
+                {
+                    encoder: "enc",
+                    ...(seat ? { seat } : {}),
+                    turns: [{ group: "0", fromSec: 0, toSec: 60 }],
+                    voices: [{ group: "0", vector: [1, 0], seconds: 60 }],
+                },
+            ]).map(({ voice }) => voice);
+
+        expect(found("call")).toEqual(["v"]);
+        expect(found("mic")).toEqual([]);
+        expect(found()).toEqual([]);
     });
 });
 

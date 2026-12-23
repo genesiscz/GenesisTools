@@ -211,12 +211,13 @@ function namesOf(
     const { view, listed, owner } = options;
     const { model } = view.library;
     return new Map(
-        recordings.flatMap(({ encoder, voices }, recording) => {
+        recordings.flatMap(({ encoder, seat, voices }, recording) => {
             const names = nameGroupsByLibrary({
                 groups: voices
                     .filter(({ seconds }) => seconds >= openList.minSeconds)
                     .map((voice) => ({
                         ...voice,
+                        seat,
                         group: `${recording}/${voice.group}`,
                         ...(model.endsWith(`:${encoder}`) ? { model } : {}),
                     })),

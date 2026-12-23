@@ -126,8 +126,15 @@ export function longVoicesOf(input: {
 }
 
 /** What a person can change under the witnesses: who sat where, and who was there. Another list is another fact. */
-function factsDigest({ seats, participants, attendance }: MeetingRecord): string {
-    return sha256Json([seats ?? null, participants.map(({ name, self }) => [name, self ?? false]), attendance ?? null]);
+function factsDigest({ seats, participants, attendance, speakers }: MeetingRecord): string {
+    const renamed = Object.entries(speakers.labels).sort(([a], [b]) => a.localeCompare(b));
+    return sha256Json([
+        seats ?? null,
+        participants.map(({ name, self }) => [name, self ?? false]),
+        attendance ?? null,
+        // Only where there are renames, so the pairs kept of an unrenamed meeting stay valid.
+        ...(renamed.length > 0 ? [renamed] : []),
+    ]);
 }
 
 /** Keeps the long voices beside the meeting, only where whole voices teach. A failed write loses a sample, never the run. */
@@ -287,8 +294,8 @@ function answeredGroup(
     return [...spoken].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))[0]?.[0];
 }
 
-/** What the whole voice of a meeting without a project says as its project. No project has this name. */
-export const NO_PROJECT = "no-project";
+/** What the whole voice of a meeting without a project says as its project. `projectNameSchema` refuses it. */
+export const NO_PROJECT = "(no project)";
 
 export interface WholeVoice {
     readonly sample: VoiceSample;
