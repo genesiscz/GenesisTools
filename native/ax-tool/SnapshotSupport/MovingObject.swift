@@ -135,17 +135,20 @@ public struct MovingObject {
         return place
     }
 
-    /// The place at `time`, or nil while one more frame is needed to tell how the object moves.
-    public static func place(_ sightings: [Sighting], at time: Double) -> CGPoint? {
+    /// The place at `time`, or nil while one more frame is needed to tell how the object moves, or when the object would
+    /// be outside the picture by then. `seenAt` is when the frames were read: only that says whether the object is
+    /// still, because a slow check moves `time` on while no newer frame is looked at.
+    public static func place(_ sightings: [Sighting], at time: Double, seenAt: Double? = nil) -> CGPoint? {
         guard let last = sightings.last else { return nil }
-        if time - last.time > stillAfter { return last.place }
+        if (seenAt ?? time) - last.time > stillAfter { return last.place }
         guard sightings.count > 1 else { return nil }
         let before = sightings[sightings.count - 2]
         let gap = last.time - before.time
         // A longer gap is a pause, and the speed before it says nothing.
         guard gap > 0, gap <= stillAfter else { return nil }
         let share = (time - last.time) / gap
-        return CGPoint(x: last.place.x + (last.place.x - before.place.x) * share,
-                       y: last.place.y + (last.place.y - before.place.y) * share)
+        let place = CGPoint(x: last.place.x + (last.place.x - before.place.x) * share,
+                            y: last.place.y + (last.place.y - before.place.y) * share)
+        return (0..<1).contains(place.x) && (0..<1).contains(place.y) ? place : nil
     }
 }

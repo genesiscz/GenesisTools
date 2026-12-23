@@ -179,6 +179,7 @@ extension LiveNotifications {
             (sheet.map { [$0] } ?? children).reversed().map { ($0, 1, CGRect.infinite) }
         var found: [ReactionElement] = []
         var elements: [AXUIElement] = []
+        let displays = activeDisplayBounds()
         let names = ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXChildren", "AXPosition", "AXSize"]
         while let (element, depth, clip) = stack.popLast(), elements.count < 4000 {
             var raw: CFArray?
@@ -195,7 +196,7 @@ extension LiveNotifications {
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText",
-                                         onView: isOnView(frame, clip: clip)))
+                                         onView: isReadable(role: role, frame: frame, clip: clip, displays: displays)))
             let inner = reactionClip(clip, role: role, frame: frame)
             // A busy app: the next poll reads this list again. To ask it for every row would make it busier.
             let list: LongList?

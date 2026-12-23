@@ -80,12 +80,16 @@ final class LiveFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         if history.record(gray, captured: captured) { wake.signal() }
     }
 
-    /// The last two frames that differ, oldest first.
-    func recent() -> [(captured: Double, image: ColorImage)] {
-        queue.sync { failed ? [] : colors.frames }
+    /// The last two frames that differ, oldest first. nil when the capture stopped, which is not a picture without the object.
+    func recent() -> [(captured: Double, image: ColorImage)]? {
+        queue.sync { failed ? nil : colors.frames }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
+        captureStopped()
+    }
+
+    func captureStopped() {
         queue.async { [self] in
             failed = true
             wake.signal()

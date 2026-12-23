@@ -5,8 +5,8 @@ import SnapshotSupport
 /// Read once per process: the setting cannot change under a running command.
 private let takeoverCheckEnabled = takeoverCornerEnabled(ProcessInfo.processInfo.environment)
 
-/// Every active display, so the pure check can pick the main one (the display at the origin).
-private func activeDisplayBounds() -> [CGRect] {
+/// Every active display in global coordinates. The takeover check picks the main one (the display at the origin).
+func activeDisplayBounds() -> [CGRect] {
     var count: UInt32 = 0
     guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else {
         return []
