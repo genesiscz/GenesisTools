@@ -339,6 +339,43 @@ describe("what each source of a meeting gave", () => {
         expect(textsOf([wispr]).speaking).toBe("Read for 40 of 58 minutes. No new mark was saved for 18 minutes.");
     });
 
+    const soundOf = (fromSec: number, toSec: number, seats: Array<"mic" | "call">) =>
+        seats.map((seat) => ({
+            kind: seat === "mic" ? ("source-mic" as const) : ("system" as const),
+            seat,
+            processing: "raw" as const,
+            from: { kind: "recorder" as const },
+            pieces: [{ path: "a.m4a", zeroSec: fromSec, durationSec: toSec - fromSec }],
+            clock: "stamp" as const,
+        }));
+
+    test("halves of the sound in two sources are complete, and only when each side is", () => {
+        const half = (id: string, fromSec: number, toSec: number, seats: Array<"mic" | "call">) =>
+            reported({ id, label: id, tracks: soundOf(fromSec, toSec, seats) });
+        const first = half("first", 0, LENGTH / 2, ["mic", "call"]);
+
+        expect(describeOf([first, half("second", LENGTH / 2, LENGTH, ["mic", "call"])]).incomplete).not.toContain(
+            "sound"
+        );
+        expect(describeOf([first, half("second", LENGTH / 2, LENGTH, ["mic"])]).incomplete).toContain("sound");
+    });
+
+    test("a source whose evidence failed still tells its words and its sound", () => {
+        const texts = textsOf([
+            reported({
+                id: "a",
+                label: "First",
+                ownsWords: true,
+                failure: "unreadable",
+                tracks: soundOf(0, LENGTH, ["mic", "call"]),
+            }),
+        ]);
+
+        expect(texts.words).toStartWith("412 lines");
+        expect(texts.sound).toBe("The microphone and the call, for all 58 minutes.");
+        expect(texts.speaking).toBe("Not read: unreadable.");
+    });
+
     test("two sources that fill each other's holes leave nothing incomplete, and a failed one says why", () => {
         const span = (fromMin: number, toMin: number) => ({
             channels: [{ fromSec: fromMin * MINUTE, toSec: toMin * MINUTE }],

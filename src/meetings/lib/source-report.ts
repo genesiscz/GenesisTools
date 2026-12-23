@@ -117,8 +117,14 @@ class Amounts {
     }
 }
 
-/** `spans`: where the source has the fact, so that two sources that fill each other's holes count as complete. */
-type FactBody = Omit<SourceFactReport, "fact" | "label"> & { spans?: readonly EvidenceSpan[] };
+/**
+ * `spans`: where the source has the fact, so that two sources that fill each other's holes count as complete.
+ * `seats`: the same for sound, where the microphone and the call each have to be complete by themselves.
+ */
+type FactBody = Omit<SourceFactReport, "fact" | "label"> & {
+    spans?: readonly EvidenceSpan[];
+    seats?: Record<Seat, readonly EvidenceSpan[]>;
+};
 type FactReader = (one: ReportedSource, input: SourceReportInput, amounts: Amounts) => FactBody;
 
 const none = (text: string): FactBody => ({ state: "none", text });
@@ -217,9 +223,10 @@ const READERS: Record<ReportedFact, FactReader> = {
     sound: ({ tracks }, _input, amounts) => {
         const spans = (seat: Seat) =>
             tracks.filter((track) => track.seat === seat).flatMap((track) => track.pieces.map(pieceSpan));
+        const seats = { mic: spans("mic"), call: spans("call") };
         const sides = [
-            { name: "the microphone", sec: lengthOf(spans("mic"), amounts.lengthSec) },
-            { name: "the call", sec: lengthOf(spans("call"), amounts.lengthSec) },
+            { name: "the microphone", sec: lengthOf(seats.mic, amounts.lengthSec) },
+            { name: "the call", sec: lengthOf(seats.call, amounts.lengthSec) },
         ];
         const [mic, call] = sides.map(({ sec }) => amounts.share(sec));
         const kept = sides.filter(({ sec }) => sec > 0);
@@ -238,10 +245,14 @@ const READERS: Record<ReportedFact, FactReader> = {
         return {
             state: amounts.isWhole(coveredSec) ? "whole" : "part",
             coveredSec: kept.length === 1 ? kept[0]!.sec : coveredSec,
+            seats,
             text,
         };
     },
 };
+
+/** The facts that come out of the source's evidence; its words and its tracks load without it. */
+const NEEDS_EVIDENCE: ReadonlySet<SourceFact> = new Set(["channels", "speaking", "participants"]);
 
 /** A fact that a meeting without a call window cannot have, so its absence is no hole. */
 const NEEDS_CALL_WINDOW: ReadonlySet<SourceFact> = new Set(["speaking", "participants"]);
@@ -266,9 +277,14 @@ function summaryOf(sources: readonly SourceReport[], incomplete: readonly Report
 export function describeSources(input: SourceReportInput): MeetingSourcesReport {
     const amounts = new Amounts(input.lengthSec);
     const covered = new Map<ReportedFact, EvidenceSpan[]>();
+    const seats: Record<Seat, EvidenceSpan[]> = { mic: [], call: [] };
     const sources = input.sources.map((one): SourceReport => {
         const facts = REPORTED_FACTS.map((fact): SourceFactReport => {
-            const { spans, ...body }: FactBody = one.failure
+            const {
+                spans,
+                seats: heard,
+                ...body
+            }: FactBody = one.failure && NEEDS_EVIDENCE.has(fact)
                 ? none(sentence(`Not read: ${one.failure}`))
                 : one.source.facts.includes(fact)
                   ? READERS[fact](one, input, amounts)
@@ -279,6 +295,8 @@ export function describeSources(input: SourceReportInput): MeetingSourcesReport 
             }
 
             covered.set(fact, [...(covered.get(fact) ?? []), ...(spans ?? [])]);
+            seats.mic.push(...(heard?.mic ?? []));
+            seats.call.push(...(heard?.call ?? []));
             return { fact, label: LABELS[fact], ...body };
         });
         return { id: one.source.id, label: one.source.label, ownsWords: one.ownsWords, facts };
@@ -287,7 +305,9 @@ export function describeSources(input: SourceReportInput): MeetingSourcesReport 
         (fact) =>
             !(input.noCallWindow && NEEDS_CALL_WINDOW.has(fact)) &&
             !sources.some((one) => one.facts.some((row) => row.fact === fact && row.state === "whole")) &&
-            !amounts.isWhole(lengthOf(covered.get(fact) ?? [], input.lengthSec))
+            !(fact === "sound" ? [seats.mic, seats.call] : [covered.get(fact) ?? []]).every((spans) =>
+                amounts.isWhole(lengthOf(spans, input.lengthSec))
+            )
     );
     return {
         meeting: input.meeting,
