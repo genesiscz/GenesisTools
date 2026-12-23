@@ -442,6 +442,39 @@ test("duplicate mute events keep the first boundary until unmuted", () => {
     expect(showText(record)).not.toContain("sound lost");
 });
 
+test("sound missing before the first file stays lost after a take-over, also when no failure was reported", () => {
+    const zero = Date.parse("2026-11-03T12:00:00.000Z");
+    const lossOf = (changes: audioSession.AudioCaptureChange[]) => {
+        const folder = mkdtempSync(join(tmpdir(), "first-file-loss-"));
+        mkdirSync(join(folder, "audio"));
+        writeFileSync(join(folder, "audio/mic.m4a"), "sound");
+        soundModule.appendAudioRow(folder, {
+            file: "audio/mic.m4a",
+            source: "mic",
+            at: new Date(zero + 20_000).toISOString(),
+            durationMs: 10_000,
+            mutedSpans: [],
+        });
+        soundLoss.markMeetingSoundLoss({
+            folder,
+            files: new Set(["audio/mic.m4a"]),
+            changes,
+            spans: [],
+            stoppedMs: zero + 30_000,
+            sources: ["mic"],
+        });
+        return soundLoss.lostSound(folder);
+    };
+    const takeover = { kind: "device", source: "mic", atMs: zero + 10_000, untilMs: zero + 20_000 } as const;
+
+    expect(lossOf([{ kind: "failure", source: "mic", reason: "gone", atMs: zero + 10_000 }, takeover])).toEqual({
+        mic: 10,
+    });
+    expect(lossOf([{ ...takeover, atMs: zero, lost: true }])).toEqual({ mic: 20 });
+    // A plain change of the device says nothing about missing sound.
+    expect(lossOf([takeover])).toEqual({});
+});
+
 test("sound lost at a change of the microphone names its cause, and only a microphone that never came back ends the track", () => {
     const zero = Date.parse("2026-11-03T12:00:00.000Z");
     const lossOf = (changes: audioSession.AudioCaptureChange[]) => {

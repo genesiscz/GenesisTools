@@ -251,22 +251,28 @@ export function markMeetingSoundLoss(options: {
         if (!options.sources.includes(source)) {
             continue;
         }
-        const failures = changes.flatMap((change) => {
-            const hits =
-                change.kind === "failure" &&
-                (change.source === undefined ||
-                    (change.source === source &&
-                        // Another microphone took over: the sound went on.
-                        !changes.some(
-                            (later) =>
-                                later.kind === "device" &&
-                                later.source === source &&
-                                later.resumed !== false &&
-                                later.untilMs > change.atMs
-                        )));
-            return hits ? [change] : [];
-        });
-        const first = failures[0];
+        const reported = changes.flatMap((change) =>
+            change.kind === "failure" && (change.source ?? source) === source ? [change] : []
+        );
+        const failures = reported.filter(
+            (failure) =>
+                failure.source === undefined ||
+                // Another microphone took over: the sound went on.
+                !changes.some(
+                    (later) =>
+                        later.kind === "device" &&
+                        later.source === source &&
+                        later.resumed !== false &&
+                        later.untilMs > failure.atMs
+                )
+        );
+        // Before the first file nothing else can say what is missing, and a later take-over does not undo it.
+        const takenOver = changes.flatMap((change) =>
+            change.kind === "device" && change.source === source && change.lost
+                ? [{ atMs: change.atMs, reason: change.reason ?? "no sound from the microphone" }]
+                : []
+        );
+        const first = [...reported, ...takenOver].sort((a, b) => a.atMs - b.atMs)[0];
         const last = failures.at(-1);
         if (
             first &&
