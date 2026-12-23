@@ -62,7 +62,9 @@ function dotRows(run: BenchRun): string[][] {
         }
 
         const series = seriesOf(run).filter((s) => s.name === name);
-        const all = summarizeSample(trials.flatMap((t) => t.samples?.reactionMs ?? []));
+        // A failed game keeps its samples and counts for nothing, here as in the score.
+        const measured = trials.filter((t) => t.outcome === "measured");
+        const all = summarizeSample(measured.flatMap((t) => t.samples?.reactionMs ?? []));
         const reaction = all
             ? [
                   [

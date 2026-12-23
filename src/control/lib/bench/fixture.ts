@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { signalVerified, stillRuns } from "@app/benchmark/lib/signal";
 import { Executor } from "@genesiscz/utils/cli/executor";
 import { logger } from "@genesiscz/utils/logger";
+import { findProcesses } from "@genesiscz/utils/process/processes";
 import { type FixtureRow, parseFixtureLog } from "./fixture-log";
 import { FIXTURE_SOURCE, fixtureHash } from "./source";
 import { benchDir } from "./store";
@@ -87,45 +88,74 @@ async function until<T>(deadlineMs: number, read: () => T | undefined, signal?: 
     }
 }
 
+/** What `withFixture` asks of the Mac, so a test can stand in for it. */
+export interface FixtureHost {
+    build(signal?: AbortSignal): Promise<string>;
+    open(args: string[], signal?: AbortSignal): Promise<{ success: boolean; stderr: string }>;
+    /** The pids of the fixtures started with this text on their command line. */
+    find(marker: string, app: string): number[];
+    quit(pid: number): Promise<void>;
+}
+
+const macHost: FixtureHost = {
+    build: ensureFixture,
+    open: (args, signal) => new Executor({ prefix: "open" }).exec(args, { signal, timeout: 30_000 }),
+    find: (marker, app) =>
+        findProcesses({ command: marker })
+            .filter((entry) => entry.command?.startsWith(join(app, "Contents", "MacOS", EXECUTABLE)))
+            .map((entry) => entry.pid),
+    async quit(pid) {
+        signalVerified(pid, isFixture, "SIGTERM");
+        const gone = await until(QUIT_MS, () => (stillRuns(pid, isFixture) ? undefined : true));
+        if (!gone) {
+            signalVerified(pid, isFixture, "SIGKILL");
+        }
+    },
+};
+
 /** Starts the fixture in the background on one scene, and ends it when `use` returns. */
 export async function withFixture<T>(
     options: { scene: string; args?: string[]; seed: number; folder: string; signal?: AbortSignal },
-    use: (fixture: RunningFixture) => Promise<T>
+    use: (fixture: RunningFixture) => Promise<T>,
+    host: FixtureHost = macHost
 ): Promise<T> {
-    const app = await ensureFixture(options.signal);
+    const app = await host.build(options.signal);
     const logPath = join(options.folder, "fixture.jsonl");
     const errorPath = join(options.folder, "fixture.err");
     writeFileSync(logPath, "");
     const rows = () => parseFixtureLog(readFileSync(logPath, "utf8"));
-    // `open -g` starts it without activation, so the app the user works in keeps the keyboard.
-    const opened = await new Executor({ prefix: "open" }).exec(
-        [
-            ...["-n", "-g", "--stdout", logPath, "--stderr", errorPath, app, "--args"],
-            ...["--scene", options.scene, "--seed", String(options.seed), ...(options.args ?? [])],
-        ],
-        { signal: options.signal, timeout: 30_000 }
-    );
-    if (!opened.success) {
-        throw new Error(`The bench fixture did not open: ${opened.stderr.trim()}`);
-    }
-
-    const first = await until(
-        READY_MS,
-        () => rows().find((r) => r.kind === "ready" || r.kind === "error"),
-        options.signal
-    );
-    if (first?.kind !== "ready") {
-        const detail = first?.kind === "error" ? first.error : `no window after ${READY_MS / 1000} s`;
-        throw new Error(`The bench fixture did not start: ${detail}`);
-    }
-
+    // Only the ready row tells the pid. Until then this folder on the command line says which process is ours.
+    const marker = `--trial ${options.folder}`;
+    let pid: number | undefined;
     try {
-        return await use({ pid: first.pid, rows });
+        // `open -g` starts it without activation, so the app the user works in keeps the keyboard.
+        const opened = await host.open(
+            [
+                ...["-n", "-g", "--stdout", logPath, "--stderr", errorPath, app, "--args"],
+                ...["--trial", options.folder, "--scene", options.scene, "--seed", String(options.seed)],
+                ...(options.args ?? []),
+            ],
+            options.signal
+        );
+        if (!opened.success) {
+            throw new Error(`The bench fixture did not open: ${opened.stderr.trim()}`);
+        }
+
+        const first = await until(
+            READY_MS,
+            () => rows().find((r) => r.kind === "ready" || r.kind === "error"),
+            options.signal
+        );
+        if (first?.kind !== "ready") {
+            const detail = first?.kind === "error" ? first.error : `no window after ${READY_MS / 1000} s`;
+            throw new Error(`The bench fixture did not start: ${detail}`);
+        }
+
+        pid = first.pid;
+        return await use({ pid, rows });
     } finally {
-        signalVerified(first.pid, isFixture, "SIGTERM");
-        const gone = await until(QUIT_MS, () => (stillRuns(first.pid, isFixture) ? undefined : true));
-        if (!gone) {
-            signalVerified(first.pid, isFixture, "SIGKILL");
+        for (const running of pid === undefined ? host.find(marker, app) : [pid]) {
+            await host.quit(running);
         }
     }
 }

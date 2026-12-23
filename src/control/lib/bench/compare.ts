@@ -39,14 +39,21 @@ export function judge(before: number[], after: number[], better: Metric["better"
     return lower === (better === "lower") ? "better" : "worse";
 }
 
+/** True when both runs have a total and they are over other tasks, such as two different `--only`. */
+function totalsDiffer(before: Series[], after: Series[]): boolean {
+    const [a, b] = [before, after].map((list) => list.find((s) => s.over)?.over?.join("\0"));
+    return a !== undefined && b !== undefined && a !== b;
+}
+
 export function compareRuns(before: BenchRun, after: BenchRun): Comparison[] {
     if (before.suite !== after.suite) {
         throw new Error(`${before.id} is a ${before.suite} run and ${after.id} is a ${after.suite} run.`);
     }
 
     const key = (s: Series) => `${s.name}\0${s.metric.key}`;
-    const left = new Map(seriesOf(before).map((s) => [key(s), s]));
-    const right = new Map(seriesOf(after).map((s) => [key(s), s]));
+    const [a, b] = [seriesOf(before), seriesOf(after)];
+    const differ = totalsDiffer(a, b);
+    const [left, right] = [a, b].map((list) => new Map(list.filter((s) => !differ || !s.over).map((s) => [key(s), s])));
     return [...new Set([...left.keys(), ...right.keys()])].map((id) => {
         const a = left.get(id);
         const b = right.get(id);
@@ -69,6 +76,9 @@ export function comparisonWarnings(before: BenchRun, after: BenchRun): string[] 
     return [
         ...(before.source.bench !== after.source.bench
             ? ["The bench itself changed between the runs, so the tasks may not be the same."]
+            : []),
+        ...(totalsDiffer(seriesOf(before), seriesOf(after))
+            ? ["The runs played different tasks, so there is no total over them."]
             : []),
         ...(ratio > 2 || ratio < 0.5 ? ["The load of the Mac differs by more than 2x between the runs."] : []),
         ...(before.machine.chip !== after.machine.chip ? ["The runs are from different machines."] : []),

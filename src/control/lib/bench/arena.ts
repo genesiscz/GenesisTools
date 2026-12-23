@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { attach, type Page, probe } from "@app/chrome-devtools/lib/cdp";
 import {
@@ -16,6 +16,7 @@ import { findFreePort } from "@genesiscz/utils/net/free-port";
 import { ARENA_GAMES, type ArenaGame, type ArenaResult, arenaTask, parseArenaResult } from "./arena-games";
 import { withScratch } from "./fixture";
 import { refusal, runExecutor, stored, type TrialPlan } from "./runner";
+import type { BenchExecutor } from "./types";
 
 const { log } = logger.scoped("control-bench");
 const WINDOW = { width: 1200, height: 860 };
@@ -45,7 +46,12 @@ export function arenaFile(root: string, pathname: string): string | undefined {
     }
 
     const path = resolve(root, `.${name.endsWith("/") ? `${name}index.html` : name}`);
-    return path.startsWith(root + sep) && existsSync(path) && statSync(path).isFile() ? path : undefined;
+    if (!path.startsWith(root + sep) || !existsSync(path) || !statSync(path).isFile()) {
+        return undefined;
+    }
+
+    // A link inside the folder may point anywhere, and stat and the file server follow it.
+    return realpathSync(path).startsWith(realpathSync(root) + sep) ? path : undefined;
 }
 
 function serve(root: string) {
@@ -112,7 +118,9 @@ async function withBrowser<T>(url: string, use: (browser: Browser) => Promise<T>
     });
 }
 
-async function waitFor(page: Page, expression: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
+type Evaluating = Pick<Page, "evaluate">;
+
+async function waitFor(page: Evaluating, expression: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
     const deadline = performance.now() + timeoutMs;
     while (performance.now() < deadline) {
         signal.throwIfAborted();
@@ -196,63 +204,69 @@ function explain(result: ArenaResult): string | undefined {
     return result.inputs === 0 ? "no click or key reached the page" : undefined;
 }
 
+/** One game on a page that is open: starts it, lets the executor play, and reads the game's own record. */
+export async function playGame(
+    game: ArenaGame,
+    { executor, signal, pid, page }: { executor: BenchExecutor; signal: AbortSignal; pid: number; page: Evaluating }
+): ReturnType<TrialPlan["play"]> {
+    const view = pageOf(game);
+    if (!(await waitFor(page, view.ready, PAGE_MS, signal))) {
+        throw new Error(`The page of ${game.id} did not open.`);
+    }
+
+    const prompt = String(await page.evaluate(view.prepare));
+    await page.evaluate(view.start);
+    // The game's clock does not wait for the executor, and the executor does not see the game's end.
+    const end = new AbortController();
+    const unplayed = new AbortController();
+    const over = waitFor(page, view.finished, GAME_MS, AbortSignal.any([signal, unplayed.signal])).finally(() =>
+        end.abort()
+    );
+    // A cancel rejects the wait while the executor still runs. Without a handler yet, that ends the process.
+    over.catch((error: unknown) => log.debug({ error, game: game.id }, "the wait for the last level ended"));
+    const { report } = await runExecutor(executor, arenaTask(game, prompt), {
+        app: String(pid),
+        timeoutMs: GAME_MS,
+        signal: AbortSignal.any([signal, end.signal]),
+    });
+    const refused = refusal(report);
+    if (refused) {
+        // Nobody plays, so nobody waits for the last level.
+        unplayed.abort();
+        await Promise.allSettled([over]);
+        return refused;
+    }
+
+    const finished = await over;
+    const result = finished ? parseArenaResult(await page.evaluate(view.read)) : undefined;
+    if (!result) {
+        return {
+            outcome: "failed",
+            why: finished ? "the game's record was not readable" : "the game did not end in 10 minutes",
+            values: {},
+            report: stored(report),
+        };
+    }
+
+    log.debug({ game: game.id, result: SafeJSON.stringify(result) }, "arena game scored");
+    return {
+        outcome: "measured",
+        why: explain(result),
+        values: { ...(result.score === null ? {} : { score: result.score }), inputs: result.inputs },
+        samples: { levelScores: result.levels.map((level) => level.score) },
+        report: stored(report),
+    };
+}
+
 function gamePlan(game: ArenaGame, root: string): TrialPlan {
     return {
         name: game.id,
         needs: game.needs,
         async play({ executor, signal }) {
             const server = serve(root);
-            const view = pageOf(game);
             try {
-                return await withBrowser(`http://127.0.0.1:${server.port}${view.path(game)}`, async ({ pid, page }) => {
-                    if (!(await waitFor(page, view.ready, PAGE_MS, signal))) {
-                        throw new Error(`The page of ${game.id} did not open.`);
-                    }
-
-                    const prompt = String(await page.evaluate(view.prepare));
-                    await page.evaluate(view.start);
-                    // The game's clock does not wait for the executor, and the executor does not see the game's end.
-                    const end = new AbortController();
-                    const unplayed = new AbortController();
-                    const over = waitFor(
-                        page,
-                        view.finished,
-                        GAME_MS,
-                        AbortSignal.any([signal, unplayed.signal])
-                    ).finally(() => end.abort());
-                    const { report } = await runExecutor(executor, arenaTask(game, prompt), {
-                        app: String(pid),
-                        timeoutMs: GAME_MS,
-                        signal: AbortSignal.any([signal, end.signal]),
-                    });
-                    const refused = refusal(report);
-                    if (refused) {
-                        // Nobody plays, so nobody waits for the last level.
-                        unplayed.abort();
-                        await Promise.allSettled([over]);
-                        return refused;
-                    }
-
-                    const finished = await over;
-                    const result = finished ? parseArenaResult(await page.evaluate(view.read)) : undefined;
-                    if (!result) {
-                        return {
-                            outcome: "failed",
-                            why: finished ? "the game's record was not readable" : "the game did not end in 10 minutes",
-                            values: {},
-                            report: stored(report),
-                        };
-                    }
-
-                    log.debug({ game: game.id, result: SafeJSON.stringify(result) }, "arena game scored");
-                    return {
-                        outcome: "measured",
-                        why: explain(result),
-                        values: { ...(result.score === null ? {} : { score: result.score }), inputs: result.inputs },
-                        samples: { levelScores: result.levels.map((level) => level.score) },
-                        report: stored(report),
-                    };
-                });
+                const url = `http://127.0.0.1:${server.port}${pageOf(game).path(game)}`;
+                return await withBrowser(url, ({ pid, page }) => playGame(game, { executor, signal, pid, page }));
             } finally {
                 await server.stop(true);
             }

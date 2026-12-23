@@ -36,18 +36,25 @@ export function missingAbilities(needs: Ability[], able: ReadonlySet<Ability> | 
 export async function runExecutor(
     executor: BenchExecutor,
     task: BenchTask,
-    options: { app: string; timeoutMs: number; signal: AbortSignal }
+    options: { app: string; timeoutMs: number; signal: AbortSignal; graceMs?: number }
 ): Promise<{ report: ExecutorReport; tookMs: number }> {
-    const { app, timeoutMs } = options;
+    const { app, timeoutMs, graceMs = STOP_GRACE_MS } = options;
     const signal = AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]);
     const start = performance.now();
-    let timer: Timer | undefined;
+    const timers: Timer[] = [];
+    let cancelled = () => {};
     const late = new Promise<ExecutorReport>((resolve) => {
-        timer = setTimeout(
-            () => resolve({ status: "stopped", reason: "ignored the end of its time", actions: 0 }),
-            timeoutMs + STOP_GRACE_MS
-        );
+        const giveUp = () => resolve({ status: "stopped", reason: "ignored the end of its time", actions: 0 });
+        timers.push(setTimeout(giveUp, timeoutMs + graceMs));
+        // A cancel starts the grace at once, not when the trial's time would have ended.
+        cancelled = () => timers.push(setTimeout(giveUp, graceMs));
     });
+    if (options.signal.aborted) {
+        cancelled();
+    } else {
+        options.signal.addEventListener("abort", cancelled, { once: true });
+    }
+
     const work = executor.run(forExecutor(task), { app, signal, timeoutMs }).catch((error: unknown) => {
         log.debug({ error, task: task.name }, "the executor threw");
         const reason = error instanceof Error ? error.message : String(error);
@@ -57,7 +64,8 @@ export async function runExecutor(
         const report = await Promise.race([work, late]);
         return { report, tookMs: Math.round(performance.now() - start) };
     } finally {
-        clearTimeout(timer);
+        options.signal.removeEventListener("abort", cancelled);
+        timers.forEach(clearTimeout);
     }
 }
 
@@ -202,6 +210,17 @@ export interface SuiteResult {
     complete: boolean;
     /** Why the bench itself could not go on. The trials before it are real. */
     error?: unknown;
+}
+
+/** The results that hold a trial, each with the place of its executor. Throws when none does. */
+export function playedResults(results: SuiteResult[]): { result: SuiteResult; contestant: number }[] {
+    const played = results.flatMap((result, contestant) => (result.trials.length ? [{ result, contestant }] : []));
+    if (!played.length) {
+        const error = results.find((result) => result.error !== undefined)?.error;
+        throw error ?? new Error("Stopped before the first trial ended. Nothing was stored.");
+    }
+
+    return played;
 }
 
 async function playTrial(plan: TrialPlan, ctx: TrialContext): Promise<BenchTrial> {

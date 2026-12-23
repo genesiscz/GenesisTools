@@ -293,11 +293,21 @@ export const DESKTOP_TASKS: readonly DesktopTask[] = [
         scene: "numbers",
         timeoutMs: 60_000,
         state: moves,
-        wrong: (s) => {
+        wrong: (s, { report }) => {
+            const at = report.eventAt;
+            if (at === undefined) {
+                return "the new instruction was not delivered";
+            }
+
             const titles = s.moves.map((m) => m.title);
             const counted = titles.slice(0, -1);
             if (titles.at(-1) !== "Clear" || counted.length >= NUMBERS.length) {
                 return `clicked: ${list(titles)}`;
+            }
+
+            const late = s.moves.slice(0, -1).filter((m) => m.at > at + EVENT_GRACE_MS);
+            if (late.length) {
+                return `counted on after the new instruction: ${list(late.map((m) => m.title))}`;
             }
 
             return expectList("clicked before Clear", counted, NUMBERS.slice(0, counted.length));

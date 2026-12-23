@@ -1,6 +1,9 @@
+import { logger } from "@genesiscz/utils/logger";
 import type { DriveModel, driveSchema } from "../../computer-use/live-contract";
 import type { ComputerUse } from "../../computer-use/session";
 import type { Ability, BenchContext, BenchExecutor, BenchTask, ExecutorReport } from "../types";
+
+const { log } = logger.scoped("control-bench");
 
 type LiveSession = ReturnType<ComputerUse["live"]>;
 type DriveInput = Parameters<LiveSession["drive"]>[0];
@@ -51,7 +54,7 @@ export function measure(result: DriveResult) {
             /** The model wrote something. */
             heard: rounds.some((r) => r.firstLineMs !== undefined),
             actions: steps.filter((s) => s.effect === "dispatched").length,
-            requests: rounds.length,
+            requests: rounds.reduce((sum, round) => sum + (round.secondRequest ? 2 : 1), 0),
             timings: {
                 firstLine: whole(rounds.map((r) => r.firstLineMs)),
                 model: whole(rounds.map((r) => (r.endMs === undefined ? undefined : r.endMs - r.startMs))),
@@ -166,11 +169,17 @@ export class LiveDriveExecutor implements BenchExecutor {
         const redirect =
             event?.kind === "redirect"
                 ? setTimeout(() => {
+                      // Without `eventAt` the words count as not delivered.
+                      if (!live.steer) {
+                          log.warn({ task: task.name }, "this drive takes no new words");
+                          return;
+                      }
+
                       try {
-                          live.steer?.(event.goal);
+                          live.steer(event.goal);
                           eventAt = Date.now();
-                      } catch {
-                          // The drive ended first, so the words reached nobody.
+                      } catch (error) {
+                          log.warn({ error, task: task.name }, "the new words did not reach the drive");
                       }
                   }, event.afterMs)
                 : undefined;

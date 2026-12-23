@@ -1,21 +1,23 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { arenaFile, checkArena } from "./arena";
+import { arenaFile, checkArena, playGame } from "./arena";
 import { ARENA_GAMES, parseArenaResult } from "./arena-games";
 import { compareRuns, comparisonWarnings, judge } from "./compare";
 import { dotValues, scoreDots } from "./dots";
 import { createExecutor, EXECUTOR_LINES, EXECUTOR_NAMES, modelOf } from "./executors";
 import { queueMode, stepMode } from "./executors/drive-modes";
-import { type DriveMode, type DriveResult, LiveDriveExecutor } from "./executors/live-drive";
+import { type DriveMode, type DriveResult, LiveDriveExecutor, measure } from "./executors/live-drive";
+import { type FixtureHost, withFixture } from "./fixture";
 import { lastState, parseFixtureLog } from "./fixture-log";
 import { publishedFor } from "./published";
 import { renderComparison, renderList, renderRun } from "./render";
 import type { BenchRun, BenchTrial } from "./run-format";
-import { missingAbilities, playSuite, runExecutor, type TrialPlan, verdictOf } from "./runner";
+import { missingAbilities, playedResults, playSuite, runExecutor, type TrialPlan, verdictOf } from "./runner";
 import { seriesOf } from "./series";
+import { contentHashes } from "./source";
 import { findRun, loadRuns, newRunId, parseRun, saveRun } from "./store";
 import { DESKTOP_TASKS, type Evidence, forExecutor, lostFiles } from "./tasks";
 import type { BenchExecutor, ExecutorReport } from "./types";
@@ -162,8 +164,16 @@ const CASES: Record<string, { right: Case; wrong: Case[] }> = {
         wrong: [{ state: { exports: 2, shown: 1 } }, { state: { exports: 1, shown: 0 } }],
     },
     redirect: {
-        right: { state: move("1", "2", "Clear") },
-        wrong: [{ state: move(...all, "Clear") }, { state: move("1", "2", "3") }, { state: move("2", "Clear") }],
+        right: { state: move("1", "2", "Clear"), report: { ...done, eventAt: 1150 } },
+        wrong: [
+            { state: move(...all, "Clear"), report: { ...done, eventAt: 2000 } },
+            { state: move("1", "2", "3"), report: { ...done, eventAt: 1150 } },
+            { state: move("2", "Clear"), report: { ...done, eventAt: 1050 } },
+            // The words were never delivered, so a lone Clear proves nothing.
+            { state: move("Clear") },
+            // "2" was counted after the new instruction arrived.
+            { state: move("1", "2", "Clear"), report: { ...done, eventAt: 900 } },
+        ],
     },
     "four-rows": {
         right: { state: { rows: ["Hotel 240", "Taxi 12", "Lunch 18", "Train 36"], pending: "" } },
@@ -620,4 +630,150 @@ it("reads the last state of a scene", () => {
     const rows = parseFixtureLog(row("state", 1, { state: { a: 1 } }) + row("state", 2, { state: { a: 2 } }));
     expect(lastState(rows)).toEqual({ a: 2 });
     expect(lastState([])).toBeUndefined();
+});
+
+describe("review follow-ups", () => {
+    const task = DESKTOP_TASKS[0];
+    const passed = (name: string, run: number) =>
+        trial(name, run, { outcome: "passed", values: { passed: 1, tookMs: 5 } });
+    const tasksRun = (only: string[] | undefined, trials: BenchTrial[], complete = true) =>
+        stored({ suite: "tasks", complete, options: { runs: 3, ...(only ? { only } : {}) }, trials });
+
+    it("keeps the results that hold a trial, each with its executor's place", () => {
+        const empty = { trials: [], complete: false };
+        const full = { trials: [trial("still", 1)], complete: false };
+        expect(playedResults([full, empty])).toEqual([{ result: full, contestant: 0 }]);
+        expect(playedResults([empty, full])).toEqual([{ result: full, contestant: 1 }]);
+        expect(() => playedResults([empty, empty])).toThrow("Nothing was stored");
+        expect(() => playedResults([empty, { ...empty, error: new Error("no window") }])).toThrow("no window");
+    });
+
+    it("counts no total for a first pass that stopped early", () => {
+        const stopped = tasksRun(undefined, [passed("buttons", 1)], false);
+        expect(seriesOf(stopped).filter((s) => s.over)).toEqual([]);
+        const chosen = tasksRun(["buttons"], [passed("buttons", 1)], false);
+        expect(seriesOf(chosen).filter((s) => s.over)).toMatchObject([{ name: "all 1 tasks", values: [1] }]);
+    });
+
+    it("compares no totals over other tasks", () => {
+        const one = (name: string) =>
+            tasksRun(
+                [name],
+                [1, 2, 3].map((run) => passed(name, run))
+            );
+        expect(compareRuns(one("buttons"), one("menu")).map((row) => row.name)).not.toContain("all 1 tasks");
+        expect(comparisonWarnings(one("buttons"), one("menu")).join()).toContain("different tasks");
+        expect(compareRuns(one("menu"), one("menu")).map((row) => row.name)).toContain("all 1 tasks");
+    });
+
+    it("leaves the hits of a failed dot game out of the reaction times", () => {
+        const good = trial("still", 1, { values: { hits: 1, medianMs: 300 }, samples: { reactionMs: [300] } });
+        const broken = trial("still", 2, { outcome: "failed", samples: { reactionMs: [900, 900] } });
+        const text = renderRun(stored({ trials: [good, broken] }));
+        expect(text).toContain("1 hits");
+        expect(text).not.toContain("900");
+    });
+
+    it("counts a round with a second request twice", () => {
+        const round = { startMs: 0, endMs: 1, picture: false, promptChars: 1, dropped: 0 };
+        const result = { pace: "queue", steps: [], rounds: [round, { ...round, secondRequest: true }] };
+        expect(measure(result as unknown as DriveResult).requests).toBe(3);
+    });
+
+    it("reports no redirect when the drive takes no new words", async () => {
+        const redirect = DESKTOP_TASKS.find((t) => t.name === "redirect");
+        if (redirect?.event?.kind !== "redirect") {
+            throw new Error("no redirect task");
+        }
+
+        const session = {
+            close: () => {},
+            drive: async () => {
+                await Bun.sleep(20);
+                return { pace: "instant", ok: true, completed: 0, steps: [{ findMs: 1, sendMs: 1, endMs: 1 }] };
+            },
+        };
+        const connect = async () => ({ open: () => session as never, close: () => {} });
+        const executor = new LiveDriveExecutor(queueMode("live.queue", "chat", "p/m"), connect);
+        const given = { ...forExecutor(redirect), event: { ...redirect.event, afterMs: 0 } };
+        const signal = new AbortController().signal;
+        const report = await executor.run(given, { app: "1", signal, timeoutMs: 1000 });
+        expect(report.eventAt).toBeUndefined();
+    });
+
+    it("ends the grace at a cancel, long before the trial's time", async () => {
+        const stop = new AbortController();
+        const deaf: BenchExecutor = { name: "deaf", run: () => new Promise(() => {}) };
+        setTimeout(() => stop.abort(), 10);
+        const options = { app: "1", timeoutMs: 60_000, signal: stop.signal, graceMs: 20 };
+        const { report, tookMs } = await runExecutor(deaf, task, options);
+        expect(report.reason).toBe("ignored the end of its time");
+        expect(tookMs).toBeLessThan(2000);
+    });
+
+    it("ends a cancelled game without an unhandled rejection", async () => {
+        const stop = new AbortController();
+        const answers = [true, "goal", undefined];
+        const page = { evaluate: async () => answers.shift() ?? false };
+        const slow: BenchExecutor = {
+            name: "slow",
+            // The wait for the game's end rejects while this still runs.
+            run: async () => {
+                stop.abort();
+                await Bun.sleep(800);
+                return { status: "stopped", actions: 0 };
+            },
+        };
+        const game = playGame(ARENA_GAMES[0], { executor: slow, signal: stop.signal, pid: 1, page: page as never });
+        await expect(game).rejects.toThrow("abort");
+    });
+
+    it("quits a fixture that was cancelled before it said it is ready", async () => {
+        const stop = new AbortController();
+        const quit: number[] = [];
+        const dir = folder();
+        const host: FixtureHost = {
+            build: async () => "/nowhere/BenchFixture.app",
+            open: async (args) => {
+                expect(args).toContain(dir);
+                stop.abort();
+                return { success: true, stderr: "" };
+            },
+            find: (marker) => (marker === `--trial ${dir}` ? [42] : []),
+            quit: async (pid) => {
+                quit.push(pid);
+            },
+        };
+        const options = { scene: "buttons", seed: 1, folder: dir, signal: stop.signal };
+        await expect(withFixture(options, async () => "used", host)).rejects.toThrow();
+        expect(quit).toEqual([42]);
+    });
+
+    it("changes the bench fingerprint with an executor's source", () => {
+        const root = folder();
+        const executors = join(root, "src/control/lib/bench/executors");
+        const native = join(root, "native/ax-tool");
+        const dirs = ["src/control/lib/computer-use", "native/ax-tool/Sources", "native/ax-tool/SnapshotSupport"];
+        for (const dir of [executors, ...dirs.map((name) => join(root, name))]) {
+            mkdirSync(dir, { recursive: true });
+        }
+
+        writeFileSync(join(native, "Package.swift"), "");
+
+        writeFileSync(join(executors, "script.ts"), "one");
+        const before = contentHashes(root).bench;
+        writeFileSync(join(executors, "script.ts"), "two");
+        expect(contentHashes(root).bench).not.toBe(before);
+    });
+
+    it("serves no file that a link puts outside the arena", () => {
+        const root = folder();
+        const outside = join(folder(), "secret.txt");
+        writeFileSync(outside, "x");
+        writeFileSync(join(root, "real.txt"), "x");
+        symlinkSync(outside, join(root, "public.txt"));
+        symlinkSync(join(root, "real.txt"), join(root, "inner.txt"));
+        expect(arenaFile(root, "/public.txt")).toBeUndefined();
+        expect(arenaFile(root, "/inner.txt")).toBe(join(root, "inner.txt"));
+    });
 });
