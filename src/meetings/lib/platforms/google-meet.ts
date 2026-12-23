@@ -1,6 +1,7 @@
 import type { CallFacts, CallObserver } from "@genesiscz/utils/meetings/call-reading";
 import type { MeetingPlatform } from "@genesiscz/utils/meetings/platform";
 import {
+    ICON_WORDS,
     markedNodes,
     markedPeople,
     type PlacedNode,
@@ -30,8 +31,12 @@ const TILE_BUTTONS = [
     /^mute (.+?)['’]s microphone$/iu,
     /^you can['’]t (?:remotely )?(?:unmute|mute) (.+?)(?:['’]s microphone)?$/iu,
 ];
-/** Meet draws its icons as the words of an icon font ("mic_off"). */
-const ICON_WORD = /^[a-z]+(?:_[a-z0-9]+)*$/;
+/**
+ * Meet draws its icons as the words of an icon font ("mic_off"). An icon that the list does not have yet has mostly
+ * this form, and it must not become a speaker's name.
+ */
+const UNKNOWN_ICON = /^[a-z]+(?:_[a-z0-9]+)+$/;
+const isIcon = (text: string) => ICON_WORDS.has(text) || UNKNOWN_ICON.test(text);
 /** How far above a mark its tile may be, when only a drawn text names the person. */
 const TEXT_CLIMB = 6;
 
@@ -66,7 +71,7 @@ function textPerson(mark: PlacedNode): ShownPerson | undefined {
     let up: PlacedNode | undefined = mark;
 
     for (let climbed = 0; up && climbed <= TEXT_CLIMB; climbed += 1) {
-        const name = textsIn(up.node).find((text) => text.trim().length > 1 && !ICON_WORD.test(text));
+        const name = textsIn(up.node).find((text) => text.trim().length > 1 && !isIcon(text));
 
         if (name) {
             return { at: up, name };
@@ -108,9 +113,8 @@ export const googleMeetObserver: CallObserver = {
         const { names, muted } = peopleByName(listed);
 
         return {
-            ...(speaking.length === 0 && marks.length > 0
-                ? { speaking: null, reason: "partial-tree" as const }
-                : { speaking }),
+            // A part of the speakers would read as all of them, and one of them as the only one.
+            ...(byText.includes(undefined) ? { speaking: null, reason: "partial-tree" as const } : { speaking }),
             muted: listed.some((person) => person.muted !== undefined) ? muted : null,
             people: names.length > 0 ? names : null,
         };

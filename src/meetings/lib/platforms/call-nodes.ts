@@ -1,5 +1,23 @@
 import type { CallNode } from "@genesiscz/utils/meetings/call-reading";
 
+/**
+ * The words of the icon font that a web call app draws its buttons with. A closed list, because a person's account name
+ * can have the same form ("john_smith").
+ */
+export const ICON_WORDS: ReadonlySet<string> = new Set(
+    `add_reaction apps arrow_back arrow_drop_down auto_awesome back_hand call_end cast celebration chat chat_bubble check
+    close closed_caption closed_caption_disabled closed_caption_off computer_arrow_up devices do_not_disturb_on
+    domain_disabled error expand_less expand_more frame_person frame_person_off fullscreen fullscreen_exit grid_view
+    group groups info keep keep_off keep_public keyboard_arrow_down keyboard_arrow_up lock lock_person meeting_room
+    mic mic_external_off mic_none mic_off mood more_horiz more_time more_vert open_in_full open_in_new pan_tool people
+    person_add picture_in_picture picture_in_picture_alt present_to_all push_pin radio_button_checked record_voice_over
+    remove_circle screen_share search sentiment_satisfied settings shield_person speaker_notes spatial_audio_off
+    stop_screen_share video_camera_front videocam videocam_off visibility visibility_off visual_effects volume_off
+    volume_up warning`
+        .split(/\s+/)
+        .filter(Boolean)
+);
+
 /** A node with its way up, which a plain tree does not have. */
 export interface PlacedNode {
     node: CallNode;

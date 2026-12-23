@@ -118,6 +118,15 @@ describe("the Teams call window", () => {
         expect(readTeams(tile("Ann Lee"), menuEntry)?.people).toEqual(["Ann Lee"]);
     });
 
+    test("a speaker without a name makes the whole list unknown", () => {
+        const box: CallNode = { role: "AXGroup", classes: [MARK], children: [tile("Bob Example"), tile("Cid")] };
+        expect(readTeams(tile("Ann Lee", { mark: MARK }), box)).toMatchObject({
+            speaking: null,
+            reason: "partial-tree",
+            people: ["Ann Lee", "Bob Example", "Cid"],
+        });
+    });
+
     test("no call, a cut tree and a call without people are three different answers", () => {
         const chats: CallNode = {
             role: "AXWindow",
@@ -154,6 +163,18 @@ describe("the Google Meet page", () => {
         });
         const byText = page([button("Leave call"), group(group(speaking), text("mic_off"), text("Ann Lee"))]);
         expect(googleMeetObserver.read(byText)).toEqual({ speaking: ["Ann Lee"], muted: null, people: null });
+    });
+
+    test("a lowercase name beside a mark is a name, and a second speaker without one makes the list unknown", () => {
+        const named = (value: string) => page([button("Leave call"), group(group(speaking), text("mic"), text(value))]);
+        expect(googleMeetObserver.read(named("alice"))?.speaking).toEqual(["alice"]);
+        const two = page([
+            button("Leave call"),
+            group(speaking, button("Pin Ann Lee to your main screen")),
+            group(button("More options for Bob Example")),
+            group(speaking, text("mic_off")),
+        ]);
+        expect(googleMeetObserver.read(two)).toMatchObject({ speaking: null, reason: "partial-tree" });
     });
 
     test("the open people panel says who is muted", () => {
@@ -383,6 +404,18 @@ describe("the reader beside a recording", () => {
         expect(read.speaking.every((reading) => reading.speakingUnknown)).toBe(true);
     });
 
+    test("cut trees without the call do not end it", async () => {
+        const cut: WindowTree = { ...windowTree([{ role: "AXWindow" }]), complete: false };
+        const run = scripted([annSpeaks, cut]);
+
+        for (const second of [0, 1, 20, 40, 59]) {
+            await run.at(second);
+        }
+
+        expect(run.rows().map((row) => row.reason)).toEqual([undefined, "partial-tree"]);
+        run.reader.stop();
+    });
+
     test("without an app that uses the microphone it writes nothing and looks again every five seconds", async () => {
         const run = scripted([annSpeaks]);
         run.port.inputsNow = [];
@@ -482,6 +515,8 @@ describe("the running call, for the autostart", () => {
         const running = await look(port, followed);
         expect(running).toMatchObject({ sourceMeetingId: "teams-7", startedAt: followed.startedAt });
         expect(running?.unseen).toBeUndefined();
+        // Also when the reader said that the window is gone: the microphone was not asked.
+        expect((await look(port, { ...followed, sight: "gone" }))?.unseen).toBeUndefined();
     });
 
     test("a call keeps its id while its app uses the microphone, also beside another call", async () => {
@@ -533,6 +568,13 @@ describe("the running call, for the autostart", () => {
         ["a failed read after a good one", [row(40, people), row(50, { reason: "read-failed" })], {}, seen],
         ["no read ever answered", [row(50, { reason: "read-failed" })], {}, microphoneOnly],
         ["the last row is old", [row(-30, people)], {}, microphoneOnly],
+        [
+            "an old sight before reads that fail",
+            [row(-30, people), row(50, { reason: "read-failed" })],
+            {},
+            microphoneOnly,
+        ],
+        ["a cut tree that shows no list", [row(50, { reason: "partial-tree" })], {}, microphoneOnly],
         ["no reading at all", [], {}, microphoneOnly],
         ["the reader is off", [row(50, people)], { observe: false }, microphoneOnly],
         ["the recording is paused", [row(40, people), row(50, {})], { paused: true }, microphoneOnly],
@@ -598,6 +640,30 @@ describe("the dump of a window", () => {
             muted: ["Xf, Xg"],
             people: ["Xe Xf", "Xf, Xg"],
         });
+    });
+
+    test("an account name with underscores is masked, and an icon word stays", () => {
+        const window: CallNode = group({ role: "AXStaticText", value: "john_smith" }, text("mic_off"));
+        const masked = SafeJSON.stringify(new TreeMask().trees([teamsTree([window])]));
+        expect(masked).not.toMatch(/john|smith/);
+        expect(masked).toContain("mic_off");
+    });
+
+    test("a name of two letters is masked inside a class name", () => {
+        const mask = new TreeMask();
+        mask.learn(["Li"]);
+        expect(mask.className("avatarli")).not.toContain("li");
+        expect(mask.className("fui-avatar")).toBe("fui-avatar");
+    });
+
+    test("a stop during the wait ends the reading before the next read", async () => {
+        const port = new ScriptedWindow([annSpeaks]);
+        const stop = new AbortController();
+        await readCallWindow(
+            { seconds: 60, signal: stop.signal, onReading: () => void setTimeout(() => stop.abort(), 20) },
+            port
+        );
+        expect(port.asked).toHaveLength(1);
     });
 
     test("a word has one stand-in in every tree", () => {
@@ -908,6 +974,30 @@ describe("whether our marks can be believed", () => {
         const result = checked(input);
         expect<unknown[]>([result.verdict, result.problems.map((one) => one.code)]).toEqual([verdict, problems]);
         expect(result.text).toMatch(/\S.*[.\w]$/);
+    });
+
+    test("recorded seconds without any row are not read, and a pause without sound is not counted", () => {
+        const marked = { speaking: ["Bob"] };
+        const readings = [
+            ...SECONDS.filter((second) => second % 60 === 0 && second < 100).map((second) => read(second, marked)),
+            read(100, { speaking: null, muted: null, people: null }),
+            ...SECONDS.filter((second) => second % 60 === 20 && second >= 200).map((second) => read(second, marked)),
+            read(300, { speaking: null, muted: null, people: null }),
+        ];
+        const found = checked({ readings });
+        expect(found.numbers).toMatchObject({
+            callSec: 300,
+            readSec: 200,
+            failedReads: [{ reason: "not read", times: 1, sec: 100 }],
+        });
+        expect(found.problems.map((one) => one.code)).toContain("read-gaps");
+        const paused = new Map(
+            [...voices!.seconds].filter(([at]) => at < START / 1000 + 100 || at >= START / 1000 + 220)
+        );
+        expect(checked({ readings, sound: { kind: "loudness", seconds: paused } }).numbers).toMatchObject({
+            callSec: 200,
+            readSec: 200,
+        });
     });
 
     test("the numbers say what was read, why not, and the longest gap; an unknown app is named", () => {

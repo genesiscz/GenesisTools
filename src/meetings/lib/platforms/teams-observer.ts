@@ -101,8 +101,9 @@ export const teamsObserver: CallObserver = {
         const speaking = markedPeople(marks, people);
 
         return {
-            // Somebody speaks and the window does not say who: that is not "nobody".
-            ...(speaking.names.length === 0 && speaking.unnamed > 0
+            // Somebody speaks and the window does not say who: that is not "nobody", and a part of the speakers
+            // would read as all of them.
+            ...(speaking.unnamed > 0
                 ? { speaking: null, reason: "partial-tree" as const }
                 : { speaking: speaking.names }),
             // A label with state words and no "muted" is a person who is not muted. Without any, nothing was read.

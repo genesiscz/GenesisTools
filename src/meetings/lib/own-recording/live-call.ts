@@ -103,12 +103,13 @@ export async function liveCall(options: {
         const sight =
             followed.sight === "unread" && followed.mayLook && apps ? await sightNow(port, followed) : followed.sight;
 
-        if (sight === "seen" || (!apps && sight === "unread")) {
+        // With no answer about the microphone nothing says that the call ended, whatever the window shows.
+        if (sight === "seen" || !apps) {
             return same;
         }
 
-        const other = await otherCall(port, apps ?? [], at);
-        return other ?? { ...same, unseen: { endsAfterMs: apps && sight === "gone" ? GONE_FOR_MS : UNKNOWN_FOR_MS } };
+        const other = await otherCall(port, apps, at);
+        return other ?? { ...same, unseen: { endsAfterMs: sight === "gone" ? GONE_FOR_MS : UNKNOWN_FOR_MS } };
     }
 
     return otherCall(port, apps ?? [], at);

@@ -124,6 +124,27 @@ export function markedSeconds(readings: readonly CallReading[]): Map<number, Mar
     return seconds;
 }
 
+/**
+ * The marks with each recorded second between the first and the last of them that has no row: the reader writes none
+ * while it looks for a call, and that time was not read. A pause has no sound, so it adds nothing.
+ */
+function withUnreadSeconds(
+    marks: Map<number, MarkedSecond>,
+    sound: MarksCheckInput["sound"]
+): Map<number, MarkedSecond> {
+    const all = new Map(marks);
+    const first = Math.min(...marks.keys());
+    const last = Math.max(...marks.keys());
+
+    for (const second of sound?.seconds.keys() ?? []) {
+        if (second > first && second < last && !all.has(second)) {
+            all.set(second, { speaking: null, muted: null });
+        }
+    }
+
+    return all;
+}
+
 /** The loudness that the recorder kept. Two loud tenths of a second are a voice; one can be a click. */
 export function loudSeconds(runs: readonly CallRun[]): Map<number, HeardSecond> {
     const seconds = new Map<number, HeardSecond>();
@@ -278,7 +299,10 @@ function measured(
         if (!mark.speaking) {
             const reason = mark.reason ?? "not read";
             const row = failed.get(reason) ?? { reason, times: 0, sec: 0 };
-            failed.set(reason, { ...row, sec: row.sec + 1 });
+            // A stretch with no row has no reading to count it by.
+            const before = marks.get(second - 1);
+            const starts = !mark.reason && (!before || before.speaking !== null || before.reason !== undefined);
+            failed.set(reason, { ...row, times: row.times + (starts ? 1 : 0), sec: row.sec + 1 });
             continue;
         }
 
@@ -497,7 +521,7 @@ export function checkMarks(input: MarksCheckInput): CheckedMarks {
         };
     }
 
-    const { numbers, everMarked } = measured(input, marks);
+    const { numbers, everMarked } = measured(input, withUnreadSeconds(marks, sound));
     const comparisons = input.others.map((other) => compared(marks, other));
     const found = { ...base, numbers, compared: comparisons };
 

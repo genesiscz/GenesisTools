@@ -125,6 +125,11 @@ export async function readCallWindow(
                     throw error;
                 }
             });
+
+            // The next read can take its whole timeout, so a stop during the wait ends here.
+            if (signal?.aborted) {
+                break;
+            }
         }
 
         if (dump) {

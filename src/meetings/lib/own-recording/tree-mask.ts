@@ -1,4 +1,5 @@
 import type { CallNode, CallTree } from "@genesiscz/utils/meetings/call-reading";
+import { ICON_WORDS } from "../platforms/call-nodes";
 
 /** Words of the call apps themselves. A mask keeps them, because a parser needs them; every other word is replaced. */
 const APP_WORDS = new Set(
@@ -37,8 +38,6 @@ const CODE_WORDS = new Set(
         .filter(Boolean)
 );
 const WORD = /[\p{L}\p{M}\p{N}@_’'-]+/gu;
-/** An icon font's word ("mic_off"), which is no text of a person. */
-const ICON_WORD = /^[a-z]+(?:_[a-z0-9]+)+$/;
 const GUID = /[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}/gi;
 /** An account's number. A class name can hold a short hash of a style ("f1a2b3c4"), and a new mark may be one. */
 const ACCOUNT = { id: /\d{4,}|(?=[a-f]*\d)[a-f\d]{8,}/gi, class: /\d{6,}|(?=[a-f]*\d)[a-f\d]{12,}/gi };
@@ -92,7 +91,7 @@ export class TreeMask {
     private word(word: string): string {
         const plain = word.normalize("NFC").toLowerCase();
 
-        if (APP_WORDS.has(plain) || ICON_WORD.test(word)) {
+        if (APP_WORDS.has(plain) || ICON_WORDS.has(word)) {
             return word;
         }
 
@@ -133,9 +132,10 @@ export class TreeMask {
                 return hasPrivate;
             }
 
-            for (let to = part.length; to > from + 2; to -= 1) {
+            // A name can have two letters ("Li"); a word of code that short does not count, or anything would fit.
+            for (let to = part.length; to > from + 1; to -= 1) {
                 const piece = part.slice(from, to);
-                const isCode = CODE_WORDS.has(piece) || APP_WORDS.has(piece);
+                const isCode = piece.length > 2 && (CODE_WORDS.has(piece) || APP_WORDS.has(piece));
 
                 if ((isCode || this.inCode.has(piece)) && fits(to, hasPrivate || !isCode, initials)) {
                     return true;
