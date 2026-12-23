@@ -107,6 +107,11 @@ export function readKnown(goal: string, steps: KnownStep[]): { given: boolean } 
     return steps.length > 0 ? { given } : undefined;
 }
 
+/** Without the last lines that only read: a run with a proof in code does not need them, and they hold text of the window. */
+function withoutLastExpects(steps: KnownStep[]): KnownStep[] {
+    return steps.slice(0, steps.findLastIndex(({ line }) => readStep(line)?.op !== "expect") + 1);
+}
+
 function openPlans(value: unknown): StoredPlans["plans"] {
     return storedPlans.safeParse(value).data?.plans ?? {};
 }
@@ -185,7 +190,8 @@ export function filePlanMemory(storage = new Storage(CONTROL_PLANS_FILE.tool), n
             });
             return plan.steps;
         },
-        async keep(request, steps) {
+        async keep(request, done) {
+            const steps = request.isProvable ? withoutLastExpects(done) : done;
             const known = readKnown(request.goal, steps);
             if (!known || !(await isOn())) {
                 return;

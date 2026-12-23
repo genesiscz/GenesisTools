@@ -103,6 +103,20 @@ test("a line that holds text of the window keeps its list off the disk", async (
     }
 });
 
+test("a run with a proof in code is kept without the lines that only read at its end", async () => {
+    const click = { line: 'click "Mail"' };
+    const shown = { line: 'expect "Alice owes 500 CZK"' };
+    const proven = request({ goal: "Open the Mail tab", isProvable: true });
+    const { memory, file } = fresh();
+    await memory.keep({ ...proven, isProvable: false }, [click, shown]);
+    await memory.keep(proven, [shown, click]);
+    await memory.keep(proven, [shown]);
+    expect(existsSync(file)).toBe(false);
+    await memory.keep(proven, [click, shown, shown]);
+    expect(await memory.recall(proven)).toEqual([click]);
+    expect(readFileSync(file, "utf8")).not.toContain("Alice");
+});
+
 test("a numbered scroll or drag target is more than the goal names", () => {
     const goal = "Scroll the List and drag Card to Done";
     expect(readKnown(goal, [{ line: 'scroll down in "List"' }])).toEqual({ given: true });
