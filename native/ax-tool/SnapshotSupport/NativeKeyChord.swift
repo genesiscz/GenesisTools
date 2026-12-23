@@ -43,7 +43,10 @@ public struct NativeKeyChord {
         let layoutFlags = parsed.flags.intersection(.maskCommand)
         let candidates = [parsed.code] + Self.printableCodes.filter { $0 != parsed.code }
         let plain = candidates.first { characterForKey($0, layoutFlags)?.lowercased() == character }
-        self.code = plain ?? parsed.code
+        // A Swiss German layout has "+" on the Shift layer of the "1" key.
+        let shifted = plain == nil && character == "+"
+            ? candidates.first { characterForKey($0, layoutFlags.union(.maskShift)) == character } : nil
+        self.code = plain ?? shifted ?? parsed.code
         // "+" is Shift and "=" on an American keyboard. A Czech one has a key of its own for it, and Shift there types "1".
         let isOwnKey = plain != nil && character == "+" && !Self.parts(raw).contains("shift")
         self.flags = isOwnKey ? parsed.flags.subtracting(.maskShift) : parsed.flags
@@ -63,7 +66,8 @@ public struct NativeKeyChord {
                 var deadKeyState: UInt32 = 0
                 var length = 0
                 var characters = [UniChar](repeating: 0, count: 8)
-                let modifiers = flags.contains(.maskCommand) ? UInt32(cmdKey) >> 8 : 0
+                let modifiers = ((flags.contains(.maskCommand) ? UInt32(cmdKey) : 0)
+                    | (flags.contains(.maskShift) ? UInt32(shiftKey) : 0)) >> 8
                 let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), modifiers,
                                             keyboardType, OptionBits(kUCKeyTranslateNoDeadKeysMask),
                                             &deadKeyState, characters.count, &length, &characters)
