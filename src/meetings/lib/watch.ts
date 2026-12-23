@@ -38,6 +38,7 @@ import {
 import {
     freshMeetings,
     lookAtSources,
+    type SourceLooks,
     settledLooks,
     stillRuns,
     type WatchedSource,
@@ -514,11 +515,12 @@ async function remindOfPause(options: {
     deps: WatchDeps;
     sources: readonly WatchedSource[];
     auto: AutoRecording;
+    looks: SourceLooks;
     paused: boolean;
     now: number;
 }): Promise<void> {
-    const { store, deps, sources, auto, paused, now } = options;
-    const [{ sourceId }] = meetingsOf(auto);
+    const { store, deps, sources, auto, looks, paused, now } = options;
+    const [{ sourceId, sourceMeetingId }] = meetingsOf(auto);
     const source = sources.find((one) => one.id === sourceId);
 
     if (!auto.meetingId || !paused || !source?.settings.notify) {
@@ -532,7 +534,11 @@ async function remindOfPause(options: {
         return;
     }
 
-    const goesOn = inRecordFolder(source.id) ? "The call still runs." : `${source.label} is still recording.`;
+    // The recording can go on for another source after this one stopped.
+    const look = looks.get(sourceId);
+    const stillHas = look !== "unread" && look?.sourceMeetingId === sourceMeetingId;
+    const goesOn =
+        stillHas && !inRecordFolder(source.id) ? `${source.label} is still recording.` : "The call still runs.";
     const posted = await deps.notify({
         title: "Screen recording is still paused",
         message: `${pause.summary} ${goesOn} No new screenshots are being captured.`,
@@ -673,7 +679,8 @@ export async function watchOnce(
 
         if (meetingRuns) {
             auto = await noteSources(auto);
-            await remindOfPause({ store, deps, sources, auto, paused: recorder.state.paused === true, now });
+            const paused = recorder.state.paused === true;
+            await remindOfPause({ store, deps, sources, auto, looks, paused, now });
             return "recording";
         }
 
