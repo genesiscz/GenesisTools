@@ -50,6 +50,8 @@ export interface MeetingEngineJobsOptions {
     lane: SerialLane;
     notify: (job: EngineJob) => void;
     execute?: ExecuteGuess;
+    /** The directory of the owning service, so a run reads the open-window mark that this service writes. */
+    serviceDir?: string;
     /** The changes of voice samples that the other meetings have not heard of yet. */
     rounds?: VoiceRounds;
     plan?: ExecuteVoicePlan;
@@ -500,6 +502,7 @@ export class MeetingEngineJobs {
                 trigger: job.trigger,
                 signal: run.controller.signal,
                 tell: steps.hear,
+                serviceDir: this.options.serviceDir,
             });
             await steps.saved();
             run.requeue = this.overtaken(run);
