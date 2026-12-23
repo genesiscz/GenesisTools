@@ -482,6 +482,18 @@ final class AudioSessionTests: XCTestCase {
         }
     }
 
+    func testAPaddingToASegmentBoundaryShorterThanTheDriftAllowanceIsKept() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let track = AudioTrack(source: .mic, movieInput: nil, sidecarURL: url)
+        track.sidecarReady = ready
+        let zero = CMTime(value: 123, timescale: 1)
+        track.appendSidecar(try pcm(samples: 4704, at: zero), at: zero)
+        track.extendSidecar(to: CMTimeAdd(zero, CMTime(value: 100, timescale: 1000)))
+        track.finishSidecar()
+        XCTAssertEqual(track.lostSpans, [[98, 100]], "\(track.failures)")
+    }
+
     func testThreeMinuteSegmentsKeepCaptureTimeAndALateFirstSample() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-clock-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -778,10 +790,16 @@ final class AudioSessionTests: XCTestCase {
         CallInputRule(follow: mode, fixed: fixed, callApps: [Self.callApp])
     }
 
+    private struct NeverHeld: Error { let what: String }
+
     private func until(_ what: String, _ holds: @escaping () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(10)
         while !holds() {
-            guard Date() < deadline else { return XCTFail("never: \(what)") }
+            guard Date() < deadline else {
+                XCTFail("never: \(what)")
+                // The callers go on to use what they waited for, so the test must end here.
+                throw NeverHeld(what: what)
+            }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
     }
