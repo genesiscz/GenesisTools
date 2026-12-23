@@ -397,7 +397,8 @@ function screenNear(options: {
         const { displays } = screenFramesAt(read, atSec, 2 * SCREEN_LEAD_WINDOW_SEC);
 
         for (const frame of displays.flatMap((display) => display.frames)) {
-            if (frame.pending || !frame.text.trim()) {
+            // A picture from inside a hole of the clock has no second in the transcript to be near.
+            if (frame.pending || !frame.text.trim() || !read.clock.holds(Date.parse(frame.at))) {
                 continue;
             }
 

@@ -103,11 +103,8 @@ export function screenCaptureCoverage(options: {
         return {};
     }
 
-    const onClock = (span: RecordedSpan): CaptureInterval => ({
-        fromSec: clock.secAt(span.fromMs),
-        toSec: clock.secAt(span.toMs),
-    });
-    const recordingSpans = spans.map(onClock);
+    // What a hole of the clock holds is on no line, so one span can become two intervals.
+    const recordingSpans = spans.flatMap((span) => clock.placed(span.fromMs, span.toMs));
     const rawDisplays = live?.displaySpans ?? record.recording?.displaySpans;
 
     if (rawDisplays === undefined || (!running && rawDisplays.some((span) => !span.to))) {
@@ -144,7 +141,11 @@ export function screenCaptureCoverage(options: {
     return {
         recordingSpans,
         ...(allCovered
-            ? { displaySpans: intersections.map((span) => ({ displayId: span.displayId, ...onClock(span) })) }
+            ? {
+                  displaySpans: intersections.flatMap(({ displayId, fromMs, toMs }) =>
+                      clock.placed(fromMs, toMs).map((part) => ({ displayId, ...part }))
+                  ),
+              }
             : {}),
     };
 }

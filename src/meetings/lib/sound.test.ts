@@ -49,7 +49,9 @@ import { CallWindowReader } from "./own-recording/observe";
 import { appendCallReading, CALL_READINGS_FILE, readOwnReadings } from "./own-recording/readings";
 import { runRecorder } from "./recorder";
 import { meetingLiveId } from "./recorder-shared";
+import { screenCaptureCoverage } from "./screen";
 import { meetingScreen, type OcrRow, readScreenRecord } from "./screen-boxes";
+import { termScreenConflict } from "./screen-leads";
 import { writeScreenNote } from "./screen-note";
 import { alignScreenContext } from "./screen-timeline";
 import { showText } from "./show-text";
@@ -1823,6 +1825,26 @@ describe("every time of our recorder after a hole that the source closed", () =>
         // Second 244 of the lines is wall second 260, so the window reaches past the picture at 258.
         const { frames } = await meetingScreen({ store, record, atSec: 240, windowSec: 10 });
         expect(frames.map(({ text }) => text)).toContain("budget");
+        // The picture from inside the hole has no second of the transcript; the others keep theirs.
+        expect(frames.map(({ text, meetingSec }) => [text, meetingSec])).toEqual(
+            expect.arrayContaining([
+                ["lobby", undefined],
+                ["budget", 242],
+            ])
+        );
+        const live = readScreenRecord({ store, record, zeroMs: start });
+        const near = (heard: string) =>
+            termScreenConflict({ read: live, fix: { atSec: 242, heard, proposed: "zzzzzz" } });
+        expect(near("budget")).toMatchObject({ form: "budget", atSec: 242 });
+        expect(near("lobby")).toBeUndefined();
+        // A span across the hole is two intervals of the transcript, not one.
+        const coverage = screenCaptureCoverage({ record, clock: live.clock, nowMs: start + 700_000 });
+        const split = [
+            { fromSec: 0, toSec: 238 },
+            { fromSec: 242, toSec: 584 },
+        ];
+        expect(coverage.recordingSpans).toEqual(split);
+        expect(coverage.displaySpans).toEqual(split.map((part) => ({ displayId: 1, ...part })));
 
         const context = alignScreenContext({
             read: readScreenRecord({ store, record, zeroMs: start, savedOnly: true }),
