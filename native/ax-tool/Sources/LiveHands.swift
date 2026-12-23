@@ -113,7 +113,7 @@ extension LiveNotifications {
     /// Every item of this name in the menus of the bar. One call reads the title, the state and the submenu of an
     /// item, because a large app has a thousand of them.
     private func menuItems(named wanted: String, below bar: [AXUIElement], expired: () -> Bool) throws -> [MenuTarget] {
-        let wanted = comparableTitle(wanted)
+        let comparable = comparableTitle(wanted)
         let attributes = ["AXTitle", "AXEnabled", "AXChildren", "AXRole"] as CFArray
         var found: [MenuTarget] = []
         func search(_ element: AXUIElement, _ above: [String]) throws {
@@ -128,14 +128,14 @@ extension LiveNotifications {
             }
             guard let title = values[0] as? String, !title.isEmpty, above.count < 6 else { return }
             let titles = above + [title]
-            if above.count > 0 && children.isEmpty && comparableTitle(title) == wanted {
+            if above.count > 0 && children.isEmpty && comparableTitle(title) == comparable {
                 found.append(MenuTarget(element: element, titles: titles, enabled: (values[1] as? NSNumber)?.boolValue != false,
                                         opensMenu: false))
             }
             for child in children { try search(child, titles) }
         }
         for menu in bar { try search(menu, []) }
-        return found
+        return exactFirst(found, named: wanted) { $0.titles.last ?? "" }
     }
 
     /// Waits for a text in this window and presses a control the moment it is there. The caller chose both before
@@ -174,11 +174,13 @@ extension LiveNotifications {
         let children = axChildren(window)
         // A sheet has the window to itself.
         let sheet = children.last { axStringAttribute($0, "AXRole") == "AXSheet" }
-        var stack: [(element: AXUIElement, depth: Int)] = (sheet.map { [$0] } ?? children).reversed().map { ($0, 1) }
+        // Only scroll areas clip: a popover or a sheet may reach outside its window and is still seen.
+        var stack: [(element: AXUIElement, depth: Int, clip: CGRect)] =
+            (sheet.map { [$0] } ?? children).reversed().map { ($0, 1, CGRect.infinite) }
         var found: [ReactionElement] = []
         var elements: [AXUIElement] = []
-        let names = ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXChildren"]
-        while let (element, depth) = stack.popLast(), elements.count < 4000 {
+        let names = ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXEnabled", "AXChildren", "AXPosition", "AXSize"]
+        while let (element, depth, clip) = stack.popLast(), elements.count < 4000 {
             var raw: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &raw) == .success,
                   let read = raw as? [AnyObject], read.count == names.count else { continue }
@@ -189,20 +191,34 @@ extension LiveNotifications {
             let value = role == "AXStaticText" ? axStringAttribute(element, "AXValue") : nil
             let identity = TapIdentity(role: role, title: text("AXTitle"), description: text("AXDescription"),
                                        identifier: text("AXIdentifier"), value: value)
+            let frame = Self.frame(position: values["AXPosition"], size: values["AXSize"])
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
-                                         enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText"))
+                                         enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText",
+                                         onView: isOnView(frame, clip: clip)))
+            let inner = reactionClip(clip, role: role, frame: frame)
             // A busy app: the next poll reads this list again. To ask it for every row would make it busier.
             let list: LongList?
             do { list = try LongList(element, role: role, source: LiveHierarchySource()) } catch { continue }
             if depth < 50, let children = list?.children ?? values["AXChildren"] as? [AXUIElement] {
-                stack.append(contentsOf: children.reversed().map { ($0, depth + 1) })
+                stack.append(contentsOf: children.reversed().map { ($0, depth + 1, inner) })
             }
         }
         guard found.contains(where: request.isTriggered) else { return nil }
         let targets = request.targets(in: found).filter { found[$0].enabled && axActionNames(elements[$0]).contains("AXPress") }
         guard targets.count < 2 else { throw TapChanged(message: "\(targets.count) controls are named \"\(request.label)\"") }
-        guard let target = targets.first, axFrame(elements[target]).width > 0 else { return nil }
+        guard let target = targets.first else { return nil }
         return elements[target]
+    }
+
+    /// nil when the app gave no place or no size for the element.
+    private static func frame(position: AnyObject?, size: AnyObject?) -> CGRect? {
+        guard let position, let size, CFGetTypeID(position) == AXValueGetTypeID(),
+              CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: origin, size: extent)
     }
 }
