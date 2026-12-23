@@ -5935,6 +5935,49 @@ describe("recoverable meeting finish", () => {
         }
     });
 
+    test("a draft copy that the source has finished since does not turn the finish into a conflict", async () => {
+        using _guard = isolatedRoutes();
+        const store = new MeetingStore(new Storage(`finish-${crypto.randomUUID()}`));
+        const record = await store.create(
+            {
+                title: "Planning",
+                createdBy: "new",
+                start: "2026-02-02T10:00:00.000Z",
+                sources: { wisprflow: { meetingId: "drafted" } },
+            },
+            { command: "new", change: "fixture" }
+        );
+        const final = {
+            sourceMeetingId: "drafted",
+            title: "Planning",
+            start: "2026-02-02T10:00:00.000Z",
+            participants: [{ name: "Alice Example", self: true, from: ["wisprflow" as const] }],
+            speakers: [],
+            transcript: [{ speaker: "Alice Example", startSec: 0, endSec: 2, text: "We send the notes." }],
+            folders: [],
+        };
+        const ref = { sourceId: "wisprflow" as const, sourceMeetingId: "drafted" };
+        saveSourceCopy(store.folder(record.id), "meeting", ref, {
+            ...final,
+            draft: true,
+            transcript: [{ speaker: "Me", startSec: 0, endSec: 2, text: "We send the" }],
+        });
+        const load = spyOn(wisprflowSource, "load").mockResolvedValue(final);
+        const clock = spyOn(wisprflowSource, "recordingClock").mockResolvedValue(null);
+        const dictionary = spyOn(wisprflowSource, "dictionary").mockResolvedValue([]);
+        const evidence = spyOn(wisprflowSource, "evidence").mockResolvedValue(null);
+        try {
+            const outcome = await finishMeeting({ ref: record.id, intent: crypto.randomUUID() }, { store });
+            expect(outcome.reasons.join(" ")).not.toContain("changed");
+            expect(outcome.status).not.toBe("conflict");
+            expect(outcome.document).toBeDefined();
+        } finally {
+            for (const spy of [load, clock, dictionary, evidence]) {
+                spy.mockRestore();
+            }
+        }
+    });
+
     test("a destination claimed between staging and publication is never overwritten", async () => {
         using _guard = isolatedRoutes();
         const { store, params, reopen, saved } = await fixture();
