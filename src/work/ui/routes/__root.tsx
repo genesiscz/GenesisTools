@@ -9,8 +9,9 @@ import { JoinFrame, JoinScreen } from "@app/work/ui/features/join/JoinScreen";
 import { orderProjects, projectCounts, titleCount } from "@app/work/ui/features/overview/sidebar-projects";
 import {
     AccountButton,
+    gateView,
     mineQuery,
-    personChanged,
+    personJoined,
     SignedInProvider,
 } from "@app/work/ui/features/people/AccountSettings";
 import { useHandoffsNavGroup } from "@app/work/ui/features/power/handoffs-nav";
@@ -27,6 +28,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { AppShell, AppSidebar, type SidebarLinkComponent, type SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import type { DashboardThemeName } from "@genesiscz/utils/ui/dashboards";
 import { DASHBOARD_THEMES, useDashboardTheme } from "@genesiscz/utils/ui/theme/dashboard-theme";
+import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     createRootRoute,
@@ -46,7 +48,7 @@ import {
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
 import { Bot, History, Layers3, LayoutDashboard, Palette, Settings, Tags as TagsIcon, UserRound } from "lucide-react";
-import { type ComponentType, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 
 /** One icon per project, kept across renders: the project's label look, as the pinned and recent places draw it. */
@@ -150,24 +152,40 @@ function SignInGate({ children }: { children: ReactNode }) {
     const connection = useQuery(CONNECTION_QUERY);
     const people = connection.data?.entry === "people";
     const mine = useQuery({ ...mineQuery(), enabled: people });
+    const [joined, setJoined] = useState(false);
+    const view = gateView({ connection, mine, joined });
 
-    if (connection.data === undefined) {
-        return connection.isError ? children : <JoinFrame title="Connecting to the work store" />;
+    if (view === "connecting") {
+        return <JoinFrame title="Connecting to the work store" />;
     }
 
-    if (!people) {
-        return children;
+    if (view === "join" && connection.data !== undefined) {
+        return (
+            <JoinScreen
+                connection={connection.data}
+                onJoined={() => {
+                    setJoined(true);
+                    void personJoined(client);
+                }}
+            />
+        );
     }
 
-    if (mine.data === undefined) {
-        return mine.isError ? children : <JoinFrame title="Connecting to the work store" />;
+    if (view === "unread") {
+        return (
+            <JoinFrame title="Signed in" lead="Your profile could not be read from the server.">
+                <Button disabled={mine.isFetching} onClick={() => void mine.refetch()}>
+                    Try again
+                </Button>
+            </JoinFrame>
+        );
     }
 
-    if (mine.data === null) {
-        return <JoinScreen connection={connection.data} onJoined={() => void personChanged(client)} />;
-    }
+    // Always the same element around the shell, so a person read later does not mount it anew.
+    const signedIn =
+        connection.data !== undefined && mine.data ? { connection: connection.data, mine: mine.data } : null;
 
-    return <SignedInProvider value={{ connection: connection.data, mine: mine.data }}>{children}</SignedInProvider>;
+    return <SignedInProvider value={signedIn}>{children}</SignedInProvider>;
 }
 
 function projectUrl(project: string): string {
