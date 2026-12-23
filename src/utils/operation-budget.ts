@@ -46,11 +46,14 @@ export class OperationBudget {
         this.remaining();
         clearTimeout(this.timer);
         this.heldSince = this.clock.now();
+        let released = false;
         return {
             release: () => {
-                if (this.heldSince === undefined) {
+                // An old handle must not end a later hold.
+                if (released || this.heldSince === undefined) {
                     return;
                 }
+                released = true;
                 this.held += this.clock.now() - this.heldSince;
                 this.heldSince = undefined;
                 this.arm(this.left());

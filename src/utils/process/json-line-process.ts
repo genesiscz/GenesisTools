@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { untilAborted } from "../until-aborted";
 import { killProcessGroup } from "./killWithEscalation";
 
 export interface JsonLineRequest {
@@ -75,6 +76,10 @@ export class JsonLineProcess implements JsonLineTransport {
                 while (newline >= 0) {
                     const line = buffer.slice(0, newline);
                     buffer = buffer.slice(newline + 1);
+                    // A whole line can arrive in one chunk, so the check on the rest alone would let it through.
+                    if (line.length > this.maxAnswer) {
+                        throw new Error(`The child sent an answer of more than ${this.maxAnswer} characters.`);
+                    }
                     if (line.trim()) {
                         const value: unknown = SafeJSON.parse(line, { strict: true });
                         this.pending?.resolve(value);
@@ -119,8 +124,12 @@ export class JsonLineProcess implements JsonLineTransport {
                 () => this.stop(new Error("Child did not give up a cancelled request in time.")),
                 timeoutMs
             );
-            await drained;
-            clearTimeout(late);
+            try {
+                await untilAborted(drained, options.signal);
+            } finally {
+                clearTimeout(late);
+            }
+            // Only an answered drain is forgotten: after an abort the late answer is still to come.
             this.abandoned = undefined;
             options.signal?.throwIfAborted();
             timeoutMs = Math.max(1, Math.floor(timeoutMs - (performance.now() - started)));
