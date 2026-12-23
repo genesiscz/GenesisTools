@@ -23,8 +23,9 @@ in each change row.
 
 An identity provider (`IdentityProvider`, `src/work/lib/server/identity/`) proves a subject and nothing more. It
 never reads or writes people and never makes a session. Two exist: `invite` (a code that `serve` or an admin makes,
-bound to a person) and `passkey` (WebAuthn through `@simplewebauthn/server`, with the challenge in memory for five
-minutes). The people entry (`src/work/lib/server/people-entry.ts`) is the only place with the link rule: a proof that
+bound to a person) and `passkey` (WebAuthn through `@simplewebauthn/server`, with challenges that live five minutes:
+a registration challenge is kept in memory, a sign-in challenge is signed by the process and not kept, so anonymous
+requests cannot push out another person's). The people entry (`src/work/lib/server/people-entry.ts`) is the only place with the link rule: a proof that
 names a person is that person; a known link of the provider and subject is its person; a fresh proof with a signed-in
 session is saved as a new link of that person; anything else is refused. After a proof the entry makes our own device
 (`DeviceStore.issue`), kept by a browser as an HttpOnly cookie and by a machine as a bearer token. A sign-in saves the
