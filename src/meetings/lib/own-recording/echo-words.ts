@@ -27,21 +27,35 @@ function longWords(text: string): string[] {
 /** A line has one text for all its speech, so the time of a word is an estimate, with this error for the line's speech. */
 const WORD_ERROR = { sec: 1.5, share: 0.1 };
 
-/** The long words of a call line that it says during another line, by their place in its text and in its speech. */
+/** The time after so many seconds of a line's speech. */
+function timeInSpeech(stretches: ReadonlyArray<readonly [number, number]>, speechSec: number): number {
+    let left = Math.max(0, speechSec);
+
+    for (const [from, to] of stretches) {
+        if (left <= to - from) {
+            return from + left;
+        }
+
+        left -= to - from;
+    }
+
+    return stretches.at(-1)![1];
+}
+
+/**
+ * The long words of a call line that it says during another line, by their place in its text and in its speech. The
+ * whole range of the estimate has to be there: beside a pause of the call, a word can belong to either side of it.
+ */
 function wordsDuring(call: SpokenLine, line: SpokenLine): string[] {
     const stretches = spokenOf(call);
     const speechSec = stretches.reduce((sum, [from, to]) => sum + to - from, 0);
     const error = WORD_ERROR.sec + WORD_ERROR.share * speechSec;
+    const isDuring = (at: number) =>
+        spokenOf(line).some(([from, to]) => from - 2 * error <= at && at <= to + 2 * error);
     const words = longWords(call.text);
     return words.filter((_word, index) => {
-        let left = ((index + 0.5) / words.length) * speechSec;
-        const own = stretches.find(([from, to]) => {
-            const isHere = left <= to - from;
-            left -= isHere ? 0 : to - from;
-            return isHere;
-        });
-        const at = own ? own[0] + left : call.endSec;
-        return spokenOf(line).some(([from, to]) => from - error <= at && at <= to + error);
+        const place = ((index + 0.5) / words.length) * speechSec;
+        return [place - error, place + error].every((sec) => isDuring(timeInSpeech(stretches, sec)));
     });
 }
 
