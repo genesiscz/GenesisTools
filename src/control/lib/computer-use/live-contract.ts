@@ -90,7 +90,7 @@ export const driveSchema = z
         confirm: z
             .enum(["ask", "refuse"])
             .default("ask")
-            .describe("queue: ask the user on screen before a step that cannot be undone, or stop there"),
+            .describe("queue: ask the user on screen before a step whose label reads as risky, or stop there"),
         takeover: z
             .enum(["resume", "stop"])
             .default("resume")
