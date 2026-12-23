@@ -32,6 +32,13 @@ import { computerSchemas } from "./schemas";
 import { ComputerUse, type NativeBridge } from "./session";
 
 test("live timings distinguish an AX call or event post from a full action and never reuse it", async () => {
+    const gone = Promise.withResolvers<void>();
+    const lost = new LiveBridge("Fixture", { request: async () => ({ ok: true }), close() {}, ended: gone.promise });
+    expect(lost.open).toBe(true);
+    gone.resolve();
+    await gone.promise;
+    expect(lost.open).toBe(false);
+
     const bridge = new LiveBridge("Fixture", { request: async () => ({ ok: true, dispatchMs: 0.25 }), close() {} });
     await bridge.run({ args: ["act"] });
     await bridge.run({ args: ["see"] });

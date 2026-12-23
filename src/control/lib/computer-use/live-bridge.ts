@@ -59,7 +59,15 @@ export class LiveBridge implements NativeBridge {
     constructor(app: string, transport?: JsonLineTransport, start?: StartLiveTransport) {
         this.real = !transport && !start;
         this.transport = transport;
+        this.watch(transport);
         this.start = start ?? ((signal) => startLiveProcess(app, signal));
+    }
+
+    /** A child that ends on its own must not leave a session that looks usable. */
+    private watch(transport?: JsonLineTransport) {
+        void transport?.ended?.then(() => {
+            this.closed = true;
+        });
     }
 
     private connect(signal?: AbortSignal) {
@@ -70,6 +78,7 @@ export class LiveBridge implements NativeBridge {
             }
 
             this.transport = transport;
+            this.watch(transport);
             return transport;
         });
         return this.connecting;

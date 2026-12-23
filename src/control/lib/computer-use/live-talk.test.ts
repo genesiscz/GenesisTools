@@ -211,6 +211,66 @@ test("every sentence that waits runs, in the order it was said", async () => {
     expect(h.acted).toEqual(["Fill in the whole form for Alice.", "Click Save.", "Click Close."]);
 });
 
+test("the scene is read when speech starts, and at the final words when nothing came before them", async () => {
+    const scenes: unknown[] = [];
+    let front = "Notes";
+    const h = host({
+        wake: () => front,
+        async drive(goal, _earlier, _signal, _hooks, scene) {
+            scenes.push([goal, scene]);
+            return { ok: true };
+        },
+    });
+    h.talk.begin();
+    front = "Mail";
+    h.talk.partial("click send");
+    h.talk.final("Click Send.");
+    await h.talk.idle();
+    // A noise that gave no words must not keep its scene for the next sentence.
+    h.talk.begin();
+    front = "Calendar";
+    h.talk.begin();
+    h.talk.final("Click Today.");
+    await h.talk.idle();
+    front = "Brave";
+    h.talk.final("Click Save.");
+    await h.talk.idle();
+    expect(scenes).toEqual([
+        ["Click Send.", "Notes"],
+        ["Click Today.", "Calendar"],
+        ["Click Save.", "Brave"],
+    ]);
+});
+
+test("a run that was replaced while it ended leaves the slot to the new run", async () => {
+    // How many microtasks the old run needs to resume is its own business, so each of the first few is tried.
+    for (let depth = 0; depth < 8; depth++) {
+        let done = false;
+        const h = host({
+            async drive(goal) {
+                if (goal.startsWith("move")) {
+                    return { ok: true };
+                }
+                await Bun.sleep(20);
+                done = true;
+                return { ok: true };
+            },
+        });
+        h.talk.pause("move the big blue box");
+        await turn();
+        h.talk.final("move the big blue box");
+        for (let step = 0; step < depth; step++) {
+            await Promise.resolve();
+        }
+        h.talk.stop();
+        h.talk.final("fill in the whole form");
+        // The old run has ended by now and the new one is still under way.
+        await turn();
+        await h.talk.idle();
+        expect([depth, done]).toEqual([depth, true]);
+    }
+});
+
 test("a sentence that waits keeps the scene in which it was said", async () => {
     const scenes: unknown[] = [];
     let front = "Notes";

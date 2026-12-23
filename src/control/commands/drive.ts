@@ -1,9 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { ui } from "@genesiscz/utils/cli/ui";
 import { out } from "@genesiscz/utils/logger";
-import { type Command, InvalidArgumentError, Option } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
 import type { DriveResult } from "../lib/bench/executors/live-drive";
 import type { DriveModel } from "../lib/computer-use/live-contract";
 
@@ -34,8 +35,21 @@ export function wholeNumber(value: string) {
     return number;
 }
 
-export function modelFor({ model, warm, shareWindow }: Pick<DriveFlags, "model" | "warm" | "shareWindow">): DriveModel {
+export const CONFIRMS = ["ask", "refuse"] as const;
+const PICTURES = ["auto", "always", "never"] as const;
+
+export function modelFor({
+    model,
+    warm,
+    shareWindow,
+    compose,
+}: Pick<DriveFlags, "model" | "warm" | "shareWindow" | "compose">): DriveModel {
     if (model === "apple") {
+        // Only a list of steps can carry text of its own, so the flag would do nothing and say nothing.
+        if (compose) {
+            throw new Error("--compose needs a model that writes a list of steps. apple types only what you say.");
+        }
+
         return { kind: "apple" };
     }
     if (!shareWindow) {
@@ -114,7 +128,8 @@ async function drive(goal: string, flags: DriveFlags) {
                         guide,
                         instant: flags.instant,
                         confirm: flags.confirm,
-                        ...(model.kind === "apple" ? {} : queue),
+                        // A plain command enters an app of --apps also without a model that writes a list.
+                        ...(model.kind === "apple" ? { apps: flags.apps } : queue),
                     },
                     signal
                 ),
@@ -171,16 +186,11 @@ export function registerDriveCommand(program: Command): void {
                 .map((app) => app.trim())
                 .filter(Boolean)
         )
-        .addOption(
-            new Option("--picture <when>", "when the model gets a picture and not only names and texts")
-                .choices(["auto", "always", "never"])
-                .default("auto")
+        .option(
+            "--picture [when]",
+            "when the model gets a picture and not only names and texts: auto, always or never (default: auto)"
         )
-        .addOption(
-            new Option("--confirm <how>", "before a step that cannot be undone")
-                .choices(["ask", "refuse"])
-                .default("ask")
-        )
+        .option("--confirm [how]", "before a step that cannot be undone: ask or refuse (default: ask)")
         .option("--compose", "allow typed text that is not in the goal")
         .option(
             "--guide <folder>",
@@ -192,9 +202,32 @@ export function registerDriveCommand(program: Command): void {
         .option("--save-picture <file>", "with --dry-run: save the picture with its secrets blacked out")
         .option("--json", "print the whole result")
         .action(async (goal: string, flags: DriveFlags) => {
+            const command = { tool: "tools control", subcommand: ["drive"] };
+            const picture = await pickEnumFlag({
+                ...command,
+                flag: "--picture",
+                given: flags.picture,
+                values: PICTURES,
+                fallback: "auto",
+            });
+            if (picture === null) {
+                return;
+            }
+
+            const confirm = await pickEnumFlag({
+                ...command,
+                flag: "--confirm",
+                given: flags.confirm,
+                values: CONFIRMS,
+                fallback: "ask",
+            });
+            if (confirm === null) {
+                return;
+            }
+
             if (flags.savePicture && !flags.dryRun) {
                 throw new Error("--save-picture works with --dry-run.");
             }
-            await drive(goal, flags);
+            await drive(goal, { ...flags, picture, confirm });
         });
 }

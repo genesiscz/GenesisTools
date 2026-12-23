@@ -86,8 +86,8 @@ interface Scene {
 export class LiveTalkHost implements TalkHost<Scene> {
     readonly plansAhead: boolean;
     private scene: Scene;
-    /** Reading them takes seconds, so it starts before the first word. */
-    private readonly installed: Promise<InstalledApp[]>;
+    /** Unset after a read that gave nothing, so that the next caller reads again. */
+    private installed?: Promise<InstalledApp[]>;
     private place?: Place;
     private running = 0;
 
@@ -101,8 +101,29 @@ export class LiveTalkHost implements TalkHost<Scene> {
             aim: Promise.resolve(options.app ? { app: options.app } : null),
             known: Promise.resolve([]),
         };
-        this.installed = options.app ? Promise.resolve([]) : desktop.installed();
-        void this.installed.catch(() => {});
+        // Reading them takes seconds, so it starts before the first word.
+        void this.installedList().catch((error: unknown) => log.debug({ error }, "could not list the apps"));
+    }
+
+    private installedList(): Promise<InstalledApp[]> {
+        if (this.options.app) {
+            return Promise.resolve([]);
+        }
+
+        this.installed ??= this.desktop.installed().then(
+            (apps) => {
+                if (apps.length === 0) {
+                    this.installed = undefined;
+                }
+
+                return apps;
+            },
+            (error: unknown) => {
+                this.installed = undefined;
+                throw error;
+            }
+        );
+        return this.installed;
     }
 
     onStatus(status: TalkStatus) {
@@ -149,7 +170,7 @@ export class LiveTalkHost implements TalkHost<Scene> {
             const plain = readInstant(goal, { apps: onScreen });
             // The list of all apps can still be on its way, and "scroll down" does not wait for it.
             const isPlain = plain !== undefined && plain.op !== "menu";
-            const installed = isPlain ? [] : await untilAborted(this.installed, signal);
+            const installed = isPlain ? [] : await untilAborted(this.installedList(), signal);
             const others = installed.map(({ app }) => app).filter((app) => !onScreen.includes(app));
             // "Open the calendar" can mean a tab of this window too. A model that sees both decides.
             const sure = this.plansAhead ? others.filter(isDistinct) : others;
@@ -170,8 +191,14 @@ export class LiveTalkHost implements TalkHost<Scene> {
             const named = appsNamedIn(goal, { open: onScreen, others }).filter((app) => app !== target.app);
             const apps = [...new Set([...(this.options.apps ?? []), ...named])].slice(0, APP_LIMIT);
             const isChoice = readInstant(goal, { apps })?.op === "open";
+            // The on-device model takes no list, but a plain command of it can enter an app of --apps.
+            const given = this.options.apps?.slice(0, APP_LIMIT);
             const queue =
-                model.kind === "apple" ? {} : { compose, apps, earlier, ...(isChoice ? { instant: false } : {}) };
+                model.kind === "apple"
+                    ? given?.length
+                        ? { apps: given }
+                        : {}
+                    : { compose, apps, earlier, ...(isChoice ? { instant: false } : {}) };
             // A refusal holds for every model: a plain command of the on-device one can also meet a risky step.
             const result = await live.drive({ goal, model, confirm, ...queue }, signal, hooks);
             const wentTo = result.pace === "queue" ? lastApp(result.steps) : undefined;
@@ -195,7 +222,7 @@ export class LiveTalkHost implements TalkHost<Scene> {
         if (open) {
             return this.desktop.activate(open.pid);
         }
-        const found = (await this.installed).find(({ app }) => app === name);
+        const found = (await this.installedList()).find(({ app }) => app === name);
         return found ? this.desktop.launch(found.path) : { ok: false, error: `${name} is not on this Mac.` };
     }
 
