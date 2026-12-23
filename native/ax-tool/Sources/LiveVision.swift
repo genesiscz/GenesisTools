@@ -3,6 +3,7 @@ import Foundation
 import CryptoKit
 import FoundationModels
 import ImageIO
+import SnapshotSupport
 
 private struct VisionInput: Decodable {
     let instructions: String?
@@ -14,93 +15,19 @@ private struct VisionInput: Decodable {
     let codes: [String]?
 }
 
-/// Requests arrive while an inference runs, because a newer picture can make it useless. The reader thread
-/// handles a cancel at once and queues everything else, so giving up a turn never costs the warm process.
+/// The reader thread handles a cancel at once and queues everything else, so giving up a turn never costs the
+/// warm process.
 @available(macOS 27, *)
-private final class VisionInbox: @unchecked Sendable {
-    private let condition = NSCondition()
-    private var waiting: [VisionInput] = []
-    private var closed = false
-    private var running: (turn: Int, give: () -> Void)?
-    private var abandoned = 0
-
-    func listen() {
-        Thread.detachNewThread { [self] in
-            while let line = readLine() {
-                guard line.utf8.count <= 65536,
-                      let request = try? JSONDecoder().decode(VisionInput.self, from: Data(line.utf8)) else {
-                    errorExit("Invalid vision request")
-                }
-                if let turn = request.cancel { cancel(turn) } else { push(request) }
+private func listen(_ inbox: VisionInbox<VisionInput>) {
+    Thread.detachNewThread {
+        while let line = readLine() {
+            guard line.utf8.count <= 65536,
+                  let request = try? JSONDecoder().decode(VisionInput.self, from: Data(line.utf8)) else {
+                errorExit("Invalid vision request")
             }
-            condition.lock()
-            closed = true
-            running?.give()
-            condition.broadcast()
-            condition.unlock()
+            if let turn = request.cancel { inbox.cancel(turn) } else { inbox.push(request) }
         }
-    }
-
-    private func push(_ request: VisionInput) {
-        condition.lock()
-        waiting.append(request)
-        condition.signal()
-        condition.unlock()
-    }
-
-    private func cancel(_ turn: Int) {
-        condition.lock()
-        abandoned = max(abandoned, turn)
-        if let running, running.turn <= turn { running.give() }
-        condition.unlock()
-    }
-
-    func next() -> VisionInput? {
-        condition.lock()
-        defer { condition.unlock() }
-        while waiting.isEmpty {
-            if closed { return nil }
-            _ = condition.wait(until: Date().addingTimeInterval(60))
-        }
-        return waiting.removeFirst()
-    }
-
-    /// nil when the turn was given up. The abandoned inference ends in the background.
-    func run(_ turn: Int, _ operation: @escaping @Sendable () async throws -> String) throws -> String? {
-        let done = DispatchSemaphore(value: 0)
-        let box = Outcome()
-        let task = Task {
-            do { box.settle(.success(try await operation())) } catch { box.settle(.failure(error)) }
-            done.signal()
-        }
-        condition.lock()
-        running = (turn, { task.cancel(); box.settle(nil); done.signal() })
-        if turn <= abandoned || closed { running?.give() }
-        condition.unlock()
-        defer {
-            condition.lock()
-            running = nil
-            condition.unlock()
-        }
-        guard done.wait(timeout: .now() + 30) == .success else {
-            task.cancel()
-            throw CancellationError()
-        }
-        return try box.value?.get()
-    }
-
-    private final class Outcome: @unchecked Sendable {
-        private let lock = NSLock()
-        private var settled = false
-        private var stored: Result<String, Error>?
-        var value: Result<String, Error>? { lock.withLock { stored } }
-        func settle(_ result: Result<String, Error>?) {
-            lock.withLock {
-                guard !settled else { return }
-                settled = true
-                stored = result
-            }
-        }
+        inbox.close()
     }
 }
 
@@ -156,8 +83,8 @@ private func respond(_ session: LanguageModelSession, reader: LanguageModelSessi
 /// observing the window. Only the exact bytes admitted by the parent may be used.
 @available(macOS 27, *)
 private func runVision(_ model: SystemLanguageModel) {
-    let inbox = VisionInbox()
-    inbox.listen()
+    let inbox = VisionInbox<VisionInput>()
+    listen(inbox)
     var system: String?
     // Every turn starts from a fresh transcript, so one warm session always waits for the next turn.
     var reserve: LanguageModelSession?
@@ -185,7 +112,7 @@ private func runVision(_ model: SystemLanguageModel) {
                 """) : nil
             let start = ProcessInfo.processInfo.systemUptime
             func ask(_ session: LanguageModelSession) throws -> String? {
-                try inbox.run(request.turn ?? 0) {
+                try inbox.run(request.turn) {
                     try await respond(session, reader: reader, image: image, prompt: prompt, codes: codes)
                 }
             }
