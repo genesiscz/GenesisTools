@@ -101,14 +101,23 @@ export class JsonLineProcess implements JsonLineTransport {
     }
 
     /** The caller gave up on a request the child is still working on. Its late answer must not reach the next request. */
-    private abandon(input: Record<string, unknown>, reason: Error) {
+    private abandon(input: Record<string, unknown>, reason: Error, timeoutMs: number) {
         const pending = this.pending;
         if (!pending) {
             return;
         }
 
         this.abandoned = new Promise((resolve) => {
-            this.pending = { resolve: () => resolve(), reject: () => resolve() };
+            // Its own deadline: with no next request nothing else would end a child that never answers.
+            const late = setTimeout(
+                () => this.stop(new Error("Child did not give up a cancelled request in time.")),
+                timeoutMs
+            );
+            const drop = () => {
+                clearTimeout(late);
+                resolve();
+            };
+            this.pending = { resolve: drop, reject: drop };
         });
         this.child.stdin.write(`${SafeJSON.stringify(input)}\n`);
         pending.reject(reason);
@@ -144,7 +153,7 @@ export class JsonLineProcess implements JsonLineTransport {
         }
         const cancel = () => {
             if (options.cancelInput) {
-                this.abandon(options.cancelInput, new Error("Request cancelled."));
+                this.abandon(options.cancelInput, new Error("Request cancelled."), timeoutMs);
                 return;
             }
 

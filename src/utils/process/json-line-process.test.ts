@@ -38,6 +38,27 @@ test("a cancelled request with a cancel line keeps the child, and its late answe
     }
 });
 
+test("a child that never answers the cancel is ended, also when no next request comes", async () => {
+    const deaf = `for await (const _ of console) {}`;
+    const child = new JsonLineProcess({ command: [process.execPath, "-e", deaf] });
+    try {
+        const stop = new AbortController();
+        const slow = child.request({
+            input: { slow: true },
+            cancelInput: { cancel: 1 },
+            signal: stop.signal,
+            timeoutMs: 300,
+        });
+        stop.abort();
+        await expect(slow).rejects.toThrow("Request cancelled");
+        expect(await Promise.race([child.ended.then(() => "ended"), Bun.sleep(3000).then(() => "alive")])).toBe(
+            "ended"
+        );
+    } finally {
+        child.close();
+    }
+});
+
 test("an answer may be longer than one million characters when the caller says so, and a longer one ends the child", async () => {
     const talker = `for await (const line of console) console.log(JSON.stringify("x".repeat(JSON.parse(line).size)));`;
     const command = [process.execPath, "-e", talker];
