@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { quotesFor, speechModelMatches } from "@genesiscz/utils/ai/catalog/speech";
 import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
@@ -207,14 +207,24 @@ function saveClips(folder: string, clips: Record<string, Said[]>): void {
 function linesOf(clip: Clip, key: string, said: readonly Said[]) {
     return said
         .filter(({ text }) => /[\p{L}\p{N}]/u.test(text))
-        .map(({ text, fromSec, toSec }, index) => ({
-            // The id names the sound and the model, so a voice that was saved for a line never reads as another line's.
-            id: `own-${key.slice(0, 16)}-${index + 1}`,
-            startSec: Math.round(toTranscript(clip, fromSec) * 100) / 100,
-            endSec: toTranscript(clip, toSec),
-            side: clip.side,
-            text,
-        }));
+        .map(({ text, fromSec, toSec }, index) => {
+            const startSec = Math.round(toTranscript(clip, fromSec) * 100) / 100;
+            const endSec = toTranscript(clip, toSec);
+            return {
+                // The id names the sound and the model, so a voice saved for a line never reads as another line's.
+                id: `own-${key.slice(0, 16)}-${index + 1}`,
+                startSec,
+                endSec,
+                side: clip.side,
+                text,
+                // The line's time without the pauses between the stretches of the clip.
+                spoken: clip.parts.flatMap((part): Array<[number, number]> => {
+                    const from = Math.max(startSec, part.fromSec);
+                    const to = Math.min(endSec, part.toSec);
+                    return from < to ? [[from, to]] : [];
+                }),
+            };
+        });
 }
 
 /** Whether somebody decided or wrote something on the lines of the record. The lines must stay as they are for it. */
@@ -536,6 +546,9 @@ async function publish(options: {
             undo: () => {
                 if (before !== undefined) {
                     write(before);
+                } else if (existsSync(path)) {
+                    // There was none before this run, so the file is this run's own.
+                    unlinkSync(path);
                 }
             },
         }

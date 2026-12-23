@@ -38,26 +38,30 @@ const CLIP_MS = 5 * 60_000;
  * The model in a child process: its native runtime takes the memory of the model and can crash, and the Meetings
  * service must survive both. A stop kills it at once.
  */
-export const openModelWriter: OpenSpeechWriter = ({ provider, model, language, signal }) => {
+export const openModelWriter = (
+    { provider, model, language, signal }: SpeechWriterOptions,
+    /** Tests pass a stalled worker and a short limit. */
+    stub: { command?: string[]; firstClipMs?: number } = {}
+): SpeechWriter => {
     signal?.throwIfAborted();
-    const child = Bun.spawn(
-        [
-            process.execPath,
-            "--no-install",
-            join(moduleDir(import.meta), "write-down-worker.ts"),
-            provider,
-            model,
-            language,
-        ],
-        { env: env.getProcessEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe", ...(signal ? { signal } : {}) }
-    );
+    const worker = join(moduleDir(import.meta), "write-down-worker.ts");
+    const child = Bun.spawn(stub.command ?? [process.execPath, "--no-install", worker, provider, model, language], {
+        env: env.getProcessEnv(),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        ...(signal ? { signal } : {}),
+    });
     const answers = splitLines(child.stdout);
     // Read all the time, so a library that prints much never fills the pipe and stops the model.
     const problems = new Response(child.stderr).text();
-    let limitMs = FIRST_CLIP_MS;
+    let limitMs = stub.firstClipMs ?? FIRST_CLIP_MS;
 
     return {
         async write(samples) {
+            // Before the write: the worker reads only after its model loaded, so a long clip waits in the flush.
+            const timer = setTimeout(() => child.kill("SIGKILL"), limitMs);
+
             try {
                 child.stdin.write(
                     `${Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString("base64")}\n`
@@ -67,8 +71,6 @@ export const openModelWriter: OpenSpeechWriter = ({ provider, model, language, s
                 // A model that cannot start is gone before it reads the clip. Its last answer below says why.
                 log.debug({ error }, "the speech model took no sound");
             }
-
-            const timer = setTimeout(() => child.kill("SIGKILL"), limitMs);
 
             try {
                 for (;;) {

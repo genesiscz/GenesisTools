@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { pcm16 } from "@genesiscz/utils/audio/wav";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import type { PreservedSourceAudio } from "@genesiscz/utils/meetings/record";
-import { AUDIO_FOLDER, type SoundTrack } from "../sound";
+import { AUDIO_FOLDER, pieceSpan, type SoundTrack } from "../sound";
 import { SPEECH_RATE } from "./listen";
 import { TrackSound } from "./track-sound";
 
@@ -17,6 +17,9 @@ export function writtenLayoutOf(path: string | undefined): "left-mic" | undefine
 
 /** One write to the encoder holds this much sound. */
 const BLOCK_SEC = 60;
+/** A stalled encoder ends here: this long, and a quarter of a second for every second of sound. */
+const DEADLINE_MS = 5 * 60_000;
+const DEADLINE_MS_PER_SEC = 250;
 
 /**
  * Our two tracks as one file on the transcript clock, the microphone left and the call right: the shape in which the
@@ -28,6 +31,9 @@ export async function writeTwoChannels(options: {
     sourceMeetingId: string;
     tracks: readonly SoundTrack[];
     signal?: AbortSignal;
+    /** Tests pass a stalled encoder and a short deadline. */
+    encoder?: string[];
+    deadlineMs?: number;
 }): Promise<PreservedSourceAudio> {
     const { folder, tracks, signal } = options;
 
@@ -39,29 +45,53 @@ export async function writeTwoChannels(options: {
     const channels = (["mic-raw", "system"] as const).map(
         (kind) => new TrackSound(own.find((track) => track.kind === kind)?.pieces ?? [], signal)
     );
-    const endSec = Math.max(
-        0,
-        ...own.flatMap((track) => track.pieces.map(({ zeroSec, durationSec }) => zeroSec + durationSec))
-    );
+    const endSec = Math.max(0, ...own.flatMap((track) => track.pieces.map((piece) => pieceSpan(piece).toSec)));
     const pending = join(folder, AUDIO_FOLDER, `.${FILE_NAME}${randomUUID()}.ogg`);
     const input = ["-f", "s16le", "-ar", String(SPEECH_RATE), "-ac", "2", "-i", "pipe:0"];
     const child = Bun.spawn(
-        ["ffmpeg", "-y", "-v", "error", "-nostats", ...input, "-c:a", "libopus", "-b:a", "64k", pending],
+        options.encoder ?? [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-nostats",
+            ...input,
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "64k",
+            pending,
+        ],
         { stdin: "pipe", stdout: "ignore", stderr: "pipe", ...(signal ? { signal } : {}) }
     );
     const problems = new Response(child.stderr).text();
+    // One deadline from the first write to the end of the encoder. The kill ends a pending flush too.
+    const deadlineMs = options.deadlineMs ?? DEADLINE_MS + endSec * DEADLINE_MS_PER_SEC;
+    let expired = false;
+    const timer = setTimeout(() => {
+        expired = true;
+        child.kill("SIGKILL");
+    }, deadlineMs);
+    const inTime = () => {
+        if (expired) {
+            throw new Error(`ffmpeg did not write the two channels within ${Math.round(deadlineMs / 1000)} s.`);
+        }
+    };
 
     try {
         for (let fromSec = 0; fromSec < endSec; fromSec += BLOCK_SEC) {
             signal?.throwIfAborted();
             const toSec = Math.min(endSec, fromSec + BLOCK_SEC);
-            child.stdin.write(pcm16(await Promise.all(channels.map((channel) => channel.samples(fromSec, toSec)))));
+            const block = pcm16(await Promise.all(channels.map((channel) => channel.samples(fromSec, toSec))));
+            inTime();
+            child.stdin.write(block);
             await child.stdin.flush();
         }
 
         await child.stdin.end();
         const code = await child.exited;
         signal?.throwIfAborted();
+        inTime();
 
         if (code !== 0) {
             throw new Error(
@@ -74,7 +104,12 @@ export async function writeTwoChannels(options: {
         renameSync(pending, path);
         const savedAt = new Date().toISOString();
         return { sourceMeetingId: options.sourceMeetingId, path, sha256, bytes: statSync(path).size, savedAt };
+    } catch (error) {
+        // A write into the killed encoder fails with a broken pipe; the deadline is the reason.
+        inTime();
+        throw error;
     } finally {
+        clearTimeout(timer);
         child.kill("SIGKILL");
 
         if (existsSync(pending)) {
