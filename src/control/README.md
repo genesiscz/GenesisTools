@@ -267,7 +267,8 @@ The tool cannot lock out concurrent desktop changes, so read the errors and refr
   (`"bulk": true` in the output). `AX_TOOL_NO_BULK=1` forces the per-attribute walk, and the chrome scope always
   walks.
 - Outside `--scope chrome`, a list or table with more than 40 rows is read by its visible rows only, because an app makes the view of every row
-  that is asked about. Its row carries `childrenOmitted`, such as `4027 of 4042 rows were not read; scroll the list to
+  that is asked about. This needs a list that names its visible rows and has some rows out of view; any other list is
+  read in full, and one that names no row as visible gives its first 40 rows. Its row carries `childrenOmitted`, such as `4027 of 4042 rows were not read; scroll the list to
   bring them into view`. Scroll the list to reach the others, or search all rows with `--query`, which takes about
   6 ms for each row (400 rows: 2.3 s).
 - With `--scope chrome`, every row of a long native list is read, which can take seconds in a busy app, and a window
