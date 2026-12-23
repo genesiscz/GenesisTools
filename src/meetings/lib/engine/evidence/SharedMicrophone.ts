@@ -183,12 +183,12 @@ export class SharedMicrophone {
 
             const isOwner = (person: string) => same(person, selfName);
             const own = groups.filter((row) => row.recording === recording);
-            // A person's answer makes a voice the owner's however short it is, and then no other voice is chosen for him.
+            // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
             const said = own.flatMap(({ group }) => {
                 const answer = answers.get(group);
                 return answer && isOwner(answer.person) ? [group] : [];
             });
-            const owned = new Set(said.length ? said : ownersVoices(voices, answers));
+            const owned = new Set([...ownersVoices(voices, answers, said), ...said]);
             const here = new Set(own.map((row) => row.group));
             for (const row of own) {
                 all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
@@ -373,18 +373,28 @@ function answeredVoices(input: {
     ]);
 }
 
-/** The owner's voice while no answer gives him one: the nearest to the saved samples, else the last one left. */
+/**
+ * The owner's voices that last: what a person said (`said`, short voices too), else the voice nearest to the saved
+ * samples, else the last one left. A short piece that somebody gave to the owner may be cut from the nearest voice, so
+ * that one stays. The last one left has only the elimination, and it ends once the owner has a voice.
+ */
 function ownersVoices(
     voices: readonly MicrophoneGroup[],
-    answers: ReadonlyMap<string, NamedVoice>
+    answers: ReadonlyMap<string, NamedVoice>,
+    said: readonly string[]
 ): ReadonlySet<string> {
-    const answered = voices.filter(({ group }) => answers.has(group));
+    const lasting = voices.filter(({ group }) => said.includes(group));
+    if (lasting.length) {
+        return new Set(lasting.map(({ group }) => group));
+    }
 
+    const answered = voices.filter(({ group }) => answers.has(group));
     const left = voices.filter(({ group }) => !answers.has(group));
     const [nearest] = left.toSorted((a, b) => (b.owner ?? -1) - (a.owner ?? -1));
     if (nearest?.owner !== undefined && nearest.owner >= groupAnchors.loneFloor) {
         return new Set([nearest.group]);
     }
 
-    return new Set(answered.length && left.length === 1 && nearest?.owner === undefined ? [nearest!.group] : []);
+    const eliminates = said.length === 0 && answered.length > 0 && left.length === 1 && nearest?.owner === undefined;
+    return new Set(eliminates ? [nearest!.group] : []);
 }
