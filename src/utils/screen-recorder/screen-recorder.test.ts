@@ -834,6 +834,22 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         }
     });
 
+    test("a process whose stderr is read line by line hands over every line and keeps only the end", async () => {
+        const lines: string[] = [];
+        const run = await processes.runCaptureProcess({
+            argv: [
+                process.execPath,
+                "-e",
+                'await Bun.write(Bun.stderr, Array.from({ length: 4000 }, (_, n) => `${n} ${"x".repeat(60)}\\n`).join(""))',
+            ],
+            launch: (argv) => argv,
+            onStderrLine: (line) => lines.push(line),
+        });
+        expect(lines).toHaveLength(4000);
+        expect(run.stderr).toHaveLength(64 * 1024);
+        expect(run.stderr.endsWith(`${lines.at(-1)}\n`)).toBe(true);
+    });
+
     describe("a sound command while a capture waits between two pieces or changes hands", () => {
         const on = (displayId: number): PieceTarget => ({
             displayId,
