@@ -73,3 +73,35 @@ base is `17e3a74f4d`.
 - A meeting with one person at the microphone does not change: the rule is not on, and every other path is as before.
 - The rule needs the voice groups, so the modes that read no sound still give each microphone line to the owner.
 - When one voice group holds two people, the owner keeps the lines of both. The grouping decides that, not this rule.
+
+## A voice far from the owner's samples (2026-12-23 01:44)
+
+Two cases stayed. In a recording of nine minutes three other people each said seven to ten lines. None of them lasted
+by decision 1, so 27 of their lines had the owner's name at 95 %. And in two meetings the seats said that the owner was
+alone at the microphone, while a second voice spoke there for 20 minutes in one of them, between the owner's lines over
+the whole meeting. The seats won, and 249 lines of that meeting had the owner's name at 80 % or more.
+
+7. **A voice is another person's when the owner's own voice is on the same track and the voice is far from it.** The
+   owner's voice has a cosine of 0.7 or more to the saved samples, and the other one is at least 0.4 lower
+   (`STRANGER`). From 30 seconds of speech and one line of its own such a voice counts, with any number of lines.
+8. **Seats that put the owner there alone do not stand against such a voice** (`ownerIsNotAlone`). The run is planned
+   again as if nobody had described the room, so every rule for an open room holds, also the question about the whole
+   voice. The saved seats do not change. The result of the run says that it did not use them. Seats with a second
+   person at the microphone stand as before.
+
+Measured on 109 voices at the microphone of the store (`voicegap.ts`, local folder
+`experiments/2026-12-23-owner-not-alone/` of the meetings benchmarks). 34 of them stand beside a voice of 0.7 or more.
+People had judged lines of six voices that are 0.47 or more lower: five are other people, and one holds two people. The
+two judged voices that are the owner's on another microphone are 0.31 and 0.35 lower. Nobody had judged a voice between
+0.35 and 0.47. A run of 14 meetings on a copy of the store changed three, the ones above. The other 11 have the same
+lines and the same questions. The long meeting has 5 questions about speakers now and had 12.
+
+Rejected:
+
+- **A limit on the cosine alone.** The owner on another microphone was at 0.46, and a voice of somebody else at 0.40.
+- **Take the seats away in the record.** A person can have set them, and the next run hears the same voice again.
+
+What it costs: the seats also limit how many voices a microphone can have, so the first full run of such a meeting
+listens to the sound twice (114 seconds for a meeting of 136 minutes). Both results are kept. A run on kept voices only
+changes nothing in such a meeting until a full run has listened for an open room. The preview of settings in the window
+still shows such a meeting with its seats.

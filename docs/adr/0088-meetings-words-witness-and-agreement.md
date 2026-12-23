@@ -50,6 +50,22 @@ percentage.
    line and the open question about the voice change in place and keep their ids.
 10. **Only `automatic`.** The identity part `whole-voice` turns this on. `three-pass` keeps `group-voice`, because an
    agent judges the speakers there.
+11. **A question about single lines closes when the voice of its lines answers it.** Records from before this decision
+   hold such questions, and nothing closed them. A run closes one when each of its lines has a decided name, or belongs
+   to a voice that has a name for sure or its own question, or when fewer than two people are left to choose from. A
+   question that somebody wrote stays open in three cases: only one person is left, the voice is too short to ask, or
+   several people speak on the line. Then no other question asks it. A closed question keeps
+   `retired: "voice-decides"`, and a later run that no longer finds the reason opens it again.
+12. **The question tells what the transcript calls the voice.** Two witnesses name nobody, and the source still writes one
+   name on at least 80 % of the lines that it names, and on half of all lines of the voice: the question says so and
+   offers that person first.
+13. **The source's name is a witness of last resort** (`identity/witnesses/transcript.ts`). A voice that no print, no
+    display and no saved voice names takes the name that the source wrote on its lines, as a guess, when all of this
+    holds: 5 lines or more; 80 % of its lines that hold any name; half of all its lines; and 70 % of all lines on which
+    the source writes that name belong to this one voice. The last condition is the strong one: a source that gives one
+    name to two voices is wrong about one of them. The owner's name never counts, because a source writes it on every
+    line it takes for the owner's microphone. The voice still asks its question, with this name first. At a microphone
+    without seats a voice that is not the owner's now keeps such a name, and the name of a saved voice.
 
 ## Numbers
 
@@ -98,6 +114,11 @@ owner, as before.
 The model layer was scored on five meetings with blind answers a model had given before (18 of 23 voices with text
 agreed, 83 right and 3 wrong on ear truth, 6 questions, against 16, 72 and 3, and 8 for the rules with the profile). The
 confidence of the sound was fixed at 0.8 there, so these numbers compare the layers and not the product.
+
+The source's name of a whole voice was compared on 26 meetings on 2026-12-22 (evening): with the last condition of rule 13
+it was right for 17 of 17 voices, 12 of them named by ear and 5 by a sure match of the sound. Under 70 % it was right for 2
+of 6. A person then judged 16 clear lines of voices that showed a number, on which the source had a name: the name was
+right on 15.
 
 The display of the call was compared with the known speakers of the call voices of seven meetings: 8 of 8 voices right
 from 70 % of the shown lines, and one wrong under it.

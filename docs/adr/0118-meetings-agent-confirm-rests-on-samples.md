@@ -25,6 +25,10 @@ these four people.
 6. **`voices recheck` does the same for the past.** It previews, `--apply` writes after a backup, and `voices undo`
    takes its token. An agent may run it, because it only takes back what agents said.
 
+7. **An answer that is taken back counts as a lost sample** (added 2026-12-22): its Undo, or another answer to the same
+   question, removes the samples that it gave. `voices recheck` does not see such an Undo from before this item, because the
+   library keeps no record of it.
+
 A worked example with invented people. An agent confirms 40 lines as Alice from the voice. Later the owner plays a
 sample of Alice and hears Bob. The rejection lists the 40 lines. On 9 the call lit Alice, so 31 are suggestions again. The
 next run compares them with the samples that are left.

@@ -91,6 +91,10 @@ answer named.
   a second flag.
 - **Cut where only the words show two people.** With the segments moved by three minutes, words alone still find cuts
   by chance. With the sound as second witness 19 of 403 are left.
+- **Cut with two words in each part** (measured on the 365 lines judged by ear, 2026-12-22). Of the 101 lines where a
+  person heard both sides, two words cut 4: three with several people and one with a single person, which gets worse.
+  Three words cut one of them, and it is right. On all 18,723 lines of these meetings two words make 57 more cuts, and
+  15 of the 290 are still there with the segments moved by three minutes. With three words 1 of 233 is.
 - **Cut by the sound or by the diarizer's turns alone.** Neither knows the word. A cut by the share of time stands in the
   middle of a sentence on most of these lines.
 - **Give each part its own line.** Everything that a meeting saves is keyed on the source line.

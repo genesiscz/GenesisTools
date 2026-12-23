@@ -78,3 +78,11 @@ colleagues whose voices are saved.
 - The search reads every saved profile. It grows with the library, not with the project.
 - An answer in a recording without a project does not name the other groups of the same voice, because that step belongs
   to the voice pass that needs a project's people.
+
+## Note, 2026-12-23 00:56: whole voices are in the comparison
+
+`RecordingProfiles.everybody` now reads whole voices ([0094](0094-meetings-whole-voice-of-an-answer.md)) beside the
+samples, and an answer in a meeting without a project teaches its whole voice. Such a meeting can save no sample, so its
+answers reached no other meeting. The limits stay at 65 % and 30 seconds: no judged voice got a wrong name, and none of
+32 voices got another person's name with their own person taken out
+([0128](0128-meetings-one-question-for-a-voice-of-several-meetings.md)).

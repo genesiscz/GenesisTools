@@ -31,6 +31,8 @@ its progress and its log, and for commands that say when they depend on it.
 5. **What a job waits for**, in this order: a recording (any on this Mac, also one that the transcript source makes),
    power, the transcript. Without a transcript for 48 hours it ends `cancelled` with that reason. A run that a person
    or an agent asked for waits for a recording and the transcript, never for power, because someone waits for it.
+   Many meetings started at once are the exception (`jobs start --on-power`): nobody waits for each of them, so such a
+   job runs only on power and after every other job, and a new recording is not held back for hours.
 6. **A recording that starts during a run stops the run and puts the job back in the queue.** A pause would keep the
    memory and the worker processes of the run; a stop frees everything at once and costs only the time already spent. A
    run writes only at its end, so a stop leaves nothing half written.
