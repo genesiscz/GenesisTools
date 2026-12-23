@@ -9,6 +9,7 @@ import {
     _resetSecretsForTest,
     _setMasterKeyProvidersForTest,
 } from "@genesiscz/utils/security";
+import { connectorConfigOf } from "@genesiscz/utils/work/connectors/config";
 import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import { CAPABILITIES, type Capability, MAC_HOST_FACTS } from "@genesiscz/utils/work/hosting/needs";
 import type { Actor } from "@genesiscz/utils/work/model/item";
@@ -209,6 +210,38 @@ test("a host without MCP refuses the MCP way, and an unknown way is named", asyn
     expect(codes(await callWork("connectorShow", { connector: "nope", project: "App" }, session(port)))).toEqual([
         "NO_CONNECTOR",
     ]);
+});
+
+test("a host without MCP does not turn on a connector whose way in use is MCP", async () => {
+    const noMcp = new Set<Capability>(CAPABILITIES.filter((capability) => capability !== "mcp"));
+    const port = connectorPort(db, projectRuleLoader({ project: "App" }), { has: noMcp });
+    const set = await setWorkConfigValue({
+        path: "projects.Hosted.rules.connectors.tracker",
+        value: { enabled: false, settings: { project: "demo", mcp: { server: "tracker-mcp" } } },
+    });
+    expect(set.ok).toBe(true);
+
+    expect(
+        codes(await callWork("connectorUse", { connector: "tracker", project: "Hosted", enabled: true }, session(port)))
+    ).toEqual(["NO_CAPABILITY"]);
+    expect(await callWork("connectorShow", { connector: "tracker", project: "Hosted" }, session(port))).toMatchObject({
+        data: { enabled: false },
+    });
+});
+
+test("a sync after a use in the same session reads the settings that use wrote", async () => {
+    const port = macPort();
+    const set = await setWorkConfigValue({
+        path: "projects.Later.rules.connectors.tracker",
+        value: { enabled: false, settings: { project: "demo", mcp: { server: "tracker-mcp" } } },
+    });
+    expect(set.ok).toBe(true);
+    const deps = port.syncDeps();
+    await deps.loadRules({ project: "Later" });
+    await callWork("connectorUse", { connector: "tracker", project: "Later", enabled: true }, session(port));
+
+    const loaded = await deps.loadRules({ project: "Later" });
+    expect(connectorConfigOf(loaded.rules.layers, "tracker").config?.enabled).toBe(true);
 });
 
 test("a use refused for its settings leaves the saved transport as it was", async () => {

@@ -107,18 +107,28 @@ export async function holdUntilStopped(server: Pick<WorkServer, "stop">): Promis
     );
 }
 
-/** A Caddy site for the public address, proxying to the listen address. */
-function caddySite(config: WorkServerConfig): string {
+/** A Caddy site for the public address, proxying to the listen address; a sentence when there is none to write. */
+export function caddySite(config: WorkServerConfig): { site: string } | { problem: string } {
+    if (config.publicUrl === "") {
+        return { problem: "No public address is saved. Start the server once with --public-url https://<host> first." };
+    }
+
+    if (config.listen.port === 0) {
+        return { problem: "The saved port is 0, a new free one at each start. Start once with --port <n> first." };
+    }
+
     const url = new URL(publicUrlOf(config, config.listen));
     const upstreamHost =
         config.listen.host === "0.0.0.0" || config.listen.host === "::" ? "127.0.0.1" : config.listen.host;
-    return [
+    const upstream = upstreamHost.includes(":") && !upstreamHost.startsWith("[") ? `[${upstreamHost}]` : upstreamHost;
+    const site = [
         `${url.host} {`,
-        `    reverse_proxy ${upstreamHost}:${config.listen.port}`,
+        `    reverse_proxy ${upstream}:${config.listen.port}`,
         "}",
         "",
         `# Behind this proxy set "trustProxy": true in the server config, so a code's tries are counted per address.`,
     ].join("\n");
+    return { site };
 }
 
 export function registerServeCommand(program: Command): void {
@@ -144,16 +154,14 @@ export function registerServeCommand(program: Command): void {
         .command("caddy")
         .description("Print a Caddy site for the public address of this server")
         .action(() => {
-            const config = savedConfig();
+            const printed = caddySite(savedConfig());
 
-            if (config.publicUrl === "") {
-                out.printlnErr(
-                    "No public address is saved. Start the server once with --public-url https://<host> first."
-                );
+            if ("problem" in printed) {
+                out.printlnErr(printed.problem);
                 process.exitCode = 1;
                 return;
             }
 
-            out.println(caddySite(config));
+            out.println(printed.site);
         });
 }

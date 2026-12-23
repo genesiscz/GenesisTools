@@ -7,7 +7,7 @@ import type { Reply } from "@genesiscz/utils/output/reply";
 import { type ClientAuth, workServerClient } from "@genesiscz/utils/work/remote/client";
 import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { selectChanges } from "@genesiscz/utils/work/store/rows";
-import { holdUntilStopped } from "../../commands/serve";
+import { caddySite, holdUntilStopped } from "../../commands/serve";
 import { WORK_DEVICE_TOKEN_PREFIX } from "../../hosts/server";
 import { defaultWorkServerConfig, migrateWorkServerConfig, type WorkServerConfig } from "./config";
 import { EVENTS_PING_MS } from "./http";
@@ -190,6 +190,15 @@ describe("tools work serve", () => {
         process.emit("SIGTERM");
         await termed;
         expect(stops).toBe(2);
+    });
+
+    test("the proxy site brackets an IPv6 upstream and refuses a port that changes at each start", () => {
+        const publicUrl = "https://work.example.test";
+
+        expect(caddySite(configOf({ publicUrl, listen: { host: "::1", port: 3079 } }))).toMatchObject({
+            site: expect.stringContaining("reverse_proxy [::1]:3079"),
+        });
+        expect(caddySite(configOf({ publicUrl }))).toEqual({ problem: expect.stringContaining("--port") });
     });
 
     test("the saved config fills its defaults, and keeps the client origins it names", () => {
