@@ -267,7 +267,11 @@ export class CallShapeKeeper {
             return;
         }
 
-        this.mask.learn([...(facts?.people ?? []), ...(facts?.speaking ?? []), ...(facts?.muted ?? [])]);
+        const learned = this.mask.learn([
+            ...(facts?.people ?? []),
+            ...(facts?.speaking ?? []),
+            ...(facts?.muted ?? []),
+        ]);
         const isMarked = Boolean(facts?.speaking?.length);
         this.unmarkedMs = isMarked ? 0 : this.unmarkedMs + loudMs;
 
@@ -280,6 +284,9 @@ export class CallShapeKeeper {
         if (moment && this.keeps(moment, at)) {
             this.trees.push({ at, moment, facts, tree });
             this.lastOf.set(moment, at);
+            this.saveShape();
+        } else if (learned && this.trees.length > 0) {
+            // A class name of a kept tree on the disk can hold the name that was just learned.
             this.saveShape();
         }
     }

@@ -48,7 +48,11 @@ function inRoster(placed: PlacedNode): boolean {
     return hasAncestor(placed, (node) => node.role === "AXOutline" && ROSTER.test(node.label ?? ""));
 }
 
-function personAt(placed: PlacedNode): (ShownPerson & { known: boolean }) | undefined {
+function isTile({ node }: PlacedNode): boolean {
+    return node.role === "AXMenuItem" && (node.frame?.[3] ?? 0) >= TILE_MIN_HEIGHT;
+}
+
+function personAt(placed: PlacedNode): ShownPerson | undefined {
     const { node } = placed;
 
     if (!node.label) {
@@ -71,11 +75,13 @@ function personAt(placed: PlacedNode): (ShownPerson & { known: boolean }) | unde
 
     if (isRow) {
         // The list also has people who were invited and are not in the call. Only a person in the call has a microphone.
-        return inRoster(placed) && voiceKnown ? { at: placed, name, muted, known: true } : undefined;
+        return inRoster(placed) && voiceKnown ? { at: placed, name, muted } : undefined;
     }
 
-    const isTile = node.role === "AXMenuItem" && (node.frame?.[3] ?? 0) >= TILE_MIN_HEIGHT;
-    return states.length > 0 || isTile ? { at: placed, name, muted, known: states.length > 0 } : undefined;
+    // A label with state words and no "muted" is a person who is not muted. Without any, nothing was read.
+    return states.length > 0 || isTile(placed)
+        ? { at: placed, name, ...(states.length > 0 ? { muted } : {}) }
+        : undefined;
 }
 
 const UNREAD = { speaking: null, muted: null, people: null };
@@ -98,7 +104,7 @@ export const teamsObserver: CallObserver = {
         }
 
         const { names, muted } = peopleByName(people);
-        const speaking = markedPeople(marks, people);
+        const speaking = markedPeople(marks, people, placed.filter(isTile));
 
         return {
             // Somebody speaks and the window does not say who: that is not "nobody", and a part of the speakers
@@ -106,8 +112,7 @@ export const teamsObserver: CallObserver = {
             ...(speaking.unnamed > 0
                 ? { speaking: null, reason: "partial-tree" as const }
                 : { speaking: speaking.names }),
-            // A label with state words and no "muted" is a person who is not muted. Without any, nothing was read.
-            muted: people.some((person) => person.known) ? muted : null,
+            muted,
             people: names,
         };
     },

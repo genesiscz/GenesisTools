@@ -13,7 +13,7 @@ import { OpenedMeeting } from "../opened-meeting";
 import { MEETING_PLATFORMS } from "../platforms";
 import { dateBound } from "../search";
 import type { LineClock } from "../sound-clock";
-import type { LinkedSource } from "../sources";
+import { type LinkedSource, linkedSources, sourceRefOf } from "../sources";
 import { CALL_RUNS_FILE, CALL_SHAPE_FILE, readCallRuns, readCallShape } from "./call-shape";
 import { readOwnChannels } from "./channels";
 import { hasOwnRecording } from "./files";
@@ -122,8 +122,12 @@ function secondsOf(evidence: MeetingEvidence, clock: LineClock): Map<number, Mar
 }
 
 /** The marks of every other source, by wall time. A source that cannot be read is no reason to give no answer. */
-async function otherMarks(opened: OpenedMeeting): Promise<MarksCheckInput["others"]> {
+async function otherMarks({ store, record, config, linked }: MarksCheckOptions): Promise<MarksCheckInput["others"]> {
     try {
+        // A check writes nothing, also not the record's copy of a source that answers now.
+        const sources =
+            linked ?? (sourceRefOf(record) ? await linkedSources(record, store, { saveCopy: false }) : undefined);
+        const opened = OpenedMeeting.of(store, record, sources, config);
         const parts = (await opened.evidenceParts()).filter(
             ({ linked, evidence }) => linked.source.id !== "recorder" && evidence?.speaking.length
         );
@@ -139,7 +143,7 @@ async function otherMarks(opened: OpenedMeeting): Promise<MarksCheckInput["other
             seconds: secondsOf(evidence!, lines),
         }));
     } catch (error) {
-        log.warn({ error, meeting: opened.record.id }, "the marks of the other sources cannot be read");
+        log.warn({ error, meeting: record.id }, "the marks of the other sources cannot be read");
         return [];
     }
 }
@@ -154,7 +158,7 @@ export interface MarksCheckOptions {
 
 /** The check of one recording from its saved files. It opens no window, measures no sound and writes nothing. */
 export async function checkRecordingMarks(options: MarksCheckOptions): Promise<MarksCheck> {
-    const { store, record, config } = options;
+    const { store, record } = options;
     const folder = store.folder(record.id);
     const wasRead = hasCallReadings(folder);
     const runs = wasRead ? readCallRuns(folder) : [];
@@ -172,7 +176,7 @@ export async function checkRecordingMarks(options: MarksCheckOptions): Promise<M
         ...(selfName ? { selfName } : {}),
         ...(platform ? { platform: { id: platform, label: MEETING_PLATFORMS[platform].label } } : {}),
         // Another source costs a tenth of a second for each meeting, and without our marks there is nothing to compare.
-        others: readings.length > 0 ? await otherMarks(OpenedMeeting.of(store, record, options.linked, config)) : [],
+        others: readings.length > 0 ? await otherMarks(options) : [],
     });
     return {
         meeting: record.id,

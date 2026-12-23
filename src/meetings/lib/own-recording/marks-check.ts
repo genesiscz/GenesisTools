@@ -194,8 +194,11 @@ const READ_REASONS: Readonly<Record<string, string>> = {
     hidden: "the call window was minimized or on another Space",
     "read-failed": "the read of the window failed",
     "partial-tree": "the window showed a call and not who speaks in it",
+    "not read": "it is not known whether a call ran",
 };
 const reasonText = (reason: string) => READ_REASONS[reason] ?? "nothing was read";
+/** Time with no reading: a break between two calls and a call that was not read look the same in the saved rows. */
+const NOT_KNOWN = "not read";
 
 function longestGap(marks: Seconds<MarkedSecond>, order: readonly number[]): MarksNumbers["longestGap"] {
     let longest: { sec: number; reason: string; from: number } | undefined;
@@ -338,13 +341,17 @@ function measured(
 
 function compared(
     ours: Seconds<MarkedSecond>,
+    /** Everybody our readings showed, also people who were never marked or muted. */
+    ourPeople: readonly string[],
     { source, label, seconds: theirs }: MarksCheckInput["others"][number]
 ): ComparedMarks {
     const counts = { speakerSec: 0, sameSpeakerSec: 0, muteSec: 0, sameMuteSec: 0 };
     const namesOf = (seconds: Seconds<MarkedSecond>) => [
         ...new Set([...seconds.values()].flatMap((one) => [...(one.speaking ?? []), ...(one.muted ?? [])])),
     ];
-    const [ourNames, theirNames] = [namesOf(ours), namesOf(theirs)];
+    // The other source's marks can cover more time than our recording; a person seen only there was not missed.
+    const theirsHere = new Map([...theirs].filter(([second]) => ours.has(second)));
+    const [ourNames, theirNames] = [namesOf(ours), namesOf(theirsHere)];
     const both = ourNames.filter((name) => theirNames.some((other) => sameName(name, other)));
     const shows = (names: readonly string[] | null, wanted: readonly string[]) =>
         names?.some((name) => wanted.some((other) => sameName(name, other))) ?? false;
@@ -377,13 +384,13 @@ function compared(
         label,
         ...counts,
         onlyOurs: without(ourNames, theirNames),
-        onlyTheirs: without(theirNames, ourNames),
+        onlyTheirs: without(theirNames, [...ourNames, ...ourPeople]),
     };
 }
 
 /** The app that held the microphone the longest while no known call was found, when it can be a call. */
-function unknownApp(runs: readonly CallRun[]): string | undefined {
-    const used = new Map<string, { ms: number; name: string }>();
+function unknownApp(runs: readonly CallRun[]): { name: string; isWatched: boolean } | undefined {
+    const used = new Map<string, { ms: number; name: string; isWatched: boolean }>();
 
     for (const { microphone, lookEveryMs } of runs) {
         for (const { app, bundleId, ownBundleId, looks } of microphone) {
@@ -392,13 +399,18 @@ function unknownApp(runs: readonly CallRun[]): string | undefined {
                 continue;
             }
 
-            const isBrowser = platformsOfApp(bundleId).length > 0;
-            const known = used.get(bundleId) ?? { ms: 0, name: isBrowser ? `another page in ${app}` : app };
+            const observers = platformsOfApp(bundleId);
+            const isBrowser = observers.some(({ observer }) => observer.url !== undefined);
+            const known = used.get(bundleId) ?? {
+                ms: 0,
+                name: isBrowser ? `another page in ${app}` : app,
+                isWatched: observers.length > 0 && !isBrowser,
+            };
             used.set(bundleId, { ...known, ms: known.ms + looks * lookEveryMs });
         }
     }
 
-    return [...used.values()].filter(({ ms }) => ms >= MIN_CALL_MS).sort((a, b) => b.ms - a.ms)[0]?.name;
+    return [...used.values()].filter(({ ms }) => ms >= MIN_CALL_MS).sort((a, b) => b.ms - a.ms)[0];
 }
 
 function failuresOf(runs: readonly CallRun[]): MarksCheck["failures"] {
@@ -419,10 +431,14 @@ function problemsOf(numbers: MarksNumbers, comparisons: readonly ComparedMarks[]
 
     if (share(readSec, callSec) < LIMITS.readShare) {
         const [most] = failedReads;
-        add(
-            "read-gaps",
-            `The window was read for ${percent(readSec, callSec)} of the call${most ? `, mostly because ${reasonText(most.reason)}` : ""}.`
-        );
+        const span = most?.reason === NOT_KNOWN ? "the time between the first and the last reading" : "the call";
+        const why =
+            most?.reason === NOT_KNOWN
+                ? `. For most of the rest ${reasonText(most.reason)} then`
+                : most
+                  ? `, mostly because ${reasonText(most.reason)}`
+                  : "";
+        add("read-gaps", `The window was read for ${percent(readSec, callSec)} of ${span}${why}.`);
     }
 
     if (gap && gap.sec > LIMITS.gapSec) {
@@ -504,8 +520,11 @@ export function checkMarks(input: MarksCheckInput): CheckedMarks {
         }
 
         if (app) {
-            const text = `This looks like a call in ${app}. Our recorder cannot read the window of that app.`;
-            return { ...base, app, ...only("unread", "unknown-app", text) };
+            const why = app.isWatched
+                ? "Our recorder did not find a call in the window of that app."
+                : "Our recorder cannot read the window of that app.";
+            const text = `This looks like a call in ${app.name}. ${why}`;
+            return { ...base, app: app.name, ...only("unread", "unknown-app", text) };
         }
 
         if (platform) {
@@ -522,7 +541,8 @@ export function checkMarks(input: MarksCheckInput): CheckedMarks {
     }
 
     const { numbers, everMarked } = measured(input, withUnreadSeconds(marks, sound));
-    const comparisons = input.others.map((other) => compared(marks, other));
+    const ourPeople = input.readings.flatMap((row) => personNames(row.people ?? []));
+    const comparisons = input.others.map((other) => compared(marks, ourPeople, other));
     const found = { ...base, numbers, compared: comparisons };
 
     if (reader && !reader.classes) {
@@ -532,7 +552,10 @@ export function checkMarks(input: MarksCheckInput): CheckedMarks {
     if (share(numbers.readSec, numbers.callSec) < HARDLY_READ) {
         const reason = numbers.failedReads[0]?.reason ?? "not read";
         const detail = reason === "read-failed" && failures[0] ? `: ${failures[0].text}` : ".";
-        const text = `Nobody was read in ${length(numbers.callSec)} of the call, because ${reasonText(reason)}${detail}`;
+        const text =
+            reason === NOT_KNOWN
+                ? `Nobody was read in ${length(numbers.callSec)} between the first and the last reading, and ${reasonText(reason)} then.`
+                : `Nobody was read in ${length(numbers.callSec)} of the call, because ${reasonText(reason)}${detail}`;
         return { ...found, ...only("unread", "not-read", text) };
     }
 
