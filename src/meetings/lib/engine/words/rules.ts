@@ -353,9 +353,11 @@ export function nameByRules(input: WordsInput, weights: RuleWeights = ruleWeight
             return { voice, confidence, reasons: [] };
         }
 
+        // The microphone is a reason only when it counts for the owner: a voice mostly off it was counted against him.
+        const lines = input.lines.filter((line) => line.voice === voice);
         const seated =
-            input.people[person]!.self && input.microphone?.get(voice) !== "unknown"
-                ? input.lines.filter((line) => line.voice === voice && line.side === "mic").map((line) => line.line)
+            input.people[person]!.self && ownerSeat(voice, lines, input, weights) > 0
+                ? lines.filter((line) => line.side === "mic").map((line) => line.line)
                 : [];
         return {
             voice,

@@ -77,6 +77,25 @@ describe("nameByRules", () => {
         });
     });
 
+    test("the owner's microphone is no reason for a voice that is mostly off it", () => {
+        const input = meeting(
+            ["Petra Příkladová", "Tomáš Zkušební"],
+            `C2: Petro, máš to?
+             C1: Já jsem to udělala.
+             C2: Petro, a testy?
+             C1: Já jsem je psala.
+             C2: Petro, a zákazník?
+             C1: Já jsem mu volala.
+             C2: Petro, hotovo?
+             C1: Byla bych ráda.`
+        );
+        // One of the four lines of C1 is on the microphone, so the microphone counts against the owner there.
+        const lines = input.lines.map((line, index): WordsLine => (index === 1 ? { ...line, side: "mic" } : line));
+        const owner = nameByRules({ ...input, lines }).find(({ voice }) => voice === "C1");
+        expect(owner?.person).toBe("Petra Příkladová");
+        expect(owner?.reasons.map(({ rule }) => rule)).not.toContain("owner-microphone");
+    });
+
     test("invited people who are never heard take no voice", () => {
         const more = ["Lenka Nepřítomná", "Petr Nepřítomný", "Hana Nepřítomná", "Karel Nepřítomný", "Jiří Nepřítomný"];
         const input = { ...PLANNING, people: [...PLANNING.people, ...more.map((name) => ({ name, self: false }))] };
