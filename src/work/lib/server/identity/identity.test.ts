@@ -437,6 +437,33 @@ describe("passkey provider", () => {
         expect(isProven((await login(provider, authenticator, 6)).result)).toBe(true);
     });
 
+    test("a flood of sign-in requests pushes nobody's challenge out", async () => {
+        const { provider, authenticator } = await registered(dana);
+        const ctx = ctxOf("passkey", null);
+        const options = post("passkey", "login/options", {});
+        const challenge = await challengeOf(await provider.handle(options.request, options.url, ctx));
+
+        for (let at = 0; at < 1_100; at++) {
+            const flood = post("passkey", "login/options", {});
+            await provider.handle(flood.request, flood.url, ctx);
+        }
+
+        const verify = post("passkey", "login/verify", { response: await authenticator.login(challenge, 1) });
+        expect(isProven(await provider.handle(verify.request, verify.url, ctx))).toBe(true);
+    });
+
+    test("one passkey signs in a bounded number of times within a challenge's lifetime", async () => {
+        const { provider, authenticator } = await registered(dana);
+
+        for (let at = 1; at <= 20; at++) {
+            expect(isProven((await login(provider, authenticator, at)).result)).toBe(true);
+        }
+
+        expect((await errorOf((await login(provider, authenticator, 21)).result)).error).toBe("PASSKEY_REFUSED");
+        clock += PASSKEY_CHALLENGE_TTL_MS + 1;
+        expect(isProven((await login(provider, authenticator, 22)).result)).toBe(true);
+    });
+
     test("an unknown passkey, plain HTTP and a turned-off provider are refused", async () => {
         const provider = passkey();
         const stranger = await softAuthenticator();
