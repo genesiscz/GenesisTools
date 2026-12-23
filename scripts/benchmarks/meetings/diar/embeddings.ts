@@ -33,6 +33,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { hypothesisDir, setBenchRoot } from "./corpus";
+import { requireSameRun } from "./hypotheses";
 import { TRUTH_PARTS } from "./ledger";
 import { ownCorpus, ownLinesByTruth } from "./own";
 import { parseRttm } from "./rttm";
@@ -93,14 +94,17 @@ function kept(round: number, line: number): boolean {
 
 /** The pieces of each line that a hypothesis turn covers, each of `minSec` or more. */
 function piecesOf(
-    id: string,
+    { id, audio }: { id: string; audio: string },
     label: string,
     lines: ReadonlyArray<{ line: number; fromSec: number; toSec: number }>
 ): Map<number, Array<{ fromSec: number; toSec: number }>> {
-    const file = join(hypothesisDir({ tool: label, corpus: ownCorpus.id, split: "test" }), `${id}.rttm`);
+    const dir = hypothesisDir({ tool: label, corpus: ownCorpus.id, split: "test" });
+    const file = join(dir, `${id}.rttm`);
     if (!existsSync(file)) {
         throw new Error(`No hypothesis ${file}`);
     }
+
+    requireSameRun({ dir, item: id, audio });
 
     const turns = parseRttm(readFileSync(file, "utf8")).get(id) ?? [];
     return new Map(
@@ -163,7 +167,7 @@ for (const item of items) {
         channel: 0,
     });
     const lines = ownLinesByTruth(item.id)[truthPart].filter((line) => line.toSec - line.fromSec >= minSec);
-    const pieces = args.pieces ? piecesOf(item.id, args.pieces, lines) : undefined;
+    const pieces = args.pieces ? piecesOf(item, args.pieces, lines) : undefined;
     const clips = lines.flatMap((line) =>
         (pieces?.get(line.line) ?? [line]).map((span) => ({
             person: line.person,

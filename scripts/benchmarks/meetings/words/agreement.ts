@@ -111,9 +111,16 @@ for (const label of (args.labels ?? "").split(",").filter(Boolean)) {
             );
         }
 
-        const run = readJson<{ status: string; questions?: { total: number }; lines: LineResult[] }>(
-            benchPath("finish", label, file)
-        );
+        const run = readJson<{
+            status: string;
+            questions?: { total: number };
+            lines: LineResult[];
+            failed?: string;
+        }>(benchPath("finish", label, file));
+        if (run.failed) {
+            throw new Error(`${label}: ${meeting} failed (${run.failed}), so all its lines would count as blank`);
+        }
+
         const record = store.read(meeting);
         const owner = record?.participants.find((person) => person.self)?.name;
         const states = replayStates(label, meeting);

@@ -44,6 +44,7 @@ import {
 import type { LineLabel } from "../../../../src/meetings/lib/speaker-labels/types";
 import { nameByVoice, type VoiceLine } from "../../../../src/meetings/lib/voice-names";
 import { audioDigests, taughtBy } from "./cold";
+import { requireSameRun } from "./hypotheses";
 import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import { ownersOf } from "./lines";
 import { ownCorpus } from "./own";
@@ -122,17 +123,19 @@ function readJson<T>(path: string): T {
     return SafeJSON.parse(readFileSync(path, "utf8")) as T;
 }
 
+function audioOf(corpus: string, item: string): string {
+    return corpus === "own"
+        ? join(bench, "own", item, "mic.wav")
+        : join(bench, "corpora", corpus, "audio", `${item}.wav`);
+}
+
 const voicesByItem = new Map<string, Voices>();
 function voicesOf(corpus: string, item: string): Voices {
     const key = `${corpus}/${item}`;
     let voices = voicesByItem.get(key);
     if (!voices) {
-        const audio =
-            corpus === "own"
-                ? join(bench, "own", item, "mic.wav")
-                : join(bench, "corpora", corpus, "audio", `${item}.wav`);
         voices = new Voices({
-            audio,
+            audio: audioOf(corpus, item),
             cache: join(bench, "naming", "embeddings", corpus, item),
             embedder: localVoiceBackend(),
         });
@@ -152,6 +155,7 @@ function turnsOf(corpus: string, source: string, item: string): SpeakerTurn[] | 
     for (const folder of folders) {
         const path = join(folder, `${item}.rttm`);
         if (existsSync(path)) {
+            requireSameRun({ dir: folder, item, audio: audioOf(corpus, item) });
             return [...parseRttm(readFileSync(path, "utf8")).values()].flat();
         }
     }

@@ -49,6 +49,7 @@ import type {
 } from "../../../../src/meetings/lib/engine/sampling/VoiceSampler";
 import type { Seat } from "../../../../src/meetings/lib/sound";
 import { benchPath, setBenchRoot } from "./corpus";
+import { finishedRunFiles } from "./finished";
 import { inPart, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import type { PersonTruth, TruthLedger } from "./types";
 
@@ -556,10 +557,15 @@ function main() {
             throw new Error(`${dir} is missing: run finish.ts run at a commit that writes the hearings`);
         }
 
-        const dumps = readdirSync(dir)
-            .filter((name) => name.endsWith(".json"))
-            .sort()
-            .map((name) => readJson<HearingDump>(join(dir, name)));
+        // A meeting that failed has no dump, and one of a stopped run would read as the whole label.
+        const finished = finishedRunFiles(benchPath("finish", label));
+        const names = readdirSync(dir).filter((name) => finished.includes(name));
+        const without = finished.filter((name) => !names.includes(name));
+        if (without.length) {
+            out.log.warn(`${label}: no hearings of ${without.join(", ")}`);
+        }
+
+        const dumps = names.sort().map((name) => readJson<HearingDump>(join(dir, name)));
         if (args.samples) {
             out.println(`${label} (${dumps.length} meetings): samples of answered record lines, judged by ear truth`);
             printSamples(dumps, ledger, rules);

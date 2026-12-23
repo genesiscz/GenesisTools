@@ -36,9 +36,10 @@ import { detectTurns, diarizers } from "../../../../src/meetings/lib/engine/diar
 import { decodeTrack } from "../../../../src/meetings/lib/engine/input/RecordingInputs";
 import { benchRoot, corpusOf, derCorpusOf, hypothesisDir, setBenchRoot } from "./corpus";
 import { scoreDer } from "./der";
+import { requireSameRun } from "./hypotheses";
 import { TRUTH_PARTS } from "./ledger";
 import { LINE_TIMES, type LineTime, scoreLines } from "./lines";
-import { checkConsumed, namesCode, runNumbers, sameSetup } from "./options";
+import { namesCode, runNumbers, sameSetup } from "./options";
 import { ownCorpus, ownLinesByTruth, wavSeconds } from "./own";
 import { requireFreshLabel } from "./replay-copy";
 import { formatRttm, parseRttm } from "./rttm";
@@ -312,16 +313,11 @@ async function diarize(): Promise<void> {
 }
 
 /** Every hypothesis the score will read is of one run, on the audio that is there now. */
-async function requireOneRun(dir: string, items: readonly CorpusItem[], run?: Partial<RunFile>): Promise<void> {
-    for (const item of items) {
-        const recordFile = join(dir, `${item.id}.json`);
-        if (!existsSync(join(dir, `${item.id}.rttm`))) {
-            continue;
+function requireOneRun(dir: string, items: readonly CorpusItem[]): void {
+    for (const { id, audio } of items) {
+        if (existsSync(join(dir, `${id}.rttm`))) {
+            requireSameRun({ dir, item: id, audio });
         }
-
-        const record = existsSync(recordFile) ? readJson<Partial<ItemRun>>(recordFile) : undefined;
-        const audioSha256 = record?.audioSha256 === undefined ? "" : await sha256FileAsync(item.audio);
-        checkConsumed({ item: item.id, record, run, audioSha256 });
     }
 }
 
@@ -337,7 +333,7 @@ async function score(): Promise<void> {
         throw new Error(`No prepared item in ${corpus.id} ${split()}, so there is nothing to score`);
     }
 
-    await requireOneRun(dir, items, run);
+    requireOneRun(dir, items);
     {
         const rows: BenchRow[] = items.map((item) => {
             const rttm = join(dir, `${item.id}.rttm`);
@@ -412,7 +408,7 @@ async function lines(): Promise<void> {
     const rows: LineScore[] = [];
     const missing: string[] = [];
     const items = await ownCorpus.items("test");
-    await requireOneRun(dir, items, run);
+    requireOneRun(dir, items);
     for (const item of items) {
         const rttm = join(dir, `${item.id}.rttm`);
         const record = join(dir, `${item.id}.json`);

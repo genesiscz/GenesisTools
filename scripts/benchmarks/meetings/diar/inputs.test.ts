@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { sha256File } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
 import {
@@ -12,6 +13,7 @@ import type { SampleOffer } from "../../../../src/meetings/lib/engine/sampling/V
 import { amiSdm, downloadSignal } from "./ami";
 import { otherNamesOnLine, samplesOfAnswer, undoScript } from "./apply-voices";
 import { corpusOf, setBenchRoot } from "./corpus";
+import { requireSameRun } from "./hypotheses";
 import { assembleLedger, pageRows } from "./ledger";
 import { checkConsumed, sameSetup } from "./options";
 import type { LineTruth } from "./types";
@@ -171,6 +173,19 @@ describe("page answers", () => {
         expect(rows.map((one) => one.line)).toEqual([2]);
         expect(unmatched).toHaveLength(1);
     });
+
+    it("keeps a second hearing that starts later in its line, and refuses one outside it", () => {
+        const file = join(scratch(), "answers.json");
+        const answer = (from: number, to: number) => ({ meeting: "m", line: 1, from, to, answer: "Alice" });
+        put(file, SafeJSON.stringify({ check: "room-truth-v1", answers: [answer(65, 70), answer(78, 90)] }));
+        const lines = new TranscriptLines(
+            [0, 60, 80].map((startSec) => ({ speaker: "Speaker 1", text: "words", startSec }))
+        );
+        const unmatched: string[] = [];
+        const rows = pageRows({ file, opened: new Map([["m", { lines }]]), canonical: (name) => name, unmatched });
+        expect(rows.map((one) => [one.line, one.fromSec])).toEqual([[1, 65]]);
+        expect(unmatched).toHaveLength(1);
+    });
 });
 
 describe("alternative sample windows", () => {
@@ -283,7 +298,7 @@ describe("what a run may reuse and a score may read", () => {
         const run = (...args: string[]) => {
             const child = Bun.spawnSync(
                 [process.execPath, join(import.meta.dir, "run.ts"), ...args, "--corpus", "ami-sdm", "--bench", bench],
-                { stdout: "pipe", stderr: "pipe", timeout: 30_000 }
+                { stdout: "pipe", stderr: "pipe", timeout: 30_000, env: process.env }
             );
             return { code: child.exitCode, text: `${child.stdout}${child.stderr}` };
         };
@@ -294,5 +309,17 @@ describe("what a run may reuse and a score may read", () => {
         const again = run("diarize", "--diarizer", "global");
         expect(again.text).toContain("already holds results");
         expect(again.code).not.toBe(0);
+    });
+
+    it("refuses the audio that changed since the run, in every reader of the folder", () => {
+        const dir = scratch();
+        const audio = join(dir, "mic.wav");
+        put(audio, "invented sound");
+        const { audioSha256: _, ...rest } = setup;
+        put(join(dir, "X1.json"), SafeJSON.stringify({ item: "X1", ...rest, audioSha256: sha256File(audio) }));
+        put(join(dir, "run.json"), SafeJSON.stringify({ ...rest, items: [{ item: "X1" }] }));
+        requireSameRun({ dir, item: "X1", audio });
+        put(audio, "other sound");
+        expect(() => requireSameRun({ dir, item: "X1", audio })).toThrow("the audio changed");
     });
 });
