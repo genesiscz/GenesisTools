@@ -172,7 +172,7 @@ export function registerDriveCommand(program: Command): void {
     program
         .command("drive")
         .description(
-            "Do a task in one app from a sentence, in the background. One plain command (scroll down, next tab, click Save, a menu item, in English or Czech) needs no model. A step that cannot be undone asks on screen first."
+            "Do a task in one app from a sentence, in the background. One plain command (scroll down, next tab, click Save, a menu item, in English or Czech) needs no model. A step whose label reads as risky asks on screen first."
         )
         .argument("<goal>", 'what to do, as in: "Export the sheet as Q4"')
         .requiredOption("--app <name>", "app name, bundle id or process id")
