@@ -25,14 +25,11 @@ private actor Listener {
     private let converter: AVAudioConverter?
     private let format: AVAudioFormat
     private var gate: SpeechGate
-    private var shown: String?
+    /// The sentences that can still get words, the newest last.
+    private var sentences: [HeardSentence]
     private let languages: [String]
     private var last: String?
-    /// Seconds of sound sent to the recognizers.
-    private var sent = 0.0
     private var ending: Task<Void, Error>?
-    /// Short silences in this sentence. After the first one the quick ear understands badly.
-    private var pauses = 0
 
     init(languages: [String], rate: Double, pause: Double, end: Double) async throws {
         careful = try await Ear(languages)
@@ -46,22 +43,38 @@ private actor Listener {
         converter = sound == format ? nil : AVAudioConverter(from: sound, to: format)
         gate = SpeechGate(pause: pause, end: end)
         self.languages = languages
+        // Words before the first sentence have a place too.
+        sentences = [HeardSentence(from: 0, languages: languages)]
         for ear in [careful, quick] { try await ear.open(format) }
     }
 
     func read() {
         for ear in [careful, quick] {
-            ear.read { [weak self] in await self?.take(ear, $0, $1, $2, $3) }
+            ear.read { [weak self] in await self?.take(ear, $0, $1) }
         }
     }
 
-    private func take(_ ear: Ear, _ language: String, _ text: AttributedString, _ range: CMTimeRange, _ final: Bool) {
-        ear.heard[language, default: HeardWords(from: 0)].hear(
-            String(text.characters), from: range.start.seconds, to: range.end.seconds, confidence: sureness(text), final: final)
-        guard ear === careful, let best = understood(ear.heard, prefer: languages, last: last),
-              let words = ear.heard[best]?.text, words != shown else { return }
-        shown = words
-        tell("partial", ear.heard)
+    /// `result`: nil when the recognizer has no more results.
+    private func take(_ ear: Ear, _ language: String, _ result: Ear.Result?) {
+        guard let result else {
+            ear.progress.note(language, finalizedThrough: .infinity)
+            return
+        }
+        // After the words are in place, so that a wait for this time finds them.
+        defer { ear.progress.note(language, finalizedThrough: result.finalized) }
+        let (start, end) = (result.range.start.seconds, result.range.end.seconds)
+        guard let sentence = sentenceHeard(from: start, to: end, among: sentences) else { return }
+        let words = String(result.text.characters)
+        if ear === careful {
+            sentence.careful[language]?.hear(words, from: start, to: end, confidence: sureness(result.text), final: result.final)
+        } else {
+            sentence.quick[language]?.hear(words, from: start, to: end, confidence: sureness(result.text), final: result.final)
+        }
+        guard ear === careful, sentence === sentences.last,
+              let best = understood(sentence.careful, prefer: languages, last: last),
+              let shown = sentence.careful[best]?.text, shown != sentence.shown else { return }
+        sentence.shown = shown
+        tell("partial", sentence.careful)
     }
 
     func hear(_ data: Data) {
@@ -76,18 +89,18 @@ private actor Listener {
             careful.feed.yield(AnalyzerInput(buffer: input))
             quick.feed.yield(AnalyzerInput(buffer: input))
         }
-        let before = sent
-        sent += Double(frames) / sound.sampleRate
-        // The gate counts in short steps, whatever the size of the pieces that come in.
-        let step = Int(sound.sampleRate / 50)
-        for start in stride(from: 0, to: frames, by: step) {
-            let count = min(step, frames - start)
-            let level = loudness(UnsafeBufferPointer(start: samples + start, count: count))
-            switch gate.hear(level: level, seconds: Double(count) / sound.sampleRate) {
-            case .began: begin(before + Double(start) / sound.sampleRate - 0.3)
-            case .paused: then { try await $0.guess() }
-            case .ended: then { try await $0.finish() }
-            case nil: break
+        for heard in gate.hear(UnsafeBufferPointer(start: samples, count: frames), rate: sound.sampleRate) {
+            // The time of the step, not of the sound that came in since: that can hold the next words already.
+            let time = heard.end
+            switch heard.edge {
+            case .began: begin(heard.start - 0.3)
+            case .paused:
+                guard let sentence = sentences.last else { continue }
+                then { try await $0.guess(sentence, through: time) }
+            case .ended:
+                guard let sentence = sentences.last else { continue }
+                sentence.end = time
+                then { try await $0.finish(sentence, through: time) }
             }
         }
     }
@@ -106,11 +119,8 @@ private actor Listener {
     }
 
     private func begin(_ time: Double) {
-        for ear in [careful, quick] {
-            ear.heard = Dictionary(uniqueKeysWithValues: ear.modules.map { ($0.language, HeardWords(from: time)) })
-        }
-        shown = nil
-        pauses = 0
+        // One that never ended holds only noise. Two ended ones stay for the results that come late.
+        sentences = sentences.filter { $0.end < .infinity }.suffix(2) + [HeardSentence(from: time, languages: languages)]
         speechReply(["kind": "start"])
     }
 
@@ -122,20 +132,31 @@ private actor Listener {
         }
     }
 
-    private func guess() async throws {
-        try await quick.settle(sent)
-        pauses += 1
-        tell("pause", quick.heard)
+    private func guess(_ sentence: HeardSentence, through time: Double) async throws {
+        try await quick.finalize(through: time)
+        try await comeIn(quick, through: time)
+        sentence.pauses += 1
+        tell("pause", sentence.quick)
     }
 
-    private func finish() async throws {
-        try await careful.settle(sent)
-        report()
+    private func finish(_ sentence: HeardSentence, through time: Double) async throws {
+        try await careful.finalize(through: time)
+        try await comeIn(careful, through: time)
+        report(sentence)
     }
 
-    private func report() {
+    /// The results come on their own tasks, after the recognizer says that it is done. A recognizer that stalls must
+    /// not hold the reply back for ever.
+    private func comeIn(_ ear: Ear, through time: Double) async throws {
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        while !ear.progress.covers(time, languages: languages), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func report(_ sentence: HeardSentence) {
         // With one silence, and that at the end, the quick ear heard the whole sentence too.
-        let heard = careful.heard.merging(pauses == 1 ? quick.heard : [:]) { surer($0, $1) }
+        let heard = sentence.careful.merging(sentence.pauses == 1 ? sentence.quick : [:]) { surer($0, $1) }
         last = tell("final", heard) ?? last
     }
 
@@ -155,9 +176,12 @@ private actor Listener {
 
     /// No more sound comes.
     func end() async throws {
-        for ear in [careful, quick] { try await ear.close() }
+        for ear in [careful, quick] {
+            try await ear.close()
+            try await comeIn(ear, through: .infinity)
+        }
         try await ending?.value
-        if gate.speaking { report() }
+        if gate.speaking, let sentence = sentences.last { report(sentence) }
     }
 }
 
@@ -177,11 +201,17 @@ private func sureness(_ text: AttributedString) -> Double? {
 /// One recognizer for each language, all on the same sound. Belongs to the listener, which is the only one to use it.
 @available(macOS 26, *)
 private final class Ear: @unchecked Sendable {
-    typealias Result = (String, AttributedString, CMTimeRange, Bool) async -> Void
+    struct Result {
+        let text: AttributedString
+        let range: CMTimeRange
+        let final: Bool
+        /// The results up to this time of the sound do not change any more.
+        let finalized: Double
+    }
 
     let modules: [(language: String, module: any SpeechModule)]
     let feed: AsyncStream<AnalyzerInput>.Continuation
-    var heard: [String: HeardWords] = [:]
+    var progress = ResultProgress()
     private let sound: AsyncStream<AnalyzerInput>
     private let analyzer: SpeechAnalyzer
 
@@ -224,15 +254,23 @@ private final class Ear: @unchecked Sendable {
         try await analyzer.start(inputSequence: sound)
     }
 
-    func read(_ take: @escaping Result) {
+    /// `take` gets each result of a language, and nil after the last one.
+    func read(_ take: @escaping (String, Result?) async -> Void) {
         for (language, module) in modules {
             Task {
                 do {
                     if let fast = module as? SpeechTranscriber {
-                        for try await result in fast.results { await take(language, result.text, result.range, result.isFinal) }
+                        for try await result in fast.results {
+                            await take(language, Result(text: result.text, range: result.range, final: result.isFinal,
+                                                        finalized: result.resultsFinalizationTime.seconds))
+                        }
                     } else if let slow = module as? DictationTranscriber {
-                        for try await result in slow.results { await take(language, result.text, result.range, result.isFinal) }
+                        for try await result in slow.results {
+                            await take(language, Result(text: result.text, range: result.range, final: result.isFinal,
+                                                        finalized: result.resultsFinalizationTime.seconds))
+                        }
                     }
+                    await take(language, nil)
                 } catch {
                     speechReply(["kind": "error", "error": error.localizedDescription])
                     exit(1)
@@ -242,20 +280,13 @@ private final class Ear: @unchecked Sendable {
     }
 
     /// Makes the words up to `time` final.
-    func settle(_ time: Double) async throws {
+    func finalize(through time: Double) async throws {
         try await analyzer.finalize(through: CMTime(seconds: time, preferredTimescale: 48_000))
-        try await comeIn()
     }
 
     func close() async throws {
         feed.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
-        try await comeIn()
-    }
-
-    /// The results come on their own tasks, which get their turn here.
-    private func comeIn() async throws {
-        try await Task.sleep(for: .milliseconds(5))
     }
 }
 

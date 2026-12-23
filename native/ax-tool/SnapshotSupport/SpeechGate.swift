@@ -14,6 +14,9 @@ public struct SpeechGate {
     private var loud = 0.0
     private var quiet = 0.0
     public private(set) var speaking = false
+    /// Samples that do not yet fill a step, and the number of samples that did.
+    private var unheard: [Int16] = []
+    private var stepped = 0
 
     /// Above the noise by this much is speech.
     private static let margin = 12.0
@@ -24,15 +27,43 @@ public struct SpeechGate {
     /// How fast the noise may rise, in dB for each second. Slow, so that a long sentence does not become noise.
     private static let rise = 1.5
 
+    /// An edge with the times of the step that made it, in seconds of the sound.
+    public struct Heard: Equatable {
+        public let edge: Edge
+        public let start: Double
+        public let end: Double
+    }
+
     public init(pause: Double, end: Double) {
         self.pause = pause
         self.end = end
     }
 
+    /// The next samples, in pieces of any size. The gate counts in whole steps of 20 ms: a shorter piece can be far
+    /// softer than the noise around it, and the noise floor would drop to it.
+    public mutating func hear(_ samples: UnsafeBufferPointer<Int16>, rate: Double) -> [Heard] {
+        unheard.append(contentsOf: samples)
+        let step = max(1, Int(rate / 50))
+        var found: [Heard] = []
+        var from = 0
+        while unheard.count - from >= step {
+            let level = unheard.withUnsafeBufferPointer { loudness(UnsafeBufferPointer(rebasing: $0[from..<from + step])) }
+            let start = Double(stepped) / rate
+            from += step
+            stepped += step
+            if let edge = hear(level: level, seconds: Double(step) / rate) {
+                found.append(Heard(edge: edge, start: start, end: Double(stepped) / rate))
+            }
+        }
+        unheard.removeFirst(from)
+        return found
+    }
+
     /// `level`: the loudness of the next `seconds` of sound, in dB below full scale.
     public mutating func hear(level: Double, seconds: Double) -> Edge? {
-        let noise = min(level, (floor ?? level) + Self.rise * seconds)
-        floor = noise
+        // Digital silence comes from a muted or starting microphone. It says nothing about the noise of the room.
+        if level > -90 { floor = min(level, (floor ?? level) + Self.rise * seconds) }
+        let noise = floor ?? level
         if level > max(noise + Self.margin, Self.softest) {
             loud += seconds
             if loud >= Self.shortest {

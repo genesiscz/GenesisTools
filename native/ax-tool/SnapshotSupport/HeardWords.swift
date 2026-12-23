@@ -22,9 +22,10 @@ public struct HeardWords {
     /// Times in seconds of the sound. `confidence` is 0 to 1, and nil from a recognizer that does not tell.
     public mutating func hear(_ text: String, from start: Double, to end: Double, confidence: Double?, final: Bool) {
         guard end > begin else { return }
-        pieces.removeAll { !$0.final && $0.end > start }
-        // After a sentence comes a lone full stop, which is no word.
+        // After a sentence comes a lone full stop, which is no word. It also replaces nothing: after a sentence was made
+        // final in the middle of the sound, the recognizer can end the next one with only stops.
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        pieces.removeAll { !$0.final && $0.end > start }
         pieces.append(Piece(start: start, end: end, text: text, confidence: confidence, final: final))
         pieces.sort { $0.start < $1.start }
     }
@@ -32,7 +33,7 @@ public struct HeardWords {
     public var text: String {
         let words = pieces.map(\.text).joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
         // The noise before a sentence is often heard as a stop or as one of these words with a stop after it.
-        guard let noise = words.firstMatch(of: #/^(?:[^\p{L}\p{N}]*(?:(?i:a|uh|um|to|yeah)[.…]+(?=.*[\p{L}\p{N}]))?)+/#) else { return words }
+        guard let noise = words.firstMatch(of: #/^(?:(?:[\s,!?…]|\.(?!\d))*(?:(?i:a|uh|um|to|yeah)[.…]+(?=.*[\p{L}\p{N}]))?)+/#) else { return words }
         return String(words[noise.range.upperBound...])
     }
 
@@ -43,6 +44,51 @@ public struct HeardWords {
         let sure = pieces.compactMap { piece in piece.confidence.map { (value: $0, letters: Double(piece.text.count)) } }
         let letters = sure.reduce(0) { $0 + $1.letters }
         return letters > 0 ? sure.reduce(0) { $0 + $1.value * $1.letters } / letters : nil
+    }
+}
+
+/// One sentence from its start to the reply that ends it. The recognizers answer late, so each sentence keeps its own
+/// words: the next one may have started before this one is reported. Only the listener touches it.
+public final class HeardSentence: @unchecked Sendable {
+    public let begin: Double
+    /// When the silence that ended it was long enough. Infinity while it goes on.
+    public var end = Double.infinity
+    public var careful: [String: HeardWords]
+    public var quick: [String: HeardWords]
+    /// Short silences so far.
+    public var pauses = 0
+    public var shown: String?
+
+    public init(from begin: Double, languages: [String]) {
+        self.begin = begin
+        careful = Dictionary(uniqueKeysWithValues: languages.map { ($0, HeardWords(from: begin)) })
+        quick = careful
+    }
+}
+
+/// The sentence that a result from `start` to `end` belongs to: the one that it overlaps the most.
+public func sentenceHeard(from start: Double, to end: Double, among sentences: [HeardSentence]) -> HeardSentence? {
+    var best: (sentence: HeardSentence, overlap: Double)?
+    for sentence in sentences {
+        let overlap = min(end, sentence.end) - max(start, sentence.begin)
+        if overlap > 0, overlap > (best?.overlap ?? 0) { best = (sentence, overlap) }
+    }
+    return best?.sentence
+}
+
+/// How far the results of each recognizer have come in.
+public struct ResultProgress {
+    private var reached: [String: Double] = [:]
+
+    public init() {}
+
+    public mutating func note(_ language: String, finalizedThrough time: Double) {
+        reached[language] = max(reached[language] ?? 0, time)
+    }
+
+    /// A time that is rounded to the samples of the recognizer may end a little short.
+    public func covers(_ time: Double, languages: [String]) -> Bool {
+        languages.allSatisfy { (reached[$0] ?? 0) >= time - 0.02 }
     }
 }
 
