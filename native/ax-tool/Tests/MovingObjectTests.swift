@@ -40,6 +40,20 @@ final class MovingObjectTests: XCTestCase {
         XCTAssertEqual(request.places(in: try picture([])), [])
     }
 
+    func testAChangeOfColorAloneIsANewFrame() throws {
+        let there = try picture([(40, 20, 10, purple)])
+        let gone = try picture([(40, 20, 10, [40, 160, 60])])
+        var timeline = ColorTimeline()
+        timeline.record(there, captured: 1)
+        timeline.record(there, captured: 2)
+        XCTAssertEqual(timeline.frames.map(\.captured), [1])
+
+        timeline.record(gone, captured: 3)
+        timeline.record(there, captured: 3)
+        XCTAssertEqual(timeline.frames.map(\.captured), [1, 3])
+        XCTAssertEqual(timeline.frames.last?.image, gone)
+    }
+
     func testAnObjectGoesOnAsItMovedAndStandsStillWithoutNewFrames() throws {
         typealias Sighting = MovingObject.Sighting
         let moving = [Sighting(time: 10, place: CGPoint(x: 0.2, y: 0.5)), Sighting(time: 10.04, place: CGPoint(x: 0.22, y: 0.49))]
