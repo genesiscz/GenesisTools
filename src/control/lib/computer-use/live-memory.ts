@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DEFAULT_CONTROL_MEMORY, loadJevSettings } from "@genesiscz/utils/ai/evaluation/settings";
+import { CONTROL_PLANS_FILE, DEFAULT_CONTROL_MEMORY, loadJevSettings } from "@genesiscz/utils/ai/evaluation/settings";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { z } from "zod";
@@ -8,7 +8,7 @@ import { readStep, type ScriptStep } from "./live-script";
 
 const log = logger.child({ component: "control:memory" });
 
-const FILE = "plans.json";
+const FILE = CONTROL_PLANS_FILE.name;
 const FILE_TTL = "365 days";
 const PLAN_LIMIT = 300;
 const PLAN_DAYS = 90;
@@ -58,30 +58,32 @@ type StoredPlans = z.infer<typeof storedPlans>;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** The names a step depends on. Nothing for a step that is not kept: a typed text, or a place in one picture. */
+const named = ({ name, nth }: { name: string; nth?: number }) => (nth === undefined ? [name] : [name, `#${nth}`]);
+
+/**
+ * The names a step depends on. Nothing for a step that is not kept: a typed text, a place in one picture, or a line
+ * that holds text of the window (`expect`, `when`, `scroll … until`, a window title).
+ */
 function namesOf(step: ScriptStep): string[] | undefined {
     switch (step.op) {
         case "click":
         case "show":
-            return step.target.nth === undefined ? [step.target.name] : [step.target.name, `#${step.target.nth}`];
-        case "expect":
-            // It only reads. A text that does not come gives the rest to the planner.
-            return [];
-        case "when":
-            return [step.target.name];
-        case "window":
-            return [step.title];
+            return named(step.target);
         case "open":
             return [step.app];
         case "menu":
             return step.path.slice(-1);
         case "scroll":
-            return [step.target?.name, step.until].filter((name) => name !== undefined);
+            if (step.until !== undefined) {
+                return undefined;
+            }
+
+            return step.target ? named(step.target) : [];
         case "key":
             // The goal rarely names a key, so its meaning depends on the window.
             return [`key ${step.key}`];
         case "drag":
-            return "name" in step.from && "name" in step.to ? [step.from.name, step.to.name] : undefined;
+            return "name" in step.from && "name" in step.to ? [...named(step.from), ...named(step.to)] : undefined;
         default:
             return undefined;
     }
@@ -119,7 +121,11 @@ const sameGoal = (goal: string) =>
 const keyOf = ({ goal, app }: PlanRequest) => digest(`${app}\n${sameGoal(goal)}`);
 
 /** In a file only this user can read. It holds names of controls, and neither the goal nor a text that was typed. */
-export function filePlanMemory(storage = new Storage("control"), now = Date.now): PlanMemory {
+export function filePlanMemory(storage = new Storage(CONTROL_PLANS_FILE.tool), now = Date.now): PlanMemory {
+    /** Out of use for too long, or saved with a line that is no longer kept. */
+    const isStale = (plan: StoredPlans["plans"][string]) =>
+        plan.usedAt <= now() - PLAN_DAYS * 86_400_000 || !readKnown("", plan.steps);
+
     async function isOn() {
         if (((await loadJevSettings()).control?.memory ?? DEFAULT_CONTROL_MEMORY) === "on") {
             return true;
@@ -135,9 +141,8 @@ export function filePlanMemory(storage = new Storage("control"), now = Date.now)
                 (current) => {
                     const plans = openPlans(current);
                     update(plans);
-                    const oldest = now() - PLAN_DAYS * 86_400_000;
                     const fresh = Object.entries(plans)
-                        .filter(([, plan]) => plan.usedAt > oldest)
+                        .filter(([, plan]) => !isStale(plan))
                         .sort(([, a], [, b]) => b.usedAt - a.usedAt)
                         .slice(0, PLAN_LIMIT);
                     return { version: 1, plans: Object.fromEntries(fresh) };
@@ -155,13 +160,30 @@ export function filePlanMemory(storage = new Storage("control"), now = Date.now)
             if (!(await isOn())) {
                 return undefined;
             }
-            const plan = openPlans(await storage.getCacheFile(FILE, FILE_TTL))[keyOf(request)];
-            if (!plan) {
+            const plans = openPlans(await storage.getCacheFile(FILE, FILE_TTL));
+            const key = keyOf(request);
+            const plan = plans[key];
+            if (Object.values(plans).some(isStale)) {
+                // Every write drops the stale lists.
+                await change(() => {});
+            }
+
+            if (!plan || isStale(plan)) {
                 return undefined;
             }
             const isSame = plan.prompt === digest(request.prompt);
             const isSure = isSame && (plan.proven || plan.equal >= EQUAL_LISTS);
-            return isSure || (plan.given && plan.proven && request.isProvable) ? plan.steps : undefined;
+            if (!isSure && !(plan.given && plan.proven && request.isProvable)) {
+                return undefined;
+            }
+
+            // A list that runs is in use, also when the run does not write it again.
+            await change((saved) => {
+                if (saved[key]) {
+                    saved[key].usedAt = now();
+                }
+            });
+            return plan.steps;
         },
         async keep(request, steps) {
             const known = readKnown(request.goal, steps);

@@ -89,6 +89,57 @@ test("old plans go away, and off deletes all of them", async () => {
     }
 });
 
+test("a line that holds text of the window keeps its list off the disk", async () => {
+    const goal = "Open the Mail tab";
+    const { memory, file } = fresh();
+    for (const line of [
+        'expect "Alice owes 500 CZK"',
+        'when "Alice owes 500 CZK" click "Mail"',
+        'scroll down until "Alice owes 500 CZK"',
+        'window "Re: salary of Alice"',
+    ]) {
+        await memory.keep(request({ goal, isProvable: true }), [{ line }, { line: 'click "Mail"' }]);
+        expect(existsSync(file)).toBe(false);
+    }
+});
+
+test("a numbered scroll or drag target is more than the goal names", () => {
+    const goal = "Scroll the List and drag Card to Done";
+    expect(readKnown(goal, [{ line: 'scroll down in "List"' }])).toEqual({ given: true });
+    expect(readKnown(goal, [{ line: 'scroll down in "List" #2' }])).toEqual({ given: false });
+    expect(readKnown(goal, [{ line: 'drag "Card" to "Done"' }])).toEqual({ given: true });
+    expect(readKnown(goal, [{ line: 'drag "Card" #2 to "Done"' }])).toEqual({ given: false });
+    expect(readKnown(goal, [{ line: 'drag "Card" to "Done" #2' }])).toEqual({ given: false });
+});
+
+test("a list that nobody used for 90 days is not used and leaves the file, and use keeps one", async () => {
+    let day = 0;
+    const { memory, file } = fresh(() => day * 86_400_000);
+    const used = request({ isProvable: true });
+    const unused = request({ goal: "Open the Mail tab", isProvable: true });
+    await memory.keep(used, steps);
+    await memory.keep(unused, [{ line: 'click "Mail"' }]);
+    day = 60;
+    expect(await memory.recall(used)).toEqual(steps);
+    day = 91;
+    expect(await memory.recall(unused)).toBeUndefined();
+    expect(readFileSync(file, "utf8")).not.toContain("Mail");
+    expect(await memory.recall(used)).toEqual(steps);
+});
+
+test("saving off deletes the kept lists at once", async () => {
+    const memory = filePlanMemory();
+    const file = join(new Storage("control").getCacheDir(), "plans.json");
+    await memory.keep(request({ isProvable: true }), steps);
+    expect(existsSync(file)).toBe(true);
+    try {
+        await setJevSetting("control.memory", "off");
+        expect(existsSync(file)).toBe(false);
+    } finally {
+        await unsetJevSetting("control.memory");
+    }
+});
+
 test("a sign is part of the goal, so two goals with other values are two plans", async () => {
     const { memory } = fresh();
     const minus = request({ goal: "Set the offset to -5", isProvable: true });
