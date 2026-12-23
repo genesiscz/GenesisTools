@@ -462,6 +462,26 @@ final class AudioSessionTests: XCTestCase {
         XCTAssertEqual(CMTimeGetSeconds(duration) * 1000, 200, accuracy: 25)
     }
 
+    func testRefusedSoundShorterThanTheDriftAllowanceStaysLost() throws {
+        // The refused buffer is the last one, or more sound follows it.
+        for soundFollows in [false, true] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let track = AudioTrack(source: .mic, movieInput: nil, sidecarURL: url)
+            track.sidecarReady = ready
+            let zero = CMTime(value: 123, timescale: 1)
+            let at = { (ms: Int) in CMTimeAdd(zero, CMTime(value: Int64(ms), timescale: 1000)) }
+            track.appendSidecar(try pcm(samples: 4800, at: zero), at: zero)
+            let append = track.sidecarAppend
+            track.sidecarAppend = { _, _ in false }
+            track.appendSidecar(try pcm(samples: 192, at: at(100)), at: at(100))
+            track.sidecarAppend = append
+            if soundFollows { track.appendSidecar(try pcm(samples: 4800, at: at(104)), at: at(104)) }
+            track.finishSidecar()
+            XCTAssertEqual(track.lostSpans, [[100, 104]], "sound follows: \(soundFollows)")
+        }
+    }
+
     func testThreeMinuteSegmentsKeepCaptureTimeAndALateFirstSample() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-clock-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

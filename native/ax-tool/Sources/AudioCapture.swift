@@ -345,6 +345,8 @@ final class AudioTrack {
     /// capture time. `finishSidecar` fills the rest without this limit, off the capture queue.
     static let fillSecondsPerAppend = 2.0
     private var sidecarEnd: CMTime?
+    /// Where the last buffer that was not written ends. Sound up to here is lost, however short, unlike clock drift.
+    private var refusedEnd: CMTime?
     private var silenceTemplate: CMSampleBuffer?
     private var losses: [(start: Double, end: Double)] = []
     // The writer operations are replaceable so refusal is reproducible with generated PCM, without a device.
@@ -396,8 +398,11 @@ final class AudioTrack {
         }
         guard let expected else { return }
         let delta = CMTimeGetSeconds(CMTimeSubtract(time, expected))
-        if delta > 0.005, !fillSidecar(to: time, using: buffer, rate: rate,
-                                       limit: Int(Self.fillSecondsPerAppend * rate)) { return }
+        if delta > 0.005 || samplesRefused(rate: rate) > 0,
+           !fillSidecar(to: time, using: buffer, rate: rate, limit: Int(Self.fillSecondsPerAppend * rate)) {
+            refusedEnd = bufferEnd
+            return
+        }
         var samples = buffer
         if delta < -0.005 {
             let skip = min(count, Int((-delta * rate).rounded()))
@@ -411,11 +416,18 @@ final class AudioTrack {
                 if failures.count > before, let message = failures.last {
                     CaptureEvents.emit(["event": "warning", "message": message])
                 }
+                refusedEnd = bufferEnd
                 return
             }
             samples = trimmed
         }
-        _ = writeSidecar(samples, rate: rate, lost: false)
+        if !writeSidecar(samples, rate: rate, lost: false) { refusedEnd = bufferEnd }
+    }
+
+    /// The samples of a buffer that was not written which the file does not yet hold as silence.
+    private func samplesRefused(rate: Double) -> Int {
+        guard let refusedEnd, let expected else { return 0 }
+        return max(0, Int((CMTimeGetSeconds(CMTimeSubtract(refusedEnd, expected)) * rate).rounded()))
     }
 
     /// Answers true only after the entire missing interval was written. Refusal, or more missing samples than
@@ -471,6 +483,7 @@ final class AudioTrack {
               let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate, rate > 0 else {
             return false
         }
+        if samplesRefused(rate: rate) > 0 { return true }
         // The same 5 ms as between two buffers: a device clock drifts a few samples from the host clock in one segment,
         // and that is no lost sound.
         return Int((CMTimeGetSeconds(CMTimeSubtract(end, expected)) * rate).rounded()) > Int(0.005 * rate)
