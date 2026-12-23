@@ -37,7 +37,7 @@ import { OpenedMeeting } from "./opened-meeting";
 import { type MeetingsOverview, meetingsOverview } from "./overview";
 import type { ReviewRows } from "./review-row-schema";
 import { hasClockStep, readSoundClock, SOUND_CLOCK_FILE } from "./sound-clock";
-import { type LinkedSource, linkedSource, otherSources, sourceRefOf } from "./sources";
+import { inRecordFolder, type LinkedSource, linkedSource, otherSources, sourceRefOf } from "./sources";
 import { type CorrectedTranscript, correctTranscript } from "./transcript-corrections";
 import { meetingWordTimingCache } from "./word-timings";
 
@@ -140,17 +140,22 @@ export async function revisionsRead(options: {
             // The source the transcript reads: a joined record's own copy, a single record's source behind its copy.
             const reader = linked ?? (await linkedSource(record, store, { saveCopy: false }));
             const owner = await reader.source.revision(reader.sourceMeetingId);
-            const others = (
-                await Promise.all(
-                    (
-                        await otherSources(record, store, { saveCopy: false })
-                    ).map(async (other) => {
-                        const revision = await other.source.revision(other.sourceMeetingId);
-                        return revision === null ? [] : [`${other.source.id}:${revision}`];
-                    })
-                )
-            ).flat();
-            source = owner === null || others.length === 0 ? owner : [owner, ...others].join("\n");
+            const others = await Promise.all(
+                (await otherSources(record, store, { saveCopy: false })).map(async (other) => {
+                    const revision = await other.source.revision(other.sourceMeetingId);
+
+                    if (revision !== null) {
+                        return `${other.source.id}:${revision}`;
+                    }
+
+                    // Our own recording answers null when the folder has none of its files, which is a known
+                    // state. A provider's null means its change cannot be seen.
+                    return inRecordFolder(other.source.id) ? "" : null;
+                })
+            );
+            const known = others.filter(Boolean);
+            const unknown = others.includes(null);
+            source = owner === null || unknown ? null : known.length === 0 ? owner : [owner, ...known].join("\n");
         } catch (error) {
             log.debug({ error, meeting: record.id }, "the source gave no revision; the window reads it again");
             source = null;
