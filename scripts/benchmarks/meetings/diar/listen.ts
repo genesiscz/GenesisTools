@@ -396,6 +396,7 @@ function checkSpelling(options: { row: OnlyRow; choices: People }): void {
 }
 
 /** The side a clip lets the owner hear. A clip of both channels has a voice of either one. */
+/** `unknown` in an export means that the clip played both sides together: `apply-voices.ts` reads it that way. */
 const SIDE_OF: Record<Channel, "room" | "call" | "unknown"> = { mic: "room", call: "call", both: "unknown" };
 
 async function page(): Promise<void> {
