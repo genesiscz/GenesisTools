@@ -9721,6 +9721,76 @@ describe("one question for a voice of several meetings", () => {
         expect(fx.queued()).toEqual([]);
     });
 
+    /** Two or three meetings where Tue asked and was answered, and it keeps a line that nobody named. */
+    async function answeredAsker(titles: Array<"Mon" | "Wed"> = ["Mon"]) {
+        const minutes = { Mon: 4, Wed: 8 };
+        const fx = await setup([
+            { title: "Tue", minutes: 30 },
+            ...titles.map((title) => ({ title, minutes: minutes[title], project: title })),
+        ]);
+        const [tue] = fx.ids as [string];
+        await fx.store.update(tue, { command: "test", change: "a second line" }, (draft) => {
+            const range = draft.items.find((item) => item.id === "i1")!;
+            draft.items.push({ ...structuredClone(range), id: "i3" });
+        });
+        await fx.settle();
+        await fx.decide(tue, { kind: "answer", question: "i2", answer: "Alice Example" });
+        for (const job of fx.queued()) {
+            await fx.jobs.change(job.id, { set: { state: "done", endedAt: now } });
+        }
+
+        const { tellApart } = await import("./shared-voices/report");
+        const apart = async (options: { from?: string[]; undo?: boolean } = {}) =>
+            tellApart({
+                store: fx.store,
+                config: await fx.config.read(),
+                jobs: fx.jobs,
+                voice: "voice-of-Mon",
+                ...options,
+            });
+        const queued = () => fx.queued().map(({ meeting, reason }) => ({ meeting, reason }));
+        return { ...fx, apart, queued };
+    }
+
+    const TOLD_APART = "A person said that a voice of this meeting is not the one of another meeting.";
+
+    test("a voice told apart from the answered asker runs again, alone as it is, and stays owed until a job holds it", async () => {
+        const { VoiceRounds } = await import("./engine-jobs/voice-round");
+        const fx = await answeredAsker();
+        const [, mon] = fx.ids as [string, string];
+        const request = spyOn(fx.jobs, "request").mockRejectedValueOnce(new Error("the disk is full"));
+        openRestores.push(() => request.mockRestore());
+        await fx.apart();
+        expect(fx.queued()).toEqual([]);
+        expect(new VoiceRounds().owed()).toContain(mon);
+        await fx.apart();
+        expect(fx.queued()).toEqual([{ meeting: mon, reason: TOLD_APART }]);
+        expect(new VoiceRounds().owed()).not.toContain(mon);
+    });
+
+    test("taking a statement back runs the voice with the answer again", async () => {
+        const fx = await answeredAsker();
+        const [, mon] = fx.ids as [string, string];
+        await fx.apart();
+        for (const job of fx.jobs.list({ active: true })) {
+            await fx.jobs.change(job.id, { set: { state: "done", endedAt: now } });
+        }
+
+        await fx.apart({ undo: true });
+        expect(fx.queued()).toEqual([
+            { meeting: mon, reason: "A person joined a voice of this meeting with one of another meeting again." },
+        ]);
+    });
+
+    test("a statement queues no run where such runs are turned off", async () => {
+        const fx = await answeredAsker(["Mon", "Wed"]);
+        const [, mon] = fx.ids as [string, string, string];
+        await fx.config.update((raw) => {
+            raw.projects = { Wed: { engine: { otherMeetings: "off" } } };
+        });
+        await fx.apart();
+        expect(fx.queued()).toEqual([{ meeting: mon, reason: TOLD_APART }]);
+    });
     test("two voices that a person tells apart ask for themselves until that is undone, and the lists follow", async () => {
         const { tellApart, unknownVoices } = await import("./shared-voices/report");
         const fx = await setup([
