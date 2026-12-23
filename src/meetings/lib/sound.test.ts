@@ -17,6 +17,7 @@ import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { TemporaryArtifacts } from "@genesiscz/utils/fs/temporary-artifacts";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
 import { MeetingStore, meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import * as voice from "@genesiscz/utils/meetings/voice";
@@ -34,6 +35,7 @@ import {
     FrameRecorder,
 } from "@genesiscz/utils/screen-recorder/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { printClocks } from "../commands/audio";
 import { CallTimeline } from "./call-timeline";
 import { captionSegments } from "./editor-project";
 import { channelForSeat, observeChannels } from "./engine/signal/channel";
@@ -1440,6 +1442,14 @@ describe("a source that stopped and went on", () => {
         expect(found?.first.mic).toMatchObject({ correctionSec: expect.closeTo(-0.7, 2), clear: 1 });
     });
 
+    test("a stable delay between the two tracks is no step of the clock", async () => {
+        const found = await steps({ captures: [[0, 420]], late: { mic: 1 } });
+
+        expect(found?.steps).toEqual([]);
+        expect(found?.first.mic?.correctionSec).toBeCloseTo(-1, 1);
+        expect(found?.first.system?.correctionSec).toBeCloseTo(0, 1);
+    });
+
     test("a minute that says nothing takes the clock of its own capture", async () => {
         const found = await steps({
             hole: [150, 166],
@@ -1943,6 +1953,139 @@ test("a voice sample plays the sound it was cut from after its track moved, and 
         expect(await heard(sampleAt(40))).toBe("42.1");
         expect(store.read(record.id)?.attendance?.people).toEqual([{ name: "Bob", fromSec: 30, toSec: 284 }]);
     } finally {
+        measure.mockRestore();
+    }
+});
+
+test("each recording of a stepped joined clock places its recorded time by its own start", () => {
+    const at = (sec: number) => new Date(sec * 1000).toISOString();
+    const by = (correctionSec: number) => ({ mic: { correctionSec, pieces: 3, clear: 3 } });
+    const tracks = meetingSound({
+        folder: "/meetings/joined",
+        timelineZeroMs: 0,
+        rows: [0, 600].map((sec) => ({
+            file: `audio/mic-${sec}.m4a`,
+            source: "mic" as const,
+            at: at(sec),
+            durationMs: 60_000,
+            mutedSpans: [],
+        })),
+        tracks: "best",
+        clock: {
+            version: 1,
+            sources: by(1),
+            later: [
+                { from: at(600), sources: by(3) },
+                { lostFrom: at(620), from: at(630), sources: by(-7) },
+            ],
+        },
+    }).tracks;
+    const recorded = tracks[0]!.pieces.map((piece) => [piece.path.split("/").at(-1), piece.stretch?.recordedZeroSec]);
+
+    expect(recorded).toEqual([
+        ["mic-0.m4a", 1],
+        ["mic-600.m4a", 603],
+        ["mic-600.m4a", 603],
+    ]);
+});
+
+test("the clock report names a joined recording as one, not as lost sound", () => {
+    const printed: string[] = [];
+    const print = spyOn(out, "println").mockImplementation((line) => {
+        printed.push(String(line));
+    });
+
+    try {
+        printClocks({
+            checked: 1,
+            applied: false,
+            skipped: [],
+            meetings: [
+                {
+                    meeting: "2026-11-03_12-00-joined",
+                    moved: {},
+                    clock: { version: 1, sources: {}, later: [{ from: "2026-11-03T13:00:00.000Z", sources: {} }] },
+                },
+            ],
+        });
+    } finally {
+        print.mockRestore();
+    }
+
+    expect(printed.join("\n")).toContain("the next joined recording");
+    expect(printed.join("\n")).not.toContain("undefined");
+    expect(printed.join("\n")).not.toContain("stopped and went on");
+});
+
+test("an apply that fails leaves clock and stays old and says what was saved, and stays of a person are kept", async () => {
+    const store = new MeetingStore(new Storage(`meetings-sound-apply-${process.pid}`));
+    const at = (sec: number) => new Date(Date.parse("2026-11-03T12:00:00.000Z") + sec * 1000).toISOString();
+    const one = { pieces: 3, clear: 3 };
+    const before: SoundClock = { version: 1, sources: { mic: { correctionSec: 0, ...one } } };
+    const after: SoundClock = {
+        ...before,
+        later: [{ lostFrom: at(100), from: at(120), sources: { mic: { correctionSec: -20, ...one } } }],
+    };
+    const made = async () => {
+        const { id } = await store.create(
+            { title: "Stays", start: at(0), createdBy: "record" },
+            { command: "new", change: "fixture" }
+        );
+        const record = await store.update(id, { command: "attendance", change: "fixture" }, (next) => {
+            next.attendance = { from: "teams", people: [{ name: "Bob", fromSec: 30, toSec: 300 }] };
+        });
+        appendAudioRow(store.folder(id), {
+            file: "audio/mic.m4a",
+            source: "mic",
+            at: at(0),
+            durationMs: 60_000,
+            mutedSpans: [],
+        });
+        saveSoundClock(store.folder(id), before);
+        return record;
+    };
+    const record = await made();
+    let meanwhile = async () => {};
+    const inputs = spyOn(soundModule, "readSoundInputs").mockImplementation(async (opened) => ({
+        folder: store.folder(opened.record.id),
+        timelineZeroMs: 0,
+        rows: [],
+        tracks: "best",
+    }));
+    const measure = spyOn(soundModule, "measureSoundClock").mockImplementation(async () => {
+        await meanwhile();
+        return { clock: after, pieces: [] };
+    });
+
+    try {
+        const write = spyOn(store as unknown as { write(): void }, "write").mockImplementation(() => {
+            throw new Error("the disk is full");
+        });
+
+        try {
+            await expect(recheckSoundClocks({ store, records: [record], apply: true })).rejects.toThrow(
+                /the disk is full\. Already saved: none\. The old clocks: .*sound-clock/
+            );
+        } finally {
+            write.mockRestore();
+        }
+
+        expect(readSoundClock(store.folder(record.id))).toEqual(before);
+        await recheckSoundClocks({ store, records: [record], apply: true });
+        expect(store.read(record.id)?.attendance?.people).toEqual([{ name: "Bob", fromSec: 30, toSec: 280 }]);
+
+        const byHand = await made();
+        const people = [{ name: "Alice", fromSec: 40, toSec: 200 }];
+        meanwhile = async () => {
+            await store.update(byHand.id, { command: "attendance", change: "by hand" }, (next) => {
+                next.attendance = { from: "user", people };
+            });
+        };
+        await recheckSoundClocks({ store, records: [byHand], apply: true });
+        expect(store.read(byHand.id)?.attendance).toEqual({ from: "user", people });
+        expect(readSoundClock(store.folder(byHand.id))?.later).toEqual(after.later);
+    } finally {
+        inputs.mockRestore();
         measure.mockRestore();
     }
 });

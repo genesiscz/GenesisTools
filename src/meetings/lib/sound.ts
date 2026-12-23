@@ -152,7 +152,7 @@ export interface SoundPiece {
     stretch?: {
         fromSec: number;
         toSec: number;
-        /** Second 0 on the clock before the first step: two files of ours that were recorded together stay together. */
+        /** Second 0 on its recording's clock before any step: two files that were recorded together stay together. */
         recordedZeroSec: number;
     };
 }
@@ -328,6 +328,12 @@ function recorderTrackRows(inputs: Pick<SoundInputs, "rows" | "clock">) {
 /** The recorder tracks per source, each piece on the transcript clock, corrected when its source was measured. */
 function recorderTracks(inputs: SoundInputs): SoundTrack[] {
     const stepped = hasClockStep(inputs.clock);
+    // The recordings of a joined meeting that start in it (an entry without `lostFrom`); each was measured by itself.
+    const starts = (inputs.clock?.later ?? [])
+        .filter((entry) => entry.lostFrom === undefined)
+        .toSorted((a, b) => Date.parse(a.from) - Date.parse(b.from));
+    const recordingOf = (row: AudioRow) =>
+        starts.filter((entry) => Date.parse(entry.from) <= audioRowZeroMs(row)).at(-1) ?? inputs.clock;
     return recorderTrackRows(inputs).map(({ kind, source, parts, clock }) => {
         const pieces = parts
             .map(({ row, correctionSec, fromSec, toSec }): SoundPiece => {
@@ -335,7 +341,7 @@ function recorderTracks(inputs: SoundInputs): SoundTrack[] {
                     ([fromMs, toMs]) => [fromMs / 1000, toMs / 1000] as const
                 );
                 const stampSec = (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000;
-                const recordedZeroSec = stampSec + (inputs.clock?.sources[source]?.correctionSec ?? 0);
+                const recordedZeroSec = stampSec + (recordingOf(row)?.sources[source]?.correctionSec ?? 0);
                 return {
                     path: join(inputs.folder, row.file),
                     zeroSec: stampSec + (correctionSec ?? 0),
