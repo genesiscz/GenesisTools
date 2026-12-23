@@ -5,19 +5,10 @@
  * tuning set of this benchmark. Until ADR 0080 it was the first 6, all with four people: a voice count rule chosen on
  * them got 6 of 16 test counts right.
  */
-import {
-    closeSync,
-    existsSync,
-    mkdirSync,
-    openSync,
-    readFileSync,
-    readSync,
-    renameSync,
-    statSync,
-    writeFileSync,
-} from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { out } from "@genesiscz/utils/logger";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { benchPath, freeBytes } from "./corpus";
 import { parseRttm } from "./rttm";
 import type { Corpus, CorpusItem, CorpusSplit, Span } from "./types";
@@ -52,7 +43,8 @@ async function keep(file: string, url: string): Promise<number> {
 
     const text = await fetchText(url);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    // A file that exists is never fetched again, so a truncated one must never get this name.
+    atomicWriteFileSync(file, text);
     return text.length;
 }
 
@@ -65,6 +57,12 @@ async function meetings(split: CorpusSplit): Promise<string[]> {
     return all;
 }
 
+/** A caller's signal cancels earlier; it never replaces the deadline. */
+export function downloadSignal(caller?: AbortSignal, timeoutMs = CURL_TIMEOUT_MS): AbortSignal {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    return caller ? AbortSignal.any([caller, deadline]) : deadline;
+}
+
 /** Resumable download into `<file>.part`, renamed when curl ends well. */
 async function download(url: string, file: string, signal?: AbortSignal): Promise<number> {
     const part = `${file}.part`;
@@ -72,7 +70,7 @@ async function download(url: string, file: string, signal?: AbortSignal): Promis
     const proc = Bun.spawn(["curl", "-fsSL", "--retry", "3", "-C", "-", "-o", part, url], {
         stdout: "ignore",
         stderr: "pipe",
-        signal: signal ?? AbortSignal.timeout(CURL_TIMEOUT_MS),
+        signal: downloadSignal(signal),
     });
     const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
     if (code !== 0) {
@@ -96,12 +94,29 @@ function whole(file: string): boolean {
     return head.toString("ascii", 0, 4) === "RIFF" && statSync(file).size >= head.readUInt32LE(4) + 8;
 }
 
-function parseUem(text: string): Span[] {
-    return text
-        .split("\n")
-        .map((line) => line.trim().split(/\s+/))
-        .filter((cells) => cells.length >= 4)
-        .map((cells) => ({ start: Number(cells[2]), end: Number(cells[3]) }));
+/** An unusable region list would score no speech, which reads as a DER of zero. */
+function scoredRegions(file: string): Span[] {
+    const rows = existsSync(file)
+        ? readFileSync(file, "utf8")
+              .split("\n")
+              .map((line) => line.trim())
+              .filter((line) => line && !line.startsWith(";"))
+        : [];
+    const spans = rows.map((row) => {
+        const cells = row.split(/\s+/);
+        const start = Number(cells[2]);
+        const end = Number(cells[3]);
+        if (!(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start)) {
+            throw new Error(`${file}: not a UEM row: ${row}. Move the file away and run prepare again.`);
+        }
+
+        return { start, end };
+    });
+    if (!spans.length) {
+        throw new Error(`${file}: no scored region. Move the file away if it exists and run prepare again.`);
+    }
+
+    return spans;
 }
 
 export const amiSdm: Corpus = {
@@ -164,7 +179,13 @@ export const amiSdm: Corpus = {
             }
 
             const reference = parseRttm(readFileSync(path.reference(split, id), "utf8")).get(id) ?? [];
-            const scored = existsSync(path.uem(id)) ? parseUem(readFileSync(path.uem(id), "utf8")) : undefined;
+            if (!reference.length) {
+                throw new Error(
+                    `${path.reference(split, id)}: no speaker turn. Move the file away and run prepare again.`
+                );
+            }
+
+            const scored = scoredRegions(path.uem(id));
             items.push({
                 id,
                 audio: path.audio(id),
