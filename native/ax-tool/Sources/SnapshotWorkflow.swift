@@ -2319,8 +2319,12 @@ func cmdAct(appName _: String) {
                                      }
                                      try admitVisualAction()
                                  }, post: { event in
-                                     ActionCursor.emit("drag", point: event.location, background: background, target: rawCoords == nil ? "ax" : "pixel", waitForPresentation: false,
-                                                       afterDispatch: event.type != .leftMouseDown)
+                                     // After the mouse-down, a failure is only reported: the drag must still be released.
+                                     if let unshown = ActionCursor.emit("drag", point: event.location, background: background,
+                                                                        target: rawCoords == nil ? "ax" : "pixel", waitForPresentation: false,
+                                                                        afterDispatch: event.type != .leftMouseDown) {
+                                         actionExtras["cursorFeedback"] = unshown
+                                     }
                                      drag.post(event)
                                  })
                 // A takeover after the last step's check drops that step, and the drag ends without an error.

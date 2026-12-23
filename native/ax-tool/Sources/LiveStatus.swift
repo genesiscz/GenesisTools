@@ -48,6 +48,12 @@ enum StatusLayout {
     }
 }
 
+/// Looks again and again for as long as the window shows: with several runs, an older window can move into the place
+/// that a younger one took, after any fixed number of looks.
+func keepSettled(every seconds: TimeInterval = 0.25, _ settle: @escaping () -> Void) -> Timer {
+    Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { _ in settle() }
+}
+
 private final class StopButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -215,15 +221,12 @@ func cmdLiveStatus() -> Never {
             guard let screen, let primary = NSScreen.screens.first else { exit(0) }
             let taken = otherStatusFrames(level: window.panel.level.rawValue, primaryTop: primary.frame.maxY)
             window.appear(at: StatusLayout.frame(place: place, visible: screen.visibleFrame, taken: taken))
-            // More than once: a third run can move to the place that the second one is about to take.
-            for delay in [0.2, 0.5, 1.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    let older = otherStatusFrames(level: window.panel.level.rawValue, primaryTop: primary.frame.maxY,
-                                                  before: window.panel.windowNumber)
-                    let current = window.panel.frame
-                    let settled = StatusLayout.settle(current, place: place, visible: screen.visibleFrame, older: older)
-                    if settled != current { window.panel.setFrame(settled, display: true) }
-                }
+            _ = keepSettled {
+                let older = otherStatusFrames(level: window.panel.level.rawValue, primaryTop: primary.frame.maxY,
+                                              before: window.panel.windowNumber)
+                let current = window.panel.frame
+                let settled = StatusLayout.settle(current, place: place, visible: screen.visibleFrame, older: older)
+                if settled != current { window.panel.setFrame(settled, display: true) }
             }
         }
         if let linger = line.lingerMs, !last {
