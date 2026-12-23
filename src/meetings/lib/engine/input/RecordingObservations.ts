@@ -3,6 +3,9 @@ import type { GuessChannel, LineSpan } from "../../speaker-eligibility";
 import type { DetectedRoute } from "../diarization/DetectedRoute";
 import type { TurnVoice } from "../diarization/Diarizer";
 import { checkRouteClock } from "../diarization/RecordingEvidence";
+import type { LineVoiceTrack } from "../embedding/KeptLineVoices";
+import { dotOf, unitOf } from "../identity/GroupNaming";
+import { type LineNearness, lineVoiceLimits } from "../identity/LineVoice";
 import { type MainVoice, mainVoiceOf } from "../identity/MainVoice";
 import type { CleanWindow } from "../learning/material";
 import {
@@ -43,6 +46,8 @@ export interface Hearing extends LineSpan {
     group?: string;
     /** The group that speaks most of the line, under the ids of `group`. Only a guess may read it. Absent on an echo. */
     main?: MainVoice;
+    /** The voice that the grouping gave the line before its own sound chose `main` (`voiceByOwnSound`). */
+    movedFrom?: string;
     /** The person whom the lines a person named by ear give the group of `main`. */
     earNamed?: string;
     /** Report only: the first reason the line offers no sample window. */
@@ -133,6 +138,47 @@ export class RecordingObservations {
             recording: this.revision,
             ...(route.embeddingDigest ? { model: `campplus:${route.embeddingDigest}` } : {}),
         }));
+    }
+
+    /**
+     * The voice of everything that is said in a span, whoever says it. Undefined for a span outside the track or too
+     * quiet for the model.
+     */
+    async spokenVoice(
+        span: Pick<LineSpan, "fromSec" | "toSec">,
+        voices: LineVoiceTrack
+    ): Promise<number[] | undefined> {
+        const { pcm, clock } = this.track;
+        const { minSec, maxSec } = lineVoiceLimits;
+        const fromSec = span.fromSec;
+        // A short line takes the sound after it, up to what the model needs.
+        const toSec = Math.min(Math.max(span.toSec, fromSec + minSec), fromSec + maxSec);
+        const samples = transcriptToSamples(clock, { fromSec, toSec });
+        return samples && containsSamples(pcm.address, samples)
+            ? voices.voice(samples, () => pcm.copySamples(samples))
+            : undefined;
+    }
+
+    /** How near a line's own sound is to the voice of the line and to the nearest other lasting voice of this track. */
+    nearness(vector: readonly number[], main: MainVoice): LineNearness | undefined {
+        let own: number | undefined;
+        let other: LineNearness["other"];
+        for (const voice of this.track.route.voices) {
+            const group = acousticDigest([this.revision, voice.group]);
+            const known = unitOf(voice.vector);
+            if (!known || known.length !== vector.length) {
+                continue;
+            }
+
+            const cosine = dotOf(vector, known);
+            if (group === main.group) {
+                own = cosine;
+            } else if (voice.seconds >= lineVoiceLimits.other.minSec && cosine > (other?.cosine ?? -1)) {
+                other = { group, cosine };
+            }
+        }
+
+        return own === undefined ? undefined : { own, ...(other ? { other } : {}) };
     }
 
     /** Reads what this side does in a span. The reader outlives the observation and holds none of its audio. */

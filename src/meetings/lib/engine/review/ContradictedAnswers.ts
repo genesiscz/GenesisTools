@@ -5,7 +5,7 @@ import { MeetingRule } from "@genesiscz/utils/meetings/rules";
 import type { TranscriptEntry } from "@genesiscz/utils/transcribe/types";
 import { itemLines } from "../../listen-answers";
 import { linesOf, type NewQuestion, type QuestionItem, type RangeItem } from "../../questions";
-import { lendsItsName } from "../identity/MainVoice";
+import { provesItsVoice } from "../identity/LineVoice";
 import type { Hearing } from "../input/RecordingObservations";
 import { samePerson, type Vote, voteOf } from "../learning/heard-voice";
 import type { VoiceNames } from "../words/VoiceNames";
@@ -101,7 +101,7 @@ function voiceOwners(
     const ear = new Map<string, string>();
     const votes = new Map<string, Vote[]>();
     for (const { index, main, earNamed } of input.hearings) {
-        if (!main || !lendsItsName(main)) {
+        if (!main || !provesItsVoice(main)) {
             continue;
         }
 
@@ -210,7 +210,7 @@ function contradictedLines(
             entry?.startSec === undefined ||
             // The recorder and the sound disagree about the channel, so the voice may be the wrong side's.
             channel !== undefined ||
-            !lendsItsName(main) ||
+            !provesItsVoice(main) ||
             seconds < rule.lineSeconds ||
             // An answer about one line is a person's ear on that line: stronger than an answer about many.
             (!act.copied && (linesOfAct.get(act.id)?.size ?? 0) < 2) ||

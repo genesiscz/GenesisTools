@@ -8,6 +8,8 @@ export interface MainVoice {
     readonly share: number;
     /** The group's speech in the line, in seconds. */
     readonly seconds: number;
+    /** How near the sound of the whole line is to the group's voice, as a cosine. Absent on a line that is too short. */
+    readonly nearness?: number;
 }
 
 /** A main voice that lends its line a name. `channel`: what chose the channel it was heard on, when nothing certain did. */
@@ -71,21 +73,27 @@ export interface LineVoiceRule {
 export const lineVoiceRule: LineVoiceRule = Object.freeze({ share: 1.4, seconds: 0.65 });
 
 /**
+ * A line that sounds less like its voice than `near` is worth `most` at the most, however long it is. Of the ear-named
+ * lines under it 5 of 9 were the voice's person, and 5 of 15 with the lines of several people (ADR 0129).
+ */
+export const farLine = Object.freeze({ near: 0.4, most: 0.6 });
+
+/**
  * The confidence of a line that takes the name of its voice: what the voice's name is worth, less for every other
- * voice in the line and less for a short sound. It is the one place that does this. The seconds of the second voice
- * and of the overlap add nothing to the share, so they are not in it.
+ * voice in the line, less for a short sound, and never much for a line that does not sound like the voice. It is the one
+ * place that does this. The seconds of the second voice and of the overlap add nothing to the share, so they are not in it.
  */
 export function mainVoiceConfidence(
     group: number,
-    { share, seconds, channel }: Pick<LentVoice, "share" | "seconds" | "channel">,
+    { share, seconds, channel, nearness = 1 }: Pick<LentVoice, "share" | "seconds" | "channel" | "nearness">,
     rule: LineVoiceRule = lineVoiceRule
 ): number {
-    return (
+    const worth =
         group *
         share ** rule.share *
         (1 - Math.exp(-seconds / rule.seconds)) *
-        (channel ? CHANNEL_CONFIDENCE[channel] : 1)
-    );
+        (channel ? CHANNEL_CONFIDENCE[channel] : 1);
+    return nearness < farLine.near ? Math.min(farLine.most, worth) : worth;
 }
 
 /** Whether a line's main voice is clear enough to lend the line its group's name as a guess. */

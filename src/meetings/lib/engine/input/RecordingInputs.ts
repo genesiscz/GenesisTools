@@ -24,6 +24,7 @@ import { voiceLineKeys } from "@genesiscz/utils/meetings/voice-library";
 import { profiler } from "@genesiscz/utils/profile";
 import { channelWords } from "@genesiscz/utils/transcribe/channel-words";
 import type { LineEvidence } from "@genesiscz/utils/transcribe/evidence";
+import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { probeAudio } from "../../audio";
 import type { OpenedMeeting } from "../../opened-meeting";
 import type { Seat } from "../../sound";
@@ -32,17 +33,22 @@ import { channelFor, type GuessChannel, guessSideFor } from "../../speaker-eligi
 import type { SamplingEvidence } from "../../speaker-labels/voice";
 import { mergeMatcher } from "../../speaker-scores";
 import type { SuggestInputs } from "../../suggest";
+import type { DetectedRoute } from "../diarization/DetectedRoute";
 import { detectLimitMs } from "../diarization/Diarizer";
 import { KeptDetections, NOT_HEARD } from "../diarization/KeptDetections";
 import type { VoiceBounds } from "../diarization/VoiceLinker";
+import { type HeardVoiceTurn, sortVoices, voicePartsRule } from "../diarization/VoiceParts";
+import type { VoiceWindowEncoder } from "../embedding/encode";
+import { KeptLineVoices, type LineVoiceTrack } from "../embedding/KeptLineVoices";
 import type { HeardPart } from "../identity/ChannelCuts";
+import { lineVoiceLimits, voiceByOwnSound } from "../identity/LineVoice";
 import { type LentVoice, lendsItsName, type MainVoice } from "../identity/MainVoice";
 import { earNamedVoices, offersAnotherVoice, oppositeOfSample, sampleProof } from "../learning/heard-voice";
 import type { MeetingEngine } from "../MeetingEngine";
 import { MAX_RECORDING_SEC } from "../signal/ChannelEvidence";
 import { channelForSeat } from "../signal/channel";
 import { type PieceClockInput, sourceClock, transcriptToSamples } from "../signal/clock";
-import { acousticDigest, VerifiedPcm } from "../signal/VerifiedPcm";
+import { acousticDigest, type PhysicalAddress, VerifiedPcm } from "../signal/VerifiedPcm";
 import {
     type GroupVoiceRow,
     type HeardTurn,
@@ -64,6 +70,27 @@ export function voiceBounds(
 ): VoiceBounds | undefined {
     const people = (seat === "mic" ? roomSeatNames(seats, same) : remoteSeatNames(seats, same)).length;
     return people ? { maxVoices: people + 1 } : undefined;
+}
+
+/**
+ * The most voices that a side can have after a voice of two people is taken apart (`sortVoices`). Seats name the people
+ * whom somebody wrote down, and more can be on the call: everybody who joined it counts, except the people in the room.
+ */
+export function sortedVoiceBounds(
+    { seats, participants }: { seats?: MeetingSeats; participants: ReadonlyArray<{ readonly name: string }> },
+    seat: Seat,
+    same: SameSeatPerson
+): VoiceBounds | undefined {
+    const bounds = voiceBounds(seats, seat, same);
+    if (!bounds || seat === "mic") {
+        return bounds;
+    }
+
+    const room = roomSeatNames(seats, same);
+    const joined = remoteSeatNames({ room: [], remote: participants.map(({ name }) => ({ name })) }, same).filter(
+        (name) => !room.some((other) => sameName(other, name) || same(other, name))
+    );
+    return { maxVoices: Math.max(bounds.maxVoices ?? 0, joined.length + 1) };
 }
 
 export interface UnheardSound {
@@ -110,6 +137,13 @@ export interface RecordingReport {
      * them: no sample, no support of a name, no vote for a voice.
      */
     energyHearings: Hearing[];
+}
+
+/** The voice of one line's own sound. Never saved and never a sample. */
+export interface SpokenVoice {
+    readonly vector: readonly number[];
+    readonly seat: Seat;
+    readonly model: string;
 }
 
 const NOT_COMPARED: Readonly<Record<string, string>> = Object.freeze({
@@ -240,7 +274,10 @@ export class RecordingInputs {
     /** The lines that a room speaker and a call speaker share, with the main voice of each part on its own channel. */
     private readonly cuts = new Map<number, { cut: ChannelCut; mains: Array<MainVoice | undefined> }>();
     private readonly observations = new Map<number, { track: RecordingObservations; hearing: Hearing; file: string }>();
+    /** The voice of each line's own sound, by line index, in the encoder of the voice library. */
+    readonly lineVoices = new Map<number, SpokenVoice>();
     readonly report: RecordingReport;
+    private opened?: ReturnType<Request["engine"]["embedding"]["open"]>;
 
     private constructor(private readonly request: Request) {
         this.report = {
@@ -465,6 +502,7 @@ export class RecordingInputs {
                 this.observations.clear();
                 this.alternatives.clear();
                 this.groupVoices.clear();
+                this.lineVoices.clear();
                 this.lineTurns.clear();
                 this.cuts.clear();
                 this.report.hearings = [];
@@ -534,14 +572,16 @@ export class RecordingInputs {
                   return span && line.liveVoiceId !== undefined ? [{ ...span, group: String(line.liveVoiceId) }] : [];
               });
         const models = { embedding: EMBEDDING_MODEL.file, segmentation: SEGMENTATION_MODEL.file };
-        const route = await scope
+        const same = mergeMatcher(this.request.opened.peopleMerges);
+        const bounds = voiceBounds(inputs.record.seats, seat, same);
+        const detected = await scope
             .measureAsync("detect.recording", () =>
                 engine.detectRoute({
                     request: {
                         pcm,
                         models,
                         lines: capture,
-                        bounds: voiceBounds(inputs.record.seats, seat, mergeMatcher(this.request.opened.peopleMerges)),
+                        bounds,
                         timeoutMs: detectLimitMs(sampleCount / rate),
                         capture: this.request.capture,
                         kept: KeptDetections.of(this.request.opened.store.folder(this.request.opened.record.id)),
@@ -563,10 +603,22 @@ export class RecordingInputs {
                 }
                 throw error;
             });
-        if (!route) {
+        if (!detected) {
             this.countLine("no-detector-result", lines.length);
             return undefined;
         }
+
+        const voices = await this.openLineVoices(pcm.address, detected.embeddingDigest);
+        const route = voices
+            ? await scope.measureAsync("sort.voices", () =>
+                  this.sortedRoute({
+                      route: detected,
+                      pcm,
+                      voices: voices.track,
+                      maxVoices: sortedVoiceBounds(inputs.record, seat, same)?.maxVoices,
+                  })
+              )
+            : detected;
         const observation = new RecordingObservations({
             pcm,
             clock,
@@ -606,7 +658,11 @@ export class RecordingInputs {
             const span = { index: line.index, fromSec: line.startSec, toSec: line.endSec };
             const hearing = observation.observe(span, engine.sampler, echoes(line));
             if (hearing) {
-                const { window: _window, wholeVoice: _whole, ...heard } = hearing;
+                const {
+                    window: _window,
+                    wholeVoice: _whole,
+                    ...heard
+                } = await this.byOwnSound({ observation, line, hearing, voices });
                 this.report.energyHearings.push({ ...heard, channel });
             }
         }
@@ -637,16 +693,17 @@ export class RecordingInputs {
         });
         using _selection = scope.section("select.recording");
         for (const line of lines) {
-            const hearing = observation.observe(
+            const observed = observation.observe(
                 { index: line.index, fromSec: line.startSec, toSec: line.endSec },
                 engine.sampler,
                 echoes(line),
                 this.report.sampling
             );
-            if (!hearing) {
+            if (!observed) {
                 this.countLine("outside-track");
                 continue;
             }
+            const hearing = await this.byOwnSound({ observation, line, hearing: observed, voices });
             this.report.hearings.push(hearing);
             if (hearing.verified && (hearing.kind === "multiple" || hearing.kind === "overlap")) {
                 this.lineTurns.set(
@@ -659,7 +716,100 @@ export class RecordingInputs {
             }
         }
 
+        await voices?.track.save();
         return activityAt;
+    }
+
+    /** The detection with a voice of two people taken apart (`sortVoices`), by the sound of its turns. */
+    private async sortedRoute(input: {
+        route: DetectedRoute;
+        pcm: VerifiedPcm;
+        voices: LineVoiceTrack;
+        maxVoices: number | undefined;
+    }): Promise<DetectedRoute> {
+        const { route, pcm, maxVoices } = input;
+        const { turns } = route.result;
+        const heard: HeardVoiceTurn[] = [];
+        for (const turn of turns) {
+            const { fromSample } = turn;
+            const toSample = Math.min(turn.toSample, fromSample + voicePartsRule.hearSec * rate);
+            const vector =
+                toSample - fromSample >= voicePartsRule.turnSec * rate
+                    ? await input.voices.voice({ fromSample, toSample }, () =>
+                          pcm.copySamples({ fromSample, toSample })
+                      )
+                    : undefined;
+            heard.push({ ...turn, ...(vector ? { vector } : {}) });
+        }
+
+        const sorted = sortVoices({
+            turns: heard,
+            voices: route.voices,
+            sampleRate: rate,
+            ...(maxVoices === undefined ? {} : { maxVoices }),
+        });
+        const { opened } = this.request;
+        await KeptDetections.of(opened.store.folder(opened.record.id)).keepSorted(
+            { pcmDigest: pcm.address.pcmDigest, turns },
+            sorted
+        );
+        return sorted ? route.withVoices(sorted) : route;
+    }
+
+    /** The voices of single lines, when this mode names whole voices with the model that grouped them. */
+    private async openLineVoices(address: PhysicalAddress, embeddingDigest: string | undefined) {
+        const { engine, opened, signal } = this.request;
+        const encoder = engine.wholeVoices ? this.encoder() : undefined;
+        if (!encoder || encoder.sampleRate !== rate || encoder.model !== `campplus:${embeddingDigest}`) {
+            return undefined;
+        }
+
+        const kept = KeptLineVoices.of(opened.store.folder(opened.record.id));
+        return { model: encoder.model, track: await kept.open(address, encoder, signal) };
+    }
+
+    /**
+     * The hearing of a line with the voice that its own sound is nearest to. A line that moves to another voice, or sounds
+     * like none, belongs to no group: it only takes the name of its voice as a guess, and it gives no sample.
+     */
+    private async byOwnSound(input: {
+        observation: RecordingObservations;
+        line: LineEvidence;
+        hearing: Hearing;
+        voices: { model: string; track: LineVoiceTrack } | undefined;
+    }): Promise<Hearing> {
+        const { observation, line, hearing, voices } = input;
+        const { main } = hearing;
+        if (!main || !voices) {
+            return hearing;
+        }
+
+        this.request.signal?.throwIfAborted();
+        const spoken = line.spoken ?? { fromSec: line.startSec, toSec: line.endSec };
+        const vector = await observation.spokenVoice(spoken, voices.track);
+        const near = vector && observation.nearness(vector, main);
+        if (!vector || !near) {
+            return hearing;
+        }
+
+        this.lineVoices.set(line.index, { vector, seat: hearing.side, model: voices.model });
+        const moved = voiceByOwnSound(main, near, spoken.toSec - spoken.fromSec);
+        if (!moved && near.own >= lineVoiceLimits.own) {
+            return { ...hearing, main: { ...main, nearness: near.own } };
+        }
+
+        const { window: _window, wholeVoice: _whole, group: _group, ...heard } = hearing;
+        return {
+            ...heard,
+            kind: hearing.kind === "single" ? "uncertain" : hearing.kind,
+            main: moved ?? { ...main, nearness: near.own },
+            ...(moved ? { movedFrom: main.group } : {}),
+        };
+    }
+
+    private encoder(): VoiceWindowEncoder | undefined {
+        this.opened ??= this.request.engine.embedding.open();
+        return this.opened.kind === "ok" ? this.opened.value : undefined;
     }
 
     /**

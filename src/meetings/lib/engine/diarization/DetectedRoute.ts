@@ -1,7 +1,7 @@
 import type { VoiceSamplingInput } from "../sampling/VoiceSampler";
 import { acousticDigest, containsSamples, type PhysicalSpan, pcmDigest, type VerifiedPcm } from "../signal/VerifiedPcm";
 import type { Diarizer, TurnRequest, TurnVoice } from "./Diarizer";
-import { capturedTurns, type TurnResult } from "./turns";
+import { type AnonymousTurn, capturedTurns, type TurnResult } from "./turns";
 
 /** Projection and sampling consume one successful detection on exactly one physical route. */
 export class DetectedRoute {
@@ -90,6 +90,23 @@ export class DetectedRoute {
             Object.freeze(this.overlapWarnings.flatMap(clip)),
             this.embeddingDigest,
             this.voices
+        );
+    }
+
+    /** The same sound with its turns sorted into other voices (`sortVoices`). */
+    withVoices(sorted: { turns: readonly AnonymousTurn[]; voices: readonly TurnVoice[] }): DetectedRoute {
+        const result = capturedTurns({ pcm: this.pcm, lines: sorted.turns });
+        if (result.kind !== "ok" || result.turns.length !== this.result.turns.length) {
+            throw new Error("Sorted voices must keep every turn of the detection");
+        }
+
+        return new DetectedRoute(
+            this.backend,
+            this.pcm,
+            Object.freeze(result),
+            this.overlapWarnings,
+            this.embeddingDigest,
+            Object.freeze([...sorted.voices])
         );
     }
 

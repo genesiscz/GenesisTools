@@ -286,6 +286,28 @@ name shows as `[Person 1]`. Every name
 here is a guess: nothing applies it or learns from it until you answer. The possible people are the meeting's seats,
 else who attended, else the people of its project, else its calendar entry, else the people whose voice was recognised.
 
+#### A line that does not sound like its voice
+
+A transcript line lasts until the next line starts, and the pause between them can be long. The engine listens to the
+part with words only, and so does the clip of a question. It also hears each line of 1.5 seconds or more once by itself,
+and compares it with the voice that the line was put into:
+
+- The line is clearly nearer to another voice of the meeting: it shows the name of that voice.
+- The line sounds like one person of the voice library, and not like its voice: it shows that person with 85 %.
+- The line sounds like neither: it keeps the name with 60 % at most. A name that you give such a line stays on that line,
+  and does not name the whole voice.
+
+A voice that holds two people is taken apart before any of this. Its turns must fall into two groups that sound like two
+people. The seats still set how many voices there can be.
+
+When a voice at your microphone is a little too far from your samples, its lines show your name with 50 %, and one
+question asks whether it is you.
+
+The results are kept in the meeting's folder (`evidence/line-voices.json` and `evidence/sorted-voices.json`). They hold
+no name, and the next run hears again what is missing. The decisions are in
+`docs/adr/0129-meetings-a-line-is-judged-by-its-own-sound.md` and
+`docs/adr/0130-meetings-a-voice-of-two-people-is-taken-apart.md`.
+
 #### Names from the facts of a meeting
 
 A meeting often knows who speaks before anybody knows the voice. The engine asks these facts about each voice:

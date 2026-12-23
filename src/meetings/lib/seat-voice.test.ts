@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,6 +26,7 @@ import { CallTimeline } from "./call-timeline";
 import { journalEntrySchema } from "./decision-actions";
 import { duplicateMeeting } from "./duplicate";
 import { embedVoiceWindows, type VoiceWindowEncoder } from "./engine/embedding/encode";
+import { KEPT_LINE_VOICES_FILE } from "./engine/embedding/KeptLineVoices";
 import { authorityAt } from "./engine/learning/authority";
 import { voicePassSupport } from "./engine/learning/profile-view";
 import { DominantStretchSampler, STRETCH_RULE } from "./engine/sampling/DominantStretchSampler";
@@ -1701,6 +1702,21 @@ async function heardMeeting() {
     return { ...f, store: new MeetingStore(), record, kept, detect, decode };
 }
 
+/** The voice of each microphone line's own sound in `heardMeeting`, whose lines start every four seconds. */
+function soundOfLines(voiceOf: (line: number) => number[]) {
+    const { model } = voice.localVoiceBackend();
+    const track = noise(26 * DECODE_RATE, 5);
+    const starts = (samples: Float32Array, line: number) =>
+        track
+            .subarray(line * 4 * DECODE_RATE, line * 4 * DECODE_RATE + 64)
+            .every((value, at) => Math.abs(value - samples[at]!) < 0.001);
+    const embed = mock((samples: Float32Array) => ({
+        embedding: voiceOf([0, 2, 4].find((line) => starts(samples, line)) ?? -1),
+    }));
+    spyOn(voice, "localVoiceBackend").mockReturnValue({ model, embed });
+    return embed;
+}
+
 withFfprobe("the owner's seat alone does not name somebody else who speaks at the same microphone", async () => {
     const { runSuggest } = await import("./suggest-run");
     const { store, record, detect } = await heardMeeting();
@@ -1712,6 +1728,7 @@ withFfprobe("the owner's seat alone does not name somebody else who speaks at th
     const heard = detect.getMockImplementation()!;
     // Finch says the first and the third line of the microphone, the other voice the second.
     let other = [0.9, 0.43];
+    soundOfLines((line) => (line === 2 ? other : [1, 0]));
     detect.mockImplementation(async (request) => {
         const found = await heard(request);
         return found.kind === "ok" && request.pcm.address.track === "source-mic"
@@ -1746,12 +1763,62 @@ withFfprobe("the owner's seat alone does not name somebody else who speaks at th
     expect(detect.mock.calls.map(([request]) => request.bounds?.maxVoices)).toEqual([2, 2]);
 
     other = [0.1, 0.99];
+    // The voices of the lines are kept by their sound, and this fixture changes the voice behind the same sound.
+    writeFileSync(join(store.folder(record.id), "evidence", KEPT_LINE_VOICES_FILE), "{");
     expect(await named()).toEqual([finch, undefined]);
     // The seats allow two voices there. Without them the detector may find a third.
     expect(detect.mock.calls.map(([request]) => request.bounds?.maxVoices)).toEqual([2, 2, undefined, 2]);
     expect(store.read(record.id)!.seats).toEqual(seats);
     expect(told).toEqual([false, true]);
 });
+
+withFfprobe(
+    "a line whose own sound is another voice of the meeting takes that voice's name, and is measured once",
+    async () => {
+        const { runSuggest } = await import("./suggest-run");
+        const { store, record, detect } = await heardMeeting();
+        const heard = detect.getMockImplementation()!;
+        // Finch and Lark share the microphone. The grouping gives the third line there to Finch.
+        detect.mockImplementation(async (request) => {
+            const found = await heard(request);
+            return found.kind === "ok" && request.pcm.address.track === "source-mic"
+                ? {
+                      ...found,
+                      turns: found.turns.map((turn, index) => (index === 1 ? { ...turn, group: "1" } : turn)),
+                      voices: [
+                          { group: "0", vector: [1, 0], seconds: 40 },
+                          { group: "1", vector: [0, 1], seconds: 40 },
+                      ],
+                  }
+                : found;
+        });
+        let third = [1, 0];
+        const embed = soundOfLines((line) => (line === 2 ? [0, 1] : line === 4 ? third : [1, 0]));
+        const file = join(store.folder(record.id), "evidence", KEPT_LINE_VOICES_FILE);
+        const run = async () => {
+            embed.mockClear();
+            await runSuggest({ store, record: store.read(record.id)!, rules: ["speakers", "evidence"] });
+            const speakers = [0, 2, 4].map((line) => {
+                const item = store
+                    .read(record.id)!
+                    .items.find((one) => one.kind === "speaker-range" && one.evidence?.transcriptLine === line);
+                return item?.kind === "speaker-range" ? item.speaker : undefined;
+            });
+            return { speakers, measured: embed.mock.calls.length };
+        };
+
+        const first = await run();
+        expect(first.speakers).toEqual([finch, lark, finch]);
+        // A second run reads the turns and the lines of both sides that the first one kept, seven sounds in all. The rest
+        // is the reader of single lines, which keeps its own.
+        expect(await run()).toEqual({ speakers: [finch, lark, finch], measured: first.measured - 7 });
+
+        writeFileSync(file, "{");
+        third = [0.1, 0.99];
+        expect(await run()).toEqual({ speakers: [finch, lark, lark], measured: first.measured });
+        expect(statSync(file).mode & 0o077).toBe(0);
+    }
+);
 
 withFfprobe("a threshold preview plans what suggest writes, and hears the recording once", async () => {
     const { previewSuggestionRuns, runSuggest } = await import("./suggest-run");

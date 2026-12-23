@@ -85,7 +85,10 @@ export function sourceDoubts(input: SourceNameInput): ReadonlyMap<number, Source
 
         const label = labels.get(index);
         // A cut has its own rule, and so does a name that does not come from the voice of the line.
-        if (label?.turns || (label?.person !== undefined && label.voiceGroup === undefined)) {
+        if (
+            label?.turns ||
+            (label?.person !== undefined && label.voiceGroup === undefined && label.ownSound === undefined)
+        ) {
             continue;
         }
 

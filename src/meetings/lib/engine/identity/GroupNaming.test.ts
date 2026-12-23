@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { VoiceLibrarySnapshot } from "@genesiscz/utils/meetings/voice-library";
+import type { LineLabel } from "../../speaker-labels/types";
 import { groupAnchors, nameGroupsByAnswers } from "./GroupAnchors";
 import { groupBand, groupNaming, nameGroupLines, nameGroups, nameGroupsWith, poolVoice } from "./GroupNaming";
 import { nameGroupsByLibrary, openList } from "./LibraryNames";
+import { voiceByOwnSound } from "./LineVoice";
 import { CHANNEL_CONFIDENCE, mainVoiceConfidence } from "./MainVoice";
+import { savedLines } from "./SavedLines";
 import { type AnonymousVoice, groupAnonymousVoices } from "./SharedVoices";
 
 const DIMENSION = 64;
@@ -572,6 +575,105 @@ describe("groupAnonymousVoices", () => {
     });
 });
 
+describe("a line whose own sound is not the voice that the grouping gave it", () => {
+    const main = { group: "a", share: 0.9, seconds: 3 };
+
+    test("moves to the other voice of the meeting only when that one is near, and clearly nearer", () => {
+        const near = (own: number, cosine: number) => ({ own, other: { group: "b", cosine } });
+        expect(voiceByOwnSound(main, near(0.2, 0.7), 2)).toEqual({
+            group: "b",
+            share: 1,
+            seconds: 2,
+            nearness: 0.7,
+        });
+        expect(voiceByOwnSound(main, near(0.65, 0.7), 2)).toBeUndefined();
+        expect(voiceByOwnSound(main, near(0.1, 0.45), 2)).toBeUndefined();
+        expect(voiceByOwnSound(main, { own: 0.1 }, 2)).toBeUndefined();
+        expect(voiceByOwnSound(undefined, near(0.2, 0.7), 2)).toBeUndefined();
+    });
+
+    /** A voice at an angle to the first axis, in degrees. */
+    const at = (degrees: number) => [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180), 0];
+    const named = (label: Partial<LineLabel> = {}, options: Partial<Parameters<typeof savedLines>[0]> = {}) =>
+        savedLines({
+            labels: [
+                {
+                    labeler: "voice",
+                    index: 4,
+                    seat: "call",
+                    person: "Alice Example",
+                    score: 0.9,
+                    band: "sure",
+                    voiceGroup: "a",
+                    reviewOnly: true,
+                    reason: "named",
+                    ...label,
+                },
+            ],
+            voices: new Map([[4, { vector: at(0), seat: "call", model: "m" }]]),
+            hearings: [
+                {
+                    index: 4,
+                    fromSec: 10,
+                    toSec: 12,
+                    side: "call",
+                    verified: true,
+                    kind: "single",
+                    digest: "d",
+                    samples: 0,
+                    share: 0.4,
+                    seconds: 80,
+                    main: { ...main, nearness: 0.5 },
+                },
+            ],
+            people: [
+                { person: "Alice Example", prints: [{ vector: at(70) }] },
+                { person: "Bob Example", prints: [{ vector: at(20) }, { vector: at(25) }, { vector: at(30) }] },
+            ],
+            model: "m",
+            elsewhere: () => false,
+            ...options,
+        });
+
+    test("takes the name of a saved person who is clearly nearer than its voice, as a guess for the one line", () => {
+        const [line] = named();
+        expect(line).toMatchObject({
+            index: 4,
+            person: "Bob Example",
+            reviewOnly: true,
+            next: { person: "Alice Example" },
+        });
+        expect(line?.ownSound).toBeCloseTo(
+            (Math.cos(Math.PI / 9) + Math.cos((25 * Math.PI) / 180) + Math.cos(Math.PI / 6)) / 3,
+            5
+        );
+        // The name is the line's alone: it carries no voice, so nothing else takes it.
+        expect(line?.voiceGroup).toBeUndefined();
+    });
+
+    test("keeps its name when the saved voice is another model's, too far, too near to a second person, or the owner on the call", () => {
+        const kept = [
+            named({}, { model: "other" }),
+            named({}, { people: [{ person: "Bob Example", prints: [{ vector: at(60) }] }] }),
+            named(
+                {},
+                {
+                    people: [
+                        { person: "Bob Example", prints: [{ vector: at(20) }] },
+                        { person: "Carol Example", prints: [{ vector: at(-22) }] },
+                    ],
+                }
+            ),
+            named({}, { elsewhere: (person, seat) => person === "Bob Example" && seat === "call" }),
+            // A sample from a microphone does not judge the call.
+            named({}, { people: [{ person: "Bob Example", prints: [{ vector: at(20), seat: "mic" }] }] }),
+            // A name that the line has from more than its voice stays.
+            named({ reviewOnly: false }),
+        ];
+        expect(kept.map(([line]) => line?.person)).toEqual(kept.map(() => "Alice Example"));
+    });
+});
+
 describe("the confidence of a line that takes its voice's name", () => {
     const line = (share: number, seconds: number) => mainVoiceConfidence(0.97, { share, seconds });
 
@@ -585,6 +687,16 @@ describe("the confidence of a line that takes its voice's name", () => {
             0.97 * CHANNEL_CONFIDENCE.words,
             3
         );
+    });
+
+    test("a line that does not sound like its voice is never sure, and one that nobody measured is not lower", () => {
+        const at = (nearness?: number) =>
+            mainVoiceConfidence(0.97, { share: 1, seconds: 6, ...(nearness === undefined ? {} : { nearness }) });
+        expect(at(0.39)).toBe(0.6);
+        expect(at(0.41)).toBeCloseTo(0.97, 3);
+        expect(at()).toBeCloseTo(0.97, 3);
+        // The cap never raises a weak guess.
+        expect(mainVoiceConfidence(0.5, { share: 1, seconds: 0.5, nearness: 0.1 })).toBeCloseTo(0.268, 2);
     });
 
     test("less evidence never gives more, and no line is worth more than its voice", () => {
