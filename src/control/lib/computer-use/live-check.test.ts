@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +120,41 @@ test("an address passes by its status and its text", async () => {
         summary: "the http check could not run",
     });
     expect(checkSchema.safeParse({ kind: "http", url: "file:///etc/hosts" }).success).toBe(false);
+});
+
+test("the deadline and a stop end a file check that waits for the file system", async () => {
+    const stuck = () => new Promise<never>(() => {});
+    const slow = spyOn(Bun, "file").mockReturnValue({ stat: stuck, text: stuck } as unknown as Bun.BunFile);
+    try {
+        const check = checkSchema.parse({ kind: "file", path: join(folder, "slow") });
+        const signal = new AbortController().signal;
+        expect(await runCheck(check, { signal, timeoutMs: 50 })).toMatchObject({
+            passed: false,
+            summary: "the file check could not run",
+        });
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(new Error("the user stopped it")), 20);
+        await expect(runCheck(check, { signal: stop.signal, timeoutMs: 10_000 })).rejects.toThrow(
+            "the user stopped it"
+        );
+    } finally {
+        slow.mockRestore();
+    }
+});
+
+test("the deadline of a page check also covers the way to the tab", async () => {
+    const silent = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+    try {
+        const check = checkSchema.parse({ kind: "page", port: silent.port, expression: "cart.empty" });
+        const started = performance.now();
+        expect(await runCheck(check, { signal: new AbortController().signal, timeoutMs: 100 })).toMatchObject({
+            passed: false,
+            summary: "the page check could not run",
+        });
+        expect(performance.now() - started).toBeLessThan(2000);
+    } finally {
+        silent.stop(true);
+    }
 });
 
 test("a redirect passes when the caller expects one, and is followed otherwise", async () => {

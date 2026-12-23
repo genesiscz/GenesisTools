@@ -82,6 +82,8 @@ export class ChatPlanner implements LivePlanner {
         signal.throwIfAborted();
         const start = performance.now();
         let firstTextMs: number | undefined;
+        // A line that the reader refuses ends the request, and the caller gets that reason.
+        const reader = new AbortController();
         await coreChat({
             target: this.target,
             system: plannerSystem,
@@ -96,24 +98,31 @@ export class ChatPlanner implements LivePlanner {
             ],
             stream: true,
             onChunk(text) {
-                if (signal.aborted) {
+                if (signal.aborted || reader.signal.aborted) {
                     return;
                 }
                 firstTextMs ??= performance.now() - start;
-                onText(text);
+
+                try {
+                    onText(text);
+                } catch (error) {
+                    reader.abort(error);
+                }
             },
             maxTokens: 2048,
             maxRetries: 0,
-            abortSignal: signal,
+            abortSignal: AbortSignal.any([signal, reader.signal]),
         }).catch(() => {
             signal.throwIfAborted();
+            reader.signal.throwIfAborted();
             // Provider errors can contain the serialized window contents.
             throw new Error("The planner request failed. Check the model name, its access and its image support.");
         });
         signal.throwIfAborted();
+        reader.signal.throwIfAborted();
         const totalMs = performance.now() - start;
         prof.record("chat-plan", totalMs);
-        return { firstTextMs, totalMs, sentBytes: prompt.length + (frame?.bytes.length ?? 0) };
+        return { firstTextMs, totalMs, sentBytes: Buffer.byteLength(prompt) + (frame?.bytes.length ?? 0) };
     }
 
     close() {
