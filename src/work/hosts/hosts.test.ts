@@ -8,7 +8,7 @@ import { claimedHandoffTree, handoffClaimantIds } from "@genesiscz/utils/work/cl
 import { gatherContext } from "@genesiscz/utils/work/context";
 import type { Caller } from "@genesiscz/utils/work/door";
 import { CAPABILITIES } from "@genesiscz/utils/work/hosting/needs";
-import { addPerson, admittedOf, listPeople } from "@genesiscz/utils/work/people/store";
+import { addPerson, admittedOf, listPeople, setPerson } from "@genesiscz/utils/work/people/store";
 import type { Access, PersonId } from "@genesiscz/utils/work/people/types";
 import { projectRuleLoader } from "@genesiscz/utils/work/rules/load";
 import { type WorkContext, type WorkPorts, write } from "@genesiscz/utils/work/service";
@@ -227,6 +227,38 @@ describe("the claim key of an agent of a person", () => {
 });
 
 describe("handoffs on a server host, which has no old handoff log", () => {
+    test("a finished handoff takes no new task", async () => {
+        const dana = personCaller("dana", "owner");
+        const handoff = await addedOnServer(dana, { title: "Finished handoff", type: "handoff" });
+        const dropped = await callWorkHere(
+            "drop",
+            { refs: [handoff], why: "done with it" },
+            { caller: dana, host: server }
+        );
+        expect({ ok: dropped.ok, codes: codes(dropped) }).toEqual({ ok: true, codes: [] });
+
+        const late = await callWorkHere(
+            "add",
+            { title: "Late task", type: "task", under: handoff },
+            { caller: dana, host: server }
+        );
+        expect(codes(late)).toContain("BAD_TRANSITION");
+    });
+
+    test("a call is judged by the person's access now, not by the one the caller was admitted with", async () => {
+        const now = "2026-12-17T08:00:00.000Z";
+        ids.carol = addPerson(db, { handle: "carol", name: "carol", access: "admin", now }).id;
+        const carol = personCaller("carol", "owner");
+        setPerson(db, ids.carol, { access: "reader", now });
+        const demoted = await callWorkHere("peopleAdd", { handle: "erin" }, { caller: carol, host: server });
+        expect(codes(demoted)).toContain("NO_ACCESS");
+
+        setPerson(db, ids.carol, { revoked: true, now });
+        const gone = await callWorkHere("list", {}, { caller: carol, host: server });
+        expect(codes(gone)).toContain("NO_ACCESS");
+        expect(listPeople(db).map((person) => person.handle)).not.toContain("erin");
+    });
+
     test("a person claims a handoff member, ticks it and comments on it, and reads them back", async () => {
         const dana = personCaller("dana", "owner");
         const agent = agentCaller("dana", "member-worker");

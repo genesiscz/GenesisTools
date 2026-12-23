@@ -17,6 +17,10 @@ function slotOf(kind: string, query: URLSearchParams): SecretSlot | Response {
     const raw: Record<string, unknown> = { kind };
 
     for (const [key, value] of query) {
+        if (key === "kind") {
+            return authRefuse(400, "slot", "The kind is part of the path, not of the query.");
+        }
+
         if (key === "use") {
             if (value !== "true" && value !== "false") {
                 return authRefuse(400, "slot", "use is true or false.");
@@ -46,6 +50,7 @@ export async function secretRoute(input: {
         return authRefuse(405, "method", "A secret is a PUT.");
     }
 
+    // A caller without access is refused before the body is read.
     const admitted = await entry.admit(request, { write: true });
 
     if (admitted instanceof Response) {
@@ -72,6 +77,13 @@ export async function secretRoute(input: {
         return authRefuse(501, "no-deposit", "This door takes no secret.");
     }
 
-    const caller = admitted.caller(undefined, slot.project);
+    // Asked again after the body: the right to save can be lost while it arrives.
+    const current = await entry.admit(request, { write: true });
+
+    if (current instanceof Response) {
+        return current;
+    }
+
+    const caller = current.caller(undefined, slot.project);
     return authJson(200, await door.deposit(slot, secret, { caller }));
 }
