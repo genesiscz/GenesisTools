@@ -79,6 +79,9 @@ final class LiveHandsTests: XCTestCase {
         XCTAssertFalse(isOnView(CGRect(x: 10, y: 140, width: 20, height: 20), clip: area), "scrolled out")
         XCTAssertFalse(isOnView(CGRect(x: 10, y: 10, width: 0, height: 20), clip: area))
         XCTAssertFalse(isOnView(nil, clip: .infinite))
+        let unknown = reactionClip(reactionClip(.infinite, role: "AXScrollArea", frame: nil), role: "AXScrollArea",
+                                   frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertFalse(isOnView(CGRect(x: 10, y: 10, width: 20, height: 20), clip: unknown), "a scroll area without a place")
         XCTAssertTrue(isOnView(CGRect(x: -500, y: 900, width: 20, height: 20), clip: reactionClip(.infinite, role: "AXGroup", frame: .zero)))
 
         let request = try XCTUnwrap(ReactionRequest(["900", "--when", "Ready", "--label", "Continue"]))

@@ -34,10 +34,11 @@ public func exactFirst<Item>(_ found: [Item], named wanted: String, title: (Item
     return exact.isEmpty ? found : exact
 }
 
-/// The part of a scroll area chain that `frame` may draw in, after an element of `role`.
+/// The part of a scroll area chain that `frame` may draw in, after an element of `role`. A scroll area whose place
+/// nobody can read shows nothing: what lies in it may be scrolled away.
 public func reactionClip(_ clip: CGRect, role: String?, frame: CGRect?) -> CGRect {
-    guard role == "AXScrollArea", let frame else { return clip }
-    return clip.intersection(frame)
+    guard role == "AXScrollArea" else { return clip }
+    return frame.map(clip.intersection) ?? .null
 }
 
 /// Whether a person can see any of an element: it has a size, and its scroll areas do not cut all of it away.
