@@ -342,14 +342,21 @@ export function lineEvidence(
 
         const readings: SpeakingObservation[] = [];
 
-        // True for the rest of a split reading whose first part this line counts already.
-        const counted = ({ continuesSec }: SpeakingObservation) =>
-            continuesSec !== undefined && continuesSec >= startSec - SPEAKING_LEAD_SEC;
+        // A split reading counts once, whichever of its parts the line meets first: all carry the time it was taken.
+        const counted = new Set<number>();
+        const countOnce = ({ tSec, continuesSec, speaking }: SpeakingObservation) => {
+            const takenSec = continuesSec ?? tSec;
+
+            if (!counted.has(takenSec)) {
+                counted.add(takenSec);
+                count(speaking);
+            }
+        };
 
         for (const observation of evidence.speaking) {
             if (observation.tSec >= startSec - SPEAKING_LEAD_SEC && observation.tSec < endSec) {
-                if (!observation.speakingUnknown && !counted(observation)) {
-                    count(observation.speaking);
+                if (!observation.speakingUnknown) {
+                    countOnce(observation);
                 }
                 readings.push(observation);
             }
@@ -359,8 +366,8 @@ export function lineEvidence(
 
         const validAtStart = atStart && startSec < (atStart.validUntilSec ?? atStart.tSec + 10);
         if (atStart && validAtStart) {
-            if (!atStart.speakingUnknown && !readings.includes(atStart) && !counted(atStart)) {
-                count(atStart.speaking);
+            if (!atStart.speakingUnknown && !readings.includes(atStart)) {
+                countOnce(atStart);
             }
 
             if (!readings.includes(atStart)) {

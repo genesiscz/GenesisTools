@@ -232,6 +232,39 @@ describe("combinedEvidence", () => {
         expect(lines[1]?.muted).toEqual(["Dana Example"]);
     });
 
+    test("a mute list of a reading that goes on into another source's gap keeps its own time", () => {
+        const wispr = part("wisprflow", {
+            speaking: [
+                { tSec: 0, speaking: ["Alice Example"], validUntilSec: 12 },
+                { tSec: 12, speaking: [], speakingUnknown: true, reason: "covered", validUntilSec: 60 },
+            ],
+        });
+        const own = part("recorder", {
+            speaking: [{ tSec: 5, speaking: ["Bob Example"], validUntilSec: 60, muted: ["Dana Example"] }],
+            coverage: { speaking: [{ fromSec: 0, toSec: 60 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+        const lines = lineEvidence([{ speaker: "Speaker 1", startSec: 18, endSec: 20, text: "Hello." }], {
+            ...both!,
+            mutedCarrySec: 10,
+        });
+
+        expect(both?.speaking.find((reading) => reading.muted?.length)?.tSec).toBe(5);
+        expect(lines[0]?.muted ?? []).toEqual([]);
+    });
+
+    test("without an end a meeting is as long as the last thing that any source holds, not its last line", async () => {
+        const { store, record } = await meeting({ wisprflow: { meetingId: "abc" } });
+        const evidence = async () => ({ segments: [heard(0, 600, "mic")], speaking: [], files: [] });
+        const report = await meetingSources({
+            store,
+            record,
+            config: await new MeetingsConfigStore(store.storage).read(),
+            linked: { source: fake({ id: "wisprflow", startedAt: null, evidence }), sourceMeetingId: "abc" },
+        });
+
+        expect(report.lengthSec).toBe(600);
+    });
     test("people and the platform come from the owner of the lines, else from the next source", () => {
         const wispr = part("wisprflow", {
             platform: "teams",
@@ -360,6 +393,17 @@ describe("what each source of a meeting gave", () => {
         expect(describeOf([first, half("second", LENGTH / 2, LENGTH, ["mic"])]).incomplete).toContain("sound");
     });
 
+    test("a meeting of a few seconds with nothing from any source lacks every fact", () => {
+        const nothing = describeSources({
+            meeting: "m",
+            lengthSec: 4,
+            lines: { missing: "Nobody wrote this meeting down." },
+            sources: [reported({ id: "empty", label: "empty" })],
+        });
+
+        expect(nothing.incomplete).toContain("sound");
+        expect(nothing.incomplete).toContain("speaking");
+    });
     test("a source whose evidence failed still tells its words and its sound", () => {
         const texts = textsOf([
             reported({

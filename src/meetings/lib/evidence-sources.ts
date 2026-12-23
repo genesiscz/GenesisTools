@@ -152,18 +152,28 @@ function endedAt(reading: SpeakingObservation, toSec: number): SpeakingObservati
 /**
  * A source's readings inside its spans. A source stores changes only, so what it saw before a span still holds at the
  * span's start: that reading moves to the start. Its first place is outside the spans, so it stands in the list once.
+ * Its mute list is news from its own time only, so it goes to `told` with that time and not with the moved reading.
  */
-function readingsIn(readings: readonly SpeakingObservation[], spans: readonly EvidenceSpan[]): SpeakingObservation[] {
+function readingsIn(readings: readonly SpeakingObservation[], spans: readonly EvidenceSpan[]) {
     const known = byTime(readings).filter((reading) => !reading.speakingUnknown);
-    return spans.flatMap((span) => {
+    const told: SpeakingObservation[] = [];
+    const answers = spans.flatMap((span) => {
         const inside = known.filter((reading) => reading.tSec >= span.fromSec && reading.tSec < span.toSec);
         const before = known.findLast((reading) => reading.tSec < span.fromSec);
-        const held =
-            before && inside[0]?.tSec !== span.fromSec && validUntil(before) > span.fromSec
-                ? [{ ...before, tSec: span.fromSec, validUntilSec: validUntil(before) }]
-                : [];
+        const held: SpeakingObservation[] = [];
+
+        if (before && inside[0]?.tSec !== span.fromSec && validUntil(before) > span.fromSec) {
+            const { muted, ...rest } = before;
+            held.push({ ...rest, tSec: span.fromSec, validUntilSec: validUntil(before) });
+
+            if (muted) {
+                told.push({ tSec: before.tSec, speaking: [], muted });
+            }
+        }
+
         return [...held, ...inside].map((reading) => endedAt(reading, span.toSec));
     });
+    return { answers, told };
 }
 
 /**
@@ -191,16 +201,17 @@ function failuresLeft(readings: readonly SpeakingObservation[], open: readonly E
 }
 
 /**
- * The readings, with the mute lists of the failed readings that another source answered. A failed reading often still
- * read who is muted. The list keeps its own time: the reading that holds then is split there.
+ * The readings, with the mute lists that no reading of the result carries: of the failed readings that another source
+ * answered (a failed reading often still read who is muted), and of a reading that was moved to a span's start. The list
+ * keeps its own time: the reading that holds then is split there.
  */
 function withMutesOf(
-    failed: readonly SpeakingObservation[],
+    lists: readonly SpeakingObservation[],
     readings: readonly SpeakingObservation[]
 ): SpeakingObservation[] {
     const result = [...readings];
 
-    for (const { tSec, muted, reason } of byTime(failed)) {
+    for (const { tSec, muted, reason, speakingUnknown } of byTime(lists)) {
         if (!muted) {
             continue;
         }
@@ -222,7 +233,8 @@ function withMutesOf(
             result.splice(at, 0, { ...held, tSec, validUntilSec: validUntil(held), muted, continuesSec });
         } else {
             // Nothing says who spoke then, so the list stands alone.
-            result.splice(at, 0, { tSec, speaking: [], speakingUnknown: true, reason, validUntilSec: tSec, muted });
+            const failed = speakingUnknown ? { speakingUnknown, reason } : {};
+            result.splice(at, 0, { tSec, speaking: [], ...failed, validUntilSec: tSec, muted });
         }
     }
 
@@ -290,7 +302,8 @@ export function combinedEvidence(
         return owner.evidence;
     }
 
-    const answers = speaking.flatMap(({ part, spans }) => readingsIn(part.evidence.speaking, spans));
+    const moved = speaking.map(({ part, spans }) => readingsIn(part.evidence.speaking, spans));
+    const answers = moved.flatMap((one) => one.answers);
     const first = speakers.find((part) => part.evidence.speaking.length > 0)?.evidence.speaking ?? [];
     const open = without(
         [WHOLE],
@@ -319,7 +332,7 @@ export function combinedEvidence(
         segments: channels
             .flatMap(({ part, spans }) => segmentsIn(part.evidence.segments, spans))
             .sort((a, b) => a.startSec - b.startSec),
-        speaking: withMutesOf(settled, byTime([...answers, ...failures])),
+        speaking: withMutesOf([...settled, ...moved.flatMap((one) => one.told)], byTime([...answers, ...failures])),
         ...(participants ? { participants: participants.evidence.participants } : {}),
         files: parts.filter((part) => part === owner || givers.has(part)).flatMap((part) => part.evidence.files),
         ...(coverage.channels || coverage.speaking

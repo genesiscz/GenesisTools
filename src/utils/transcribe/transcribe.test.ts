@@ -718,6 +718,18 @@ describe("lineEvidence", () => {
         expect(lines[2]!.speaking).toEqual({ "Carol Example": 1 });
     });
 
+    test("a reading that was split counts once, also when its first part held at the line's start", () => {
+        const split = [
+            { tSec: 0, speaking: ["Alice Example"], validUntilSec: 12 },
+            { tSec: 12, speaking: ["Alice Example"], validUntilSec: 20, continuesSec: 0 },
+        ];
+        const [found] = lineEvidence([line("Bob Example", 8, "Jedna."), line("Bob Example", 15, "Dva.")], {
+            segments,
+            speaking: split,
+        });
+
+        expect(found!.speaking).toEqual({ "Alice Example": 1 });
+    });
     test("the label-by-voice table counts ties and lines without evidence apart", () => {
         const table = labelIdentityTable(lineEvidence(entries, { segments, speaking }));
 
