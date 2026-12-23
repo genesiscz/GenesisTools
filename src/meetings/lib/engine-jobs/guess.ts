@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import { askWithVoices } from "../assign";
 import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections";
+import { OWNER_NOT_ALONE } from "../engine/evidence/SharedMicrophone";
 import { isNotCompared, notCompared, unheardReason } from "../engine/input/RecordingInputs";
 import { MeetingEngine } from "../engine/MeetingEngine";
 import { resolveMode } from "../engine/modes/resolve";
@@ -66,12 +67,14 @@ export function unheardNotes(sounds: NonNullable<Awaited<ReturnType<typeof runSu
 
 /**
  * What the run lost of the sound, in the result and not only in the job's log: the voices nobody heard, then every other
- * reason why the voices were not compared. A sound that was not heard is in the warnings too, and is said once.
+ * reason why the voices were not compared, and seats that the sound proves wrong. A sound that was not heard is in the
+ * warnings too, and is said once.
  */
 function soundNotes(run: Pick<Awaited<ReturnType<typeof runSuggest>>, "warnings" | "unheard">): string[] {
     const unheard = run.unheard ?? [];
     const said = new Set(unheard.map((sound) => notCompared(unheardReason(sound))));
-    return [...unheardNotes(unheard), ...run.warnings.filter((text) => isNotCompared(text) && !said.has(text))];
+    const told = (text: string) => text === OWNER_NOT_ALONE || (isNotCompared(text) && !said.has(text));
+    return [...unheardNotes(unheard), ...run.warnings.filter(told)];
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

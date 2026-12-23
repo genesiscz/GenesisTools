@@ -298,6 +298,17 @@ export class OpenedMeeting {
         return next;
     }
 
+    /** The same reading for a meeting whose seats say something else. What is read of the source and its sound stays. */
+    withSeats(seats: MeetingRecord["seats"]): OpenedMeeting {
+        const next = OpenedMeeting.of(this.store, { ...this.current, seats });
+        next.configOnce = this.configOnce;
+        next.linkedOnce = this.linkedOnce;
+        next.meetingOnce = this.meetingOnce;
+        next.evidenceOnce = this.evidenceOnce;
+        next.energyOnce = this.energyOnce;
+        return next;
+    }
+
     /** The record as the last explicit step left it. */
     get record(): MeetingRecord {
         return this.current;

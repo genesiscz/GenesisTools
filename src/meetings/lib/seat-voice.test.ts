@@ -1701,6 +1701,58 @@ async function heardMeeting() {
     return { ...f, store: new MeetingStore(), record, kept, detect, decode };
 }
 
+withFfprobe("the owner's seat alone does not name somebody else who speaks at the same microphone", async () => {
+    const { runSuggest } = await import("./suggest-run");
+    const { store, record, detect } = await heardMeeting();
+    const seats = { room: [finch], remote: [{ name: "Heron Example" }] };
+    await store.update(record.id, { command: "test", change: "seats" }, (current) => {
+        current.seats = seats;
+        current.participants = current.participants.map((one) => (one.name === finch ? { ...one, self: true } : one));
+    });
+    const heard = detect.getMockImplementation()!;
+    // Finch says the first and the third line of the microphone, the other voice the second.
+    let other = [0.9, 0.43];
+    detect.mockImplementation(async (request) => {
+        const found = await heard(request);
+        return found.kind === "ok" && request.pcm.address.track === "source-mic"
+            ? {
+                  ...found,
+                  turns: found.turns.map((turn, index) => (index === 1 ? { ...turn, group: "1" } : turn)),
+                  voices: [
+                      { group: "0", vector: [1, 0], seconds: 40 },
+                      { group: "1", vector: other, seconds: 40 },
+                  ],
+              }
+            : found;
+    });
+    const told: boolean[] = [];
+    const named = async () => {
+        detect.mockClear();
+        const run = await runSuggest({ store, record: store.read(record.id)!, rules: ["speakers", "evidence"] });
+        told.push(run.warnings.some((text) => text.includes("another person speaks there too")));
+        const { items } = store.read(record.id)!;
+        const at = (line: number) =>
+            items.find(
+                (item) =>
+                    item.kind === "speaker-range" &&
+                    item.status === "suggested" &&
+                    item.evidence?.transcriptLine === line
+            );
+        return [at(0), at(2)].map((item) => (item?.kind === "speaker-range" ? item.speaker : undefined));
+    };
+
+    // Near enough to be Finch on another microphone: the seats stand.
+    expect(await named()).toEqual([finch, finch]);
+    expect(detect.mock.calls.map(([request]) => request.bounds?.maxVoices)).toEqual([2, 2]);
+
+    other = [0.1, 0.99];
+    expect(await named()).toEqual([finch, undefined]);
+    // The seats allow two voices there. Without them the detector may find a third.
+    expect(detect.mock.calls.map(([request]) => request.bounds?.maxVoices)).toEqual([2, 2, undefined, 2]);
+    expect(store.read(record.id)!.seats).toEqual(seats);
+    expect(told).toEqual([false, true]);
+});
+
 withFfprobe("a threshold preview plans what suggest writes, and hears the recording once", async () => {
     const { previewSuggestionRuns, runSuggest } = await import("./suggest-run");
     const { store, record, kept, decode } = await heardMeeting();

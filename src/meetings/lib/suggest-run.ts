@@ -38,7 +38,13 @@ import { previewShare } from "./energy";
 import { loadMeetingContext, type MeetingContextResult } from "./engine/context/observations";
 import { KeptDetections, NOT_HEARD } from "./engine/diarization/KeptDetections";
 import { projectTurnClusters, type TurnProjection } from "./engine/diarization/turns";
-import { microphoneGroups, microphoneVoiceOf, microphoneVoices } from "./engine/evidence/SharedMicrophone";
+import {
+    microphoneGroups,
+    microphoneVoiceOf,
+    microphoneVoices,
+    OWNER_NOT_ALONE,
+    ownerIsNotAlone,
+} from "./engine/evidence/SharedMicrophone";
 import { channelCutLabels, undoneCuts } from "./engine/identity/ChannelCuts";
 import { type GroupName, groupBand } from "./engine/identity/GroupNaming";
 import { notCompared, RecordingInputs } from "./engine/input/RecordingInputs";
@@ -73,6 +79,7 @@ import {
     type SuggestInputs,
     type SuggestRule,
     suggestionChangesEmpty,
+    suggestionInputKey,
 } from "./suggest";
 import { documentTerms } from "./suggest-terms";
 import { withoutThresholds } from "./thresholds";
@@ -378,7 +385,11 @@ async function suggestFromSnapshot(options: RunSuggestOptions, opened: OpenedMee
             change: ranVoicePass ? VOICE_PASS_HISTORY : "suggest findings and questions",
         };
         options.onStep?.("write");
-        const planned = configuredPlan(inputs, config, features, engine);
+        // The plan can rest on this record without its room (`readSuggestInputs`), and it is written into this record.
+        const planned = {
+            ...configuredPlan(inputs, config, features, engine),
+            expected: suggestionInputKey(snapshot),
+        };
         await options.store.update(options.record.id, history, (current) => {
             options.signal?.throwIfAborted();
             using _mutate = prof.section("save.compute");
@@ -455,7 +466,40 @@ async function previewFeatures(path: string, spans: ReturnType<typeof entrySpans
     }
 }
 
-async function readSuggestInputs(
+/**
+ * What a plan reads. Where the seats put the owner at the microphone alone and the sound hears somebody else there, it
+ * is read again without a described room (`ownerIsNotAlone`). The seats also limit how many voices a microphone can have,
+ * so the first such run listens again; a run on kept voices that finds none for an open room leaves the names alone.
+ */
+async function readSuggestInputs(...args: Parameters<typeof readInputs>): ReturnType<typeof readInputs> {
+    const [opened, collected, config, options, warnings, preview] = args;
+    const before = warnings.length;
+    const read = await readInputs(...args);
+    const { hearings, microphoneGroups: groups, peopleMerges: merges } = read.inputs;
+    const selfName = selfNameOf(collected, read.inputs);
+    if (
+        !hearings ||
+        !groups ||
+        selfName === undefined ||
+        !ownerIsNotAlone({ record: collected, hearings, groups, selfName, merges })
+    ) {
+        return read;
+    }
+
+    log.debug({ meeting: collected.id }, "somebody else speaks at the microphone where the owner sits alone");
+    read.inputs.wordCheck?.dispose();
+    warnings.length = before;
+    warnings.push(OWNER_NOT_ALONE);
+    const remote = collected.seats?.remote ?? [];
+    const seats = remote.length ? { room: [], remote } : undefined;
+    return readInputs(opened.withSeats(seats), { ...collected, seats }, config, options, warnings, preview);
+}
+
+function selfNameOf(record: MeetingRecord, { evidence }: Pick<SuggestInputs, "evidence">): string | undefined {
+    return record.participants.find((person) => person.self)?.name ?? evidence?.selfName;
+}
+
+async function readInputs(
     opened: OpenedMeeting,
     collected: MeetingRecord,
     config: MeetingsConfig,
@@ -850,7 +894,7 @@ async function nameHeardVoices(options: {
     inputs.labels = await score(settings.voice, config.global.suggest.applyAbove);
     inputs.hearings = recording.report.hearings;
     inputs.energyHearings = recording.report.energyHearings;
-    const selfName = record.participants.find((person) => person.self)?.name ?? inputs.evidence?.selfName;
+    const selfName = selfNameOf(record, inputs);
     inputs.microphoneGroups =
         selfName === undefined
             ? undefined
@@ -1482,7 +1526,10 @@ async function previewWithInputs({
                 throw new Error("Voice comparison unavailable for the selected inputs");
             }
         }
-        const changes = configuredPlan(inputs, config, features, engine);
+        const changes = {
+            ...configuredPlan(inputs, config, features, engine),
+            expected: suggestionInputKey(options.record),
+        };
         // The question about the voice at the microphone stands in the record: the general advice adds nothing to it.
         const asked = changes.fresh.some((item) => item.kind === "question" && microphoneVoiceOf(item));
         const occupancy = !asked && recording && microphoneQuestion(options.record, recording.hearings);

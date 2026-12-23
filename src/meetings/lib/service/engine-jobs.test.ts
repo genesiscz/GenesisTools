@@ -2040,6 +2040,15 @@ describe("one run", () => {
             "The voices at the microphone were not heard (it took too long), so the names there come without the sound."
         );
         expect((result as { notes: string[] }).notes).toHaveLength(3);
+
+        const { OWNER_NOT_ALONE } = await import("../engine/evidence/SharedMicrophone");
+        const beside = await guess(async (options) => ({
+            ...answer(options),
+            warnings: [OWNER_NOT_ALONE, "Only the log says this."],
+        }));
+        const { notes } = beside.result as { notes: string[] };
+        expect(notes).toContain(OWNER_NOT_ALONE);
+        expect(notes).not.toContain("Only the log says this.");
         expect(unheardNotes([{ reason: "missing local speech models" }])).toEqual([
             "The voices in the recording were not heard (missing local speech models), so the names there come without the sound.",
         ]);

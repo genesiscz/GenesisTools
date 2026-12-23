@@ -1,5 +1,6 @@
 import type { PeopleMerge } from "@genesiscz/utils/meetings/people-book";
 import type { MeetingItem, MeetingRecord } from "@genesiscz/utils/meetings/record";
+import { seatSpan } from "@genesiscz/utils/meetings/seats";
 import {
     meetingVoiceOwner,
     predictionPrints,
@@ -68,6 +69,12 @@ export const UNCLEAR_VOICE_MAX = 0.5;
 export const OWNER_VOICE_CONFIDENCE = 0.95;
 /** Under this much speech a group is a few words, whatever the time between them (`supportForRecord` asks the same). */
 export const LASTING_SECONDS = 30;
+/**
+ * A voice is another person's when the owner's own voice is on the same recording, this near to the saved samples, and
+ * the voice is so much farther from them. Of the voices that people judged, every one of 0.47 and more was another person's
+ * or held two people, and the owner's second voice (another microphone) was at 0.35 at most (ADR 0090, 2026-12-23).
+ */
+const STRANGER = { own: 0.7, gap: 0.4 } as const;
 /** A group id is a SHA-256. Its start tells the voices of one meeting apart (`HeardVoice.group`). */
 const GROUP_ID = 16;
 
@@ -144,6 +151,69 @@ function seated({ seats }: MeetingRecord): boolean {
     return Boolean(seats?.room.length || seats?.microphones?.length);
 }
 
+const atMicrophone = (row: Hearing) => row.side === "mic" && row.kind !== "echo";
+
+/** The microphone lines that one voice speaks alone, by voice. */
+function linesAlone(hearings: readonly Hearing[]): Map<string, Hearing[]> {
+    return Map.groupBy(
+        hearings.filter((row) => atMicrophone(row) && row.group),
+        (row) => row.group!
+    );
+}
+
+/**
+ * The owner's voice and each voice that is somebody else's beside it, by the distance to the owner's samples. Such a
+ * voice counts with few lines too: three people who said seven to ten lines each had the owner's name at 95 %.
+ */
+function strangersBesideOwner(
+    groups: readonly MicrophoneGroup[],
+    alone: ReadonlyMap<string, readonly Hearing[]>
+): ReadonlySet<string> {
+    const found = new Set<string>();
+    const long = groups.filter(
+        ({ group, seconds, owner }) => seconds >= LASTING_SECONDS && owner !== undefined && alone.has(group)
+    );
+    for (const voices of Map.groupBy(long, (row) => row.recording).values()) {
+        const [own, ...rest] = voices.toSorted((a, b) => b.owner! - a.owner!);
+        const strangers =
+            own!.owner! >= STRANGER.own ? rest.filter((row) => own!.owner! - row.owner! >= STRANGER.gap) : [];
+        for (const { group } of strangers.length ? [own!, ...strangers] : []) {
+            found.add(group);
+        }
+    }
+
+    return found;
+}
+
+/** What a run tells about `ownerIsNotAlone`. */
+export const OWNER_NOT_ALONE =
+    "The seats say that you were alone at your microphone, but another person speaks there too. This run did not use the seats of the room.";
+
+/**
+ * The seats put the owner at the microphone alone, and the sound hears somebody else there beside them. Then the seats
+ * say nothing of who spoke: the run reads the meeting as one whose room nobody described, so no line of that voice
+ * keeps the owner's name and one question asks who it is.
+ */
+export function ownerIsNotAlone(input: {
+    record: Pick<MeetingRecord, "seats">;
+    hearings: readonly Hearing[];
+    groups: readonly MicrophoneGroup[];
+    selfName: string;
+    merges?: readonly PeopleMerge[];
+}): boolean {
+    const { seats } = input.record;
+    const same = samePerson(input.merges ?? []);
+    const people = [
+        ...(seats?.room ?? []).map((row) => seatSpan(row).name),
+        ...(seats?.microphones ?? []).flatMap((group) => group.people),
+    ];
+    return (
+        people.length > 0 &&
+        people.every((name) => same(name, input.selfName)) &&
+        strangersBesideOwner(input.groups, linesAlone(input.hearings)).size > 0
+    );
+}
+
 /**
  * Several people at one microphone that no seat describes. The channel says only that a line came from the
  * microphone, so without this rule every such line is the owner.
@@ -163,15 +233,15 @@ export class SharedMicrophone {
             return undefined;
         }
 
-        const heard = input.hearings.filter((row) => row.side === "mic" && row.kind !== "echo");
-        const alone = Map.groupBy(
-            heard.filter((row) => row.group),
-            (row) => row.group!
-        );
+        const heard = input.hearings.filter(atMicrophone);
+        const alone = linesAlone(input.hearings);
+        const beside = strangersBesideOwner(groups, alone);
         const lasting = groups.filter(
-            ({ group, seconds }) => seconds >= LASTING_SECONDS && persistent(alone.get(group) ?? [])
+            ({ group, seconds }) =>
+                beside.has(group) || (seconds >= LASTING_SECONDS && persistent(alone.get(group) ?? []))
         );
         const same = samePerson(input.merges ?? []);
+        const isOwner = (person: string) => same(person, selfName);
         const answers = answeredVoices({ ...input, heard, same });
         const lines = new Map<number, MicrophoneLine>();
         const all = new Map<string, MicrophoneVoice>();
@@ -181,7 +251,6 @@ export class SharedMicrophone {
                 continue;
             }
 
-            const isOwner = (person: string) => same(person, selfName);
             const own = groups.filter((row) => row.recording === recording);
             // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
             const said = own.flatMap(({ group }) => {
@@ -240,8 +309,10 @@ export class SharedMicrophone {
             }
 
             for (const { group, seconds } of voices) {
-                if (!owned.has(group) && !answers.has(group)) {
-                    open.push({ group, seconds, ownerKnown: owned.size > 0, lines: alone.get(group)! });
+                // A voice that speaks no line alone has no clip to play, so nobody can be asked about it.
+                const own = alone.get(group);
+                if (own && !owned.has(group) && !answers.has(group)) {
+                    open.push({ group, seconds, ownerKnown: owned.size > 0, lines: own });
                 }
             }
         }

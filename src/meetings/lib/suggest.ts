@@ -1046,7 +1046,8 @@ type StayEdit = {
     after: MeetingRecord["participants"][number]["stays"];
 };
 
-function suggestionInputKey(record: MeetingRecord): string {
+/** What a plan rests on of a record, without its guesses. A plan is written only while the record still has this key. */
+export function suggestionInputKey(record: MeetingRecord): string {
     // Attendance lookup also records diagnostic history. It does not change the evidence in this plan.
     const { history: _history, ...inputs } = record;
     return sha256Json(inputs);
