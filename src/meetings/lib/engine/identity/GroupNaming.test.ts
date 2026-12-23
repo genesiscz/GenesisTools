@@ -467,12 +467,18 @@ describe("nameGroupsByLibrary", () => {
                 ],
             },
         };
-        const cosine = (vector: number[]) =>
-            nameGroupsByLibrary({ groups: [voice("g", vector)], view: namesakes, personName: (name) => name })[0]
-                ?.cosine;
+        const cosine = (vector: number[], listed?: string[]) =>
+            nameGroupsByLibrary({
+                groups: [voice("g", vector)],
+                view: namesakes,
+                ...(listed ? { listed } : {}),
+                personName: (name) => name,
+            })[0]?.cosine;
         // Pooled, the two voices would give one print between them, and neither would come near it.
-        expect(cosine(heard(alice))).toBeGreaterThan(0.9);
-        expect(cosine(heard(bob))).toBeGreaterThan(0.9);
+        for (const listed of [undefined, ["Alice Example"]]) {
+            expect(cosine(heard(alice), listed)).toBeGreaterThan(0.9);
+            expect(cosine(heard(bob), listed)).toBeGreaterThan(0.9);
+        }
     });
 
     test("a short voice and a voice of another encoder stay unnamed", () => {

@@ -414,6 +414,13 @@ describe("several voices at a microphone without seats", () => {
         expect(heardBy([]).microphone?.at(20)?.voice).toBe("unknown");
     });
 
+    test("a short answered owner voice leaves no other voice to be the owner by elimination", () => {
+        const { microphone } = heardBy([said("i1", dana, 200), said("i2", eli, 0)]);
+        expect(microphone?.voices.get("brief")?.voice).toBe("owner");
+        expect(microphone?.voices.get("guest-one")?.voice).toBe("other");
+        expect(microphone?.at(1)?.voice).toBe("other");
+    });
+
     test("one answer that names many lines of a voice counts once for how sure the voice is", () => {
         // One act names all ten lines of the voice, a second one agrees and a third one does not.
         const { microphone } = heardBy([said("i1", eli, 0, 190), said("i2", eli, 0), said("i3", flo, 20)]);

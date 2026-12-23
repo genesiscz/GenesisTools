@@ -183,12 +183,12 @@ export class SharedMicrophone {
 
             const isOwner = (person: string) => same(person, selfName);
             const own = groups.filter((row) => row.recording === recording);
-            // A person's answer makes a voice the owner's however short it is. Only a voice that nobody named must last.
+            // A person's answer makes a voice the owner's however short it is, and then no other voice is chosen for him.
             const said = own.flatMap(({ group }) => {
                 const answer = answers.get(group);
                 return answer && isOwner(answer.person) ? [group] : [];
             });
-            const owned = new Set([...ownersVoices(voices, answers, isOwner), ...said]);
+            const owned = new Set(said.length ? said : ownersVoices(voices, answers));
             const here = new Set(own.map((row) => row.group));
             for (const row of own) {
                 all.set(row.group, wholeVoice(row, owned, answers.get(row.group), selfName));
@@ -373,17 +373,12 @@ function answeredVoices(input: {
     ]);
 }
 
-/** The owner's voices: what a person said, else the voice nearest to the saved samples, else the last one left. */
+/** The owner's voice while no answer gives him one: the nearest to the saved samples, else the last one left. */
 function ownersVoices(
     voices: readonly MicrophoneGroup[],
-    answers: ReadonlyMap<string, NamedVoice>,
-    isOwner: (person: string) => boolean
+    answers: ReadonlyMap<string, NamedVoice>
 ): ReadonlySet<string> {
     const answered = voices.filter(({ group }) => answers.has(group));
-    const said = answered.filter(({ group }) => isOwner(answers.get(group)!.person));
-    if (said.length) {
-        return new Set(said.map(({ group }) => group));
-    }
 
     const left = voices.filter(({ group }) => !answers.has(group));
     const [nearest] = left.toSorted((a, b) => (b.owner ?? -1) - (a.owner ?? -1));

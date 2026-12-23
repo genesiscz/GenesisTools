@@ -58,12 +58,11 @@ export function nameGroupsByLibrary(input: {
     const groups = input.groups.filter((group) => group.model !== undefined && group.model === view.library.model);
     const known = peopleOf(view, input.personName);
     if (listed) {
-        const candidates = listed.map(
-            (person): GroupCandidate => ({
-                person,
-                prints: known.flatMap((one) => (sameName(one.person, person) ? one.prints : [])),
-            })
-        );
+        // Each saved namesake competes alone: a print pooled from two people is near neither voice.
+        const candidates = listed.flatMap((person): GroupCandidate[] => {
+            const saved = known.filter((one) => sameName(one.person, person));
+            return saved.length > 0 ? saved.map(({ prints }) => ({ person, prints })) : [{ person, prints: [] }];
+        });
         // Who is left over is no match of a voice, and the list of a recording without seats may miss somebody.
         return nameGroups({ groups, candidates, cohort: [] }).flatMap((name): GroupName[] =>
             name.person === undefined || name.outcome === "unknown" || name.basis === "elimination"
