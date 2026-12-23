@@ -9461,6 +9461,80 @@ describe("one question for a voice of several meetings", () => {
         expect(fx.queued()).toMatchObject([{ meeting: mon }]);
     });
 
+    test("a new recording whose facts name a voice sends the older meetings with that voice to compare it again", async () => {
+        const { keepHeardVoices, longVoicesOf } = await import("./engine/learning/whole-voices");
+        const { requestForNamedVoices } = await import("./engine-jobs/request");
+        const fx = await setup([
+            { title: "Mon", minutes: 4 },
+            { title: "Tue", minutes: 9, vector: [0, 1] },
+            { title: "Wed", minutes: 8 },
+            { title: "Thu", minutes: 10 },
+        ]);
+        const [mon, , wed, thu] = fx.ids as [string, string, string, string];
+        // Wednesday shows the name already, so a run would change nothing there.
+        await fx.store.update(wed, { command: "test", change: "a guess" }, (draft) => {
+            Object.assign(draft.items.find((item) => item.id === "i1")!, { speaker: "Alice Example" });
+        });
+        const options = { config: fx.config, jobs: fx.jobs, launch: false } as const;
+        await requestForNamedVoices(fx.store, thu, options);
+        expect(fx.queued()).toEqual([]);
+
+        const record = fx.store.read(thu)!;
+        keepHeardVoices({
+            store: fx.store,
+            record,
+            config: await fx.config.read(),
+            heard: longVoicesOf({
+                voices: [
+                    {
+                        group: "voice-a",
+                        vector: [1, 0],
+                        seconds: 600,
+                        seat: "call",
+                        track: "source-call",
+                        model: "encoder:fixture-model",
+                        sourceSha: "c".repeat(64),
+                    },
+                ],
+                hearings: [{ index: 0, fromSec: 0, toSec: 5, main: { group: "voice-a", share: 0.8, seconds: 4 } }],
+                transcript: [{ speaker: "Voice", startSec: 0 }],
+                witnessed: {
+                    record,
+                    voices: [{ voice: "voice-a", person: "Alice Example", witnesses: ["one-speaker"] }],
+                },
+            }),
+        });
+        await requestForNamedVoices(fx.store, thu, options);
+        expect(fx.queued()).toMatchObject([
+            { meeting: mon, reason: "Another meeting shows who a voice of this meeting is." },
+        ]);
+
+        // The run after a recording asks for it. No other run does, so two meetings never start each other in turn.
+        const { runGuess } = await import("./engine-jobs/guess");
+        const { EngineJobStore } = await import("./engine-jobs/store");
+        const run = (trigger: "recording-end" | "agent") =>
+            runGuess({
+                store: fx.store,
+                meeting: thu,
+                trigger,
+                signal: new AbortController().signal,
+                tell: () => undefined,
+                own: async () => ({ lines: true, notes: [] }),
+                suggest: async () => ({
+                    fresh: [],
+                    retired: [],
+                    warnings: [],
+                    deviceOffers: [],
+                    mode: { command: "finish", mode: "automatic", from: "default" },
+                }),
+            });
+        const asked = () => new EngineJobStore().list({ meeting: mon, active: true });
+        await run("agent");
+        expect(asked()).toEqual([]);
+        await run("recording-end");
+        expect(asked()).toMatchObject([{ trigger: "voices" }]);
+    });
+
     test("where no run comes by itself, the next meeting asks after an answer", async () => {
         const fx = await setup([
             { title: "Mon", minutes: 4 },

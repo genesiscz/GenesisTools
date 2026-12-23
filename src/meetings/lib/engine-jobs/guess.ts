@@ -20,6 +20,7 @@ import {
     KEPT_VOICES_TRIGGERS,
 } from "./job";
 import { windowIsOpen } from "./open-window";
+import { requestForNamedVoices } from "./request";
 import { resolveEngineRun } from "./setting";
 
 const resultSchema = z.object({
@@ -251,6 +252,10 @@ export async function runGuess(options: {
         const text = notKeptNote(record.id);
         tell({ kind: "note", text });
         return { guesses: 0, questions: 0, mode: run.mode.mode, words: "off", calls: [], notes: [text] };
+    }
+
+    if (trigger === "recording-end" || trigger === "project-set") {
+        await requestForNamedVoices(store, record.id);
     }
 
     if (run.held) {

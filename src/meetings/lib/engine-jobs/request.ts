@@ -8,7 +8,7 @@ import type { JournalEntry } from "../decision-actions";
 import { wantsOwnWords } from "../own-recording/setting";
 import { openQuestions } from "../questions";
 import { launchMeetingsService, meetingsServiceDir } from "../service/launch";
-import { settleAfterDecision } from "../shared-voices/settle";
+import { meetingsOfNamedVoices, settleAfterDecision } from "../shared-voices/settle";
 import { type EngineJob, type EngineJobTrigger, isActive, KEPT_VOICES_TRIGGERS, quietMs } from "./job";
 import { ownRunSetting, resolveEngineRun } from "./setting";
 import { EngineJobStore } from "./store";
@@ -212,6 +212,31 @@ async function compareElsewhere(store: MeetingStore, entry: JournalEntry, option
         }
     } catch (error) {
         log.warn({ error, meeting: entry.meeting }, "the other meetings of an answered voice were not told");
+    }
+}
+
+/**
+ * The run after a new recording is done, and the facts of the meeting may name a voice that older meetings only number.
+ * Each of those compares its kept voices again. Only a new recording and a new project do this, so no run starts a run
+ * that starts it again. Never throws, because the guesses of the run itself are saved.
+ */
+export async function requestForNamedVoices(
+    store: MeetingStore,
+    meeting: string,
+    options: AfterOptions = {}
+): Promise<void> {
+    try {
+        const config = await (options.config ?? new MeetingsConfigStore()).read();
+        for (const other of await meetingsOfNamedVoices({ store, config, meeting })) {
+            await requestByItself(
+                store,
+                other,
+                { trigger: "voices", reason: "Another meeting shows who a voice of this meeting is." },
+                { ...options, launch: false }
+            );
+        }
+    } catch (error) {
+        log.warn({ error, meeting }, "the older meetings of a named voice were not told");
     }
 }
 

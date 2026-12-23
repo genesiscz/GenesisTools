@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import type { MeetingsConfig } from "@genesiscz/utils/meetings/config";
+import { PeopleBook } from "@genesiscz/utils/meetings/people-book";
 import {
     MEETING_UNCHANGED,
     type MeetingRecord,
@@ -11,8 +12,10 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { ANSWER_LOG_FILE, roundRunning } from "../answer-log";
 import type { JournalEntry } from "../decision-actions";
 import { KeptDetections, type KeptVoices } from "../engine/diarization/KeptDetections";
-import { groupAnonymousVoices, sharedVoiceRule } from "../engine/identity/SharedVoices";
-import { resolveUnknownVoices } from "../engine/learning/guess-sources";
+import { groupAnonymousVoices, sharedVoiceRule, voiceLikeness } from "../engine/identity/SharedVoices";
+import { resolveUnknownVoices, resolveVoiceWitnesses } from "../engine/learning/guess-sources";
+import { samePerson } from "../engine/learning/heard-voice";
+import { wholeVoicesOf } from "../engine/learning/whole-voices";
 import type { VoiceFinding } from "../engine/words/finding";
 import { resolveEngineRun } from "../engine-jobs/setting";
 import type { QuestionItem } from "../questions";
@@ -82,6 +85,49 @@ export async function openVoices(options: {
     }
 
     return options.answered ? voices : voices.filter((voice) => !isAnswered(voice));
+}
+
+/**
+ * The other meetings where a voice that nobody knows for sure sounds like one that the facts of this meeting name
+ * (ADR 0125), and shows another name or none. A fact saves no sample, so the look for a changed sample (ADR 0123) does not
+ * see it. The comparison is the one of a shared voice, and the run that follows names or refuses by the engine's rules.
+ */
+export async function meetingsOfNamedVoices(
+    options: Pick<SettleOptions, "store" | "config" | "kept"> & { meeting: string }
+): Promise<string[]> {
+    const { store, config, kept, meeting } = options;
+    const record = store.read(meeting);
+    const named =
+        record && resolveVoiceWitnesses(config).value === "teach"
+            ? wholeVoicesOf(store, record, { answers: false, facts: true })
+            : [];
+    if (named.length === 0) {
+        return [];
+    }
+
+    const same = samePerson(new PeopleBook({ storage: store.storage }).read().merges);
+    const open = await openVoices({ store, ...(kept ? { kept } : {}) });
+    const hears = (voice: MeetingVoice) =>
+        voice.meeting !== meeting &&
+        named.some(({ sample, model, seconds }) => {
+            const { name } = sample.owner;
+            const denied = voice.finding.facts?.some(({ says, person }) => says === "is-not" && same(person, name));
+            return (
+                !denied &&
+                !(voice.person && same(voice.person, name)) &&
+                voiceLikeness(voice, {
+                    meeting,
+                    recording: sample.sourceSha,
+                    voice: sample.id,
+                    seat: sample.seat,
+                    // A sample names its model as `campplus:<digest>`, a kept voice by the digest alone.
+                    encoder: model.slice(model.indexOf(":") + 1),
+                    vector: sample.embedding,
+                    seconds,
+                }) >= sharedVoiceRule.from
+            );
+        });
+    return [...new Set(open.filter(hears).map((voice) => voice.meeting))];
 }
 
 /** The voices that are one unknown person in two meetings or more. */

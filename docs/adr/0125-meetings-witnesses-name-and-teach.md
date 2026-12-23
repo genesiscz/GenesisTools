@@ -121,3 +121,11 @@ The first line of the consequences no longer holds. A voice that the facts of a 
 teaches, and such a meeting guesses from taught voices, always with the basis `everybody`
 ([0128](0128-meetings-one-question-for-a-voice-of-several-meetings.md) has the numbers). The side rule of point 7 holds
 there too.
+
+## Note, 2026-12-23 01:04: a new fact reaches the older meetings
+
+The consequence "a new fact in one meeting starts no run in another one" no longer holds. After the run of a new recording,
+and after a meeting got its project, the voices that its facts name are compared with the open voices of all other
+meetings, by the rule for a shared voice (90 %, 0128). A meeting where such a voice shows another name or none compares its
+kept voices again (`engine.otherMeetings`). No other run does this, so two meetings never start each other in turn. On the
+owner's store 53 voices are named by facts, 57 voices of other meetings are open, and 8 meetings would run again.
