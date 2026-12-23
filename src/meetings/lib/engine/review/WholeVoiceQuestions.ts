@@ -5,6 +5,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import {
     confirmedNames,
     doubtsNamedPerson,
+    linesOf,
     type NewQuestion,
     type QuestionContext,
     type QuestionItem,
@@ -13,6 +14,7 @@ import {
 } from "../../questions";
 import { answeredAs, sharedVoiceOf, shareQuestion, waitsElsewhere } from "../../shared-voices/evidence";
 import type { MicrophoneVoice } from "../evidence/SharedMicrophone";
+import { typicalOfItsVoice } from "../identity/LineVoice";
 import type { CleanWindow } from "../learning/material";
 import { voiceFindingOf } from "../words/finding";
 import { type NamedVoice, soundIsSure } from "../words/VoiceNames";
@@ -160,25 +162,26 @@ interface AskedSound {
 
 /**
  * What to hear of a voice, and so what an answer about it teaches: its longest clean sample. A voice without one plays
- * its longest line with this voice alone, else its longest line, and the answer teaches nothing.
+ * its longest line with this voice alone, else its longest line, and the answer teaches nothing. A line that sounds like
+ * its voice comes first: the answer names the whole voice.
  */
 function soundToAsk(indices: readonly number[], context: QuestionContext): AskedSound | undefined {
+    const lines = linesOf(context.transcript);
     const spans = indices.flatMap((index) => {
-        const entry = context.transcript[index];
-        if (entry?.startSec === undefined || entry.endSec === undefined || entry.endSec <= entry.startSec) {
+        const spoken = lines.spoken(index);
+        if (!spoken) {
             return [];
         }
 
         const heard = context.recording?.heard.get(index);
         const sample: AskedSound["sample"] = heard?.cleanWindow ?? false;
         const alone = heard?.verified === true && heard.kind === "single" && heard.opposite !== "speech";
-        const { fromSec, toSec } =
-            typeof sample === "object" ? sample : { fromSec: entry.startSec, toSec: entry.endSec };
+        const { fromSec, toSec } = typeof sample === "object" ? sample : spoken;
         return [
             {
                 clip: { fromSec, toSec: Math.min(toSec, fromSec + CLIP_SECONDS) },
                 sample,
-                rank: sample ? 2 : alone ? 1 : 0,
+                rank: (sample ? 4 : alone ? 2 : 0) + (typicalOfItsVoice(heard?.main) ? 1 : 0),
                 seconds: toSec - fromSec,
             },
         ];

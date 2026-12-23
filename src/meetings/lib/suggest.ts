@@ -14,7 +14,7 @@ import type { DictionaryCandidate, MeetingEvidence, SourceMeeting } from "@genes
 import type { LineVoice } from "@genesiscz/utils/meetings/voice-features";
 import { profiler } from "@genesiscz/utils/profile";
 import type { ResolvedDictionary } from "@genesiscz/utils/transcribe/dictionary";
-import { type LineEvidence, lineEvidence, presentAt } from "@genesiscz/utils/transcribe/evidence";
+import { type LineEvidence, lineEvidence, presentAt, withSpokenParts } from "@genesiscz/utils/transcribe/evidence";
 import type { WordCheck } from "@genesiscz/utils/transcribe/languages/word-check";
 import {
     PRESENCE_TOLERANCE_SEC,
@@ -875,6 +875,8 @@ function buildSuggestions(
               ).flatMap((part) => part.flatMap((line) => line.item ?? []))
           )
         : undefined;
+    // A clip of a line plays its words, not the pause until the next line.
+    const spokenTranscript = withSpokenParts(options.meeting.transcript, options.evidence?.segments ?? []);
     const context = {
         stretchTargets,
         materialReview: policy.material,
@@ -884,7 +886,7 @@ function buildSuggestions(
         listenBelow: options.listenBelow ?? DEFAULT_LISTEN_BELOW,
         speakers,
         presence: options.presence,
-        transcript: options.meeting.transcript,
+        transcript: spokenTranscript,
         candidates: [
             ...options.meeting.participants.map((person) => person.name),
             ...(options.evidence?.selfName ? [options.evidence.selfName] : []),
