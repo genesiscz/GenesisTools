@@ -29,6 +29,7 @@ import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 import { openQuestions } from "../../../src/meetings/lib/questions";
 import { localCompletionSource } from "../../../src/meetings/lib/sources";
 import { previewSuggestions } from "../../../src/meetings/lib/suggest-run";
+import { rowDifferences } from "./honest-counts";
 
 const PARTS = ["evidence", "finish", "lines", "questions", "planned"] as const;
 type Part = (typeof PARTS)[number];
@@ -95,8 +96,9 @@ async function readRow(store: MeetingStore, id: string): Promise<Row | undefined
     await keepEcho(store, record);
     const opened = OpenedMeeting.of(store, record);
     await part("evidence", async () => {
+        const reading = performance.now();
         const evidence = await opened.evidence();
-        evidenceMs = performance.now() - started;
+        evidenceMs = performance.now() - reading;
         sizes.segments = evidence?.segments.length ?? 0;
         sizes.readings = evidence?.speaking.length ?? 0;
         return evidence;
@@ -206,13 +208,14 @@ const { values } = parseArgs({
     },
 });
 
+// Before every branch: a shard reads meetings too, and a first read writes into the store.
+if (new MeetingStore().root === genesisToolsDirIn(homedir(), "meetings")) {
+    throw new Error("Set GENESIS_TOOLS_HOME to a home that holds a clone of the store first.");
+}
+
 if (values.shard) {
     out.result(await readShard(z.array(z.string()).parse(SafeJSON.parse(values.shard, { strict: true }))));
     process.exit(0);
-}
-
-if (new MeetingStore().root === genesisToolsDirIn(homedir(), "meetings")) {
-    throw new Error("Set GENESIS_TOOLS_HOME to a home that holds a clone of the store first.");
 }
 
 const file = values.save ?? values.compare;
@@ -231,17 +234,10 @@ if (values.save) {
     await Bun.write(resolve(file), `${SafeJSON.stringify(rows)}\n`);
     out.result({ saved: resolve(file), seconds, ...summary(rows) });
 } else {
-    const now = new Map(rows.map((row) => [row.id, row]));
-    const differences = before.flatMap((old) => {
-        const row = now.get(old.id);
-        const parts = PARTS.filter((part) => row?.parts[part] !== old.parts[part]);
-        return parts.length
-            ? [{ id: old.id, parts: row ? parts : ["missing"], before: old.sizes, now: row?.sizes }]
-            : [];
-    });
+    const { equal, of, differences } = rowDifferences(before, rows);
     out.result({
-        equal: before.length - differences.length,
-        of: before.length,
+        equal,
+        of,
         seconds,
         before: summary(before),
         now: summary(rows),

@@ -10,7 +10,7 @@
  *
  * `--hearings` and `--engine` are what `diar/finish.ts run` writes, `--window` holds the rows that the window shows
  * (`{ rows: [{ meeting, line, from, to, words, label }] }`), and `--ledger` is `diar/ledger.ts`'s. A line that two
- * answers judge differently about "several" is left out. The output holds numbers and line addresses, never text.
+ * answers judge differently about "several" is left out, for each kind of clip on its own. The output holds numbers and line addresses, never text.
  *
  * What a person could hear decides what "one person" means. A page that played both sides of the call says so in its
  * answers (`side: "unknown"`); the older pages played one side, so nobody could hear there that the other side spoke
@@ -27,6 +27,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
+import { parsePositiveInt } from "@genesiscz/utils/cli";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
@@ -40,6 +41,7 @@ import type { MicEnergy } from "../../../src/meetings/lib/energy";
 import { OpenedMeeting } from "../../../src/meetings/lib/opened-meeting";
 
 const { values: args } = parseArgs({
+    args: import.meta.main ? process.argv.slice(2) : [],
     options: {
         hearings: { type: "string" },
         engine: { type: "string" },
@@ -152,6 +154,26 @@ function judgedLines(): Judged[] {
     }
 
     return rows.filter((row) => row.person !== "cannot-tell" && row.person !== "unclear");
+}
+
+/**
+ * The verdicts of one line, one for each kind of clip: a clip of one side and a clip of both sides hold different
+ * sound, so only answers of the same kind can disagree. A kind whose answers disagree about "several" gives none.
+ */
+export function verdictsByClip<T extends { clip: Clip; person: string }>(
+    given: readonly T[]
+): Array<{ several: boolean; last: T }> {
+    return [...Map.groupBy(given, (one) => one.clip === "both sides").values()].flatMap((own) => {
+        const several = new Set(own.map((one) => one.person === "several"));
+        return several.size > 1 ? [] : [{ several: several.has(true), last: own.at(-1)! }];
+    });
+}
+
+/** Each line once, by its clip of both sides where there is one: the features describe the sound of both. */
+export function onePerLine<T extends { meeting: string; line: number; clip: Clip }>(rows: readonly T[]): T[] {
+    return [...Map.groupBy(rows, (row) => `${row.meeting}#${row.line}`).values()].map(
+        (own) => own.find((row) => row.clip === "both sides") ?? own[0]!
+    );
 }
 
 /** The voices of a line in order, with short runs dropped and neighbours of one voice joined. */
@@ -393,14 +415,13 @@ async function featuresOf(options: {
         return own ? secondsByGroup(runsOf(own.pieces, dump.rate))[0]?.[0] : undefined;
     };
 
-    return [...verdicts].flatMap(([index, given]): Row[] => {
+    const judgedByClip = [...verdicts].flatMap(([index, given]) =>
+        verdictsByClip(given).map((verdict) => ({ index, ...verdict }))
+    );
+
+    return judgedByClip.flatMap(({ index, several, last }): Row[] => {
         const row = byLine.get(index)!;
         const line = heard.get(index);
-        const several = given.map((one) => one.person === "several");
-        if (new Set(several).size > 1) {
-            return [];
-        }
-
         const span = { fromSec: row.from, toSec: row.to ?? row.from + 4 };
         const length = span.toSec - span.fromSec;
         const text = transcript[index]?.text ?? "";
@@ -435,10 +456,10 @@ async function featuresOf(options: {
             {
                 meeting: id,
                 line: index,
-                page: given.at(-1)!.page,
-                clip: given.at(-1)!.clip,
+                page: last.page,
+                clip: last.clip,
                 side: line?.side ?? (loud.micSec > loud.callSec ? "mic" : "call"),
-                several: several[0]!,
+                several,
                 features: {
                     lengthSec: length,
                     heard: line ? 1 : 0,
@@ -627,13 +648,16 @@ function report(title: string, rows: readonly Row[], features: readonly string[]
     }
 }
 
+/** `--draws`, checked before the first search. */
+let drawCount = 0;
+
 /** Chooses a rule on one half of the meetings and reads it on the other half, for each draw. */
 function tested(title: string, rows: readonly Row[], pick: (train: readonly Row[]) => Rule | undefined): void {
     let sum = EMPTY;
     let fitted = EMPTY;
     const bySide: Record<Row["side"], Score> = { mic: EMPTY, call: EMPTY };
     const draws: string[] = [];
-    for (let draw = 1; draw <= Number(args.draws); draw++) {
+    for (let draw = 1; draw <= drawCount; draw++) {
         const [train, test] = halves(rows, draw);
         const rule = pick(train);
         const score = scoreOf(test, rule);
@@ -705,6 +729,7 @@ async function main(): Promise<void> {
         throw new Error("Set GENESIS_TOOLS_HOME to a copy of the store: opening a meeting can write into its folder.");
     }
 
+    drawCount = parsePositiveInt("--draws")(args.draws);
     const store = new MeetingStore();
     const judged = Map.groupBy(judgedLines(), (row) => row.meeting);
     const window = Map.groupBy(readJson<{ rows: WindowRow[] }>(required("window")).rows, (row) => row.meeting);
@@ -729,7 +754,7 @@ async function main(): Promise<void> {
 
     const features = Object.keys(rows[0]?.features ?? {}).filter((name) => name !== "heard");
     const of = (clip: Clip) => rows.filter((row) => row.clip === clip);
-    report("All judged lines", rows, features);
+    report("All judged lines", onePerLine(rows), features);
     report("Lines whose clip played one side", of("one side"), features);
     const both = of("both sides");
     report("Lines whose clip played both sides", both, features);
@@ -752,7 +777,9 @@ async function main(): Promise<void> {
     }
 
     // The older pages are other lines of other days: a number from them meets the newest page without having seen it.
-    const older = choose(of("one side"), ["secondShare"], 1);
+    const onBoth = new Set(both.map((row) => `${row.meeting}#${row.line}`));
+    const oneSideOnly = of("one side").filter((row) => !onBoth.has(`${row.meeting}#${row.line}`));
+    const older = choose(oneSideOnly, ["secondShare"], 1);
     out.println(
         `\nChosen on the pages with one side, read on the page with both: ${cell(scoreOf(both, older))}   ${told(older)}`
     );

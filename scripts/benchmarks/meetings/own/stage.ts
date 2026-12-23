@@ -1,10 +1,11 @@
 /** How an arm of `arms.ts` gets into the replay folder of one meeting. `finish.ts` calls it, and nothing else does. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { mergeParticipants } from "@genesiscz/utils/meetings/participant-names";
 import type { MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
 import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
+import { KEPT_LINE_VOICES_FILE } from "../../../../src/meetings/lib/engine/embedding/KeptLineVoices";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "../../../../src/meetings/lib/own-recording/files";
 import { peopleOfOwnRecording } from "../../../../src/meetings/lib/own-recording/people";
 import { CALL_READINGS_FILE } from "../../../../src/meetings/lib/own-recording/readings";
@@ -98,6 +99,44 @@ export function stageArm(options: {
         startedAt: side.startedAt,
         audio: { ...side.audio, path: side.audio.path.replace(`${from}/`, `${to}/`) },
     });
+}
+
+/**
+ * The voices of an earlier run in a replay folder that no arm fills. An `asIs` replay is a clone of the meeting, so it
+ * already holds them, and without `keptVoices` they go: a replay measures the grouping of this code.
+ */
+export function stageKeptVoices(options: {
+    from: string;
+    to: string;
+    /** The line voices that runs of the benchmark saved for this meeting. */
+    lineVoices: string;
+    asIs: boolean;
+    armed: boolean;
+    keptVoices: boolean;
+    clone: Clone;
+}): void {
+    const { from, to, lineVoices, asIs, armed, keptVoices, clone } = options;
+    const heard = join("evidence", KEPT_DETECTIONS_FILE);
+
+    if (!keptVoices) {
+        if (asIs && existsSync(join(to, heard))) {
+            unlinkSync(join(to, heard));
+        }
+
+        return;
+    }
+
+    if (armed || !existsSync(join(from, heard))) {
+        return;
+    }
+
+    if (!asIs) {
+        clone(join(from, heard), join(to, heard));
+    }
+
+    if (existsSync(lineVoices)) {
+        clone(lineVoices, join(to, "evidence", KEPT_LINE_VOICES_FILE));
+    }
 }
 
 /** The people that our own recording brings into its record when its words become the lines (`transcribeOwnRecording`). */

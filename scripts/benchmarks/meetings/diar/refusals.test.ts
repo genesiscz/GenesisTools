@@ -6,13 +6,19 @@ import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingRecordSchema } from "@genesiscz/utils/meetings/record";
 import { TranscriptLines } from "@genesiscz/utils/transcribe/lines";
+import { KEPT_DETECTIONS_FILE } from "../../../../src/meetings/lib/engine/diarization/KeptDetections";
 import { persistentFixture } from "../../../../src/utils/test/persistent-fixture";
+import { everyRow, largerPieceError, markedEnd, rowDifferences, rowsOnLines } from "../honest-counts";
+import { ownLines } from "../own/arms";
+import { waitForArm } from "../own/compare";
+import { stageKeptVoices } from "../own/stage";
 import { loadMeasured } from "../room-measurements";
+import { onePerLine, verdictsByClip } from "../several-voices";
 import { collectTruth } from "../truth";
 import { opus } from "./clip";
 import { setBenchRoot } from "./corpus";
 import { peopleShown } from "./finished";
-import { coverSaidLine, scoreLines } from "./lines";
+import { coverSaidLine, playedSpan, scoreLines } from "./lines";
 import { holdsMic, ledgerDigest, ownCorpus, ownLinesByTruth, publishOwn } from "./own";
 import type { LineResult } from "./rehearsal";
 import type { LineTruth, TruthLedger } from "./types";
@@ -268,6 +274,111 @@ describe("the finish scores", () => {
         const partial = await runScript("finish.ts", argv, join(root, "home"));
         expect(partial.output).toContain("missing: m2.json");
         expect(partial.output).not.toContain("total: questions");
+    }, 60_000);
+});
+
+describe("what a number leaves out", () => {
+    it("keeps a minute whose read failed in the count", () => {
+        const found = new Map([["a", "placed"]]);
+        expect(everyRow(["a", "b"], found, () => "unclear")).toEqual(["placed", "unclear"]);
+    });
+
+    it("takes a cut minute's error from the piece that holds most of it", () => {
+        const piece = (zeroSec: number, fromSec: number, toSec: number) => ({
+            path: "mic.ogg",
+            zeroSec,
+            durationSec: 60,
+            stretch: { fromSec, toSec, recordedZeroSec: zeroSec },
+        });
+        const pieces = [piece(100, 0, 10), piece(108, 10, 60)];
+        expect(largerPieceError(pieces, { trueSec: 100, durationSec: 60 })).toBe(8);
+        expect(largerPieceError([], { trueSec: 100, durationSec: 60 })).toBeUndefined();
+    });
+
+    it("skips a picture from inside a hole, and counts the last mark as long as it holds", () => {
+        const rows = [{ at: "2026-01-01T00:00:00.000Z" }, { at: "2026-01-01T00:04:10.000Z" }];
+        const clock = { holds: (ms: number) => ms === Date.parse(rows[0]!.at) };
+        expect(rowsOnLines(rows, clock)).toEqual([rows[0]!]);
+        expect(markedEnd([{ tSec: 0 }], [], 10)).toBe(10);
+    });
+
+    it("reports a meeting that only one of two runs read", () => {
+        const row = (id: string) => ({ id, parts: { evidence: "x" }, sizes: 1 });
+        const result = rowDifferences([row("a"), row("c")], [row("a"), row("b")]);
+        expect(result.differences.map(({ id, parts }) => [id, ...parts])).toEqual([
+            ["c", "missing"],
+            ["b", "added"],
+        ]);
+        expect([result.equal, result.of]).toEqual([1, 3]);
+    });
+
+    it("lets a clip of one side and a clip of both sides disagree", () => {
+        const one = { clip: "one side" as const, person: "Alice" };
+        const both = { clip: "both sides" as const, person: "several" };
+        expect(verdictsByClip([one, both]).map((verdict) => verdict.several)).toEqual([false, true]);
+        expect(verdictsByClip([one, { ...one, person: "several" }])).toEqual([]);
+        const rows = [one, both].map(({ clip }) => ({ meeting: "m1", line: 0, clip }));
+        expect(onePerLine(rows).map((row) => row.clip)).toEqual(["both sides"]);
+    });
+
+    it("plays the seconds that a row asked for, also outside the line's words", () => {
+        const line = { fromSec: 20, toSec: 25 };
+        const spoken = { fromSec: 0, toSec: 12.5 };
+        expect(playedSpan({ line, spoken, asked: line, edgeSec: 0.4 })).toEqual({ startSec: 20, endSec: 25 });
+        expect(playedSpan({ line, spoken, asked: undefined, edgeSec: 0.4 }).endSec).toBe(12.9);
+    });
+
+    it("keeps a line's own end, so a gap between recordings is not part of it", () => {
+        const entries = [{ speaker: "A", text: "words", startSec: 10, endSec: 12 }];
+        expect(ownLines(entries, [])[0]?.endSec).toBe(12);
+    });
+
+    it("gives an as-is replay the kept voices only when they are asked for", () => {
+        const root = scratch();
+        const to = join(root, "replay");
+        mkdirSync(join(to, "evidence"), { recursive: true });
+        const stage = (keptVoices: boolean) =>
+            stageKeptVoices({
+                from: join(root, "meeting"),
+                to,
+                lineVoices: join(root, "none.json"),
+                asIs: true,
+                armed: false,
+                keptVoices,
+                clone: () => {},
+            });
+        writeFileSync(join(to, "evidence", KEPT_DETECTIONS_FILE), "{}");
+        stage(true);
+        expect(existsSync(join(to, "evidence", KEPT_DETECTIONS_FILE))).toBe(true);
+        stage(false);
+        expect(existsSync(join(to, "evidence", KEPT_DETECTIONS_FILE))).toBe(false);
+    });
+
+    it("stops an arm that runs past its deadline, and names it", async () => {
+        const child = Bun.spawn([process.execPath, "-e", "await Bun.sleep(30_000)"], { env: process.env });
+        await expect(waitForArm(child, { arm: "arm-a", timeoutMs: 100 })).rejects.toThrow("arm-a");
+        await child.exited;
+        expect(child.killed).toBe(true);
+    }, 10_000);
+
+    it("checks --draws before it reads a meeting", async () => {
+        const run = await runScript("../several-voices.ts", ["--draws", "Infinity"], scratch());
+        expect(run.output).toContain("--draws");
+        expect(run.output).not.toContain("--ledger");
+    }, 60_000);
+
+    it("refuses the live store also for a shard", async () => {
+        const home = scratch();
+        const script = join(import.meta.dir, "..", "evidence-parity.ts");
+        const proc = Bun.spawn([process.execPath, "--no-env-file", script, "--shard", "[]"], {
+            env: { ...process.env, HOME: home, GENESIS_TOOLS_HOME: home },
+            stdout: "pipe",
+            stderr: "pipe",
+            signal: AbortSignal.timeout(60_000),
+        });
+        const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+        expect(stderr).toContain("Set GENESIS_TOOLS_HOME");
+        expect(code).not.toBe(0);
     }, 60_000);
 });
 

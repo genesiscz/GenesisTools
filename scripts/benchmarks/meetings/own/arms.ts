@@ -150,9 +150,11 @@ export function sidesOf(
 /** The lines as our own words would be saved: a number for each side, and no name. */
 export function ownLines(entries: readonly TranscriptEntry[], segments: readonly EvidenceSegment[]): TranscriptEntry[] {
     const sides = sidesOf(entries, segments);
-    return entries.map(({ startSec = 0, text }, index) => {
+    return entries.map(({ startSec = 0, endSec, text }, index) => {
         const speakerId = sides[index] === "mic" ? 1 : 2;
-        return { id: `own-${index}`, startSec, speakerId, speaker: `Speaker ${speakerId}`, text };
+        // Without its own end a line lasts until the next one, also across the gap between two recordings.
+        const ends = endSec === undefined ? {} : { endSec };
+        return { id: `own-${index}`, startSec, ...ends, speakerId, speaker: `Speaker ${speakerId}`, text };
     });
 }
 

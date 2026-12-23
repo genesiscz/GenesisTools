@@ -27,6 +27,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { withTimeout } from "@genesiscz/utils/async";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -209,6 +210,23 @@ function meetingsOf(store: MeetingStore, ledger: TruthLedger): string[] {
         .sort();
 }
 
+const ARM_TIMEOUT_PER_MEETING_MS = 65 * 60_000;
+
+/** The exit code of one arm's run; a run past its deadline is stopped and named. */
+export async function waitForArm(
+    child: { exited: Promise<number>; kill(): void },
+    { arm, timeoutMs }: { arm: string; timeoutMs: number }
+): Promise<number> {
+    const late = new Error(`${arm}: finish.ts did not finish within ${Math.round(timeoutMs / 1000)} s`);
+
+    try {
+        return await withTimeout(child.exited, timeoutMs, late);
+    } catch (error) {
+        child.kill();
+        throw error;
+    }
+}
+
 async function run(store: MeetingStore, ledger: TruthLedger): Promise<void> {
     const scratch = required("scratch");
     const ready: string[] = [];
@@ -228,6 +246,9 @@ async function run(store: MeetingStore, ledger: TruthLedger): Promise<void> {
         }
     }
 
+    // finish.ts gives each meeting an hour of its own; this bounds the arm when finish.ts itself stops.
+    const deadlineMs = Math.max(1, ready.length) * ARM_TIMEOUT_PER_MEETING_MS;
+
     for (const arm of chosenArms()) {
         const child = Bun.spawn(
             [
@@ -240,7 +261,7 @@ async function run(store: MeetingStore, ledger: TruthLedger): Promise<void> {
             { stdout: "inherit", stderr: "inherit" }
         );
 
-        if ((await child.exited) !== 0) {
+        if ((await waitForArm(child, { arm: labelOf(arm), timeoutMs: deadlineMs })) !== 0) {
             throw new Error(`${labelOf(arm)}: finish.ts exited ${child.exitCode}`);
         }
     }

@@ -46,6 +46,7 @@ import {
     soundShape,
 } from "../../../src/meetings/lib/sound-align";
 import type { SoundClock } from "../../../src/meetings/lib/sound-clock";
+import { everyRow, largerPieceError } from "./honest-counts";
 
 const RATE = 16_000;
 const WINDOW_SEC = 60;
@@ -110,20 +111,25 @@ async function sourceShape(source: NonNullable<SoundInputs["source"]>, channel: 
     });
 }
 
-async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["source"]>): Promise<Minute[]> {
+async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["source"]>) {
     const micChannel = source.layout === "right-mic" ? 1 : 0;
     const heard = {
         mic: await sourceShape(source, micChannel),
         system: await sourceShape(source, micChannel === 0 ? 1 : 0),
     };
     const rows = inputs.rows.filter((row) => row.durationMs > 0);
+    const unplacedMinute = (row: AudioRow): Minute => ({
+        source: row.source,
+        file: row.file,
+        stampSec: (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000,
+        durationSec: Math.min(WINDOW_SEC, row.durationMs / 1000),
+    });
     const found = await concurrentMap({
         items: rows,
         concurrency: DECODERS,
         fn: async (row): Promise<Minute> => {
-            const durationSec = Math.min(WINDOW_SEC, row.durationMs / 1000);
-            const stampSec = (audioRowZeroMs(row) - inputs.timelineZeroMs) / 1000;
-            const minute = { source: row.source, file: row.file, stampSec, durationSec };
+            const minute = unplacedMinute(row);
+            const { stampSec, durationSec } = minute;
 
             if (durationSec < MIN_PIECE_SEC) {
                 return minute;
@@ -139,7 +145,8 @@ async function minutesOf(inputs: SoundInputs, source: NonNullable<SoundInputs["s
         },
         onError: (row, error) => out.log.warn(`${row.file} does not decode: ${String(error)}`),
     });
-    return [...found.values()].sort((a, b) => a.stampSec - b.stampSec);
+    const minutes = everyRow(rows, found, unplacedMinute).sort((a, b) => a.stampSec - b.stampSec);
+    return { minutes, failed: rows.length - found.size };
 }
 
 /** `minutesOf`, from the cache when a run before this one saved it. */
@@ -150,9 +157,10 @@ async function savedMinutes(id: string, inputs: SoundInputs, source: NonNullable
         return z.array(minuteSchema).parse(SafeJSON.parse(readFileSync(cached, "utf8"), { strict: true }));
     }
 
-    const minutes = await minutesOf(inputs, source);
+    const { minutes, failed } = await minutesOf(inputs, source);
 
-    if (cached) {
+    // A minute that did not decode is tried again by the next run.
+    if (cached && !failed) {
         writeFileSync(cached, SafeJSON.stringify(minutes));
     }
 
@@ -199,8 +207,8 @@ function errorsOf(inputs: SoundInputs, clock: SoundClock | undefined, minutes: r
 
         const pieces = placed.get(join(inputs.folder, minute.file)) ?? [];
         // A minute that a step cuts matched with its larger part.
-        const near = pieces.map((piece) => piece.zeroSec - minute.trueSec!).sort((a, b) => Math.abs(a) - Math.abs(b));
-        return [{ minute, errorSec: near[0] }];
+        const errorSec = largerPieceError(pieces, { trueSec: minute.trueSec, durationSec: minute.durationSec });
+        return [{ minute, errorSec }];
     });
 }
 
