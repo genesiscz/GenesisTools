@@ -2444,6 +2444,31 @@ describe("watchOnce", () => {
         expect(await watchOnce(h.store, { deps: h.deps, now: now + 2000 })).toBe("stopped");
     });
 
+    test("a pause reminder names no source that stopped, also when another one still sees the call", async () => {
+        const from = new Date(now - 300000).toISOString();
+        const to = new Date(now - 180000).toISOString();
+        const h = harness({
+            sources: async () => [wispr(), { id: "recorder", label: "Recorder", settings }],
+            liveRecording: async (id) => (id === "recorder" ? { ...live, sourceMeetingId: "teams-7" } : null),
+            recorder: () => ({
+                running: true,
+                state: { meetingId: "m1", pid: 1, startedAt: from, paused: true, display: 1, frames: 2, bytes: 0 },
+            }),
+            recording: () => ({ status: "paused", spans: [{ from, to, stopReason: "paused", pauseCause: "agent" }] }),
+        });
+        writeAuto(h.store, {
+            sourceId: "wisprflow",
+            sourceMeetingId: live.sourceMeetingId,
+            meetingId: "m1",
+            startedAt: from,
+            recorderStartedAt: from,
+            also: [{ sourceId: "recorder", sourceMeetingId: "teams-7" }],
+        });
+        expect(await watchOnce(h.store, { deps: h.deps, now })).toBe("recording");
+        expect(h.posted[0]?.message).toContain("The call still runs.");
+        expect(h.posted[0]?.message).not.toContain("is still recording");
+    });
+
     test("a three minute pause during the watched call explains its source and alerts once per pause", async () => {
         const pausedAt = now - 180000;
         const to = new Date(pausedAt).toISOString();

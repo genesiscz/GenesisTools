@@ -96,6 +96,8 @@ export async function liveCall(options: {
     }
 
     if (followed && same) {
+        // Also when the reader says "gone": a browser shows only the page of its active tab, so a call in another tab
+        // is not in the tree, and the recording must not end while its app still uses the microphone.
         if (apps?.some((app) => callId(app) === followed.id)) {
             return same;
         }
