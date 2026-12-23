@@ -201,8 +201,9 @@ async function compareElsewhere(store: MeetingStore, entry: JournalEntry, option
         const config = await (options.config ?? new MeetingsConfigStore()).read();
         const rounds = options.rounds ?? new VoiceRounds();
         // The answer is saved already, and a second look would not ask for these meetings again. So they are written
-        // down until their job is queued, and every later decision tries the ones that are left.
-        await rounds.owe(await settleAfterDecision({ store, config }, entry));
+        // down until their job is queued, each before its record is written, and every later decision tries the ones
+        // that are left.
+        await settleAfterDecision({ store, config, owe: (meetings) => rounds.owe(meetings) }, entry);
         for (const meeting of rounds.owed()) {
             try {
                 await queueByItself(
