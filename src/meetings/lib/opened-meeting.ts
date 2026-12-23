@@ -371,7 +371,8 @@ export class OpenedMeeting {
         const { transcript } = await this.meeting();
 
         try {
-            return withSpokenParts(transcript, (await this.sourceEvidence())?.segments ?? []);
+            const evidence = await this.sourceEvidence();
+            return withSpokenParts(transcript, evidence?.segments ?? [], evidence?.coverage?.channels);
         } catch (error) {
             log.debug({ error, meeting: this.current.id }, "source evidence unreadable; a clip plays the whole line");
             return transcript;
