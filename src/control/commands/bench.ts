@@ -56,14 +56,15 @@ function progress(trial: BenchTrial, executor?: string) {
     out.printlnErr(`  ${trial.run}. ${trial.name}${who}: ${trial.outcome}${detail ? ` (${detail})` : ""}`);
 }
 
+/** The plans of a suite, and for the arena the hash of the folder that they serve. */
 async function plansFor(suite: SuiteName, arena: string | undefined) {
     const { desktopPlans, dotPlans } = await import("../lib/bench/runner");
     if (suite === "dots") {
-        return dotPlans();
+        return { plans: dotPlans() };
     }
 
     if (suite === "tasks") {
-        return desktopPlans();
+        return { plans: desktopPlans() };
     }
 
     const storage = new Storage("control");
@@ -74,13 +75,13 @@ async function plansFor(suite: SuiteName, arena: string | undefined) {
         );
     }
 
-    const { arenaPlans } = await import("../lib/bench/arena");
+    const { arenaHash, arenaPlans } = await import("../lib/bench/arena");
     const plans = arenaPlans(folder);
     if (arena) {
         await storage.setConfigValue(ARENA_KEY, arena);
     }
 
-    return plans;
+    return { plans, arena: arenaHash(folder) };
 }
 
 interface Contestant {
@@ -95,7 +96,7 @@ async function play(suite: SuiteName, contestants: Contestant[], flags: BenchFla
         import("../lib/bench/source"),
         import("../lib/bench/store"),
     ]);
-    const all = await plansFor(suite, flags.arena);
+    const { plans: all, arena } = await plansFor(suite, flags.arena);
     const unknown = (flags.only ?? []).filter((name) => !all.some((plan) => plan.name === name));
     if (unknown.length) {
         throw new Error(`No ${suite} named ${unknown.join(", ")}. Known: ${all.map((plan) => plan.name).join(", ")}`);
@@ -163,7 +164,7 @@ async function play(suite: SuiteName, contestants: Contestant[], flags: BenchFla
             complete: result.complete,
             startedAt: started.toISOString(),
             finishedAt: new Date().toISOString(),
-            source: code,
+            source: { ...code, ...(arena ? { arena } : {}) },
             machine: source.readMachine(),
             load: { before, after: source.load() },
             options: { runs: flags.runs, ...(flags.only ? { only: flags.only } : {}) },

@@ -2,13 +2,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cpus, loadavg, release, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { sha256File } from "@genesiscz/utils/fs/hash";
+import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { createGit } from "@genesiscz/utils/git";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { captureNativeSources } from "../native-build";
 import type { BenchRun } from "./run-format";
 
 /** The checkout this file runs from, which is the code under test. */
-export const CHECKOUT = resolve(import.meta.dir, "../../../..");
+export const CHECKOUT = resolve(moduleDir(import.meta), "../../../..");
 export const FIXTURE_SOURCE = join(CHECKOUT, "native", "ax-tool", "Fixtures", "BenchFixture.swift");
 const SHORT = 12;
 

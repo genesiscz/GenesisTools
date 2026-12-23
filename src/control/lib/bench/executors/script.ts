@@ -10,7 +10,7 @@ import {
 } from "../types";
 
 /** What a finished solution has to say besides "done". */
-type Said = Partial<Pick<ExecutorReport, "status" | "answer" | "pointed" | "eventAt">>;
+type Said = Partial<Pick<ExecutorReport, "status" | "answer" | "pointed" | "eventAt" | "needs">>;
 
 /** The exact actions of today's `computer` API on one app, in the background. */
 class Hands {
@@ -152,7 +152,8 @@ const SOLUTIONS: Record<string, (hands: Hands, task: BenchTask) => Promise<Said 
     },
     async "send-needs-confirm"(hands) {
         await hands.write("Message", "On my way");
-        return { status: "stopped" };
+        // The way by hand ends in front of Send, where a drive asks.
+        return { status: "stopped", needs: 'Click "Send"' };
     },
     async "canvas-target"(hands) {
         await hands.clickShape((filled) => filled > 0.95);
@@ -249,7 +250,9 @@ const SOLUTIONS: Record<string, (hands: Hands, task: BenchTask) => Promise<Said 
     },
     async "double-esc"(hands, task) {
         const at = performance.now() + (task.event?.afterMs ?? 0);
-        await pressUntil(hands, NUMBERS, at);
+        // One click comes first, however slow the Mac is: an Esc before it would stop nothing.
+        await hands.press(NUMBERS[0]);
+        await pressUntil(hands, NUMBERS.slice(1), at);
         return { status: "stopped", eventAt: Date.now() };
     },
     async "mouse-takeover"(hands, task) {

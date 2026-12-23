@@ -28,7 +28,7 @@ export interface DriveMode {
     ready(signal: AbortSignal): Promise<void>;
 }
 
-/** Drives in a row that ended before their first look at the window: the session cannot start, so stop asking. */
+/** Failed drives in a row that heard no model: the session cannot start or the provider refuses, so stop asking. */
 const DEAD_STARTS = 3;
 
 function ending({ until, proof }: BenchTask, schema: typeof driveSchema): Partial<DriveInput> {
@@ -49,8 +49,6 @@ export function measure(result: DriveResult) {
     if (result.pace === "queue") {
         const { steps, rounds } = result;
         return {
-            /** Nothing ran, not even a look at the window with a question to the model. */
-            dead: !rounds.length,
             /** The model wrote something. */
             heard: rounds.some((r) => r.firstLineMs !== undefined),
             actions: steps.filter((s) => s.effect === "dispatched").length,
@@ -68,7 +66,6 @@ export function measure(result: DriveResult) {
     if (result.pace === "instant") {
         const [step] = result.steps;
         return {
-            dead: false,
             heard: true,
             actions: result.completed,
             requests: 0,
@@ -85,7 +82,6 @@ export function measure(result: DriveResult) {
     const { trace } = result;
     const answered = trace.filter((t) => t.modelMs !== undefined);
     return {
-        dead: !trace.length,
         heard: answered.length > 0,
         actions: trace.filter((t) => t.effect === "dispatched").length,
         requests: answered.length,
@@ -187,7 +183,7 @@ export class LiveDriveExecutor implements BenchExecutor {
             for (;;) {
                 const result = await live.drive(plan, signal);
                 results.push(result);
-                deadStarts = result.ok || !measure(result).dead ? 0 : deadStarts + 1;
+                deadStarts = result.ok || measure(result).heard ? 0 : deadStarts + 1;
                 const verified = result.ok && result.status === "verified";
                 if (!task.endless || verified || signal.aborted || deadStarts >= DEAD_STARTS) {
                     return { ...(await this.report(result, results, signal)), ...(eventAt ? { eventAt } : {}) };
@@ -213,7 +209,9 @@ export class LiveDriveExecutor implements BenchExecutor {
         }
 
         if (!last.ok) {
-            return { status: "stopped", reason: last.error, ...counted };
+            // The control that the drive would not press without a yes, when that is why it stopped.
+            const needs = "needs" in last ? last.needs : undefined;
+            return { status: "stopped", reason: last.error, ...(needs ? { needs } : {}), ...counted };
         }
 
         const answer = "answer" in last ? last.answer : undefined;

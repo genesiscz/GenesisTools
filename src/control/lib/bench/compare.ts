@@ -77,6 +77,9 @@ export function comparisonWarnings(before: BenchRun, after: BenchRun): string[] 
         ...(before.source.bench !== after.source.bench
             ? ["The bench itself changed between the runs, so the tasks may not be the same."]
             : []),
+        ...(before.source.arena !== after.source.arena
+            ? ["The arena folder changed between the runs, so the games may not be the same."]
+            : []),
         ...(totalsDiffer(seriesOf(before), seriesOf(after))
             ? ["The runs played different tasks, so there is no total over them."]
             : []),

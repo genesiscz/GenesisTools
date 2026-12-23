@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { attach, type Page, probe } from "@app/chrome-devtools/lib/cdp";
 import {
@@ -16,6 +16,7 @@ import { findFreePort } from "@genesiscz/utils/net/free-port";
 import { ARENA_GAMES, type ArenaGame, type ArenaResult, arenaTask, parseArenaResult } from "./arena-games";
 import { withScratch } from "./fixture";
 import { refusal, runExecutor, stored, type TrialPlan } from "./runner";
+import { contentOf } from "./source";
 import type { BenchExecutor } from "./types";
 
 const { log } = logger.scoped("control-bench");
@@ -52,6 +53,15 @@ export function arenaFile(root: string, pathname: string): string | undefined {
 
     // A link inside the folder may point anywhere, and stat and the file server follow it.
     return realpathSync(path).startsWith(realpathSync(root) + sep) ? path : undefined;
+}
+
+/** One hash over every file that the arena can serve. Hidden files are left out: the system writes them by itself. */
+export function arenaHash(folder: string): string {
+    const root = checkArena(folder);
+    const served = readdirSync(root, { recursive: true, encoding: "utf8" })
+        .filter((name) => !name.split(sep).some((part) => part.startsWith(".")))
+        .flatMap((name) => arenaFile(root, `/${name.split(sep).map(encodeURIComponent).join("/")}`) ?? []);
+    return contentOf(served, root);
 }
 
 function serve(root: string) {
