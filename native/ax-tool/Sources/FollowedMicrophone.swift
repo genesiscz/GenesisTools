@@ -134,6 +134,10 @@ final class FollowedMicrophone {
             if follower.current == id, arriving == nil { return }
             do { try open(InputChoice(device: device, reason: .fixed), cause: nil) } catch {
                 follower.rule.fixed = before
+                // The attempt replaced a device that gave no sound yet, so nothing may be open now.
+                if recording == nil, arriving == nil {
+                    if follows { look() } else { failed?(error.localizedDescription) }
+                }
                 throw error
             }
         }
@@ -264,7 +268,8 @@ final class FollowedMicrophone {
             return refuse(link.choice, reason)
         }
         guard recording === link else { return }
-        guard follows else {
+        // Without a rule a chosen device that is still opening takes over; with none, this is the end.
+        guard follows || arriving != nil else {
             failed?(reason)
             return
         }
@@ -275,6 +280,11 @@ final class FollowedMicrophone {
     }
 
     private func refuse(_ choice: InputChoice, _ reason: String) {
+        // Without a rule nothing else is ever opened, so a recording with no microphone left ends here.
+        guard follows || recording != nil else {
+            failed?(reason)
+            return
+        }
         warned?("The microphone \(choice.device.name) did not open: \(reason)")
         follower.refused(choice.device.id, now: now())
         look()
@@ -292,7 +302,8 @@ final class FollowedMicrophone {
     }
 
     private func release(_ cause: String) {
-        samples.sync { live = nil }
+        // The next device may already have given its first buffer; it stays the one that is written.
+        samples.sync { if live === recording { live = nil } }
         recording?.connection?.close()
         recording = nil
         silentCause = cause

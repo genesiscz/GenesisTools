@@ -4,6 +4,12 @@ import CoreMedia
 import Foundation
 import SnapshotSupport
 
+/// Core Audio reports several changed properties in one call, in no given order.
+func audioAddresses(_ addresses: UnsafePointer<AudioObjectPropertyAddress>, count: UInt32,
+                    name selector: AudioObjectPropertySelector) -> Bool {
+    UnsafeBufferPointer(start: addresses, count: Int(count)).contains { $0.mSelector == selector }
+}
+
 /// The microphones of this Mac: Core Audio says which there are, which is the default and who uses one, and
 /// AVFoundation records from one.
 final class CoreAudioMicrophones: MicrophoneHardware {
@@ -45,10 +51,10 @@ final class CoreAudioMicrophones: MicrophoneHardware {
     func watch(_ changed: @escaping () -> Void) {
         events.sync {
             self.changed = changed
-            block = { [weak self] _, addresses in
+            block = { [weak self] count, addresses in
                 // On `events`. One plug of a device makes many calls; they are one change.
                 guard let self else { return }
-                if addresses.pointee.mSelector == kAudioHardwarePropertyProcessObjectList { watchProcesses() }
+                if audioAddresses(addresses, count: count, name: kAudioHardwarePropertyProcessObjectList) { watchProcesses() }
                 guard !reported else { return }
                 reported = true
                 events.asyncAfter(deadline: .now() + 0.1) { [weak self] in

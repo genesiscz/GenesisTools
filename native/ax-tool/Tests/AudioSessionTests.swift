@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import CoreMedia
 import Foundation
 import SnapshotSupport
@@ -886,6 +887,62 @@ final class AudioSessionTests: XCTestCase {
         XCTAssertEqual(take.failures, [])
         take.microphone.stop()
         try await take.audio.finish()
+    }
+
+    /// The order of the two queues: the old device's loss is queued before the new one's take-over, and runs after the
+    /// new one's first buffer.
+    func testALossAfterTheNextDevicesFirstBufferKeepsTheNextDevice() async throws {
+        for rule in [follow(.system), nil] {
+            let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.mac))
+            let take = Take(hardware, rule: rule, folder: try directory())
+            try take.microphone.start()
+            hardware.sound("mac", try pcm(rate: 48_000, seconds: 0.1, at: at(0)))
+            try await until("the Mac records") { take.used == ["mac/default"] }
+            if rule == nil { try take.microphone.choose("desk") } else { hardware.change { $0.defaultInput = "desk" } }
+            try await until("both are open") { hardware.open == ["mac", "desk"] }
+            let old = hardware.all[0], new = hardware.all[1]
+            let first = try pcm(rate: 48_000, seconds: 0.1, at: at(0.1))
+            old.queue.sync {
+                old.lost("it was disconnected")
+                new.deliver(first)
+            }
+            try await until("the desk took over") { take.used.count == 2 }
+            for step in 2..<5 { hardware.sound("desk", try pcm(rate: 48_000, seconds: 0.1, at: at(Double(step) / 10))) }
+            XCTAssertEqual(take.failures, [])
+            take.microphone.stop()
+            try await take.audio.finish()
+            XCTAssertEqual(take.segments.first?["durationMs"] as? Int, 500)
+        }
+    }
+
+    func testWithoutFollowAFirstDeviceThatStopsBeforeItsFirstSoundEndsTheRecording() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.mac))
+        let take = Take(hardware, rule: nil, folder: try directory())
+        try take.microphone.start()
+        hardware.all[0].lost("it was disconnected")
+        try await until("the end is a failure") { take.failures == ["it was disconnected"] }
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    func testWithoutFollowAChoiceThatDoesNotOpenBeforeAnySoundEndsTheRecording() async throws {
+        let hardware = ScriptedMicrophones(scene([Self.mac, Self.desk], standard: Self.mac))
+        let take = Take(hardware, rule: nil, folder: try directory())
+        try take.microphone.start()
+        hardware.refuses = ["desk"]
+        XCTAssertThrowsError(try take.microphone.choose("desk"))
+        XCTAssertEqual(take.failures.count, 1)
+        take.microphone.stop()
+        try await take.audio.finish()
+    }
+
+    func testAChangedPropertyIsFoundAtAnyPlaceOfTheReport() {
+        let report = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList].map {
+            AudioObjectPropertyAddress(mSelector: $0, mScope: kAudioObjectPropertyScopeGlobal,
+                                       mElement: kAudioObjectPropertyElementMain)
+        }
+        XCTAssertTrue(audioAddresses(report, count: 2, name: kAudioHardwarePropertyProcessObjectList))
+        XCTAssertFalse(audioAddresses(report, count: 1, name: kAudioHardwarePropertyProcessObjectList))
     }
 
     func testAnotherSampleRateStartsANewSegmentWithoutAFailure() async throws {

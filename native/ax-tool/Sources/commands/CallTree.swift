@@ -29,6 +29,25 @@ enum CallTreeCut: String {
     case nodes, time, depth, gone, failed
 }
 
+/// What the walk does with an element.
+enum CallTreeEntry {
+    /// It and everything under it stay out.
+    case skip
+    case enter
+    /// It is read, and everything under it counts as inside (the matched web page).
+    case enterScope
+}
+
+/// For a browser: only the page whose address matches. Inside that page everything is read; outside it, another page
+/// and the browser's own parts stay out, also after the page was found.
+func callPageEntry(role: String, inPage: Bool, wanted: String, address: () -> String?) -> CallTreeEntry {
+    if inPage { return .enter }
+    if browserChrome.contains(role) { return .skip }
+    guard role == "AXWebArea" else { return .enter }
+    guard let address = address(), address.range(of: wanted, options: .regularExpression) != nil else { return .skip }
+    return .enterScope
+}
+
 /// Walks a tree depth first under a node limit, a depth limit and a deadline. A tree that lost anything says so:
 /// a missing speaker mark in a cut tree must never read as "nobody speaks".
 struct CallTreeWalk<Element> {
@@ -36,14 +55,14 @@ struct CallTreeWalk<Element> {
     let maxDepth: Int
     let expired: () -> Bool
     let read: (Element) -> CallElementAnswer<Element>
-    /// False: this element and everything under it stay out (a web page that is not the call).
-    var enters: (Element, CallElementRead<Element>) -> Bool = { _, _ in true }
+    /// The last argument: an element above it opened a scope.
+    var enters: (Element, CallElementRead<Element>, Bool) -> CallTreeEntry = { _, _, _ in .enter }
     private(set) var nodes = 0
     private(set) var cut: CallTreeCut?
 
     init(maxNodes: Int, maxDepth: Int, expired: @escaping () -> Bool,
          read: @escaping (Element) -> CallElementAnswer<Element>,
-         enters: @escaping (Element, CallElementRead<Element>) -> Bool = { _, _ in true }) {
+         enters: @escaping (Element, CallElementRead<Element>, Bool) -> CallTreeEntry = { _, _, _ in .enter }) {
         self.maxNodes = maxNodes
         self.maxDepth = maxDepth
         self.expired = expired
@@ -51,7 +70,7 @@ struct CallTreeWalk<Element> {
         self.enters = enters
     }
 
-    mutating func node(_ element: Element, depth: Int = 0) -> [String: Any]? {
+    mutating func node(_ element: Element, depth: Int = 0, inScope: Bool = false) -> [String: Any]? {
         guard nodes < maxNodes else { return stop(.nodes) }
         guard !expired() else { return stop(.time) }
         guard depth <= maxDepth else { return stop(.depth) }
@@ -62,11 +81,12 @@ struct CallTreeWalk<Element> {
         case .failed: return stop(.failed)
         case .read(let answer): found = answer
         }
-        guard enters(element, found) else { return nil }
+        let entry = enters(element, found, inScope)
+        guard entry != .skip else { return nil }
         var row = callNodeRow(found)
         var children: [[String: Any]] = []
         for child in found.children {
-            if let next = node(child, depth: depth + 1) { children.append(next) }
+            if let next = node(child, depth: depth + 1, inScope: inScope || entry == .enterScope) { children.append(next) }
             if cut == .nodes || cut == .time { break }
         }
         if !children.isEmpty { row["children"] = children }
@@ -250,14 +270,15 @@ func readCallTree(_ request: CallTreeRequest) -> [String: Any] {
         var walk = CallTreeWalk<AXUIElement>(
             maxNodes: max(0, request.maxNodes - nodes), maxDepth: request.maxDepth,
             expired: { ProcessInfo.processInfo.systemUptime >= deadline }, read: readCallElement,
-            enters: { element, read in
-                guard let wanted = request.webURL, page == nil else { return true }
-                if browserChrome.contains(read.role) { return false }
-                guard read.role == "AXWebArea" else { return true }
-                let address = (axAttribute(element, "AXURL") as? URL)?.absoluteString ?? axStringAttribute(element, "AXURL")
-                guard let address, address.range(of: wanted, options: .regularExpression) != nil else { return false }
-                page = address
-                return true
+            enters: { element, read, inPage in
+                guard let wanted = request.webURL else { return .enter }
+                var address: String?
+                let entry = callPageEntry(role: read.role, inPage: inPage, wanted: wanted) {
+                    address = (axAttribute(element, "AXURL") as? URL)?.absoluteString ?? axStringAttribute(element, "AXURL")
+                    return address
+                }
+                if entry == .enterScope { page = page ?? address }
+                return entry
             })
         let tree = walk.node(window)
         nodes += walk.nodes
