@@ -16,6 +16,7 @@ import { dropWords } from "@genesiscz/utils/ui/vitrinka/core/drag";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import type { Actor, ItemId, Reference } from "@genesiscz/utils/work/model/item";
 import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { Timeline } from "@ui/arc/timeline/timeline";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -53,6 +54,7 @@ import {
     middleSplit,
     newestBlockedBy,
     oneRowPerAction,
+    outsideCopyQuery,
     parseHours,
     pointerView,
     previewSides,
@@ -891,5 +893,31 @@ describe("the project of the address", () => {
         expect(projectOfPath("/p/a%20b/triage")).toBe("a b");
         expect(projectOfPath("/p/100%")).toBe("100%");
         expect(projectOfPath("/all")).toBeUndefined();
+    });
+});
+
+describe("the kept tracker copy", () => {
+    async function readsAfterTwoOpens(mode: "click" | "open"): Promise<number> {
+        const client = new QueryClient();
+        let reads = 0;
+        const open = async () => {
+            const observer = new QueryObserver(client, {
+                ...outsideCopyQuery("w_atlas01", mode),
+                queryFn: async () => ++reads,
+            });
+            const close = observer.subscribe(() => {});
+            await Bun.sleep(0);
+            close();
+        };
+
+        await open();
+        await open();
+        client.clear();
+        return reads;
+    }
+
+    test("is read again at each open only when the setting says open", async () => {
+        expect(await readsAfterTwoOpens("open")).toBe(2);
+        expect(await readsAfterTwoOpens("click")).toBe(1);
     });
 });
