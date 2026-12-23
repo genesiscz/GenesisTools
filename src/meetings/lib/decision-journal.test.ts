@@ -2273,6 +2273,10 @@ describe("speaker answers and their project voice prints", () => {
             expect(taught()).toMatchObject([
                 { origin: "voice", owner: { name: "Alice Example" }, seat: "mic", embedding: [1, 0] },
             ]);
+            // The speaking marks are an input of the facts: new ones retire what the run said.
+            writeFileSync(join(fx.store.folder(fx.meeting.id), "call-readings.jsonl"), "\n");
+            expect(taught()).toEqual([]);
+            keep("teach");
             expect(taught()[0]!.question).toBeUndefined();
             expect(staysOnItsSide(taught()[0]!.source)).toBe(true);
             // Guesses only, never saved, and only where the setting says so.

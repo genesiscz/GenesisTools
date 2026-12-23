@@ -315,6 +315,11 @@ function keep<P extends "evidence" | "clock">(
     }
 }
 
+/** The digest of each saved part for this source meeting, without reading the values. */
+export function sourceCopyDigests(folder: string, ref: SourceCopyRef): Array<string | null> {
+    return (["meeting", "evidence", "clock"] as const).map((part) => copyHeader(folder, part, ref)?.sha256 ?? null);
+}
+
 /** The copy's token for `revision` when the source cannot answer one: the meeting and the clock it was read with. */
 function copyRevision(folder: string, ref: SourceCopyRef): string | undefined {
     const meeting = copyHeader(folder, "meeting", ref);
