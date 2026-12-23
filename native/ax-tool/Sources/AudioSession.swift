@@ -154,6 +154,8 @@ final class SegmentedAudio: NSObject, SCStreamOutput {
     private var closed = false
     private let monitorOnly: Bool
     private(set) var levels: AudioLevelMeter?
+    /// The PCM format of each open file. A writer takes one format, and another microphone can have another one.
+    private var formats: [CaptureAudioSource: CMFormatDescription] = [:]
     var failed: ((String) -> Void)?
     private let emit: ((Data) -> Void)?
     var rangeCopy: AudioRangeCopy = copyAudioRange
@@ -223,6 +225,8 @@ final class SegmentedAudio: NSObject, SCStreamOutput {
         }
         levels?.append(buffer, source: source, muted: muted[source] ?? false)
         if monitorOnly { return }
+        if tracks[source] != nil, let open = formats[source], !samePCM(open, format) { retire(source) }
+        formats[source] = format
         let count = CMSampleBufferGetNumSamples(buffer)
         var offset = 0
         if let end = retiredEnd[source] {
@@ -327,6 +331,34 @@ final class SegmentedAudio: NSObject, SCStreamOutput {
         }
         retire(source)
         return true
+    }
+
+    private func samePCM(_ a: CMFormatDescription, _ b: CMFormatDescription) -> Bool {
+        guard let first = CMAudioFormatDescriptionGetStreamBasicDescription(a)?.pointee,
+              let second = CMAudioFormatDescriptionGetStreamBasicDescription(b)?.pointee else { return false }
+        return first.mSampleRate == second.mSampleRate && first.mFormatID == second.mFormatID
+            && first.mFormatFlags == second.mFormatFlags && first.mBitsPerChannel == second.mBitsPerChannel
+            && first.mChannelsPerFrame == second.mChannelsPerFrame
+    }
+
+    /// The microphone records from another device now (or from its first one).
+    func microphoneChanged(_ change: FollowedMicrophone.Change) {
+        queue.async { [self] in
+            levels?.micID = change.choice.device.id
+            var row: [String: Any] = ["event": "microphone", "at": wallTime(change.time), "id": change.choice.device.id,
+                                      "name": change.choice.device.name, "transport": change.choice.device.transport,
+                                      "reason": change.choice.reason.rawValue]
+            row["lostMs"] = change.lostMs
+            row["cause"] = change.cause
+            send(row, event: true)
+        }
+    }
+
+    /// No microphone records from now on. The session goes on: the system sound stays, and a device can come back.
+    func microphoneLost(_ cause: String) {
+        queue.async { [self] in
+            send(["event": "microphone-lost", "at": wallTime(clock().host), "cause": cause], event: true)
+        }
     }
 
     private func fail(_ message: String) {
@@ -476,7 +508,6 @@ private final class AudioSessionHost: NSObject, SCStreamDelegate {
             if let independent {
                 do {
                     try independent.switchMicrophone(id)
-                    audio.queue.async { [audio] in audio.levels?.micID = id }
                     CaptureEvents.emit(["event": "settings", "micDevice": id])
                 } catch { CaptureEvents.error("failed", error.localizedDescription) }
                 return
@@ -624,6 +655,14 @@ func cmdAudioRecord() {
     guard !sources.isEmpty else { errorExit("no requested audio source is available", code: "no-permission") }
     let directory = argValue("--out").map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
     let micID = argValue("--mic-device")
+    var rule: CallInputRule?
+    if let value = argValue("--mic-follow") {
+        guard let follow = MicrophoneFollow(rawValue: value) else {
+            errorExit("--mic-follow is \(MicrophoneFollow.allCases.map(\.rawValue).joined(separator: ", "))", code: "invalid-argument")
+        }
+        let apps = (argValue("--call-apps") ?? "").split(separator: ",").map(String.init)
+        rule = CallInputRule(follow: follow, callApps: Set(apps))
+    }
     do {
         if !monitorOnly { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let configuration = SCStreamConfiguration()
@@ -632,7 +671,7 @@ func cmdAudioRecord() {
                                    micID: micID)
         var streamReason: String?
         if withoutScreen || preferTap {
-            let inputs = IndependentAudio(audio: audio)
+            let inputs = IndependentAudio(audio: audio, rule: rule)
             var started: [CaptureAudioSource] = []
             var failures: [String] = []
             // The system sound first: when its tap cannot start under --prefer-tap, nothing else has started yet.
@@ -662,6 +701,28 @@ func cmdAudioRecord() {
             CaptureEvents.emit(["event": "warning",
                                 "message": "the \(asked.contains(.system) ? "system sound tap" : "microphone") did not start (\(streamReason ?? "")); the display stream records the sound"])
         }
+        // The microphone of a recording that follows never comes from the stream: ScreenCaptureKit names no way to learn
+        // what it does when the default input changes, and it cannot open a second device before it closes the first.
+        var followed: IndependentAudio?
+        if rule != nil, sources.contains(.mic) {
+            let inputs = IndependentAudio(audio: audio, rule: rule)
+            do {
+                try inputs.start(.mic, micDevice: micID)
+                followed = inputs
+            } catch {
+                CaptureEvents.emit(["event": "warning", "message": "mic audio omitted: \(error.localizedDescription)"])
+                sources.removeAll { $0 == .mic }
+                guard !sources.isEmpty else { errorExit(error.localizedDescription, code: "failed") }
+            }
+        }
+        if let followed, !sources.contains(.system) {
+            emitStartTiming("capture-started")
+            let host = AudioSessionHost(audio: audio, sources: sources, configuration: configuration, muted: muted, paused: paused)
+            host.independent = followed
+            host.controls()
+            host.state()
+            dispatchMain()
+        }
         configuration.width = 2
         configuration.height = 2
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
@@ -670,7 +731,7 @@ func cmdAudioRecord() {
         configuration.capturesAudio = sources.contains(.system)
         configuration.excludesCurrentProcessAudio = true
         if #available(macOS 15.0, *) {
-            configuration.captureMicrophone = sources.contains(.mic)
+            configuration.captureMicrophone = sources.contains(.mic) && followed == nil
             configuration.microphoneCaptureDeviceID = micID
         }
         let content = try awaitResult { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
@@ -680,8 +741,9 @@ func cmdAudioRecord() {
         let host = AudioSessionHost(audio: audio, sources: sources, configuration: configuration, muted: muted, paused: paused)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: host)
         host.stream = stream
+        host.independent = followed
         if sources.contains(.system) { try stream.addStreamOutput(audio, type: .audio, sampleHandlerQueue: audio.queue) }
-        if sources.contains(.mic), #available(macOS 15.0, *) {
+        if sources.contains(.mic), followed == nil, #available(macOS 15.0, *) {
             try stream.addStreamOutput(audio, type: .microphone, sampleHandlerQueue: audio.queue)
         }
         try awaitResult { try await stream.startCapture() }

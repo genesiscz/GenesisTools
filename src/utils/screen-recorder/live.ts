@@ -45,7 +45,7 @@ export const LIVE_COMMANDS = ["pause", "resume", "stop"] as const;
 export type LiveCommand = (typeof LIVE_COMMANDS)[number];
 export const LIVE_STATES = RECORDER_STATES;
 export type LiveState = (typeof LIVE_STATES)[number];
-export const LIVE_EVENTS = ["state", "frame", "displays", "warning", "progress", "ended"] as const;
+export const LIVE_EVENTS = ["state", "frame", "displays", "warning", "microphone", "progress", "ended"] as const;
 export type LiveEvent = (typeof LIVE_EVENTS)[number];
 
 /** macOS refuses a Unix socket path longer than 103 bytes. */

@@ -49,6 +49,7 @@ Needs **Accessibility** access for the calling process (System Settings > Privac
 | Speech | `live-speech` |
 | On the screen | `confirm`, `live-status` |
 | State | `snapshot`, `restore`, `record` |
+| Calls | `call-tree`, `audio-inputs` |
 
 `hittest` takes screen coordinates and no `--app`. `apps`, `hotkey`, `snapshot`, `restore`,
 `record`, `live-speech`, `live-status`, `confirm` and `ocr --image` also run without one.
@@ -57,6 +58,17 @@ Needs **Accessibility** access for the calling process (System Settings > Privac
 after `--pause-ms` of silence), `final` (the careful text after `--end-ms`) and `error`. It needs no permission: the
 caller owns the microphone and writes 16-bit mono PCM to its stdin. A language whose model is not on the Mac is
 downloaded by macOS once. See [the decision](../../docs/adr/0103-live-talk.md).
+
+`call-tree --pid N` prints an app's windows as plain nodes (role, label, value, DOM id, DOM classes, frame) for a parser
+outside this tool. `complete` is false when a limit, or an element that went away during the walk, cut the tree, and
+`windowStates` says which windows are visible, covered or hidden. It writes nothing to the app. `audio-inputs` lists the
+processes that use a microphone now, each with the app it works for and the input devices it has open (id, name,
+transport); it needs no permission. `call-tree --serve` answers
+both, one JSON line for each JSON line on stdin.
+
+`audio-record --mic-follow call|system|off [--call-apps <bundle ids>]` changes the microphone while it records and reports
+each change as a `microphone` event. See
+[the decision](../../docs/adr/0124-meetings-the-microphone-follows-the-call.md).
 
 All output is JSON on stdout: `{"ok": true, ...}` or `{"ok": false, "error": "..."}`.
 

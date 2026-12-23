@@ -151,10 +151,12 @@ describe("a countdown that ends when the movie records", () => {
         const events: string[] = [];
         const excluded: number[][] = [];
         const framed: Array<string | undefined> = [];
+        const recorder = Promise.withResolvers<void>();
         let liveId = "";
         const spy = spyOn(captureRunner, "runCapturePlanWithSignal").mockImplementation(
             async ({ plan, onRecording }) => {
                 events.push("recorder starts");
+                recorder.resolve();
                 excluded.push(plan.capture?.excludeWindowIds ?? []);
                 // ax-tool's arming: longer than what is left of the last second.
                 await Bun.sleep(400);
@@ -186,7 +188,8 @@ describe("a countdown that ends when the movie records", () => {
                     await Bun.sleep(20);
                     events.push("last second");
                     hold.lastSecond({ excludeWindowIds: [77] });
-                    await Bun.sleep(250);
+                    // A recorder that waited for zero would never start here, so the test would end at its time limit.
+                    await recorder.promise;
                     events.push("last tick ends");
                     await hold.until;
                     events.push("zero");

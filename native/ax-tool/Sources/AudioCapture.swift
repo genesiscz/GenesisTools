@@ -471,7 +471,9 @@ final class AudioTrack {
               let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate, rate > 0 else {
             return false
         }
-        return Int((CMTimeGetSeconds(CMTimeSubtract(end, expected)) * rate).rounded()) > 0
+        // The same 5 ms as between two buffers: a device clock drifts a few samples from the host clock in one segment,
+        // and that is no lost sound.
+        return Int((CMTimeGetSeconds(CMTimeSubtract(end, expected)) * rate).rounded()) > Int(0.005 * rate)
     }
 
     func finishSidecar() {

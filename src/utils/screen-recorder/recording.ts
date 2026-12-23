@@ -44,6 +44,7 @@ import { DisplayBook, type DisplayInterval } from "./display-book";
 import type { DisplayChoice } from "./display-choice";
 import { type RecordingFinish, runRecordingFinish } from "./finish";
 import { type LiveEntry, type LiveEntryChange, type LiveEvent, LiveRecordingServer } from "./live";
+import type { MicrophoneChange, MicrophoneFollow } from "./microphone";
 import {
     type AudioOwnership,
     PieceCaptures,
@@ -237,6 +238,11 @@ export interface PieceFailureRule {
     recorded?(): Promise<void>;
 }
 
+/** `14:07`, for a warning a person reads. */
+function clockTime(at: Date): string {
+    return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
 /** The keys of a capture request a kind adds beside the shared settings (its recorder's own). */
 export type PieceRequestExtras = Partial<Omit<CaptureRequest, "target" | "outDir" | "hooks" | "audio" | "durationSec">>;
 
@@ -263,6 +269,8 @@ export interface RecorderHooks {
     onAudioSegment?: (segment: AudioSegment) => void;
     onAudioLevels?: RecorderAudioOptions["onLevels"];
     onAudioWarning?: (warning: string) => void;
+    /** The microphone of the continuous sound: the first one, each change, and that none records. */
+    onMicrophone?: (change: MicrophoneChange) => void;
     /** What the status says about never-capture windows changed (`RecorderConfig.neverCapture`). */
     onCaptureBlockers?: (status: CaptureBlockersStatus) => void;
     /** Before the first piece, once the socket listens; a throw ends the recording (`onError`). */
@@ -354,6 +362,8 @@ export interface RecorderConfig<S> {
     audio: AudioState;
     /** Unset preserves the shared core's continuous session behavior; Meetings passes its own setting. */
     audioMode?: "pieces" | "session";
+    /** The microphone of the continuous sound follows the call or the default input. Unset: it stays. */
+    microphoneFollow?: MicrophoneFollow;
     /** Capture only an independent audio session. Never open a display or fall back to frame pieces. */
     soundOnly?: boolean;
     /** SIGTERM and SIGINT stop the recording while its captures run (a recorder process of its own). */
@@ -1222,6 +1232,12 @@ export class FrameRecording<S = unknown> extends RecorderControl {
                 request: { sources: this.sound.sources, micDeviceId: this.sound.micDevice },
                 withoutScreen: this.config.soundOnly,
                 preferTap: this.neverCaptureSetup?.preferTap === true,
+                microphoneFollow: this.config.microphoneFollow,
+                onMicrophone: (change) => {
+                    if (!retired) {
+                        this.microphoneChanged(change);
+                    }
+                },
                 onSystemPath: (path) => {
                     if (!retired) {
                         this.noteNeverCapture({ sound: path });
@@ -1306,6 +1322,31 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         hooks.onSoundPath?.(this.currentSoundPath);
     }
 
+    private microphoneChanged(change: MicrophoneChange): void {
+        const { microphone, lostMs, cause } = change;
+        const atMs = Date.parse(change.at);
+        const { microphone: before, ...sound } = this.sound;
+        this.sound = { ...sound, ...(microphone ? { microphone } : {}) };
+        log.info({ id: this.config.live.id, before: before?.name, ...change }, "the microphone of the recording");
+
+        if (!microphone) {
+            const reason = cause ?? "no microphone";
+            this.config.hooks.onAudioChange?.({ kind: "failure", source: "mic", atMs, reason });
+            this.soundWarning(`No microphone recorded from ${clockTime(new Date(atMs))} on: ${reason}.`);
+        } else if (lostMs) {
+            this.config.hooks.onAudioChange?.({
+                kind: "device",
+                source: "mic",
+                atMs: atMs - lostMs,
+                untilMs: atMs,
+                reason: cause,
+            });
+        }
+
+        this.emit("microphone", { ...change });
+        this.config.hooks.onMicrophone?.(change);
+    }
+
     private async restartSound(error: Error): Promise<void> {
         this.config.hooks.onAudioChange?.({ kind: "failure", atMs: Date.now(), reason: error.message });
         const now = performance.now();
@@ -1315,7 +1356,7 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
         this.lastSoundRestart = now;
         const at = new Date();
-        const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+        const time = clockTime(at);
         this.soundWarning(
             `The continuous sound stopped at ${time} (${error.message}); an immediate restart was requested.`
         );
@@ -1334,8 +1375,10 @@ export class FrameRecording<S = unknown> extends RecorderControl {
         }
 
         const now = new Date();
-        const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        const time = clockTime(now);
         this.currentSoundPath = { path: "pieces", since: now.toISOString(), reason };
+        // Each piece opens a microphone of its own and does not say which.
+        this.sound = { ...this.sound, microphone: undefined };
         if (this.phase === "recording" && this.captures.running.size > 0) {
             this.capturesReplacedForSound = new Set(this.captures.running.values());
             this.captures.abortAll();
