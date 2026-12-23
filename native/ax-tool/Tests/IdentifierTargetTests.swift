@@ -47,6 +47,18 @@ final class IdentifierTargetTests: XCTestCase {
         }
     }
 
+    func testAnUnknownIdentifierSaysThatRowsOfALongListWereNotRead() {
+        var table = row(1, nil, role: "AXTable")
+        table["childrenOmitted"] = "1792 of 1811 rows were not read; scroll the list to bring them into view"
+
+        XCTAssertThrowsError(try resolveIdentifierTarget("row-900", app: "Genesis", depth: 20,
+                                                         windows: [window(0, "Main", [table])])) { error in
+            let message = (error as? SnapshotError)?.errorDescription ?? ""
+            XCTAssertTrue(message.contains("window 0: 1792 of 1811 rows were not read"), message)
+            XCTAssertTrue(message.contains("see --query"), message)
+        }
+    }
+
     // The failure this diagnostic exists for: the identifier is correct in the app's source, and
     // every element reports the container's one instead.
     func testAPropagatedIdentifierIsNamedWhenTheLookupFindsNothing() {

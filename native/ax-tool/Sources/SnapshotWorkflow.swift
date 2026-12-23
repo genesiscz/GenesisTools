@@ -26,10 +26,7 @@ struct LiveHierarchySource: RowSource {
         if read == .failure, let root, !CFEqual(element, root) {
             throw UnreadableChildren(read.rawValue)
         }
-        guard read != .cannotComplete else {
-            throw ObservedTreeError("the app did not answer a read of its window in time (AX \(read.rawValue)); it is busy, "
-                + "so observe again when it answers. This is no evidence of an empty window")
-        }
+        try answered(read)
         guard read == .success || read == .attributeUnsupported || read == .noValue else {
             throw ObservedTreeError("AX tree read failed (\(read.rawValue)); refresh instead of assuming an empty subtree",
                                     vanished: read == .invalidUIElement)
@@ -37,15 +34,34 @@ struct LiveHierarchySource: RowSource {
         return raw as? [AXUIElement] ?? []
     }
 
-    func count(_ element: AXUIElement, _ name: String) -> Int? {
-        var count: CFIndex = 0
-        return AXUIElementGetAttributeValueCount(element, name as CFString, &count) == .success ? count : nil
+    private func answered(_ read: AXError) throws {
+        guard read != .cannotComplete else {
+            throw ObservedTreeError("the app did not answer a read of its window in time (AX \(read.rawValue)); it is busy, "
+                + "so observe again when it answers. This is no evidence of an empty window")
+        }
     }
 
-    func elements(_ element: AXUIElement, _ name: String, limit: Int) -> [AXUIElement] {
+    func count(_ element: AXUIElement, _ name: String) throws -> Int? {
+        var count: CFIndex = 0
+        let read = AXUIElementGetAttributeValueCount(element, name as CFString, &count)
+        try answered(read)
+        return read == .success ? count : nil
+    }
+
+    func elements(_ element: AXUIElement, _ name: String, limit: Int) throws -> [AXUIElement] {
+        guard limit > 0 else { return [] }
         var values: CFArray?
-        guard limit > 0, AXUIElementCopyAttributeValues(element, name as CFString, 0, limit, &values) == .success else { return [] }
-        return values as? [AXUIElement] ?? []
+        let read = AXUIElementCopyAttributeValues(element, name as CFString, 0, limit, &values)
+        try answered(read)
+        return read == .success ? values as? [AXUIElement] ?? [] : []
+    }
+
+    func element(_ element: AXUIElement, _ name: String) throws -> AXUIElement? {
+        var raw: CFTypeRef?
+        let read = AXUIElementCopyAttributeValue(element, name as CFString, &raw)
+        try answered(read)
+        guard read == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return (raw as! AXUIElement)
     }
 
     func actionNames(of element: AXUIElement) -> [String] {
@@ -604,7 +620,7 @@ private func observedTree(_ window: AXUIElement, depth: Int, scope: String) thro
     workflowBulkUsed = false
     let live = LiveHierarchySource(root: window)
     let reader = scope != "chrome" && ProcessInfo.processInfo.environment["AX_TOOL_NO_BULK"] == nil ? BulkHierarchyReader() : nil
-    let lists = scope == "chrome" ? nil : LongLists(in: window, source: live)
+    let lists = scope == "chrome" ? nil : try LongLists(in: window, source: live, expired: workflowExpired)
     func partsSource(everyRow: Bool) -> HierarchySource? {
         guard let lists, !lists.isEmpty else { return nil }
         return LongListSource(lists: lists, everyRow: everyRow, live: live) { part in
@@ -2588,6 +2604,9 @@ func cmdAct(appName _: String) {
             inputGate.release(try inputGate.press({ down.markSynthetic().postToPid(pid) }, release: { up.markSynthetic().postToPid(pid) }))
             Thread.sleep(forTimeInterval: 0.01)
         }
+        // The user can act after the last character too. Without this the reply is a failure with no refusal,
+        // which ends a live session.
+        try inputGate.check()
     case "key":
         // Every refusal below comes before the key is posted, so it is reported as not started;
         // "uncertain" there told the caller a key might have landed when none had.

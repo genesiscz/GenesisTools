@@ -192,7 +192,9 @@ extension LiveNotifications {
             elements.append(element)
             found.append(ReactionElement(label: identity.label, text: value ?? "",
                                          enabled: (values["AXEnabled"] as? NSNumber)?.boolValue != false && role != "AXStaticText"))
-            let list = LongList(element, role: role, source: LiveHierarchySource())
+            // A busy app: the next poll reads this list again. To ask it for every row would make it busier.
+            let list: LongList?
+            do { list = try LongList(element, role: role, source: LiveHierarchySource()) } catch { continue }
             if depth < 50, let children = list?.children ?? values["AXChildren"] as? [AXUIElement] {
                 stack.append(contentsOf: children.reversed().map { ($0, depth + 1) })
             }

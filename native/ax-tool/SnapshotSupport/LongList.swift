@@ -11,10 +11,13 @@ public let longListRows = 40
 
 /// A source that can count and take a part of an array attribute without its whole content.
 public protocol RowSource: HierarchySource {
-    /// nil when the attribute is unsupported or failed to read.
-    func count(_ element: AXUIElement, _ name: String) -> Int?
-    /// The first `limit` values of an attribute that holds elements.
-    func elements(_ element: AXUIElement, _ name: String, limit: Int) -> [AXUIElement]
+    /// nil when the attribute is unsupported or failed to read. These three throw when the app did not answer:
+    /// that is no empty list, and a read of the whole list would make a busy app busier.
+    func count(_ element: AXUIElement, _ name: String) throws -> Int?
+    /// The first `limit` values of an attribute that holds a list of elements.
+    func elements(_ element: AXUIElement, _ name: String, limit: Int) throws -> [AXUIElement]
+    /// The value of an attribute that holds one element, which a ranged list read refuses.
+    func element(_ element: AXUIElement, _ name: String) throws -> AXUIElement?
 }
 
 /// A list of which only a part is read.
@@ -28,18 +31,19 @@ public struct LongList {
     var omitted: String { "\(rows - shown.count) of \(rows) rows were not read; scroll the list to bring them into view" }
 
     /// nil for every other element, for a short list, and for a list that cannot tell its visible rows.
-    public init?(_ element: AXUIElement, role: String?, source: RowSource) {
+    public init?(_ element: AXUIElement, role: String?, source: RowSource) throws {
         let hasRows = role == "AXTable" || role == "AXOutline"
         guard hasRows || role == "AXList" || role == "AXGrid" else { return nil }
 
         let (all, visible) = hasRows ? ("AXRows", "AXVisibleRows") : (kAXChildrenAttribute as String, "AXVisibleChildren")
-        guard let rows = source.count(element, all), rows > longListRows,
-              let count = source.count(element, visible), count < rows else { return nil }
+        guard let rows = try source.count(element, all), rows > longListRows,
+              let count = try source.count(element, visible), count < rows else { return nil }
 
         self.rows = rows
         // A list that calls none of its rows visible still has rows. The first ones say more than nothing.
-        shown = count > 0 ? source.elements(element, visible, limit: count) : source.elements(element, all, limit: longListRows)
-        rest = hasRows ? source.elements(element, "AXColumns", limit: longListRows) + source.elements(element, "AXHeader", limit: 1) : []
+        shown = try count > 0 ? source.elements(element, visible, limit: count) : source.elements(element, all, limit: longListRows)
+        let header = try hasRows ? source.element(element, "AXHeader") : nil
+        rest = try hasRows ? source.elements(element, "AXColumns", limit: longListRows) + [header].compactMap { $0 } : []
     }
 }
 
@@ -57,14 +61,14 @@ public struct LongLists {
     ]
 
     /// Level by level, because a list is near the window. `limit` bounds the round trips in a window of many parts.
-    public init(in root: AXUIElement, source: RowSource, limit: Int = 400) {
+    public init(in root: AXUIElement, source: RowSource, limit: Int = 400, expired: () -> Bool = { false }) throws {
         var queue: [(element: AXUIElement, path: [AXUIElement])] = [(root, [])]
         var next = 0
-        while next < queue.count, next < limit {
+        while next < queue.count, next < limit, !expired() {
             let (element, path) = queue[next]
             next += 1
             let role = source.attribute(element, kAXRoleAttribute as String) as? String
-            if let list = LongList(element, role: role, source: source) {
+            if let list = try LongList(element, role: role, source: source) {
                 lists[element] = list
                 ancestors.formUnion(path)
             } else if path.isEmpty || Self.containers.contains(role ?? ""), queue.count < limit {
