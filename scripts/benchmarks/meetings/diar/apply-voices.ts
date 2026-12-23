@@ -18,7 +18,7 @@
  * An answer that the store holds already changes nothing, so a run that stopped can be started again. A line that now
  * shows another name than such an answer is listed and left as it is: a later decision gave it that name.
  * An answer about a `room` clip touches only a microphone sample, one about a `call` clip only a call sample. An answer
- * that does not say its side touches no sample when samples of both sides match its seconds.
+ * that does not say its side touches no sample: the person can have heard the other side in these seconds.
  *
  * Before the first write it copies the voice library and the record and journal of every meeting that it names to
  * `<genesis-tools>/backups/meetings/<time>-heard-voices/` (a correction also takes back suggestions in other meetings;
@@ -63,13 +63,13 @@ const CANNOT_TELL = "cannot-tell";
 const SAME_SEC = 0.01;
 
 /**
- * The saved samples of an answer's seconds, on the side the person heard. `bothSides`: the answer does not say its
- * side and both sides hold such a sample, so none is taken.
+ * The saved samples of an answer's seconds. `saved`: those on the side the person heard, which the answer may change.
+ * `matched` has the samples of both sides when the answer does not say its side, and then `saved` is empty.
  */
 export function samplesOfAnswer<T extends { meeting: string; seat: "mic" | "call"; fromSec: number; toSec: number }>(
     samples: readonly T[],
     answer: { meeting: string; from: number; to: number; side?: string }
-): { saved: T[]; bothSides: boolean } {
+): { saved: T[]; matched: T[] } {
     const timed = samples.filter(
         (sample) =>
             sample.meeting === answer.meeting &&
@@ -77,12 +77,12 @@ export function samplesOfAnswer<T extends { meeting: string; seat: "mic" | "call
             Math.abs(sample.toSec - answer.to) < SAME_SEC
     );
     const seat = answer.side === "room" ? "mic" : answer.side === "call" ? "call" : undefined;
-    if (seat) {
-        return { saved: timed.filter((sample) => sample.seat === seat), bothSides: false };
+    if (!seat) {
+        return { saved: [], matched: timed };
     }
 
-    const bothSides = new Set(timed.map((sample) => sample.seat)).size > 1;
-    return { saved: bothSides ? [] : timed, bothSides };
+    const saved = timed.filter((sample) => sample.seat === seat);
+    return { saved, matched: saved };
 }
 
 /** The names a meeting shows on an answered line now, when one of them is not the answered person. */
@@ -138,11 +138,9 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
     const shown = new Map<string, Array<{ sourceIndex?: number; speaker: string }>>();
     const overruled: string[] = [];
     for (const answer of answers) {
-        const { saved, bothSides } = samplesOfAnswer(samples, answer);
-        if (bothSides) {
-            out.println(
-                `${answer.meeting} ${answer.from}s: samples of both sides and no side in the answer, so no sample changes`
-            );
+        const { saved, matched } = samplesOfAnswer(samples, answer);
+        if (matched.length > saved.length) {
+            out.println(`${answer.meeting} ${answer.from}s: the answer does not say its side, so no sample changes`);
         }
 
         if (answer.answer === SEVERAL || answer.answer === SOMEONE_ELSE) {
@@ -159,8 +157,9 @@ async function apply(client: MeetingsClient, answers: readonly Answer[], write: 
             continue;
         }
 
-        const heard = saved.filter((sample) => !(sample.heard && same(sample.owner.name, answer.answer)));
-        if (saved.length > 0 && heard.length === 0) {
+        const isHeard = (sample: (typeof samples)[number]) => sample.heard && same(sample.owner.name, answer.answer);
+        const heard = saved.filter((sample) => !isHeard(sample));
+        if (matched.length > 0 && matched.every(isHeard)) {
             let entries = shown.get(answer.meeting);
             if (!entries) {
                 entries = (await client.call("meeting.transcript", { ref: answer.meeting })).entries;

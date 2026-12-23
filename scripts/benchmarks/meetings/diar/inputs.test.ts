@@ -245,8 +245,15 @@ describe("what an answer may change in the store", () => {
         expect(seats("room")).toEqual(["mic"]);
         expect(seats("call")).toEqual(["call"]);
         expect(seats("unknown")).toEqual([]);
-        expect(samplesOfAnswer(samples, answer)).toEqual({ saved: [], bothSides: true });
-        expect(samplesOfAnswer(samples.slice(0, 1), answer).saved).toHaveLength(1);
+        expect(samplesOfAnswer(samples, answer)).toEqual({ saved: [], matched: samples });
+    });
+
+    it("changes no sample for an answer without a side, also when only one side has a sample", () => {
+        for (const only of samples) {
+            for (const side of [undefined, "unknown"]) {
+                expect(samplesOfAnswer([only], { ...answer, side })).toEqual({ saved: [], matched: [only] });
+            }
+        }
     });
 
     it("says which other name an answered line shows now", () => {
