@@ -109,6 +109,22 @@ describe("isInsideDir", () => {
         }
     });
 
+    test("a file that is not there is judged by where its folder really is", () => {
+        const root = tempRoot("inside-missing-");
+        const outside = tempRoot("inside-missing-outside-");
+        const alias = join(outside, "alias");
+        symlinkSync(root, alias);
+        symlinkSync(outside, join(root, "escape"));
+
+        try {
+            expect(isInsideDir(alias, join(alias, "gone.txt"))).toBe(true);
+            expect(isInsideDir(realpathSync(root), join(realpathSync(root), "escape", "new.txt"))).toBe(false);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
     test("a symlink inside the root that points back INSIDE it stays inside", () => {
         const root = tempRoot("inside-loop-");
         const real = join(root, "real");
