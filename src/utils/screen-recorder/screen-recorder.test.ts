@@ -673,6 +673,8 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     class PathRecorder extends NativeFrameRecorder {
         readonly pieces: CaptureResult[] = [];
         private attached = Promise.withResolvers<void>();
+        /** Resolves when the first piece's result is kept. */
+        readonly firstKept = Promise.withResolvers<void>();
         /** Holds the end of a piece until the test is where it wants to be, however slow the Mac is. */
         mayRotate?: Promise<void>;
         longs = 0;
@@ -708,6 +710,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             const kept = async (piece: Promise<CaptureResult>) => {
                 const result = await piece;
                 this.pieces.push(result);
+                this.firstKept.resolve();
                 return result;
             };
             return {
@@ -809,9 +812,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 firstMayEnd.resolve();
                 expect(await piece(2)).toBe(true);
 
-                while (recorder.pieces.length === 0) {
-                    await Bun.sleep(5);
-                }
+                await withTimeout(recorder.firstKept.promise, 5000, new Error("the first piece was not kept in 5 s"));
 
                 // Chosen while muted, the microphone is the one the unmute records.
                 expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });

@@ -224,8 +224,12 @@ if (args[0] === "audio-record") {
         const { waitForPath } = await import("@genesiscz/utils/fs/watcher");
         void (async () => {
             for (const [index, change] of changes.entries()) {
-                if (index > 0) {
-                    await waitForPath(join(outDir, "..", `microphone-${index}`), { timeoutMs: 15_000 });
+                // A file that never came means the test gave up; a later event would claim a change it never made.
+                if (
+                    index > 0 &&
+                    !(await waitForPath(join(outDir, "..", `microphone-${index}`), { timeoutMs: 15_000 }))
+                ) {
+                    break;
                 }
                 print(change, "stderr");
             }
