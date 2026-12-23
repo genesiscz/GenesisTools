@@ -154,7 +154,7 @@ func cmdScreenshot(appName: String, path: String) {
 
     // --crop x,y,w,h in PIXELS of the captured image (retina px, origin top-left)
     if let cropStr = argValue("--crop") {
-        let p = cropStr.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let p = commaIntegers(cropStr)
         guard p.count == 4 else { errorExit("--crop format: x,y,w,h (pixels of the captured image)") }
         let rect = CGRect(x: p[0], y: p[1], width: p[2], height: p[3])
         guard let cropped = cgImage.cropping(to: rect) else {

@@ -103,7 +103,7 @@ private func recordOptions(startWarnings: [String]) -> RecordOptions {
     }
     var region: CGRect?
     if let raw = argValue("--region") {
-        let parts = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        let parts = commaNumbers(raw)
         guard parts.count == 4, parts[2] > 0, parts[3] > 0 else {
             errorExit("--region must be x,y,w,h in global screen points", code: "invalid-argument")
         }
