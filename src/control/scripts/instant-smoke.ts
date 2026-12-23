@@ -2,8 +2,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { summarizeSample } from "@genesiscz/utils/math";
 import { withFixture, withScratch } from "../lib/bench/fixture";
+import { lastState } from "../lib/bench/fixture-log";
 import { ComputerUse } from "../lib/computer-use/session";
 import { setCursorFeedbackEnabled } from "../lib/runner";
+import { type PhraseProof, type PhraseState, phraseArrived, phraseState } from "./smoke-checks";
 
 /**
  * Plain commands on the real native side: from the text to the input that the window received, without a model.
@@ -14,7 +16,6 @@ Says 50 commands (25 in Czech) and 20 sentences that must start nothing to a tes
 
 const down = 1;
 const up = -1;
-type Proof = { key: string } | { event: string } | { text: string } | { x: number } | { y: number };
 const keys = {
     top: "home",
     end: "end",
@@ -33,7 +34,7 @@ const keys = {
     escape: "escape",
     palette: "cmd-shift-p",
 };
-const phrases: Array<[string, Proof]> = [
+const phrases: Array<[string, PhraseProof]> = [
     ["scroll down", { y: down }],
     ["please scroll down", { y: down }],
     ["page up", { y: up }],
@@ -108,15 +109,6 @@ const tricks = [
     "scroll down\nclick Save",
 ];
 
-interface Seen {
-    events: string[];
-    /** When the last input arrived, in milliseconds since 1970. */
-    at: number;
-    texts: string[];
-    x: number;
-    y: number;
-}
-
 if (Bun.argv.includes("--help")) {
     out.print(help);
     process.exit(0);
@@ -138,9 +130,12 @@ await withScratch("instant", (folder) =>
                 close() {},
             }),
         });
-        const read = () => (rows().findLast((row) => row.kind === "state") as { state?: Seen } | undefined)?.state;
+        const read = () => {
+            const state = lastState(rows());
+            return state === undefined ? undefined : phraseState.parse(state);
+        };
         /** The fixture writes its state ten times a second. */
-        async function settled(changed: (now: Seen) => boolean) {
+        async function settled(changed: (now: PhraseState) => boolean) {
             const deadline = performance.now() + 800;
             for (;;) {
                 const now = read();
@@ -166,29 +161,19 @@ await withScratch("instant", (folder) =>
             await live.observe();
             for (const [phrase, proof] of phrases) {
                 const before = await settled(() => true);
-                const count = before.events.length;
-                const arrived = (now: Seen) => {
-                    if ("x" in proof) {
-                        return Math.sign(now.x - before.x) === proof.x;
-                    }
-                    if ("y" in proof) {
-                        return Math.sign(now.y - before.y) === proof.y;
-                    }
-                    if ("text" in proof) {
-                        return now.texts.includes(proof.text);
-                    }
-                    const wanted = "key" in proof ? `key ${proof.key}` : proof.event;
-                    return now.events.length === count + 1 && now.events.at(-1) === wanted;
-                };
+                const arrived = (now: PhraseState) => phraseArrived(proof, before, now);
                 const calls = live.timings.length;
                 await Bun.sleep(450);
                 const spoken = Date.now();
                 const start = performance.now();
                 const result = await say(phrase);
                 const doneMs = performance.now() - start;
-                const now = await settled(arrived);
-                const inputMs = now.at - spoken;
-                const pass = result.ok && result.pace === "instant" && arrived(now);
+                const first = await settled(arrived);
+                const inputMs = first.at - spoken;
+                // A second input can arrive in a later write of the state.
+                await Bun.sleep(250);
+                const now = await settled(() => true);
+                const pass = result.ok && result.pace === "instant" && arrived(first) && arrived(now);
                 times.push(inputMs);
                 if (!pass) {
                     failures.push(phrase);
