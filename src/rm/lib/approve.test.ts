@@ -2620,7 +2620,8 @@ describe("one window for several requests", () => {
         // An agent deleted a build folder, made it again and deleted it again: two copies of one path wait.
         const path = join(base, "batch-two-copies", "F13", "out.txt");
         const verdict = { kind: "ask" as const, rule: "default", reason: "no rule allows it" };
-        const askAside = (content: string, name: string): RmRequest => {
+        // The window lists the older request first, and two requests of one millisecond have no older one.
+        const askAside = (content: string, name: string, askedAt: number): RmRequest => {
             mkdirSync(dirname(path), { recursive: true });
             writeFileSync(path, content);
             const aside = moveAside({
@@ -2629,19 +2630,22 @@ describe("one window for several requests", () => {
                 batchId: newBatchId(),
                 root: join(base, "aside", name),
             });
-            return createRmRequest({
-                kind: "delete",
-                caller: AGENT,
-                cwd: base,
-                reason: null,
-                targets: aside.moved,
-                asideDir: aside.dir,
-            });
+            return createRmRequest(
+                {
+                    kind: "delete",
+                    caller: AGENT,
+                    cwd: base,
+                    reason: null,
+                    targets: aside.moved,
+                    asideDir: aside.dir,
+                },
+                undefined,
+                new Date(askedAt)
+            );
         };
-        const first = askAside("first build", "batch-two-copies-1");
-        // The window lists the older request first, and two of one millisecond have no older one.
-        while (new Date().toISOString() <= first.createdAt) {}
-        const second = askAside("second build", "batch-two-copies-2");
+        const now = Date.now();
+        const first = askAside("first build", "batch-two-copies-1", now - 1000);
+        const second = askAside("second build", "batch-two-copies-2", now);
         const [firstCopy, secondCopy] = [first, second].map((request) => request.targets[0]?.stored ?? "");
         const prompts: ApprovalPrompt[] = [];
         // The person unticks the first copy: the window names the ticked row by where it waits.
