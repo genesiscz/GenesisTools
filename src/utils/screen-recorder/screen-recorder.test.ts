@@ -31,6 +31,7 @@ import {
     relaunchApps,
 } from "./capture-blockers";
 import {
+    type AudioSource,
     type DisplayEntry,
     OCR_READ_DEFAULTS,
     RECORDER_DISPATCH,
@@ -72,6 +73,7 @@ import {
 } from "./native";
 import { blockInFrame, changedAreas, mergeAreaRead, planRead } from "./ocr-region";
 import { PeekabooFrameRecorder, peekabooCaptureError } from "./peekaboo";
+import * as processes from "./process";
 import { type ScreenRect, type UnrecordableReason, unrecordableReason, type WindowFacts } from "./recordable-window";
 import { PieceCaptures, type SessionCapture } from "./session";
 import { LibraryRecording, startRecording } from "./start";
@@ -408,7 +410,6 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
     });
 
     test("a deadline without a native reply recovers written frames and still rejects an empty piece", async () => {
-        const processes = await import("./process");
         const run = spyOn(processes, "runCaptureProcess").mockResolvedValue({
             exitCode: 137,
             stdout: "",
@@ -454,7 +455,6 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
     });
 
     test("a capture's frame source and its never-capture apps come back in the result", async () => {
-        const processes = await import("./process");
         const dimmer = {
             pid: 7,
             name: "Dimmer",
@@ -489,7 +489,6 @@ describe("native capture over --control-stdin (a fake ax-tool)", () => {
     });
 
     test("a capture the deadline cut after it kept frames recorded: it ends as stopped, not as a failed stream", async () => {
-        const processes = await import("./process");
         const run = spyOn(processes, "runCaptureProcess").mockResolvedValue({
             exitCode: 0,
             stdout: SafeJSON.stringify({
@@ -673,9 +672,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
     /** Counts the captures each path starts, and keeps the piece results a long capture hands back. */
     class PathRecorder extends NativeFrameRecorder {
         readonly pieces: CaptureResult[] = [];
-        readonly twoRotated = Promise.withResolvers<void>();
-        /** Holds the end of a piece until the test is where it wants to be, however slow the Mac is. */
-        mayRotate?: Promise<void>;
+        private attached = Promise.withResolvers<void>();
         longs = 0;
         captures = 0;
 
@@ -685,6 +682,12 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 launch: (argv) => argv,
                 rotateGraceMs,
             });
+        }
+
+        /** Resolves when the next piece takes the waiting capture on. */
+        takenOn(): Promise<void> {
+            this.attached = Promise.withResolvers<void>();
+            return withTimeout(this.attached.promise, 5000);
         }
 
         override async capture(request: CaptureRequest, signal?: AbortSignal): Promise<CaptureResult> {
@@ -700,14 +703,9 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             }
 
             this.longs += 1;
-            const kept = async (piece: Promise<CaptureResult>, rotated: boolean) => {
+            const kept = async (piece: Promise<CaptureResult>) => {
                 const result = await piece;
                 this.pieces.push(result);
-
-                if (rotated && this.pieces.length === 2) {
-                    this.twoRotated.resolve();
-                }
-
                 return result;
             };
             return {
@@ -717,13 +715,13 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 get outDir() {
                     return long.outDir;
                 },
-                attach: (piece) => long.attach(piece),
-                fits: (next) => long.fits(next),
-                rotate: async (outDir) => {
-                    await this.mayRotate;
-                    return kept(long.rotate(outDir), true);
+                attach: (piece) => {
+                    long.attach(piece);
+                    this.attached.resolve();
                 },
-                stop: (options) => kept(long.stop(options), false),
+                fits: (next) => long.fits(next),
+                rotate: (outDir) => kept(long.rotate(outDir)),
+                stop: (options) => kept(long.stop(options)),
             };
         }
     }
@@ -747,99 +745,41 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         }
     }
 
-    test("three pieces run in one process, each closed into its own piece folder", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop");
-        const processes = await import("./process");
-        const spawns = spyOn(processes, "runCaptureProcess");
-
-        try {
+    test("a process that dies at a rotate, refuses it or never answers it keeps its piece's frames, and a new process takes the next piece", async () => {
+        // At once: each case waits out a piece and starts processes of its own.
+        const run = async (mode: string, rotateGraceMs?: number) => {
+            const root = mkdtempSync(join(tmpdir(), "long-capture-"));
+            const folder = join(root, "rec");
+            const recorder = new PathRecorder(`--fixture-until-stop-${mode}`, rotateGraceMs);
             const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
 
             try {
-                await withTimeout(recorder.twoRotated.promise, 5000, new Error("two pieces did not rotate"));
+                // d1-2 was reserved for the rotate the process never took: the next piece gets d1-3. Without an answer to
+                // a refusal, or with the default grace, it comes 30 s later.
+                const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
+                expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
+                expect(existsSync(join(folder, ".pieces", "d1-2"))).toBe(false);
             } finally {
                 await recording.stop();
             }
 
-            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
-            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
-            expectOwnFolders(recorder, folder);
-        } finally {
-            spawns.mockRestore();
-        }
-    });
-
-    test("a process that dies at a rotate keeps its piece's frames, and a new process takes the next piece", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-dies-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop-dies");
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
-
-        try {
-            // d1-2 was reserved for the rotate the dead process never took: the next piece gets d1-3.
-            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
-            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
-            expect(existsSync(join(folder, ".pieces", "d1-2"))).toBe(false);
-        } finally {
-            await recording.stop();
-        }
-
-        expect(recorder.longs).toBeGreaterThanOrEqual(2);
-        expect(recorder.pieces[0]).toMatchObject({ endedEarly: "stream-error", frames: [{ reason: "salvaged" }] });
-        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
-    });
-
-    test("a refused rotate ends its process with the piece's frames at once, and a new process takes the next piece", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-refuses-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop-refuses");
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
-
-        try {
-            // Without the refusal's answer the watchdog cuts the process, 30 s after the piece's length.
-            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
-            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
-            expect(existsSync(join(folder, ".pieces", "d1-2"))).toBe(false);
-        } finally {
-            await recording.stop();
-        }
-
-        expect(recorder.longs).toBeGreaterThanOrEqual(2);
-        expect(recorder.pieces[0]).toMatchObject({ frames: [{ reason: "first" }] });
-        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
-    });
-
-    test("a rotate that gets no piece event is cut after the grace, and a new process takes the next piece", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-hangs-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop-hangs", 100);
-        const recording = await startRecording({ recorder, folder, liveDir: join(root, "live"), pieceSec: 0.2 });
-        const startedAt = Date.now();
-
-        try {
-            // d1-2 was reserved for the rotate the stalled process never answered: the next piece gets d1-3.
-            const next = join(folder, ".pieces", "d1-3", "keep-0001.png");
-            expect(await waitForPath(next, { timeoutMs: 5000 })).toBe(true);
-        } finally {
-            await recording.stop();
-        }
-
-        // The piece length plus the 100 ms grace, far below the default 30 s.
-        expect(Date.now() - startedAt).toBeLessThan(5000);
-        expect(recorder.longs).toBeGreaterThanOrEqual(2);
-        expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
+            expect(recorder.longs).toBeGreaterThanOrEqual(2);
+            expect(pieceFiles(recorder, folder)[0]).toEqual([".pieces/d1-1/keep-0001.png"]);
+            return recorder.pieces[0];
+        };
+        const [died, refused, hung] = await Promise.all([run("dies"), run("refuses"), run("hangs", 100)]);
+        expect(died).toMatchObject({ endedEarly: "stream-error", frames: [{ reason: "salvaged" }] });
+        expect(refused).toMatchObject({ frames: [{ reason: "first" }] });
         // The watchdog's SIGINT ends a piece that kept frames as stopped, as the deadline of a per-piece capture does.
-        expect(recorder.pieces[0]).toMatchObject({ endedEarly: "stopped", frames: [{ reason: "first" }] });
+        expect(hung).toMatchObject({ endedEarly: "stopped", frames: [{ reason: "first" }] });
     });
 
-    test("a mute and an unmute reach the same process live, and the pieces after them go on in it", async () => {
+    test("live changes reach one process while a piece runs and while it waits between two, and every piece goes on in it", async () => {
         const root = mkdtempSync(join(tmpdir(), "long-capture-sound-"));
         const folder = join(root, "rec");
         const recorder = new PathRecorder("--fixture-until-stop");
-        const processes = await import("./process");
         const spawns = spyOn(processes, "runCaptureProcess");
+        const sent = spyOn(NativeLiveCapture.prototype as unknown as { send: (command: unknown) => void }, "send");
         const piece = (n: number) =>
             waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 5000 });
 
@@ -848,119 +788,31 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 recorder,
                 folder,
                 liveDir: join(root, "live"),
-                pieceSec: 0.3,
+                pieceSec: 0.5,
                 audio: { mic: true },
             }).start();
 
             try {
                 expect(await piece(1)).toBe(true);
-                expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
-                // Chosen while muted, the microphone goes to the process with the unmute (set-mic, then unmute).
-                expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
-                // The next piece starts without the microphone, in the same process; the unmute adds it back live.
-                expect(await piece(2)).toBe(true);
-                await Bun.sleep(100);
-                expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
-                expect(await piece(3)).toBe(true);
-            } finally {
-                await recording.stop();
-            }
-
-            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
-            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
-        } finally {
-            spawns.mockRestore();
-        }
-    });
-
-    test("a rate change, and a microphone switch and a mute while paused between two pieces, reach the same process", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-paused-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop", 60_000);
-        const paused = Promise.withResolvers<void>();
-        recorder.mayRotate = paused.promise;
-        const processes = await import("./process");
-        const spawns = spyOn(processes, "runCaptureProcess");
-        const piece = (n: number) =>
-            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 20_000 });
-
-        try {
-            const recording = await new PiecesSoundRecording({
-                recorder,
-                folder,
-                liveDir: join(root, "live"),
-                pieceSec: 0.1,
-                audio: { mic: true },
-            }).start();
-
-            try {
-                expect(await piece(1)).toBe(true);
-                await recording.setSettings({ activeFps: 3, idleFps: 1 });
                 // The piece ends while paused: the process rotates and waits between two pieces until the resume.
                 await recording.pause();
-                paused.resolve();
                 expect(await piece(2)).toBe(true);
-
-                while (recorder.pieces.length === 0) {
-                    await Bun.sleep(5);
-                }
-
-                expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
+                await Bun.sleep(100);
+                await recording.setSettings({ activeFps: 3, idleFps: 1 });
                 expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                // Chosen while muted, the microphone is the one the unmute records.
+                expect(await recording.setAudioInput("built-in-mic")).toMatchObject({ micDevice: "built-in-mic" });
+                expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
+                expect(await recording.muteAudio("mic", true)).toMatchObject({ muted: { mic: true } });
+                const second = recorder.takenOn();
                 await recording.resume();
+                await second;
+                // This piece started without the microphone: the unmute adds it back live, and the next one still fits.
+                const third = recorder.takenOn();
+                expect(await recording.muteAudio("mic", false)).toMatchObject({ muted: { mic: false } });
+                await third;
                 expect(await piece(3)).toBe(true);
             } finally {
-                paused.resolve();
-                await recording.stop();
-            }
-
-            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
-            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
-            expectOwnFolders(recorder, folder);
-        } finally {
-            spawns.mockRestore();
-        }
-    }, 30_000);
-
-    test("a microphone chosen while a muted capture waits between two pieces is the one its unmute records", async () => {
-        const root = mkdtempSync(join(tmpdir(), "long-capture-lane-mic-"));
-        const folder = join(root, "rec");
-        const recorder = new PathRecorder("--fixture-until-stop", 60_000);
-        const muted = Promise.withResolvers<void>();
-        recorder.mayRotate = muted.promise;
-        const processes = await import("./process");
-        const spawns = spyOn(processes, "runCaptureProcess");
-        const sent = spyOn(NativeLiveCapture.prototype as unknown as { send: (command: unknown) => void }, "send");
-        const piece = (n: number) =>
-            waitForPath(join(folder, ".pieces", `d1-${n}`, "keep-0001.png"), { timeoutMs: 20_000 });
-
-        try {
-            const recording = await new PiecesSoundRecording({
-                recorder,
-                folder,
-                liveDir: join(root, "live"),
-                pieceSec: 0.1,
-                audio: { mic: true },
-            }).start();
-
-            try {
-                expect(await piece(1)).toBe(true);
-                await recording.muteAudio("mic", true);
-                await recording.pause();
-                // The first piece ends only now, so the muted process waits for the resume between two pieces.
-                muted.resolve();
-                expect(await piece(2)).toBe(true);
-
-                while (recorder.pieces.length === 0) {
-                    await Bun.sleep(5);
-                }
-
-                await recording.setAudioInput("built-in-mic");
-                await recording.muteAudio("mic", false);
-                await recording.resume();
-                expect(await piece(3)).toBe(true);
-            } finally {
-                muted.resolve();
                 await recording.stop();
             }
 
@@ -969,35 +821,71 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                 SafeJSON.stringify({ cmd: "mute", source: "mic" }),
                 SafeJSON.stringify({ cmd: "set-mic", deviceId: "built-in-mic" }),
                 SafeJSON.stringify({ cmd: "unmute", source: "mic" }),
+                SafeJSON.stringify({ cmd: "mute", source: "mic" }),
+                SafeJSON.stringify({ cmd: "set-mic", deviceId: "built-in-mic" }),
+                SafeJSON.stringify({ cmd: "unmute", source: "mic" }),
             ]);
-            // The next piece asks for that microphone, so it still fits the process.
-            expect(recorder.longs).toBe(1);
+            expect(spawns.mock.calls.map(([options]) => options.argv.includes("--until-stop"))).toEqual([true]);
+            expect([recorder.longs, recorder.captures]).toEqual([1, 0]);
+            expectOwnFolders(recorder, folder);
         } finally {
             sent.mockRestore();
             spawns.mockRestore();
         }
-        // The ceiling only: every step goes on as soon as the one before it is done.
-    }, 30_000);
+    });
 
-    describe("an unmute that is answered after its capture changed hands", () => {
-        const target: PieceTarget = { displayId: 1, label: "left", target: { kind: "display", displayId: 1 } };
+    test("a process whose stderr is read line by line hands over every line and keeps only the end", async () => {
+        const lines: string[] = [];
+        const run = await processes.runCaptureProcess({
+            argv: [
+                process.execPath,
+                "-e",
+                'await Bun.write(Bun.stderr, Array.from({ length: 4000 }, (_, n) => `${n} ${"x".repeat(60)}\\n`).join(""))',
+            ],
+            launch: (argv) => argv,
+            onStderrLine: (line) => lines.push(line),
+        });
+        expect(lines).toHaveLength(4000);
+        expect(run.stderr).toHaveLength(64 * 1024);
+        expect(run.stderr.endsWith(`${lines.at(-1)}\n`)).toBe(true);
+    });
 
-        /** Pieces of 10 ms in one long capture whose `addSource` waits for `answer`. The microphone is muted. */
-        function muted(options: { fits?: boolean } = {}) {
+    describe("a sound command while a capture waits between two pieces or changes hands", () => {
+        const on = (displayId: number): PieceTarget => ({
+            displayId,
+            label: `display ${displayId}`,
+            target: { kind: "display", displayId },
+        });
+        const target = on(1);
+
+        /**
+         * Long captures whose `addSource` waits for `answer`. A piece of display 1 lasts 10 ms, one of another display
+         * runs until the captures are aborted. Without `sources` the sound is muted.
+         */
+        function longCaptures(
+            options: { fits?: boolean; ownership?: "single" | "every"; sources?: AudioSource[] } = {}
+        ) {
             const answer = Promise.withResolvers<void>();
+            const firstEnded = Promise.withResolvers<void>();
             const hooks: Array<CaptureHooks | undefined> = [];
+            const unmuted: number[] = [];
+            const results: number[] = [];
             const result = (): CaptureResult => ({ startedAtMs: 0, frames: [] });
             const piece = { sec: 0.01 };
             const captures = new PieceCaptures({
                 pieceDir: mkdtempSync(join(tmpdir(), "lane-sound-")),
                 capture: () => Promise.reject(new Error("only long captures in this test")),
                 long: async (request) => {
+                    const displayId = request.target.kind === "display" ? request.target.displayId : 0;
                     const live: LiveCapture = {
                         switchDisplay: async () => {},
                         pause: () => {},
                         resume: () => {},
                         mute: async () => {},
-                        addSource: () => answer.promise,
+                        addSource: () => {
+                            unmuted.push(displayId);
+                            return answer.promise;
+                        },
                     };
                     let { outDir } = request;
                     hooks.push(request.hooks);
@@ -1021,21 +909,33 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
                         stop: async () => result(),
                     };
                 },
-                request: () => ({ activeFps: 1, idleFps: 1, thresholdPercent: 0, durationSec: piece.sec }),
-                audio: () => undefined,
-                audioOwnership: "single",
-                hooks: { onLevels: () => {} },
+                request: ({ displayId }) => ({
+                    activeFps: 1,
+                    idleFps: 1,
+                    thresholdPercent: 0,
+                    durationSec: displayId === 1 ? piece.sec : 60,
+                }),
+                audio: () => (options.sources ? { sources: options.sources } : undefined),
+                audioOwnership: options.ownership ?? "single",
+                hooks: {
+                    onLevels: () => {},
+                    onResult: async (capture) => {
+                        results.push(capture.target.displayId);
+                        return undefined;
+                    },
+                    onSettled: () => firstEnded.resolve(),
+                },
             });
             /** The next piece runs until the captures are aborted. */
             const nextPiece = () => {
                 piece.sec = 60;
                 return captures.runPiece([target]);
             };
-            return { captures, answer, hooks, nextPiece };
+            return { captures, answer, hooks, nextPiece, unmuted, results, firstEnded: firstEnded.promise };
         }
 
         test("the waiting capture records the source, so a mute finds it", async () => {
-            const { captures, answer } = muted();
+            const { captures, answer } = longCaptures();
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -1048,7 +948,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         });
 
         test("the piece that took the capture on records the source, and its levels reach the meter", async () => {
-            const { captures, answer, hooks, nextPiece } = muted();
+            const { captures, answer, hooks, nextPiece } = longCaptures();
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -1063,7 +963,7 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         });
 
         test("a new capture that started without the source meanwhile makes the caller restart", async () => {
-            const { captures, answer, nextPiece } = muted({ fits: false });
+            const { captures, answer, nextPiece } = longCaptures({ fits: false });
             const first = captures.runPiece([target]);
             await Bun.sleep(0);
             const unmuted = captures.unmuteLive("mic", undefined);
@@ -1074,6 +974,51 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             expect(captures.running.get(1)).toMatchObject({ audio: false, audioSources: [] });
             captures.abortAll();
             await next;
+        });
+
+        test("with the sound on every display, a capture that started without the source meanwhile restarts it too", async () => {
+            const { captures, answer, nextPiece } = longCaptures({ ownership: "every" });
+            const piece = nextPiece();
+            await Bun.sleep(0);
+            const unmuted = captures.unmuteLive("mic", undefined);
+            captures.start(on(2));
+            answer.resolve();
+            expect(await unmuted).toBe(false);
+            captures.abortAll();
+            await piece;
+        });
+
+        test("a waiting capture keeps the sound: a display added meanwhile records none, and an unmute goes to it alone", async () => {
+            const { captures, answer, unmuted, firstEnded } = longCaptures({ sources: ["system"] });
+            const piece = captures.runPiece([on(1), on(2)]);
+            await firstEnded;
+            expect(captures.start(on(4)).audio).toBe(false);
+            const unmute = captures.unmuteLive("mic", undefined);
+            answer.resolve();
+            expect(await unmute).toBe(true);
+            expect(unmuted).toEqual([1]);
+            captures.abortAll();
+            await piece;
+        });
+
+        test("a waiting capture whose display the next piece leaves out gives the sound to that piece", async () => {
+            const { captures } = longCaptures({ sources: ["system"] });
+            await captures.runPiece([on(1)]);
+            const next = captures.runPiece([on(2)]);
+            expect(captures.running.get(2)?.audio).toBe(true);
+            captures.abortAll();
+            await next;
+        });
+
+        test("a waiting capture that refuses a change after the next piece took it on ends with that piece, once", async () => {
+            const { captures, results, nextPiece } = longCaptures({ sources: ["system"] });
+            await captures.runPiece([target]);
+            const [lane] = captures.soundLanes("system");
+            const next = nextPiece();
+            lane?.close();
+            await next;
+            expect(lane).toBeDefined();
+            expect(results).toEqual([1, 1]);
         });
     });
 
@@ -1115,7 +1060,6 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
             axTool: async () => [process.execPath, fake, "--fixture-until-stop"],
             launch: (argv) => argv,
         });
-        const processes = await import("./process");
         const spawns = spyOn(processes, "runCaptureProcess");
 
         try {
@@ -1139,7 +1083,6 @@ describe("one ax-tool process per recording (a fake ax-tool with --until-stop)",
         const root = mkdtempSync(join(tmpdir(), "per-piece-capture-"));
         const folder = join(root, "rec");
         const recorder = new PathRecorder();
-        const processes = await import("./process");
         const spawns = spyOn(processes, "runCaptureProcess");
 
         try {
@@ -2331,8 +2274,8 @@ describe("characterization: what a library recording asks its recorder for", () 
         muteFails = false;
         /** Only an unmute fails, on every capture. */
         unmuteFails = false;
-        /** The live mute command waits for this before it answers. */
-        muteGate?: Promise<void>;
+        /** The live mute and microphone commands wait for this before they answer. */
+        soundGate?: Promise<void>;
         /** The live mute command of this display's capture throws. */
         muteFailsOn?: number;
         /** The device list throws. */
@@ -2450,7 +2393,7 @@ describe("characterization: what a library recording asks its recorder for", () 
                     ...(this.script.liveAudio
                         ? {
                               mute: async (source: string, muted: boolean) => {
-                                  await this.muteGate;
+                                  await this.soundGate;
 
                                   if (
                                       this.muteFails ||
@@ -2463,6 +2406,7 @@ describe("characterization: what a library recording asks its recorder for", () 
                                   this.commands.push(`${muted ? "mute" : "unmute"} ${displayId} ${source}`);
                               },
                               setMic: async (deviceId: string) => {
+                                  await this.soundGate;
                                   this.commands.push(`mic ${displayId} ${deviceId}`);
                               },
                           }
@@ -2727,7 +2671,7 @@ describe("characterization: what a library recording asks its recorder for", () 
         await recorder.waitFor(1);
 
         const gate = Promise.withResolvers<void>();
-        recorder.muteGate = gate.promise;
+        recorder.soundGate = gate.promise;
         const muting = recording.muteAudio("mic", true);
         await Bun.sleep(0);
         recorder.finishAll();
@@ -2741,6 +2685,29 @@ describe("characterization: what a library recording asks its recorder for", () 
             { sources: ["mic"] },
             { sources: ["mic"] },
             undefined,
+        ]);
+    });
+
+    test("sound: a capture that started while a microphone switch was out restarts with the new microphone", async () => {
+        const recorder = new ScriptRecorder({ audio: true, liveAudio: true });
+        const recording = await start(recorder, { displays: "main", audio: { mic: true } });
+        await recorder.waitFor(1);
+
+        const gate = Promise.withResolvers<void>();
+        recorder.soundGate = gate.promise;
+        const switching = recording.setAudioInput("desk-mic");
+        await Bun.sleep(0);
+        recorder.finishAll();
+        await recorder.waitFor(2);
+        gate.resolve();
+        expect(await switching).toMatchObject({ micDevice: "desk-mic" });
+        await recorder.waitFor(3);
+        await recording.stop();
+
+        expect(recorder.requests.map((request) => request.audio?.micDeviceId)).toEqual([
+            undefined,
+            undefined,
+            "desk-mic",
         ]);
     });
 
@@ -3304,7 +3271,6 @@ describe("frame recordings with continuous sound", () => {
             axTool: async () => [process.execPath, fake, "--fixture-screen-changes"],
             launch: (argv) => argv,
         });
-        const processes = await import("./process");
         const runCapture = processes.runCaptureProcess;
         const run = spyOn(processes, "runCaptureProcess");
         const cases = [
@@ -3547,7 +3513,6 @@ describe("frame recordings with continuous sound", () => {
             audio: { mic: true },
             audioMode: "session",
         });
-        const processes = await import("./process");
         const run = spyOn(processes, "runCaptureProcess").mockImplementationOnce(async ({ signal }) => {
             // The first capture has spawned, but has no frame or SIGINT handler when fallback cancels it.
             const interrupted = Promise.withResolvers<void>();
