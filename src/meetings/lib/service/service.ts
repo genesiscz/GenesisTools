@@ -134,6 +134,7 @@ export async function startMeetingsService(options: MeetingsServiceOptions = {})
             sources: options.sources,
         }),
         lane,
+        serviceDir,
         notify: (job) => emit("job.changed", job),
         ...(options.watch === false ? { watch: false } : {}),
         ...options.engine,

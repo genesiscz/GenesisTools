@@ -24,7 +24,7 @@ import { KeptDetections, NOT_HEARD } from "../engine/diarization/KeptDetections"
 import { notCompared } from "../engine/input/RecordingInputs";
 import { wholeVoiceTeachers } from "../engine/learning/guess-sources";
 import { MODE_DEFAULTS } from "../engine/modes/resolve";
-import type { ExecuteGuess } from "../engine-jobs/execute";
+import { type ExecuteGuess, executeGuess } from "../engine-jobs/execute";
 import { gateCommands, JobRunningError, withJob, withoutEngineJob } from "../engine-jobs/gate";
 import { gatedPaths, JOB_GATES } from "../engine-jobs/gate-table";
 import {
@@ -341,6 +341,50 @@ describe("the setting", () => {
             "one value for every meeting"
         );
         expect(rowOf(await setEngineSetting({ config: store, key, clear: true }))?.from).toBe("default");
+    });
+});
+
+describe("the open-window mark of a service with a directory of its own", () => {
+    test("a job hands the directory to its run", async () => {
+        const told: Array<string | undefined> = [];
+        const { create, jobs, engine } = await rig({
+            serviceDir: "/tmp/own-service",
+            execute: async ({ serviceDir }) => {
+                told.push(serviceDir);
+                return RESULT;
+            },
+        });
+        const { id: meeting } = await create("Planning");
+        await jobs.request({ meeting, trigger: "recording-end" });
+
+        await engine.wake();
+        await engine.settled();
+
+        expect(told).toEqual(["/tmp/own-service"]);
+    });
+
+    test("the run's own process gets the directory as an argument", async () => {
+        const spawned: string[][] = [];
+        const spawn = spyOn(Bun, "spawn").mockImplementation((...args: unknown[]) => {
+            spawned.push(Array.isArray(args[0]) ? args[0].map(String) : []);
+            throw new Error("not started in a test");
+        });
+
+        try {
+            await expect(
+                executeGuess({
+                    meeting: "m1",
+                    trigger: "recording-end",
+                    serviceDir: "/tmp/own-service",
+                    signal: new AbortController().signal,
+                    tell: () => {},
+                })
+            ).rejects.toThrow("not started");
+        } finally {
+            spawn.mockRestore();
+        }
+
+        expect(spawned[0]?.slice(2)).toEqual(["m1", "recording-end", "/tmp/own-service"]);
     });
 });
 

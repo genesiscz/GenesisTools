@@ -35,6 +35,8 @@ export type ExecuteGuess = (options: {
     trigger: EngineJobTrigger;
     signal: AbortSignal;
     tell: (event: GuessEvent) => void;
+    /** Where the owning service marks an open window; without it the run reads the default directory. */
+    serviceDir?: string;
 }) => Promise<GuessResult>;
 
 export type ExecuteVoicePlan = (options: { signal: AbortSignal }) => Promise<VoicePlan>;
@@ -72,11 +74,11 @@ export const executeVoicePlan: ExecuteVoicePlan = async ({ signal }) => {
  * answering, and a kill frees every buffer. `worker.ts` sets its own priority.
  * It answers after the process is gone, so nothing heavy runs on when a recording took its place.
  */
-export const executeGuess: ExecuteGuess = async ({ meeting, trigger, signal, tell }) => {
+export const executeGuess: ExecuteGuess = async ({ meeting, trigger, signal, tell, serviceDir }) => {
     signal.throwIfAborted();
     const { guessEventSchema } = await import("./guess");
     const worker = fileURLToPath(new URL("./worker.ts", import.meta.url));
-    const child = Bun.spawn([process.execPath, worker, meeting, trigger], {
+    const child = Bun.spawn([process.execPath, worker, meeting, trigger, ...(serviceDir ? [serviceDir] : [])], {
         env: env.getProcessEnv(),
         stdin: "pipe",
         stdout: "pipe",
