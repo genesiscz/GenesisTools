@@ -67,7 +67,14 @@ const risky = new RegExp(`(?<![\\p{L}\\d])(?:${Object.values(riskyWords).flat().
 const unreadable = /(?!\p{Script=Latin})\p{L}/u;
 
 export function foldText(text: string) {
-    return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/gu, "l").replace(/Ł/gu, "L").toLowerCase();
+    // A label writes S’abonner with a typographic apostrophe, and the word lists use the plain one.
+    return text
+        .normalize("NFD")
+        .replace(/\p{M}/gu, "")
+        .replace(/ł/gu, "l")
+        .replace(/Ł/gu, "L")
+        .replace(/[’‘ʼ]/gu, "'")
+        .toLowerCase();
 }
 
 /** The words alone, each between two spaces, so that `includes` finds a name only as whole words. */
@@ -173,7 +180,7 @@ export function secretText(label: string) {
 const harmlessKeys =
     /^(?:(?:shift\+)?(?:tab|up|down|left|right|home|end|pageup|pagedown)|escape|f\d{1,2}|cmd\+(?:[flntcapos0]|z|shift\+z|plus|minus|up|down|left|right)|cmd\+shift\+(?:z|f|p)|ctrl\+(?:shift\+)?tab)$/;
 const searchField =
-    /(?<!\p{L})(?:search|find|filter|hled\p{L}*|najit|vyhled\p{L}*|such\p{L}*|szukaj|buscar|recherch\p{L}*)(?!\p{L})/u;
+    /(?<!\p{L})(?:search|find|filter|hled\p{L}*|najit|vyhled\p{L}*|such\p{L}+|szukaj|buscar|recherch\p{L}*)(?!\p{L})/u;
 
 /**
  * A key or a chord that a person must allow first. Return sends a message in one app and a search in another, so

@@ -88,3 +88,11 @@ test("old plans go away, and off deletes all of them", async () => {
         await unsetJevSetting("control.memory");
     }
 });
+
+test("a sign is part of the goal, so two goals with other values are two plans", async () => {
+    const { memory } = fresh();
+    const minus = request({ goal: "Set the offset to -5", isProvable: true });
+    await memory.keep(minus, [{ line: 'click "-5"' }]);
+    expect(await memory.recall(request({ goal: "Set the offset to 5", isProvable: true }))).toBeUndefined();
+    expect(await memory.recall({ ...minus, goal: "set the  offset to -5." })).toEqual([{ line: 'click "-5"' }]);
+});

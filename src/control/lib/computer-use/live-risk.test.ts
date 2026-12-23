@@ -168,3 +168,9 @@ test("a field for a secret is known by its name", () => {
         expect([label, secretText(label)]).toEqual([label, false]);
     }
 });
+
+test('a typographic apostrophe is the same word, and "such" is no search field', () => {
+    expect(riskyText("S’abonner")).toBe(true);
+    expect(riskyKey("return", "Add details such as the error text")).toBe(true);
+    expect(riskyKey("return", "Suchfeld")).toBe(false);
+});

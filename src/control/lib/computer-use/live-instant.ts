@@ -1,3 +1,4 @@
+import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
 import { appNamed } from "./live-apps";
 import type { Drive } from "./live-contract";
@@ -6,6 +7,7 @@ import { foldText, isQuestion } from "./live-risk";
 import type { ActionStep, ScriptStep } from "./live-script";
 
 const prof = profiler.scope("control-live");
+const log = logger.child({ component: "control:instant" });
 
 /** One phrase that needs no model. */
 export type InstantStep = ActionStep | Extract<ScriptStep, { op: "open" }>;
@@ -73,7 +75,8 @@ const phrases: Array<{ step: InstantStep; en: string; cs: string }> = [
 ];
 const table = phrases.map(({ step, en, cs }) => ({ step, form: new RegExp(`^(?:${en}|${cs})$`) }));
 
-const glances: ReadonlySet<string> = new Set(["home", "end", "ctrl+tab", "ctrl+shift+tab"]);
+// Not a tab switch: the rest of the sentence would then act in the tab it went to, or switch once more.
+const glances: ReadonlySet<string> = new Set(["home", "end"]);
 
 /** Only the view moves: a step like this can start before the sentence is final. */
 export function isGlance(step: InstantStep) {
@@ -81,7 +84,8 @@ export function isGlance(step: InstantStep) {
 }
 
 const again = /^(?:again|once more|do (?:that|it) again|repeat(?: (?:that|it))?|znovu|jeste jednou|opakuj(?: to)?)$/;
-const polite = /^(?:please|now|prosim(?: te)?|ted)[, ]+|[, ]+(?:please|now|prosim(?: te)?|ted)$|[.! ]+$/;
+// "now" and "ted" are not cut from the end: "click Buy Now" names a control.
+const polite = /^(?:please|now|prosim(?: te)?|ted)[, ]+|[, ]+(?:please|prosim(?: te)?)$|[.! ]+$/;
 const chord =
     /^(?:press|hit|stiskni|zmackni) ((?:(?:cmd|command|ctrl|control|alt|option|shift)\+)*(?:[a-z0-9]|f\d{1,2}|escape|esc|tab|return|enter|space|up|down|left|right|home|end|pageup|pagedown))$/;
 
@@ -158,12 +162,12 @@ export function readInstant(goal: string, { apps, last }: InstantContext): Insta
     if (pressed && pressed[1].length > 1) {
         return key(pressed[1]);
     }
+    if (secondPart.test(text.replace(/["„“][^"„“”]*["“”]/gu, ""))) {
+        return undefined;
+    }
     const typed = first(fill, text);
     if (typed) {
         return { op: "type", text: typed[0], target: { name: typed[1] } };
-    }
-    if (secondPart.test(text.replace(/["„“][^"„“”]*["“”]/gu, ""))) {
-        return undefined;
     }
     const [clicked] = first(press, text) ?? [];
     if (clicked) {
@@ -199,6 +203,7 @@ export async function runInstant(step: InstantStep, plan: Drive, driver: Omit<Ha
         const nothingSent = receipt.effect === "none" || receipt.effect === "not_started";
         const isOver = driver.budget.signal.aborted || (error instanceof Halt && error.kind !== "hold");
         if (nothingSent && !isOver) {
+            log.debug({ error }, "a plain phrase did not fit this window, so a model reads it");
             return undefined;
         }
         problem = error instanceof Error ? error.message : "The phrase failed";

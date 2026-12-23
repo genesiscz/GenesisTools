@@ -3,7 +3,7 @@ import { DEFAULT_CONTROL_MEMORY, loadJevSettings } from "@genesiscz/utils/ai/eva
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { z } from "zod";
-import { plainWords } from "./live-risk";
+import { foldText, plainWords } from "./live-risk";
 import { readStep, type ScriptStep } from "./live-script";
 
 const log = logger.child({ component: "control:memory" });
@@ -109,7 +109,14 @@ function openPlans(value: unknown): StoredPlans["plans"] {
     return storedPlans.safeParse(value).data?.plans ?? {};
 }
 
-const keyOf = ({ goal, app }: PlanRequest) => digest(`${app}\n${plainWords(goal)}`);
+/** Signs and symbols stay: "-5" and "5" are two goals. Only case, accents, spaces and a final period do not count. */
+const sameGoal = (goal: string) =>
+    foldText(goal)
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/[.!]+$/, "");
+
+const keyOf = ({ goal, app }: PlanRequest) => digest(`${app}\n${sameGoal(goal)}`);
 
 /** In a file only this user can read. It holds names of controls, and neither the goal nor a text that was typed. */
 export function filePlanMemory(storage = new Storage("control"), now = Date.now): PlanMemory {

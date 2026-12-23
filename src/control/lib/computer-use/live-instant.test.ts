@@ -72,7 +72,7 @@ test("fifty phrases name their step, half of them in Czech", () => {
 
 /** A step that goes at once, whatever the window shows. */
 function certain(step: InstantStep | undefined) {
-    return step !== undefined && step.op !== "menu" && step.op !== "click" && step.op !== "type";
+    return step !== undefined && step.op !== "menu";
 }
 
 test("twenty trick phrases start nothing", () => {
@@ -125,4 +125,10 @@ test("a sentence with a second part is no name of a control, unless quotes say s
         op: "click",
         target: { name: "Save and close" },
     });
+});
+
+test('"now" is part of a control name, and a second part stops a type phrase', () => {
+    expect(readInstant("click Buy Now", { apps })).toEqual({ op: "click", target: { name: "Buy Now" } });
+    expect(readInstant("klikni na Koupit teď", { apps })).toEqual({ op: "click", target: { name: "Koupit teď" } });
+    expect(readInstant('type "x" into Subject, then click Send', { apps })).toBeUndefined();
 });
