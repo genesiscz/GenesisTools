@@ -14,6 +14,8 @@ const READY_DEADLINE_MS = 60_000;
 const EXIT_DEADLINE_MS = 1_000;
 /** After the end of the sound, the longest silence of the recognizer before it is given up on. */
 const END_DEADLINE_MS = 30_000;
+/** And in any case this long after the end of the sound. Speech is heard many times faster than it was said. */
+const FINISH_DEADLINE_MS = 10 * 60_000;
 
 const line = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ready") }),
@@ -40,11 +42,13 @@ export function openAppleStt({
     signal,
     readyTimeoutMs = READY_DEADLINE_MS,
     endTimeoutMs = END_DEADLINE_MS,
+    finishTimeoutMs = FINISH_DEADLINE_MS,
 }: {
     command: string[];
     signal?: AbortSignal;
     readyTimeoutMs?: number;
     endTimeoutMs?: number;
+    finishTimeoutMs?: number;
 }): AppleStt {
     signal?.throwIfAborted();
     const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -56,7 +60,13 @@ export function openAppleStt({
     let isReady = false;
     let isInputEnded = false;
     let stall: ReturnType<typeof setTimeout> | undefined;
+    let limit: ReturnType<typeof setTimeout> | undefined;
     void ready.catch(() => {});
+
+    function giveUp(afterMs: number) {
+        finish(`The speech recognizer did not finish within ${afterMs / 1000} s after the sound ended`);
+        killProcessGroup(child, "SIGTERM", "speech recognizer");
+    }
 
     /** Each line starts it again, so a long file that is still being heard is not cut. */
     function watchTheEnd() {
@@ -64,10 +74,7 @@ export function openAppleStt({
             return;
         }
         clearTimeout(stall);
-        stall = setTimeout(() => {
-            finish(`The speech recognizer did not finish within ${endTimeoutMs / 1000} s after the sound ended`);
-            killProcessGroup(child, "SIGTERM", "speech recognizer");
-        }, endTimeoutMs);
+        stall = setTimeout(giveUp, endTimeoutMs, endTimeoutMs);
     }
 
     function finish(error?: string) {
@@ -77,6 +84,7 @@ export function openAppleStt({
         ended = true;
         clearTimeout(deadline);
         clearTimeout(stall);
+        clearTimeout(limit);
         reject(new Error(error ?? "The speech recognizer ended"));
         if (error) {
             queue.push({ kind: "error", text: "", isFinal: false, startedAtMs, error });
@@ -178,6 +186,9 @@ export function openAppleStt({
         },
         end: () => {
             child.stdin.end();
+            if (!isInputEnded && !ended) {
+                limit = setTimeout(giveUp, finishTimeoutMs, finishTimeoutMs);
+            }
             isInputEnded = true;
             watchTheEnd();
         },
