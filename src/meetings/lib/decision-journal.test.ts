@@ -2289,6 +2289,13 @@ describe("speaker answers and their project voice prints", () => {
             expect(taught()).toEqual([]);
             keep("teach");
             expect(taught()).toHaveLength(1);
+            // So is a renamed label: the facts may have named the voice after it.
+            await fx.store.update(fx.meeting.id, { command: "test", change: "rename" }, (draft) => {
+                draft.speakers.labels = { Voice: "Bob Example" };
+            });
+            expect(taught()).toEqual([]);
+            keep("teach");
+            expect(taught()).toHaveLength(1);
             const token = (
                 await fx.journal.apply({
                     meeting: fx.meeting.id,
@@ -2306,9 +2313,10 @@ describe("speaker answers and their project voice prints", () => {
 
     test("a meeting without a project teaches its whole voices and guesses from those of others, while no setting says off", async () => {
         const { RecordingProfiles } = await import("./engine/learning/RecordingProfiles");
-        const { hasHeardVoices, heardVoicesFile, keepHeardVoices, longVoicesOf } = await import(
+        const { hasHeardVoices, heardVoicesFile, keepHeardVoices, longVoicesOf, wholeVoicesOf } = await import(
             "./engine/learning/whole-voices"
         );
+        const { projectNameSchema } = await import("@genesiscz/utils/meetings/config");
         const { wholeVoiceTeachers } = await import("./engine/learning/guess-sources");
         const { captureSuggestionRevision } = await import("./engine/input/snapshot");
         const on = meetingsConfigSchema.parse({ meetings: { voices: { wholeVoices: "answers" } } });
@@ -2362,6 +2370,9 @@ describe("speaker answers and their project voice prints", () => {
             expect(readVoiceLibrary().library.samples).toEqual([]);
             const alice = [["voice", "Alice Example"]];
             expect(taught(on)).toEqual(alice);
+            // No project can be given that name, so no real project takes these samples for its own.
+            const [whole] = wholeVoicesOf(fx.store, fx.store.read(fx.meeting.id)!);
+            expect(projectNameSchema.safeParse(whole!.sample.project).success).toBe(false);
             expect(taught(on, { ...next, project: "orchard" })).toEqual(alice);
             expect(taught(off)).toEqual([]);
             // The project that said no neither guesses from it nor teaches it.
@@ -9320,6 +9331,7 @@ describe("one question for a voice of several meetings", () => {
             const voice = kept.get(folder);
             const heard = {
                 encoder: "fixture-model",
+                seat: "call" as const,
                 turns: voice ? [{ group: "g1", fromSec: 0, toSec: voice.seconds }] : [],
                 voices: voice ? [{ group: "g1", ...voice }] : [],
             };

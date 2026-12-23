@@ -117,6 +117,7 @@ export class SherpaDiarizer implements Diarizer {
         capture,
         kept,
         heardOnly,
+        seat,
         bounds,
     }: NativeRequest): Promise<Detection> {
         if (signal?.aborted) {
@@ -152,6 +153,7 @@ export class SherpaDiarizer implements Diarizer {
                 embeddingDigest: expectedEmbedding,
                 segmentationDigest: expectedSegmentation,
                 maxVoices,
+                seat,
             };
             if (capture) {
                 stage = "incompatible recording capture";

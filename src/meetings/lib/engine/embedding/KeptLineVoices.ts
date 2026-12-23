@@ -72,7 +72,8 @@ export class KeptLineVoices {
             voice: async (span, samples) => {
                 const at = `${span.fromSample}-${span.toSample}`;
                 let packed = known.get(at) ?? used.get(at);
-                if (packed === undefined) {
+                // A damaged value decodes to no vector: it is a miss, not a line without a voice.
+                if (packed === undefined || (packed !== NO_VOICE && !unpack(packed))) {
                     // The model holds the thread for up to 0.1 s, so everything else of the process runs between two lines.
                     await new Promise((resolve) => setImmediate(resolve));
                     signal?.throwIfAborted();

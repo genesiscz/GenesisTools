@@ -11,7 +11,7 @@ interface HeardVoice extends GroupVoice {
     /** The encoder of the vector. Only samples of the same encoder compare. */
     readonly model?: string;
     /** The side the voice was heard on. A whole voice that only facts name compares with this side alone. */
-    readonly seat?: Seat;
+    readonly seat: Seat | undefined;
 }
 
 /**

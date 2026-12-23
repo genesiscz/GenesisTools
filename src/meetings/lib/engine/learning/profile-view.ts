@@ -35,6 +35,7 @@ import { type PieceClockMap, transcriptToSamples } from "../signal/clock";
 import { type AuthorityInput, sameDecision } from "./authority";
 import { learningMaterialDigest } from "./material";
 import { libraries } from "./registry";
+import { NO_PROJECT } from "./whole-voices";
 
 /** Evidence from an independent check of this physical clip, not an inference from its owner's name. */
 export interface LearningProof {
@@ -140,7 +141,9 @@ export interface FrozenLearning extends Selection {
 }
 
 function selected(input: Pick<FrozenLearning, "view" | "project" | "meeting" | "scope" | "policy" | "owners">) {
-    const pool = predictionPrints({ ...input, scope: input.scope ?? "project" }).samples;
+    // `NO_PROJECT` is not a project name, and no saved sample belongs to it.
+    const project = input.project === NO_PROJECT ? undefined : input.project;
+    const pool = predictionPrints({ ...input, project, scope: input.scope ?? "project" }).samples;
     return libraries.create(input.policy).select(pool, input.meeting);
 }
 

@@ -305,7 +305,7 @@ export class RecordingProfiles {
     static usable(store: MeetingStore, guessFrom: VoiceGuessSource = "answers"): VoiceLibrarySnapshot {
         const now = new Date().toISOString();
         const nobody = meetingRecordSchema.parse({
-            id: NO_PROJECT,
+            id: "no-project",
             title: "",
             start: now,
             createdAt: now,

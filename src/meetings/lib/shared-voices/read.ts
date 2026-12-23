@@ -70,7 +70,7 @@ function shared(turns: ReadonlyArray<{ fromSec: number; toSec: number }>, spans:
     return seconds;
 }
 
-/** A kept voice belongs to the voice of the record whose lines hold at least this part of its speech. */
+/** A kept voice belongs to the voice of the record, of its side, whose lines hold at least this part of its speech. */
 const LEAST_SHARE = 0.5;
 
 /**
@@ -92,13 +92,16 @@ export function meetingVoices(
         return recording.voices.flatMap((kept) => {
             const turns = turnsOf.get(kept.group) ?? [];
             const spoken = turns.reduce((sum, { fromSec, toSec }) => sum + toSec - fromSec, 0);
-            return known.map((voice) => ({
-                voice,
-                kept,
-                recording: String(at),
-                encoder: recording.encoder,
-                share: spoken > 0 ? shared(turns, voice.spans) / spoken : 0,
-            }));
+            // A recording of an unknown side fits no voice: its time alone would pair a microphone with the call.
+            return known
+                .filter((voice) => voice.seat === recording.seat)
+                .map((voice) => ({
+                    voice,
+                    kept,
+                    recording: String(at),
+                    encoder: recording.encoder,
+                    share: spoken > 0 ? shared(turns, voice.spans) / spoken : 0,
+                }));
         });
     });
     const questions = new Map(
