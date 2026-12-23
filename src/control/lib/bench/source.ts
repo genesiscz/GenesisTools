@@ -18,8 +18,8 @@ export function contentOf(paths: string[], root: string): string {
     return sha256Json(rows).slice(0, SHORT);
 }
 
-function sources(folder: string): string[] {
-    return readdirSync(folder)
+function sources(folder: string, { recursive = false } = {}): string[] {
+    return readdirSync(folder, { recursive, encoding: "utf8" })
         .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
         .map((name) => join(folder, name));
 }
@@ -28,7 +28,8 @@ export function contentHashes(root = CHECKOUT): Pick<BenchRun["source"], "live" 
     return {
         live: contentOf(sources(join(root, "src/control/lib/computer-use")), root),
         native: captureNativeSources(join(root, "native/ax-tool")).fingerprint.slice(0, SHORT),
-        bench: contentOf([...sources(join(root, "src/control/lib/bench")), FIXTURE_SOURCE], root),
+        // The executors lie in a folder of the bench.
+        bench: contentOf([...sources(join(root, "src/control/lib/bench"), { recursive: true }), FIXTURE_SOURCE], root),
     };
 }
 

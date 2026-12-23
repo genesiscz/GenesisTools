@@ -90,7 +90,7 @@ interface Contestant {
 
 /** Plays the suite once for each contestant, turn by turn, and stores one run for each. */
 async function play(suite: SuiteName, contestants: Contestant[], flags: BenchFlags): Promise<BenchRun[] | undefined> {
-    const [{ playSuite }, source, store] = await Promise.all([
+    const [{ playSuite, playedResults }, source, store] = await Promise.all([
         import("../lib/bench/runner"),
         import("../lib/bench/source"),
         import("../lib/bench/store"),
@@ -151,12 +151,9 @@ async function play(suite: SuiteName, contestants: Contestant[], flags: BenchFla
     }
 
     const error = results.find((result) => result.error !== undefined)?.error;
-    if (results.some((result) => !result.trials.length)) {
-        throw error ?? new Error("Stopped before the first trial ended. Nothing was stored.");
-    }
-
+    const played = playedResults(results);
     const { existsSync } = await import("node:fs");
-    const runs = results.map((result, i): BenchRun => {
+    const runs = played.map(({ result, contestant: i }): BenchRun => {
         const run: BenchRun = {
             version: 1,
             id: store.newRunId(suite, started, (id) => existsSync(store.runPath(id))),
@@ -175,6 +172,13 @@ async function play(suite: SuiteName, contestants: Contestant[], flags: BenchFla
         out.printlnErr(`Stored ${store.saveRun(run)}`);
         return run;
     });
+    for (const [i, result] of results.entries()) {
+        if (!result.trials.length) {
+            out.printlnErr(`No trial of ${who[i]} ended, so it has no stored run.`);
+            process.exitCode = 1;
+        }
+    }
+
     if (error !== undefined) {
         log.error({ error }, "the bench stopped early");
         out.printlnErr(`The bench stopped early: ${errorText(error)}`);
