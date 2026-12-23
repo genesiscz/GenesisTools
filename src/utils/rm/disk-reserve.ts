@@ -7,6 +7,7 @@ import {
     renameSync,
     statfsSync,
     statSync,
+    truncateSync,
     unlinkSync,
     writeSync,
 } from "node:fs";
@@ -23,14 +24,19 @@ export const DISK_RESERVE_RELEASE_BELOW = 64 * MB;
 /** The reserve is made again only when the disk keeps this much room beside it. */
 export const DISK_RESERVE_REFILL_MARGIN = 2048 * MB;
 
+/** What a sandbox home keeps beside the real reserve: room for the locks, requests and ledger lines of its runs. */
+export const SANDBOX_DISK_RESERVE_MB = 4;
+
 export function diskReservePath(): string {
     return rmDataDir("disk-reserve.bin");
 }
 
 /**
- * The reserve a home keeps. A sandbox home (`GENESIS_TOOLS_HOME`) on the real home's volume keeps none while the real
- * home has its reserve, which serves both: on 2026-12-22 more than 30 scratch homes of agents held 128 MB each on a
- * full disk. On another volume, or with no real reserve, it keeps its own. A home that names the real one is no sandbox.
+ * The reserve a home keeps. A sandbox home (`GENESIS_TOOLS_HOME`) on the real home's volume keeps only
+ * `SANDBOX_DISK_RESERVE_MB` while the real home has its reserve: on 2026-12-22 more than 30 scratch homes of agents held
+ * 128 MB each on a full disk. It cannot keep nothing, because a sandbox `tools rm` releases only its own file, never the
+ * real one. On another volume, or with no real reserve, it keeps the configured size. A home that names the real one is
+ * no sandbox.
  */
 export function wantedDiskReserveMB(
     configured: number,
@@ -44,7 +50,9 @@ export function wantedDiskReserveMB(
     }
 
     const real = statSync(realReserve, { throwIfNoEntry: false });
-    return real && statSync(existingFolderOf(path)).dev === real.dev ? 0 : configured;
+    return real && statSync(existingFolderOf(path)).dev === real.dev
+        ? Math.min(configured, SANDBOX_DISK_RESERVE_MB)
+        : configured;
 }
 
 /** Where the reserve lives, and how free space is read (a test passes a full disk). */
@@ -57,6 +65,7 @@ export type DiskReserveOutcome =
     | { action: "released"; bytes: number; free: number }
     | { action: "made"; bytes: number; free: number }
     | { action: "removed"; bytes: number }
+    | { action: "shrunk"; bytes: number }
     | { action: "kept"; free: number | null };
 
 /** `path` itself, or its nearest folder that exists: what a stat of its volume can read. */
@@ -137,7 +146,13 @@ export function keepDiskReserve(options: DiskReserveOptions & { megabytes: numbe
         return { action: "removed", bytes: have };
     }
 
-    if (have !== null && have >= want) {
+    if (have !== null && have > want) {
+        truncateSync(path, want);
+        logger.info({ path, bytes: want, freed: have - want }, "rm: shrank the disk reserve");
+        return { action: "shrunk", bytes: have - want };
+    }
+
+    if (have === want) {
         return { action: "kept", free: null };
     }
 
