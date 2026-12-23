@@ -192,26 +192,41 @@ function failuresLeft(readings: readonly SpeakingObservation[], open: readonly E
 
 /**
  * The readings, with the mute lists of the failed readings that another source answered. A failed reading often still
- * read who is muted, and a mute list stands until the next one, so it goes to the first reading from its time on.
+ * read who is muted. The list keeps its own time: the reading that holds then is split there.
  */
 function withMutesOf(
     failed: readonly SpeakingObservation[],
     readings: readonly SpeakingObservation[]
 ): SpeakingObservation[] {
-    const mutes = new Map<SpeakingObservation, string[]>();
+    const result = [...readings];
 
-    for (const { tSec, muted } of byTime(failed)) {
-        const holder = readings.find((reading) => reading.tSec >= tSec) ?? readings.at(-1);
+    for (const { tSec, muted, reason } of byTime(failed)) {
+        if (!muted) {
+            continue;
+        }
 
-        if (muted && holder && !holder.muted) {
-            mutes.set(holder, muted);
+        const from = result.findIndex((reading) => reading.tSec >= tSec);
+        const at = from < 0 ? result.length : from;
+        const same = result[at];
+
+        if (same?.tSec === tSec) {
+            result[at] = same.muted ? same : { ...same, muted };
+            continue;
+        }
+
+        const held = result[at - 1];
+
+        if (held && validUntil(held) > tSec) {
+            result[at - 1] = { ...held, validUntilSec: tSec };
+            const continuesSec = held.continuesSec ?? held.tSec;
+            result.splice(at, 0, { ...held, tSec, validUntilSec: validUntil(held), muted, continuesSec });
+        } else {
+            // Nothing says who spoke then, so the list stands alone.
+            result.splice(at, 0, { tSec, speaking: [], speakingUnknown: true, reason, validUntilSec: tSec, muted });
         }
     }
 
-    return readings.map((reading) => {
-        const muted = mutes.get(reading);
-        return muted ? { ...reading, muted } : reading;
-    });
+    return result;
 }
 
 /** The time that the evidence speaks about, so an origin never names a second before the start or after the end. */

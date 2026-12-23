@@ -190,10 +190,46 @@ describe("combinedEvidence", () => {
         const both = combinedEvidence([wispr, own], WISPR_FIRST);
 
         expect(both?.speaking.filter((reading) => reading.muted?.length)).toEqual([
-            { tSec: 12, speaking: ["Bob Example"], muted: ["Dana Example"] },
+            {
+                tSec: 10,
+                speaking: [],
+                speakingUnknown: true,
+                reason: "covered",
+                validUntilSec: 10,
+                muted: ["Dana Example"],
+            },
         ]);
         const lines = lineEvidence([{ speaker: "Speaker 1", startSec: 13, endSec: 17, text: "Hello." }], both!);
         expect(lines[0]?.muted).toEqual(["Dana Example"]);
+    });
+
+    test("a mute list keeps its own time: the reading that holds then is split, and a line counts it once", () => {
+        const wispr = part("wisprflow", {
+            speaking: [
+                { tSec: 0, speaking: [], muted: [] },
+                { tSec: 10, speaking: [], speakingUnknown: true, reason: "covered" },
+                { tSec: 16, speaking: [], speakingUnknown: true, reason: "covered", muted: ["Dana Example"] },
+            ],
+        });
+        const own = part("recorder", {
+            speaking: [{ tSec: 12, speaking: ["Bob Example"], validUntilSec: 22 }],
+            coverage: { speaking: [{ fromSec: 0, toSec: 60 }] },
+        });
+        const both = combinedEvidence([wispr, own], WISPR_FIRST);
+
+        expect(both?.speaking.filter((reading) => reading.tSec >= 12)).toEqual([
+            { tSec: 12, speaking: ["Bob Example"], validUntilSec: 16 },
+            { tSec: 16, speaking: ["Bob Example"], validUntilSec: 22, muted: ["Dana Example"], continuesSec: 12 },
+        ]);
+        const lines = lineEvidence(
+            [
+                { speaker: "Speaker 1", startSec: 12, endSec: 20, text: "Hello." },
+                { speaker: "Speaker 1", startSec: 17, endSec: 20, text: "Again." },
+            ],
+            both!
+        );
+        expect(lines.map((line) => line.speaking)).toEqual([{ "Bob Example": 1 }, { "Bob Example": 1 }]);
+        expect(lines[1]?.muted).toEqual(["Dana Example"]);
     });
 
     test("people and the platform come from the owner of the lines, else from the next source", () => {
