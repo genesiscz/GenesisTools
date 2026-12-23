@@ -115,8 +115,8 @@ function surer(name: Named, claim: Claim): GroupName {
 
 /**
  * The names of the sound joined with the facts of the meeting. An answer and a sure match of a saved voice stand. A
- * guess that a witness shares grows surer, and one that a witness rules out goes away. A voice without a name takes the
- * one that all its witnesses share.
+ * name that a witness shares grows surer, and a guess that a witness rules out goes away. A voice without a name takes
+ * the one that all its witnesses share.
  */
 function withWitnesses(sound: readonly GroupName[], said: readonly Said[]): GroupName[] {
     const heard = new Map(sound.map((name) => [name.group, name]));
@@ -128,8 +128,13 @@ function withWitnesses(sound: readonly GroupName[], said: readonly Said[]): Grou
         const named =
             name?.person !== undefined && name.outcome !== "unknown" ? { ...name, person: name.person } : null;
         if (named && !ruledOut(named, own)) {
-            const agrees = named.basis !== "answered" && claim && sameName(claim.person, named.person);
-            return [agrees ? surer(named, claim) : named];
+            if (!claim || !sameName(claim.person, named.person)) {
+                return [named];
+            }
+
+            const shared = surer(named, claim);
+            // An answer teaches the voice by itself, so the facts add to its number and to nothing else.
+            return [named.basis === "answered" ? { ...named, confidence: shared.confidence } : shared];
         }
 
         const nobody: GroupName = { group, cosine: 0, normalised: 0, lead: 0, confidence: 0, outcome: "unknown" };
