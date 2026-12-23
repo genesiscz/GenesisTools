@@ -23,8 +23,12 @@ export async function decodePiece(piece: SoundPiece, signal?: AbortSignal): Prom
         at += part.length;
     }
 
-    // A decoder can pass full scale by a little, and the model refuses that.
-    return samples.map((value) => Math.max(-1, Math.min(1, value)));
+    // A decoder can pass full scale by a little, and the model refuses that. In place: an hour is 230 MB.
+    for (let index = 0; index < samples.length; index++) {
+        samples[index] = Math.max(-1, Math.min(1, samples[index]!));
+    }
+
+    return samples;
 }
 
 /** The sound of one of our tracks by the seconds of the transcript. It is read forward, so few pieces stay decoded. */

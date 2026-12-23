@@ -424,6 +424,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
                     ...input,
                     ...deps.ownWords,
                     ...(context.signal ? { signal: context.signal } : {}),
+                    onMeasured: () => context.progress?.({ label: "Finding the speech" }),
                     onProgress: (doneSec, totalSec) =>
                         context.progress?.({
                             fraction: totalSec > 0 ? doneSec / totalSec : 1,
