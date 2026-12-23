@@ -20,6 +20,7 @@ import { depositWorkHere } from "../../doors/service";
 import { serverHost, workServerDeviceStore } from "../../hosts/server";
 import { loopbackEntry } from "./entry";
 import { createWorkHttpHandler } from "./http";
+import { IDENTITY_PROVIDERS } from "./identity";
 import { type InviteProvider, inviteProvider } from "./identity/invite";
 import { authRefuse, type IdentityProvider, readAuthBody, stepOf } from "./identity/types";
 import { peopleEntry, UNKNOWN_ADDRESS_CODE_TRIES } from "./people-entry";
@@ -734,6 +735,55 @@ describe("the people entry", () => {
         } finally {
             abort.abort();
         }
+    });
+
+    test("an open stream says a changed access, which no journal row records", async () => {
+        const token = await tokenOf(alice);
+        const abort = new AbortController();
+        const response = await people(
+            new Request(`${PUBLIC}/api/work/events`, {
+                headers: { authorization: `Bearer ${token}` },
+                signal: abort.signal,
+            })
+        );
+        const reader = response?.body?.getReader();
+        const next = async () => {
+            const read = reader?.read() ?? Promise.reject(new Error("the events response has no body"));
+            return new TextDecoder().decode((await withTimeout(read, 3000, new Error("nothing in 3 seconds"))).value);
+        };
+
+        try {
+            expect(await next()).toContain('"access":"member"');
+            setPerson(db, alice.id, { access: "admin", now: NOW });
+            await data(await post("add", { title: "after the promotion", type: "task" }));
+            feed.check();
+            expect(await next()).toBe('event: access\ndata: {"access":"admin"}\n\n');
+        } finally {
+            abort.abort();
+        }
+    });
+
+    test("healthz names no passkey to a client page the server's address does not cover", async () => {
+        const entry = peopleEntry({
+            db: () => db,
+            devices,
+            providers: [invite, IDENTITY_PROVIDERS.passkey({ enabled: true, rpName: "Work" }, { devices })],
+            clientOrigins: [CLIENT],
+            publicUrl: PUBLIC,
+            trustProxy: false,
+        });
+        const handler = createWorkHttpHandler({ entry, door: { call: async (method) => okReply(method, {}) }, feed });
+        const ids = async (origin?: string) => {
+            const health = await handler(
+                new Request(`${PUBLIC}/api/work/healthz`, { headers: origin === undefined ? {} : { origin } })
+            );
+            const read = z.object({ identity: z.array(z.object({ id: z.string() })) }).parse(await health?.json());
+            return read.identity.map((way) => way.id);
+        };
+
+        expect(await ids()).toEqual(["invite", "passkey"]);
+        expect(await ids(PUBLIC)).toEqual(["invite", "passkey"]);
+        expect(await ids(CLIENT)).toEqual(["invite"]);
     });
 
     test("wrong invite codes keep every pending code valid, and tries without a known address stay bounded", async () => {

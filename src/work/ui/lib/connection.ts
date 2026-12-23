@@ -134,8 +134,59 @@ export const workClient: () => Promise<WorkServerClient> = onceUntilFailed(async
             ? ""
             : await resolveServerBase({ origin, fetch: currentFetch });
     resolvedBase = server === origin ? "" : server;
+    baseKnown.resolve(resolvedBase);
     return workServerClient({ base: server, auth: authFor(server, origin ?? ""), fetch: currentFetch });
 });
+
+/** A value that arrives once: each listener runs when it is there, at once when it is there already. */
+export function arrival<T>(): { resolve(value: T): void; when(run: (value: T) => void): () => void } {
+    let held: { value: T } | null = null;
+    const waiting = new Set<(value: T) => void>();
+    return {
+        resolve(value) {
+            held = { value };
+
+            for (const run of waiting) {
+                run(value);
+            }
+
+            waiting.clear();
+        },
+        when(run) {
+            if (held !== null) {
+                run(held.value);
+                return () => {};
+            }
+
+            waiting.add(run);
+            return () => {
+                waiting.delete(run);
+            };
+        },
+    };
+}
+
+const baseKnown = arrival<string>();
+
+/**
+ * Runs `run` once the server base is known, whichever call resolves it; `failed` when the discovery this asks for
+ * fails. For a connection that is opened once and must not open at the page's own origin by guess.
+ */
+export function whenServerBase(run: (base: string) => void, failed: () => void): () => void {
+    let open = true;
+    const cancel = baseKnown.when(run);
+    workClient().catch((error: unknown) => {
+        console.debug("[work] the server of this tab is not known yet", error);
+
+        if (open) {
+            failed();
+        }
+    });
+    return () => {
+        open = false;
+        cancel();
+    };
+}
 
 /** The server of this tab and what it says of itself (its entry and its ways to sign in). */
 export async function connect(): Promise<Connection> {

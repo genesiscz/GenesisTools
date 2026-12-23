@@ -26,8 +26,11 @@ export interface EntryIdentity {
 
 export interface Entry {
     readonly kind: "loopback" | "people";
-    /** The identity providers a client can join with; none on the loopback. */
-    readonly identity: readonly EntryIdentity[];
+    /**
+     * The identity providers a page of this origin can join with (null: the server's own page, which sends none on a
+     * read); none on the loopback.
+     */
+    identity(origin: string | null): readonly EntryIdentity[];
     /**
      * The entry's own answer before any route: its routes under /api/work/auth/, or a refusal of a request it never
      * lets through (the loopback's foreign Host or Origin). null: a route of the handler answers.
@@ -58,7 +61,7 @@ export function loopbackEntry(options: { allowedOrigins: readonly string[] }): E
 
     return {
         kind: "loopback",
-        identity: [],
+        identity: () => [],
 
         async own(request, url) {
             // A page of another site may not read the store either, and a foreign name that points at this port is not us.

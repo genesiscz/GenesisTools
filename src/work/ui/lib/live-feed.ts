@@ -5,13 +5,15 @@
  * the other tabs over a BroadcastChannel. When that tab closes, the browser releases the lock and the next tab opens
  * the stream.
  */
-import { serverBase } from "@app/work/ui/lib/connection";
+import { whenServerBase } from "@app/work/ui/lib/connection";
 
 export type FeedStatus = "open" | "connecting" | "closed";
 
 export type FeedMessage =
     | { kind: "hello"; data: string }
     | { kind: "changed"; data: string }
+    /** What the signed-in person may do changed. */
+    | { kind: "access"; data: string }
     /** `failures`: the tries in a row that found no server, since the stream was last open. */
     | { kind: "status"; status: FeedStatus; failures?: number }
     | { kind: "ask" }
@@ -34,7 +36,14 @@ function isFeedMessage(value: unknown): value is FeedMessage {
     }
 
     const kind: unknown = Reflect.get(value, "kind");
-    return kind === "hello" || kind === "changed" || kind === "status" || kind === "ask" || kind === "retry";
+    return (
+        kind === "hello" ||
+        kind === "changed" ||
+        kind === "access" ||
+        kind === "status" ||
+        kind === "ask" ||
+        kind === "retry"
+    );
 }
 
 function statusOf(source: EventSource): FeedStatus {
@@ -49,11 +58,26 @@ function statusOf(source: EventSource): FeedStatus {
  * Opens the stream in this tab and sends each event to `emit`. Returns the function that closes it. `failures` is the
  * count of failed tries so far: a retry that fails again goes on counting.
  */
-function openStream(emit: (message: FeedMessage) => void, from = 0): () => void {
+function openStream(emit: (message: FeedMessage) => void, whenBase: typeof whenServerBase, from = 0): () => void {
+    let source: EventSource | null = null;
+    emit({ kind: "status", status: "connecting", failures: from });
+    // The stream waits for the server of this tab: opened before, it stays on the page's origin for good.
+    const cancel = whenBase(
+        (base) => {
+            source = connectStream(emit, base, from);
+        },
+        () => emit({ kind: "status", status: "closed", failures: from + 1 })
+    );
+    return () => {
+        cancel();
+        source?.close();
+    };
+}
+
+function connectStream(emit: (message: FeedMessage) => void, base: string, from: number): EventSource {
     // Another server (a client build) needs its session cookie on the stream; the page's own server needs nothing.
-    const base = serverBase();
     const source = new EventSource(`${base}${STREAM_URL}`, { withCredentials: base !== "" });
-    const forward = (kind: "hello" | "changed") => (event: Event) => {
+    const forward = (kind: "hello" | "changed" | "access") => (event: Event) => {
         if (event instanceof MessageEvent && typeof event.data === "string") {
             emit({ kind, data: event.data });
         }
@@ -71,12 +95,16 @@ function openStream(emit: (message: FeedMessage) => void, from = 0): () => void 
     };
     source.addEventListener("hello", forward("hello"));
     source.addEventListener("changed", forward("changed"));
+    source.addEventListener("access", forward("access"));
     emit({ kind: "status", status: statusOf(source), failures });
-    return () => source.close();
+    return source;
 }
 
 /** Subscribes this tab to the shared stream. Returns its close and its retry. */
-export function openWorkFeed(onMessage: (message: FeedMessage) => void): WorkFeed {
+export function openWorkFeed(
+    onMessage: (message: FeedMessage) => void,
+    { whenBase = whenServerBase }: { whenBase?: typeof whenServerBase } = {}
+): WorkFeed {
     if (typeof BroadcastChannel === "undefined" || typeof navigator === "undefined" || !navigator.locks) {
         let failures = 0;
         const emit = (message: FeedMessage): void => {
@@ -86,12 +114,12 @@ export function openWorkFeed(onMessage: (message: FeedMessage) => void): WorkFee
 
             onMessage(message);
         };
-        let stop = openStream(emit);
+        let stop = openStream(emit, whenBase);
         return {
             close: () => stop(),
             retry: () => {
                 stop();
-                stop = openStream(emit, failures);
+                stop = openStream(emit, whenBase, failures);
             },
         };
     }
@@ -146,14 +174,14 @@ export function openWorkFeed(onMessage: (message: FeedMessage) => void): WorkFee
                     onMessage(message);
                     channel.postMessage(message);
                 };
-                let stopStream = openStream(emit);
+                let stopStream = openStream(emit, whenBase);
                 lead.stop = () => {
                     stopStream();
                     release();
                 };
                 lead.restart = () => {
                     stopStream();
-                    stopStream = openStream(emit, lead.failures);
+                    stopStream = openStream(emit, whenBase, lead.failures);
                 };
             });
         })

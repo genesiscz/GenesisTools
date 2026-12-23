@@ -55,9 +55,16 @@ function isMethod(name: string): name is WorkMethodName {
 
 /**
  * The change stream of an admitted caller. Admission is asked again before each change and each ping, so a person or a
- * device revoked while the stream is open gets nothing more: the stream ends instead.
+ * device revoked while the stream is open gets nothing more: the stream ends instead. An access that changed is said
+ * as its own event, because no journal row records it.
  */
-function events(request: Request, feed: WorkFeed, stillAdmitted: () => Promise<boolean>): Response {
+function events(
+    request: Request,
+    feed: WorkFeed,
+    admitted: Admitted,
+    readmit: () => Promise<Admitted | Response>
+): Response {
+    let access = admitted.admitted?.access ?? null;
     const encoder = new TextEncoder();
     let stop = (): void => {};
     const stream = new ReadableStream<Uint8Array>({
@@ -88,23 +95,29 @@ function events(request: Request, feed: WorkFeed, stillAdmitted: () => Promise<b
                         return;
                     }
 
-                    let admitted: boolean;
+                    let now: Admitted | Response | null = null;
 
                     try {
-                        admitted = await stillAdmitted();
+                        now = await readmit();
                     } catch (error) {
                         log.warn({ err: error }, "work events: the admission check failed; the stream ends");
-                        admitted = false;
                     }
 
                     if (!open) {
                         return;
                     }
 
-                    if (!admitted) {
+                    if (now === null || now instanceof Response) {
                         log.info("work events: the caller lost admission; the stream ends");
                         close();
                         return;
+                    }
+
+                    const current = now.admitted?.access ?? null;
+
+                    if (current !== access) {
+                        access = current;
+                        send(event("access", { access }));
                     }
 
                     send(text);
@@ -113,7 +126,7 @@ function events(request: Request, feed: WorkFeed, stillAdmitted: () => Promise<b
             const event = (name: string, data: unknown): string =>
                 `event: ${name}\ndata: ${SafeJSON.stringify(data, { strict: true })}\n\n`;
 
-            send(event("hello", { seq: feed.head() }));
+            send(event("hello", { seq: feed.head(), access }));
             const unsubscribe = feed.subscribe((change) => sendAdmitted(event("changed", change)));
             const ping = setInterval(() => sendAdmitted(": ping\n\n"), EVENTS_PING_MS);
             stop = () => {
@@ -241,7 +254,9 @@ export function createWorkHttpHandler(options: {
                 return refuse(405, "method", "/healthz answers GET.");
             }
 
-            const identity = entry.identity.map((provider) => ({ id: provider.id, face: provider.face }));
+            const identity = entry
+                .identity(request.headers.get("origin"))
+                .map((provider) => ({ id: provider.id, face: provider.face }));
             return json(200, { ok: true, seq: feed().head(), api: WORK_API_VERSION, entry: entry.kind, identity });
         }
 
@@ -278,8 +293,7 @@ export function createWorkHttpHandler(options: {
         }
 
         if (path === "/events") {
-            const stillAdmitted = async () => !((await entry.admit(request, { write: false })) instanceof Response);
-            return events(request, feed(), stillAdmitted);
+            return events(request, feed(), admitted, readmit);
         }
 
         if (kept !== null) {
