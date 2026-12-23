@@ -247,6 +247,20 @@ final class MeetingsEngineJobsTests: XCTestCase {
         XCTAssertFalse(jobs.showsToolbarItem, "the list was read, so the failure is seen")
     }
 
+    /// A failure that came while the window was covered is seen when the window is on screen with the meeting's strip.
+    func testAFailureOnTheStripIsSeenWhenTheWindowComesBack() throws {
+        let window = try window()
+        window.windowVisible = false
+        window.jobs.receive(try job(EngineJSON.failed))
+        window.windowVisible = true
+        XCTAssertEqual(window.jobs.summary.failed, 1, "no strip shows it: another meeting is open, or none")
+        window.windowVisible = false
+        window.select("weekly-planning")
+        XCTAssertEqual(window.jobs.summary.failed, 1, "nobody can see a covered strip")
+        window.windowVisible = true
+        XCTAssertEqual(window.jobs.summary.failed, 0)
+    }
+
     func testALaterRunOfAMeetingReplacesItsFailure() throws {
         let jobs = try window().jobs
         jobs.show([try job(EngineJSON.failed),
@@ -343,6 +357,73 @@ final class MeetingsEngineJobsTests: XCTestCase {
             window.jobs.cancel(try XCTUnwrap(window.jobs.newest(of: "weekly-planning")))
             let stopped = await waitUntil(5) { window.jobs.newest(of: "weekly-planning")?.phase == .cancelled }
             XCTAssertTrue(stopped)
+        }
+    }
+
+    /// A run that ends between the first list and the subscription sends no event to this window.
+    func testARunThatEndedBeforeTheSubscriptionDoesNotStayActive() async throws {
+        let fake = try FakeMeetingsService()
+        fake.fixtureMethods = Self.methods
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        hello["methods"] = Array(Self.methods.union(hello["methods"] as? [String] ?? []))
+        fake.helloAnswer = ["result": hello]
+        fake.answers["subscribe"] = ["result": ["events": MeetingsAPI.windowEvents]]
+        let running = object(EngineJSON.running), done = object(EngineJSON.done)
+        fake.fixtureReply = { [weak fake] method, _ in
+            guard method == "jobs.list" else { return NSNull() }
+            return [(fake?.count("subscribe") ?? 0) > 0 ? done : running]
+        }
+        try await fake.withVoiceWindow { window in
+            window.jobs.load()
+            let listed = await waitUntil(5) { window.jobs.blocking("weekly-planning") != nil }
+            XCTAssertTrue(listed)
+            window.startLiveUpdates()
+            let ended = await waitUntil(5) { window.jobs.newest(of: "weekly-planning")?.phase == .done }
+            XCTAssertTrue(ended, "the list is read again once the events arrive")
+            XCTAssertNil(window.jobs.blocking("weekly-planning"))
+        }
+    }
+
+    /// The texts of a call that still ran have no answer: the end of the call brings it, and so does opening it again.
+    func testAnOpenCallGetsItsAnswerWhenItEnds() async throws {
+        let started = EngineJSON.call.replacingOccurrences(of: #""outcome":{"state":"ok","named":2,"dropped":1}"#, with: #""outcome":{"state":"started"}"#)
+        XCTAssertTrue(try EngineJSON.decode(EngineModelCall.self, started).isStarted)
+        let startedCall = object(started), endedCall = object(EngineJSON.call)
+        var hasEnded = false
+        let fake = try FakeMeetingsService()
+        fake.fixtureMethods = Self.methods
+        var hello = try XCTUnwrap(fake.helloAnswer["result"] as? [String: Any])
+        hello["methods"] = Array(Self.methods.union(hello["methods"] as? [String] ?? []))
+        fake.helloAnswer = ["result": hello]
+        fake.fixtureReply = { method, _ in
+            let call = hasEnded ? endedCall : startedCall
+            switch method {
+            case "models.calls": return ["meeting": "weekly-planning", "calls": [call], "unreadable": []] as [String: Any]
+            case "models.call": return call
+            default: return [Any]()
+            }
+        }
+        try await fake.withVoiceWindow { window in
+            window.jobs.show([try self.job(EngineJSON.running)])
+            window.jobs.showLog(meeting: "weekly-planning")
+            let log = try XCTUnwrap(window.jobs.openLog)
+            let call = "20260112T100300-a1b2c3"
+            _ = await waitUntil(5) { log.calls.value?.calls.count == 1 }
+            log.toggle(call)
+            let opened = await waitUntil(5) { log.texts[call]?.value?.isStarted == true }
+            XCTAssertTrue(opened)
+            log.toggle(call)
+            log.toggle(call)
+            _ = await waitUntil(5) { fake.count("models.call") == 2 && log.texts[call]?.isLoading == false }
+            XCTAssertEqual(fake.count("models.call"), 2, "a call that ran is read again when it opens")
+
+            hasEnded = true
+            window.jobs.receive(try self.job(EngineJSON.done))
+            let answered = await waitUntil(5) { log.texts[call]?.value?.isStarted == false }
+            XCTAssertTrue(answered, "the open call shows its answer without a second click")
+            log.toggle(call)
+            log.toggle(call)
+            XCTAssertEqual(log.texts[call]?.isLoading, false, "the texts of a call that ended are kept")
         }
     }
 
@@ -795,6 +876,12 @@ final class MeetingsSummaryTests: XCTestCase {
         return fake
     }
 
+    /// The buttons of the notice that says why there is no new summary.
+    private func fixes(_ detail: MeetingDetailModel) throws -> [String] {
+        guard case .failed(let trouble) = detail.summary.stage else { return [] }
+        return MeetingSummaryPane(detail: detail, showLine: { _ in }, close: {}).fixes(trouble).map(\.label)
+    }
+
     func testARefusedPreviewSendsNothing() async throws {
         let fake = try service(preview: SummaryJSON.refusedPreview)
         try await fake.withVoiceWindow { window in
@@ -809,6 +896,7 @@ final class MeetingsSummaryTests: XCTestCase {
             let refused = await waitUntil(5) { !model.stage.isBusy }
             XCTAssertTrue(refused)
             XCTAssertEqual(model.stage, .failed(.init(text: "No enabled subscription account can serve this call.", isSetting: true)))
+            XCTAssertEqual(try self.fixes(detail), ["Open the setting", "Try again"], "a refusal has no failure behind it")
             model.make()
             model.load()
             _ = await waitUntil(5) { fake.count(MeetingsAPI.Summary.name) == 2 }
@@ -860,6 +948,7 @@ final class MeetingsSummaryTests: XCTestCase {
             _ = await waitUntil(5) { !model.read.isLoading }
             guard case .failed(let trouble) = model.stage else { return XCTFail("the reason stays until the next try") }
             XCTAssertTrue(trouble.text.contains("look for a summary before you try again"), trouble.text)
+            XCTAssertEqual(try self.fixes(detail), ["Try again", "Details"])
             XCTAssertEqual(fake.count(MeetingsAPI.SummaryMake.name), 1)
         }
     }

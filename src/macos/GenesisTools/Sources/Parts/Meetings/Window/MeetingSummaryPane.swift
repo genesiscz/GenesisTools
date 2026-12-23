@@ -212,9 +212,12 @@ struct MeetingSummaryPane: View {
         }
     }
 
-    private func fixes(_ trouble: MeetingSummaryModel.Trouble) -> [NoticeFix] {
+    func fixes(_ trouble: MeetingSummaryModel.Trouble) -> [NoticeFix] {
         let again = NoticeFix.button("Try again", symbol: "arrow.clockwise") { model.prepare() }
-        guard trouble.isSetting else { return [again] }
+        let details = trouble.failure.map {
+            NoticeFix.details($0.report(outcome: "The summary was not made", action: "Make a summary"), retry: model.prepare)
+        }
+        guard trouble.isSetting else { return [again] + [details].compactMap { $0 } }
         return [.button("Open the setting", symbol: "gearshape") {
             FeatureSettingsLaunch.open(pageID: MeetingsSettingsPages.enginePage + "#models", context: detail.id)
         }, again]

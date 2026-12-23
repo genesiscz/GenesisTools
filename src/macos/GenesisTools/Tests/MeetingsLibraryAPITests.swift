@@ -336,6 +336,36 @@ final class MeetingsEngineModeTests: XCTestCase {
         XCTAssertEqual(asked.count, 4, "a pick of the value already saved writes nothing")
     }
 
+    /// A read that answers after a pick is older than the pick: a saved mode stays, and a refused one gives the control back.
+    func testAReadThatAPickOvertookChangesNothing() async throws {
+        let read = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                      try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).first?.result)))
+        let cleared = EngineModeState.project(try MeetingsService.decode(MeetingsAPI.ProjectsMode.Result.self,
+                                                                         try XCTUnwrap(try replies(MeetingsAPI.ProjectsMode.name).last?.result)))
+        for refuses in [false, true] {
+            var slowRead: CheckedContinuation<EngineModeState, Never>?
+            var isSlow = false
+            let model = EngineModeModel { _, change in
+                guard change == .read else {
+                    if refuses { throw MeetingsCLI.Failure(sentence: "The config is locked by another write.", detail: "") }
+                    return cleared
+                }
+                return isSlow ? await withCheckedContinuation { slowRead = $0 } : read
+            }
+            await model.load(.project("Atlas"))
+            isSlow = true
+            let reload = Task { await model.load(.project("Atlas")) }
+            while slowRead == nil { await Task.yield() }
+            await model.pick(nil)
+            XCTAssertFalse(model.state.isLoading)
+            XCTAssertEqual(model.saveFailure != nil, refuses)
+            slowRead?.resume(returning: read)
+            await reload.value
+            XCTAssertEqual(model.shown, refuses ? "automatic" : nil)
+            XCTAssertEqual(model.saveFailure != nil, refuses, "the reason stays on screen")
+        }
+    }
+
     /// A saved project mode is announced with the project name, so an open meeting of it reads its mode again; a
     /// refused save and a save on a meeting announce nothing.
     func testASavedProjectModeIsAnnouncedToItsOpenMeetings() async throws {

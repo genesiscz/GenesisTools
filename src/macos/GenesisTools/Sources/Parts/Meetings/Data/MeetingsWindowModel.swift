@@ -593,6 +593,8 @@ final class MeetingsWindowModel {
             do {
                 _ = try await service.subscribe(events: MeetingsAPI.windowEvents)
                 self.setLive(true)
+                // A run that ended after the first list and before the subscription sent no event to this window.
+                self.jobs.load()
             } catch {
                 // No service yet: the kept subscription connects by itself once one runs (`.resumed`).
                 self.setLive(false)

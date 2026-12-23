@@ -88,7 +88,7 @@ final class EngineModeModel {
     /// Why the last pick was not saved; cleared by the next pick or read.
     private(set) var saveFailure: MeetingsCLI.Failure?
     @ObservationIgnored private let call: Call
-    /// Bumped by every read: an answer for an earlier target or read is dropped.
+    /// Bumped by every read and every pick: an answer for an earlier target, or a read that a pick overtook, is dropped.
     @ObservationIgnored private var generation = 0
 
     init(call: @escaping Call = EngineModeModel.service) {
@@ -127,6 +127,7 @@ final class EngineModeModel {
     /// answer, then the saved state; a refusal puts the saved value back and keeps the reason in `saveFailure`.
     func pick(_ mode: String?) async {
         guard let target, let saved = state.value, !isSaving, mode != saved.saved else { return }
+        generation += 1
         let current = generation
         isSaving = true
         pending = mode
@@ -141,6 +142,8 @@ final class EngineModeModel {
             state = .loaded(next)
         } catch {
             guard current == generation else { return }
+            // A read that ran beside the pick was dropped, so what was saved before is what the control shows again.
+            state = .loaded(saved)
             saveFailure = asFailure(error)
         }
         isSaving = false

@@ -113,6 +113,9 @@ struct EngineModelCall: Decodable, Equatable, Identifiable {
     /// Only in the answer of `models.call`.
     var texts: Texts?
 
+    /// Whether the log holds only the start of the call: it still runs, or its end was never saved.
+    var isStarted: Bool { outcome.state == "started" }
+
     /// Whether the call ended without an answer to use.
     var isRefused: Bool { outcome.state == "refused" }
 
