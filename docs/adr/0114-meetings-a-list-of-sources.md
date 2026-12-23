@@ -82,6 +82,40 @@ Added with `tools meetings transcribe`, which writes a recording down that no ot
 - **Our own source has nothing to refresh.** Its files are the recording (`inRecordFolder`), so an ended call leaves no
   state. The next call of the same app process can have the same id, and it must start again.
 
+## Results, 2026-12-23 01:55: how good is our own recording alone?
+
+`scripts/benchmarks/meetings/own/compare.ts`, on the Mac, with the code of 7d5caf839b (the joined meeting with the repair of
+8b12402c2e), on a copy of the owner's store: 15 meetings with 178 lines that a person judged by ear. The same lines, engine
+and voice library in each arm. Right and wrong include guesses.
+
+| The engine knows | hears | right | wrong | no name | questions | voices of 30 s without a name |
+| --- | --- | --- | --- | --- | --- | --- |
+| the other app alone | its sound | 153 | 18 | 7 | 23 | 13 of 52 |
+| our channels, no call window | our tracks | 135 | 6 | 37 | 30 | 13 of 51 |
+| our channels, and the marks as if our reader had saved them | our tracks | 143 | 6 | 29 | 25 | 10 of 51 |
+| both, today's order | its sound | 153 | 18 | 7 | 23 | 13 of 52 |
+| both, our channels first | its sound | 149 | 17 | 12 | 28 | 14 of 50 |
+
+- **Our recording alone names 10 lines fewer, and 12 fewer are wrong.** On the 169 lines that our tracks have sound of, it is 142
+  right and 6 wrong, against 144 and 18.
+- **The marks of the call window bring 8 lines**, all from no name to the right one, in three meetings.
+- **Of the 14 lines that only the other app gets right, 8 have no sound in our tracks.** Five are in a recording that was paused after
+  15 minutes and never resumed. Two are in the gap between two recordings of one meeting, and one is before our recorder
+  started, 64 seconds into the call. In three more the only voice at the microphone is the owner, whom no seat names.
+- **The order of the sources stays.** Our channels first give 4 right lines fewer and 1 wrong line fewer. Three of the four are in the
+  joined meeting: with our channels its short first part has too few stretches to prove which channel is the microphone.
+- **Our channels change nothing while the other app gives its own.** None of 10,762 lines shows another name.
+
+What it does not say. The words of every arm are the other app's, because the truth is saved by line, so our own words are not
+judged. The marks are the other app's too, so the arm says what our reader is worth when it sees the window, not whether it
+does. For the same reason nothing here compares the two orders for the marks. Three meetings hold 134 of the 178 lines. The
+voice library was taught by the other app's sound. The clocks of our tracks were corrected first (0120).
+
+**Our own recording does not know its people.** When its words become the lines, nobody writes into the record who owns the Mac
+and whom the call window showed. Another source gives both. With them, the third arm has 146 right and 7 wrong, 23 questions and
+8 voices without a name. The new wrong line is a guess of 50 % on a short line at a microphone that two people share. It is
+not in the code, because it adds a wrong line.
+
 ## Rejected
 
 - **A list in each rule.** About 30 places read the segments and the speaking marks. Each one would need the order, the

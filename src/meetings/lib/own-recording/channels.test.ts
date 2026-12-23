@@ -17,6 +17,7 @@ import { ECHO_CELL_SEC, ECHO_RATE, echoShares } from "./echo-path";
 import { withoutEcho } from "./echo-words";
 import { OWN_CHANNELS_FILE, OWN_TRANSCRIPT_FILE } from "./files";
 import { FrameModelListener, type Listener, SPEECH_RATE, type Stretch } from "./listen";
+import { appendCallReading } from "./readings";
 import { ownRecordingSource } from "./source";
 import { clipsOf, planOwnWords, readOwnWords, transcribeOwnRecording } from "./words";
 import { type OpenSpeechWriter, openModelWriter } from "./write-down";
@@ -451,6 +452,48 @@ describe.skipIf(!Bun.which("ffmpeg"))("the words of our own tracks", () => {
         expect(seen).toEqual({ clips: 2, opened: 1, closed: 1 });
         expect((await planOwnWords({ opened: opened() })).seconds).toBeLessThan(20);
         expect(readOwnWords(folder)?.transcript).toHaveLength(3);
+    });
+
+    test("the lines bring the owner of this Mac and the people of the call window into the meeting", async () => {
+        const { store, id, folder, run } = await recorded({ mic: mic(), call: call() });
+        const earlier = async (self: string, recordedBy?: { owner: false; from: string }) => {
+            const made = await store.create(
+                { title: "Earlier", start: START, createdBy: "new", ...(recordedBy ? { recordedBy } : {}) },
+                { command: "new", change: "test" }
+            );
+            await store.update(made.id, { command: "test", change: "people" }, (record) => {
+                record.participants = [{ name: self, self: true, from: ["wisprflow"] }];
+            });
+        };
+        await earlier("Alice Doe");
+        await earlier("Alice Doe");
+        await earlier("Dana Fox", { owner: false, from: "wisprflow" });
+        const base = { version: 1, platform: "teams", reader: "accessibility", muted: null } as const;
+        const people = ["Doe Alice", "Bob Stone", "You"];
+        appendCallReading(folder, { ...base, at: Date.parse(START) + 8000, speaking: ["Bob Stone"], people });
+        appendCallReading(folder, { ...base, at: Date.parse(START) + 13_000, speaking: [], people });
+
+        await run(toneWriter().open);
+        expect(store.read(id)!.participants).toEqual([
+            { name: "Alice Doe", self: true, from: ["recorder"] },
+            { name: "Bob Stone", from: ["platform-roster"] },
+        ]);
+    });
+
+    test("nobody is the owner of a Mac whose meetings name different people at the microphone", async () => {
+        const { store, id, run } = await recorded({ mic: mic(), call: call() });
+        for (const name of ["Alice Doe", "Bob Stone"]) {
+            const made = await store.create(
+                { title: "Earlier", start: START, createdBy: "new" },
+                { command: "new", change: "test" }
+            );
+            await store.update(made.id, { command: "test", change: "people" }, (record) => {
+                record.participants = [{ name, self: true, from: ["wisprflow"] }];
+            });
+        }
+
+        await run(toneWriter().open);
+        expect(store.read(id)!.participants).toEqual([]);
     });
 
     test("an echo that the sound did not show goes away by its words", async () => {

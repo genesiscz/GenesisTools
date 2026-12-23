@@ -7,6 +7,7 @@ import { taskModelDefault } from "@genesiscz/utils/ai/tasks/task-models";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { mergeParticipants } from "@genesiscz/utils/meetings/participant-names";
 import { MEETING_UNCHANGED, type MeetingRecord } from "@genesiscz/utils/meetings/record";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
@@ -23,6 +24,7 @@ import { measureOwnChannels, type OwnChannels, readOwnChannels } from "./channel
 import { withoutEcho } from "./echo-words";
 import { OWN_TRANSCRIPT_FILE } from "./files";
 import { type Listener, SPEECH_RATE } from "./listen";
+import { peopleOfOwnRecording } from "./people";
 import { recorderTracksOf } from "./recorder-tracks";
 import { ownWordsLanguage } from "./setting";
 import { TrackSound } from "./track-sound";
@@ -489,6 +491,7 @@ async function publish(options: {
     const audio =
         recordSourceAudio(record) ??
         (await writeTwoChannels({ folder, sourceMeetingId: record.id, tracks, ...(signal ? { signal } : {}) }));
+    const people = peopleOfOwnRecording({ store, record, timelineZeroMs: timeline.zeroMs });
     const outcome: { use: OwnWordsPlan["use"] } = { use: "lines" };
     let before: string | undefined;
     await store.update(
@@ -515,6 +518,7 @@ async function publish(options: {
 
             next.sources.recorder = { meetingId: next.id };
             next.audio = { sources: { ...next.audio?.sources, recorder: audio } };
+            next.participants = mergeParticipants(next.participants, people);
 
             if (next.recording) {
                 // The screen text is read only when the clock is the one of the source that owns the lines.

@@ -79,6 +79,34 @@ export function absorbNames(known: Named, person: Named): void {
 }
 
 /**
+ * People from the source join the record's list; a person already there gains the source in `from`, and a name the
+ * source gives a person the record knew only by an account becomes the person's name (`sameParticipant`).
+ */
+export function mergeParticipants(
+    current: readonly MeetingParticipant[],
+    incoming: readonly MeetingParticipant[]
+): MeetingParticipant[] {
+    const merged = current.map((person) => ({ ...person, from: [...person.from] }));
+
+    for (const person of incoming) {
+        const known = merged.find((existing) => sameParticipant(existing, person));
+
+        if (!known) {
+            merged.push(person);
+            continue;
+        }
+
+        absorbNames(known, person);
+        known.from = [...new Set([...known.from, ...person.from])];
+        known.self ||= person.self;
+        known.firstSeenSec = person.firstSeenSec ?? known.firstSeenSec;
+        known.stays ??= person.stays;
+    }
+
+    return merged;
+}
+
+/**
  * The participants with one entry per person, or undefined when they already are. `selfLabel` is the name the
  * source's own label gives the recording user: the participant marked `self` takes it when the roster knew only the
  * account. `labels` are the source's speaker labels: one that is a participant's account, or the name of a participant

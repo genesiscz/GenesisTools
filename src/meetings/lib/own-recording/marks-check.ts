@@ -4,6 +4,7 @@ import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { CallRun } from "./call-shape";
 import { platformsOfApp } from "./call-window";
 import type { ComparedMarks, FailedRead, MarksCheck, MarksNumbers, MarksProblem } from "./marks-check-schema";
+import { SELF_TILE } from "./people";
 import { LONE_ROW_MS, LONGEST_GAP_MS, personNames } from "./readings";
 
 /** One second of the call: who was heard. Undefined: that side was not measured then. */
@@ -81,9 +82,6 @@ const NO_CALL_APPS: ReadonlySet<string> = new Set([
 ]);
 /** An app that uses the microphone for less than this is a test sound or a voice message. */
 const MIN_CALL_MS = 60_000;
-
-/** The names the call apps give the owner's own tile. */
-const SELF_TILE = /^(?:you|vy|já)$|\((?:you|vy|já)\)$/iu;
 
 export function markedSeconds(readings: readonly CallReading[]): Map<number, MarkedSecond> {
     const seconds = new Map<number, MarkedSecond>();
