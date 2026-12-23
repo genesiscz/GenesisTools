@@ -17,8 +17,9 @@
  * - `cannot-tell`: nothing.
  * An answer that the store holds already changes nothing, so a run that stopped can be started again. A line that now
  * shows another name than such an answer is listed and left as it is: a later decision gave it that name.
- * An answer about a `room` clip touches only a microphone sample, one about a `call` clip only a call sample. An answer
- * that does not say its side touches no sample: the person can have heard the other side in these seconds.
+ * An answer about a `room` clip touches only a microphone sample, one about a `call` clip only a call sample. The page
+ * writes `unknown` when it played both sides together, so such an answer is about the samples of both. An answer without
+ * a side (an older export) touches no sample: the person can have heard the other side in these seconds.
  *
  * Before the first write it copies the voice library and the record and journal of every meeting that it names to
  * `<genesis-tools>/backups/meetings/<time>-heard-voices/` (a correction also takes back suggestions in other meetings;
@@ -51,7 +52,7 @@ const exportSchema = z.object({
             from: z.number(),
             to: z.number(),
             answer: z.string(),
-            /** `room`, `call` or `unknown`. Exports before 2026-12-22 have none. */
+            /** `room`, `call`, or `unknown` for a clip of both sides. Exports before 2026-12-22 have none. */
             side: z.string().optional(),
         })
     ),
@@ -62,9 +63,15 @@ const CANNOT_TELL = "cannot-tell";
 /** The page keeps the seconds of a sample as they are, so only the rounding of a number may differ. */
 const SAME_SEC = 0.01;
 
+const SEATS_HEARD = new Map<string | undefined, ReadonlyArray<"mic" | "call">>([
+    ["room", ["mic"]],
+    ["call", ["call"]],
+    ["unknown", ["mic", "call"]],
+]);
+
 /**
- * The saved samples of an answer's seconds. `saved`: those on the side the person heard, which the answer may change.
- * `matched` has the samples of both sides when the answer does not say its side, and then `saved` is empty.
+ * The saved samples of an answer's seconds. `saved`: those the person heard, which the answer may change. `matched` has
+ * the samples of both sides when the answer does not say its side, and then `saved` is empty.
  */
 export function samplesOfAnswer<T extends { meeting: string; seat: "mic" | "call"; fromSec: number; toSec: number }>(
     samples: readonly T[],
@@ -76,12 +83,12 @@ export function samplesOfAnswer<T extends { meeting: string; seat: "mic" | "call
             Math.abs(sample.fromSec - answer.from) < SAME_SEC &&
             Math.abs(sample.toSec - answer.to) < SAME_SEC
     );
-    const seat = answer.side === "room" ? "mic" : answer.side === "call" ? "call" : undefined;
-    if (!seat) {
+    const seats = SEATS_HEARD.get(answer.side);
+    if (!seats) {
         return { saved: [], matched: timed };
     }
 
-    const saved = timed.filter((sample) => sample.seat === seat);
+    const saved = timed.filter((sample) => seats.includes(sample.seat));
     return { saved, matched: saved };
 }
 

@@ -244,15 +244,19 @@ describe("what an answer may change in the store", () => {
     it("takes only the sample of the side the person heard", () => {
         expect(seats("room")).toEqual(["mic"]);
         expect(seats("call")).toEqual(["call"]);
-        expect(seats("unknown")).toEqual([]);
         expect(samplesOfAnswer(samples, answer)).toEqual({ saved: [], matched: samples });
+    });
+
+    it("takes the samples of both sides when the page played both together", () => {
+        expect(seats("unknown")).toEqual(["mic", "call"]);
+        for (const only of samples) {
+            expect(samplesOfAnswer([only], { ...answer, side: "unknown" }).saved).toEqual([only]);
+        }
     });
 
     it("changes no sample for an answer without a side, also when only one side has a sample", () => {
         for (const only of samples) {
-            for (const side of [undefined, "unknown"]) {
-                expect(samplesOfAnswer([only], { ...answer, side })).toEqual({ saved: [], matched: [only] });
-            }
+            expect(samplesOfAnswer([only], answer)).toEqual({ saved: [], matched: [only] });
         }
     });
 
