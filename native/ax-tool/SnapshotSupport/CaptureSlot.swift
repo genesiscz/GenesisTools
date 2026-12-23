@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -26,16 +27,35 @@ public enum CaptureSlot {
         return root.appendingPathComponent("\(info.st_ino)-\(info.st_mtimespec.tv_sec)-\(info.st_size)", isDirectory: true)
     }
 
-    /// The first slot that no living process has, or nil when all are in use.
-    public static func take(in folder: URL, count: Int = count) throws -> Taken? {
+    /// The lock of slot 0, the program itself. It goes by the path and not by the build, because a rebuilt
+    /// program runs from the same path as a session that started from the older one.
+    public static func pathLock(for program: URL, under root: URL) -> URL {
+        let digest = SHA256.hash(data: Data(program.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent("path-\(digest).lock")
+    }
+
+    /// The first slot that no living process has, or nil when all are in use. `zero`: see `pathLock`.
+    public static func take(in folder: URL, zero: URL? = nil, count: Int = count) throws -> Taken? {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for number in 0..<count {
-            let descriptor = open(folder.appendingPathComponent("\(number).lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            let lock = number == 0 ? zero ?? folder.appendingPathComponent("0.lock") : folder.appendingPathComponent("\(number).lock")
+            let descriptor = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return Taken(number: number, descriptor: descriptor) }
             close(descriptor)
         }
         return nil
+    }
+
+    /// Hands the process over to the program of a copy's slot. When that fails, the process goes on from its own
+    /// path, so it must give the slot back.
+    public static func continueIn(_ slot: Taken, copying program: URL, in folder: URL, run: (URL) throws -> Void) throws {
+        do {
+            try run(try self.program(of: slot.number, copying: program, in: folder))
+        } catch {
+            close(slot.descriptor)
+            throw error
+        }
     }
 
     /// The program of a slot. Only the holder of the slot calls this, so nobody else writes the same copy.

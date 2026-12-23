@@ -66,6 +66,29 @@ final class CaptureSlotTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: next), Data("a newer binary".utf8))
     }
 
+    func testTheProgramItselfIsOneSlotForEveryBuildAtItsPath() throws {
+        let zero = CaptureSlot.pathLock(for: program, under: base)
+        let old = try XCTUnwrap(CaptureSlot.take(in: folder, zero: zero))
+        try Data("a newer binary".utf8).write(to: program)
+        let newer = try CaptureSlot.folder(for: program, under: base)
+        let next = try XCTUnwrap(CaptureSlot.take(in: newer, zero: CaptureSlot.pathLock(for: program, under: base)))
+        defer { [old, next].forEach { close($0.descriptor) } }
+
+        XCTAssertNotEqual(newer, folder)
+        XCTAssertEqual([old.number, next.number], [0, 1])
+    }
+
+    func testASlotIsGivenBackWhenItsProgramCannotRun() throws {
+        let own = try XCTUnwrap(CaptureSlot.take(in: folder))
+        let copy = try XCTUnwrap(CaptureSlot.take(in: folder))
+        defer { close(own.descriptor) }
+
+        XCTAssertThrowsError(try CaptureSlot.continueIn(copy, copying: program, in: folder) { _ in throw POSIXError(.ENOEXEC) })
+        let again = try XCTUnwrap(CaptureSlot.take(in: folder))
+        defer { close(again.descriptor) }
+        XCTAssertEqual(again.number, copy.number)
+    }
+
     func testOnlyASlotOfOursIsInherited() {
         XCTAssertEqual(CaptureSlot.inherited("3:7"), 7)
         for value in [nil, "", "3", "3:", "3:1", "a:7", "3:7:1"] {
