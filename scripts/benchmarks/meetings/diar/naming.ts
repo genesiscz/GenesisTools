@@ -46,6 +46,7 @@ import { nameByVoice, type VoiceLine } from "../../../../src/meetings/lib/voice-
 import { audioDigests, taughtBy } from "./cold";
 import { inPart, SEVERAL, SOMEONE_ELSE, TRUTH_PARTS, type TruthPart, truthOf } from "./ledger";
 import { ownersOf } from "./lines";
+import { ownCorpus } from "./own";
 import { parseRttm } from "./rttm";
 import type { PersonTruth, Span, SpeakerTurn, TruthLedger } from "./types";
 import { Voices } from "./voice-cache";
@@ -82,6 +83,19 @@ const args = parseArgs({
         detail: { type: "boolean", default: false },
     },
 }).values;
+
+// Checked before any model loads: an unknown value would silently run the other variant.
+for (const [flag, allowed] of [
+    ["corpus", ["ami-sdm", "own"]],
+    ["series", ["tune", "report", "all"]],
+    ["library", ["cold", "as-is"]],
+    ["prints", ["same-track", "any-seat"]],
+    ["cohort", ["library", "library+ami"]],
+] as const) {
+    if (!(allowed as readonly string[]).includes(args[flag])) {
+        throw new Error(`--${flag} must be one of: ${allowed.join(", ")} (got "${args[flag]}")`);
+    }
+}
 
 const bench = genesisToolsDir("benchmarks", "meetings");
 const voiceSettings = meetingsConfigSchema.parse({}).global.speakerLabels.voice;
@@ -780,14 +794,14 @@ function amiCohort(): number[][] {
     );
 }
 
-function scoreOwn(): void {
+async function scoreOwn(): Promise<void> {
     const sources = (args.groups ?? DEFAULT_OWN_GROUPS).split(",");
     const rule = ruleFromArgs();
     const ledger = readJson<TruthLedger>(join(bench, "truth", "ledger.json"));
     const library = readVoiceLibrary().library;
     const without = new Set(args.without ? readJson<Array<{ id: string }>>(args.without).map((row) => row.id) : []);
     const public_ = args.cohort === "library+ami" ? amiCohort() : [];
-    const meetings = readdirSync(join(bench, "own")).filter((id) => existsSync(join(bench, "own", id, "mic.wav")));
+    const meetings = (await ownCorpus.items("test")).map((item) => item.id);
     const totals = new Map<string, ByTruth>();
     const add = (key: string, tally: ByTruth) => {
         const held = totals.get(key) ?? { ear: emptyTally(), record: emptyTally(), "one-line": emptyTally() };
@@ -998,7 +1012,7 @@ function scoreOwn(): void {
 }
 
 /** Fills the vector cache. Shards split the audio files, so several processes never write one cache file. */
-function embed(): void {
+async function embed(): Promise<void> {
     const [part = "", parts = ""] = args.shard.split("/");
     const index = parseNonNegativeInt(part, "--shard <i>/<n>: i");
     const of = parsePositiveInt("--shard <i>/<n>: n")(parts);
@@ -1008,9 +1022,7 @@ function embed(): void {
 
     const own = args.corpus === "own";
     const sources = (args.groups ?? (own ? DEFAULT_OWN_GROUPS : DEFAULT_AMI_GROUPS)).split(",");
-    const items = own
-        ? readdirSync(join(bench, "own")).filter((id) => existsSync(join(bench, "own", id, "mic.wav")))
-        : amiItems();
+    const items = own ? (await ownCorpus.items("test")).map((item) => item.id) : amiItems();
     const ledger = own ? readJson<TruthLedger>(join(bench, "truth", "ledger.json")) : undefined;
     for (const [at, item] of items.entries()) {
         if (at % of !== index) {
@@ -1070,7 +1082,11 @@ function tune(): void {
     );
     // The cosine of two different people, for the fallback without a cohort.
     const strangers: number[] = [];
-    for (const trial of trials.filter((one) => one.source === "reference")) {
+    // Calibrated on reference groups, also when --groups asks to tune on other sources only.
+    const calibration = sources.includes("reference")
+        ? trials.filter((one) => one.source === "reference")
+        : amiTrials(["reference"], (series) => !REPORT_SERIES.includes(series));
+    for (const trial of calibration) {
         for (const group of trial.groups) {
             for (const candidate of trial.candidates) {
                 const pooled = poolVoice(candidate.prints.map((vector) => ({ vector, seconds: 1 })));
@@ -1126,7 +1142,13 @@ function tune(): void {
     for (const one of best.perSource) {
         out.println(`  ${one.source}: ${tallyText(one.tally, "s")}`);
     }
-    for (const prior of [true, false]) {
+    if (!strangers.length) {
+        out.println(
+            "No reference trials, so no prior of two different people: the comparison without a cohort is left out."
+        );
+    }
+
+    for (const prior of strangers.length ? [true, false] : [false]) {
         const rule = { ...best.rule, minCohort: prior ? 1e9 : best.rule.minCohort, prior: { mean, spread } };
         const scored = scoreRule(rule);
         out.println(`${prior ? "without a cohort (prior only)" : "with the cohort"}: value ${scored.value.toFixed(4)}`);
@@ -1243,10 +1265,10 @@ function tuneStrangers(): void {
 async function main(): Promise<void> {
     await prepareVoiceModel();
     if (statSync(bench).isDirectory() && command === "embed") {
-        embed();
+        await embed();
     } else if (command === "score") {
         if (args.corpus === "own") {
-            scoreOwn();
+            await scoreOwn();
         } else {
             scoreAmi();
         }

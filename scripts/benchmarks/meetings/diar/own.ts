@@ -14,13 +14,15 @@
  *   BENCH/own/<meeting id>/mic.json   the recordings, offsets and channels `mic.wav` was cut from; when they change, the
  *                                     WAV is cut again
  *   BENCH/own/manifest.json           the meetings of the last complete `prepare`: only they are items of the corpus, and
- *                                     the folder of a meeting that is no longer selected stays unused
+ *                                     the folder of a meeting that is no longer selected stays unused. A `prepare` removes
+ *                                     it before it writes, so a stopped one leaves no corpus
  *
  * The truth comes from BENCH/truth/ledger.json when it holds rows for the meeting, else from `collectTruth`.
  */
 import {
     closeSync,
     existsSync,
+    fstatSync,
     mkdirSync,
     openSync,
     readFileSync,
@@ -33,6 +35,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { sha256Json } from "@genesiscz/utils/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { type MeetingRecord, MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -109,6 +112,8 @@ export interface OwnLines {
     people: number;
     /** The roster bound of the room side, as `RecordingInputs` builds it; absent when the record seats nobody there. */
     maxVoices?: number;
+    /** `ledgerDigest` of the ledger these lines were prepared from. */
+    ledger?: string;
     lines: Array<TruthSpan & { line: number; micShare: number }>;
 }
 
@@ -316,24 +321,34 @@ export async function selectRoomMeetings(input: {
     return { meetings, excluded: [...excluded, ...copies] };
 }
 
-function readLedger(): LedgerTruth | undefined {
+function readLedger(): TruthLedger | undefined {
     const file = benchPath("truth", "ledger.json");
-    if (!existsSync(file)) {
-        return undefined;
-    }
+    return existsSync(file) ? (SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger) : undefined;
+}
 
-    return peopleByLine(SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger);
+/** What a ledger says about the lines of one meeting: which were judged, and who speaks on each. */
+export function ledgerDigest(ledger: TruthLedger | undefined, id: string): string {
+    const judged = new Set(ledger?.lines.flatMap((row) => (row.meeting === id ? [row.line] : [])));
+    const people = ledger ? [...truthOf(ledger, id)].map(([line, { person }]) => [line, person] as const) : [];
+    return sha256Json({ judged: [...judged].sort((a, b) => a - b), people: people.sort((a, b) => a[0] - b[0]) });
 }
 
 const WAV_HEAD_BYTES = 4096;
 
 /** Reads the sample count of a 16 kHz mono 16-bit WAV from its header. */
 export function wavSeconds(file: string): number {
+    return wavData(file).seconds;
+}
+
+/** The length the header names, and whether the file holds all of it. */
+function wavData(file: string): { seconds: number; whole: boolean } {
     const buffer = Buffer.alloc(WAV_HEAD_BYTES);
     const fd = openSync(file, "r");
     let read = 0;
+    let fileBytes = 0;
     try {
         read = readSync(fd, buffer, 0, buffer.length, 0);
+        fileBytes = fstatSync(fd).size;
     } finally {
         closeSync(fd);
     }
@@ -347,7 +362,7 @@ export function wavSeconds(file: string): number {
         if (chunk === "fmt ") {
             bytesPerSecond = head.readUInt32LE(at + 16);
         } else if (chunk === "data") {
-            return bytesPerSecond ? size / bytesPerSecond : 0;
+            return { seconds: bytesPerSecond ? size / bytesPerSecond : 0, whole: at + 8 + size <= fileBytes };
         }
 
         at += 8 + size + (size % 2);
@@ -375,13 +390,15 @@ export function holdsMic(dir: string, pieces: MicSource["pieces"]): boolean {
     }
 
     const held = SafeJSON.parse(readFileSync(saved, "utf8"), { strict: true }) as MicSource;
+    const data = wavData(wav);
     return (
+        data.whole &&
         held.pieces.length === pieces.length &&
         held.pieces.every((one, i) => {
             const { sha256, offsetMs, channel } = pieces[i]!;
             return one.sha256 === sha256 && one.offsetMs === offsetMs && one.channel === channel;
         }) &&
-        Math.abs(wavSeconds(wav) - held.seconds) <= 0.01
+        Math.abs(data.seconds - held.seconds) <= 0.01
     );
 }
 
@@ -448,11 +465,18 @@ async function writeWav(file: string, samples: Float32Array): Promise<void> {
  * person (two ear answers that differ, or several people) is in no part.
  */
 export function ownLinesByTruth(id: string): Record<TruthPart, OwnLines["lines"]> {
-    const file = benchPath("truth", "ledger.json");
-    const ledger = existsSync(file) ? (SafeJSON.parse(readFileSync(file, "utf8")) as TruthLedger) : undefined;
+    const ledger = readLedger();
     const truth = ledger ? truthOf(ledger, id) : undefined;
     const held = new Set(ledger?.lines.flatMap((row) => (row.meeting === id ? [row.line] : [])));
-    const { lines } = ownLinesOf(id);
+    const prepared = ownLinesOf(id);
+    // The people of the lines (P1, P2) are those of the ledger at prepare time.
+    if (prepared.ledger !== ledgerDigest(ledger, id)) {
+        throw new Error(
+            `${id}: the truth ledger changed since these lines were prepared: run prepare --corpus own again`
+        );
+    }
+
+    const { lines } = prepared;
     const of = (part: TruthPart) =>
         lines.filter((line) => {
             const row = truth?.get(line.line);
@@ -506,52 +530,78 @@ async function keepMic(meeting: Prepared, minFreeBytes: number): Promise<number>
     return samples.length * 2;
 }
 
+/** Writes the audio and lines of the selected meetings; the manifest names them only when all of them are written. */
+export async function publishOwn(input: {
+    meetings: readonly Prepared[];
+    ledger: TruthLedger | undefined;
+    minFreeBytes: number;
+}): Promise<number> {
+    const { meetings, ledger, minFreeBytes } = input;
+    const judged = ledger ? peopleByLine(ledger) : undefined;
+    if (existsSync(manifestPath())) {
+        unlinkSync(manifestPath());
+    }
+
+    let addedBytes = 0;
+    for (const meeting of meetings) {
+        // The audio comes first: new lines never stand beside the audio of an older selection.
+        addedBytes += await keepMic(meeting, minFreeBytes);
+        const lines: OwnLines = {
+            id: meeting.id,
+            date: meeting.date,
+            truth: judged?.has(meeting.id) ? "ledger" : "record",
+            people: meeting.people,
+            ledger: ledgerDigest(ledger, meeting.id),
+            ...(meeting.maxVoices === undefined ? {} : { maxVoices: meeting.maxVoices }),
+            lines: meeting.lines.map((line) => ({
+                line: line.index,
+                person: line.person,
+                fromSec: line.fromSec,
+                toSec: line.toSec,
+                micShare: line.micShare,
+                ...(line.said.length ? { said: line.said } : {}),
+            })),
+        };
+        const file = benchPath("own", meeting.id, "lines.json");
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        writeFileSync(file, SafeJSON.stringify(lines, null, 1), { mode: 0o600 });
+    }
+
+    const manifest: OwnManifest = {
+        preparedAt: new Date().toISOString(),
+        meetings: meetings.map((meeting) => meeting.id),
+    };
+    mkdirSync(benchPath("own"), { recursive: true, mode: 0o700 });
+    writeFileSync(manifestPath(), SafeJSON.stringify(manifest, null, 1), { mode: 0o600 });
+    return addedBytes;
+}
+
 export const ownCorpus: Corpus = {
     id: "own",
     licence: "private: the owner's meetings, never in the repository",
     source: "a scratch copy of the meeting store",
 
-    async prepare({ split, minFreeBytes }) {
+    async prepare({ split, limit, minFreeBytes }) {
         if (split !== "test") {
             throw new Error("The own meetings are a final check, never a tuning set: use --split test.");
         }
 
-        requireScratchHome();
-        const ledger = readLedger();
-        const { meetings, excluded } = await selectRoomMeetings({ roomMinShare: ROOM_MIN_SHARE, ledger });
-        let addedBytes = 0;
-        for (const meeting of meetings) {
-            // The audio comes first: new lines never stand beside the audio of an older selection.
-            addedBytes += await keepMic(meeting, minFreeBytes);
-            const lines: OwnLines = {
-                id: meeting.id,
-                date: meeting.date,
-                truth: ledger?.has(meeting.id) ? "ledger" : "record",
-                people: meeting.people,
-                ...(meeting.maxVoices === undefined ? {} : { maxVoices: meeting.maxVoices }),
-                lines: meeting.lines.map((line) => ({
-                    line: line.index,
-                    person: line.person,
-                    fromSec: line.fromSec,
-                    toSec: line.toSec,
-                    micShare: line.micShare,
-                    ...(line.said.length ? { said: line.said } : {}),
-                })),
-            };
-            const file = benchPath("own", meeting.id, "lines.json");
-            mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-            writeFileSync(file, SafeJSON.stringify(lines, null, 1), { mode: 0o600 });
+        // Nothing asked for: the last preparation stays as it is.
+        if (limit === 0) {
+            return { addedBytes: 0, items: 0 };
         }
 
-        const manifest: OwnManifest = {
-            preparedAt: new Date().toISOString(),
-            meetings: meetings.map((meeting) => meeting.id),
-        };
-        mkdirSync(benchPath("own"), { recursive: true, mode: 0o700 });
-        writeFileSync(manifestPath(), SafeJSON.stringify(manifest, null, 1), { mode: 0o600 });
+        requireScratchHome();
+        const ledger = readLedger();
+        const selected = await selectRoomMeetings({
+            roomMinShare: ROOM_MIN_SHARE,
+            ledger: ledger ? peopleByLine(ledger) : undefined,
+        });
+        const meetings = selected.meetings.slice(0, limit);
+        const addedBytes = await publishOwn({ meetings, ledger, minFreeBytes });
 
         out.log.info(
-            `${meetings.length} own meetings kept (${meetings.map((m) => `${m.id} ${m.lines.length} lines`).join("; ")}), ${excluded.length} records excluded`
+            `${meetings.length} of ${selected.meetings.length} selected own meetings kept (${meetings.map((m) => `${m.id} ${m.lines.length} lines`).join("; ")}), ${selected.excluded.length} records excluded`
         );
         return { addedBytes, items: meetings.length };
     },
@@ -572,6 +622,10 @@ export const ownCorpus: Corpus = {
         const items: CorpusItem[] = [];
         for (const id of manifest.meetings.toSorted()) {
             const wav = join(dir, id, "mic.wav");
+            if (!existsSync(wav) || !wavData(wav).whole) {
+                throw new Error(`${wav} is missing or cut off: run prepare --corpus own again`);
+            }
+
             const own = ownLinesOf(id);
             items.push({
                 id,
