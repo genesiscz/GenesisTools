@@ -32,6 +32,42 @@ final class VisionInboxTests: XCTestCase {
         XCTAssertFalse(started.value)
     }
 
+    func testTheImageOfAnAbandonedTurnIsNotRead() {
+        let inbox = VisionInbox<Int>()
+        inbox.cancel(2)
+        var reads = 0
+
+        XCTAssertNil(inbox.unlessCancelled(2) { reads += 1 })
+        XCTAssertEqual(reads, 0)
+        XCTAssertNotNil(inbox.unlessCancelled(3) { reads += 1 })
+        XCTAssertNotNil(inbox.unlessCancelled(nil) { reads += 1 })
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testARetryNeverTakesTheSessionsOfTheFirstAttempt() throws {
+        let inbox = VisionInbox<Int>()
+        let asked = Asked()
+        var made = 0
+
+        let answer = try inbox.ask(1, sessions: { retry in
+            made += 1
+            return "\(made) \(retry)"
+        }, operation: { session in
+            if asked.add(session) == 1 { throw CancellationError() }
+            return "ok"
+        })
+
+        XCTAssertEqual(answer, "ok")
+        XCTAssertEqual(asked.sessions, ["1 false", "2 true"])
+    }
+
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [String] = []
+        var sessions: [String] { lock.withLock { stored } }
+        func add(_ session: String) -> Int { lock.withLock { stored.append(session); return stored.count } }
+    }
+
     private final class Started: @unchecked Sendable {
         private let lock = NSLock()
         private var stored = false

@@ -11,6 +11,15 @@ final class LiveStatusTests: XCTestCase {
         XCTAssertEqual(StatusLayout.frame(place: .bottom, visible: visible, taken: []).minY, visible.minY + 8)
     }
 
+    func testAWindowKeepsLookingForTheOnesThatMovedIntoItsPlace() {
+        var looks = 0
+        let timer = keepSettled(every: 0.01) { looks += 1 }
+        defer { timer.invalidate() }
+        let end = Date().addingTimeInterval(2)
+        while looks < 5, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertGreaterThanOrEqual(looks, 5)
+    }
+
     func testASecondRunDoesNotCoverTheStopButtonOfTheFirst() {
         for place in [StatusLayout.Place.top, .bottom] {
             let first = StatusLayout.frame(place: place, visible: visible, taken: [])

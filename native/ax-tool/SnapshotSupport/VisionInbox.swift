@@ -45,6 +45,25 @@ public final class VisionInbox<Request>: @unchecked Sendable {
         return waiting.removeFirst()
     }
 
+    /// Runs `read` only for a turn that nobody gave up: the caller of a cancelled turn may have changed its picture.
+    public func unlessCancelled<Value>(_ turn: Int?, _ read: () -> Value) -> Value? {
+        condition.lock()
+        let given = isAbandoned(turn)
+        condition.unlock()
+        return given ? nil : read()
+    }
+
+    /// Asks, and asks once more after a failure. Each attempt takes its own sessions from `sessions`, because a turn
+    /// that ran out of time may still be using the ones before. nil when the turn was given up.
+    public func ask<Sessions: Sendable>(_ turn: Int?, sessions: (_ retry: Bool) -> Sessions,
+                                        operation: @escaping @Sendable (Sessions) async throws -> String) throws -> String? {
+        func attempt(_ retry: Bool) throws -> String? {
+            let used = sessions(retry)
+            return try run(turn) { try await operation(used) }
+        }
+        do { return try attempt(false) } catch { return try attempt(true) }
+    }
+
     /// A request without a turn cannot be cancelled. Only with the condition locked.
     private func isAbandoned(_ turn: Int?) -> Bool {
         guard let turn, let abandoned else { return false }
